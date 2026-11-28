@@ -516,6 +516,7 @@ final class SettingsAndCloseTests: XCTestCase {
                 XCTAssertFalse(before.isEmpty)
                 let bytes = try editor.document.serialized(before)
                 XCTAssertTrue(field.isFirstResponder)
+                XCTAssertFalse(editor.canPerformAction(action, withSender: field), "\(action)")
                 UIApplication.shared.sendAction(action, to: nil, from: field, for: nil)
                 XCTAssertEqual(editor.textView.text, before, "\(action), Ask focused: \(inAsk)")
                 XCTAssertEqual(try editor.document.serialized(editor.textView.text), bytes)
@@ -529,7 +530,15 @@ final class SettingsAndCloseTests: XCTestCase {
                 editor.textView.selectedRange = NSRange(location: 2, length: 4)
                 let before = try XCTUnwrap(editor.textView.text)
                 let bytes = try editor.document.serialized(before)
-                XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: editor.textView, for: nil))
+                // This scene-less test bundle has no application scene, so
+                // UIApplication.sendAction can't deliver here (it returns
+                // false for any target). The positive control invokes the
+                // action the way the responder chain would once the gate
+                // allows it, proving the action edits when it's allowed.
+                XCTAssertTrue(editor.textView.isFirstResponder)
+                XCTAssertTrue(editor.canPerformAction(action, withSender: editor.textView))
+                XCTAssertTrue(editor.responds(to: action))
+                editor.perform(action, with: editor.textView)
                 XCTAssertNotEqual(editor.textView.text, before, "\(action)")
                 XCTAssertNotEqual(try editor.document.serialized(editor.textView.text), bytes)
             }

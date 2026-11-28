@@ -201,7 +201,7 @@ final class OwlinkUITests: XCTestCase {
         field.tap()
         field.typeText("owl")
         XCTAssertEqual(field.value as? String, "owl")
-        for key in ["b", "]"] {
+        for key in ["b", "]", "/"] {
             app.typeKey(key, modifierFlags: .command)
             XCTAssertEqual(tv.value as? String, before, "Document changed on Command-\(key)")
         }

@@ -1,3 +1,4 @@
+import Darwin
 import UIKit
 import UniformTypeIdentifiers
 import CedricCore
@@ -136,15 +137,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// Launch arguments for the UI tests and screenshots:
+/// Debug-build launch arguments for UI tests and screenshots:
 /// `-OwlinkOpen <name>` opens Documents/<name>, copying the bundled sample
 /// of that name there first if it isn't there yet (`-OwlinkFreshSample`
 /// copies it again).
 enum TestLaunch {
+    #if DEBUG
+    static let enabled: Bool = true
+    #else
+    static let enabled: Bool = false
+    #endif
+
     static var active: Bool { active(arguments: ProcessInfo.processInfo.arguments) }
 
-    static func active(arguments: [String], enabled _: Bool = true) -> Bool {
-        arguments.contains("-OwlinkOpen")
+    static func active(arguments: [String], enabled: Bool = TestLaunch.enabled) -> Bool {
+        enabled && arguments.contains("-OwlinkOpen")
     }
 
     #if DEBUG
@@ -160,14 +167,14 @@ enum TestLaunch {
         recovery: RecoveryStore = SaveSafetyStores.recovery,
         queue: DispatchQueue? = SaveSafetyStores.queue,
         now: Date = Date(),
-        enabled _: Bool = true
+        enabled: Bool = TestLaunch.enabled
     ) -> URL? {
-        guard let i = args.firstIndex(of: "-OwlinkOpen"), i + 1 < args.count else { return nil }
+        guard enabled, let i = args.firstIndex(of: "-OwlinkOpen"), i + 1 < args.count else { return nil }
         let name = args[i + 1]
         let url = docs.appendingPathComponent(name)
         // Once per process: a second window (New Window, ⌥⌘N) must not wipe
         // the document, or its recovery record, under the first one's editor.
-        let fresh = claimFreshSample(requested: args.contains("-OwlinkFreshSample"))
+        let fresh = claimFreshSample(requested: args.contains("-OwlinkFreshSample"), enabled: enabled)
         if fresh || !FileManager.default.fileExists(atPath: url.path),
            let sample = bundle.url(forResource: (name as NSString).deletingPathExtension,
                                    withExtension: (name as NSString).pathExtension, subdirectory: "Samples") {
@@ -183,10 +190,9 @@ enum TestLaunch {
     /// Whether `-OwlinkFreshSample` has been acted on in this process.
     @MainActor private(set) static var freshSampleConsumed = false
 
-    /// True the first time it is asked with `requested` set, false after
-    /// (and whenever `requested` is false).
-    @MainActor static func claimFreshSample(requested: Bool) -> Bool {
-        guard requested, !freshSampleConsumed else { return false }
+    /// Only the first enabled launch requesting a fresh sample claims it.
+    @MainActor static func claimFreshSample(requested: Bool, enabled: Bool = TestLaunch.enabled) -> Bool {
+        guard enabled, requested, !freshSampleConsumed else { return false }
         freshSampleConsumed = true
         return true
     }
@@ -216,19 +222,44 @@ enum TestLaunch {
         let staged = url.deletingLastPathComponent()
             .appendingPathComponent(".fresh-\(UUID().uuidString)-\(url.lastPathComponent)")
         do {
+            let original = try Identity.read(url)
             try fm.copyItem(at: sample, to: staged)
+            guard var copied = try Identity.read(staged) else { return false }
+            defer {
+                if (try? Identity.read(staged)) == copied {
+                    unlink(staged.path)
+                }
+            }
             try fm.setAttributes([.modificationDate: now], ofItemAtPath: staged.path)
+            guard let dated = try Identity.read(staged),
+                  dated.device == copied.device, dated.inode == copied.inode else { return false }
+            copied = dated
             #if DEBUG
             afterStaged?()
             #endif
-            if fm.fileExists(atPath: url.path) {
-                _ = try fm.replaceItemAt(url, withItemAt: staged)
-            } else {
-                try fm.moveItem(at: staged, to: url)
+            guard try Identity.read(staged) == copied else { return false }
+            let flags = original == nil ? RENAME_EXCL : RENAME_SWAP
+            guard renamex_np(staged.path, url.path, UInt32(flags)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
+            if let original {
+                guard try Identity.read(staged) == original else {
+                    // The swap displaced a different file. Restore it while
+                    // our copy still occupies the destination. If restoration
+                    // fails, leave the displaced file intact at the staging path.
+                    if try Identity.read(url) == copied {
+                        guard renamex_np(staged.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
+                            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                        }
+                    }
+                    return false
+                }
+                guard unlink(staged.path) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+            }
+            guard try Identity.read(url) == copied else { return false }
         } catch {
-            if fm.fileExists(atPath: staged.path) { try? fm.removeItem(at: staged) }
-            restoreOriginalIfRelocated(error: error, to: url, fileManager: fm)
             NSLog("Owlink: -OwlinkFreshSample couldn't put %@ at %@ (%@); its recovery record is kept",
                   sample.path, url.path, String(describing: error))
             return false
@@ -237,6 +268,25 @@ enum TestLaunch {
         let clear = { for path in paths { recovery.clear(documentPath: path) } }
         if let queue { queue.sync(execute: clear) } else { clear() }
         return true
+    }
+
+    private struct Identity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let seconds: Int
+        let nanoseconds: Int
+
+        static func read(_ url: URL) throws -> Identity? {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else {
+                let code = errno
+                if code == ENOENT { return nil }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+            }
+            return Identity(device: info.st_dev, inode: info.st_ino, size: info.st_size,
+                            seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+        }
     }
 
     /// A failed `replaceItemAt` can leave the original moved aside (named
