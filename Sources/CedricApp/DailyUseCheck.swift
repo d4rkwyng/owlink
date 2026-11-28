@@ -876,7 +876,7 @@ extension DevChecks {
                     return front?.attachedSheet ?? NSApp.windows.first { $0.isVisible && $0.title == "Go to Folder" }
                 }
                 @MainActor func field(_ w: NSWindow) -> NSTextField? {
-                    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+                    @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
                     return w.contentView.map(all)?.compactMap { $0 as? NSTextField }.first { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
                 }
                 DailyUseHarness.poll(chosen ? 3 : 0, { sheet().flatMap(field) != nil }) { shown in
@@ -895,7 +895,7 @@ extension DevChecks {
                         // the key goes to the path field, as typed there. (Not a
                         // synthetic click on the button: its tracking loop never
                         // ends in a sheet of an inactive app.)
-                        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+                        @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
                         var how = "Return could not be made"
                         if let ret = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                       windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
@@ -1150,7 +1150,7 @@ extension DevChecks {
         if pane != .cedric {
             h.check(frameH <= 700, "settings \(name): the window is at most 700 pt tall", tallDetail)
         }
-        func all(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(all) }
+        @MainActor func all(_ v: NSView) -> [NSView] { v.subviews + v.subviews.flatMap(all) }
         let views = all(content).filter { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 }
         func scrolls(_ v: NSView) -> Bool {
             guard let sv = v.enclosingScrollView, let doc = sv.documentView else { return false }
