@@ -139,8 +139,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 /// Debug-build launch arguments for UI tests and screenshots:
 /// `-OwlinkOpen <name>` opens Documents/<name>, copying the bundled sample
-/// of that name there first if it isn't there yet (`-OwlinkFreshSample`
-/// copies it again).
+/// of that name there first if nothing has that name yet. With
+/// `-OwlinkFreshSample` it opens a new copy of the sample in a folder of
+/// its own inside Documents instead: Documents/<name> can be the user's
+/// file at any moment, and is never published over.
 enum TestLaunch {
     #if DEBUG
     static let enabled: Bool = true
@@ -176,27 +178,46 @@ enum TestLaunch {
     ) -> URL? {
         guard enabled, let i = args.firstIndex(of: "-OwlinkOpen"), i + 1 < args.count else { return nil }
         let name = args[i + 1]
-        let url = docs.appendingPathComponent(name)
-        // Once per process: a second window (New Window, ⌥⌘N) must not wipe
-        // the document, or its recovery record, under the first one's editor.
-        let fresh = claimFreshSample(requested: args.contains("-OwlinkFreshSample"), enabled: enabled)
-        if fresh || !FileManager.default.fileExists(atPath: url.path),
-           let sample = bundle.url(forResource: (name as NSString).deletingPathExtension,
-                                   withExtension: (name as NSString).pathExtension, subdirectory: "Samples") {
-            if fresh {
-                prepareFreshSample(sample, at: url, recovery: recovery, queue: queue, now: now)
-            } else {
-                #if DEBUG
-                beforeStaging?()
-                #endif
-                try? FileManager.default.copyItem(at: sample, to: url)
-            }
+        // One path component, checked before anything is looked at,
+        // claimed or written: a name can't lead out of Documents or into
+        // a folder inside it.
+        guard isSingleComponent(name) else {
+            NSLog("Owlink: -OwlinkOpen %@ is not a single file name; nothing is opened", name)
+            return nil
         }
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let fm = FileManager.default
+        let sample = bundle.url(forResource: (name as NSString).deletingPathExtension,
+                                withExtension: (name as NSString).pathExtension, subdirectory: "Samples")
+        if args.contains("-OwlinkFreshSample"), let sample {
+            // Once per process: a second window (New Window, ⌥⌘N) opens
+            // the first one's document; it must not get another copy, or
+            // clear a recovery record, under the first one's editor.
+            if claimFreshSample(requested: true, enabled: enabled) {
+                freshSampleDocument = publishFreshSample(sample, named: name, inside: docs,
+                                                         recovery: recovery, queue: queue, now: now)
+            }
+            guard let document = freshSampleDocument, document.lastPathComponent == name,
+                  fm.fileExists(atPath: document.path) else { return nil }
+            return document
+        }
+        let url = docs.appendingPathComponent(name)
+        if !fm.fileExists(atPath: url.path), let sample {
+            // Dated as the bundle's sample (as `copyItem` did), so the
+            // recovery offer for this document is as it was.
+            let date = (try? fm.attributesOfItem(atPath: sample.path))?[.modificationDate] as? Date
+            // Refused (the folder is not the one authorized any more…):
+            // whatever is at that path now is not opened either.
+            if place(sample, named: name, in: docs, isolated: false, date: date).outcome == .failed { return nil }
+        }
+        return fm.fileExists(atPath: url.path) ? url : nil
     }
 
     /// Whether `-OwlinkFreshSample` has been acted on in this process.
     @MainActor private(set) static var freshSampleConsumed = false
+
+    /// The document the claimed fresh launch published (nil: it couldn't),
+    /// which this process's later windows open too.
+    @MainActor private static var freshSampleDocument: URL?
 
     /// Only the first enabled launch requesting a fresh sample claims it.
     @MainActor static func claimFreshSample(requested: Bool, enabled: Bool = TestLaunch.enabled) -> Bool {
@@ -206,15 +227,43 @@ enum TestLaunch {
     }
 
     /// For the tests (any configuration): lets the next launch claim it again.
-    @MainActor static func resetFreshSampleClaim() { freshSampleConsumed = false }
+    @MainActor static func resetFreshSampleClaim() {
+        freshSampleConsumed = false
+        freshSampleDocument = nil
+    }
 
-    /// `-OwlinkFreshSample`: puts the bundled `sample` at `url` as if it
-    /// were new. An earlier test's unsaved text for that document (its
-    /// recovery record) is cleared, and the copy is dated now (`copyItem`
-    /// keeps the bundle's older date, which a leftover record would beat),
-    /// so no "Owlink closed with unsaved changes… Restore?" comes up over
-    /// the next test. Other documents' records are left alone, and launches
-    /// without `-OwlinkFreshSample` keep the recovery offer as it is.
+    /// One path component that names a file: not empty, `.` or `..`, and
+    /// with no slash (or NUL) in it.
+    static func isSingleComponent(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(0x2F) && !name.utf8.contains(0)
+    }
+
+    /// `-OwlinkOpen <name> -OwlinkFreshSample`: a new copy of the bundled
+    /// `sample`, dated `now`, at `<a new folder>/<name>` inside `docs`.
+    /// The folder is made for this launch alone (its name is unique), so
+    /// nothing of the user's, and no earlier launch's document, is at the
+    /// name published to. Only the published path's recovery record is
+    /// cleared. Returns the document, or nil with nothing left behind.
+    static func publishFreshSample(_ sample: URL, named name: String, inside docs: URL, recovery: RecoveryStore,
+                                   queue: DispatchQueue? = nil, now: Date = Date()) -> URL? {
+        let placed = place(sample, named: name, in: docs, isolated: true, date: now)
+        guard placed.outcome == .published, let url = placed.url else { return nil }
+        clearRecovery(of: url, in: recovery, queue: queue)
+        return url
+    }
+
+    /// Puts the bundled `sample` at `url` as if it were new, only if
+    /// nothing is there: whatever has that name already (a file, a
+    /// folder, a symlink, dangling or not) is not the app's to replace
+    /// and is left exactly as it is, with its recovery record; so is
+    /// anything that turns up there while the copy is staged
+    /// (`RENAME_EXCL`, never a swap). `url`'s last component must be a
+    /// single file name and its parent an existing folder.
+    ///
+    /// Published, the copy is dated `now` and an earlier test's unsaved
+    /// text for that document (its recovery record) is cleared, so no
+    /// "Owlink closed with unsaved changes… Restore?" comes up over the
+    /// next test. Other documents' records are left alone.
     ///
     /// The record is cleared only once the copy is in place and dated: a
     /// failed fixture keeps it (and says so in the log). With `queue` (the
@@ -223,80 +272,255 @@ enum TestLaunch {
     @discardableResult
     static func prepareFreshSample(_ sample: URL, at url: URL, recovery: RecoveryStore,
                                    queue: DispatchQueue? = nil, now: Date = Date()) -> Bool {
-        let fm = FileManager.default
-        // Staged beside it and dated first, then swapped in whole: a sample
-        // that can't be copied, dated or swapped in leaves the document as
-        // it was (it is never removed ahead of the swap).
-        let staged = url.deletingLastPathComponent()
-            .appendingPathComponent(".fresh-\(UUID().uuidString)-\(url.lastPathComponent)")
-        do {
-            let original = try Identity.read(url)
-            #if DEBUG
-            beforeStaging?()
-            #endif
-            try fm.copyItem(at: sample, to: staged)
-            guard var copied = try Identity.read(staged) else { return false }
-            defer {
-                if (try? Identity.read(staged)) == copied {
-                    unlink(staged.path)
-                }
-            }
-            try fm.setAttributes([.modificationDate: now], ofItemAtPath: staged.path)
-            guard let dated = try Identity.read(staged),
-                  dated.device == copied.device, dated.inode == copied.inode else { return false }
-            copied = dated
-            #if DEBUG
-            afterStaged?()
-            #endif
-            guard try Identity.read(staged) == copied else { return false }
-            let flags = original == nil ? RENAME_EXCL : RENAME_SWAP
-            guard renamex_np(staged.path, url.path, UInt32(flags)) == 0 else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            if let original {
-                guard try Identity.read(staged) == original else {
-                    // The swap displaced a different file. Restore it while
-                    // our copy still occupies the destination. If restoration
-                    // fails, leave the displaced file intact at the staging path.
-                    if try Identity.read(url) == copied {
-                        guard renamex_np(staged.path, url.path, UInt32(RENAME_SWAP)) == 0 else {
-                            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                        }
-                    }
-                    return false
-                }
-                guard unlink(staged.path) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-            }
-            guard try Identity.read(url) == copied else { return false }
-        } catch {
-            NSLog("Owlink: -OwlinkFreshSample couldn't put %@ at %@ (%@); its recovery record is kept",
-                  sample.path, url.path, String(describing: error))
+        guard !url.hasDirectoryPath else {
+            NSLog("Owlink: -OwlinkFreshSample: %@ does not name a file; its recovery record is kept", url.path)
             return false
         }
-        let paths = Set([url.standardizedFileURL.path, url.resolvingSymlinksInPath().standardizedFileURL.path])
-        let clear = { for path in paths { recovery.clear(documentPath: path) } }
-        if let queue { queue.sync(execute: clear) } else { clear() }
+        let placed = place(sample, named: url.lastPathComponent, in: url.deletingLastPathComponent(),
+                           isolated: false, date: now)
+        guard placed.outcome == .published else { return false }
+        clearRecovery(of: url, in: recovery, queue: queue)
         return true
     }
 
+    private static func clearRecovery(of url: URL, in recovery: RecoveryStore, queue: DispatchQueue?) {
+        let paths = Set([url.standardizedFileURL.path, url.resolvingSymlinksInPath().standardizedFileURL.path])
+        let clear = { for path in paths { recovery.clear(documentPath: path) } }
+        if let queue { queue.sync(execute: clear) } else { clear() }
+    }
+
+    // MARK: Exclusive publication into the authorized folder
+
+    private enum Outcome {
+        /// Our copy is at the name, which was vacant.
+        case published
+        /// Something has the name: left as it is, nothing written.
+        case occupied
+        /// Refused or failed: nothing published, nothing staged left.
+        case failed
+    }
+
+    private struct Refusal: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+        static func posix(_ what: String, _ code: Int32 = errno) -> Refusal {
+            Refusal("\(what): \(String(cString: strerror(code)))")
+        }
+    }
+
+    /// Copies `sample` to `name` in `directory` (or, `isolated`, to `name`
+    /// in a new folder made inside it), dated `date`, without ever
+    /// writing outside the folder `directory` was when this began or over
+    /// anything in it:
+    ///
+    /// - `directory` is opened once and bound (`BoundFolder`); everything
+    ///   after goes through that descriptor (`openat`, `mkdirat`,
+    ///   `renameatx_np`), never through its path again. A folder moved
+    ///   away, or a symlink to it pointed elsewhere, before staging
+    ///   begins is refused: nothing is written anywhere.
+    /// - The name is looked at (no link followed) before anything is
+    ///   created; taken, nothing is.
+    /// - The bytes go to a hidden staging file (`O_CREAT | O_EXCL |
+    ///   O_NOFOLLOW`), held open so its identity can't be reused, and are
+    ///   published with `RENAME_EXCL`: a name taken meanwhile (`EEXIST`),
+    ///   or a volume that can't do it (`ENOTSUP`), fails closed.
+    /// - Cleanup removes only the staging file, and only while the entry
+    ///   at its name is still the file created here (device and inode);
+    ///   the new folder only if still that folder (and, being removed
+    ///   with `AT_REMOVEDIR`, only if empty).
+    private static func place(_ sample: URL, named name: String, in directory: URL,
+                              isolated: Bool, date: Date?) -> (outcome: Outcome, url: URL?) {
+        do {
+            guard isSingleComponent(name) else { throw Refusal("\"\(name)\" is not a single file name") }
+            // Read first: a sample that can't be read creates nothing.
+            let bytes = try Data(contentsOf: sample)
+            let docs = try BoundFolder.open(directory)
+            defer { close(docs.fd) }
+            if !isolated, try Identity.read(docs.fd, name) != nil {
+                NSLog("Owlink: %@ already has a %@; it is left as it is", directory.path, name)
+                return (.occupied, nil)
+            }
+            #if DEBUG
+            beforeStaging?()
+            #endif
+            guard docs.stillBound else { throw Refusal("\(directory.path) is no longer the folder it was") }
+
+            // Where the copy goes: the bound folder, or a folder of this
+            // launch's own inside it.
+            var folder = docs.fd
+            var visible = directory.appendingPathComponent(name)
+            var keepSubfolder = false
+            var subfolder: (name: String, fd: Int32, identity: Identity)?
+            defer {
+                if let made = subfolder {
+                    if !keepSubfolder, (try? Identity.read(docs.fd, made.name)) == made.identity {
+                        unlinkat(docs.fd, made.name, AT_REMOVEDIR)
+                    }
+                    close(made.fd)
+                }
+            }
+            if isolated {
+                let sub = "FreshSample-\(UUID().uuidString)"
+                // Fails if anything has the name: the folder is new.
+                guard mkdirat(docs.fd, sub, 0o755) == 0 else { throw Refusal.posix("mkdir \(sub)") }
+                let fd = openat(docs.fd, sub, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard fd >= 0 else { throw Refusal.posix("open \(sub)") }
+                guard let identity = Identity.of(fd) else { let code = errno; close(fd); throw Refusal.posix("stat \(sub)", code) }
+                subfolder = (sub, fd, identity)
+                folder = fd
+                visible = directory.appendingPathComponent(sub, isDirectory: true).appendingPathComponent(name)
+            }
+
+            let staged = ".fresh-\(UUID().uuidString)-\(name)"
+            let sfd = openat(folder, staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+            guard sfd >= 0 else { throw Refusal.posix("create \(staged)") }
+            // Held open to the end: while it is, no other file can have
+            // this device and inode, so the checks below can't be fooled
+            // by a reused inode.
+            guard let ours = Identity.of(sfd) else { let code = errno; close(sfd); throw Refusal.posix("stat \(staged)", code) }
+            var stagedName: String? = staged
+            defer {
+                if let stagedName, (try? Identity.read(folder, stagedName)) == ours {
+                    unlinkat(folder, stagedName, 0)
+                }
+                close(sfd)
+            }
+            let written = bytes.withUnsafeBytes { buffer -> Bool in
+                var offset = 0
+                while offset < buffer.count {
+                    let n = write(sfd, buffer.baseAddress! + offset, buffer.count - offset)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        return false
+                    }
+                    offset += n
+                }
+                return true
+            }
+            guard written else { throw Refusal.posix("write \(staged)") }
+            if let date {
+                let t = date.timeIntervalSince1970
+                let whole = t.rounded(.down)
+                let time = timespec(tv_sec: Int(whole), tv_nsec: Int((t - whole) * 1_000_000_000))
+                guard futimens(sfd, [time, time]) == 0 else { throw Refusal.posix("date \(staged)") }
+            }
+            guard fsync(sfd) == 0 else { throw Refusal.posix("flush \(staged)") }
+            #if DEBUG
+            afterStaged?()
+            #endif
+            // Still our file under the staging name: only that is moved.
+            guard try Identity.read(folder, staged) == ours else { throw Refusal("the staged copy \(staged) was replaced") }
+            guard renameatx_np(folder, staged, folder, name, UInt32(RENAME_EXCL)) == 0 else {
+                let code = errno
+                if code == EEXIST {
+                    NSLog("Owlink: %@ got a %@ meanwhile; it is left as it is", directory.path, name)
+                    return (.occupied, nil)
+                }
+                throw Refusal.posix("publish \(name)", code)
+            }
+            stagedName = nil
+            keepSubfolder = true
+            guard try Identity.read(folder, name) == ours else { throw Refusal("\(name) is not the copy that was staged") }
+            // The path handed back must lead to the copy. If the folder
+            // went elsewhere since it was bound, it doesn't: the copy
+            // (ours, in the folder that was authorized) is withdrawn.
+            guard try Identity.read(AT_FDCWD, visible.path) == ours else {
+                if try Identity.read(folder, name) == ours {
+                    unlinkat(folder, name, 0)
+                    keepSubfolder = false
+                }
+                throw Refusal("\(directory.path) is no longer the folder it was")
+            }
+            return (.published, visible)
+        } catch {
+            NSLog("Owlink: couldn't put %@ in %@ as %@ (%@); nothing was replaced, and its recovery record is kept",
+                  sample.path, directory.path, name, String(describing: error))
+            return (.failed, nil)
+        }
+    }
+
+    /// A folder opened once and bound to where it was asked for, the way
+    /// `ImageStore` binds its boundary: the location is resolved once
+    /// (`realpath`, so a symlink given for it is followed once), the
+    /// given path is opened, and the descriptor's own path (`F_GETPATH`)
+    /// must be that resolved path byte for byte, with the entry there (a
+    /// final link not followed) the folder held (device and inode).
+    private struct BoundFolder {
+        let fd: Int32
+        /// The resolved path, as bytes.
+        let path: [UInt8]
+        /// The path asked for (it may go through symlinks).
+        let given: String
+
+        static func open(_ url: URL) throws -> BoundFolder {
+            let given = url.path
+            guard let path = realPath(given) else { throw Refusal.posix("resolve \(given)") }
+            let fd = Darwin.open(given, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard fd >= 0 else { throw Refusal.posix("open \(given)") }
+            let folder = BoundFolder(fd: fd, path: path, given: given)
+            guard folder.atItsPath else {
+                close(fd)
+                throw Refusal("\(given) changed while it was being opened")
+            }
+            return folder
+        }
+
+        /// The folder held is at the resolved path.
+        var atItsPath: Bool {
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(fd, F_GETPATH, &buffer) != -1 else { return false }
+            let here = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            guard here == path, let held = Identity.of(fd) else { return false }
+            var info = stat()
+            let found = (path.map { CChar(bitPattern: $0) } + [0]).withUnsafeBufferPointer {
+                fstatat(AT_FDCWD, $0.baseAddress!, &info, AT_SYMLINK_NOFOLLOW)
+            }
+            return found == 0 && Identity(info) == held
+        }
+
+        /// The folder held is still at the resolved path, and the path
+        /// asked for still resolves to it (no symlink on the way was
+        /// pointed elsewhere, nothing moved it and took its place).
+        var stillBound: Bool {
+            guard let now = Self.realPath(given), now == path else { return false }
+            return atItsPath
+        }
+
+        static func realPath(_ path: String) -> [UInt8]? {
+            guard let resolved = Darwin.realpath(path, nil) else { return nil }
+            defer { free(resolved) }
+            return UnsafeBufferPointer(start: resolved, count: strlen(resolved)).map { UInt8(bitPattern: $0) }
+        }
+    }
+
+    /// Which file an entry is.
     private struct Identity: Equatable {
         let device: dev_t
         let inode: ino_t
-        let size: off_t
-        let seconds: Int
-        let nanoseconds: Int
 
-        static func read(_ url: URL) throws -> Identity? {
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+        }
+
+        /// The entry `name` in the folder `directory` has open (a path,
+        /// with `AT_FDCWD`), a final link not followed; nil when there is
+        /// none.
+        static func read(_ directory: Int32, _ name: String) throws -> Identity? {
             var info = stat()
-            guard lstat(url.path, &info) == 0 else {
+            guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
                 let code = errno
                 if code == ENOENT { return nil }
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+                throw Refusal.posix("stat \(name)", code)
             }
-            return Identity(device: info.st_dev, inode: info.st_ino, size: info.st_size,
-                            seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+            return Identity(info)
+        }
+
+        /// What `fd` has open.
+        static func of(_ fd: Int32) -> Identity? {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else { return nil }
+            return Identity(info)
         }
     }
 
