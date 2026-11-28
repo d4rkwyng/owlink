@@ -17,6 +17,9 @@ are its section below (`Scripts/changelog-section.sh`).
 - Follow File decodes added UTF-16 text with Owlink's own decoder, so a U+FEFF character in it is shown and saved the same way on every macOS version. A UTF-16 log that is truncated and then rewritten with a new BOM is read as a new version. Before, the BOM appeared as a character, and an unedited save wrote two.
 - Wiki links: when a folder's disk information can't be read, as on some network or Time Machine mounts, automatic vault discovery stops there, so links in a note don't search the whole mount. A folder you opened yourself still takes precedence. The same check stops the preview's search upward for links that start with `/`.
 
+### Changed
+- **Settings › Cedric is about half as tall.** The built-in engine's five download rows are now one Model menu: each model is tagged recommended, non-commercial or with its size, and one button beside it downloads, pauses, resumes or deletes the model shown, with its progress on one line. Picking a model that isn't downloaded doesn't change the model in use. Full details (license, memory, source) are in the (i) button and tooltips, and long notes are one line with the full text in a tooltip. A saved model this build doesn't list now says so, instead of saying no models are bundled.
+
 ## [0.6.0] - 2026-11-27
 
 ### Added
