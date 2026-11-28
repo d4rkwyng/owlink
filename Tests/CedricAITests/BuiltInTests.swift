@@ -673,7 +673,14 @@ struct LiveAppleTests {
     @MainActor @Test func bridgeReportsChecks() async throws {
         let registry = OwlProviderRegistry()
         // Apple Intelligence injected as available: the runner's own state must not matter.
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        // FakeClock (and FakePower): the default SystemClock is Task.sleep on
+        // the cooperative pool. Under a combined 1892-test CI run that pool
+        // can be busy enough that the 0.05 s pause never finishes inside
+        // eventually (run 46197225197: onCheck never ran, 51 s). Scheduler
+        // tests already advance a FakeClock once the timer is waiting.
+        let clock = FakeClock()
+        let bridge = LocalAIOwlBridge(registry: registry, clock: clock, power: FakePower(),
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in FakeProvider() })
         #expect(bridge.statusLine() == nil)
         var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
@@ -683,6 +690,15 @@ struct LiveAppleTests {
         let checked = Box(0)
         bridge.onCheck = { checked.mutate { $0 += 1 } }
         bridge.contextChanged(context())
+        #expect(await eventually { clock.pendingSleepers >= 1 })
+        // Step virtual time past the pause, yielding between steps so the
+        // timer Task can fire (same pattern as BuiltInLoadGateTests.pass).
+        var elapsed: TimeInterval = 0
+        while elapsed < s.pauseDelay + 0.1 {
+            clock.advance(0.1)
+            elapsed += 0.1
+            try? await Task.sleep(nanoseconds: 2_000_000)
+        }
         #expect(await eventually { checked.value == 1 })
         #expect(bridge.statusLine()?.hasPrefix("Last checked 0 s ago · Apple Intelligence · 1 suggestion") == true)
         var off = s; off.enabled = false
