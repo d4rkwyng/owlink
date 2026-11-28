@@ -4,7 +4,7 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
-## [0.6.1] - Unreleased
+## [0.6.1] - 2026-11-28
 
 ### Added
 - **A disk image to install from.** Each release now has `Owlink-<version>.dmg`: open it and drag Owlink onto the Applications folder beside it. The disk image and the app in it are signed and notarized. The `.zip` is still there, for the updater. Homebrew (`brew install --cask d4rkwyng/tap/owlink`) installs it too and can check for updates.
