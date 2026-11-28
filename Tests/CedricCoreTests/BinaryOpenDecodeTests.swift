@@ -135,7 +135,8 @@ import Testing
     }
 
     /// Text that isn't UTF-8 opens as text through the open path: UTF-16
-    /// (with a BOM, detected; without, asked for) and an 8-bit file.
+    /// (with a BOM, detected; without, asked for, and kept as the BOM-less
+    /// form so a save writes it back without one) and an 8-bit file.
     @Test func documentReadForOpenDecodesUTF16AndEightBitText() throws {
         let text = "Hello from UTF-16\nsecond line: caf\u{E9}\n"
         let le = text.data(using: .utf16LittleEndian)!
@@ -144,8 +145,8 @@ import Testing
             ("UTF-16 LE with a BOM, detected", Data([0xFF, 0xFE]) + le, nil, .utf16LE),
             ("UTF-16 BE with a BOM, detected", Data([0xFE, 0xFF]) + be, nil, .utf16BE),
             ("UTF-16 LE with a BOM, asked for", Data([0xFF, 0xFE]) + le, .utf16LE, .utf16LE),
-            ("UTF-16 LE without a BOM, asked for", le, .utf16LE, .utf16LE),
-            ("UTF-16 BE without a BOM, asked for", be, .utf16BE, .utf16BE),
+            ("UTF-16 LE without a BOM, asked for", le, .utf16LE, .utf16LENoBOM),
+            ("UTF-16 BE without a BOM, asked for", be, .utf16BE, .utf16BENoBOM),
             ("Latin-1, asked for", text.data(using: .isoLatin1)!, .latin1, .latin1),
         ]
         for c in cases {
