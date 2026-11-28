@@ -142,10 +142,15 @@ import Testing
         let done = DispatchSemaphore(value: 0)
         let blocked = Flag()
         reader.checkBeforeSetAside = { _ in
-            DispatchQueue.global().async {
+            // A real thread, not DispatchQueue.global(): the hook then
+            // semaphore-waits on this thread, and under a full parallel
+            // suite those workers can all be blocked the same way, so the
+            // async write never starts (CI run 46127996557: blocked stayed
+            // false, done timed out, no recovery record).
+            Thread {
                 try? writer.write(fresh)
                 done.signal()
-            }
+            }.start()
             // The writer has reached the lock this read holds and waits there.
             blocked.set(arrived.wait(timeout: .now() + 10) == .success && done.wait(timeout: .now()) == .timedOut)
         }
