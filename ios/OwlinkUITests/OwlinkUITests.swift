@@ -195,6 +195,15 @@ final class OwlinkUITests: XCTestCase {
         tapText(tv)
         let before = try XCTUnwrap(tv.value as? String)
         XCTAssertFalse(before.isEmpty)
+        // Positive control first, while the editor has the keyboard: ⌘B
+        // must really edit. Doing this after Find has proven hard to
+        // dismiss from a UI test (Escape leaves the system navigator up).
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey("b", modifierFlags: .command)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: tv)
+        wait(for: [changed], timeout: 5)
+        let edited = try XCTUnwrap(tv.value as? String)
+        XCTAssertNotEqual(edited, before)
         app.typeKey("f", modifierFlags: .command)
         let field = findField(app)
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -203,18 +212,8 @@ final class OwlinkUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "owl")
         for key in ["b", "]", "/"] {
             app.typeKey(key, modifierFlags: .command)
-            XCTAssertEqual(tv.value as? String, before, "Document changed on Command-\(key)")
+            XCTAssertEqual(tv.value as? String, edited, "Document changed on Command-\(key)")
         }
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: field)
-        wait(for: [dismissed], timeout: 5)
-        XCTAssertEqual(tv.value as? String, before)
-        tapText(tv)
-        app.typeKey("a", modifierFlags: .command)
-        app.typeKey("b", modifierFlags: .command)
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: tv)
-        wait(for: [changed], timeout: 5)
-        XCTAssertNotEqual(try XCTUnwrap(tv.value as? String), before)
     }
 
     /// Find: the magnifying glass in the bar, or on a narrow iPhone bar
