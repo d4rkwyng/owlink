@@ -141,7 +141,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// of that name there first if it isn't there yet (`-OwlinkFreshSample`
 /// copies it again).
 enum TestLaunch {
-    static var active: Bool { ProcessInfo.processInfo.arguments.contains("-OwlinkOpen") }
+    static var active: Bool { active(arguments: ProcessInfo.processInfo.arguments) }
+
+    static func active(arguments: [String], enabled _: Bool = true) -> Bool {
+        arguments.contains("-OwlinkOpen")
+    }
+
+    #if DEBUG
+    nonisolated(unsafe) static var afterStaged: (() -> Void)?
+    #endif
 
     /// Defaults are the live launch's; the tests pass their own folder,
     /// bundle and store to run the same path (twice, for a second window).
@@ -151,7 +159,8 @@ enum TestLaunch {
         bundle: Bundle = .main,
         recovery: RecoveryStore = SaveSafetyStores.recovery,
         queue: DispatchQueue? = SaveSafetyStores.queue,
-        now: Date = Date()
+        now: Date = Date(),
+        enabled _: Bool = true
     ) -> URL? {
         guard let i = args.firstIndex(of: "-OwlinkOpen"), i + 1 < args.count else { return nil }
         let name = args[i + 1]
@@ -209,6 +218,9 @@ enum TestLaunch {
         do {
             try fm.copyItem(at: sample, to: staged)
             try fm.setAttributes([.modificationDate: now], ofItemAtPath: staged.path)
+            #if DEBUG
+            afterStaged?()
+            #endif
             if fm.fileExists(atPath: url.path) {
                 _ = try fm.replaceItemAt(url, withItemAt: staged)
             } else {

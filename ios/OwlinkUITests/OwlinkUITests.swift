@@ -182,6 +182,41 @@ final class OwlinkUITests: XCTestCase {
         XCTAssertFalse(app.buttons["preview.nav.back"].exists, "no history step: the Back bar stays hidden")
     }
 
+    private func findField(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "(elementType == %d OR elementType == %d) AND (placeholderValue CONTAINS[c] 'Search' OR placeholderValue CONTAINS[c] 'Find')",
+            XCUIElement.ElementType.searchField.rawValue, XCUIElement.ElementType.textField.rawValue)).firstMatch
+    }
+
+    func testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus() throws {
+        let app = launch("README.md", fresh: true)
+        let tv = editor(app)
+        beginEditing(app)
+        tapText(tv)
+        let before = try XCTUnwrap(tv.value as? String)
+        XCTAssertFalse(before.isEmpty)
+        app.typeKey("f", modifierFlags: .command)
+        let field = findField(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("owl")
+        XCTAssertEqual(field.value as? String, "owl")
+        for key in ["b", "]"] {
+            app.typeKey(key, modifierFlags: .command)
+            XCTAssertEqual(tv.value as? String, before, "Document changed on Command-\(key)")
+        }
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: field)
+        wait(for: [dismissed], timeout: 5)
+        XCTAssertEqual(tv.value as? String, before)
+        tapText(tv)
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey("b", modifierFlags: .command)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: tv)
+        wait(for: [changed], timeout: 5)
+        XCTAssertNotEqual(try XCTUnwrap(tv.value as? String), before)
+    }
+
     /// Find: the magnifying glass in the bar, or on a narrow iPhone bar
     /// (where Edit takes the room) Find in the ••• menu's Find › submenu
     /// (0.5.2 (18): the top-level row opens the submenu, not the navigator).
@@ -199,9 +234,7 @@ final class OwlinkUITests: XCTestCase {
             item.tap()
         }
         // The system find navigator's field (a search field, not a text field).
-        let field = app.descendants(matching: .any).matching(NSPredicate(
-            format: "(elementType == %d OR elementType == %d) AND (placeholderValue CONTAINS[c] 'Search' OR placeholderValue CONTAINS[c] 'Find')",
-            XCUIElement.ElementType.searchField.rawValue, XCUIElement.ElementType.textField.rawValue)).firstMatch
+        let field = findField(app)
         XCTAssertTrue(field.waitForExistence(timeout: 5), "find navigator didn't open")
         field.typeText("hoot")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'of'")).firstMatch.waitForExistence(timeout: 5))

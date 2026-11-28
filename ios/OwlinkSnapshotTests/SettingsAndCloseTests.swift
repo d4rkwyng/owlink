@@ -340,6 +340,102 @@ final class SettingsAndCloseTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: aside.path))
     }
 
+    private func launchFixture(in root: URL) throws -> (URL, Bundle, Data, RecoveryStore) {
+        let fm = FileManager.default
+        let bundleURL = root.appendingPathComponent("Fixture.bundle", isDirectory: true)
+        let samples = bundleURL.appendingPathComponent("Samples", isDirectory: true)
+        let docs = root.appendingPathComponent("Documents", isDirectory: true)
+        try fm.createDirectory(at: samples, withIntermediateDirectories: true)
+        try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+        let sampleText = Data("# Sample\n".utf8)
+        try sampleText.write(to: samples.appendingPathComponent("README.md"))
+        let bundle = try XCTUnwrap(Bundle(url: bundleURL))
+        let store = RecoveryStore(directory: root.appendingPathComponent("Recovery", isDirectory: true))
+        return (docs, bundle, sampleText, store)
+    }
+
+    func testLaunchArgumentsAreIgnoredWhenNotEnabled() throws {
+        TestLaunch.resetFreshSampleClaim()
+        defer { TestLaunch.resetFreshSampleClaim() }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let (docs, bundle, sample, store) = try launchFixture(in: root)
+        let url = docs.appendingPathComponent("README.md")
+        let args = ["-OwlinkOpen", "README.md", "-OwlinkFreshSample"]
+        func launch(enabled: Bool) -> URL? {
+            TestLaunch.documentToOpen(arguments: args, documentsDirectory: docs, bundle: bundle,
+                                      recovery: store, queue: nil, enabled: enabled)
+        }
+        XCTAssertFalse(TestLaunch.active(arguments: args, enabled: false))
+        XCTAssertNil(launch(enabled: false))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: docs.path), [])
+
+        TestLaunch.resetFreshSampleClaim()
+        let user = Data("My notes\r\n".utf8)
+        try user.write(to: url)
+        let path = url.standardizedFileURL.path
+        let record = RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
+                                    savedAt: Date(timeIntervalSince1970: 100), text: "unsaved", encoding: .utf8, lineEnding: .lf)
+        try store.write(record)
+        XCTAssertNil(launch(enabled: false))
+        XCTAssertEqual(try Data(contentsOf: url), user)
+        XCTAssertEqual(store.read(documentPath: path), record)
+        XCTAssertFalse(TestLaunch.freshSampleConsumed)
+
+        XCTAssertTrue(TestLaunch.active(arguments: args, enabled: true))
+        XCTAssertEqual(launch(enabled: true)?.standardizedFileURL, url.standardizedFileURL)
+        XCTAssertEqual(try Data(contentsOf: url), sample)
+        XCTAssertNil(store.read(documentPath: path))
+    }
+
+    #if DEBUG
+    func testFreshSampleNeverOverwritesADestinationThatChangedDuringStaging() throws {
+        enum Destination: CaseIterable { case absent, replaced, unchanged }
+        let fm = FileManager.default
+        for scenario in Destination.allCases {
+            let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: root) }
+            let (docs, bundle, sampleBytes, store) = try launchFixture(in: root)
+            let sample = try XCTUnwrap(bundle.url(forResource: "README", withExtension: "md", subdirectory: "Samples"))
+            let url = docs.appendingPathComponent("README.md")
+            let moved = docs.appendingPathComponent("old.md")
+            let original = Data("old fixture".utf8)
+            let incoming = Data("user file\r\n".utf8)
+            if scenario != .absent { try original.write(to: url) }
+            let path = url.standardizedFileURL.path
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let record = RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
+                                        savedAt: now, text: "unsaved", encoding: .utf8, lineEnding: .lf)
+            try store.write(record)
+            if scenario != .unchanged {
+                TestLaunch.afterStaged = {
+                    do {
+                        if scenario == .replaced { try fm.moveItem(at: url, to: moved) }
+                        try incoming.write(to: url, options: .withoutOverwriting)
+                    } catch { XCTFail("Failed to change the destination during staging: \(error)") }
+                }
+            }
+            defer { TestLaunch.afterStaged = nil }
+            let published = TestLaunch.prepareFreshSample(sample, at: url, recovery: store, now: now)
+            if scenario == .unchanged {
+                XCTAssertTrue(published)
+                XCTAssertEqual(try Data(contentsOf: url), sampleBytes)
+                let date = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+                XCTAssertEqual(date.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1)
+                XCTAssertNil(store.read(documentPath: path))
+            } else {
+                XCTAssertFalse(published, "\(scenario)")
+                XCTAssertEqual(try Data(contentsOf: url), incoming, "\(scenario)")
+                XCTAssertEqual(store.read(documentPath: path), record, "\(scenario)")
+            }
+            if scenario == .replaced { XCTAssertEqual(try Data(contentsOf: moved), original) }
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: docs.path).sorted(),
+                           scenario == .replaced ? ["README.md", "old.md"] : ["README.md"])
+        }
+    }
+    #endif
+
     /// Astra / Sol (18): `-OwlinkFreshSample` is acted on once per process,
     /// so a second window (⌥⌘N) doesn't wipe the document under the first.
     /// The real launch path, twice: the first puts the sample in fresh and
@@ -354,15 +450,7 @@ final class SettingsAndCloseTests: XCTestCase {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("FreshSampleOnce-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
-        let bundleURL = root.appendingPathComponent("Fixture.bundle", isDirectory: true)
-        let samples = bundleURL.appendingPathComponent("Samples", isDirectory: true)
-        let docs = root.appendingPathComponent("Documents", isDirectory: true)
-        try fm.createDirectory(at: samples, withIntermediateDirectories: true)
-        try fm.createDirectory(at: docs, withIntermediateDirectories: true)
-        let sampleText = Data("# Sample\n".utf8)
-        try sampleText.write(to: samples.appendingPathComponent("README.md"))
-        let bundle = try XCTUnwrap(Bundle(url: bundleURL))
-        let store = RecoveryStore(directory: root.appendingPathComponent("Recovery", isDirectory: true))
+        let (docs, bundle, sampleText, store) = try launchFixture(in: root)
         let url = docs.appendingPathComponent("README.md")
         let path = url.standardizedFileURL.path
         let old = Date(timeIntervalSince1970: 1_600_000_000)
@@ -404,6 +492,48 @@ final class SettingsAndCloseTests: XCTestCase {
         XCTAssertEqual(store.pending(documentPath: path, documentModified: modified), unsaved,
                        "a second window cleared the first's recovery record")
         XCTAssertFalse(TestLaunch.claimFreshSample(requested: true), "the claim came back")
+    }
+
+    func testDocumentEditShortcutsLeaveTheTextAloneWhileTheFindOrAskFieldHasTheKeyboard() throws {
+        let (nav, editor) = editor(readMode: false)
+        let window = try XCTUnwrap(editor.view.window)
+        let ask = askSheet()
+        let actions = [#selector(EditorViewController.markdownBoldMenu(_:)),
+                       #selector(EditorViewController.indentLines(_:)),
+                       #selector(EditorViewController.commentSelection(_:))]
+        for inAsk in [false, true] {
+            window.makeKey()
+            XCTAssertTrue(editor.textView.becomeFirstResponder())
+            editor.textView.selectedRange = NSRange(location: 2, length: 4)
+            nav.presented = inAsk ? ask : nil
+            let container = inAsk ? ask.view! : editor.view!
+            let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+            container.addSubview(field)
+            container.window?.makeKey()
+            XCTAssertTrue(field.becomeFirstResponder())
+            for action in actions {
+                let before = try XCTUnwrap(editor.textView.text)
+                XCTAssertFalse(before.isEmpty)
+                let bytes = try editor.document.serialized(before)
+                XCTAssertTrue(field.isFirstResponder)
+                UIApplication.shared.sendAction(action, to: nil, from: field, for: nil)
+                XCTAssertEqual(editor.textView.text, before, "\(action), Ask focused: \(inAsk)")
+                XCTAssertEqual(try editor.document.serialized(editor.textView.text), bytes)
+            }
+            XCTAssertTrue(field.resignFirstResponder())
+            field.removeFromSuperview()
+            nav.presented = nil
+            window.makeKey()
+            XCTAssertTrue(editor.textView.becomeFirstResponder())
+            for action in actions {
+                editor.textView.selectedRange = NSRange(location: 2, length: 4)
+                let before = try XCTUnwrap(editor.textView.text)
+                let bytes = try editor.document.serialized(before)
+                XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: editor.textView, for: nil))
+                XCTAssertNotEqual(editor.textView.text, before, "\(action)")
+                XCTAssertNotEqual(try editor.document.serialized(editor.textView.text), bytes)
+            }
+        }
     }
 
     /// Astra / Sol (18): ⌘B, ⌘] and ⌘/ claim priority over the system's
