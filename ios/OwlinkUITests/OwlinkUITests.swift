@@ -195,15 +195,21 @@ final class OwlinkUITests: XCTestCase {
         tapText(tv)
         let before = try XCTUnwrap(tv.value as? String)
         XCTAssertFalse(before.isEmpty)
-        // Positive control first, while the editor has the keyboard: ⌘B
-        // must really edit. Doing this after Find has proven hard to
-        // dismiss from a UI test (Escape leaves the system navigator up).
+        // Positive control first, while the editor has the keyboard: ⌘B,
+        // ⌘] and ⌘/ must each really edit (each keystroke delivered, each
+        // changing the text again). Doing this after Find has proven hard
+        // to dismiss from a UI test (Escape leaves the system navigator up).
         app.typeKey("a", modifierFlags: .command)
-        app.typeKey("b", modifierFlags: .command)
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", before), object: tv)
-        wait(for: [changed], timeout: 5)
-        let edited = try XCTUnwrap(tv.value as? String)
-        XCTAssertNotEqual(edited, before)
+        var edited = before
+        for key in ["b", "]", "/"] {
+            let last = edited
+            app.typeKey(key, modifierFlags: .command)
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", last), object: tv)
+            XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed,
+                           "Command-\(key) didn't edit while the text had the keyboard")
+            edited = try XCTUnwrap(tv.value as? String)
+            XCTAssertNotEqual(edited, last, "Command-\(key) didn't edit while the text had the keyboard")
+        }
         app.typeKey("f", modifierFlags: .command)
         let field = findField(app)
         XCTAssertTrue(field.waitForExistence(timeout: 5))

@@ -189,13 +189,67 @@ final class SettingsAndCloseTests: XCTestCase {
         }
     }
 
+    // MARK: -OwlinkOpen / -OwlinkFreshSample (Debug launch fixtures)
+
+    /// Everything under `directory` that isn't a directory (hidden files
+    /// and symlinks too, never followed), as sorted paths relative to it.
+    private func files(under directory: URL) throws -> [String] {
+        let fm = FileManager.default
+        return try fm.subpathsOfDirectory(atPath: directory.path).filter { sub in
+            let attributes = try fm.attributesOfItem(atPath: directory.appendingPathComponent(sub).path)
+            return attributes[.type] as? FileAttributeType != .typeDirectory
+        }.sorted()
+    }
+
+    /// The bytes of every readable file under `directory`, by relative path.
+    private func snapshot(of directory: URL) throws -> [String: Data] {
+        var all: [String: Data] = [:]
+        for sub in try files(under: directory) {
+            if let data = try? Data(contentsOf: directory.appendingPathComponent(sub)) { all[sub] = data }
+        }
+        return all
+    }
+
+    /// `url`'s path below `directory` (both with symlinks resolved), or
+    /// nil if it isn't inside it.
+    private func relativePath(of url: URL, in directory: URL) -> String? {
+        let base = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard path.hasPrefix(base + "/") else { return nil }
+        return String(path.dropFirst(base.count + 1))
+    }
+
+    /// The file itself (a symlink's own number, not its target's).
+    private func inode(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws -> UInt64 {
+        let number = try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber
+        return try XCTUnwrap(number, "no file number for \(url.path)", file: file, line: line).uint64Value
+    }
+
+    /// Sol r9 (must-fix 1): a fresh launch's document is in a place of its
+    /// own: inside the documents directory, still named `name` (the title
+    /// the editor shows), and never Documents/<name> itself, a name a
+    /// user's file can have. Returns its path below `docs`.
+    private func isolatedPath(_ opened: URL?, named name: String, in docs: URL,
+                              file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        let opened = try XCTUnwrap(opened, "the fresh launch has no document to open", file: file, line: line)
+        let relative = try XCTUnwrap(relativePath(of: opened, in: docs),
+                                     "the fresh sample is outside the documents directory: \(opened.path)", file: file, line: line)
+        XCTAssertEqual(opened.lastPathComponent, name, "the fresh sample's display name changed", file: file, line: line)
+        XCTAssertNotEqual(relative, name, "the fresh sample was put at Documents/\(name), a name a user's file can have",
+                          file: file, line: line)
+        return relative
+    }
+
     /// 0.5.2 (18) gate: `-OwlinkFreshSample` left an earlier test's
     /// recovery record for the sample (and `copyItem` kept the bundle's
     /// older date, which the record beat), so "Owlink closed with unsaved
     /// changes in README.md. Restore?" covered the next test and held
-    /// ⇧⌘P. The fresh sample now clears that document's record (by its
-    /// path and its resolved path) and is dated now; other documents'
-    /// records stay.
+    /// ⇧⌘P. The fresh sample, published where nothing was, clears that
+    /// path's record (by its path and its resolved path) and is dated now;
+    /// other documents' records stay.
+    ///
+    /// Sol r9: from a vacant destination. An occupied one is never
+    /// published over (`testFreshSampleLeavesAnExistingDestinationAlone`).
     func testFreshSampleClearsItsRecoveryRecordOnly() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("FreshSample-\(UUID().uuidString)", isDirectory: true)
@@ -210,9 +264,9 @@ final class SettingsAndCloseTests: XCTestCase {
         let sample = bundle.appendingPathComponent("README.md")
         try Data("# Sample\n".utf8).write(to: sample)
         try fm.setAttributes([.modificationDate: old], ofItemAtPath: sample.path)
-        // The document as an earlier test left it, reached through the link.
+        // Nothing at the destination (reached through the link); only an
+        // earlier test's recovery records for it are left.
         let url = link.appendingPathComponent("README.md")
-        try Data("# Sample\nhoot roundtrip\n".utf8).write(to: docs.appendingPathComponent("README.md"))
         let other = docs.appendingPathComponent("Other.md")
         try Data("other\n".utf8).write(to: other)
 
@@ -222,14 +276,15 @@ final class SettingsAndCloseTests: XCTestCase {
                            savedAt: old.addingTimeInterval(60), text: "unsaved", encoding: .utf8, lineEnding: .lf)
         }
         let path = url.standardizedFileURL.path
-        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolved = link.resolvingSymlinksInPath().appendingPathComponent("README.md").standardizedFileURL.path
         XCTAssertNotEqual(path, resolved, "the test's link didn't give the document two paths")
         let otherPath = other.standardizedFileURL.path
         for p in [path, resolved, otherPath] { try store.write(record(p)) }
-        XCTAssertNotNil(store.pending(documentPath: path, documentModified: old))
+        XCTAssertNotNil(store.read(documentPath: path))
 
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        TestLaunch.prepareFreshSample(sample, at: url, recovery: store, now: now)
+        XCTAssertTrue(TestLaunch.prepareFreshSample(sample, at: url, recovery: store, now: now),
+                      "the sample wasn't published at a vacant destination")
 
         XCTAssertEqual(try Data(contentsOf: url), Data("# Sample\n".utf8), "the sample wasn't copied fresh")
         let modified = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
@@ -240,14 +295,91 @@ final class SettingsAndCloseTests: XCTestCase {
         XCTAssertNil(store.pending(documentPath: path, documentModified: modified))
         XCTAssertEqual(store.read(documentPath: otherPath), record(otherPath), "another document's recovery record was cleared")
         XCTAssertEqual(store.all().map(\.documentPath), [otherPath])
+        XCTAssertEqual(try Data(contentsOf: other), Data("other\n".utf8))
+        XCTAssertEqual(try files(under: docs), ["Other.md", "README.md"], "a staged copy was left behind")
+    }
+
+    /// Sol r9 (must-fix 1 and 3): the fresh sample is published
+    /// exclusively. Whatever already has the destination's name (a file
+    /// the user imported, a locked file, a symlink, a dangling symlink, a
+    /// folder) is not the app's to replace: it is never swapped out,
+    /// moved aside or unlinked, its recovery record stays, and nothing
+    /// staged is left beside it.
+    func testFreshSampleLeavesAnExistingDestinationAlone() throws {
+        enum Occupant: CaseIterable { case file, lockedFile, symlink, danglingSymlink, directory }
+        let fm = FileManager.default
+        for occupant in Occupant.allCases {
+            let root = fm.temporaryDirectory.appendingPathComponent("FreshSampleOccupied-\(UUID().uuidString)", isDirectory: true)
+            let (docs, bundle, _, store) = try launchFixture(in: root)
+            let url = docs.appendingPathComponent("README.md")
+            defer {
+                try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
+                try? fm.removeItem(at: root)
+            }
+            let sample = try XCTUnwrap(bundle.url(forResource: "README", withExtension: "md", subdirectory: "Samples"))
+            let user = Data("My notes\r\n".utf8)
+            // What a symlink at the destination names: outside Documents.
+            let target = root.appendingPathComponent("Imported.md")
+            switch occupant {
+            case .file, .lockedFile:
+                try user.write(to: url)
+            case .symlink:
+                try user.write(to: target)
+                try fm.createSymbolicLink(at: url, withDestinationURL: target)
+            case .danglingSymlink:
+                try fm.createSymbolicLink(at: url, withDestinationURL: target)
+            case .directory:
+                try fm.createDirectory(at: url, withIntermediateDirectories: false)
+                try user.write(to: url.appendingPathComponent("note.md"))
+            }
+            let old = Date(timeIntervalSince1970: 1_600_000_000)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let paths = Set([url.standardizedFileURL.path, target.standardizedFileURL.path,
+                             url.resolvingSymlinksInPath().standardizedFileURL.path])
+            var records: [String: RecoveryRecord] = [:]
+            for path in paths {
+                let record = RecoveryRecord(documentPath: path, displayName: (path as NSString).lastPathComponent, bookmark: nil,
+                                            savedAt: old, text: "unsaved", encoding: .utf8, lineEnding: .lf)
+                try store.write(record)
+                records[path] = record
+            }
+            if occupant == .lockedFile { try fm.setAttributes([.immutable: true], ofItemAtPath: url.path) }
+            let number = try inode(url)
+            let before = try files(under: root)
+
+            let published = TestLaunch.prepareFreshSample(sample, at: url, recovery: store, now: now)
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
+
+            XCTAssertFalse(published, "\(occupant): the sample was published over what was there")
+            XCTAssertEqual(try? inode(url), number, "\(occupant): what was at the destination was replaced or moved")
+            switch occupant {
+            case .file, .lockedFile:
+                XCTAssertEqual(try? Data(contentsOf: url), user, "\(occupant): the user's file changed")
+            case .symlink:
+                XCTAssertEqual(try? fm.destinationOfSymbolicLink(atPath: url.path), target.path, "\(occupant): the link went")
+                XCTAssertEqual(try? Data(contentsOf: target), user, "\(occupant): the linked file changed")
+            case .danglingSymlink:
+                XCTAssertEqual(try? fm.destinationOfSymbolicLink(atPath: url.path), target.path, "\(occupant): the link went")
+                XCTAssertFalse(fm.fileExists(atPath: target.path), "\(occupant): something was written through the link")
+            case .directory:
+                XCTAssertEqual(try? Data(contentsOf: url.appendingPathComponent("note.md")), user,
+                               "\(occupant): the folder's file changed")
+            }
+            for (path, record) in records {
+                XCTAssertEqual(store.read(documentPath: path), record, "\(occupant): the recovery record for \(path) was cleared")
+            }
+            XCTAssertEqual(try files(under: root), before, "\(occupant): something was added, removed or left staged")
+        }
     }
 
     /// Astra / Sol (18): a sample that can't be put in place keeps the
-    /// document as it was and its recovery record (the unsaved text is
-    /// still offered), and says so: whether the copy fails (no sample) or
-    /// the swap fails after the dated copy is staged beside the document.
-    /// The document is never removed ahead of the swap, and nothing staged
-    /// is left behind.
+    /// recovery record (the unsaved text is still offered), and says so.
+    /// Nothing staged is left behind.
+    ///
+    /// Sol r9: a document already at the destination is one of the ways
+    /// it can't be put in place, locked or not: the document stays as it
+    /// was. Only a vacant destination is published to, and only then is
+    /// the record cleared.
     func testFreshSampleThatFailsKeepsTheRecoveryRecord() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("FreshSampleFail-\(UUID().uuidString)", isDirectory: true)
@@ -258,10 +390,7 @@ final class SettingsAndCloseTests: XCTestCase {
             try? fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
             try? fm.removeItem(at: root)
         }
-        let earlier = Data("# Sample\nhoot roundtrip\n".utf8)
-        try earlier.write(to: url)
         let old = Date(timeIntervalSince1970: 1_600_000_000)
-        try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         let store = RecoveryStore(directory: root.appendingPathComponent("Recovery", isDirectory: true))
         let path = url.standardizedFileURL.path
         let record = RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
@@ -271,25 +400,37 @@ final class SettingsAndCloseTests: XCTestCase {
         let queue = DispatchQueue(label: "test.fresh-sample")
         let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+        // No sample to copy, nothing at the destination: fails before
+        // anything is staged, and nothing is created.
+        let missing = root.appendingPathComponent("Samples/README.md")
+        XCTAssertFalse(TestLaunch.prepareFreshSample(missing, at: url, recovery: store, queue: queue, now: now))
+        XCTAssertEqual(store.read(documentPath: path), record, "no sample: the recovery record was cleared")
+        XCTAssertEqual(try files(under: docs), [], "no sample: something was created")
+
+        // A document an earlier run (or the user) left there.
+        let earlier = Data("# Sample\nhoot roundtrip\n".utf8)
+        try earlier.write(to: url)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        let number = try inode(url)
+
         func checkKept(_ when: String, file: StaticString = #filePath, line: UInt = #line) throws {
             XCTAssertEqual(store.read(documentPath: path), record, "\(when): the recovery record was cleared", file: file, line: line)
+            XCTAssertEqual(try inode(url), number, "\(when): the document was replaced", file: file, line: line)
             let modified = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, file: file, line: line)
             XCTAssertEqual(modified.timeIntervalSince1970, old.timeIntervalSince1970, accuracy: 1,
                            "\(when): the document was redated", file: file, line: line)
             XCTAssertEqual(store.pending(documentPath: path, documentModified: modified), record,
                            "\(when): the unsaved text is no longer offered", file: file, line: line)
             XCTAssertEqual(try Data(contentsOf: url), earlier, "\(when): the document changed", file: file, line: line)
-            XCTAssertEqual(try fm.contentsOfDirectory(atPath: docs.path), ["README.md"],
+            XCTAssertEqual(try files(under: docs), ["README.md"],
                            "\(when): a staged copy was left behind", file: file, line: line)
         }
 
-        // No sample to copy: fails before anything is staged.
-        let missing = root.appendingPathComponent("Samples/README.md")
         XCTAssertFalse(TestLaunch.prepareFreshSample(missing, at: url, recovery: store, queue: queue, now: now))
         try checkKept("no sample")
 
-        // The sample copies and is dated beside the document, but the
-        // document can't be swapped out (it's locked): fails after staging.
+        // With a sample: the document is locked, then not. Either way it
+        // is somebody's document and is not published over.
         let samples = root.appendingPathComponent("Samples", isDirectory: true)
         try fm.createDirectory(at: samples, withIntermediateDirectories: true)
         let sample = samples.appendingPathComponent("README.md")
@@ -297,14 +438,19 @@ final class SettingsAndCloseTests: XCTestCase {
         try fm.setAttributes([.immutable: true], ofItemAtPath: url.path)
         XCTAssertFalse(TestLaunch.prepareFreshSample(sample, at: url, recovery: store, queue: queue, now: now))
         try fm.setAttributes([.immutable: false], ofItemAtPath: url.path)
-        try checkKept("swap refused after staging")
+        try checkKept("destination occupied and locked")
+        XCTAssertFalse(TestLaunch.prepareFreshSample(sample, at: url, recovery: store, queue: queue, now: now),
+                       "the sample was published over an existing document")
+        try checkKept("destination occupied")
         XCTAssertTrue(fm.fileExists(atPath: sample.path), "the sample itself went")
 
-        // Unlocked, the same call goes through and only then clears it.
+        // The destination vacated (by the test, not the app): the same
+        // call goes through and only then clears the record.
+        try fm.removeItem(at: url)
         XCTAssertTrue(TestLaunch.prepareFreshSample(sample, at: url, recovery: store, queue: queue, now: now))
         XCTAssertEqual(try Data(contentsOf: url), Data("# Sample\n".utf8))
         XCTAssertNil(store.read(documentPath: path))
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: docs.path), ["README.md"], "a staged copy was left behind")
+        XCTAssertEqual(try files(under: docs), ["README.md"], "a staged copy was left behind")
     }
 
     /// Sol r3 (18): a failed swap that moved the document aside (named in
@@ -354,6 +500,10 @@ final class SettingsAndCloseTests: XCTestCase {
         return (docs, bundle, sampleText, store)
     }
 
+    /// The launch arguments do nothing unless enabled (a Release build).
+    /// Enabled (Sol r9, must-fix 1): a fresh launch leaves the user's
+    /// Documents/README.md and its recovery record alone and opens a
+    /// sample in a place of its own.
     func testLaunchArgumentsAreIgnoredWhenNotEnabled() throws {
         TestLaunch.resetFreshSampleClaim()
         defer { TestLaunch.resetFreshSampleClaim() }
@@ -374,6 +524,7 @@ final class SettingsAndCloseTests: XCTestCase {
         TestLaunch.resetFreshSampleClaim()
         let user = Data("My notes\r\n".utf8)
         try user.write(to: url)
+        let number = try inode(url)
         let path = url.standardizedFileURL.path
         let record = RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
                                     savedAt: Date(timeIntervalSince1970: 100), text: "unsaved", encoding: .utf8, lineEnding: .lf)
@@ -384,32 +535,139 @@ final class SettingsAndCloseTests: XCTestCase {
         XCTAssertFalse(TestLaunch.freshSampleConsumed)
 
         XCTAssertTrue(TestLaunch.active(arguments: args, enabled: true))
-        XCTAssertEqual(launch(enabled: true)?.standardizedFileURL, url.standardizedFileURL)
-        XCTAssertEqual(try Data(contentsOf: url), sample)
-        XCTAssertNil(store.read(documentPath: path))
+        let opened = launch(enabled: true)
+        let relative = try isolatedPath(opened, named: "README.md", in: docs)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(opened)), sample, "the fresh launch doesn't open the sample")
+        XCTAssertEqual(try Data(contentsOf: url), user, "the fresh launch changed the user's Documents/README.md")
+        XCTAssertEqual(try inode(url), number, "the fresh launch replaced the user's Documents/README.md")
+        XCTAssertEqual(store.read(documentPath: path), record, "the fresh launch cleared the user's file's recovery record")
+        XCTAssertEqual(try files(under: docs), ["README.md", relative].sorted(), "something else was written or left staged")
+    }
+
+    /// Sol r9 (must-fix 1): a fresh launch never uses Documents/<name>,
+    /// taken or vacant (a sync client can put the user's file there at
+    /// any moment). Each fresh launch gets a place of its own: a later
+    /// process's fresh launch leaves an earlier one's document alone.
+    func testFreshLaunchOpensASampleInAPlaceOfItsOwn() throws {
+        TestLaunch.resetFreshSampleClaim()
+        defer { TestLaunch.resetFreshSampleClaim() }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("FreshSampleIsolated-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let (docs, bundle, sample, store) = try launchFixture(in: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let args = ["Owlink", "-OwlinkOpen", "README.md", "-OwlinkFreshSample"]
+        func launch() -> URL? {
+            TestLaunch.documentToOpen(arguments: args, documentsDirectory: docs, bundle: bundle,
+                                      recovery: store, queue: nil, now: now)
+        }
+
+        // Documents/README.md vacant: still not used.
+        let first = launch()
+        let firstPath = try isolatedPath(first, named: "README.md", in: docs)
+        let firstURL = try XCTUnwrap(first)
+        XCTAssertEqual(try Data(contentsOf: firstURL), sample)
+        let modified = try XCTUnwrap(fm.attributesOfItem(atPath: firstURL.path)[.modificationDate] as? Date)
+        XCTAssertEqual(modified.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1, "the fresh copy isn't dated now")
+        XCTAssertFalse(fm.fileExists(atPath: docs.appendingPathComponent("README.md").path),
+                       "the fresh launch took Documents/README.md")
+        XCTAssertEqual(try files(under: docs), [firstPath], "something else was written or left staged")
+
+        // Edited there; then another process's fresh launch.
+        let edited = Data("# Sample\nedited\r\n".utf8)
+        try edited.write(to: firstURL)
+        TestLaunch.resetFreshSampleClaim()
+        let second = launch()
+        let secondPath = try isolatedPath(second, named: "README.md", in: docs)
+        XCTAssertNotEqual(secondPath, firstPath, "a second fresh launch reused the first one's place")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(second)), sample)
+        XCTAssertEqual(try Data(contentsOf: firstURL), edited, "a second fresh launch wrote over the first one's document")
+        XCTAssertEqual(try files(under: docs), [firstPath, secondPath].sorted(), "something else was written or left staged")
+    }
+
+    /// Sol r9 (must-fix 2): a fixture name is one path component. A name
+    /// that is empty, `.`, `..` or has a slash in it is refused: no
+    /// document is handed back (not even one that exists there: it is
+    /// outside the folder, or not the name asked for), and nothing is
+    /// written, inside the documents directory or out of it.
+    func testLaunchFixtureNamesAreASinglePathComponent() throws {
+        let fm = FileManager.default
+        let names = ["", ".", "..", "../Outside.md", "../New.md", "Sub/README.md", "Sub/New.md", "/README.md",
+                     "Sub/../README.md", "../Documents/README.md", "README.md/"]
+        for fresh in [false, true] {
+            for name in names {
+                TestLaunch.resetFreshSampleClaim()
+                defer { TestLaunch.resetFreshSampleClaim() }
+                let root = fm.temporaryDirectory.appendingPathComponent("FixtureName-\(UUID().uuidString)", isDirectory: true)
+                defer { try? fm.removeItem(at: root) }
+                let (docs, bundle, sample, store) = try launchFixture(in: root)
+                // The user's files, where such names would land; and
+                // samples wherever such a name could find one.
+                let sub = docs.appendingPathComponent("Sub", isDirectory: true)
+                try fm.createDirectory(at: sub, withIntermediateDirectories: false)
+                let user = Data("My notes\r\n".utf8)
+                for file in [docs.appendingPathComponent("README.md"), sub.appendingPathComponent("README.md"),
+                             root.appendingPathComponent("Outside.md")] {
+                    try user.write(to: file)
+                }
+                let samples = bundle.bundleURL.appendingPathComponent("Samples", isDirectory: true)
+                try fm.createDirectory(at: samples.appendingPathComponent("Sub", isDirectory: true), withIntermediateDirectories: false)
+                for file in [samples.appendingPathComponent("Sub/README.md"), samples.appendingPathComponent("Sub/New.md"),
+                             bundle.bundleURL.appendingPathComponent("Outside.md"), bundle.bundleURL.appendingPathComponent("New.md")] {
+                    try sample.write(to: file)
+                }
+                let record = RecoveryRecord(documentPath: docs.appendingPathComponent("README.md").standardizedFileURL.path,
+                                            displayName: "README.md", bookmark: nil, savedAt: Date(timeIntervalSince1970: 100),
+                                            text: "unsaved", encoding: .utf8, lineEnding: .lf)
+                try store.write(record)
+                let before = try snapshot(of: root)
+                let args = ["Owlink", "-OwlinkOpen", name] + (fresh ? ["-OwlinkFreshSample"] : [])
+                let opened = TestLaunch.documentToOpen(arguments: args, documentsDirectory: docs, bundle: bundle,
+                                                       recovery: store, queue: nil)
+                let what = "name \"\(name)\", fresh: \(fresh)"
+                XCTAssertNil(opened, "\(what): a document was handed back")
+                let after = try snapshot(of: root)
+                XCTAssertEqual(after.keys.sorted(), before.keys.sorted(), "\(what): a file was written, removed or left staged")
+                XCTAssertEqual(after, before, "\(what): a file's bytes changed")
+                XCTAssertEqual(store.read(documentPath: record.documentPath), record, "\(what): a recovery record was cleared")
+            }
+        }
     }
 
     #if DEBUG
+    /// The destination's state when the sample is staged, and what turns
+    /// up there mid-staging. Sol r9: in none of them is anything at the
+    /// destination published over. `.unchanged` (the same file there
+    /// before and after staging) used to be replaced; it is the user's.
     func testFreshSampleNeverOverwritesADestinationThatChangedDuringStaging() throws {
         enum Destination: CaseIterable { case absent, replaced, unchanged }
         let fm = FileManager.default
         for scenario in Destination.allCases {
             let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? fm.removeItem(at: root) }
-            let (docs, bundle, sampleBytes, store) = try launchFixture(in: root)
+            let (docs, bundle, _, store) = try launchFixture(in: root)
             let sample = try XCTUnwrap(bundle.url(forResource: "README", withExtension: "md", subdirectory: "Samples"))
             let url = docs.appendingPathComponent("README.md")
             let moved = docs.appendingPathComponent("old.md")
             let original = Data("old fixture".utf8)
             let incoming = Data("user file\r\n".utf8)
-            if scenario != .absent { try original.write(to: url) }
+            let old = Date(timeIntervalSince1970: 1_600_000_000)
+            if scenario != .absent {
+                try original.write(to: url)
+                try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+            }
+            let number: UInt64? = try scenario == .absent ? nil : inode(url)
             let path = url.standardizedFileURL.path
             let now = Date(timeIntervalSince1970: 1_800_000_000)
             let record = RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
                                         savedAt: now, text: "unsaved", encoding: .utf8, lineEnding: .lf)
             try store.write(record)
+            // Whether staging got as far as the seam. With a file already
+            // at the destination the publish may refuse before staging.
+            var staged = false
             if scenario != .unchanged {
                 TestLaunch.afterStaged = {
+                    staged = true
                     do {
                         if scenario == .replaced { try fm.moveItem(at: url, to: moved) }
                         try incoming.write(to: url, options: .withoutOverwriting)
@@ -418,29 +676,122 @@ final class SettingsAndCloseTests: XCTestCase {
             }
             defer { TestLaunch.afterStaged = nil }
             let published = TestLaunch.prepareFreshSample(sample, at: url, recovery: store, now: now)
-            if scenario == .unchanged {
-                XCTAssertTrue(published)
-                XCTAssertEqual(try Data(contentsOf: url), sampleBytes)
-                let date = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
-                XCTAssertEqual(date.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1)
-                XCTAssertNil(store.read(documentPath: path))
-            } else {
-                XCTAssertFalse(published, "\(scenario)")
+            XCTAssertFalse(published, "\(scenario)")
+            XCTAssertEqual(store.read(documentPath: path), record, "\(scenario): the recovery record was cleared")
+            switch scenario {
+            case .absent:
+                XCTAssertTrue(staged, "the sample was never staged for a vacant destination: nothing arrived mid-staging")
                 XCTAssertEqual(try Data(contentsOf: url), incoming, "\(scenario)")
-                XCTAssertEqual(store.read(documentPath: path), record, "\(scenario)")
+            case .replaced:
+                if staged {
+                    XCTAssertEqual(try Data(contentsOf: url), incoming, "\(scenario)")
+                    XCTAssertEqual(try Data(contentsOf: moved), original, "\(scenario)")
+                    XCTAssertEqual(try inode(moved), number, "\(scenario)")
+                } else {
+                    XCTAssertEqual(try Data(contentsOf: url), original, "\(scenario)")
+                    XCTAssertEqual(try inode(url), number, "\(scenario)")
+                }
+            case .unchanged:
+                XCTAssertEqual(try Data(contentsOf: url), original, "the sample was published over an existing file")
+                XCTAssertEqual(try inode(url), number, "the existing file was replaced")
+                let date = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+                XCTAssertEqual(date.timeIntervalSince1970, old.timeIntervalSince1970, accuracy: 1, "the existing file was redated")
             }
-            if scenario == .replaced { XCTAssertEqual(try Data(contentsOf: moved), original) }
-            XCTAssertEqual(try fm.contentsOfDirectory(atPath: docs.path).sorted(),
-                           scenario == .replaced ? ["README.md", "old.md"] : ["README.md"])
+            XCTAssertEqual(try files(under: docs),
+                           scenario == .replaced && staged ? ["README.md", "old.md"] : ["README.md"],
+                           "\(scenario): a staged copy was left behind")
+        }
+    }
+
+    /// Sol r9 (must-fix 2): the folder the launch was given is the only
+    /// one written into. If, once it is settled and before the sample is
+    /// staged, the folder is moved away and another put at its path (a
+    /// Files move, a sync client), or the symlink that led to it is
+    /// pointed somewhere else, nothing is created or published in the
+    /// folder now at that path, and the user's files in the original are
+    /// as they were. Fresh or not (the plain copy has the same hazard).
+    func testLaunchFixtureIsNeverWrittenIntoAFolderThatTookTheAuthorizedOnesPlace() throws {
+        enum Change: CaseIterable { case parentMoved, symlinkRetargeted }
+        let fm = FileManager.default
+        for fresh in [false, true] {
+            for change in Change.allCases {
+                TestLaunch.resetFreshSampleClaim()
+                defer { TestLaunch.resetFreshSampleClaim() }
+                let root = fm.temporaryDirectory.appendingPathComponent("FixtureParent-\(UUID().uuidString)", isDirectory: true)
+                defer { try? fm.removeItem(at: root) }
+                let (docs, bundle, _, store) = try launchFixture(in: root)
+                let user = Data("My notes\r\n".utf8)
+                try user.write(to: docs.appendingPathComponent("Notes.md"))
+                let theirs = Data("not this app's\r\n".utf8)
+                let movedDocs = root.appendingPathComponent("Moved", isDirectory: true)
+                let elsewhere = root.appendingPathComponent("Elsewhere", isDirectory: true)
+                let link = root.appendingPathComponent("Linked", isDirectory: true)
+                // What the launch is given, the folder behind it at that
+                // moment, and the folder that takes its place.
+                let authorized: URL
+                let original: URL
+                let replacement: URL
+                switch change {
+                case .parentMoved:
+                    authorized = docs
+                    original = movedDocs
+                    replacement = docs
+                case .symlinkRetargeted:
+                    try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+                    try theirs.write(to: elsewhere.appendingPathComponent("Keep.md"))
+                    try fm.createSymbolicLink(at: link, withDestinationURL: docs)
+                    authorized = link
+                    original = docs
+                    replacement = elsewhere
+                }
+                var calls = 0
+                TestLaunch.beforeStaging = {
+                    calls += 1
+                    guard calls == 1 else { return }
+                    do {
+                        switch change {
+                        case .parentMoved:
+                            try fm.moveItem(at: docs, to: movedDocs)
+                            try fm.createDirectory(at: docs, withIntermediateDirectories: false)
+                            try theirs.write(to: docs.appendingPathComponent("Keep.md"))
+                        case .symlinkRetargeted:
+                            try fm.removeItem(at: link)
+                            try fm.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+                        }
+                    } catch { XCTFail("Failed to change the folder before staging: \(error)") }
+                }
+                defer { TestLaunch.beforeStaging = nil }
+                let args = ["Owlink", "-OwlinkOpen", "README.md"] + (fresh ? ["-OwlinkFreshSample"] : [])
+                let opened = TestLaunch.documentToOpen(arguments: args, documentsDirectory: authorized, bundle: bundle,
+                                                       recovery: store, queue: nil)
+                TestLaunch.beforeStaging = nil
+                let what = "\(change), fresh: \(fresh)"
+                XCTAssertEqual(calls, 1, "\(what): the seam before staging didn't run once: the folder never changed under the launch")
+                XCTAssertEqual(try files(under: replacement), ["Keep.md"],
+                               "\(what): a file was created or published in the folder that took the authorized one's place")
+                XCTAssertEqual(try Data(contentsOf: replacement.appendingPathComponent("Keep.md")), theirs, "\(what)")
+                XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent("Notes.md")), user,
+                               "\(what): the user's file in the authorized folder changed")
+                XCTAssertFalse(try files(under: original).contains { $0.contains(".fresh-") },
+                               "\(what): a staged copy was left in the authorized folder")
+                if let opened, fm.fileExists(atPath: opened.path) {
+                    XCTAssertNil(relativePath(of: opened, in: replacement),
+                                 "\(what): the launch opens a document in the folder that took the authorized one's place")
+                }
+            }
         }
     }
     #endif
 
     /// Astra / Sol (18): `-OwlinkFreshSample` is acted on once per process,
     /// so a second window (⌥⌘N) doesn't wipe the document under the first.
-    /// The real launch path, twice: the first puts the sample in fresh and
-    /// clears its record; after an edit (and its unsaved text recorded),
-    /// the second opens the edited document and leaves the record offered.
+    /// The real launch path, twice: the first opens a fresh sample; after
+    /// an edit (and its unsaved text recorded), the second opens the same,
+    /// edited document and leaves the record offered.
+    ///
+    /// Sol r9: a README.md already in Documents (an earlier run's, or the
+    /// user's own) and its recovery record are left exactly as they were
+    /// by both launches; the fresh sample is in a place of its own.
     func testFreshSampleIsClaimedOncePerProcess() throws {
         TestLaunch.resetFreshSampleClaim()
         defer { TestLaunch.resetFreshSampleClaim() }
@@ -452,17 +803,29 @@ final class SettingsAndCloseTests: XCTestCase {
         defer { try? fm.removeItem(at: root) }
         let (docs, bundle, sampleText, store) = try launchFixture(in: root)
         let url = docs.appendingPathComponent("README.md")
-        let path = url.standardizedFileURL.path
         let old = Date(timeIntervalSince1970: 1_600_000_000)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        func record(_ savedAt: Date) -> RecoveryRecord {
+        func record(_ path: String, _ savedAt: Date) -> RecoveryRecord {
             RecoveryRecord(documentPath: path, displayName: "README.md", bookmark: nil,
                            savedAt: savedAt, text: "unsaved", encoding: .utf8, lineEnding: .lf)
         }
-        // An earlier test's leftovers.
-        try Data("# Sample\nhoot roundtrip\n".utf8).write(to: url)
+        // Already in Documents, with unsaved text recorded for it.
+        let leftover = Data("# Sample\nhoot roundtrip\n".utf8)
+        try leftover.write(to: url)
         try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
-        try store.write(record(old.addingTimeInterval(60)))
+        let number = try inode(url)
+        let leftoverPath = url.standardizedFileURL.path
+        let leftoverRecord = record(leftoverPath, old.addingTimeInterval(60))
+        try store.write(leftoverRecord)
+        func checkLeftover(_ when: String, file: StaticString = #filePath, line: UInt = #line) throws {
+            XCTAssertEqual(try Data(contentsOf: url), leftover, "\(when) changed Documents/README.md", file: file, line: line)
+            XCTAssertEqual(try inode(url), number, "\(when) replaced Documents/README.md", file: file, line: line)
+            let modified = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, file: file, line: line)
+            XCTAssertEqual(modified.timeIntervalSince1970, old.timeIntervalSince1970, accuracy: 1,
+                           "\(when) redated Documents/README.md", file: file, line: line)
+            XCTAssertEqual(store.pending(documentPath: leftoverPath, documentModified: modified), leftoverRecord,
+                           "\(when) cleared the recovery record of Documents/README.md", file: file, line: line)
+        }
         let args = ["Owlink", "-OwlinkOpen", "README.md", "-OwlinkFreshSample"]
         func launch() -> URL? {
             TestLaunch.documentToOpen(arguments: args, documentsDirectory: docs, bundle: bundle,
@@ -470,30 +833,44 @@ final class SettingsAndCloseTests: XCTestCase {
         }
 
         // Launch 1 (the first window).
-        XCTAssertEqual(launch()?.standardizedFileURL, url.standardizedFileURL)
+        let first = launch()
         XCTAssertTrue(TestLaunch.freshSampleConsumed)
-        XCTAssertEqual(try Data(contentsOf: url), sampleText, "launch 1 didn't put the sample in fresh")
-        XCTAssertNil(store.read(documentPath: path), "launch 1 left the earlier recovery record")
+        let relative = try isolatedPath(first, named: "README.md", in: docs)
+        let opened = try XCTUnwrap(first)
+        XCTAssertEqual(try Data(contentsOf: opened), sampleText, "launch 1 didn't put the sample in fresh")
+        try checkLeftover("launch 1")
+        XCTAssertEqual(try files(under: docs), ["README.md", relative].sorted(), "launch 1 wrote something else or left a staged copy")
 
         // An edit in the first window, saved, then more typed and recorded.
         let edited = Data("# Sample\nedited in window 1\n".utf8)
-        try edited.write(to: url)
+        try edited.write(to: opened)
         let editedAt = now.addingTimeInterval(30)
-        try fm.setAttributes([.modificationDate: editedAt], ofItemAtPath: url.path)
-        let unsaved = record(editedAt.addingTimeInterval(30))
+        try fm.setAttributes([.modificationDate: editedAt], ofItemAtPath: opened.path)
+        let path = opened.standardizedFileURL.path
+        let unsaved = record(path, editedAt.addingTimeInterval(30))
         try store.write(unsaved)
 
-        // Launch 2 (⌥⌘N), same arguments, same process.
-        XCTAssertEqual(launch()?.standardizedFileURL, url.standardizedFileURL)
-        XCTAssertEqual(try Data(contentsOf: url), edited, "a second window put the sample over the edited document")
-        let modified = try XCTUnwrap(fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        // Launch 2 (⌥⌘N), same arguments, same process: the same document.
+        XCTAssertEqual(launch()?.standardizedFileURL, opened.standardizedFileURL,
+                       "a second window doesn't open the first window's document")
+        XCTAssertEqual(try Data(contentsOf: opened), edited, "a second window put the sample over the edited document")
+        let modified = try XCTUnwrap(fm.attributesOfItem(atPath: opened.path)[.modificationDate] as? Date)
         XCTAssertEqual(modified.timeIntervalSince1970, editedAt.timeIntervalSince1970, accuracy: 1,
                        "a second window redated the document")
         XCTAssertEqual(store.pending(documentPath: path, documentModified: modified), unsaved,
                        "a second window cleared the first's recovery record")
+        try checkLeftover("launch 2")
+        XCTAssertEqual(try files(under: docs), ["README.md", relative].sorted(), "launch 2 wrote something else or left a staged copy")
         XCTAssertFalse(TestLaunch.claimFreshSample(requested: true), "the claim came back")
     }
 
+    /// ⌘B, ⌘] and ⌘/ are refused by the editor while the Find field or
+    /// Ask Cedric's field has the keyboard (the gate, both ways), and
+    /// each does edit once the text has it back (the positive control).
+    /// That the keys themselves are delivered is the UI test's to show
+    /// (`testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus`):
+    /// this scene-less bundle can't deliver an action through
+    /// `UIApplication.sendAction` (Sol r9, should-fix 4).
     func testDocumentEditShortcutsLeaveTheTextAloneWhileTheFindOrAskFieldHasTheKeyboard() throws {
         let (nav, editor) = editor(readMode: false)
         let window = try XCTUnwrap(editor.view.window)
@@ -506,20 +883,14 @@ final class SettingsAndCloseTests: XCTestCase {
             XCTAssertTrue(editor.textView.becomeFirstResponder())
             editor.textView.selectedRange = NSRange(location: 2, length: 4)
             nav.presented = inAsk ? ask : nil
-            let container = inAsk ? ask.view! : editor.view!
+            let container: UIView = try XCTUnwrap(inAsk ? ask.view : editor.view)
             let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
             container.addSubview(field)
             container.window?.makeKey()
             XCTAssertTrue(field.becomeFirstResponder())
             for action in actions {
-                let before = try XCTUnwrap(editor.textView.text)
-                XCTAssertFalse(before.isEmpty)
-                let bytes = try editor.document.serialized(before)
                 XCTAssertTrue(field.isFirstResponder)
-                XCTAssertFalse(editor.canPerformAction(action, withSender: field), "\(action)")
-                UIApplication.shared.sendAction(action, to: nil, from: field, for: nil)
-                XCTAssertEqual(editor.textView.text, before, "\(action), Ask focused: \(inAsk)")
-                XCTAssertEqual(try editor.document.serialized(editor.textView.text), bytes)
+                XCTAssertFalse(editor.canPerformAction(action, withSender: field), "\(action), Ask focused: \(inAsk)")
             }
             XCTAssertTrue(field.resignFirstResponder())
             field.removeFromSuperview()
@@ -530,11 +901,9 @@ final class SettingsAndCloseTests: XCTestCase {
                 editor.textView.selectedRange = NSRange(location: 2, length: 4)
                 let before = try XCTUnwrap(editor.textView.text)
                 let bytes = try editor.document.serialized(before)
-                // This scene-less test bundle has no application scene, so
-                // UIApplication.sendAction can't deliver here (it returns
-                // false for any target). The positive control invokes the
-                // action the way the responder chain would once the gate
-                // allows it, proving the action edits when it's allowed.
+                // The positive control invokes the action the way the
+                // responder chain would once the gate allows it, proving
+                // the action edits when it's allowed.
                 XCTAssertTrue(editor.textView.isFirstResponder)
                 XCTAssertTrue(editor.canPerformAction(action, withSender: editor.textView))
                 XCTAssertTrue(editor.responds(to: action))

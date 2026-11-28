@@ -156,6 +156,11 @@ enum TestLaunch {
 
     #if DEBUG
     nonisolated(unsafe) static var afterStaged: (() -> Void)?
+    /// Tests: runs once the documents directory to write into is settled
+    /// (the destination looked at) and before anything is created in it,
+    /// on the fresh path and the plain copy alike. A test moves or
+    /// retargets the directory here.
+    nonisolated(unsafe) static var beforeStaging: (() -> Void)?
     #endif
 
     /// Defaults are the live launch's; the tests pass their own folder,
@@ -181,6 +186,9 @@ enum TestLaunch {
             if fresh {
                 prepareFreshSample(sample, at: url, recovery: recovery, queue: queue, now: now)
             } else {
+                #if DEBUG
+                beforeStaging?()
+                #endif
                 try? FileManager.default.copyItem(at: sample, to: url)
             }
         }
@@ -223,6 +231,9 @@ enum TestLaunch {
             .appendingPathComponent(".fresh-\(UUID().uuidString)-\(url.lastPathComponent)")
         do {
             let original = try Identity.read(url)
+            #if DEBUG
+            beforeStaging?()
+            #endif
             try fm.copyItem(at: sample, to: staged)
             guard var copied = try Identity.read(staged) else { return false }
             defer {
