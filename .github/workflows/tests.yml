@@ -110,11 +110,12 @@ jobs:
 
   ios-test:
     # Owlink for iPhone and iPad (ios/Owlink.xcodeproj) on an iOS Simulator.
-    # build-for-testing compiles the app and all four test targets, then only
-    # OwlinkCoreTests and OwlinkAITests run (the package's own tests, on the
-    # simulator). OwlinkUITests and OwlinkSnapshotTests need a simulator that
-    # draws (README-ios.md, "Building and testing on this Mac"); they are
-    # still compiled here, so they cannot rot. No signing
+    # build-for-testing compiles the app and all four test targets, then
+    # OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests run (the
+    # package's own tests plus the in-app XCTest suite, on the simulator).
+    # OwlinkUITests need a simulator that draws (README-ios.md, "Building
+    # and testing on this Mac"); they are still compiled here, so they
+    # cannot rot. No signing
     # (CODE_SIGNING_ALLOWED=NO) and no secrets. The "Fetch llama (device)"
     # build phase only runs for iphoneos, so it does not run for the
     # simulator. Xcode is picked with DEVELOPER_DIR, never xcode-select.
@@ -175,7 +176,7 @@ jobs:
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Tests (OwlinkCoreTests and OwlinkAITests)
+      - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
         run: |
           set -o pipefail
           xcodebuild test-without-building \
@@ -183,7 +184,7 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
             -derivedDataPath build/dd \
             -resultBundlePath build/ios-tests.xcresult \
-            -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests \
+            -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload test results
