@@ -183,9 +183,6 @@ jobs:
               case "$n" in ''|*[!0-9]*) n=none ;; esac   # the app isn't running: osascript's error text
               echo "$(date +%T) sheets=$n" >> ci-launch/sheets.txt
               case "$n" in [1-9]*) [ -e ci-launch/sheet-over-window.jpg ] || cp "$shot" ci-launch/sheet-over-window.jpg ;; esac
-              # Where Owlink is (a 1 s stack sample) while a sheet is up, up to 40
-              # of them: if the Quit event doesn't end it, the artifact shows why.
-              case "$n" in [1-9]*) [ "$(ls ci-launch/sample-*.txt 2>/dev/null | wc -l)" -ge 40 ] || sample Cedric 1 -file "ci-launch/sample-$(printf %02d "$i").txt" >/dev/null 2>&1 || true ;; esac
               sleep 2
             done
           ) &
