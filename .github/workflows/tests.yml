@@ -148,3 +148,43 @@ jobs:
 
       - name: Unsigned release-config build
         run: Scripts/bundle-app.sh --no-sign --release --universal
+
+      # The release gate release.yml runs (release.sh's launch-check) on the
+      # same release-config app, so a prompt or hang at launch fails a PR
+      # instead of the Release workflow after a tag. Same command line and
+      # environment as release.sh:401. Only difference: release.yml signs
+      # with the Developer ID certificate; this job has no secrets, so the
+      # app is ad-hoc signed (an unsigned arm64 slice won't run on Apple
+      # silicon). The runner is a disposable VM, which is what the gate
+      # requires (it uses the account's real Application Support).
+      - name: Ad-hoc sign for the launch check (CI only)
+        run: Scripts/sign-adhoc.sh dist/Owlink.app
+
+      # Screenshots every 3 s while the launch check runs, and the windows
+      # System Events can see, so a prompt that stops Owlink from quitting
+      # is seen on the artifact, not guessed.
+      - name: Launch check (release gate)
+        run: |
+          mkdir -p ci-launch
+          (
+            for i in $(seq 1 60); do
+              screencapture -x -t jpg "ci-launch/shot-$(printf %02d "$i").jpg" 2>>ci-launch/screencapture.err || true
+              { date +%T; osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose background only is false)' 2>&1; } >> ci-launch/windows.txt || true
+              sleep 3
+            done
+          ) &
+          SHOTS=$!
+          set +e
+          env OWLINK_RELEASE_GATE=1 Scripts/launch-check.sh --release dist/Owlink.app --runs 5 --seconds 10 2>&1 | tee ci-launch/launch-check.log
+          rc=${PIPESTATUS[0]}
+          kill "$SHOTS" 2>/dev/null
+          exit "$rc"
+
+      - name: Keep the launch check's screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: launch-check-${{ github.run_id }}
+          path: ci-launch/
+          if-no-files-found: ignore
+          retention-days: 14
