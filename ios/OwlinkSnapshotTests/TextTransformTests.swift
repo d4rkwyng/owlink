@@ -138,7 +138,12 @@ final class TextTransformTests: XCTestCase {
         let jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."
         let text = "^[a-z]+$ \(jwt) ordinary"
         let ns = text as NSString
-        for (id, selection) in [("tools.transform.explainRegex", "^[a-z]+$"), ("tools.transform.decode", jwt)] {
+        let jwtTitle = try XCTUnwrap(Decode.decode(jwt)?.title)
+        let cases = [
+            ("tools.transform.explainRegex", "^[a-z]+$", String(localized: "Regex, explained")),
+            ("tools.transform.decode", jwt, jwtTitle),
+        ]
+        for (id, selection, title) in cases {
             let editor = editor(text)
             editor.textView.selectedRange = ns.range(of: selection)
             try selectionTool(editor, id).performWithSender(nil, target: nil)
@@ -147,6 +152,9 @@ final class TextTransformTests: XCTestCase {
             }
             XCTAssertNotNil(editor.presentedViewController, id)
             XCTAssertEqual(editor.textView.text, text, id)
+            let navigation = try XCTUnwrap(editor.presentedViewController as? UINavigationController, id)
+            let result = try XCTUnwrap(navigation.topViewController as? ToolResultViewController, id)
+            XCTAssertEqual(result.title, title, id)
         }
     }
 
@@ -340,7 +348,7 @@ final class TextTransformTests: XCTestCase {
         XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 0, length: 10))
     }
 
-    // MARK: Mixed line endings
+    // MARK: Line endings
 
     private func wait(_ what: String, _ start: (@escaping (Bool) -> Void) -> Void) {
         let done = expectation(description: what)
@@ -370,6 +378,49 @@ final class TextTransformTests: XCTestCase {
 
     private func bytes(_ editor: EditorViewController) throws -> [UInt8] {
         [UInt8](try editor.document.serialized(editor.textView.textStorage.string))
+    }
+
+    func testDecodeNormalizesCRLFThroughUndoRedoAndReopen() throws {
+        let cases: [(TextTool, String)] = [(.base64Decode, "YQ0KYg=="), (.urlDecode, "a%0D%0Ab")]
+        let decodedText = "a\nb\nTAIL\n"
+        let decodedBytes = Array("a\r\nb\r\nTAIL\r\n".utf8)
+        let decodedSelection = NSRange(location: 0, length: 3)
+        for (tool, token) in cases {
+            let original = "\(token)\r\nTAIL\r\n"
+            let originalText = "\(token)\nTAIL\n"
+            let (url, doc, editor) = try opened(original)
+            let undo = try XCTUnwrap(editor.textView.undoManager)
+            let tokenSelection = (originalText as NSString).range(of: token)
+            XCTAssertEqual(doc.lineEnding, .crlf, tool.rawValue)
+            XCTAssertEqual(editor.textView.text, originalText, tool.rawValue)
+            XCTAssertEqual(try bytes(editor), Array(original.utf8), tool.rawValue)
+            editor.textView.selectedRange = tokenSelection
+
+            editor.applyTextTool(tool)
+            XCTAssertEqual(editor.textView.text, decodedText, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, decodedSelection, tool.rawValue)
+            XCTAssertEqual(try bytes(editor), decodedBytes, tool.rawValue)
+
+            undo.undo()
+            XCTAssertEqual(editor.textView.text, originalText, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, tokenSelection, tool.rawValue)
+            XCTAssertEqual(try bytes(editor), Array(original.utf8), tool.rawValue)
+            undo.redo()
+            XCTAssertEqual(editor.textView.text, decodedText, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, decodedSelection, tool.rawValue)
+            XCTAssertEqual(try bytes(editor), decodedBytes, tool.rawValue)
+
+            wait("save \(tool.rawValue)") { doc.save(to: url, for: .forOverwriting, completionHandler: $0) }
+            XCTAssertEqual(editor.textView.text, decodedText, tool.rawValue)
+            XCTAssertEqual([UInt8](try Data(contentsOf: url)), decodedBytes, tool.rawValue)
+            wait("close \(tool.rawValue)") { doc.close(completionHandler: $0) }
+
+            let reopened = TextDocument(fileURL: url)
+            wait("reopen \(tool.rawValue)") { reopened.open(completionHandler: $0) }
+            XCTAssertEqual(reopened.text, decodedText, tool.rawValue)
+            XCTAssertEqual([UInt8](try reopened.serialized(reopened.text)), decodedBytes, tool.rawValue)
+            wait("close reopened \(tool.rawValue)") { reopened.close(completionHandler: $0) }
+        }
     }
 
     /// Trim Trailing Whitespace keeps every line, so a file that mixes

@@ -97,7 +97,7 @@ extension EditorViewController {
         let input = ns.substring(with: range)
         let output: String
         do {
-            output = try TextTools.apply(tool, to: input)
+            output = TextCodec.normalizeLineEndings(try TextTools.apply(tool, to: input))
         } catch {
             let alert = UIAlertController(title: String(localized: "\(tool.displayName) failed"),
                                           message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription,
