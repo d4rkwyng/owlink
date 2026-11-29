@@ -7,13 +7,14 @@ import CedricCore
 /// process (which holds the security-scoped access to the document and any
 /// folder the person granted): the document's folder, a site-root path
 /// (`/images/x.webp`) found by `PreviewRoot`, and the Obsidian vault for
-/// `![[embeds]]`. The page runs no script, so nothing else can ask.
+/// `![[embeds]]`. When page scripts run, only images, fonts and CSS are served.
 @MainActor
 final class PreviewFiles: NSObject, WKURLSchemeHandler {
     var folder: URL?
     var openedRoot: URL?
     var vaultRoot: URL?
     var vault: WikiVault?
+    var scriptOn = false
     /// The rendered page, served at `pageURL` so the document's origin is
     /// `cedric-doc` (see `PreviewScheme`). Nil until a preview has rendered.
     var pageHTML: String?
@@ -45,10 +46,10 @@ final class PreviewFiles: NSObject, WKURLSchemeHandler {
         // Resolving can walk the vault (a bare-name image), so it runs off
         // the main thread with the roots captured now; only the task calls
         // and `stopped` stay on main.
-        let openedRoot = openedRoot, vaultRoot = vaultRoot, vault = vault
+        let openedRoot = openedRoot, vaultRoot = vaultRoot, vault = vault, scriptOn = scriptOn
         let box = PreviewTaskBox(task)
         DispatchQueue.global(qos: .userInitiated).async {
-            let file = PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: false, vault: vault)
+            let file = PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: scriptOn, vault: vault)
             let data = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
             let ext = file?.pathExtension ?? ""
             let mime = PreviewScheme.mimeType(forExtension: ext)
