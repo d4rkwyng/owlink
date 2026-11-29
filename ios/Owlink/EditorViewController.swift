@@ -3396,7 +3396,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             let pct = Int((z * 100).rounded())
             self?.zoomNote(String(localized: "Text \(pct)%"))
         }
-        p.refreshHome = { [weak self] in self?.refreshPreview() }
+        p.onRefreshHome = { [weak self] in self?.refreshPreview() }
         p.onOpenFile = { [weak self] url in self?.openLinked(url) }
         preview = p
         updatePreviewHeader()

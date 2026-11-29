@@ -124,7 +124,7 @@ final class PreviewNavigationTests: XCTestCase {
         XCTAssertTrue(button.isHidden)
         let page = preview.pageURL
         var called = false
-        preview.refreshHome = { called = true }
+        preview.onRefreshHome = { called = true }
         preview.refresh()
         XCTAssertFalse(called)
         XCTAssertEqual(preview.pageURL, page)

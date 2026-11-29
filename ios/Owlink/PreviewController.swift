@@ -148,7 +148,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// on each edit; the probe (real file opens) runs once per folder.
     private var folderAccess: (key: String, readable: Bool)?
     /// The attached editor's own refresh of This Document (see `refresh()`).
-    var refreshHome: (() -> Void)?
+    var onRefreshHome: (() -> Void)?
     /// The open document's latest render (This Document), kept while the
     /// reader is on a linked page so edits don't pull them back.
     private var home: (markdown: String, palette: EditorPalette, document: URL?)?
@@ -338,7 +338,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     /// Rebuilds the current page through the checked local render path.
-    /// This Document goes back through `refreshHome` when the editor set
+    /// This Document goes back through `onRefreshHome` when the editor set
     /// one (its own `refreshPreview()`, as on the Mac: detached previews
     /// are republished, the document's URL is current); a linked page is
     /// read from disk again.
@@ -347,7 +347,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         folderAccess = nil
         vaultKey = nil
         if isHome {
-            if let refreshHome { refreshHome() } else { show(markdown: home.markdown, palette: home.palette) }
+            if let onRefreshHome { onRefreshHome() } else { show(markdown: home.markdown, palette: home.palette) }
         } else {
             displayEntry(keepPlace: true, scrollToFragment: false)
         }
