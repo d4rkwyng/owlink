@@ -276,6 +276,9 @@ public protocol AppInstallFileSystem {
     /// moment is either path empty.
     func swap(_ a: URL, _ b: URL) throws
     func remove(_ url: URL) throws
+    /// Removes the folder at `url` only if nothing is in it (rmdir(2));
+    /// it throws, and removes nothing, when anything is.
+    func removeEmptyFolder(_ url: URL) throws
     /// Moves `url` to the Trash; where it went (nil if unknown).
     @discardableResult func trash(_ url: URL) throws -> URL?
     /// Removes com.apple.quarantine under `url`. The mover only ever
@@ -376,20 +379,24 @@ public struct AppMovePlan: Equatable, Sendable {
 /// already at the destination must be this Owlink (the running app's
 /// bundle identifier and signing team, `destinationRefusal`); anything
 /// else, or anything that can't be read, is refused with nothing copied,
-/// written or trashed.
+/// written or trashed. It is read again at the swap (step 4), whatever
+/// the plan or the first check saw.
 ///  1. copy `source` to a hidden staging bundle beside the destination
 ///     (same volume, so step 4 is a rename);
 ///  2. check the copy is the running app: intact signature, the running
 ///     app's designated requirement and code hash;
 ///  3. remove com.apple.quarantine from the staging copy only;
 ///  4. publish: an existing destination (only the very item the plan saw)
-///     is exchanged with the staging copy in one atomic rename, so the
+///     is checked once more to be this Owlink, right before it is
+///     exchanged with the staging copy in one atomic rename, so the
 ///     installed path always holds a whole app; the displaced old app,
 ///     now at the staging name, goes to the Trash (never deleted) under
 ///     the app's own visible name: it is first renamed into a hidden
 ///     holder folder beside it (the staging name + "-old"), which is
-///     removed once the app has left it. If the holder can't be made or
-///     used, it goes to the Trash from the staging name. With no
+///     removed afterwards only if it is empty (rmdir, never a recursive
+///     delete). If the holder can't be made or the app can't be renamed
+///     into it, the app is not trashed under the hidden name: it stays
+///     where it is and is reported (`replacedLeftBehind`). With no
 ///     destination, an exclusive rename that never overwrites;
 ///  5. the original goes to the Trash when `plan.trashOriginal`, if it is
 ///     still the item the plan saw. A failure here (or in 4's Trash step)
@@ -410,9 +417,10 @@ public struct AppMover {
         public var installed: URL
         /// The original couldn't go to the Trash (a note for the user).
         public var originalLeftBehind: URL? = nil
-        /// The replaced app couldn't go to the Trash and is still here,
-        /// in the hidden holder folder (or under the hidden staging name)
-        /// beside the new install.
+        /// The replaced app didn't go to the Trash (the Trash refused it,
+        /// or it couldn't be given its visible name first) and is still
+        /// here: in the hidden holder folder, or under the hidden staging
+        /// name, beside the new install.
         public var replacedLeftBehind: URL? = nil
     }
 
@@ -434,9 +442,14 @@ public struct AppMover {
         guard plan.destinationExists,
               fs.identity(plan.destination) != nil || fs.exists(plan.destination)
         else { return nil }
-        let found = fs.appIdentity(at: plan.destination)
+        return refusal(forAppAt: plan.destination)
+    }
+
+    /// The app at `destination`, read now, isn't this Owlink.
+    private func refusal(forAppAt destination: URL) -> AppMoveError? {
+        let found = fs.appIdentity(at: destination)
         if Self.isRunningApp(found, running: fs.runningAppIdentity) { return nil }
-        return .destinationNotOwlink(plan.destination, found)
+        return .destinationNotOwlink(destination, found)
     }
 
     /// `replaceExisting`: the user agreed to replace a destination that
@@ -477,6 +490,14 @@ public struct AppMover {
                 dropStaging()
                 throw AppMoveError.destinationChanged(plan.destination)
             }
+            // Read again, here: the copy took a while, and the first check
+            // may have seen another state of this path (its contents
+            // changed in place, or nothing there at that moment). Whatever
+            // is about to be swapped out must be this Owlink.
+            if let refusal = refusal(forAppAt: plan.destination) {
+                dropStaging()
+                throw refusal
+            }
             do { try fs.swap(staging, plan.destination) } catch {
                 dropStaging()
                 throw AppMoveError.replaceFailed(String(describing: error))
@@ -516,26 +537,22 @@ public struct AppMover {
 
     /// Sends the replaced app, now at `staging`, to the Trash as `name`
     /// (the Trash would hide it under the staging name): renamed into a
-    /// hidden holder folder first. Returns where it still is if it
-    /// couldn't go. Nothing but the emptied holder is ever removed.
+    /// hidden holder folder first. Returns where it still is if it didn't
+    /// go: it is never trashed under the hidden name, and nothing is
+    /// deleted. The holder is removed only when empty.
     private func trashReplaced(at staging: URL, named name: String) -> URL? {
         let holder = staging.deletingLastPathComponent()
             .appendingPathComponent(staging.lastPathComponent + "-old", isDirectory: true)
         let named = holder.appendingPathComponent(name, isDirectory: true)
-        var holderMade = false
-        var left: URL?
-        do {
-            try fs.createFolder(holder)
-            holderMade = true
-            try fs.renameExclusive(staging, to: named)
-            do { try fs.trash(named) } catch { left = named }
-        } catch {
-            // No holder, or the app wouldn't go into it: as it is.
-            do { try fs.trash(staging) } catch { left = staging }
+        // No holder of our own (its name may be taken): left as it is.
+        do { try fs.createFolder(holder) } catch { return staging }
+        do { try fs.renameExclusive(staging, to: named) } catch {
+            try? fs.removeEmptyFolder(holder)
+            return !fs.exists(staging) && fs.exists(named) ? named : staging
         }
-        // Our own holder, and only once the app is no longer in it.
-        if holderMade && !fs.exists(named) { try? fs.remove(holder) }
-        return left
+        do { try fs.trash(named) } catch { return named }
+        try? fs.removeEmptyFolder(holder)
+        return nil
     }
 
     /// The shell command that reopens `app` once process `pid` has quit
@@ -572,6 +589,16 @@ public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public func renameExclusive(_ from: URL, to: URL) throws { try Self.renamex(from, to, UInt32(RENAME_EXCL)) }
     public func swap(_ a: URL, _ b: URL) throws { try Self.renamex(a, b, UInt32(RENAME_SWAP)) }
     public func remove(_ url: URL) throws { try fm.removeItem(at: url) }
+    public func removeEmptyFolder(_ url: URL) throws {
+        let rc: Int32 = url.withUnsafeFileSystemRepresentation { p in
+            guard let p else { errno = EINVAL; return -1 }
+            return rmdir(p)
+        }
+        if rc != 0 {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path,
+                                                          NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
+        }
+    }
     @discardableResult public func trash(_ url: URL) throws -> URL? {
         var out: NSURL?
         try fm.trashItem(at: url, resultingItemURL: &out)

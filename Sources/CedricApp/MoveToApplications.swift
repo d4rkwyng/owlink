@@ -88,7 +88,7 @@ enum MoveToApplications {
             NSLog("Owlink: moved; the original at %@ couldn't go to the Trash", left.path)
         }
         if let left = outcome.replacedLeftBehind {
-            NSLog("Owlink: moved; the replaced Owlink, now at %@, couldn't go to the Trash", left.path)
+            NSLog("Owlink: moved; the replaced Owlink was not put in the Trash and is still at %@", left.path)
         }
         relaunch(outcome.installed)
     }
