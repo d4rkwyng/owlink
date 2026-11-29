@@ -394,7 +394,8 @@ func buildMainMenu() -> NSMenu {
 func runApp() {
     LaunchTrace.mark("main")
     DevHooks.verifyDisposableStore()
-    let app = NSApplication.shared
+    // OwlinkApplication: a quit ends the Move to Applications sheet first.
+    let app = OwlinkApplication.shared
     LaunchTrace.mark("nsapp")
     let delegate = AppDelegate()
     app.delegate = delegate
