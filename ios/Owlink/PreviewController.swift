@@ -71,6 +71,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// Folder-access probe for this document and grant. Preview refreshes
     /// on each edit; the probe (real file opens) runs once per folder.
     private var folderAccess: (key: String, readable: Bool)?
+    /// The attached editor can have edits newer than the last preview snapshot.
+    var currentMarkdown: (() -> String?)?
     /// The open document's latest render (This Document), kept while the
     /// reader is on a linked page so edits don't pull them back.
     private var home: (markdown: String, palette: EditorPalette, document: URL?)?
@@ -202,8 +204,21 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     func show(markdown: String, palette: EditorPalette) {
         loadViewIfNeeded()
         home = (markdown, palette, documentURL)
+        updateNav()
         guard isHome else { return }
         render(.markdown(markdown), palette: palette, document: documentURL, rootOverride: nil, keepPlace: true)
+    }
+
+    /// Rebuilds the current page through the checked local render path.
+    func refresh() {
+        guard !showingCSV, let home else { return }
+        folderAccess = nil
+        vaultKey = nil
+        if isHome {
+            show(markdown: currentMarkdown?() ?? home.markdown, palette: home.palette)
+        } else {
+            displayEntry(keepPlace: true, scrollToFragment: false)
+        }
     }
 
     /// The front matter block's state is kept when the preview goes too.
@@ -220,10 +235,13 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// Renders `source` for `document` (its folder is the page's base) in
     /// the local preview: scripts stripped, the strict CSP, JavaScript off.
     private func render(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
+        generation += 1
+        let gen = generation
         // The front matter block as the reader left it on the page now
         // (a tap opens or closes it), kept for this render and the next.
         recordFrontMatterState { [weak self] in
-            self?.renderNow(source, palette: palette, document: document, rootOverride: rootOverride, keepPlace: keepPlace)
+            guard let self, self.generation == gen else { return }
+            self.renderNow(source, palette: palette, document: document, rootOverride: rootOverride, keepPlace: keepPlace)
         }
     }
 
@@ -276,11 +294,13 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     """
 
     private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
-        showingCSV = false
+        if showingCSV {
+            showingCSV = false
+            updateNav()
+        }
         csv?.view.isHidden = true
         web.isHidden = false
         csvPalette = palette
-        generation += 1
         let gen = generation
         web.backgroundColor = UIColor(hex: palette.background)
         let folder = document?.deletingLastPathComponent().standardizedFileURL
@@ -897,7 +917,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         homeFraction = loaded ? liveFraction : pendingFraction
     }
 
-    private func displayEntry(keepPlace: Bool) {
+    private func displayEntry(keepPlace: Bool, scrollToFragment: Bool = true) {
         loadViewIfNeeded()
         pendingAnchor = nil
         switch history[historyIndex] {
@@ -928,7 +948,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                    rootOverride: root, keepPlace: keepPlace)
             // Scrolled to once this render's page has loaded (also on Back,
             // Forward and a folder-grant refresh), ahead of the place above.
-            pendingAnchor = fragment.map { ($0, generation) }
+            if scrollToFragment { pendingAnchor = fragment.map { ($0, generation) } }
         }
         updateNav()
     }
@@ -989,9 +1009,11 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     // MARK: Navigation bar (Back, Forward, This Document)
 
-    /// Leading top corner, once a link has been followed (also in a
-    /// detached preview, where the trailing header is hidden).
+    /// Leading top corner, also in a detached preview. History buttons
+    /// appear after the first link, while Refresh is available on the first page.
+    private let navControls = UIStackView()
     private let navBar = UIStackView()
+    private let refreshButton = UIButton(configuration: .gray())
     private let backButton = UIButton(configuration: .gray())
     private let forwardButton = UIButton(configuration: .gray())
     private let homeButton = UIButton(configuration: .gray())
@@ -999,11 +1021,15 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func setUpNavBar(in container: UIView) {
         navBar.axis = .horizontal
         navBar.spacing = 6
-        navBar.translatesAutoresizingMaskIntoConstraints = false
+        navControls.axis = .horizontal
+        navControls.spacing = navBar.spacing
+        navControls.translatesAutoresizingMaskIntoConstraints = false
+        navControls.addArrangedSubview(navBar)
         let buttons: [(UIButton, String, String, String, String?)] = [
             (backButton, "chevron.backward", "preview.nav.back", String(localized: "Back"), nil),
             (forwardButton, "chevron.forward", "preview.nav.forward", String(localized: "Forward"), nil),
             (homeButton, "house", "preview.nav.home", String(localized: "This Document"), String(localized: "Return to this document")),
+            (refreshButton, "arrow.clockwise", "preview.nav.refresh", String(localized: "Refresh Preview"), nil),
         ]
         for (b, symbol, id, label, hint) in buttons {
             var c = b.configuration ?? .gray()
@@ -1019,21 +1045,23 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             b.largeContentTitle = label
             b.showsLargeContentViewer = true
             b.pointerStyleProvider = { button, _, _ in UIPointerStyle(effect: .highlight(UITargetedPreview(view: button))) }
-            navBar.addArrangedSubview(b)
+            (b === refreshButton ? navControls : navBar).addArrangedSubview(b)
         }
         backButton.addAction(UIAction { [weak self] _ in self?.goBack() }, for: .primaryActionTriggered)
         forwardButton.addAction(UIAction { [weak self] _ in self?.goForward() }, for: .primaryActionTriggered)
         homeButton.addAction(UIAction { [weak self] _ in self?.goHome() }, for: .primaryActionTriggered)
-        container.addSubview(navBar)
+        refreshButton.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .primaryActionTriggered)
+        container.addSubview(navControls)
         let g = container.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            navBar.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
-            navBar.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 10),
-            navBar.trailingAnchor.constraint(lessThanOrEqualTo: header.leadingAnchor, constant: -8),
+            navControls.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+            navControls.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 10),
+            navControls.trailingAnchor.constraint(lessThanOrEqualTo: header.leadingAnchor, constant: -8),
         ])
         updateNav()
     }
 
+    /// Whether the history buttons are visible.
     var navBarVisible: Bool { !navBar.isHidden }
     /// The bar's frame in the local web view's coordinates (for tests).
     var navBarFrameInWeb: CGRect { view.layoutIfNeeded(); return navBar.convert(navBar.bounds, to: web) }
@@ -1042,7 +1070,9 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         backButton.isEnabled = canGoBack
         forwardButton.isEnabled = canGoForward
         homeButton.isEnabled = !isHome
-        navBar.isHidden = showingCSV || history.count < 2
+        navBar.isHidden = history.count < 2
+        refreshButton.isHidden = showingCSV || home == nil
+        navControls.isHidden = showingCSV || (navBar.isHidden && refreshButton.isHidden)
         onNavigationChange?()
     }
 

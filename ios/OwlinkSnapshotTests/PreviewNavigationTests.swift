@@ -58,6 +58,111 @@ final class PreviewNavigationTests: XCTestCase {
         return try XCTUnwrap(URL(string: relative, relativeTo: page)?.absoluteURL)
     }
 
+    // MARK: Refresh Preview
+
+    private func waitForPage(_ preview: PreviewController, after previous: URL? = nil) async throws {
+        try await waitFor("fresh page loaded") {
+            guard let page = preview.pageURL else { return false }
+            return page != previous && preview.web.url == page && !preview.web.isLoading && preview.expectedPageURL == nil
+        }
+    }
+
+    func testRefreshThisDocumentKeepsScrollHistoryAndDrawDiagrams() async throws {
+        let (root, doc) = try tree()
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        let paragraphs = (1...80).map { "Paragraph \($0)." }.joined(separator: "\n\n")
+        preview.show(markdown: paragraphs, palette: EditorPalettes.light)
+        try await waitForPage(preview)
+        let homePage = try XCTUnwrap(preview.pageURL)
+        preview.handleLink(try link("other.md", in: root), command: false)
+        try await waitForPage(preview, after: homePage)
+        let linkedPage = try XCTUnwrap(preview.pageURL)
+        preview.goBack()
+        try await waitForPage(preview, after: linkedPage)
+        let beforeDiagrams = try XCTUnwrap(preview.pageURL)
+        preview.drawDiagramsAndMath = true
+        try await waitForPage(preview, after: beforeDiagrams)
+        preview.scrollFraction = 0.55
+        let fraction = preview.scrollFraction
+        XCTAssertEqual(fraction, 0.55, accuracy: 0.03)
+        let history = preview.history
+        let index = preview.historyIndex
+        let beforeRefresh = try XCTUnwrap(preview.pageURL)
+        preview.currentMarkdown = { "# Live editor text\n\n" + paragraphs }
+
+        let button = try XCTUnwrap(find("preview.nav.refresh", in: preview.view) as? UIButton)
+        XCTAssertEqual(button.accessibilityLabel, "Refresh Preview")
+        XCTAssertFalse(button.isHidden)
+        button.sendActions(for: .primaryActionTriggered)
+        try await waitForPage(preview, after: beforeRefresh)
+        try await waitFor("scroll restored") { abs(preview.scrollFraction - fraction) < 0.03 }
+        XCTAssertTrue(preview.servedPageHTML?.contains("Live editor text") == true)
+        XCTAssertEqual(preview.history, history)
+        XCTAssertEqual(preview.historyIndex, index)
+        XCTAssertTrue(preview.canGoForward)
+        XCTAssertTrue(preview.drawDiagramsAndMath)
+    }
+
+    func testRefreshLinkedPageRereadsFileAndImage() async throws {
+        let (root, doc) = try tree()
+        let file = root.appendingPathComponent("other.md")
+        let image = root.appendingPathComponent("refresh.png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func writeImage(width: Int) throws {
+            let size = CGSize(width: CGFloat(width), height: 10)
+            let data = UIGraphicsImageRenderer(size: size, format: format).pngData {
+                $0.fill(CGRect(origin: .zero, size: size))
+            }
+            try data.write(to: image, options: .atomic)
+        }
+        try writeImage(width: 20)
+        try "# Original\n\n![Image](refresh.png)".write(to: file, atomically: true, encoding: .utf8)
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        preview.show(markdown: "# Home", palette: EditorPalettes.light)
+        try await waitForPage(preview)
+        let homePage = try XCTUnwrap(preview.pageURL)
+        preview.handleLink(try link("other.md", in: root), command: false)
+        try await waitForPage(preview, after: homePage)
+        let original = try XCTUnwrap(preview.pageURL)
+        let history = preview.history
+        let index = preview.historyIndex
+        func imageWidth() async throws -> Int? {
+            let width = try await preview.web.callAsyncJavaScript(
+                "return document.images[0]?.naturalWidth", arguments: [:], in: nil, contentWorld: .defaultClient)
+            return (width as? NSNumber)?.intValue
+        }
+        let originalWidth = try await imageWidth()
+        XCTAssertEqual(originalWidth, 20)
+        XCTAssertTrue(preview.servedPageHTML?.contains("Original") == true)
+
+        try writeImage(width: 40)
+        try "# Updated\n\n![Image](refresh.png)".write(to: file, atomically: true, encoding: .utf8)
+        preview.refresh()
+        try await waitForPage(preview, after: original)
+        let updatedWidth = try await imageWidth()
+        XCTAssertEqual(updatedWidth, 40)
+        XCTAssertTrue(preview.servedPageHTML?.contains("Updated") == true)
+        XCTAssertEqual(preview.history, history)
+        XCTAssertEqual(preview.historyIndex, index)
+    }
+
+    func testRefreshWithoutDocumentDoesNothing() throws {
+        let preview = PreviewController()
+        preview.refresh()
+        XCTAssertFalse(preview.isViewLoaded)
+        preview.loadViewIfNeeded()
+        preview.refresh()
+        let button = try XCTUnwrap(find("preview.nav.refresh", in: preview.view))
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(preview.pageURL)
+        XCTAssertEqual(preview.history, [.home])
+    }
+
     // MARK: One web view
 
     /// 0.5.2 S1: the isolated browser is gone. The preview holds one web
@@ -951,6 +1056,7 @@ final class PreviewNavigationTests: XCTestCase {
         preview.handleLink(try link("other.md", in: root), command: false)
         XCTAssertFalse(preview.isHome)
         XCTAssertTrue(preview.navBarVisible, "the nav bar shows in a detached preview too")
+        XCTAssertEqual(find("preview.nav.refresh", in: preview.view)?.accessibilityLabel, "Refresh Preview")
         // Its next snapshot (the editor typing) leaves the reader there.
         viewer.show(DetachedPreviews.Snapshot(url: doc, markdown: "[o](other.md) typed", palette: EditorPalettes.light))
         XCTAssertFalse(preview.isHome)

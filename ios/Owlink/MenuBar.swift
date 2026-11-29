@@ -255,6 +255,8 @@ enum MenuBar {
                                    input: "p", modifierFlags: [.command, .shift])
         let focus = UIKeyCommand(title: String(localized: "Focus Preview"), action: #selector(EditorViewController.toggleFocusPreview),
                                  input: "p", modifierFlags: [.command, .alternate])
+        let refresh = UIKeyCommand(title: String(localized: "Refresh Preview"), action: #selector(EditorViewController.refreshPreviewMenu),
+                                   input: "r", modifierFlags: [.command, .alternate])
         let bigger = UIKeyCommand(title: String(localized: "Bigger"), action: #selector(EditorViewController.biggerFont),
                                   input: "+", modifierFlags: .command)
         let bigger2 = UIKeyCommand(title: String(localized: "Bigger"), action: #selector(EditorViewController.biggerFont),
@@ -264,7 +266,7 @@ enum MenuBar {
                                    input: "-", modifierFlags: .command)
         let actual = UIKeyCommand(title: String(localized: "Actual Size"), action: #selector(EditorViewController.actualSizeFont),
                                   input: "0", modifierFlags: .command)
-        for k in [preview, focus, bigger, bigger2, smaller, actual] { k.wantsPriorityOverSystemBehavior = true }
+        for k in [preview, focus, refresh, bigger, bigger2, smaller, actual] { k.wantsPriorityOverSystemBehavior = true }
         let wrap = UIKeyCommand(title: String(localized: "Wrap Lines"), action: #selector(EditorViewController.toggleWrap),
                                 input: "w", modifierFlags: [.command, .alternate])
         let detach = UICommand(title: String(localized: "Open Preview in New Window"),
@@ -274,7 +276,7 @@ enum MenuBar {
         let invisibles = UICommand(title: AppSettings.showInvisibles ? String(localized: "Hide Invisibles") : String(localized: "Show Invisibles"),
                                    action: #selector(EditorViewController.toggleInvisibles))
         let statistics = UICommand(title: String(localized: "Show Statistics"), action: #selector(EditorViewController.showStatistics))
-        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [preview, focus, detach, bigger, bigger2, smaller, actual, wrap, invisibles, contextBar, statistics]), place: .startOf(.view)))
+        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [preview, focus, detach, refresh, bigger, bigger2, smaller, actual, wrap, invisibles, contextBar, statistics]), place: .startOf(.view)))
         let writing = UIMenu(title: String(localized: "Writing Mode"), children: [
             UICommand(title: String(localized: "Typewriter Scrolling"), action: #selector(EditorViewController.toggleTypewriter)),
             UICommand(title: String(localized: "Focus"), action: #selector(EditorViewController.toggleWritingFocus)),
