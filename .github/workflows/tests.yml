@@ -160,17 +160,30 @@ jobs:
       - name: Ad-hoc sign for the launch check (CI only)
         run: Scripts/sign-adhoc.sh dist/Owlink.app
 
-      # Screenshots every 3 s while the launch check runs, and the windows
+      # Screenshots every 2 s while the launch check runs, and the windows
       # System Events can see, so a prompt that stops Owlink from quitting
       # is seen on the artifact, not guessed.
       - name: Launch check (release gate)
         run: |
           mkdir -p ci-launch
           (
-            for i in $(seq 1 60); do
-              screencapture -x -t jpg "ci-launch/shot-$(printf %02d "$i").jpg" 2>>ci-launch/screencapture.err || true
+            for i in $(seq 1 90); do
+              shot="ci-launch/shot-$(printf %02d "$i").jpg"
+              screencapture -x -t jpg "$shot" 2>>ci-launch/screencapture.err || true
               { date +%T; osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose background only is false)' 2>&1; } >> ci-launch/windows.txt || true
-              sleep 3
+              # Sheets on Owlink's windows (accessibility): 0 when it has none,
+              # and the shot taken with one up is kept as the proof.
+              n=$(osascript -e 'tell application "System Events" to tell process "Cedric"' \
+                             -e 'set n to 0' \
+                             -e 'repeat with w in windows' \
+                             -e 'set n to n + (count of sheets of w)' \
+                             -e 'end repeat' \
+                             -e 'return n' \
+                             -e 'end tell' 2>&1 | tr -d '\n')
+              case "$n" in ''|*[!0-9]*) n=none ;; esac   # the app isn't running: osascript's error text
+              echo "$(date +%T) sheets=$n" >> ci-launch/sheets.txt
+              case "$n" in [1-9]*) [ -e ci-launch/sheet-over-window.jpg ] || cp "$shot" ci-launch/sheet-over-window.jpg ;; esac
+              sleep 2
             done
           ) &
           SHOTS=$!
@@ -179,6 +192,19 @@ jobs:
           rc=${PIPESTATUS[0]}
           kill "$SHOTS" 2>/dev/null
           exit "$rc"
+
+      # Launch check passing is not enough: it would also pass if the prompt
+      # silently never appeared. The prompt is a sheet on the window (not an
+      # app-modal alert, which blocks Quit), so the accessibility listing
+      # must have shown one at some sample, and the shot of it is kept.
+      - name: Move to Applications prompt shows as a sheet
+        run: |
+          echo "sheet samples:"; cut -d' ' -f2 ci-launch/sheets.txt | sort | uniq -c
+          if [ ! -e ci-launch/sheet-over-window.jpg ] || ! grep -Eq 'sheets=[1-9][0-9]*$' ci-launch/sheets.txt; then
+            echo "::error::no sheet was seen on an Owlink window during the launch check: the Move to Applications prompt did not appear (or is not a sheet)"
+            exit 1
+          fi
+          echo "sheet seen; proof: ci-launch/sheet-over-window.jpg"
 
       - name: Keep the launch check's screenshots
         if: always()
