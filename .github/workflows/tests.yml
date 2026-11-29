@@ -1,13 +1,15 @@
 name: Tests
 
-# Runs the unit tests (Scripts/test.sh) on pushes to main and release
-# branches and on pull requests, so a failing test shows up before a release
-# tag is pushed (the Release workflow runs them again). No secrets, no
-# signing, read-only token. Docs-only changes don't trigger it.
+# Runs the unit tests (Scripts/test.sh) on pushes to main, release and
+# ios/** branches and on pull requests, so a failing test shows up before a
+# release tag is pushed (the Release workflow runs them again). The ios-test
+# job also builds the iOS app (ios/Owlink.xcodeproj) and runs the package's
+# tests on an iOS Simulator. No secrets, no signing, read-only token.
+# Docs-only changes don't trigger it.
 
 on:
   push:
-    branches: [main, "release-*", "release/**"]
+    branches: [main, "release-*", "release/**", "ios/**"]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
@@ -105,3 +107,90 @@ jobs:
 
       - name: Tests
         run: Scripts/test.sh
+
+  ios-test:
+    # Owlink for iPhone and iPad (ios/Owlink.xcodeproj) on an iOS Simulator.
+    # build-for-testing compiles the app and all four test targets, then only
+    # OwlinkCoreTests and OwlinkAITests run (the package's own tests, on the
+    # simulator). OwlinkUITests and OwlinkSnapshotTests need a simulator that
+    # draws (README-ios.md, "Building and testing on this Mac"); they are
+    # still compiled here, so they cannot rot. No signing
+    # (CODE_SIGNING_ALLOWED=NO) and no secrets. The "Fetch llama (device)"
+    # build phase only runs for iphoneos, so it does not run for the
+    # simulator. Xcode is picked with DEVELOPER_DIR, never xcode-select.
+    # xcode-27, not macos-26: the app uses iOS 27.0 and 27.1 UIKit APIs
+    # (UIBarButtonItem.visibilityPriority, UIView.reservedRegions), and
+    # #available only guards at run time, so the declarations must be in the
+    # SDK: it needs the iOS 27.1+ SDK, which macos-26's Xcode 26.6 (iOS 26.5
+    # SDK) lacks. Xcode 27.2 (iOS 27.2 SDK and simulator) matches the fleet
+    # Mac Studio (actions/runner-images, xcode-27 readme).
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          echo "iOS Simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcrun simctl list runtimes
+
+      # The project references the local package at "..", which pulls
+      # llama.cpp's XCFramework, a SwiftPM binary target (a 65 MB zip from
+      # github.com/ggml-org/llama.cpp releases). Same global cache and key
+      # as the jobs above: Package.swift pins the URL and checksum.
+      - name: Cache SwiftPM binary artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/artifacts
+          key: spm-artifacts-${{ runner.os }}-${{ hashFiles('Package.swift') }}
+
+      # The binary-target fetch has hung before (a stalled download, no
+      # error). Each try gets 5 minutes, then it is killed and retried.
+      - name: Resolve packages (timeout and retry)
+        timeout-minutes: 20
+        run: |
+          for i in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 300 xcodebuild -resolvePackageDependencies -project ios/Owlink.xcodeproj -scheme Owlink -derivedDataPath build/dd; then
+              ls ~/Library/Caches/org.swift.swiftpm/artifacts || true
+              exit 0
+            fi
+            echo "::warning::xcodebuild -resolvePackageDependencies: try $i failed or took over 5 minutes"
+            sleep 15
+          done
+          echo "::error::xcodebuild -resolvePackageDependencies failed 3 times (the llama.cpp binary target?)"
+          exit 1
+
+      # Raw xcodebuild output on purpose (no xcpretty or xcbeautify), so
+      # compiler errors, test counts and failing test names are in the log
+      # verbatim.
+      - name: Build for testing (app and all four test targets)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project ios/Owlink.xcodeproj -scheme Owlink \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Tests (OwlinkCoreTests and OwlinkAITests)
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project ios/Owlink.xcodeproj -scheme Owlink \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -derivedDataPath build/dd \
+            -resultBundlePath build/ios-tests.xcresult \
+            -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ios-tests-xcresult
+          path: build/ios-tests.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
