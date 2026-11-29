@@ -42,12 +42,15 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         /// an error that arrives first discards the buffer, so the delegate
         /// never sees those bytes. A real dropped connection comes after
         /// bytes the app has already received, which is what the test is
-        /// about. No deadline drops "as if ready": a 5 s one did, and a
-        /// starved runner (every downloader test took ~55 s, CI run
-        /// 46281721263) had delivered nothing by then, so the partial was
-        /// empty. If this is still false after 60 s the load ends and
-        /// `gaveUp` reports it, so a client that never writes fails the
-        /// test instead of hanging it.
+        /// about. The double has no deadline of its own: a 5 s one dropped
+        /// "as if ready", and a starved runner (every downloader test took
+        /// ~55 s, CI run 46281721263) had delivered nothing by then, so
+        /// the partial was empty. The wait ends only when this is true or
+        /// the load is stopped. What bounds it is URLSession's request
+        /// timeout (ModelDownloader's own setting): a client that never
+        /// writes goes idle, URLSession stops the load, and
+        /// `stoppedUnready` reports it, so the test fails instead of
+        /// hanging.
         var dropWhen: (@Sendable () -> Bool)?
         /// Stop sending after this many bytes until the test sets it to nil
         /// (`update`) or the task stops (pause, cancel); at most 60 s. A
@@ -60,13 +63,14 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var blobs: [String: Blob] = [:]
     nonisolated(unsafe) private static var log: [String: [String?]] = [:]   // path → Range headers seen
-    nonisolated(unsafe) private static var unready: Set<String> = []        // paths whose `dropWhen` never came true
+    nonisolated(unsafe) private static var unready: Set<String> = []        // paths stopped while `dropWhen` was still false
 
     static func serve(_ path: String, _ blob: Blob) { lock.withLock { blobs[path] = blob } }
     static func update(_ path: String, _ f: (inout Blob) -> Void) { lock.withLock { if var b = blobs[path] { f(&b); blobs[path] = b } } }
     static func ranges(_ path: String) -> [String?] { lock.withLock { log[path] ?? [] } }
-    /// True when a `dropWhen` wait ran out: the client never took the bytes.
-    static func gaveUp(_ path: String) -> Bool { lock.withLock { unready.contains(path) } }
+    /// True when a load was stopped while it still waited for `dropWhen`:
+    /// the client never took the bytes.
+    static func stoppedUnready(_ path: String) -> Bool { lock.withLock { unready.contains(path) } }
 
     static var configuration: URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
@@ -75,6 +79,7 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private let stopped = Box(false)
+    private let awaitingDrop = Box(false)   // inside the `dropWhen` wait; guarded by `lock`
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -88,6 +93,7 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         }
         let client = self.client
         let stopped = self.stopped
+        let awaitingDrop = self.awaitingDrop
         let me = UncheckedRef(self)
         guard let blob else {
             let r = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
@@ -120,11 +126,15 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
                 }
                 if let drop = blob.dropAfter, sent >= drop {
                     if let ready = blob.dropWhen {
-                        let deadline = Date().addingTimeInterval(60)
-                        while !ready(), !stopped.value, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+                        // No deadline here: only `ready` or a stop ends the
+                        // wait. `stopLoading` records a stop that comes first.
+                        Self.lock.withLock { awaitingDrop.mutate { $0 = true } }
+                        while !stopped.value {
+                            if ready() { break }
+                            Thread.sleep(forTimeInterval: 0.001)
+                        }
+                        Self.lock.withLock { awaitingDrop.mutate { $0 = false } }
                         if stopped.value { return }
-                        // Not a drop "as if ready": the test fails on `gaveUp`.
-                        if !ready() { Self.lock.withLock { _ = Self.unready.insert(url.path) } }
                     }
                     client?.urlProtocol(me.value, didFailWithError: URLError(.networkConnectionLost))
                     return
@@ -138,7 +148,13 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    override func stopLoading() { stopped.mutate { $0 = true } }
+    override func stopLoading() {
+        let path = request.url?.path
+        Self.lock.withLock {
+            if awaitingDrop.value, let path { Self.unready.insert(path) }
+            stopped.mutate { $0 = true }
+        }
+    }
 }
 
 func randomBlob(_ n: Int) -> Data {
@@ -376,7 +392,7 @@ func randomBlob(_ n: Int) -> Data {
         let dl = downloader(dir)
         try await dl.start(model)
         let s = await dl.waitUntilSettled(model)
-        #expect(!BlobProtocol.gaveUp(model.url.path), "the downloader wrote nothing in 60 s")
+        #expect(!BlobProtocol.stoppedUnready(model.url.path), "the downloader wrote nothing before the request timed out")
         guard case .failed(.transport) = s else { Issue.record("expected transport failure, got \(s)"); return }
         let kept = store.partialBytes(model)
         #expect(kept > 0 && kept <= 40_960)
