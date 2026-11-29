@@ -128,8 +128,17 @@ extension EditorViewController {
             if edits.count > 1 { storage.beginEditing() }
             for (i, edit) in edits.enumerated().reversed() {
                 let newLength = (edit.replacement as NSString).length
+                // A mixed file's breaks through an edit that keeps every
+                // line (Trim Trailing Whitespace): each stays as it was, as
+                // on the Mac (replaceAsOneStep), not the most common kind.
+                let keptBreaks = document.keptLineBreaks(in: edit.range, of: storage.string as NSString,
+                                                         replacement: edit.replacement)
                 removedBreaks[i] = document.noteTextReplacement(edit.range, newLength: newLength)
                 storage.replaceCharacters(in: edit.range, with: edit.replacement)
+                if let keptBreaks {
+                    document.placeLineBreaks(keptBreaks, newlinesIn: NSRange(location: edit.range.location, length: newLength),
+                                             in: storage.string as NSString)
+                }
                 if let restoringBreaks, i < restoringBreaks.count, !restoringBreaks[i].isEmpty {
                     document.restoreLineBreaks(restoringBreaks[i], at: edit.range.location,
                                                within: NSRange(location: edit.range.location, length: newLength),

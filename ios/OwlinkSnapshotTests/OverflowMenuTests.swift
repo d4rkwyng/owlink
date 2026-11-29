@@ -81,6 +81,30 @@ final class OverflowMenuTests: XCTestCase {
         XCTAssertTrue(preview.contains("Preview"), "\(name): no Preview toggle in the Preview submenu: \(preview)", file: file, line: line)
     }
 
+    func testPreviewTrustActionsAreNamedAndReflectTheirState() throws {
+        let editor = markdownEditor(width: .compact)
+        if editor.previewOn { editor.togglePreview() }
+        let ids = ["editor.menu.allowJavaScript", "editor.menu.allowNetwork"]
+        XCTAssertTrue(actions(editor.moreMenuItems()).allSatisfy { !ids.contains($0.accessibilityIdentifier ?? "") })
+        editor.togglePreview()
+        let titles = ["Allow JavaScript in Preview", "Allow Network in Preview"]
+        for (id, title) in zip(ids, titles) {
+            let menu = overflowMenu(editor, collapsed: true)
+            XCTAssertEqual(flatten(menu).filter { $0.title == title }.map(\.path), [["Preview"]])
+            let action = try XCTUnwrap(actions(menu.children).first { $0.accessibilityIdentifier == id })
+            XCTAssertEqual(action.title, title)
+            XCTAssertEqual(action.state, .off)
+            XCTAssertTrue(action.subtitle?.contains("Off by default") == true)
+        }
+
+        editor.togglePreviewJavaScript()
+        editor.togglePreviewNetwork()
+        for id in ids {
+            let action = try XCTUnwrap(actions(editor.moreMenuItems()).first { $0.accessibilityIdentifier == id })
+            XCTAssertEqual(action.state, .on)
+        }
+    }
+
     func testIPhoneCompactMenuHasNoDuplicates() {
         let editor = markdownEditor(width: .compact)
         XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.togglePreview), withSender: nil))

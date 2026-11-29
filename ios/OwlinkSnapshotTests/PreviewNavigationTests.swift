@@ -1,6 +1,8 @@
 import XCTest
 import UIKit
 import WebKit
+import Network
+import os
 import CedricCore
 
 /// In-preview link navigation: the local preview's policy (the shared
@@ -193,8 +195,7 @@ final class PreviewNavigationTests: XCTestCase {
 
     /// No page JavaScript or network for the local preview, whatever the
     /// way a page got there: a link, Back, Forward, This Document, or the
-    /// document re-rendered after a change on disk (Mac 92f1c7e, 4c5bbfe:
-    /// iOS has no JavaScript/Network switch, so there is nothing to restore).
+    /// document re-rendered after a change on disk with default settings.
     func testJavaScriptAndNetworkStayOffAcrossNavigationAndReloads() async throws {
         let (root, doc) = try tree()
         let preview = PreviewController()
@@ -224,6 +225,214 @@ final class PreviewNavigationTests: XCTestCase {
         preview.goHome()
         try await waitFor("This Document") { preview.servedPageHTML?.contains("Changed") == true }
         try await check("This Document after a reload")
+    }
+
+    func testPreviewTrustIsOffForLinksAndRestoredAtHome() async throws {
+        let (root, doc) = try tree()
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        XCTAssertFalse(preview.allowJavaScript)
+        XCTAssertFalse(preview.allowNetwork)
+        preview.allowJavaScript = true
+        preview.allowNetwork = true
+        preview.show(markdown: "# Home", palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        XCTAssertTrue(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertFalse(preview.networkRulesInstalled)
+
+        preview.handleLink(try link("page.html", in: root), command: false)
+        try await waitForLoad(preview)
+        XCTAssertFalse(preview.allowJavaScript)
+        XCTAssertFalse(preview.allowNetwork)
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertTrue(preview.networkRulesInstalled)
+
+        let linkedPage = preview.pageURL
+        preview.goHome()
+        try await waitForLoad(preview, replacing: linkedPage)
+        XCTAssertTrue(preview.allowJavaScript)
+        XCTAssertTrue(preview.allowNetwork)
+        XCTAssertTrue(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertFalse(preview.networkRulesInstalled)
+
+        preview.documentURL = root.appendingPathComponent("other.md")
+        preview.show(markdown: "# Other", palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        XCTAssertFalse(preview.allowJavaScript)
+        XCTAssertFalse(preview.allowNetwork)
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertTrue(preview.networkRulesInstalled)
+    }
+
+    func testReloadClearsHomeTrustWhileShowingALinkedPage() async throws {
+        let (root, url) = try tree()
+        let doc = TextDocument(fileURL: url)
+        doc.language.choose(.markdown)
+        doc.text = "# Home"
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        host(editor)
+        if !editor.previewOn { editor.togglePreview() }
+        let preview = try XCTUnwrap(editor.preview)
+        editor.togglePreviewJavaScript()
+        editor.togglePreviewNetwork()
+        XCTAssertTrue(preview.allowJavaScript)
+        XCTAssertTrue(preview.allowNetwork)
+        try await waitForLoad(preview)
+        preview.handleLink(try link("page.html", in: root), command: false)
+        try await waitForLoad(preview)
+        XCTAssertFalse(preview.isHome)
+        let linkedPage = preview.pageURL
+
+        let replacement = "# Reloaded\n\n<script>document.title = 'ran'</script>"
+        try replacement.write(to: url, atomically: true, encoding: .utf8)
+        try doc.load(fromContents: Data(contentsOf: url), ofType: nil)
+        try await waitFor("editor reload") { editor.textView.text == replacement }
+        preview.goHome()
+        try await waitForLoad(preview, replacing: linkedPage)
+        XCTAssertFalse(preview.allowJavaScript)
+        XCTAssertFalse(preview.allowNetwork)
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertTrue(preview.networkRulesInstalled)
+        XCTAssertTrue(preview.servedPageHTML?.contains("Reloaded") == true)
+        XCTAssertFalse(preview.servedPageHTML?.contains("<script") == true)
+    }
+
+    func testPageScriptRunsOnlyWhenJavaScriptIsAllowed() async throws {
+        let (_, doc) = try tree()
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        preview.show(markdown: "# Home\n\n<script>document.title=\"ran\"</script>", palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        let initialTitle = preview.web.title
+        XCTAssertNotEqual(initialTitle, "ran")
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertFalse(preview.servedPageHTML?.contains("<script") == true)
+
+        let first = preview.pageURL
+        preview.allowJavaScript = true
+        try await waitForLoad(preview, replacing: first)
+        XCTAssertTrue(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        XCTAssertEqual(preview.web.title, "ran")
+        XCTAssertTrue(preview.networkRulesInstalled)
+
+        preview.allowJavaScript = false
+        try await waitForLoad(preview)
+        XCTAssertEqual(preview.web.title, initialTitle)
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    }
+
+    func testNetworkSwitchControlsImageRequestsAndBlocksScriptFetchWhenOff() async throws {
+        let (_, doc) = try tree()
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        let requests = OSAllocatedUnfairLock(initialState: 0)
+        let ready = OSAllocatedUnfairLock(initialState: false)
+        let queue = DispatchQueue(label: "owlink.preview-network-test")
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { ready.withLock { $0 = true } }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                guard let data, !data.isEmpty else { connection.cancel(); return }
+                requests.withLock { $0 += 1 }
+                let response = Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8)
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        try await waitFor("loopback listener", timeout: 5) { ready.withLock { $0 } }
+        let port = try XCTUnwrap(listener.port).rawValue
+        let base = "http://127.0.0.1:\(port)"
+
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        let images = """
+        ![x](\(base)/a.png)
+
+        <img src="\(base)/b.png">
+        """
+        preview.show(markdown: images, palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(requests.withLock { $0 }, 0)
+        XCTAssertTrue(preview.networkRulesInstalled)
+
+        let first = preview.pageURL
+        preview.allowJavaScript = true
+        preview.show(markdown: """
+        <script>
+        fetch("\(base)/fetch").then(() => document.title = "settled", () => document.title = "settled");
+        </script>
+        """, palette: EditorPalettes.light)
+        try await waitForLoad(preview, replacing: first)
+        try await waitFor("fetch settled", timeout: 5) { preview.web.title == "settled" }
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(requests.withLock { $0 }, 0)
+        XCTAssertTrue(preview.networkRulesInstalled)
+
+        preview.allowJavaScript = false
+        preview.allowNetwork = true
+        preview.show(markdown: images, palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        try await waitFor("loopback image request", timeout: 5) { requests.withLock { $0 } > 0 }
+        XCTAssertFalse(preview.networkRulesInstalled)
+        XCTAssertFalse(preview.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+    }
+
+    func testTrustedPreviewLinkAndScriptClickRequireConfirmation() async throws {
+        let (_, doc) = try tree()
+        let preview = PreviewController()
+        host(preview)
+        var opened: [URL] = []
+        preview.openExternal = { opened.append($0) }
+        preview.documentURL = doc
+        preview.allowJavaScript = true
+        preview.allowNetwork = true
+        let url = try XCTUnwrap(URL(string: "https://example.com/owlink"))
+        preview.show(markdown: "[site](\(url))", palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        let page = try XCTUnwrap(preview.web.url)
+
+        XCTAssertEqual(preview.linkActivated(url, mainFrame: true, command: false), .route)
+        let prompt = try XCTUnwrap(preview.linkPrompt)
+        XCTAssertEqual(prompt.title, "Open this link?")
+        XCTAssertEqual(preview.web.url, page)
+        XCTAssertTrue(opened.isEmpty)
+        preview.finishPrompt(open: false)
+        prompt.dismiss(animated: false)
+
+        // Cancelling an alert from this load also drops subsequent script clicks.
+        _ = try await preview.web.evaluateJavaScript("document.querySelector('a').click();")
+        try await waitFor("script click dropped") { preview.droppedPrompts == 1 }
+        XCTAssertNil(preview.linkPrompt)
+
+        preview.show(markdown: """
+        [site](\(url))
+
+        <script>document.querySelector("a").click()</script>
+        """, palette: EditorPalettes.light)
+        try await waitForLoad(preview, replacing: page)
+        try await waitFor("script click prompt") { preview.linkPrompt != nil }
+        XCTAssertEqual(preview.lastLinkAction, .confirmExternal(url))
+        let scriptPrompt = try XCTUnwrap(preview.linkPrompt)
+        preview.finishPrompt(open: true)
+        scriptPrompt.dismiss(animated: false)
+        XCTAssertEqual(opened, [url])
+        XCTAssertEqual(preview.web.url, preview.pageURL)
+        XCTAssertEqual(preview.history, [.home])
+    }
+
+    private func waitForLoad(_ preview: PreviewController, replacing previous: URL? = nil) async throws {
+        try await waitFor("preview finished loading") {
+            guard let url = preview.pageURL else { return false }
+            return url != previous && preview.web.url == url && preview.finishedPageLoad
+        }
     }
 
     // MARK: Policies
