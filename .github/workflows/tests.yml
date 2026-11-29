@@ -117,13 +117,17 @@ jobs:
     # still compiled here, so they cannot rot. No signing
     # (CODE_SIGNING_ALLOWED=NO) and no secrets. The "Fetch llama (device)"
     # build phase only runs for iphoneos, so it does not run for the
-    # simulator. Xcode is picked with DEVELOPER_DIR, never xcode-select:
-    # Xcode 26.6 has the iOS 26.5 simulator SDK (actions/runner-images,
-    # macos-26 readme).
-    runs-on: macos-26
+    # simulator. Xcode is picked with DEVELOPER_DIR, never xcode-select.
+    # xcode-27, not macos-26: the app uses iOS 27.0 and 27.1 UIKit APIs
+    # (UIBarButtonItem.visibilityPriority, UIView.reservedRegions), and
+    # #available only guards at run time, so the declarations must be in the
+    # SDK: it needs the iOS 27.1+ SDK, which macos-26's Xcode 26.6 (iOS 26.5
+    # SDK) lacks. Xcode 27.2 (iOS 27.2 SDK and simulator) matches the fleet
+    # Mac Studio (actions/runner-images, xcode-27 readme).
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
@@ -149,7 +153,7 @@ jobs:
         timeout-minutes: 20
         run: |
           for i in 1 2 3; do
-            if perl -e 'alarm shift; exec @ARGV' 300 xcodebuild -resolvePackageDependencies -project ios/Owlink.xcodeproj -scheme Owlink; then
+            if perl -e 'alarm shift; exec @ARGV' 300 xcodebuild -resolvePackageDependencies -project ios/Owlink.xcodeproj -scheme Owlink -derivedDataPath build/dd; then
               ls ~/Library/Caches/org.swift.swiftpm/artifacts || true
               exit 0
             fi
@@ -167,7 +171,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing \
             -project ios/Owlink.xcodeproj -scheme Owlink \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO
 
@@ -176,7 +180,7 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building \
             -project ios/Owlink.xcodeproj -scheme Owlink \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
             -derivedDataPath build/dd \
             -resultBundlePath build/ios-tests.xcresult \
             -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests \
