@@ -229,6 +229,56 @@ final class NoteLinksModel: ObservableObject {
         return (out, truncated)
     }
 
+    /// The notes' names under `root`, for `[[` completion: the same
+    /// listing (`notes(under:)`), taken only when the root opens as `read`
+    /// opens it (`openRoot`: beneath `anchor` when given, never through a
+    /// symbolic link, still `rootID` when given) both before and after it
+    /// is listed, so a root swapped meanwhile offers nothing. nil when it
+    /// can't be opened or `cancelled` said stop.
+    struct ListedNotes: Sendable {
+        var index: NoteIndex
+        var truncated: Bool
+        /// The root as listed (its device and inode).
+        var rootID: Beneath.FileID?
+    }
+
+    nonisolated static func listedNotes(root: URL, rootID: Beneath.FileID? = nil, anchor: Anchor? = nil,
+                                        cancelled: () -> Bool = { false }) -> ListedNotes? {
+        let dir = openRoot(root, expected: rootID, anchor: anchor)
+        guard dir >= 0 else { return nil }
+        let id = Beneath.FileID(fd: dir)
+        close(dir)
+        let listed = notes(under: root, cancelled: cancelled)
+        if cancelled() { return nil }
+        // Opened again: the folder listed by path must still be the one opened.
+        let again = openRoot(root, expected: id, anchor: anchor)
+        guard again >= 0 else { return nil }
+        close(again)
+        return ListedNotes(index: NoteIndex(paths: listed.paths), truncated: listed.truncated, rootID: id)
+    }
+
+    /// `root` when `[[` completion may list it, else nil: with a grant,
+    /// the grant itself or a folder inside it (where the paths lead,
+    /// symbolic links resolved); with none, the document's own folder.
+    /// A root that isn't the grant must also be one a vault may be
+    /// (`WikiVault.mayBeVaultRoot`: never `/`, a volume root, or the home
+    /// folder or one above it). So the names offered never come from
+    /// above what Owlink was granted, or from wider than the note's folder.
+    nonisolated static func completionRoot(_ root: URL?, document: URL, granted: URL?,
+                                           home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> URL? {
+        guard let root else { return nil }
+        let r = PreviewFolder.resolved(root.standardizedFileURL).pathComponents
+        if let granted {
+            let g = PreviewFolder.resolved(granted.standardizedFileURL).pathComponents
+            guard r.count >= g.count, Array(r.prefix(g.count)) == g else { return nil }
+            if r.count == g.count { return root }
+        } else {
+            let folder = PreviewFolder.resolved(document.deletingLastPathComponent().standardizedFileURL).pathComponents
+            guard r == folder else { return nil }
+        }
+        return WikiVault.mayBeVaultRoot(root, home: home) ? root : nil
+    }
+
     /// What one read did (tests): the most links and tags it held at once,
     /// and how many it parsed in all.
     final class ScanStats: @unchecked Sendable {

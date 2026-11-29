@@ -41,6 +41,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     let textView = EditorDocumentTextView(usingTextLayoutManager: true)
     let invisiblesOverlay = InvisiblesOverlay()
     lazy var regexFind = RegexFind(editor: self)
+    /// The `[[` list, made at the first `[[` typed (WikiCompletionIOS).
+    var wikiCompletion: WikiCompletionIOS?
     var contextBar: MarkdownContextBar?
     /// The Ask Cedric sheet is up: the format bar is off the keyboard.
     var contextBarHiddenForAsk = false
@@ -405,6 +407,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         textView.accessibilityIdentifier = "editor.text"
         textView.allowsEditingTextAttributes = false
         textView.markdownKeysEnabled = { [weak self] in self?.markdownEditable ?? false }
+        textView.completionKeysEnabled = { [weak self] in self?.wikiCompletion?.wantsKeys ?? false }
+        textView.onCompletionKey = { [weak self] key in self?.wikiCompletion?.key(key) }
         textView.onMarkdownTab = { [weak self] forward in self?.handleMarkdownTab(forward: forward) }
         textView.onMarkdownPaste = { [weak self] in self?.handleMarkdownPaste() ?? false }
         textView.onKeyboardCaretMove = { [weak self] in
@@ -1122,6 +1126,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         scheduleOwl()
         askModel?.documentEdited()
         askModel?.scheduleScopeRefresh()
+        wikiTextChanged()
         // Also hides numbers shown only for bookmarks once the last one goes.
         // Not on this turn: the text may have just been replaced through the
         // storage, and finding the visible range mid-edit can make TextKit 2
@@ -1484,7 +1489,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         hideKeyboardButton.isHidden = false
         contextBar?.refreshStates()
     }
-    func textViewDidEndEditing(_ textView: UITextView) { hideKeyboardButton.isHidden = true }
+    func textViewDidEndEditing(_ textView: UITextView) {
+        hideKeyboardButton.isHidden = true
+        wikiCompletion?.hide()
+    }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
                   suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -1577,6 +1585,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateStatus()
         fadeOwlNearCaret()
         askModel?.scheduleScopeRefresh()
+        wikiCompletion?.selectionChanged()
         // Find's Next moves the selection with the find bar up. That is the
         // "click next" jump: show the line number it landed on.
         guard textView.findInteraction?.isFindNavigatorVisible == true else { return }
@@ -1594,6 +1603,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         colorizer?.scheduleViewport()
         if scrollView === textView {
             invisiblesOverlay.refresh()
+            wikiCompletion?.layout()
             if writing.focus { scheduleWritingUpdate(center: false) }
             scheduleEditorHighlights(selectionChanged: false)
         }
@@ -2538,6 +2548,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        wikiCompletion?.hide()
         highlightTimer?.invalidate()
         highlightTimer = nil
         clearEditorHighlights()
@@ -5054,6 +5065,9 @@ final class EditorDocumentTextView: UITextView {
     var minimumContentWidth: CGFloat = 0
     var markdownKeysEnabled: (() -> Bool)?
     var onMarkdownTab: ((Bool) -> Void)?
+    /// The `[[` list shows rows: ↑/↓, Return, Tab and Esc are its.
+    var completionKeysEnabled: (() -> Bool)?
+    var onCompletionKey: ((WikiCompletionIOS.Key) -> Void)?
     var onMarkdownPaste: (() -> Bool)?
     var onKeyboardCaretMove: (() -> Void)?
     var onTypewriterScroll: (() -> Bool)?
@@ -5068,6 +5082,18 @@ final class EditorDocumentTextView: UITextView {
     ]
 
     override var keyCommands: [UIKeyCommand]? {
+        if completionKeysEnabled?() == true {
+            // The `[[` list's keys come first (Tab picks a note, not an indent).
+            let keys = [
+                UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(completionUp)),
+                UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(completionDown)),
+                UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(completionAccept)),
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(completionAccept)),
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)),
+            ]
+            for k in keys { k.wantsPriorityOverSystemBehavior = true }
+            return keys + (super.keyCommands ?? [])
+        }
         guard markdownKeysEnabled?() == true else { return super.keyCommands }
         let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))
         let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(markdownBacktab))
@@ -5078,6 +5104,10 @@ final class EditorDocumentTextView: UITextView {
 
     @objc private func markdownTab() { onMarkdownTab?(true) }
     @objc private func markdownBacktab() { onMarkdownTab?(false) }
+    @objc private func completionUp() { onCompletionKey?(.up) }
+    @objc private func completionDown() { onCompletionKey?(.down) }
+    @objc private func completionAccept() { onCompletionKey?(.accept) }
+    @objc private func completionDismiss() { onCompletionKey?(.dismiss) }
 
     override func paste(_ sender: Any?) {
         if onMarkdownPaste?() == true { onKeyboardCaretMove?(); return }
