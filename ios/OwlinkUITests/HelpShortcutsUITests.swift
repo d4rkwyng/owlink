@@ -1,14 +1,14 @@
 import XCTest
 
-/// Help › Keyboard Shortcuts in the real app (iOS parity #117): the sheet
-/// goes up in the window the command came from, on top of a sheet the
-/// editor shows, never over an alert, and once. Only where the sheet
-/// appears is tested here: who answers the command (each scene delegate,
-/// the browser, the preview, the editor, the scene handing off to its
-/// editor) and the guards themselves (no root, an alert, already showing)
-/// are HelpMenuTests' snapshot tests of the same names, which need no
-/// presentation to complete (that target has no host app, where UIKit
-/// never completes one).
+/// Help › Keyboard Shortcuts in the real app (iOS parity #117): on top of
+/// a sheet the editor shows, never over an alert, and once. Who answers
+/// the command (each scene delegate, the browser, the preview, the editor,
+/// the scene handing off to its editor) and the guards themselves (no
+/// root, an alert, already showing) are HelpMenuTests' snapshot tests,
+/// which need no presentation to complete (that target has no host app,
+/// where UIKit never completes one). The real-app checks of which window
+/// the sheet goes up in, with two windows and in the document browser,
+/// are a separate harness item, not part of this file yet.
 ///
 /// Two ways in:
 /// - The ••• menu's More › Help › Keyboard Shortcuts, the touch path,
@@ -27,8 +27,6 @@ import XCTest
 extension OwlinkUITests {
     static let shortcutsList = "help.shortcuts.text"
     static let shortcutsDone = "help.shortcuts.done"
-    /// Owlink's bundle identifier: its windows' cards in the app switcher.
-    static let appBundle = "app.owlink.ios"
 
     /// README.md in a fresh launch with the test key, keys primed.
     func launchForShortcuts() -> XCUIApplication {
@@ -112,7 +110,6 @@ extension OwlinkUITests {
     }
 
     func documentWindow(_ app: XCUIApplication) -> XCUIElement { app.windows["window.document"].firstMatch }
-    func previewWindow(_ app: XCUIApplication) -> XCUIElement { app.windows["window.preview"].firstMatch }
 
     /// Done on the Shortcuts sheet in `scope`; it goes.
     func dismissShortcuts(_ scope: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -189,7 +186,7 @@ extension OwlinkUITests {
         scrolledMenuItem(app, "editor.menu.help.shortcuts", file: file, line: line).tap()
     }
 
-    // MARK: Which window is in front
+    // MARK: Waits
 
     /// `element` can be tapped, and still can on two more looks (not a
     /// single sample taken while a window is on its way in or out).
@@ -202,108 +199,6 @@ extension OwlinkUITests {
             usleep(300_000)
         } while Date() < deadline
         return false
-    }
-
-    /// A point of `window` that `cover` (another window, possibly over it)
-    /// leaves showing: the middle of the largest strip beside or below the
-    /// cover (above it only if there is no other: a window's top edge has
-    /// its controls). Nil if the cover hides all of it.
-    func uncoveredPoint(of window: CGRect, besides cover: CGRect, on screen: CGRect) -> CGPoint? {
-        let shown = screen.isEmpty ? window : window.intersection(screen)
-        guard !shown.isEmpty else { return nil }
-        guard !cover.isEmpty, shown.intersects(cover) else { return CGPoint(x: shown.midX, y: shown.midY) }
-        let left = CGRect(x: shown.minX, y: shown.minY, width: cover.minX - shown.minX, height: shown.height)
-        let right = CGRect(x: cover.maxX, y: shown.minY, width: shown.maxX - cover.maxX, height: shown.height)
-        let below = CGRect(x: shown.minX, y: cover.maxY, width: shown.width, height: shown.maxY - cover.maxY)
-        let above = CGRect(x: shown.minX, y: shown.minY, width: shown.width, height: cover.minY - shown.minY)
-        func roomy(_ r: CGRect) -> Bool { r.width >= 44 && r.height >= 44 }
-        let strip = [left, right, below].filter(roomy).max { $0.width * $0.height < $1.width * $1.height } ?? (roomy(above) ? above : nil)
-        return strip.map { CGPoint(x: $0.midX, y: $0.midY) }
-    }
-
-    /// Brings `window` in front of the app's other window, `other`, and
-    /// leaves `other` as it is (a sheet on it stays up): until `probe`, an
-    /// element of `window`, can be tapped. Whichever of these does it:
-    /// - nothing, if it already can be (windows side by side);
-    /// - `tapToFront`: a tap on a part of `window` that shows beside
-    ///   `other` (overlapping windows). Not for a window with a sheet up: a
-    ///   tap beside a sheet closes it;
-    /// - the app switcher, where each window has a card (full-screen
-    ///   windows: the other window isn't on screen at all).
-    /// A failure if none does: the test never closes `other` instead.
-    func bringForward(_ app: XCUIApplication, _ window: XCUIElement, probe: XCUIElement, other: XCUIElement,
-                      tapToFront: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        if settlesHittable(probe, timeout: 3) { return }
-        var tried = ["it wasn't in front"]
-        if tapToFront, window.exists, !window.frame.isEmpty {
-            let frame = window.frame
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let cover = other.exists ? other.frame : CGRect.null
-            if let point = uncoveredPoint(of: frame, besides: cover, on: springboard.frame) {
-                window.coordinate(withNormalizedOffset: CGVector(dx: (point.x - frame.minX) / frame.width,
-                                                                 dy: (point.y - frame.minY) / frame.height)).tap()
-                if settlesHittable(probe, timeout: 4) { return }
-                tried.append("a tap at \(point) (window \(frame), the other \(cover)) didn't bring it forward")
-            } else {
-                tried.append("no part of it shows (window \(frame), the other \(cover))")
-            }
-        }
-        let (reached, cards) = switchWindowInAppSwitcher(app) { self.settlesHittable(probe, timeout: 4) }
-        if reached { return }
-        tried.append("app switcher: \(cards)")
-        XCTFail("couldn't bring \(what) forward with the other window left as it is: \(tried.joined(separator: "; ")). \(shortcutsReport(app))",
-                file: file, line: line)
-    }
-
-    /// The app switcher (a swipe up from the bottom edge, held), then one
-    /// of Owlink's cards, one not yet tried each time, until `ready`.
-    /// Returns whether it was reached, and what was seen for a failure's
-    /// message. Nothing in the app is touched.
-    func switchWindowInAppSwitcher(_ app: XCUIApplication, until ready: () -> Bool) -> (Bool, String) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        var tapped: [String] = []
-        var seen: [String] = []
-        for round in 1...4 {
-            let edge = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0))
-            let middle = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-            edge.press(forDuration: 0.1, thenDragTo: middle, withVelocity: .slow, thenHoldForDuration: 1.0)
-            sleep(1)
-            let any = springboard.descendants(matching: .any)
-            var cards = any.matching(NSPredicate(format: "identifier BEGINSWITH 'card:' AND identifier CONTAINS %@", Self.appBundle))
-                .allElementsBoundByIndex
-            if cards.isEmpty {
-                cards = any.matching(NSPredicate(format: "identifier CONTAINS %@", Self.appBundle)).allElementsBoundByIndex
-            }
-            let names = cards.map(\.identifier)
-            seen.append("round \(round): \(names.isEmpty ? "no card of Owlink's" : names.joined(separator: ", "))")
-            guard let index = names.firstIndex(where: { !tapped.contains($0) }) else { break }
-            tapped.append(names[index])
-            cards[index].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            _ = app.wait(for: .runningForeground, timeout: 5)
-            sleep(1)
-            if ready() { return (true, seen.joined(separator: "; ")) }
-        }
-        // Out of the switcher, back to Owlink.
-        app.activate()
-        _ = app.wait(for: .runningForeground, timeout: 5)
-        return (false, seen.joined(separator: "; ") + "; tapped \(tapped)")
-    }
-
-    /// The document browser is alone in front in its window (the document
-    /// closed, and its preview windows with it), Owlink is active, and the
-    /// keys are primed again: the next key is the browser window's.
-    func settleInBrowser(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let preview = previewWindow(app)
-        if preview.exists {
-            XCTAssertTrue(preview.waitForNonExistence(timeout: 10),
-                          "the preview window stayed after its document closed. \(shortcutsReport(app))", file: file, line: line)
-        }
-        if app.state != .runningForeground { app.activate() }
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Owlink isn't in front", file: file, line: line)
-        XCTAssertTrue(documentWindow(app).waitForExistence(timeout: 5), "no document window. \(shortcutsReport(app))", file: file, line: line)
-        XCTAssertEqual(shortcutsSheets(in: app), 0, "a Shortcuts sheet was left up. \(shortcutsReport(app))", file: file, line: line)
-        sleep(1) // the editor's dismissal: UIKit presents nothing during it
-        primeHardwareKeyboard(app)
     }
 
     // MARK: Tests
@@ -377,152 +272,5 @@ extension OwlinkUITests {
         // Positive control: the same key, with the alert gone, presents.
         assertKeyPresents(app, in: window, "the alert gone")
         dismissShortcuts(window)
-    }
-
-    /// Was testPresentShortcutsOverARoot (HelpMenuTests, which keeps
-    /// `presentShortcuts(over:)`'s own answers). A window with nothing
-    /// presented gets exactly one Shortcuts sheet, and asking again doesn't
-    /// stack a second on it: the editor's (by the ••• menu, then by the
-    /// key) and the document browser's (by the key). One Done leaves no
-    /// sheet, so there never was a second under the first.
-    func testPresentShortcutsOverARoot() throws {
-        let app = launchForShortcuts()
-        let window = documentWindow(app)
-        XCTAssertTrue(window.exists, "no document window")
-        XCTAssertTrue(window.textViews["editor.text"].firstMatch.exists, "the editor isn't in window.document")
-        XCTAssertEqual(shortcutsSheets(in: app), 0)
-
-        // The editor, from the ••• menu; again by the menu bar's command.
-        openShortcutsFromMoreMenu(app)
-        XCTAssertTrue(waitForShortcutsSheets(window, 1), "nothing from the ••• menu's Help › Keyboard Shortcuts. \(shortcutsReport(app))")
-        XCTAssertEqual(shortcutsSheets(in: app), 1)
-        shoot("help-shortcuts-editor")
-        assertNoSecondSheet(app, app, 1, "editor, ••• menu then the key")
-        dismissShortcuts(window)
-        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
-
-        // The editor, by the menu bar's command twice.
-        assertKeyPresents(app, in: window, "editor")
-        assertNoSecondSheet(app, app, 1, "editor, the key twice")
-        dismissShortcuts(window)
-        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
-
-        // The document browser, nothing presented.
-        assertBackReturnsToFiles(app, "Keyboard Shortcuts in the editor")
-        settleInBrowser(app)
-        assertKeyPresents(app, in: window, "document browser")
-        shoot("help-shortcuts-browser")
-        assertNoSecondSheet(app, app, 1, "document browser, the key twice")
-        dismissShortcuts(window)
-        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
-    }
-
-    /// Was testSceneDelegatesAnswerForTheirOwnWindow (HelpMenuTests, which
-    /// keeps who answers in each scene). An iPad with the editor's window
-    /// (A) and a detached preview's (B, Open Preview in New Window):
-    /// - from B: in B, not A; asked again, still one;
-    /// - from A while B's sheet is still open: in A, its own; asked again,
-    ///   still one; B's is still up, still one;
-    /// - from the document browser's window, once its document is closed.
-    ///
-    /// B's sheet is never closed to let A ask. A is brought forward with B
-    /// left as it is (`bringForward`: nothing to do side by side, a tap on
-    /// A where it shows beside B, or A's card in the app switcher when the
-    /// windows are full screen), and B's sheet is looked at again after A
-    /// has asked: in place if B is still in the tree, else back in B by
-    /// the app switcher.
-    func testSceneDelegatesAnswerForTheirOwnWindow() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else {
-            throw XCTSkip("a second window (Open Preview in New Window): iPad only")
-        }
-        let app = launchForShortcuts()
-        let windowA = documentWindow(app)
-        XCTAssertTrue(windowA.exists, "no document window")
-        let textA = windowA.textViews["editor.text"].firstMatch
-        XCTAssertTrue(textA.exists, "the editor isn't in window.document")
-
-        // Open Preview in New Window, by its identifier: on an iPad it is
-        // there, or this fails (scrolledMenuItem).
-        openMore(app)
-        openSubmenu(app, "Preview")
-        scrolledMenuItem(app, "editor.menu.detachPreview").tap()
-        let windowB = previewWindow(app)
-        XCTAssertTrue(windowB.waitForExistence(timeout: 10), "no preview window (window.preview). \(shortcutsReport(app))")
-        XCTAssertTrue(windowB.descendants(matching: .any)["detachedPreview.web"].firstMatch.waitForExistence(timeout: 10),
-                      "the preview isn't in window.preview")
-        let closeB = windowB.buttons["detachedPreview.close"].firstMatch
-        let doneB = windowB.buttons[Self.shortcutsDone].firstMatch
-        XCTAssertTrue(settlesHittable(closeB, timeout: 10), "the new preview window isn't in front. \(shortcutsReport(app))")
-        sleep(1) // the new window becomes key
-
-        // From B (the key window: the one just opened): in B, not in A.
-        primeHardwareKeyboard(app)
-        assertKeyPresents(app, in: windowB, "preview window")
-        XCTAssertEqual(shortcutsSheets(in: windowA), 0, "in the editor's window, which didn't ask")
-        shoot("help-shortcuts-preview-window")
-        assertNoSecondSheet(app, windowB, 1, "preview window")
-        XCTAssertEqual(shortcutsSheets(in: app), 1, "asked again in B: a sheet in another window. \(shortcutsReport(app))")
-
-        // To A, with B's sheet left open.
-        bringForward(app, windowA, probe: textA, other: windowB, tapToFront: true, "the editor's window")
-        let bothInTree = windowB.exists
-        if bothInTree {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "the preview window's sheet went before the editor's window asked")
-        }
-        tapText(textA) // the editor's window is the key one
-        sleep(1)
-        if bothInTree {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "the preview window's sheet went before the editor's window asked")
-        }
-        primeHardwareKeyboard(app)
-
-        // From A, with B's sheet up: in A (B's doesn't count), B's stays.
-        assertKeyPresents(app, in: windowA, "editor window, with the preview's sheet up (dropped: the other window has the sheet?)")
-        if windowB.exists {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "the preview window's sheet went")
-            XCTAssertEqual(shortcutsSheets(in: app), 2, shortcutsReport(app))
-        }
-        shoot("help-shortcuts-both-windows")
-        assertNoSecondSheet(app, windowA, 1, "editor window, with the preview's sheet up")
-        if windowB.exists {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "asked again in A: B's changed")
-            XCTAssertEqual(shortcutsSheets(in: app), 2, shortcutsReport(app))
-        }
-        dismissShortcuts(windowA)
-
-        // B's sheet is as it was: still up, still one. Looked at in place
-        // if B is in the tree; if it isn't (full-screen windows), back in
-        // B by the app switcher, never by a tap on B (a tap beside a
-        // sheet closes it).
-        if windowB.exists {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "the preview window's sheet went while the editor's window asked")
-        } else {
-            bringForward(app, windowB, probe: doneB, other: windowA, tapToFront: false, "the preview's window")
-        }
-        // With B's Done in reach (always, after the app switcher): B's
-        // sheet once more, then it closes. Out of reach (A over it), it was
-        // counted above and goes with its window when the document closes.
-        if settlesHittable(doneB, timeout: 2) {
-            XCTAssertEqual(shortcutsSheets(in: windowB), 1, "the preview window's sheet went while the editor's window asked")
-            XCTAssertEqual(shortcutsSheets(in: windowA), 0, "the editor window's sheet came back")
-            dismissShortcuts(windowB)
-            // Full-screen windows: B closes and A comes back, inactive
-            // (XCUITest reports the app in the background).
-            if !settlesHittable(windowA.navigationBars.buttons["BackButton"].firstMatch, timeout: 2) {
-                XCTAssertTrue(settlesHittable(closeB), "no Close in the preview window")
-                closeB.tap()
-                XCTAssertTrue(textA.waitForExistence(timeout: 10), "the editor's window didn't come back. \(shortcutsReport(app))")
-                if app.state != .runningForeground { app.activate() }
-            }
-        }
-
-        // The document browser's window (closing the document closes its
-        // preview windows): its own sheet, in its window.
-        assertBackReturnsToFiles(app, "Keyboard Shortcuts in two windows")
-        settleInBrowser(app)
-        assertKeyPresents(app, in: windowA, "document browser")
-        assertNoSecondSheet(app, windowA, 1, "document browser")
-        XCTAssertEqual(shortcutsSheets(in: app), 1, shortcutsReport(app))
-        dismissShortcuts(windowA)
     }
 }

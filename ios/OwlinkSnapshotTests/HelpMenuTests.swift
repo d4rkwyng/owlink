@@ -598,8 +598,8 @@ final class HelpMenuTests: XCTestCase {
     // MARK: Who answers, and the guards (no presentation to wait for)
     //
     // This target has no host app, and UIKit never completes a
-    // presentation here (SettingsAndCloseTests): where the sheet appears
-    // on screen is tested in the real app
+    // presentation here (SettingsAndCloseTests): the sheet on top of the
+    // editor's sheet and not over an alert are tested in the real app
     // (OwlinkUITests/HelpShortcutsUITests.swift). Who answers the command
     // and what stops it are decisions the code takes before UIKit presents
     // anything, so they are tested here, with SettingsAndCloseTests'
@@ -609,15 +609,37 @@ final class HelpMenuTests: XCTestCase {
     typealias Stand = SettingsAndCloseTests.Stand
     typealias StandNav = SettingsAndCloseTests.StandNav
 
+    /// StandNav that also records what it is asked to present, as Stand
+    /// does: StandNav's own `present` is UIKit's, which never completes
+    /// here, so a presentation that shouldn't happen would go unseen.
+    final class RecordingNav: UINavigationController {
+        var presented: UIViewController?
+        var presenting: UIViewController?
+        var presentCalls: [UIViewController] = []
+        override func present(_ controller: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+            presentCalls.append(controller)
+        }
+        override var presentedViewController: UIViewController? { presented }
+        override var presentingViewController: UIViewController? { presenting }
+    }
+
+    /// An alert that records what it is asked to present.
+    final class RecordingAlert: UIAlertController {
+        var presentCalls: [UIViewController] = []
+        override func present(_ controller: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+            presentCalls.append(controller)
+        }
+    }
+
     /// An iPad's editor in a stand-in navigation controller, which shows
     /// what a test says it presents.
-    private func standEditor() -> (StandNav, EditorViewController) {
+    private func standEditor() -> (RecordingNav, EditorViewController) {
         WindowSupport.overrideForTests = (multipleScenes: true, isPhone: false)
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md"))
         doc.language.choose(.markdown)
         doc.text = "# Owls\n"
         let editor = EditorViewController(document: doc, readModeOnOpen: false)
-        let nav = StandNav(rootViewController: editor)
+        let nav = RecordingNav(rootViewController: editor)
         _ = host(nav, size: CGSize(width: 1024, height: 768))
         return (nav, editor)
     }
@@ -665,20 +687,24 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertTrue(answerer(over) === appEditor, "from a sheet over the editor, not its editor")
 
         // Already up on that sheet: the guard's own decision, and nothing
-        // more is presented, on the editor's sheet or on the list.
-        let list = try shown(XCTUnwrap(sheet.presentCalls.first))
+        // more is presented, on the editor's sheet or on the list. The
+        // list is a recording stand-in for the sheet just presented (a
+        // Shortcuts sheet, as HelpMenu.isShortcutsSheet tells): with the
+        // guard gone the editor would present on it, the topmost.
+        let list = shown(RecordingNav(rootViewController: KeyboardShortcutsViewController(rows: KeyboardShortcuts.current)))
         sheet.presented = list
-        XCTAssertTrue(editor.sheetPresenter() === list)
+        list.presenting = sheet
+        XCTAssertTrue(editor.sheetPresenter() === list, "the list isn't where the editor would present")
         XCTAssertTrue(HelpMenu.isShortcutsSheet(editor.sheetPresenter()))
         XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
         XCTAssertTrue(try send(from: editor.textView) === editor)
         XCTAssertEqual(sheet.presentCalls.count, 1, "a second sheet")
-        XCTAssertNil(list.presentedViewController, "a second sheet on the first")
+        XCTAssertTrue(list.presentCalls.isEmpty, "a second sheet on the first (the list)")
         sheet.presented = nil
 
         // An alert on the editor: the editor still answers (the command
         // goes to no other window) and presents nothing.
-        let alert = UIAlertController(title: "Owls", message: nil, preferredStyle: .alert)
+        let alert = RecordingAlert(title: "Owls", message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         _ = shown(alert)
         nav.presented = alert
@@ -687,8 +713,8 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertTrue(answerer(editor.textView) === editor)
         editor.showKeyboardShortcuts(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertTrue(nav.presentedViewController === alert)
-        XCTAssertNil(alert.presentedViewController, "over an alert")
+        XCTAssertTrue(nav.presentCalls.isEmpty, "under the alert, on the editor's navigation controller")
+        XCTAssertTrue(alert.presentCalls.isEmpty, "over the alert")
 
         // An alert on the editor's sheet: nothing goes on the sheet under
         // it (where the editor would present) nor on the alert.
