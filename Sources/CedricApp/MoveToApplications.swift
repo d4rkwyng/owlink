@@ -54,6 +54,13 @@ enum MoveToApplications {
         }
         guard answer == .alertFirstButtonReturn else { return }
 
+        // An app already there that isn't this Owlink (by bundle identifier
+        // and signing team) is never replaced, so there is nothing to ask.
+        if let refusal = AppMover(fs: fs).destinationRefusal(plan) {
+            report(String(localized: "Owlink couldn’t be moved to \(plan.folder.path): \(describe(refusal)). It keeps running from where it is."))
+            return
+        }
+
         var replace = false
         if plan.destinationExists && !plan.destinationIsOriginal {
             let ask = NSAlert()
@@ -81,7 +88,7 @@ enum MoveToApplications {
             NSLog("Owlink: moved; the original at %@ couldn't go to the Trash", left.path)
         }
         if let left = outcome.replacedLeftBehind {
-            NSLog("Owlink: moved; the replaced Owlink, now at %@, couldn't go to the Trash", left.path)
+            NSLog("Owlink: moved; the replaced Owlink was not put in the Trash and is still at %@", left.path)
         }
         relaunch(outcome.installed)
     }
@@ -108,6 +115,10 @@ enum MoveToApplications {
         case .noWritableApplicationsFolder: return String(localized: "no Applications folder Owlink can write to")
         case .destinationExists: return String(localized: "an Owlink is already there")
         case .destinationChanged: return String(localized: "the Owlink there was replaced while Owlink was asking, so it was left alone")
+        case .destinationNotOwlink(let url, let found):
+            let name = found.name ?? url.lastPathComponent
+            let bundle = found.bundleIdentifier ?? String(localized: "no bundle identifier")
+            return String(localized: "the app already at \(url.path), “\(name)” (\(bundle)), isn’t Owlink signed by the same developer, so it was left alone")
         case nil: return error.localizedDescription
         }
     }

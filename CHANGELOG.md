@@ -4,11 +4,13 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
-## [0.6.1] - 2026-11-28
+## [0.6.2] - 2026-11-28
+
+Owlink 0.6.2 contains everything that was planned for 0.6.1, plus a safeguard in Move to Applications (in its entry below). 0.6.1 was never published.
 
 ### Added
 - **A disk image to install from.** Each release now has `Owlink-<version>.dmg`: open it and drag Owlink onto the Applications folder beside it. The disk image and the app in it are signed and notarized. The `.zip` is still there, for the updater. Homebrew (`brew install --cask d4rkwyng/tap/owlink`) installs it too and can check for updates.
-- **Move to Applications.** When Owlink runs from somewhere it can't update itself (the disk image, Downloads or anywhere else outside Applications, or a temporary copy macOS makes when an app wasn't moved into Applications with Finder), it offers to move itself to Applications and reopen from there. It copies itself, checks that the copy is the same signed app, and removes the download marking from that copy only. If you say Replace, an older Owlink in Applications is swapped out in one step and goes to the Trash. The copy you opened can go to the Trash too, when Owlink can write where it is. The download's own marking and Gatekeeper's settings are left as they were.
+- **Move to Applications.** When Owlink runs from somewhere it can't update itself (the disk image, Downloads or anywhere else outside Applications, or a temporary copy macOS makes when an app wasn't moved into Applications with Finder), it offers to move itself to Applications and reopen from there. It copies itself, checks that the copy is the same signed app, and removes the download marking from that copy only. If you say Replace, an older Owlink in Applications is swapped out in one step and goes to the Trash as `Owlink.app`. Only an app with Owlink's own bundle identifier and the same signing developer is ever replaced: any other app that happens to be named Owlink in Applications is left untouched, and Owlink tells you what it found there and doesn't move. The copy you opened can go to the Trash too, when Owlink can write where it is. The download's own marking and Gatekeeper's settings are left as they were.
 
 ### Fixed
 - **Check for Updates works after a scripted install.** Owlink moved into Applications by a script (a Finder `move` in AppleScript, or `mv`) kept running from App Translocation, and Check for Updates said Owlink “can't be updated if it's running from the location it was downloaded to”, though it was already in Applications. Owlink now offers Move to Applications in that case, and updates work after it reopens.

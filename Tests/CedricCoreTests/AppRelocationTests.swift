@@ -114,12 +114,26 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
     var trashed: [String] = []
     /// Item identities that went to the Trash, in order.
     var trashedIDs: [Int] = []
+    /// The name each item had when it went to the Trash (what the Trash
+    /// shows; a name starting with "." is hidden there).
+    var trashedNames: [String] = []
+    /// The running app, and what any item is read to be unless
+    /// `appIdentities` says otherwise for its path.
+    static let owlink = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "TEAMTEST1", name: "Owlink")
+    var runningAppIdentity: AppIdentity? = FakeInstallFS.owlink
+    /// path → which app is read there.
+    var appIdentities: [String: AppIdentity] = [:]
     /// Paths that must never be empty during the install (the installed
     /// app: a crash at any step must not leave it only in the Trash).
     var watch: Set<String> = []
     var wentMissing: Set<String> = []
     /// Runs inside `swap`, just before it exchanges (a race with Finder).
     var beforeSwap: ((FakeInstallFS) -> Void)?
+    /// Runs inside `copy` (the long step: after the install's first
+    /// checks, before it looks at the destination again).
+    var duringCopy: ((FakeInstallFS) -> Void)?
+    /// Runs at the end of a successful `trash`, with the path trashed.
+    var afterTrash: ((FakeInstallFS, String) -> Void)?
     /// The identity the last copy got.
     var lastCopyID: Int?
     private var nextID = 1
@@ -152,11 +166,14 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
 
     struct Boom: Error {}
     func exists(_ url: URL) -> Bool { ids[url.path] != nil }
+    func appIdentity(at url: URL) -> AppIdentity {
+        appIdentities[url.path] ?? (exists(url) ? Self.owlink : AppIdentity())
+    }
     func identity(_ url: URL) -> FileIdentity? { ids[url.path].map { FileIdentity(device: 1, inode: UInt64($0)) } }
     func isWritableFolder(_ url: URL) -> Bool { exists(url) && writable.contains(url.path) }
     func createFolder(_ url: URL) throws {
         log.append("mkdir \(url.path)")
-        if fail.contains("create") { throw Boom() }
+        if fail.contains("create") || exists(url) { throw Boom() }
         items.insert(url.path); writable.insert(url.path)
     }
     func copy(_ from: URL, to: URL) throws {
@@ -164,6 +181,7 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         let id = fresh()
         ids[to.path] = id; signer[to.path] = signer[from.path]
         lastCopyID = id
+        duringCopy?(self)
         if fail.contains("copy") { throw Boom() }   // a partial copy is left
     }
     func renameExclusive(_ from: URL, to: URL) throws {
@@ -178,14 +196,28 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         (ids[a.path], ids[b.path]) = (ids[b.path], ids[a.path])
         (signer[a.path], signer[b.path]) = (signer[b.path], signer[a.path])
     }
-    func remove(_ url: URL) throws { log.append("rm \(url.path)"); ids[url.path] = nil; signer[url.path] = nil; noteMissing() }
+    /// Recursive, as FileManager.removeItem is: everything inside goes too.
+    func remove(_ url: URL) throws {
+        log.append("rm \(url.path)")
+        for k in ids.keys where k == url.path || k.hasPrefix(url.path + "/") { ids[k] = nil; signer[k] = nil }
+        noteMissing()
+    }
+    /// rmdir: only a folder with nothing in it.
+    func removeEmptyFolder(_ url: URL) throws {
+        log.append("rmdir \(url.path)")
+        if !exists(url) || ids.keys.contains(where: { $0.hasPrefix(url.path + "/") }) { throw Boom() }
+        ids[url.path] = nil; signer[url.path] = nil
+        noteMissing()
+    }
     func trash(_ url: URL) throws -> URL? {
         log.append("trash \(url.path)")
         if fail.contains("trash:\(url.path)") || !exists(url) { throw Boom() }
         trashed.append(url.path)
         trashedIDs.append(ids[url.path]!)
+        trashedNames.append(url.lastPathComponent)
         let t = "/Users/tester/.Trash/\(trashed.count)-\(url.lastPathComponent)"
         move(url.path, t)
+        afterTrash?(self, url.path)
         return URL(fileURLWithPath: t)
     }
     func removeQuarantine(under url: URL) throws {
@@ -256,7 +288,10 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
             "copy \(Self.translocated) -> \(Self.staging)",
             "unquarantine \(Self.staging)",
             "swap \(Self.staging) <-> \(Self.dest)",
-            "trash \(Self.staging)",
+            "mkdir \(Self.holder)",
+            "rename \(Self.staging) -> \(Self.heldOld)",
+            "trash \(Self.heldOld)",
+            "rmdir \(Self.holder)",
         ])
         // The installed path was never empty, the new copy is there, and
         // the item in the Trash is the old app.
@@ -280,14 +315,14 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
     @Test func aReplacedAppThatWontGoToTheTrashLeavesTheNewInstallUsable() throws {
         let (fs, p) = try Self.translocatedFromApplications()
         let old = fs.ids[Self.dest]!
-        fs.fail = ["trash:\(Self.staging)"]
+        fs.fail = ["trash:\(Self.heldOld)"]
         let out = try Self.mover(fs).install(p, replaceExisting: false)
         #expect(out.installed.path == Self.dest)
-        #expect(out.replacedLeftBehind?.path == Self.staging)
+        #expect(out.replacedLeftBehind?.path == Self.heldOld)
         #expect(fs.ids[Self.dest] == fs.lastCopyID)
         #expect(fs.signatureMatchesRunningApp(Self.url(Self.dest)))
-        #expect(fs.ids[Self.staging] == old)   // kept, not deleted
-        #expect(!fs.log.contains("rm \(Self.staging)"))
+        #expect(fs.ids[Self.heldOld] == old)   // kept, not deleted
+        #expect(!fs.log.contains { $0.hasPrefix("rm ") })
     }
 
     @Test func anOriginalReplacedWhileThePromptWasOpenIsLeftAlone() throws {
@@ -380,10 +415,12 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         #expect(fs.log.isEmpty)   // nothing written, nothing unquarantined
         // With the user's yes it goes to the Trash (not deleted) and is replaced.
         _ = try Self.mover(fs).install(p, replaceExisting: true)
-        #expect(fs.trashed == [Self.staging, Self.download])
+        #expect(fs.trashed == [Self.heldOld, Self.download])
         #expect(fs.trashedIDs.first == old)
         #expect(fs.wentMissing.isEmpty)
+        // Nothing is ever deleted; only the emptied holder folder is removed (rmdir).
         #expect(!fs.log.contains { $0.hasPrefix("rm ") })
+        #expect(fs.log.filter { $0.hasPrefix("rmdir ") } == ["rmdir \(Self.holder)"])
     }
 
     @Test func aFailedCopyRemovesThePartialStagingCopyAndTouchesNothingElse() throws {
@@ -462,6 +499,313 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         #expect(throws: AppMoveError.noWritableApplicationsFolder) {
             try Self.plan(.elsewhere(quarantined: true), source: Self.download, fs: fs)
         }
+    }
+
+    // MARK: Replace: only this Owlink, and under its visible name
+
+    /// The hidden folder the replaced app is renamed into, so the Trash
+    /// shows it as "Owlink.app".
+    static let holder = staging + "-old"
+    static let heldOld = holder + "/Owlink.app"
+
+    /// A quarantined download, with another app already at /Applications/Owlink.app.
+    static func downloadOverInstalled() throws -> (FakeInstallFS, AppMovePlan) {
+        let fs = FakeInstallFS(items: [Self.apps, Self.dest, Self.download], writable: [Self.apps])
+        fs.watch = [Self.dest]
+        let p = try Self.plan(.elsewhere(quarantined: true), source: Self.download, fs: fs)
+        return (fs, p)
+    }
+
+    /// Both ways an existing destination gets replaced: the user's yes
+    /// over a download, and the app translocated from Applications itself.
+    static func replaceCases() throws -> [(name: String, fs: FakeInstallFS, plan: AppMovePlan, replace: Bool)] {
+        let (a, pa) = try downloadOverInstalled()
+        let (b, pb) = try translocatedFromApplications()
+        return [("download over installed", a, pa, true), ("translocated from Applications", b, pb, false)]
+    }
+
+    /// The install is refused with `found`, and nothing at all was done.
+    static func expectRefused(_ c: (name: String, fs: FakeInstallFS, plan: AppMovePlan, replace: Bool),
+                              found: AppIdentity) {
+        let before = c.fs.ids
+        let refusal = AppMoveError.destinationNotOwlink(Self.url(Self.dest), found)
+        #expect(Self.mover(c.fs).destinationRefusal(c.plan) == refusal, "\(c.name)")
+        #expect(throws: refusal, "\(c.name)") { try Self.mover(c.fs).install(c.plan, replaceExisting: c.replace) }
+        // The same item at the destination, nothing in the Trash, no copy,
+        // mkdir, swap, rename or rm, and the Applications folder as it was.
+        #expect(c.fs.ids[Self.dest] == before[Self.dest], "\(c.name)")
+        #expect(c.fs.trashed.isEmpty && c.fs.trashedIDs.isEmpty, "\(c.name)")
+        #expect(c.fs.log.isEmpty, "\(c.name): \(c.fs.log)")
+        #expect(c.fs.ids == before, "\(c.name)")
+        #expect(c.fs.quarantineRemovedUnder.isEmpty, "\(c.name)")
+    }
+
+    @Test func aDifferentAppNamedOwlinkAtTheDestinationIsRefusedAndLeftAlone() throws {
+        // QA's case: a bundle com.example.not-owlink named Owlink.app.
+        let foreign = AppIdentity(bundleIdentifier: "com.example.not-owlink", teamIdentifier: "TEAMTEST1", name: "Foo")
+        for c in try Self.replaceCases() {
+            c.fs.appIdentities[Self.dest] = foreign
+            Self.expectRefused(c, found: foreign)
+        }
+        // Unsigned as QA's was: no team either.
+        let unsigned = AppIdentity(bundleIdentifier: "com.example.not-owlink", teamIdentifier: nil, name: nil)
+        for c in try Self.replaceCases() {
+            c.fs.appIdentities[Self.dest] = unsigned
+            Self.expectRefused(c, found: unsigned)
+        }
+    }
+
+    @Test func owlinksBundleIdentifierSignedByAnotherTeamIsRefused() throws {
+        let other = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "OTHERTEAM9", name: "Owlink")
+        for c in try Self.replaceCases() {
+            c.fs.appIdentities[Self.dest] = other
+            Self.expectRefused(c, found: other)
+        }
+    }
+
+    @Test func anIdentityThatCantBeReadRefusesTheReplace() throws {
+        // The destination has no team (ad hoc, unsigned, or a broken signature).
+        let teamless = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: nil, name: "Owlink")
+        for c in try Self.replaceCases() {
+            c.fs.appIdentities[Self.dest] = teamless
+            Self.expectRefused(c, found: teamless)
+        }
+        // The running app's team can't be read: even an identical-looking app is refused.
+        for c in try Self.replaceCases() {
+            c.fs.runningAppIdentity = teamless
+            c.fs.appIdentities[Self.dest] = teamless
+            Self.expectRefused(c, found: teamless)
+        }
+        for c in try Self.replaceCases() {
+            c.fs.runningAppIdentity = teamless
+            Self.expectRefused(c, found: FakeInstallFS.owlink)
+        }
+        // Nor its bundle identifier, or anything at all.
+        for c in try Self.replaceCases() {
+            c.fs.runningAppIdentity = AppIdentity(bundleIdentifier: nil, teamIdentifier: "TEAMTEST1", name: "Owlink")
+            Self.expectRefused(c, found: FakeInstallFS.owlink)
+        }
+        for c in try Self.replaceCases() {
+            c.fs.runningAppIdentity = nil
+            Self.expectRefused(c, found: FakeInstallFS.owlink)
+        }
+        // Nothing readable at the destination.
+        for c in try Self.replaceCases() {
+            c.fs.appIdentities[Self.dest] = AppIdentity()
+            Self.expectRefused(c, found: AppIdentity())
+        }
+    }
+
+    @Test func theMatchRuleNeedsBothIdentifiersOnBothSides() {
+        let me = FakeInstallFS.owlink
+        #expect(AppMover.isRunningApp(me, running: me))
+        // The name is not part of it.
+        #expect(AppMover.isRunningApp(AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "TEAMTEST1", name: "Renamed"), running: me))
+        #expect(!AppMover.isRunningApp(AppIdentity(bundleIdentifier: "com.example.not-owlink", teamIdentifier: "TEAMTEST1"), running: me))
+        #expect(!AppMover.isRunningApp(AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "OTHERTEAM9"), running: me))
+        #expect(!AppMover.isRunningApp(AppIdentity(bundleIdentifier: "net.mindtricks.cedric"), running: me))
+        #expect(!AppMover.isRunningApp(AppIdentity(teamIdentifier: "TEAMTEST1"), running: me))
+        #expect(!AppMover.isRunningApp(me, running: nil))
+        // Two unknowns, or two empties, are not a match.
+        #expect(!AppMover.isRunningApp(AppIdentity(), running: AppIdentity()))
+        let noTeam = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: nil)
+        #expect(!AppMover.isRunningApp(noTeam, running: noTeam))
+        let empty = AppIdentity(bundleIdentifier: "", teamIdentifier: "")
+        #expect(!AppMover.isRunningApp(empty, running: empty))
+        let emptyTeam = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "")
+        #expect(!AppMover.isRunningApp(emptyTeam, running: emptyTeam))
+    }
+
+    @Test func thisOwlinkAtTheDestinationIsReplaced() throws {
+        for c in try Self.replaceCases() {
+            // Read explicitly, with another display name: only the identifiers count.
+            c.fs.appIdentities[Self.dest] = AppIdentity(bundleIdentifier: "net.mindtricks.cedric",
+                                                        teamIdentifier: "TEAMTEST1", name: "Owlink 0.5")
+            let old = c.fs.ids[Self.dest]!
+            #expect(Self.mover(c.fs).destinationRefusal(c.plan) == nil, "\(c.name)")
+            let out = try Self.mover(c.fs).install(c.plan, replaceExisting: c.replace)
+            #expect(out.installed.path == Self.dest && out.replacedLeftBehind == nil, "\(c.name)")
+            #expect(c.fs.ids[Self.dest] == c.fs.lastCopyID, "\(c.name)")   // the new copy
+            #expect(c.fs.trashedIDs.first == old, "\(c.name)")             // the old item, in the Trash
+            #expect(c.fs.wentMissing.isEmpty, "\(c.name)")
+        }
+    }
+
+    @Test func theReplacedAppGoesToTheTrashUnderItsVisibleName() throws {
+        let (fs, p) = try Self.downloadOverInstalled()
+        let old = fs.ids[Self.dest]!
+        let out = try Self.mover(fs).install(p, replaceExisting: true)
+        #expect(out == .init(installed: Self.url(Self.dest)))
+        #expect(fs.log == [
+            "copy \(Self.download) -> \(Self.staging)",
+            "unquarantine \(Self.staging)",
+            "swap \(Self.staging) <-> \(Self.dest)",
+            "mkdir \(Self.holder)",
+            "rename \(Self.staging) -> \(Self.heldOld)",
+            "trash \(Self.heldOld)",
+            "rmdir \(Self.holder)",
+            "trash \(Self.download)",
+        ])
+        // The Trash shows the old app as "Owlink.app", not a hidden staging name.
+        #expect(fs.trashedNames == ["Owlink.app", "Owlink.app"])
+        #expect(!fs.trashedNames.contains { $0.hasPrefix(".Owlink-moving") })
+        #expect(fs.trashedIDs == [old, fs.trashedIDs.last!] && fs.trashedIDs.count == 2)
+        // The installed path was never empty, and nothing of the move is left beside it.
+        #expect(fs.wentMissing.isEmpty)
+        #expect(fs.ids[Self.dest] == fs.lastCopyID)
+        #expect(!fs.exists(Self.url(Self.holder)) && !fs.exists(Self.url(Self.heldOld)) && !fs.exists(Self.url(Self.staging)))
+        #expect(Self.onlyStagingUnquarantined(fs))
+
+        // The same for the app translocated from Applications.
+        let (fs2, p2) = try Self.translocatedFromApplications()
+        _ = try Self.mover(fs2).install(p2, replaceExisting: false)
+        #expect(fs2.trashedNames == ["Owlink.app"])
+        #expect(fs2.wentMissing.isEmpty && !fs2.exists(Self.url(Self.holder)))
+    }
+
+    @Test func withoutTheHolderFolderTheReplacedAppIsLeftAndReportedNotTrashedHidden() throws {
+        // The holder can't be made: the old app is not sent to the Trash
+        // under the hidden staging name. It stays where it is, reported.
+        let (fs, p) = try Self.downloadOverInstalled()
+        let old = fs.ids[Self.dest]!
+        fs.fail = ["create"]
+        let out = try Self.mover(fs).install(p, replaceExisting: true)
+        #expect(out.installed.path == Self.dest)
+        #expect(out.replacedLeftBehind?.path == Self.staging)
+        #expect(fs.log == [
+            "copy \(Self.download) -> \(Self.staging)",
+            "unquarantine \(Self.staging)",
+            "swap \(Self.staging) <-> \(Self.dest)",
+            "mkdir \(Self.holder)",
+            "trash \(Self.download)",
+        ])
+        #expect(fs.trashed == [Self.download])   // the original only (the move itself)
+        #expect(!fs.trashedIDs.contains(old) && fs.ids[Self.staging] == old)
+        #expect(!fs.trashedNames.contains { $0.hasPrefix(".") })
+        #expect(fs.ids[Self.dest] == fs.lastCopyID && fs.signatureMatchesRunningApp(Self.url(Self.dest)))
+        #expect(fs.wentMissing.isEmpty)
+
+        // Something else already has the holder's name: the same, and that folder is not touched.
+        let (fs1, p1) = try Self.downloadOverInstalled()
+        let old1 = fs1.ids[Self.dest]!
+        fs1.items.insert(Self.holder)
+        fs1.items.insert(Self.holder + "/Thing.app")
+        let squatter = fs1.ids[Self.holder]!, thing = fs1.ids[Self.holder + "/Thing.app"]!
+        let out1 = try Self.mover(fs1).install(p1, replaceExisting: true)
+        #expect(out1.replacedLeftBehind?.path == Self.staging)
+        #expect(fs1.ids[Self.staging] == old1 && !fs1.trashedIDs.contains(old1))
+        #expect(fs1.ids[Self.holder] == squatter && fs1.ids[Self.holder + "/Thing.app"] == thing)
+        #expect(!fs1.log.contains { $0.hasPrefix("rm ") || $0.hasPrefix("rmdir ") || $0.hasPrefix("rename ") })
+        #expect(fs1.ids[Self.dest] == fs1.lastCopyID)
+
+        // The rename into the holder fails: left at the staging name too,
+        // and the holder, empty, is removed (rmdir, never a recursive delete).
+        let (fs2, p2) = try Self.downloadOverInstalled()
+        let old2 = fs2.ids[Self.dest]!
+        fs2.fail = ["rename"]
+        let out2 = try Self.mover(fs2).install(p2, replaceExisting: true)
+        #expect(out2.installed.path == Self.dest)
+        #expect(out2.replacedLeftBehind?.path == Self.staging)
+        #expect(fs2.log.contains("mkdir \(Self.holder)") && fs2.log.contains("rename \(Self.staging) -> \(Self.heldOld)"))
+        #expect(fs2.trashed == [Self.download])
+        #expect(fs2.ids[Self.staging] == old2 && !fs2.trashedIDs.contains(old2))
+        #expect(!fs2.exists(Self.url(Self.holder)))
+        #expect(!fs2.log.contains { $0.hasPrefix("rm ") })
+        #expect(fs2.log.filter { $0.hasPrefix("rmdir ") } == ["rmdir \(Self.holder)"])
+        #expect(fs2.ids[Self.dest] == fs2.lastCopyID)
+    }
+
+    @Test func somethingPutInTheHolderBeforeItsCleanupIsNotDeleted() throws {
+        // Another process moves an app into the holder folder just after the
+        // old app left it for the Trash: the cleanup must not take it along.
+        for c in try Self.replaceCases() {
+            let intruder = Self.holder + "/Other.app"
+            var intruderID: Int?
+            c.fs.afterTrash = { f, path in
+                if path == Self.heldOld { f.items.insert(intruder); intruderID = f.ids[intruder] }
+            }
+            let old = c.fs.ids[Self.dest]!
+            let out = try Self.mover(c.fs).install(c.plan, replaceExisting: c.replace)
+            #expect(out.installed.path == Self.dest && out.replacedLeftBehind == nil, "\(c.name)")
+            #expect(c.fs.trashedIDs.first == old && c.fs.trashedNames.first == "Owlink.app", "\(c.name)")
+            #expect(intruderID != nil && c.fs.ids[intruder] == intruderID, "\(c.name): \(c.fs.log)")
+            #expect(c.fs.exists(Self.url(Self.holder)), "\(c.name)")
+            #expect(!c.fs.log.contains { $0.hasPrefix("rm ") }, "\(c.name): \(c.fs.log)")
+        }
+    }
+
+    @Test func anAppThatStopsBeingOwlinkDuringTheCopyIsRefusedAtTheSwap() throws {
+        // The app passes the first check; while the staging copy runs its
+        // contents are replaced with another app's. The folder is the same
+        // item (same file identity), so only reading it again can tell.
+        let foreign = AppIdentity(bundleIdentifier: "com.example.not-owlink", teamIdentifier: "OTHERTEAM9", name: "Foo")
+        for c in try Self.replaceCases() {
+            let before = c.fs.ids
+            c.fs.duringCopy = { $0.appIdentities[Self.dest] = foreign }
+            #expect(Self.mover(c.fs).destinationRefusal(c.plan) == nil, "\(c.name)")
+            #expect(throws: AppMoveError.destinationNotOwlink(Self.url(Self.dest), foreign), "\(c.name)") {
+                try Self.mover(c.fs).install(c.plan, replaceExisting: c.replace)
+            }
+            #expect(c.fs.ids == before, "\(c.name)")   // the destination as it was, the staging copy gone
+            #expect(c.fs.trashed.isEmpty, "\(c.name)")
+            #expect(!c.fs.exists(Self.url(Self.staging)), "\(c.name)")
+            #expect(!c.fs.log.contains { $0.hasPrefix("swap") || $0.hasPrefix("mkdir") || $0.hasPrefix("rename") }, "\(c.name): \(c.fs.log)")
+            #expect(c.fs.wentMissing.isEmpty, "\(c.name)")
+            #expect(Self.onlyStagingUnquarantined(c.fs), "\(c.name)")
+        }
+    }
+
+    @Test func aForeignAppMovedAwayForTheFirstCheckAndBackDuringTheCopyIsRefused() throws {
+        // The plan saw another app at the destination. It is renamed away
+        // when the install starts (nothing there: nothing to refuse yet)
+        // and renamed back, the very same item, while the copy runs.
+        let foreign = AppIdentity(bundleIdentifier: "com.example.not-owlink", teamIdentifier: nil, name: "Foo")
+        for c in try Self.replaceCases() {
+            c.fs.watch = []   // the test itself empties the path
+            c.fs.appIdentities[Self.dest] = foreign
+            let id = c.fs.ids[Self.dest]!, signer = c.fs.signer[Self.dest]
+            #expect(c.plan.destinationIdentity == c.fs.identity(Self.url(Self.dest)), "\(c.name)")
+            c.fs.ids[Self.dest] = nil; c.fs.signer[Self.dest] = nil
+            #expect(Self.mover(c.fs).destinationRefusal(c.plan) == nil, "\(c.name)")   // nothing there now
+            c.fs.duringCopy = { f in f.ids[Self.dest] = id; f.signer[Self.dest] = signer }
+            #expect(throws: AppMoveError.destinationNotOwlink(Self.url(Self.dest), foreign), "\(c.name)") {
+                try Self.mover(c.fs).install(c.plan, replaceExisting: c.replace)
+            }
+            #expect(c.fs.ids[Self.dest] == id, "\(c.name)")
+            #expect(c.fs.trashed.isEmpty, "\(c.name)")
+            #expect(!c.fs.exists(Self.url(Self.staging)), "\(c.name)")
+            #expect(!c.fs.log.contains { $0.hasPrefix("swap") }, "\(c.name): \(c.fs.log)")
+        }
+    }
+
+    @Test func aRenamedOldAppThatWontGoToTheTrashIsKeptInItsHolder() throws {
+        let (fs, p) = try Self.downloadOverInstalled()
+        let old = fs.ids[Self.dest]!
+        fs.fail = ["trash:\(Self.heldOld)"]
+        let out = try Self.mover(fs).install(p, replaceExisting: true)
+        #expect(out.installed.path == Self.dest)
+        #expect(out.replacedLeftBehind?.path == Self.heldOld)
+        #expect(fs.ids[Self.dest] == fs.lastCopyID)
+        #expect(fs.ids[Self.heldOld] == old)   // kept, not deleted
+        #expect(fs.exists(Self.url(Self.holder)))
+        #expect(!fs.log.contains { $0.hasPrefix("rm ") })
+        #expect(!fs.trashedIDs.contains(old))
+        #expect(fs.wentMissing.isEmpty)
+    }
+
+    @Test func nothingAtTheDestinationIsNoRefusal() throws {
+        let fs = FakeInstallFS(items: [Self.apps, Self.download], writable: [Self.apps])
+        fs.runningAppIdentity = nil   // not even asked for
+        let p = try Self.plan(.elsewhere(quarantined: true), source: Self.download, fs: fs)
+        #expect(Self.mover(fs).destinationRefusal(p) == nil)
+        _ = try Self.mover(fs).install(p, replaceExisting: false)
+        #expect(fs.ids[Self.dest] == fs.lastCopyID)
+
+        // The app the plan saw is gone by the time of the install: nothing to refuse.
+        let (fs2, p2) = try Self.downloadOverInstalled()
+        fs2.appIdentities[Self.dest] = AppIdentity(bundleIdentifier: "com.example.not-owlink")
+        fs2.items.remove(Self.dest)
+        #expect(Self.mover(fs2).destinationRefusal(p2) == nil)
     }
 }
 
@@ -683,6 +1027,15 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
     struct TempTrashFS: AppInstallFileSystem {
         var live: LiveAppInstallFileSystem
         var trashFolder: URL
+        /// The test apps are signed ad hoc, so they have no team: every
+        /// app here is read with this one, the "running app" included.
+        static let team = "TEAMTEST1"
+        var runningAppIdentity: AppIdentity?
+        func appIdentity(at url: URL) -> AppIdentity {
+            var found = live.appIdentity(at: url)
+            found.teamIdentifier = Self.team
+            return found
+        }
         func exists(_ url: URL) -> Bool { live.exists(url) }
         func identity(_ url: URL) -> FileIdentity? { live.identity(url) }
         func isWritableFolder(_ url: URL) -> Bool { live.isWritableFolder(url) }
@@ -691,6 +1044,7 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         func renameExclusive(_ from: URL, to: URL) throws { try live.renameExclusive(from, to: to) }
         func swap(_ a: URL, _ b: URL) throws { try live.swap(a, b) }
         func remove(_ url: URL) throws { try live.remove(url) }
+        func removeEmptyFolder(_ url: URL) throws { try live.removeEmptyFolder(url) }
         func trash(_ url: URL) throws -> URL? {
             let t = trashFolder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
             try FileManager.default.moveItem(at: url, to: t)
@@ -719,7 +1073,10 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         try CodeSignatureOnDiskTests.makeSignedApp(at: source)
         try CodeSignatureOnDiskTests.makeSignedApp(at: dest, extra: "old version")
         let me = try #require(CodeIdentity.of(bundleAt: source))
-        let fs = TempTrashFS(live: LiveAppInstallFileSystem(expectedCode: me), trashFolder: trash)
+        var running = AppIdentity.of(appAt: source)
+        running.teamIdentifier = TempTrashFS.team
+        let fs = TempTrashFS(live: LiveAppInstallFileSystem(expectedCode: me, runningApp: nil), trashFolder: trash,
+                             runningAppIdentity: running)
         return Setup(tmp: tmp, apps: apps, trash: trash, source: source, dest: dest, fs: fs,
                      folders: [apps, tmp.appendingPathComponent("home/Applications")])
     }
@@ -749,6 +1106,44 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         #expect(FileIdentity.of(tmp.appendingPathComponent("none")) == nil)
     }
 
+    @Test func removeEmptyFolderRemovesOnlyAFolderWithNothingInIt() throws {
+        let tmp = CodeSignatureOnDiskTests.tmp("rmdir")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fs = LiveAppInstallFileSystem(expectedCode: nil, runningApp: nil)
+        let empty = tmp.appendingPathComponent(".holder-empty", isDirectory: true)
+        let full = tmp.appendingPathComponent(".holder-full", isDirectory: true)
+        let app = full.appendingPathComponent("Tiny.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try CodeSignatureOnDiskTests.makeSignedApp(at: app, extra: "keep me")
+        let before = try Self.snapshot(app)
+
+        try fs.removeEmptyFolder(empty)
+        #expect(!FileManager.default.fileExists(atPath: empty.path))
+        // Anything inside: refused, and everything stays, byte for byte.
+        #expect(throws: (any Error).self) { try fs.removeEmptyFolder(full) }
+        #expect(try Self.snapshot(app) == before)
+        #expect(Self.marker(app) == "keep me")
+        // A lone hidden file counts as something inside too.
+        let dotted = tmp.appendingPathComponent(".holder-dotted", isDirectory: true)
+        try FileManager.default.createDirectory(at: dotted, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: dotted.appendingPathComponent(".DS_Store"))
+        #expect(throws: (any Error).self) { try fs.removeEmptyFolder(dotted) }
+        #expect(FileManager.default.fileExists(atPath: dotted.appendingPathComponent(".DS_Store").path))
+        // Not a folder (a file, a symlink to a folder), or nothing there: an error, nothing removed.
+        let file = tmp.appendingPathComponent("file")
+        try Data("f".utf8).write(to: file)
+        #expect(throws: (any Error).self) { try fs.removeEmptyFolder(file) }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        let target = tmp.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let link = tmp.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(throws: (any Error).self) { try fs.removeEmptyFolder(link) }
+        #expect(FileManager.default.fileExists(atPath: target.path))
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        #expect(throws: (any Error).self) { try fs.removeEmptyFolder(tmp.appendingPathComponent("none")) }
+    }
+
     @Test func replacingAnOlderCopySwapsAndTrashesTheOldOne() throws {
         let s = try Self.setup()
         defer { try? FileManager.default.removeItem(at: s.tmp) }
@@ -761,7 +1156,60 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         let trashed = try FileManager.default.contentsOfDirectory(at: s.trash, includingPropertiesForKeys: nil)
         #expect(trashed.count == 2)   // the old app and the original
         #expect(trashed.contains { Self.marker($0) == "old version" })
+        // The old app is in the Trash under the app's visible name (the
+        // temp Trash names an entry <UUID>-<the name it came with>), and
+        // nothing of the move is left in Applications.
+        let old = try #require(trashed.first { Self.marker($0) == "old version" })
+        #expect(old.lastPathComponent.hasSuffix("-Tiny.app"), "\(old.lastPathComponent)")
+        #expect(!old.lastPathComponent.hasPrefix("."))
+        #expect(!old.lastPathComponent.contains(".Owlink-moving"), "\(old.lastPathComponent)")
         #expect(try FileManager.default.contentsOfDirectory(atPath: s.apps.path) == ["Tiny.app"])
+    }
+
+    /// Every file under `root`: its path from there → its bytes (a symlink: where it points).
+    static func snapshot(_ root: URL) throws -> [String: Data] {
+        var out: [String: Data] = [:]
+        let base = root.resolvingSymlinksInPath().path
+        let e = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]))
+        for case let u as URL in e {
+            let rel = String(u.resolvingSymlinksInPath().path.dropFirst(base.count))
+            let v = try u.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if v.isSymbolicLink == true {
+                out[u.lastPathComponent + " -> "] = Data(try FileManager.default.destinationOfSymbolicLink(atPath: u.path).utf8)
+            } else if v.isRegularFile == true {
+                out[rel] = try Data(contentsOf: u)
+            } else {
+                out[rel + "/"] = Data()
+            }
+        }
+        return out
+    }
+
+    @Test func aDifferentAppWithTheSameNameAtTheDestinationIsRefusedAndStaysInPlace() throws {
+        let s = try Self.setup()
+        defer { try? FileManager.default.removeItem(at: s.tmp) }
+        // Not an older copy of this app: another app that has its file name.
+        try FileManager.default.removeItem(at: s.dest)
+        try CodeSignatureOnDiskTests.makeSignedApp(at: s.dest, identifier: "invalid.owlink.test.other", extra: "someone else's")
+        let before = try Self.snapshot(s.dest)
+        let id = try #require(FileIdentity.of(s.dest))
+        #expect(before["/Contents/Info.plist"] != nil && before["/Contents/MacOS/Tiny"] != nil)
+
+        let p = try AppMovePlan.make(location: .elsewhere(quarantined: false), source: s.source, folders: s.folders, fs: s.fs)
+        #expect(p.destinationExists)
+        let found = AppIdentity(bundleIdentifier: "invalid.owlink.test.other", teamIdentifier: TempTrashFS.team, name: "Tiny")
+        #expect(AppMover(fs: s.fs).destinationRefusal(p) == .destinationNotOwlink(s.dest, found))
+        #expect(throws: AppMoveError.destinationNotOwlink(s.dest, found)) {
+            try AppMover(fs: s.fs).install(p, replaceExisting: true)
+        }
+        // Byte for byte where it was, the same item; the Trash empty, no
+        // staging copy in Applications, the download still there.
+        #expect(try Self.snapshot(s.dest) == before)
+        #expect(FileIdentity.of(s.dest) == id)
+        #expect(Self.marker(s.dest) == "someone else's")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: s.trash.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: s.apps.path) == ["Tiny.app"])
+        #expect(FileManager.default.fileExists(atPath: s.source.path))
     }
 
     @Test func anAppReplacedAtTheDestinationWhileThePromptIsOpenIsKept() throws {
@@ -791,5 +1239,47 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         #expect(Self.marker(s.dest) == "old version")
         #expect(try FileManager.default.contentsOfDirectory(atPath: s.apps.path) == ["Tiny.app"])
         #expect(Quarantine.has(s.source))
+    }
+}
+
+/// AppIdentity read for real: the bundle identifier and name from the
+/// Info.plist, the team from a valid signature only.
+@Suite struct AppIdentityOnDiskTests {
+    @Test func anAdHocSignedAppHasItsBundleIdentifierAndNameButNoTeam() throws {
+        let tmp = CodeSignatureOnDiskTests.tmp("ident")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let app = tmp.appendingPathComponent("Applications/Tiny.app", isDirectory: true)
+        try CodeSignatureOnDiskTests.makeSignedApp(at: app, identifier: "invalid.owlink.test.ident")
+        #expect(AppIdentity.of(appAt: app) == AppIdentity(bundleIdentifier: "invalid.owlink.test.ident", teamIdentifier: nil, name: "Tiny"))
+        let fs = LiveAppInstallFileSystem(expectedCode: nil, runningApp: nil)
+        #expect(fs.appIdentity(at: app) == AppIdentity.of(appAt: app))
+        // Without a team it is never the running app, whoever that is.
+        let running = AppIdentity(bundleIdentifier: "invalid.owlink.test.ident", teamIdentifier: "TEAMTEST1", name: "Tiny")
+        #expect(!AppMover.isRunningApp(fs.appIdentity(at: app), running: running))
+
+        // CFBundleDisplayName wins over CFBundleName; read from the file, not a cache.
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        var info = try #require(NSDictionary(contentsOf: plist) as? [String: Any])
+        info["CFBundleDisplayName"] = "Tiny Display"
+        info["CFBundleIdentifier"] = "invalid.owlink.test.changed"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
+        // (The edit also breaks the signature: still no team.)
+        #expect(AppIdentity.of(appAt: app) == AppIdentity(bundleIdentifier: "invalid.owlink.test.changed", teamIdentifier: nil, name: "Tiny Display"))
+    }
+
+    @Test func nothingAtThePathHasNoIdentity() {
+        let none = CodeSignatureOnDiskTests.tmp("ident-none").appendingPathComponent("Owlink.app", isDirectory: true)
+        #expect(AppIdentity.of(appAt: none) == AppIdentity())
+        #expect(AppIdentity.of(appAt: none) == AppIdentity(bundleIdentifier: nil, teamIdentifier: nil, name: nil))
+    }
+
+    @Test func theLiveFileSystemCarriesTheRunningAppItIsGiven() {
+        let me = AppIdentity(bundleIdentifier: "net.mindtricks.cedric", teamIdentifier: "TEAMTEST1", name: "Owlink")
+        #expect(LiveAppInstallFileSystem(expectedCode: nil, runningApp: me).runningAppIdentity == me)
+        #expect(LiveAppInstallFileSystem(expectedCode: nil, runningApp: nil).runningAppIdentity == nil)
+        // The test runner's own can be asked (it has no bundle identifier
+        // of ours and, signed ad hoc or by Apple, usually no team).
+        _ = LiveAppInstallFileSystem(expectedCode: nil).runningAppIdentity
+        _ = AppIdentity.runningApp()
     }
 }

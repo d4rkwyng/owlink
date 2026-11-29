@@ -56,7 +56,9 @@ Translocation), it asks to **Move to Applications**. It copies itself
 there, checks that the copy is the same signed app, takes the download
 marking off that new copy only, and reopens from Applications. An Owlink
 already in Applications goes to the Trash only if you say Replace (and is
-left alone if it changed while Owlink was asking). The copy you opened can
+left alone if it changed while Owlink was asking). Only an Owlink signed
+by the same developer is replaced: any other app named Owlink there is left
+alone, and Owlink says so. The copy you opened can
 go to the Trash too, when it is somewhere Owlink can write to: this is a
 tidy-up, so if it can't, the copy just stays where it is. A disk image is
 left alone. **Not Now** asks again next time; tick **Don't ask again** with Not Now to stop asking.

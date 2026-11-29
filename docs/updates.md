@@ -76,7 +76,7 @@ offers nothing.
   (`--host-arch`: the appcast item is offered to every Mac). `Scripts/updates-check.sh` tests those
   refusals.
 
-## Downloads: the DMG for people, the zip for Sparkle (0.6.1)
+## Downloads: the DMG for people, the zip for Sparkle (0.6.2)
 
 The release job makes two artifacts from the same notarized, stapled
 `Owlink.app` (release.sh's `dist/Owlink.app`, built and signed once):
@@ -89,7 +89,7 @@ The release job makes two artifacts from the same notarized, stapled
   (`Scripts/release-dmg.sh`), Gatekeeper assesses it and the app on it, and
   `Scripts/smoke-launch.sh` launches the app copied out of it. The release
   notes, the README and the manual lead with it, and the Homebrew cask is to
-  point at it from 0.6.1 on (changed at release time, with the published
+  point at it from 0.6.2 on (changed at release time, with the published
   DMG's sha256).
 - **`Owlink-<version>.zip`, the Sparkle enclosure**, signed with
   `sign_update` as in 0.6.0, and still attached to the release.
@@ -136,6 +136,13 @@ other copy outside /Applications and ~/Applications, quarantined or not
 never asks (that is how a build you made yourself runs). After LetsMove's
 idea, in our own tested code:
 
+0. before anything is copied, if something is already at the destination, it
+   must be this Owlink: its CFBundleIdentifier equals the running app's and
+   its signing Team ID (from an intact signature) equals the running app's
+   own (`AppMover.destinationRefusal`; read through the Security framework,
+   nothing hardcoded). Anything else, or anything that can't be read, is
+   refused with a message naming it, and nothing is touched. It is checked
+   again right before the swap;
 1. copy the running bundle to a hidden staging name inside /Applications
    (~/Applications, created if needed, when /Applications isn't writable);
 2. check that the copy is the running app: an intact signature (all
@@ -147,7 +154,8 @@ idea, in our own tested code:
    unless it is this app's own translocation original) is exchanged with
    the copy in one `renamex_np(RENAME_SWAP)`, so that path always holds a
    whole app, and the old app, now at the staging name, goes to the
-   Trash. Only the very item that was there when the user was asked
+   Trash under its own name (`Owlink.app`, via a hidden holder folder
+   that is removed with `rmdir` only). Only the very item that was there when the user was asked
    (device, inode and birth time) is replaced: anything put there since
    is left alone. With nothing there, an exclusive rename;
 5. send the original to the Trash when it is somewhere writable (never
@@ -157,7 +165,7 @@ idea, in our own tested code:
 
 A failure in 1–4 removes the staging copy and leaves the installed app as
 it was. If the old app can't go to the Trash in step 4, the new one stays
-installed and the old one is kept beside it under the staging name. This is not a Gatekeeper bypass: it only runs in an app Gatekeeper has
+installed and the old one is kept beside it, in its hidden holder folder or under the staging name. This is not a Gatekeeper bypass: it only runs in an app Gatekeeper has
 already let run (the user said Open on the first launch), and it never
 changes the download's, the disk image's or the translocated original's
 quarantine, or any Gatekeeper setting. "Don't ask again", ticked with Not Now, stops the question
@@ -260,7 +268,7 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
    copy>` so the new item is added to it.
 4. Upload by hand, in this order: the zip to its download URL, then
    `dist/appcast.xml` to `https://owlink.app/appcast.xml`.
-5. Bump the cask (version, and from 0.6.1 the DMG's url and sha256 from the
+5. Bump the cask (version, and from 0.6.2 the DMG's url and sha256 from the
    job summary), without `auto_updates` (see above).
 6. The first update-enabled release has nothing to update from. The first
    real test is the next release: install the update-enabled version,

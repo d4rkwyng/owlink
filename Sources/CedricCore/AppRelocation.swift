@@ -199,6 +199,68 @@ public struct FileIdentity: Hashable, Sendable {
     }
 }
 
+/// Which app a bundle is, for "is the app already in Applications this
+/// Owlink?": its bundle identifier and name (from its Info.plist) and the
+/// team that signed it (from an intact code signature). Any field is nil
+/// when it couldn't be read; an ad hoc or unsigned app has no team.
+public struct AppIdentity: Equatable, Sendable {
+    public var bundleIdentifier: String?
+    public var teamIdentifier: String?
+    /// CFBundleDisplayName, else CFBundleName.
+    public var name: String?
+
+    public init(bundleIdentifier: String? = nil, teamIdentifier: String? = nil, name: String? = nil) {
+        self.bundleIdentifier = bundleIdentifier
+        self.teamIdentifier = teamIdentifier
+        self.name = name
+    }
+
+    /// The app on disk at `url`. The bundle identifier and name are read
+    /// from Contents/Info.plist itself (Bundle(url:) caches). The team is
+    /// only taken from a signature that checks out (default validation),
+    /// so a broken or tampered one gives none. Nothing at `url`: all nil.
+    public static func of(appAt url: URL) -> AppIdentity {
+        let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+        func text(_ key: String) -> String? { nonEmpty(info?[key] as? String) }
+        return AppIdentity(bundleIdentifier: text("CFBundleIdentifier"), teamIdentifier: team(ofAppAt: url),
+                           name: text("CFBundleDisplayName") ?? text("CFBundleName"))
+    }
+
+    /// The running app: the bundle's identifier and name, and the team in
+    /// the running process's own code signature (valid as it runs). nil
+    /// when the process's code can't be asked at all.
+    public static func runningApp(bundle: Bundle = .main) -> AppIdentity? {
+        var me: SecCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me else { return nil }
+        var team: String?
+        var st: SecStaticCode?
+        if SecCodeCheckValidity(me, [], nil) == errSecSuccess,
+           SecCodeCopyStaticCode(me, [], &st) == errSecSuccess, let st {
+            team = teamIdentifier(st)
+        }
+        func text(_ key: String) -> String? { nonEmpty(bundle.object(forInfoDictionaryKey: key) as? String) }
+        return AppIdentity(bundleIdentifier: nonEmpty(bundle.bundleIdentifier), teamIdentifier: team,
+                           name: text("CFBundleDisplayName") ?? text("CFBundleName"))
+    }
+
+    static func team(ofAppAt url: URL) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess
+        else { return nil }
+        return teamIdentifier(code)
+    }
+
+    private static func teamIdentifier(_ code: SecStaticCode) -> String? {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return nonEmpty((info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String)
+    }
+
+    private static func nonEmpty(_ s: String?) -> String? { (s?.isEmpty ?? true) ? nil : s }
+}
+
 /// The file operations the move needs, so tests can fail any one of them.
 public protocol AppInstallFileSystem {
     func exists(_ url: URL) -> Bool
@@ -214,6 +276,9 @@ public protocol AppInstallFileSystem {
     /// moment is either path empty.
     func swap(_ a: URL, _ b: URL) throws
     func remove(_ url: URL) throws
+    /// Removes the folder at `url` only if nothing is in it (rmdir(2));
+    /// it throws, and removes nothing, when anything is.
+    func removeEmptyFolder(_ url: URL) throws
     /// Moves `url` to the Trash; where it went (nil if unknown).
     @discardableResult func trash(_ url: URL) throws -> URL?
     /// Removes com.apple.quarantine under `url`. The mover only ever
@@ -223,6 +288,12 @@ public protocol AppInstallFileSystem {
     /// running app's own: its designated requirement and code hash.
     func signatureMatchesRunningApp(_ url: URL) -> Bool
     func isReadOnlyVolume(_ url: URL) -> Bool
+    /// Which app is at `url`: its bundle identifier, signing team and name
+    /// (nil fields for what can't be read).
+    func appIdentity(at url: URL) -> AppIdentity
+    /// The running app's own (nil when it can't be read; then nothing is
+    /// ever replaced).
+    var runningAppIdentity: AppIdentity? { get }
 }
 
 public enum AppMoveError: Error, Equatable, Sendable {
@@ -232,6 +303,10 @@ public enum AppMoveError: Error, Equatable, Sendable {
     /// The item at the destination isn't the one there when the user was
     /// asked (it was replaced meanwhile); it is left alone.
     case destinationChanged(URL)
+    /// The app at the destination isn't this Owlink (its bundle identifier
+    /// or signing team differs, or one of them couldn't be read): it is
+    /// never replaced. Carries what it was read to be.
+    case destinationNotOwlink(URL, AppIdentity)
     case noWritableApplicationsFolder
     case copyFailed(String)
     case signatureInvalid
@@ -300,16 +375,28 @@ public struct AppMovePlan: Equatable, Sendable {
 }
 
 /// Copies the running bundle into Applications as LetsMove does, but in
-/// steps that each undo themselves on failure:
+/// steps that each undo themselves on failure. Before any of them, an app
+/// already at the destination must be this Owlink (the running app's
+/// bundle identifier and signing team, `destinationRefusal`); anything
+/// else, or anything that can't be read, is refused with nothing copied,
+/// written or trashed. It is read again at the swap (step 4), whatever
+/// the plan or the first check saw.
 ///  1. copy `source` to a hidden staging bundle beside the destination
 ///     (same volume, so step 4 is a rename);
 ///  2. check the copy is the running app: intact signature, the running
 ///     app's designated requirement and code hash;
 ///  3. remove com.apple.quarantine from the staging copy only;
 ///  4. publish: an existing destination (only the very item the plan saw)
-///     is exchanged with the staging copy in one atomic rename, so the
+///     is checked once more to be this Owlink, right before it is
+///     exchanged with the staging copy in one atomic rename, so the
 ///     installed path always holds a whole app; the displaced old app,
-///     now at the staging name, goes to the Trash (never deleted). With no
+///     now at the staging name, goes to the Trash (never deleted) under
+///     the app's own visible name: it is first renamed into a hidden
+///     holder folder beside it (the staging name + "-old"), which is
+///     removed afterwards only if it is empty (rmdir, never a recursive
+///     delete). If the holder can't be made or the app can't be renamed
+///     into it, the app is not trashed under the hidden name: it stays
+///     where it is and is reported (`replacedLeftBehind`). With no
 ///     destination, an exclusive rename that never overwrites;
 ///  5. the original goes to the Trash when `plan.trashOriginal`, if it is
 ///     still the item the plan saw. A failure here (or in 4's Trash step)
@@ -330,9 +417,39 @@ public struct AppMover {
         public var installed: URL
         /// The original couldn't go to the Trash (a note for the user).
         public var originalLeftBehind: URL? = nil
-        /// The replaced app couldn't go to the Trash and is still here,
-        /// under the hidden staging name, beside the new install.
+        /// The replaced app didn't go to the Trash (the Trash refused it,
+        /// or it couldn't be given its visible name first) and is still
+        /// here: in the hidden holder folder, or under the hidden staging
+        /// name, beside the new install.
         public var replacedLeftBehind: URL? = nil
+    }
+
+    /// `destination` may be replaced by the running app: both bundle
+    /// identifiers and both signing teams are known and equal. Anything
+    /// unreadable (nil or empty) on either side is a no.
+    public static func isRunningApp(_ destination: AppIdentity, running: AppIdentity?) -> Bool {
+        guard let running,
+              let bundle = running.bundleIdentifier, !bundle.isEmpty,
+              let team = running.teamIdentifier, !team.isEmpty
+        else { return false }
+        return destination.bundleIdentifier == bundle && destination.teamIdentifier == team
+    }
+
+    /// Why the app at the plan's destination must not be replaced: it
+    /// isn't this Owlink, signed by the same team. nil when nothing is
+    /// there, or it is. Asked before the user is, and again by `install`.
+    public func destinationRefusal(_ plan: AppMovePlan) -> AppMoveError? {
+        guard plan.destinationExists,
+              fs.identity(plan.destination) != nil || fs.exists(plan.destination)
+        else { return nil }
+        return refusal(forAppAt: plan.destination)
+    }
+
+    /// The app at `destination`, read now, isn't this Owlink.
+    private func refusal(forAppAt destination: URL) -> AppMoveError? {
+        let found = fs.appIdentity(at: destination)
+        if Self.isRunningApp(found, running: fs.runningAppIdentity) { return nil }
+        return .destinationNotOwlink(destination, found)
     }
 
     /// `replaceExisting`: the user agreed to replace a destination that
@@ -344,6 +461,9 @@ public struct AppMover {
         if !fs.exists(plan.folder) {
             do { try fs.createFolder(plan.folder) } catch { throw AppMoveError.noWritableApplicationsFolder }
         }
+        // Only this Owlink is ever replaced: decided before anything is
+        // copied or written.
+        if let refusal = destinationRefusal(plan) { throw refusal }
         let staging = plan.folder.appendingPathComponent(makeStagingName(), isDirectory: true)
         func dropStaging() { try? fs.remove(staging) }
 
@@ -370,6 +490,14 @@ public struct AppMover {
                 dropStaging()
                 throw AppMoveError.destinationChanged(plan.destination)
             }
+            // Read again, here: the copy took a while, and the first check
+            // may have seen another state of this path (its contents
+            // changed in place, or nothing there at that moment). Whatever
+            // is about to be swapped out must be this Owlink.
+            if let refusal = refusal(forAppAt: plan.destination) {
+                dropStaging()
+                throw refusal
+            }
             do { try fs.swap(staging, plan.destination) } catch {
                 dropStaging()
                 throw AppMoveError.replaceFailed(String(describing: error))
@@ -386,7 +514,7 @@ public struct AppMover {
                 throw AppMoveError.destinationChanged(plan.destination)
             }
             // Just checked: it is the replaced app, so it goes to the Trash.
-            do { try fs.trash(staging) } catch { replacedLeft = staging }
+            replacedLeft = trashReplaced(at: staging, named: plan.destination.lastPathComponent)
         } else {
             do { try fs.renameExclusive(staging, to: plan.destination) } catch {
                 dropStaging()
@@ -407,6 +535,26 @@ public struct AppMover {
         return Outcome(installed: plan.destination, originalLeftBehind: left, replacedLeftBehind: replacedLeft)
     }
 
+    /// Sends the replaced app, now at `staging`, to the Trash as `name`
+    /// (the Trash would hide it under the staging name): renamed into a
+    /// hidden holder folder first. Returns where it still is if it didn't
+    /// go: it is never trashed under the hidden name, and nothing is
+    /// deleted. The holder is removed only when empty.
+    private func trashReplaced(at staging: URL, named name: String) -> URL? {
+        let holder = staging.deletingLastPathComponent()
+            .appendingPathComponent(staging.lastPathComponent + "-old", isDirectory: true)
+        let named = holder.appendingPathComponent(name, isDirectory: true)
+        // No holder of our own (its name may be taken): left as it is.
+        do { try fs.createFolder(holder) } catch { return staging }
+        do { try fs.renameExclusive(staging, to: named) } catch {
+            try? fs.removeEmptyFolder(holder)
+            return !fs.exists(staging) && fs.exists(named) ? named : staging
+        }
+        do { try fs.trash(named) } catch { return named }
+        try? fs.removeEmptyFolder(holder)
+        return nil
+    }
+
     /// The shell command that reopens `app` once process `pid` has quit
     /// (up to a minute), run detached by the app just before it quits.
     /// Arguments, not interpolation: `sh -c script sh PID PATH`.
@@ -418,11 +566,16 @@ public struct AppMover {
 }
 
 /// The real file system. `expectedCode`: the signing identity a staged
-/// copy must have (the running process's, by default).
+/// copy must have (the running process's, by default). `runningApp`: the
+/// bundle identifier and team an app already at the destination must have
+/// to be replaced (the running app's, by default).
 public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public var expectedCode: CodeIdentity?
-    public init(expectedCode: CodeIdentity? = CodeIdentity.runningProcess()) {
+    public var runningAppIdentity: AppIdentity?
+    public init(expectedCode: CodeIdentity? = CodeIdentity.runningProcess(),
+                runningApp: AppIdentity? = AppIdentity.runningApp()) {
         self.expectedCode = expectedCode
+        self.runningAppIdentity = runningApp
     }
     private var fm: FileManager { .default }
     public func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
@@ -436,6 +589,16 @@ public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public func renameExclusive(_ from: URL, to: URL) throws { try Self.renamex(from, to, UInt32(RENAME_EXCL)) }
     public func swap(_ a: URL, _ b: URL) throws { try Self.renamex(a, b, UInt32(RENAME_SWAP)) }
     public func remove(_ url: URL) throws { try fm.removeItem(at: url) }
+    public func removeEmptyFolder(_ url: URL) throws {
+        let rc: Int32 = url.withUnsafeFileSystemRepresentation { p in
+            guard let p else { errno = EINVAL; return -1 }
+            return rmdir(p)
+        }
+        if rc != 0 {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path,
+                                                          NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
+        }
+    }
     @discardableResult public func trash(_ url: URL) throws -> URL? {
         var out: NSURL?
         try fm.trashItem(at: url, resultingItemURL: &out)
@@ -446,6 +609,7 @@ public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public func isReadOnlyVolume(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
     }
+    public func appIdentity(at url: URL) -> AppIdentity { AppIdentity.of(appAt: url) }
 
     static func renamex(_ from: URL, _ to: URL, _ flags: UInt32) throws {
         let rc: Int32 = from.withUnsafeFileSystemRepresentation { f in
