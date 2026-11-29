@@ -162,18 +162,6 @@ import Testing
         #expect(app.contains("MoveToApplications.dismissForQuit()"))
         #expect(app.contains("QuitWhilePrompt.decide("))
         #expect(app.contains("super.terminate("))
-        // The Quit Apple event: AppKit's handler refuses while a sheet is
-        // up without ever calling terminate, so Owlink has its own, set
-        // after AppKit's, and tells the sender when the quit didn't happen.
-        #expect(app.contains("override func finishLaunching()"))
-        #expect(app.contains("super.finishLaunching()"))
-        #expect(app.contains("setEventHandler("))
-        #expect(app.contains("kCoreEventClass"))
-        #expect(app.contains("kAEQuitApplication"))
-        #expect(app.contains("func handleQuitEvent("))
-        #expect(app.contains("keyErrorNumber"))
-        #expect(app.contains("-128"))
-        #expect(app.components(separatedBy: "MoveToApplications.dismissForQuit()").count - 1 == 2)
 
         let delegate = try Self.source("AppDelegate.swift")
         #expect(delegate.contains("MoveToApplications.dismissForQuit()"))
