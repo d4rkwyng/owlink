@@ -50,6 +50,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             home = nil
             history = [.home]
             historyIndex = 0
+            linkScope = nil
             resetTrust()
             homeFraction = nil
             pendingFraction = nil
@@ -60,6 +61,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// A text file a preview link names, to open in Owlink.
     var onOpenFile: ((URL) -> Void)?
     private var files = PreviewFiles()
+    // Link routing follows the selected entry even while its page is being prepared.
+    private var linkScope: PreviewFiles.LinkScope?
     /// The bundled Mermaid and KaTeX, served only while a page asks for them.
     private(set) var richAssets = PreviewRichAssets()
     /// Draw Diagrams and Math (off by default, never on by itself): this
@@ -331,13 +334,23 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// Renders `source` for `document` (its folder is the page's base) in
     /// the local preview with the current entry's permissions.
     private func render(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
+        let folder = document?.deletingLastPathComponent().standardizedFileURL
+        let opened = folder.flatMap(PreviewFolderGrants.shared.root(for:)) ?? rootOverride
+        let key = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
+        if key != vaultKey {
+            vaultKey = key
+            vault = folder.map { Self.vault(for: $0, granted: opened) }
+        }
+        let vault = self.vault
+        let scope = PreviewFiles.LinkScope(folder: folder, openedRoot: opened, vaultRoot: vault?.root)
+        linkScope = scope
         // The front matter block as the reader left it on the page now
         // (a tap opens or closes it), kept for this render and the next.
         generation += 1
         let gen = generation
         recordFrontMatterState { [weak self] in
             guard let self, gen == self.generation else { return }
-            self.renderNow(source, palette: palette, document: document, rootOverride: rootOverride, keepPlace: keepPlace)
+            self.renderNow(source, palette: palette, scope: scope, vault: vault, accessKey: key, keepPlace: keepPlace)
         }
     }
 
@@ -388,24 +401,16 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     return d ? d.open : null;
     """
 
-    private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
+    private func renderNow(_ source: Source, palette: EditorPalette, scope: PreviewFiles.LinkScope,
+                           vault: WikiVault?, accessKey: String, keepPlace: Bool) {
         showingCSV = false
         csv?.view.isHidden = true
         web.isHidden = false
         csvPalette = palette
         let gen = generation
         web.backgroundColor = UIColor(hex: palette.background)
-        let folder = document?.deletingLastPathComponent().standardizedFileURL
-        let opened = folder.flatMap(PreviewFolderGrants.shared.root(for:)) ?? rootOverride
-        let key = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
-        if key != vaultKey {
-            vaultKey = key
-            vault = folder.map { Self.vault(for: $0, granted: opened) }
-        }
-
-        let vault = self.vault
+        let folder = scope.folder, opened = scope.openedRoot
         let baseURL = folder.flatMap(PreviewFolder.pageURL(for:))
-        let accessKey = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
         let cachedAccess = folderAccess?.key == accessKey ? folderAccess?.readable : nil
         let frontMatterExpanded = AppSettings.previewFrontMatterExpanded
         let hint = "<p class=\"preview-hint\"><a href=\"\(Self.grantURL)\">" + Markdown.escape(String(localized: "Open the folder to see its images")) + "</a></p>\n"
@@ -473,7 +478,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                     self.pageNetwork = network
                     self.files.folder = folder
                     self.files.openedRoot = opened
-                    self.files.vaultRoot = vault?.root
+                    self.files.vaultRoot = scope.vaultRoot
                     self.files.vault = vault
                     self.files.scriptOn = js
                     self.pageNeeds = needs
@@ -526,6 +531,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         loadViewIfNeeded()
         generation += 1
         retireTrustedPage()
+        linkScope = nil
         showingCSV = true
         csvPalette = palette
         web.isHidden = true
@@ -908,7 +914,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// A clicked link that isn't a place in the page shown
     /// (`linkActivated`). A `cedric-doc:` link counts only as the file
-    /// `PreviewFiles.linkTarget` confines it to (the document's folder, a
+    /// the selected entry's link scope confines it to (the document's folder, a
     /// granted folder, the vault or the site root); a `file:` link is
     /// refused; other URLs go by scheme (`PreviewLinkAction.previewAction`):
     /// web and mail links ask first (`confirmOpen`).
@@ -916,7 +922,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let scheme = url.scheme?.lowercased() ?? ""
         let routed: URL
         if scheme == PreviewFolder.scheme {
-            guard let file = files.linkTarget(url) else {
+            guard let file = linkScope?.linkTarget(url) else {
                 lastLinkAction = .ignore("missing")
                 notice(String(localized: "The preview link points to a file that isn’t there or that Owlink can’t read."))
                 return
@@ -929,7 +935,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         } else {
             routed = url
         }
-        let root = routed.isFileURL ? files.linkFolder(routed) : files.folder
+        let root = routed.isFileURL ? linkScope?.linkFolder(routed) : linkScope?.folder
         let act = PreviewLinkAction.previewAction(for: routed, folder: root, command: command, isText: Self.opensInOwlink)
         lastLinkAction = act
         switch act {

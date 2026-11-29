@@ -89,23 +89,26 @@ final class PreviewFiles: NSObject, WKURLSchemeHandler {
         return PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: false, vault: vault)
     }
 
-    /// A clicked link's file, when its resolved path sits under the
-    /// document's folder, a granted folder, the vault or the site root
-    /// it resolved in. Anything else is refused (nil).
-    func linkTarget(_ url: URL) -> URL? {
-        guard let folder else { return nil }
-        return PreviewFolder.linkTarget(url, folder: folder, openedRoot: openedRoot, vaultRoot: vaultRoot)
-    }
+    struct LinkScope: Sendable {
+        let folder: URL?
+        let openedRoot: URL?
+        let vaultRoot: URL?
 
-    /// The root a link's file (from `linkTarget`) may open in: the vault,
-    /// the granted folder or the document's folder, whichever holds it.
-    func linkFolder(_ file: URL) -> URL? {
-        let path = file.standardizedFileURL.path
-        for root in [vaultRoot, openedRoot, folder].compactMap({ $0 }) {
-            let r = root.standardizedFileURL.path
-            if path.hasPrefix(r.hasSuffix("/") ? r : r + "/") { return root }
+        /// Resolves a clicked link within the same roots as the preview.
+        func linkTarget(_ url: URL) -> URL? {
+            guard let folder else { return nil }
+            return PreviewFolder.linkTarget(url, folder: folder, openedRoot: openedRoot, vaultRoot: vaultRoot)
         }
-        return folder
+
+        /// The root a resolved link may open in.
+        func linkFolder(_ file: URL) -> URL? {
+            let path = file.standardizedFileURL.path
+            for root in [vaultRoot, openedRoot, folder].compactMap({ $0 }) {
+                let r = root.standardizedFileURL.path
+                if path.hasPrefix(r.hasSuffix("/") ? r : r + "/") { return root }
+            }
+            return folder
+        }
     }
 }
 
