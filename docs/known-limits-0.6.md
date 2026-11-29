@@ -2,7 +2,7 @@
 
 These are review findings that 0.6.0 does not fix. The session and same-file
 items were weighed against 0.5.3; the last section records leftovers already
-known in 0.5.4, two of them now fixed for 0.6.1 (marked there). None of
+known in 0.5.4, two of them now fixed for 0.6.2 (marked there). None of
 these is new in 0.6. Session reliability (e) is
 otherwise covered in architecture.md (held buffers, the reopen journal,
 durable saves).
@@ -80,9 +80,9 @@ race. None writes user text to the wrong file.
 ## Leftovers from 0.5.4
 
 These shipped as known leftovers in 0.5.4 and were not fixed in 0.6.0. The
-first two are fixed for 0.6.1; the third is still open.
+first two are fixed for 0.6.2; the third is still open.
 
-1. **Undo after Revert keeps the new encoding.** Fixed for 0.6.1. Reload
+1. **Undo after Revert keeps the new encoding.** Fixed for 0.6.2. Reload
    and Revert to Saved keep the whole format before and after
    (`DocumentFormat`: encoding with or without a BOM, the guess, line
    endings) for their undo and redo, and `EditedState` compares the
@@ -99,7 +99,7 @@ first two are fixed for 0.6.1; the third is still open.
    tab (FileNoticesCheck with `checkWriteFaults`) needs a GUI session and
    was not added.
 
-2. **UTF-16 Follow appends still go through Foundation.** Fixed for 0.6.1.
+2. **UTF-16 Follow appends still go through Foundation.** Fixed for 0.6.2.
    `FileTail.decodeAppended` decodes UTF-16 with `TextCodec.decodeUTF16`
    (the file's byte order, every U+FEFF kept as text, a surrogate not in a
    pair refused), as UTF-8 already used the project's own decoder. Covered
@@ -119,7 +119,7 @@ first two are fixed for 0.6.1; the third is still open.
    automated probe was inconclusive because the screen was locked. The
    in-app `SpellTypesCheck` still compares property values and menu
    validation, which can pass if the feature itself has stopped working.
-   Still not run for 0.6.1: it needs someone typing in a visible Owlink
+   Still not run for 0.6.2: it needs someone typing in a visible Owlink
    window on an unlocked Apple Intelligence Mac, which an unattended run
    can't do without taking over that session. To run it: on an Apple
    silicon Mac with Apple Intelligence on and the screen unlocked, open a

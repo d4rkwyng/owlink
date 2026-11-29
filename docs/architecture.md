@@ -1166,7 +1166,7 @@ and `FolderWatcher.swift`. `cedric -w some/dir` returns at once: `-w`
 waits for each file's tab, a folder has none, so the app deletes the
 folder's wait marker as it opens it (the `cli` check).
 
-Opening a file from outside the app switches the folder (0.6.1). The
+Opening a file from outside the app switches the folder (0.6.2). The
 user's own entry points (File › Open, Open Recent, `application(_:open:)`
 and the launch's files, `FileDrop.open`, `cedric://open?path=`) call
 `AppDelegate.openFromOutside` (`FolderSidebar.swift`) instead of `open`;
