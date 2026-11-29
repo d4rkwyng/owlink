@@ -88,4 +88,198 @@ import Testing
         let (rc, out) = try Self.check(tag: "v0.6.1", event: "push", ref: "refs/heads/v0.6.1", tags: ["v0.6.1"])
         #expect(rc != 0, "\(out)")
     }
+
+    // MARK: - A published release is refused
+
+    static let guardNames = ["Refuse a published release", "Refuse a published release (again, right before the upload)"]
+
+    /// The steps' first lines ("- name: X" or "- uses: X"), in file order.
+    static var stepHeads: [String] {
+        workflow.components(separatedBy: "\n").filter { $0.hasPrefix("      - ") }.map { String($0.dropFirst(8)) }
+    }
+
+    @Test func theGuardRunsEarlyAndAgainRightBeforeTheUpload() throws {
+        let heads = Self.stepHeads
+        let early = try #require(heads.firstIndex(of: "name: \(Self.guardNames[0])"))
+        let late = try #require(heads.firstIndex(of: "name: \(Self.guardNames[1])"))
+        let upload = try #require(heads.firstIndex(of: "name: Upload to the release"))
+        let tagCheck = try #require(heads.firstIndex(of: "name: Check the tag"))
+        let checkout = try #require(heads.firstIndex(where: { $0.hasPrefix("uses: actions/checkout@") }))
+        let build = try #require(heads.firstIndex(of: "name: Build, sign, notarize, staple"))
+        // Early: once TAG is known to be a tag, before anything is built.
+        #expect(tagCheck < early && early < checkout && early < build)
+        // Late: the very last step before the upload, which is the last step.
+        #expect(late == upload - 1)
+        #expect(upload == heads.count - 1)
+
+        // The upload is the only thing that creates or changes a release,
+        // and both guards are above it.
+        let lines = Self.workflow.components(separatedBy: "\n")
+        let code = lines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+        let writers = code.filter {
+            $0.element.contains("action-gh-release") || $0.element.contains("gh release")
+                || $0.element.contains("upload-release-asset") || $0.element.contains("create-release")
+                || ($0.element.contains("gh api") && ["-X", "--method", "-f ", "-F ", "--field", "--input"].contains(where: $0.element.contains))
+        }
+        #expect(writers.count == 1, "\(writers.map(\.element))")
+        let lateLine = try #require(lines.firstIndex(of: "      - name: \(Self.guardNames[1])"))
+        let earlyLine = try #require(lines.firstIndex(of: "      - name: \(Self.guardNames[0])"))
+        for w in writers { #expect(earlyLine < lateLine && lateLine < w.offset, "\(w.element)") }
+
+        // Both guards are the same script, with the workflow's token, and
+        // neither is conditional or allowed to fail.
+        let a = try #require(Self.runBlock(of: Self.guardNames[0]))
+        let b = try #require(Self.runBlock(of: Self.guardNames[1]))
+        #expect(a == b)
+        #expect(a.contains("gh api -i \"repos/$GITHUB_REPOSITORY/releases/tags/$TAG\""))
+        #expect(a.contains("--jq '\(Self.draftFilter)'"))
+        for name in Self.guardNames {
+            let n = try #require(lines.firstIndex(of: "      - name: \(name)"))
+            let step = lines[(n + 1)...].prefix { !$0.hasPrefix("      - ") && !$0.hasPrefix("      #") }
+            #expect(step.contains("          GH_TOKEN: ${{ github.token }}"), "\(name)")
+            #expect(!step.contains { $0.contains("if:") && !$0.hasPrefix("          ") }, "\(name)")
+            #expect(!step.contains { $0.contains("continue-on-error") }, "\(name)")
+        }
+    }
+
+    /// The guards' --jq filter. Only a JSON boolean becomes draft=true or
+    /// draft=false: gh prints a string "true" and the boolean true alike.
+    static let draftFilter = #"if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end"#
+
+    /// What gh 2.105 prints on stdout for a 2xx `body` with `draftFilter`
+    /// (checked against the real gh): nil where its jq fails (invalid JSON,
+    /// indexing a string, number or array), and gh exits 1.
+    static func ghPrints(_ body: String) -> String? {
+        guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8), options: [.fragmentsAllowed]) else { return nil }
+        if value is NSNull { return "draft=not-a-boolean" }
+        guard let object = value as? [String: Any] else { return nil }
+        if let draft = object["draft"] as? NSNumber, CFGetTypeID(draft) == CFBooleanGetTypeID() { return "draft=\(draft.boolValue)" }
+        return "draft=not-a-boolean"
+    }
+
+    /// What the stub `gh` answers for the release of the tag, as
+    /// `gh api -i … --jq <draftFilter>` prints it (gh 2.105): the status
+    /// line, the headers, a blank line, then the filtered body (the raw
+    /// body for an HTTP error, with exit 1 and "gh: … (HTTP nnn)" on stderr).
+    enum ReleaseAnswer {
+        case http(Int, String, body: String)
+        /// No HTTP answer at all (no network, no token): stderr and exit 1.
+        case noAnswer
+        /// Exit 0 with this exact stdout.
+        case raw(String)
+
+        static let missing = ReleaseAnswer.http(404, "Not Found", body: #"{"message":"Not Found","status":"404"}"#)
+        static let draft = ReleaseAnswer.http(200, "OK", body: #"{"tag_name":"v0.6.2","draft":true}"#)
+        static let published = ReleaseAnswer.http(200, "OK", body: #"{"tag_name":"v0.6.2","draft":false}"#)
+    }
+
+    /// Runs the guard step `name` for `tag` against the stub. The stub
+    /// fails (exit 97) on any call but the one GET the guard makes.
+    static func guardRun(_ answer: ReleaseAnswer, step name: String, tag: String = "v0.6.2") throws -> (Int32, String) {
+        let script = try #require(runBlock(of: name))
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("owlink-wf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let reply: String
+        switch answer {
+        case .http(let code, let reason, let body):
+            // A 2xx prints the filter's output; an HTTP error, the raw body.
+            let filtered = code < 400 ? ghPrints(body) : body
+            try (filtered ?? "").write(to: tmp.appendingPathComponent("body"), atomically: true, encoding: .utf8)
+            reply = """
+                printf 'HTTP/2.0 \(code) \(reason)\\n'
+                printf 'Content-Type: application/json; charset=utf-8\\r\\nX-Github-Request-Id: 1234:200:404\\r\\n\\r\\n'
+                \(filtered == nil ? "echo 'gh: jq: error' >&2; exit 1" : #"cat "$(dirname "$0")/body"; echo"#)
+                [ \(code) -lt 400 ] || { echo 'gh: \(reason) (HTTP \(code))' >&2; exit 1; }
+                exit 0
+                """
+        case .noAnswer:
+            reply = "echo 'error connecting to api.github.com' >&2; exit 1"
+        case .raw(let text):
+            try text.write(to: tmp.appendingPathComponent("body"), atomically: true, encoding: .utf8)
+            reply = "cat \"$(dirname \"$0\")/body\"; exit 0"
+        }
+        try draftFilter.write(to: tmp.appendingPathComponent("filter"), atomically: true, encoding: .utf8)
+        let gh = """
+            #!/bin/bash
+            [ $# = 5 ] && [ "$1 $2 $3 $4" = "api -i repos/owner/repo/releases/tags/\(tag) --jq" ] && [ "$5" = "$(cat "$(dirname "$0")/filter")" ] || { echo "stub gh: unexpected call: $*" >&2; exit 97; }
+            [ "$GH_TOKEN" = stub-token ] || { echo "stub gh: no token" >&2; exit 97; }
+            \(reply)
+            """
+        try gh.write(to: tmp.appendingPathComponent("gh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmp.appendingPathComponent("gh").path)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-e", "-c", script]   // Actions runs a step's script with bash -e
+        p.environment = ["PATH": "\(tmp.path):/usr/bin:/bin", "TAG": tag, "GITHUB_REPOSITORY": "owner/repo", "GH_TOKEN": "stub-token"]
+        let out = Pipe()
+        p.standardOutput = out; p.standardError = out
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    @Test(arguments: ReleaseWorkflowTests.guardNames) func noReleaseForTheTagPasses(step: String) throws {
+        let (rc, out) = try Self.guardRun(.missing, step: step)
+        #expect(rc == 0, "\(out)")
+        #expect(!out.contains("::error::"), "\(out)")
+        #expect(!out.contains("unexpected call"), "\(out)")
+    }
+
+    @Test(arguments: ReleaseWorkflowTests.guardNames) func aDraftReleasePasses(step: String) throws {
+        let (rc, out) = try Self.guardRun(.draft, step: step)
+        #expect(rc == 0, "\(out)")
+        #expect(!out.contains("::error::"), "\(out)")
+        let (rc2, out2) = try Self.guardRun(.draft, step: step, tag: "v0.7.0-rc1")
+        #expect(rc2 == 0, "\(out2)")
+    }
+
+    @Test(arguments: ReleaseWorkflowTests.guardNames) func aPublishedReleaseFailsTheJob(step: String) throws {
+        let (rc, out) = try Self.guardRun(.published, step: step)
+        #expect(rc == 1, "\(out)")
+        #expect(out.contains("::error::The release for v0.6.2 is already published"), "\(out)")
+    }
+
+    /// Anything that is neither "no release" nor a clear true/false fails
+    /// closed, with an ::error:: line that is not the "published" one.
+    @Test(arguments: ReleaseWorkflowTests.guardNames) func anyOtherAnswerFailsClosed(step: String) throws {
+        let cases: [(String, ReleaseAnswer)] = [
+            ("403", .http(403, "Forbidden", body: #"{"message":"Resource not accessible by integration"}"#)),
+            ("401", .http(401, "Unauthorized", body: #"{"message":"Bad credentials"}"#)),
+            ("429", .http(429, "Too Many Requests", body: "{}")),
+            ("500", .http(500, "Internal Server Error", body: "")),
+            ("502 with an HTML body", .http(502, "Bad Gateway", body: "<html>true</html>")),
+            ("a 404 body that ends in true", .http(404, "Not Found", body: "true")),
+            ("no network", .noAnswer),
+            ("200 with no draft field", .http(200, "OK", body: "null")),
+            ("200 with an empty body", .http(200, "OK", body: "")),
+            ("200 with a JSON string, not an object", .http(200, "OK", body: "\"false\"")),
+            ("200 with draft the string \"true\"", .http(200, "OK", body: #"{"draft":"true"}"#)),
+            ("200 with draft the string \"false\"", .http(200, "OK", body: #"{"draft":"false"}"#)),
+            ("200 with draft missing", .http(200, "OK", body: #"{"tag_name":"v0.6.2"}"#)),
+            ("200 with draft null", .http(200, "OK", body: #"{"draft":null}"#)),
+            ("200 with draft 1", .http(200, "OK", body: #"{"draft":1}"#)),
+            ("200 with True", .http(200, "OK", body: "True")),
+            // A draft answer counts only with status 200: any other 2xx is not
+            // the answer the guard expects, so it fails closed too.
+            ("201 with draft true", .http(201, "Created", body: #"{"draft":true}"#)),
+            ("exit 0 with no output", .raw("")),
+            ("exit 0 with only a value, no status line", .raw("true\n")),
+            ("exit 0 with a 404 status line", .raw("HTTP/2.0 404 Not Found\n\r\n{}\n")),
+            ("exit 0 with a 301", .raw("HTTP/2.0 301 Moved Permanently\n\r\ntrue\n")),
+            ("a status line that isn't first", .raw("true\nHTTP/2.0 200 OK\n\r\ntrue\n")),
+        ]
+        for (why, answer) in cases {
+            let (rc, out) = try Self.guardRun(answer, step: step)
+            if why == "a 404 body that ends in true" {
+                // Still a 404 from GitHub: there is no release.
+                #expect(rc == 0, "\(why): \(out)")
+                continue
+            }
+            #expect(rc == 1, "\(why): \(out)")
+            #expect(out.contains("::error::Could not tell whether the release for v0.6.2 is published"), "\(why): \(out)")
+            #expect(!out.contains("already published"), "\(why): \(out)")
+        }
+    }
 }
