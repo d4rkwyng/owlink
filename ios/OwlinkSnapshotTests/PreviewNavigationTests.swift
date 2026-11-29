@@ -864,7 +864,7 @@ final class PreviewNavigationTests: XCTestCase {
         let refresh = try XCTUnwrap(find("preview.nav.refresh", in: preview.view))
         XCTAssertFalse(refresh.isHidden)
         XCTAssertGreaterThan(refresh.convert(refresh.bounds, to: preview.view).minX, preview.view.bounds.midX, "Refresh is not in the leading corner")
-        let home =try XCTUnwrap(preview.web.url)
+        let home = try XCTUnwrap(preview.web.url)
         var n = preview.anchorScrolls
         preview.linkActivated(try XCTUnwrap(URL(string: "#below", relativeTo: home)?.absoluteURL), mainFrame: true, command: false)
         try await waitForAnchor(preview, after: n)
