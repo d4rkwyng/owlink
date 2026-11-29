@@ -282,8 +282,12 @@ if [ "$hooks" != off ] && [ $ALLOW_CHECK = 0 ]; then fail "dev hooks: ${hooks:-n
 echo "llama ok: llama.framework loads from Contents/Frameworks; dev hooks: $hooks"
 
 # 4. A real launch.
+# -OwlinkMoveToApplicationsSuppressed YES: a returning user who chose "Don't ask
+# again" (argument domain, this launch only, nothing written). The zip's temp
+# folder and the DMG are outside Applications, so the build would open the
+# Move to Applications prompt, which a Quit event doesn't end (see launch-check.sh).
 # isolation-lint: real-launch the shipped zip's build; ENV_CLEAN sets the session and undo folders
-"${ENV_CLEAN[@]}" "$EXE" -ApplePersistenceIgnoreState YES >"$TMP/stdout" 2>"$TMP/stderr" &
+"${ENV_CLEAN[@]}" "$EXE" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES >"$TMP/stdout" 2>"$TMP/stderr" &
 PID=$!
 echo "launched pid $PID; watching for ${SECONDS_UP}s"
 for _ in $(seq 1 $((SECONDS_UP * 4))); do
