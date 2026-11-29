@@ -172,6 +172,23 @@ final class TextDocument: UIDocument {
         _ = lineBreaks?.restore(removed, at: location, within: within, in: text)
     }
 
+    /// An edit about to replace `range` of `text` with `replacement` that
+    /// keeps every line (`LineBreaks.keepsLines`: Trim Trailing Whitespace,
+    /// indenting) in a file with mixed endings: how each break in `range`
+    /// is written, for `placeLineBreaks` once the text is changed. Nil for
+    /// any other edit (its breaks are new ones).
+    func keptLineBreaks(in range: NSRange, of text: NSString, replacement: String) -> [LineEnding]? {
+        guard let breaks = lineBreaks, breaks.isMixed, NSMaxRange(range) <= text.length,
+              LineBreaks.keepsLines(text.substring(with: range) as NSString, replacement as NSString) else { return nil }
+        return breaks.kinds(in: range, of: text)
+    }
+
+    /// After `noteTextReplacement`: the breaks now in `range` of `text`
+    /// are `kinds` again (`LineBreaks.place`), each as it was written.
+    func placeLineBreaks(_ kinds: [LineEnding], newlinesIn range: NSRange, in text: NSString) {
+        lineBreaks?.place(kinds, newlinesIn: range, of: text)
+    }
+
     override func contents(forType typeName: String) throws -> Any {
         if let t = currentText?() { text = t }
         let state = currentState

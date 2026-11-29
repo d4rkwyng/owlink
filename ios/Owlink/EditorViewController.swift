@@ -887,7 +887,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             UIMenu(options: .displayInline, children: preview == nil ? [] : [viewMenu]),
             UIMenu(options: .displayInline, children: [goTo, quickly, statistics, noteLinks]),
             UIMenu(options: .displayInline, children: tools),
-            UIMenu(options: .displayInline, children: [writingModeMenu(), languageMenu(), indentationMenu(), bookmarksMenu(), foldingMenu(), formatMenu()]),
+            UIMenu(options: .displayInline, children: [writingModeMenu(), languageMenu(), indentationMenu(), bookmarksMenu(), foldingMenu(), textToolsMenu(), formatMenu()]),
             UIMenu(options: .displayInline, children: fileGroup),
         ].filter { !$0.children.isEmpty })
         return [UIMenu(options: .displayInline, children: [save, shareMenu]),
@@ -4439,6 +4439,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if action == #selector(commentSelection(_:)) { return lineEditable && document.language.language.commentSyntax != nil }
         if Self.lineActions.contains(action) { return lineEditable }
         if Self.indentationModeActions.contains(action) { return true }
+        if Self.textTransformActions.contains(action) { return lineEditable }
         if action == #selector(explainRegex) { return textToolStates(selection: textView.selectedRange).explain }
         if action == #selector(decodeSelection) { return textToolStates(selection: textView.selectedRange).decode }
         if action == #selector(findTodos) { return canFindTodos }
@@ -4476,6 +4477,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         .union(lineActions)
         .union(indentationModeActions)
         .union(foldingActions)
+        .union(textTransformActions)
         .union([#selector(commentSelection(_:)), #selector(unfoldMenu(_:)), #selector(unfoldAllMenu(_:)),
                 #selector(toggleBookmarkMenu(_:)), #selector(clearBookmarksMenu(_:)), #selector(explainSelection),
                 #selector(rewriteSelection), #selector(fixTypos)])
