@@ -548,6 +548,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             scheduleWritingUpdate()
             scheduleEditorHighlights(selectionChanged: false)
         }
+        wikiCompletion?.layout()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -629,6 +630,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         guard duration > 0.01 else {
             if abs(pin.constant - constant) > 0.5 { pin.constant = constant }
             statusBarHeightPin.constant = barHeight
+            wikiCompletion?.layout(keyboardFrame: frame)
             return
         }
         animatingStatusBar = true
@@ -637,6 +639,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             pin.constant = constant
             self.statusBarHeightPin.constant = barHeight
             self.view.layoutIfNeeded()
+            self.wikiCompletion?.layout(keyboardFrame: frame)
         }, completion: { _ in
             self.animatingStatusBar = false
             self.updateStatusBarPin()
@@ -5082,24 +5085,27 @@ final class EditorDocumentTextView: UITextView {
     ]
 
     override var keyCommands: [UIKeyCommand]? {
-        if completionKeysEnabled?() == true {
-            // The `[[` list's keys come first (Tab picks a note, not an indent).
-            let keys = [
+        let completes = completionKeysEnabled?() == true
+        let markdown = markdownKeysEnabled?() == true
+        guard completes || markdown else { return super.keyCommands }
+
+        var keys: [UIKeyCommand]
+        if completes {
+            keys = [
                 UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(completionUp)),
                 UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(completionDown)),
                 UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(completionEnter)),
                 UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(completionTab)),
                 UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)),
             ]
-            for k in keys { k.wantsPriorityOverSystemBehavior = true }
-            return keys + (super.keyCommands ?? [])
+        } else {
+            keys = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))]
         }
-        guard markdownKeysEnabled?() == true else { return super.keyCommands }
-        let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))
-        let backtab = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(markdownBacktab))
-        tab.wantsPriorityOverSystemBehavior = true
-        backtab.wantsPriorityOverSystemBehavior = true
-        return [tab, backtab] + (super.keyCommands ?? [])
+        if markdown {
+            keys.append(UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(markdownBacktab)))
+        }
+        for key in keys { key.wantsPriorityOverSystemBehavior = true }
+        return keys + (super.keyCommands ?? [])
     }
 
     @objc private func markdownTab() { onMarkdownTab?(true) }

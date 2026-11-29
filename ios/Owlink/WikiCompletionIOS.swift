@@ -9,15 +9,14 @@ import CedricCore
 /// `]]` already there). Not in fenced code, not while an IME composes,
 /// and gone once the caret leaves the `[[`. What goes in is the name the
 /// shared index gives, or the note's path from the root (`[[/Plan]]`)
-/// when that name would open another note from here (`linkText`).
+/// when the name does not open the selected note from here (`linkText`).
 ///
 /// The names come from the root Backlinks and Tags read
-/// (`NoteLinksModel.root(for:)`, held to the grant or the note's own folder
-/// by `NoteLinksModel.completionRoot`), listed off the main thread the
-/// same way (`NoteLinksModel.listedNotes`) and kept for this editor (read
-/// again after `staleAfter`, the old names offered meanwhile). With no
-/// such root nothing is offered. A query is ranked off the main thread by
-/// the shared `NoteIndex`; only the latest one's list is shown.
+/// (`NoteLinksModel.root(for:)`), bounded and listed from the opened
+/// folder off the main thread (`NoteLinksModel.listedNotes`) and kept for
+/// this editor (read again after `staleAfter`, the old names offered
+/// meanwhile). A query is ranked off the main thread by the shared
+/// `NoteIndex` and only the latest one's list is shown.
 @MainActor
 final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDelegate {
     nonisolated static let maxRows = 50
@@ -181,13 +180,13 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         return nil
     }
 
-    /// What `[[` gets for a picked note: the shared index's text
-    /// (`NoteIndex.Suggestion.insert`, as on the Mac), unless Open “Note”
-    /// would take that to another note from `folder` (a note of the same
-    /// name beside this one); then the picked note's path from the root,
-    /// which leads only to it.
+    /// What `[[` gets for a picked note. The Mac offers plain-text notes
+    /// through NoteIndex (Sources/CedricApp/WikiLinksApp.swift:110 and
+    /// Sources/CedricCore/WikiLinks.swift:322), and opens them by stem
+    /// (WikiLinksApp.swift:641, WikiLinks.swift:329). Keep those rows on
+    /// iOS and use a root-relative path when WikiVault needs it.
     nonisolated static func linkText(for s: NoteIndex.Suggestion, from folder: String, paths: [String]) -> String {
-        guard let other = opened(s.insert, from: folder, paths: paths), other != s.path else { return s.insert }
+        guard opened(s.insert, from: folder, paths: paths) != s.path else { return s.insert }
         let stem = "/" + (s.path as NSString).deletingPathExtension
         return opened(stem, from: folder, paths: paths) == s.path ? stem : "/" + s.path
     }
@@ -279,11 +278,10 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         // The folder probe and the walk run off the main thread.
         let work = Task.detached(priority: .userInitiated) { () -> Listed? in
             let readable = grant == nil && PreviewFolderAccess.canRead(PreviewFolderAccess.facts(folder: folder, document: doc))
-            guard let root = NoteLinksModel.completionRoot(NoteLinksModel.root(for: doc, granted: grant?.url, readable: readable),
-                                                           document: doc, granted: grant?.url),
-                  let rel = NoteLinksModel.relativePath(of: doc, under: root),
-                  let listed = NoteLinksModel.listedNotes(root: root, anchor: grant, cancelled: { Task.isCancelled }) else { return nil }
-            return Listed(index: listed.index, folder: (rel as NSString).deletingLastPathComponent)
+            guard let root = NoteLinksModel.root(for: doc, granted: grant?.url, readable: readable),
+                  let listed = NoteLinksModel.listedNotes(root: root, document: doc, anchor: grant,
+                                                        cancelled: { Task.isCancelled }) else { return nil }
+            return Listed(index: listed.index, folder: listed.folder)
         }
         listingWork = work
         listing = Task { [weak self] in
@@ -357,16 +355,20 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     /// Puts the list by the start of the name (`frame`: under it, or above
     /// when there is no room down to the keyboard, never under the
     /// keyboard), hidden while that is scrolled away or no row fits.
-    func layout() {
+    func layout(keyboardFrame: CGRect? = nil) {
         guard isActive, let editor else { return }
         let tv = editor.textView
         let host: UIView = editor.view
         if box.superview !== host { host.addSubview(box) }
-        host.bringSubviewToFront(box)
+        if host.subviews.last !== box { host.bringSubviewToFront(box) }
         guard let pos = tv.position(from: tv.beginningOfDocument, offset: start) else { box.isHidden = true; return }
         let caret = tv.convert(tv.caretRect(for: pos), to: host)
         let visible = tv.convert(tv.bounds, to: host)
-        let bottom = min(visible.maxY, host.keyboardLayoutGuide.layoutFrame.minY)
+        // The notification has the destination before the guide moves there.
+        let keyboardTop = keyboardFrame.map { frame in
+            frame.intersects(host.bounds) ? frame.minY : host.safeAreaLayoutGuide.layoutFrame.maxY
+        } ?? host.keyboardLayoutGuide.layoutFrame.minY
+        let bottom = min(visible.maxY, keyboardTop)
         let top = max(visible.minY, host.safeAreaLayoutGuide.layoutFrame.minY)
         guard caret.maxY > visible.minY, caret.minY < bottom,
               let frame = Self.frame(caret: caret, top: top, bottom: bottom, hostWidth: host.bounds.width,
@@ -420,7 +422,7 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private func accept(_ row: Int) {
         guard row < rows.count, let editor else { return }
         let s = rows[row], at = start
-        // The text that opens this note from here (a same-named note beside this one would win a bare name).
+        // Insert the target as Open “Note” resolves it from here.
         let text = index.map { Self.linkText(for: s, from: folder, paths: $0.paths) } ?? s.insert
         hide()
         editor.wikiInsert(text, start: at)

@@ -268,55 +268,67 @@ final class NoteLinksModel: ObservableObject {
             }
             return true
         }
-        // A descriptor of its own: `root` stays the caller's, where it was.
-        let top = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        // Give fdopendir a duplicate of the validated open directory.
+        let top = fcntl(root, F_DUPFD_CLOEXEC, 0)
         guard top >= 0 else { return ([], false) }
         _ = walk(top, "", 1)
         return (out, truncated)
     }
 
-    /// The notes' names under `root`, for `[[` completion: the root opened
-    /// as `read` opens it (`openRoot`: beneath `anchor` when given, never
-    /// through a symbolic link, still `rootID` when given) and listed from
-    /// that descriptor (`notes(beneath:)`), so the names are the opened
-    /// folder's even when the path to it leads elsewhere by now. nil when
-    /// it can't be opened or `cancelled` said stop.
+    /// The notes' names and the document's folder relative to the root,
+    /// for `[[` completion.
     struct ListedNotes: Sendable {
         var index: NoteIndex
         var truncated: Bool
+        var folder: String
         /// The root as listed (its device and inode).
-        var rootID: Beneath.FileID?
+        var rootID: Beneath.FileID
     }
 
-    nonisolated static func listedNotes(root: URL, rootID: Beneath.FileID? = nil, anchor: Anchor? = nil,
+    nonisolated static func listedNotes(root: URL, document: URL, anchor: Anchor? = nil,
+                                        home: URL = URL(fileURLWithPath: NSHomeDirectory()),
                                         cancelled: () -> Bool = { false }) -> ListedNotes? {
-        let dir = openRoot(root, expected: rootID, anchor: anchor)
+        let dir = openRoot(root, expected: nil, anchor: anchor, walk: true)
         guard dir >= 0 else { return nil }
         defer { close(dir) }
-        let id = Beneath.FileID(fd: dir)
+
+        // A grant opens the recorded folder even if its original URL has
+        // been retargeted. Apply the vault bound to the descriptor's path
+        // and require both paths to still name the directory we hold.
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard !cancelled(), let id = Beneath.FileID(fd: dir),
+              fcntl(dir, F_GETPATH, &buffer) == 0 else { return nil }
+        let path = String(cString: buffer)
+        let opened = URL(fileURLWithPath: path, isDirectory: true)
+        guard completionRoot(opened, document: document, granted: anchor?.resolved, home: home) != nil,
+              id != Beneath.FileID(path: home.path, followLast: true),
+              let rel = relativePath(of: document, under: opened),
+              Beneath.FileID(path: path, followLast: false) == id,
+              Beneath.FileID(path: root.path, followLast: false) == id else { return nil }
+
         let listed = notes(beneath: dir, cancelled: cancelled)
         if cancelled() { return nil }
-        return ListedNotes(index: NoteIndex(paths: listed.paths), truncated: listed.truncated, rootID: id)
+        return ListedNotes(index: NoteIndex(paths: listed.paths), truncated: listed.truncated,
+                           folder: (rel as NSString).deletingLastPathComponent, rootID: id)
     }
 
     /// `root` when `[[` completion may list it, else nil: with a grant,
     /// the grant itself or a folder inside it (where the paths lead,
     /// symbolic links resolved); with none, the document's own folder.
-    /// Either way it must be a folder a vault may be
+    /// Either way the completion root must be a folder a vault may be
     /// (`WikiVault.mayBeVaultRoot`: never `/`, a volume root, or the home
-    /// folder or one above it), the grant itself included: a granted home
-    /// folder or disk offers nothing. So the names offered never come from
-    /// above what Owlink was granted, or from wider than the note's folder.
+    /// folder or one above it). `listedNotes` applies this policy to the
+    /// open folder's path.
     nonisolated static func completionRoot(_ root: URL?, document: URL, granted: URL?,
                                            home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> URL? {
         guard let root else { return nil }
-        let r = PreviewFolder.resolved(root.standardizedFileURL).pathComponents
+        let r = PreviewFolder.resolved(root.standardizedFileURL)
         if let granted {
-            let g = PreviewFolder.resolved(granted.standardizedFileURL).pathComponents
-            guard r.count >= g.count, Array(r.prefix(g.count)) == g else { return nil }
+            let g = PreviewFolder.resolved(granted.standardizedFileURL)
+            guard FolderTree.relativePath(of: r, in: g) != nil else { return nil }
         } else {
-            let folder = PreviewFolder.resolved(document.deletingLastPathComponent().standardizedFileURL).pathComponents
-            guard r == folder else { return nil }
+            let folder = PreviewFolder.resolved(document.deletingLastPathComponent().standardizedFileURL)
+            guard FolderTree.sameBytes(r.path, folder.path) else { return nil }
         }
         return WikiVault.mayBeVaultRoot(root, home: home) ? root : nil
     }
@@ -336,7 +348,8 @@ final class NoteLinksModel: ObservableObject {
     /// the root's own path is never looked up. Without: the root's path,
     /// not a symbolic link. Either way still `expected` when given (the
     /// folder as first read).
-    nonisolated static func openRoot(_ root: URL, expected: Beneath.FileID?, anchor: Anchor? = nil) -> Int32 {
+    nonisolated static func openRoot(_ root: URL, expected: Beneath.FileID?, anchor: Anchor? = nil,
+                                     walk: Bool = !Beneath.kernelEnforced) -> Int32 {
         let dir: Int32
         if let anchor {
             guard let id = anchor.id else { return -1 }
@@ -349,7 +362,7 @@ final class NoteLinksModel: ObservableObject {
             if below.isEmpty {
                 dir = grant
             } else {
-                dir = Beneath.open(below, beneath: grant, flags: O_RDONLY | O_DIRECTORY)
+                dir = Beneath.open(below, beneath: grant, flags: O_RDONLY | O_DIRECTORY, walk: walk)
                 close(grant)
                 guard dir >= 0 else { return -1 }
             }

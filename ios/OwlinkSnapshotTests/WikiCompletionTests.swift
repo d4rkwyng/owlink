@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import CedricCore
+import Darwin
 
 /// `[[` completion on iOS (the Mac's WikiCompletion): what is being typed,
 /// the edit a picked note makes, the root the names may come from, and
@@ -142,14 +143,16 @@ final class WikiCompletionTests: XCTestCase {
 
     func testListedNotesFollowTheVaultListing() throws {
         let d = try vault()
-        let listed = try XCTUnwrap(NoteLinksModel.listedNotes(root: d))
+        let doc = d.appendingPathComponent("Alpha.md")
+        let listed = try XCTUnwrap(NoteLinksModel.listedNotes(root: d, document: doc))
         XCTAssertEqual(listed.index.paths, ["Alpha.md", "Beta.md", "sub/Gamma.txt"], "no hidden notes")
         XCTAssertNotNil(listed.rootID)
+        XCTAssertEqual(listed.rootID, Beneath.FileID(path: d.path, followLast: false))
         // A root that is a symbolic link is not listed.
         let link = try folder().appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: d)
-        XCTAssertNil(NoteLinksModel.listedNotes(root: link))
-        XCTAssertNil(NoteLinksModel.listedNotes(root: d, cancelled: { true }))
+        XCTAssertNil(NoteLinksModel.listedNotes(root: link, document: link.appendingPathComponent("Alpha.md")))
+        XCTAssertNil(NoteLinksModel.listedNotes(root: d, document: doc, cancelled: { true }))
         // The same notes the Backlinks listing finds by path.
         XCTAssertEqual(listed.index.paths, NoteLinksModel.notes(under: d).paths.sorted())
         // A link to a folder of notes inside the root is not walked into.
@@ -157,7 +160,7 @@ final class WikiCompletionTests: XCTestCase {
         try Data("# Thief\n".utf8).write(to: o.appendingPathComponent("Thief.md"))
         try FileManager.default.createSymbolicLink(at: d.appendingPathComponent("out"), withDestinationURL: o)
         try FileManager.default.createSymbolicLink(at: d.appendingPathComponent("Linked.md"), withDestinationURL: o.appendingPathComponent("Thief.md"))
-        XCTAssertEqual(NoteLinksModel.listedNotes(root: d)?.index.paths, ["Alpha.md", "Beta.md", "sub/Gamma.txt"])
+        XCTAssertEqual(NoteLinksModel.listedNotes(root: d, document: doc)?.index.paths, ["Alpha.md", "Beta.md", "sub/Gamma.txt"])
     }
 
     /// Review round 1, must-fix 1: the grant is `alias/Vault` and `alias`
@@ -176,13 +179,48 @@ final class WikiCompletionTests: XCTestCase {
         let path = PreviewGrantSet.resolvedPath(granted)
         let grant = PreviewFolderGrants.Grant(url: granted, resolved: URL(fileURLWithPath: path, isDirectory: true),
                                               id: Beneath.FileID(path: path, followLast: false))
-        XCTAssertEqual(NoteLinksModel.listedNotes(root: granted, anchor: grant)?.index.paths, ["Mine.md"], "the control")
+        let document = granted.appendingPathComponent("Mine.md")
+        XCTAssertEqual(NoteLinksModel.listedNotes(root: granted, document: document, anchor: grant)?.index.paths,
+                       ["Mine.md"], "the control")
         try FileManager.default.removeItem(at: alias)
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: b)
         XCTAssertEqual(NoteLinksModel.notes(under: granted).paths, ["Thief.md"], "the path leads to the other folder now")
-        let listed = NoteLinksModel.listedNotes(root: granted, anchor: grant)
-        XCTAssertEqual(listed?.index.paths, ["Mine.md"])
-        XCTAssertFalse(listed?.index.paths.contains("Thief.md") ?? false)
+        let dir = NoteLinksModel.openRoot(granted, expected: nil, anchor: grant)
+        XCTAssertGreaterThanOrEqual(dir, 0)
+        guard dir >= 0 else { return }
+        defer { close(dir) }
+        let paths = NoteLinksModel.notes(beneath: dir).paths
+        XCTAssertEqual(paths, ["Mine.md"])
+        XCTAssertFalse(paths.contains("Thief.md"))
+        XCTAssertNil(NoteLinksModel.listedNotes(root: granted, document: document, anchor: grant))
+    }
+
+    func testRetargetedAliasCannotListTheRecordedHomeFolder() throws {
+        let original = try folder(), replacement = try folder()
+        let home = original.appendingPathComponent("Vault", isDirectory: true)
+        let ordinary = replacement.appendingPathComponent("Vault", isDirectory: true)
+        for directory in [home, ordinary] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("# Current\n".utf8).write(to: directory.appendingPathComponent("Current.md"))
+        }
+        try Data("# Private\n".utf8).write(to: home.appendingPathComponent("Private.md"))
+        let alias = try folder().appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: original)
+        let granted = alias.appendingPathComponent("Vault", isDirectory: true)
+        let document = granted.appendingPathComponent("Current.md")
+        let path = PreviewGrantSet.resolvedPath(granted)
+        let grant = PreviewFolderGrants.Grant(url: granted, resolved: URL(fileURLWithPath: path, isDirectory: true),
+                                              id: Beneath.FileID(path: path, followLast: false))
+        XCTAssertEqual(NoteLinksModel.listedNotes(root: granted, document: document, anchor: grant)?.index.paths,
+                       ["Current.md", "Private.md"], "the recorded folder is readable")
+        XCTAssertNil(NoteLinksModel.listedNotes(root: granted, document: document, anchor: grant, home: home))
+
+        try FileManager.default.removeItem(at: alias)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: replacement)
+        XCTAssertEqual(NoteLinksModel.completionRoot(granted, document: document, granted: granted, home: home),
+                       granted, "the live URL alone passes the bound")
+        XCTAssertNil(NoteLinksModel.listedNotes(root: granted, document: document, anchor: grant, home: home),
+                     "the opened folder is home and must yield no notes")
     }
 
     /// Review round 1, must-fix 4: a bare name opens the note beside this
@@ -328,6 +366,54 @@ final class WikiCompletionTests: XCTestCase {
         }
     }
 
+    func testOpenPopupRepositionsWhenTheKeyboardFrameChangesWithoutScrolling() async throws {
+        AppSettings.autoCloseBrackets = false
+        let d = try vault()
+        let e = try editor(d.appendingPathComponent("Links.md"), text: "Go to \n")
+        e.textView.selectedRange = NSRange(location: 6, length: 0)
+        e.textView.insertText("[[")
+        await settle(e)
+        let c = try XCTUnwrap(e.wikiCompletion)
+        XCTAssertTrue(c.isShown)
+        let initial = c.box.frame
+        let offset = e.textView.contentOffset
+        let window = try XCTUnwrap(e.view.window)
+        let top = initial.midY
+        let keyboard = CGRect(x: 0, y: top, width: e.view.bounds.width, height: e.view.bounds.maxY - top)
+        XCTAssertTrue(initial.intersects(keyboard))
+        let screenFrame = window.convert(e.view.convert(keyboard, to: window), to: window.screen.coordinateSpace)
+
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: window.screen,
+                                        userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: screenFrame),
+                                                   UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])
+
+        XCTAssertEqual(e.textView.contentOffset, offset)
+        XCTAssertTrue(c.isActive)
+        if c.isShown {
+            XCTAssertNotEqual(c.box.frame, initial)
+            XCTAssertLessThanOrEqual(c.box.frame.maxY, top)
+        }
+    }
+
+    func testOpenPopupKeepsShiftTabMappedToMarkdownOutdent() async throws {
+        AppSettings.autoCloseBrackets = false
+        let d = try vault()
+        let text = "- Parent\n    - Child "
+        let e = try editor(d.appendingPathComponent("Links.md"), text: text)
+        e.textView.selectedRange = NSRange(location: text.utf16.count, length: 0)
+        e.textView.insertText("[[")
+        await settle(e)
+        let c = try XCTUnwrap(e.wikiCompletion)
+        XCTAssertTrue(c.wantsKeys)
+
+        let commands = try XCTUnwrap(e.textView.keyCommands)
+        let backtab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags == .shift })
+        XCTAssertEqual(NSStringFromSelector(backtab.action), "markdownBacktab")
+        XCTAssertTrue(backtab.wantsPriorityOverSystemBehavior)
+        let tab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags.isEmpty })
+        XCTAssertEqual(NSStringFromSelector(tab.action), "completionTab")
+    }
+
     func testListGoesWhenTheCaretLeavesAndEscCloses() async throws {
         AppSettings.autoCloseBrackets = false
         let d = try vault()
@@ -393,7 +479,8 @@ final class WikiCompletionTests: XCTestCase {
         f.textView.insertText("[[")
         await settle(f)
         let l = try XCTUnwrap(f.wikiCompletion)
-        let expected = try XCTUnwrap(NoteLinksModel.listedNotes(root: d)).index.suggestions("a", limit: WikiCompletionIOS.maxRows)
+        let index = try XCTUnwrap(NoteLinksModel.listedNotes(root: d, document: f.document.fileURL)).index
+        let expected = index.suggestions("a", limit: WikiCompletionIOS.maxRows)
         XCTAssertGreaterThan(expected.count, 1)
         f.textView.insertText("a")
         XCTAssertTrue(l.ranking)
@@ -401,7 +488,12 @@ final class WikiCompletionTests: XCTestCase {
         l.key(.enter)
         XCTAssertEqual(f.textView.text, "Go to [[a\n", "held until the list is in")
         await settle(f)
-        XCTAssertEqual(f.textView.text, "Go to [[\(expected[1].insert)]]\n", "the second row: ↓ was kept")
+        let second = expected[1]
+        let target = second.path == "sub/Gamma.txt" ? "/sub/Gamma.txt" : second.insert
+        XCTAssertEqual(f.textView.text, "Go to [[\(target)]]\n", "the second row: ↓ was kept")
+        let link = try XCTUnwrap(f.wikiLink(at: 9))
+        XCTAssertEqual(f.wikiNote(link)?.url.resolvingSymlinksInPath().path,
+                       d.appendingPathComponent(second.path).resolvingSymlinksInPath().path)
         XCTAssertFalse(l.isActive)
     }
 
@@ -430,6 +522,25 @@ final class WikiCompletionTests: XCTestCase {
         let link = try XCTUnwrap(e.wikiLink(at: 9))
         XCTAssertEqual(e.wikiNote(link)?.url.resolvingSymlinksInPath().path,
                        d.appendingPathComponent("Plan.md").resolvingSymlinksInPath().path, "Open “Note” takes it to the picked note")
+    }
+
+    func testPickedPlainTextNoteOpensTheExactFile() async throws {
+        AppSettings.autoCloseBrackets = false
+        let d = try vault()
+        let gamma = d.appendingPathComponent("sub/Gamma.txt")
+        let e = try editor(d.appendingPathComponent("Links.md"), text: "Go to \n")
+        e.textView.selectedRange = NSRange(location: 6, length: 0)
+        e.textView.insertText("[[")
+        e.textView.insertText("Gam")
+        await settle(e)
+        let c = try XCTUnwrap(e.wikiCompletion)
+        let row = try XCTUnwrap(c.rows.firstIndex { $0.path == "sub/Gamma.txt" })
+        c.activate(row)
+        XCTAssertEqual(e.textView.text, "Go to [[/sub/Gamma.txt]]\n")
+        let link = try XCTUnwrap(e.wikiLink(at: 9))
+        let note = try XCTUnwrap(e.wikiNote(link))
+        XCTAssertEqual(note.url.resolvingSymlinksInPath().path, gamma.resolvingSymlinksInPath().path)
+        XCTAssertEqual(note.id, Beneath.FileID(path: gamma.path, followLast: false))
     }
 
     func testFencedCodeOffersNothing() async throws {
