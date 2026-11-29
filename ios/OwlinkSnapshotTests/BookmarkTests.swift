@@ -642,6 +642,33 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(said.count, 3)
     }
 
+    func testBookmarkAllMatchesStaysEnabledWhileFindHasFocus() async throws {
+        let editor = editor("foo\nbar\n")
+        let window = try XCTUnwrap(editor.view.window)
+        let interaction = try XCTUnwrap(editor.textView.findInteraction)
+        let clear = #selector(EditorViewController.clearBookmarksMenu(_:))
+        editor.bookmarks = Bookmarks([1])
+        XCTAssertTrue(editor.canPerformAction(clear, withSender: nil))
+
+        let query = "foo"
+        interaction.searchText = query
+        _ = try await findSession(editor)
+        // Find's prefilled query identifies its text field in the view hierarchy.
+        func searchField(in view: UIView) -> UITextField? {
+            if let field = view as? UITextField, field.text == query { return field }
+            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        }
+        let focused = try await until {
+            let windows = [window] + (window.windowScene?.windows ?? [])
+            let field = windows.lazy.compactMap { searchField(in: $0) }.first
+            return field?.becomeFirstResponder() == true && field?.isFirstResponder == true
+        }
+        XCTAssertTrue(focused, "The Find field should take first responder.")
+        XCTAssertTrue(editor.otherTextInputHasFocus)
+        XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.bookmarkAllMatchesMenu(_:)), withSender: nil))
+        XCTAssertFalse(editor.canPerformAction(clear, withSender: nil))
+    }
+
     func testBookmarkAllMatchesSearchesThroughTheLiveFindNavigator() async throws {
         let text = "Foo 1\nbar\nfood\nbaz\n"
         let editor = editor(text)
@@ -762,6 +789,51 @@ final class BookmarkTests: XCTestCase {
         XCTAssertTrue(again)
         XCTAssertEqual(count, 2)
         XCTAssertEqual(editor.bookmarks.lines, [1, 3])
+    }
+
+    func testBookmarkAllMatchesRejectsCanonicallyEquivalentTextWithDifferentUTF16Offsets() async throws {
+        let text = "e\u{301}e\u{301}\nx\ny\n"
+        let editor = editor(text)
+        let session = try await findSession(editor)
+        session.performSearch(query: "x", options: BookmarkFindOptions())
+        let searched = try await until { session.resultCount == 1 }
+        XCTAssertTrue(searched)
+
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        XCTAssertNil(count, "The bookmark search should still be pending.")
+        editor.textView.textStorage.replaceCharacters(in: NSRange(location: 0, length: 4), with: "éé")
+        let liveText = editor.textView.textStorage.string
+        XCTAssertEqual(liveText, text)
+        XCTAssertFalse(liveText.utf16.elementsEqual(text.utf16))
+
+        let done = try await until { count != nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+    }
+
+    func testClearBookmarksCancelsPendingBookmarkAllMatches() async throws {
+        let editor = editor("foo\nbar\nbar\n")
+        editor.bookmarks = Bookmarks([2])
+        let session = try await findSession(editor)
+        session.performSearch(query: "foo", options: BookmarkFindOptions())
+        let searched = try await until { session.resultCount == 1 }
+        XCTAssertTrue(searched)
+
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        XCTAssertNil(count, "The bookmark search should still be pending.")
+        XCTAssertEqual(editor.bookmarks.lines, [2])
+        editor.clearBookmarksMenu(nil)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+
+        // The next live search runs on the same serial queue, after the bookmark search.
+        session.performSearch(query: "bar", options: BookmarkFindOptions())
+        let searchedAgain = try await until { session.resultCount == 2 }
+        XCTAssertTrue(searchedAgain)
+        XCTAssertNil(count)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
     }
 
     // MARK: The menu bar's Text › Bookmarks

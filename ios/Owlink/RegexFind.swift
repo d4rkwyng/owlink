@@ -123,17 +123,22 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         } else if let text = message(for: error) { report(text) }
     }
 
+    func cancelBookmarkSearch() {
+        bookmarkJob?.cancel()
+        bookmarkJob = nil
+    }
+
     /// Every match of `query` (FindEngine's options, whether or not Regex
     /// is on), searched off the main thread on a copy of the text within
-    /// the live search's time limit. `completion` runs on the main thread;
-    /// not at all when a later call took this one's place. The ranges are
-    /// those of the text as it is then (`textChanged` if it isn't the text
-    /// searched any more).
+    /// the live search's time limit. `completion` runs on the main thread
+    /// unless the search is canceled by clearing bookmarks or starting another
+    /// bookmark search. It receives `textChanged` if the UTF-16 contents differ
+    /// from the snapshot.
     func boundedRanges(query: String, options: FindOptions, completion: @escaping @MainActor (SearchOutcome) -> Void) {
         guard let editor else { return }
         let text = EditorViewController.immutableCopy(editor.textView.textStorage) as String
         let limit = searchTimeLimit(forLength: (text as NSString).length)
-        bookmarkJob?.cancel()
+        cancelBookmarkSearch()
         let job = FindJob()
         bookmarkJob = job
         queue.async { [weak self] in
@@ -145,7 +150,10 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
             }
             DispatchQueue.main.async {
                 guard let self, !job.isCancelled, let editor = self.editor else { return }
-                guard editor.textView.textStorage.string == text else { completion(.textChanged); return }
+                guard editor.textView.textStorage.string.utf16.elementsEqual(text.utf16) else {
+                    completion(.textChanged)
+                    return
+                }
                 switch result {
                 case .success(let ranges): completion(.matches(ranges))
                 case .failure(let error):

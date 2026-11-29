@@ -33,6 +33,7 @@ extension EditorViewController {
     }
 
     func clearBookmarks() {
+        regexFind.cancelBookmarkSearch()
         guard !bookmarks.isEmpty else { return }
         bookmarks.removeAll()
         bookmarksChanged()
