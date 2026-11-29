@@ -408,10 +408,10 @@ final class WikiCompletionTests: XCTestCase {
 
         let commands = try XCTUnwrap(e.textView.keyCommands)
         let backtab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags == .shift })
-        XCTAssertEqual(NSStringFromSelector(backtab.action), "markdownBacktab")
+        XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(backtab.action)), "markdownBacktab")
         XCTAssertTrue(backtab.wantsPriorityOverSystemBehavior)
         let tab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags.isEmpty })
-        XCTAssertEqual(NSStringFromSelector(tab.action), "completionTab")
+        XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(tab.action)), "completionTab")
     }
 
     func testListGoesWhenTheCaretLeavesAndEscCloses() async throws {
