@@ -7,7 +7,9 @@ import CedricCore
 /// hardware keyboard, ↑/↓ to move, Esc to close) puts the note's name in
 /// place of what was typed and closes the link with `]]` (moving past a
 /// `]]` already there). Not in fenced code, not while an IME composes,
-/// and gone once the caret leaves the `[[`.
+/// and gone once the caret leaves the `[[`. What goes in is the name the
+/// shared index gives, or the note's path from the root (`[[/Plan]]`)
+/// when that name would open another note from here (`linkText`).
 ///
 /// The names come from the root Backlinks and Tags read
 /// (`NoteLinksModel.root(for:)`, held to the grant or the note's own folder
@@ -18,13 +20,13 @@ import CedricCore
 /// the shared `NoteIndex`; only the latest one's list is shown.
 @MainActor
 final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDelegate {
-    static let maxRows = 50
-    static let visibleRows = 6
-    static let width: CGFloat = 300
+    nonisolated static let maxRows = 50
+    nonisolated static let visibleRows = 6
+    nonisolated static let width: CGFloat = 300
     /// A listing this old is read again at the next keystroke in the list.
     static let staleAfter: TimeInterval = 30
 
-    enum Key { case up, down, accept, dismiss }
+    enum Key { case up, down, enter, tab, dismiss }
 
     private weak var editor: EditorViewController?
     let box = UIView()
@@ -40,9 +42,16 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private(set) var ranking = false
     private var request = 0
     private var rankWork: Task<[NoteIndex.Suggestion]?, Never>?
-    /// Return or Tab that came while ranking: taken when that list lands,
-    /// if no newer request came and the caret didn't move.
-    private var pendingAccept: (request: Int, selection: NSRange)?
+    /// Keys that came while ranking (the Mac's Deferred): ↑/↓ counted,
+    /// Return or Tab kept, and answered when that list lands, if no newer
+    /// request came and the caret didn't move.
+    private struct Held {
+        var request: Int
+        var selection: NSRange
+        var moves = 0
+        var key: Key?
+    }
+    private var held: Held?
 
     /// The listing is for this note and grant; a change reads it again.
     private struct Place: Equatable {
@@ -52,6 +61,8 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private var place: Place?
     /// The notes, once listed (nil: not yet, or no root).
     private(set) var index: NoteIndex?
+    /// The note's folder below the root ("" at the root), as listed.
+    private(set) var folder = ""
     /// The last listing found no root Owlink may read.
     private(set) var noRoot = false
     private var listedAt: Date?
@@ -59,7 +70,11 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private var generation = 0
     private var rankedGeneration = -1
     private(set) var listing: Task<Void, Never>?
-    private var listingWork: Task<NoteIndex?, Never>?
+    private struct Listed: Sendable {
+        var index: NoteIndex
+        var folder: String
+    }
+    private var listingWork: Task<Listed?, Never>?
 
     init(editor: EditorViewController) {
         self.editor = editor
@@ -135,6 +150,67 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         return TextEdit(range: range, replacement: after == "]]" ? insert : insert + "]]", selection: end)
     }
 
+    /// The note `[[text]]` opens from a note in `folder` (its path below
+    /// the root, "" at the root), as Open “Note” finds it
+    /// (`WikiVault.resolve`): a path from the root for a leading `/`; else
+    /// a path from the note's folder, then the root; a bare name in the
+    /// note's own folder first; then that name anywhere, the shortest
+    /// path. Among `paths` (the notes listed), `.md` implied.
+    nonisolated static func opened(_ text: String, from folder: String, paths: [String]) -> String? {
+        var t = text.trimmingCharacters(in: .whitespaces)
+        let fromRoot = t.hasPrefix("/")
+        if fromRoot { t.removeFirst() }
+        let parts = t.split(separator: "/")
+        guard !parts.isEmpty, !parts.contains("..") else { return nil }
+        let names = (t as NSString).pathExtension.isEmpty ? [t + ".md", t] : [t, t + ".md"]
+        func at(_ base: String, _ rel: String) -> String { base.isEmpty ? rel : base + "/" + rel }
+        if parts.count > 1 || fromRoot {
+            for base in fromRoot ? [""] : [folder, ""] {
+                for n in names where paths.contains(at(base, n)) { return at(base, n) }
+            }
+            if fromRoot { return nil }
+        } else {
+            for n in names where paths.contains(at(folder, n)) { return at(folder, n) }
+        }
+        func depth(_ p: String) -> Int { p.utf8.reduce(0) { $0 + ($1 == 0x2f ? 1 : 0) } }
+        for n in names {
+            let suffix = "/" + (parts.count > 1 ? n : (n as NSString).lastPathComponent).lowercased()
+            let hits = paths.filter { ("/" + $0).lowercased().hasSuffix(suffix) }
+            if let best = hits.min(by: { (depth($0), $0) < (depth($1), $1) }) { return best }
+        }
+        return nil
+    }
+
+    /// What `[[` gets for a picked note: the shared index's text
+    /// (`NoteIndex.Suggestion.insert`, as on the Mac), unless Open “Note”
+    /// would take that to another note from `folder` (a note of the same
+    /// name beside this one); then the picked note's path from the root,
+    /// which leads only to it.
+    nonisolated static func linkText(for s: NoteIndex.Suggestion, from folder: String, paths: [String]) -> String {
+        guard let other = opened(s.insert, from: folder, paths: paths), other != s.path else { return s.insert }
+        let stem = "/" + (s.path as NSString).deletingPathExtension
+        return opened(stem, from: folder, paths: paths) == s.path ? stem : "/" + s.path
+    }
+
+    /// Where the list goes for a caret at `caret` (the start of the name)
+    /// between `top` and `bottom` (the keyboard, or the text's end): under
+    /// the caret when all of it fits, else above it, else on the side with
+    /// more room, shortened to the whole rows that fit there (the list
+    /// scrolls). nil when not one row fits: never under the keyboard.
+    nonisolated static func frame(caret: CGRect, top: CGFloat, bottom: CGFloat, hostWidth: CGFloat,
+                                  rows: Int, rowHeight: CGFloat) -> CGRect? {
+        guard rowHeight > 0 else { return nil }
+        let want = CGFloat(max(1, min(rows, visibleRows))) * rowHeight + 8
+        let below = bottom - caret.maxY - 8, above = caret.minY - top - 8
+        let under = want <= below || (want > above && below >= above)
+        let room = under ? below : above
+        let height = want <= room ? want : ((room - 8) / rowHeight).rounded(.down) * rowHeight + 8
+        guard height >= rowHeight + 8 else { return nil }
+        let width = min(Self.width, hostWidth - 16)
+        let x = min(max(8, caret.minX - 8), hostWidth - width - 8)
+        return CGRect(x: x, y: under ? caret.maxY + 4 : caret.minY - height - 4, width: width, height: height)
+    }
+
     // MARK: Following the text
 
     /// The text changed: a `[[` just typed opens the list; typing in it filters.
@@ -152,11 +228,12 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
 
     func update() {
         guard let editor, let t = editor.wikiTypingNow(), prepareIndex() else { hide(); return }
-        let changed = !isActive || t.start != start || t.query != query || rankedGeneration != generation
+        let same = isActive && t.start == start && t.query == query
         start = t.start
         query = t.query
         isActive = true
-        if changed { rank() } else { layout() }
+        // The same text ranked again (newer names): held keys stay with it.
+        if !same || rankedGeneration != generation { rank(keepingHeld: same) } else { layout() }
     }
 
     func hide() {
@@ -165,7 +242,7 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         ranking = false
         rankWork?.cancel()
         rankWork = nil
-        pendingAccept = nil
+        held = nil
         rows = []
         table.reloadData()
         box.isHidden = true
@@ -183,6 +260,7 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         if here != place {
             place = here
             index = nil
+            folder = ""
             noRoot = false
             listedAt = nil
             listing?.cancel()
@@ -199,12 +277,13 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private func list(_ here: Place) {
         let doc = here.document, grant = here.grant, folder = doc.deletingLastPathComponent()
         // The folder probe and the walk run off the main thread.
-        let work = Task.detached(priority: .userInitiated) { () -> NoteIndex? in
+        let work = Task.detached(priority: .userInitiated) { () -> Listed? in
             let readable = grant == nil && PreviewFolderAccess.canRead(PreviewFolderAccess.facts(folder: folder, document: doc))
             guard let root = NoteLinksModel.completionRoot(NoteLinksModel.root(for: doc, granted: grant?.url, readable: readable),
                                                            document: doc, granted: grant?.url),
-                  NoteLinksModel.relativePath(of: doc, under: root) != nil else { return nil }
-            return NoteLinksModel.listedNotes(root: root, anchor: grant, cancelled: { Task.isCancelled })?.index
+                  let rel = NoteLinksModel.relativePath(of: doc, under: root),
+                  let listed = NoteLinksModel.listedNotes(root: root, anchor: grant, cancelled: { Task.isCancelled }) else { return nil }
+            return Listed(index: listed.index, folder: (rel as NSString).deletingLastPathComponent)
         }
         listingWork = work
         listing = Task { [weak self] in
@@ -214,7 +293,8 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
             self.listingWork = nil
             self.listedAt = Date()
             self.generation += 1
-            self.index = found
+            self.index = found?.index
+            self.folder = found?.folder ?? ""
             self.noRoot = found == nil
             if self.isActive { self.update() }
         }
@@ -222,10 +302,10 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
 
     // MARK: The list
 
-    private func rank() {
+    private func rank(keepingHeld: Bool = false) {
         request += 1
         // Keys held for an older request don't carry over to this one.
-        pendingAccept = nil
+        if keepingHeld, var h = held { h.request = request; held = h } else { held = nil }
         rankWork?.cancel()
         guard let idx = index else {
             ranking = false
@@ -252,24 +332,31 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
 
     private func apply(_ found: [NoteIndex.Suggestion], ready: Bool) {
         rows = found
-        if let p = pendingAccept {
-            pendingAccept = nil
-            if p.request == request, editor?.textView.selectedRange == p.selection {
-                if rows.isEmpty { hide() } else { accept(0) }
-                return
+        var row = 0
+        if let h = held {
+            held = nil
+            // Held keys count only for this request, with the caret where it was.
+            if h.request == request, editor?.textView.selectedRange == h.selection {
+                row = rows.isEmpty ? 0 : max(0, min(rows.count - 1, h.moves))
+                if let key = h.key {
+                    // No note for it: the key is the text's.
+                    if rows.isEmpty { hide(); editor?.wikiForward(key) } else { accept(row) }
+                    return
+                }
             }
         }
         note.text = ready ? String(localized: "No matching notes") : String(localized: "Indexing notes…")
         note.isHidden = !rows.isEmpty
         table.reloadData()
         if !rows.isEmpty {
-            table.selectRow(at: IndexPath(row: 0, section: 0), animated: false, scrollPosition: .top)
+            table.selectRow(at: IndexPath(row: row, section: 0), animated: false, scrollPosition: row == 0 ? .top : .middle)
         }
         layout()
     }
 
-    /// Puts the list under the start of the name (above it when there is
-    /// no room down to the keyboard), hidden while that is scrolled away.
+    /// Puts the list by the start of the name (`frame`: under it, or above
+    /// when there is no room down to the keyboard, never under the
+    /// keyboard), hidden while that is scrolled away or no row fits.
     func layout() {
         guard isActive, let editor else { return }
         let tv = editor.textView
@@ -280,13 +367,11 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
         let caret = tv.convert(tv.caretRect(for: pos), to: host)
         let visible = tv.convert(tv.bounds, to: host)
         let bottom = min(visible.maxY, host.keyboardLayoutGuide.layoutFrame.minY)
-        guard caret.maxY > visible.minY, caret.minY < bottom else { box.isHidden = true; return }
-        let height = CGFloat(rows.isEmpty ? 1 : min(rows.count, Self.visibleRows)) * Self.rowHeight + 8
-        let width = min(Self.width, host.bounds.width - 16)
-        let x = min(max(8, caret.minX - 8), host.bounds.width - width - 8)
-        var y = caret.maxY + 4
-        if y + height > bottom, caret.minY - height - 4 >= visible.minY { y = caret.minY - height - 4 }
-        box.frame = CGRect(x: x, y: y, width: width, height: height)
+        let top = max(visible.minY, host.safeAreaLayoutGuide.layoutFrame.minY)
+        guard caret.maxY > visible.minY, caret.minY < bottom,
+              let frame = Self.frame(caret: caret, top: top, bottom: bottom, hostWidth: host.bounds.width,
+                                     rows: rows.count, rowHeight: Self.rowHeight) else { box.isHidden = true; return }
+        box.frame = frame
         table.frame = box.bounds
         note.frame = box.bounds.insetBy(dx: 12, dy: 4)
         box.layer.shadowPath = UIBezierPath(roundedRect: box.bounds, cornerRadius: 10).cgPath
@@ -300,19 +385,29 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     func key(_ key: Key) {
         switch key {
         case .up, .down:
-            // The rows shown are for older text: the move is dropped.
-            guard !ranking, !rows.isEmpty else { return }
+            // The rows shown are for older text: the move waits for the new list.
+            if ranking { hold { $0.moves += key == .down ? 1 : -1 }; return }
+            guard !rows.isEmpty else { return }
             let next = key == .down ? min(rows.count - 1, selectedRow + 1) : max(0, selectedRow - 1)
             table.selectRow(at: IndexPath(row: next, section: 0), animated: false, scrollPosition: .none)
             table.scrollToRow(at: IndexPath(row: next, section: 0), at: .none, animated: false)
-        case .accept:
+        case .enter, .tab:
             // The list for what was just typed isn't in yet: answer when it is.
-            if ranking, let tv = editor?.textView { pendingAccept = (request, tv.selectedRange); return }
-            guard !rows.isEmpty else { hide(); return }
+            if ranking { hold { $0.key = key }; return }
+            // No note to pick: the key is the text's.
+            guard !rows.isEmpty else { hide(); editor?.wikiForward(key); return }
             accept(selectedRow)
         case .dismiss:
             hide()
         }
+    }
+
+    /// Keeps a key for the list being ranked, bound to this request and selection.
+    private func hold(_ change: (inout Held) -> Void) {
+        guard let tv = editor?.textView else { return }
+        var h = held.flatMap { $0.request == request ? $0 : nil } ?? Held(request: request, selection: tv.selectedRange)
+        change(&h)
+        held = h
     }
 
     /// Row `r` picked (the tests call it too): taken only when the rows
@@ -325,8 +420,10 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     private func accept(_ row: Int) {
         guard row < rows.count, let editor else { return }
         let s = rows[row], at = start
+        // The text that opens this note from here (a same-named note beside this one would win a bare name).
+        let text = index.map { Self.linkText(for: s, from: folder, paths: $0.paths) } ?? s.insert
         hide()
-        editor.wikiInsert(s.insert, start: at)
+        editor.wikiInsert(text, start: at)
     }
 
     func numberOfSections(in tableView: UITableView) -> Int { 1 }
@@ -383,6 +480,16 @@ extension EditorViewController {
         let c = WikiCompletionIOS(editor: self)
         wikiCompletion = c
         c.textChanged()
+    }
+
+    /// Return or Tab the list had no note for, typed as usual: the
+    /// editor's own handling first (list continuation, indent, a table's
+    /// next cell), then the plain character.
+    func wikiForward(_ key: WikiCompletionIOS.Key) {
+        guard key == .enter || key == .tab, editGate.isEditable, textView.isEditable else { return }
+        if key == .tab, markdownEditable { handleMarkdownTab(forward: true); return }
+        let typed = key == .tab ? "\t" : "\n"
+        if textView(textView, shouldChangeTextIn: textView.selectedRange, replacementText: typed) { textView.insertText(typed) }
     }
 
     /// A picked note, as one undoable edit through the editor's own path

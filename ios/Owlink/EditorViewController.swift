@@ -5087,8 +5087,8 @@ final class EditorDocumentTextView: UITextView {
             let keys = [
                 UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(completionUp)),
                 UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(completionDown)),
-                UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(completionAccept)),
-                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(completionAccept)),
+                UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(completionEnter)),
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(completionTab)),
                 UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)),
             ]
             for k in keys { k.wantsPriorityOverSystemBehavior = true }
@@ -5106,7 +5106,8 @@ final class EditorDocumentTextView: UITextView {
     @objc private func markdownBacktab() { onMarkdownTab?(false) }
     @objc private func completionUp() { onCompletionKey?(.up) }
     @objc private func completionDown() { onCompletionKey?(.down) }
-    @objc private func completionAccept() { onCompletionKey?(.accept) }
+    @objc private func completionEnter() { onCompletionKey?(.enter) }
+    @objc private func completionTab() { onCompletionKey?(.tab) }
     @objc private func completionDismiss() { onCompletionKey?(.dismiss) }
 
     override func paste(_ sender: Any?) {
