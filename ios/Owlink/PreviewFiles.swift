@@ -7,13 +7,14 @@ import CedricCore
 /// process (which holds the security-scoped access to the document and any
 /// folder the person granted): the document's folder, a site-root path
 /// (`/images/x.webp`) found by `PreviewRoot`, and the Obsidian vault for
-/// `![[embeds]]`. The page runs no script, so nothing else can ask.
+/// `![[embeds]]`. When page scripts run, only images, fonts and CSS are served.
 @MainActor
 final class PreviewFiles: NSObject, WKURLSchemeHandler {
     var folder: URL?
     var openedRoot: URL?
     var vaultRoot: URL?
     var vault: WikiVault?
+    var scriptOn = false
     /// The rendered page, served at `pageURL` so the document's origin is
     /// `cedric-doc` (see `PreviewScheme`). Nil until a preview has rendered.
     var pageHTML: String?
@@ -45,10 +46,10 @@ final class PreviewFiles: NSObject, WKURLSchemeHandler {
         // Resolving can walk the vault (a bare-name image), so it runs off
         // the main thread with the roots captured now; only the task calls
         // and `stopped` stay on main.
-        let openedRoot = openedRoot, vaultRoot = vaultRoot, vault = vault
+        let openedRoot = openedRoot, vaultRoot = vaultRoot, vault = vault, scriptOn = scriptOn
         let box = PreviewTaskBox(task)
         DispatchQueue.global(qos: .userInitiated).async {
-            let file = PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: false, vault: vault)
+            let file = PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: scriptOn, vault: vault)
             let data = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
             let ext = file?.pathExtension ?? ""
             let mime = PreviewScheme.mimeType(forExtension: ext)
@@ -88,23 +89,26 @@ final class PreviewFiles: NSObject, WKURLSchemeHandler {
         return PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: false, vault: vault)
     }
 
-    /// A clicked link's file, when its resolved path sits under the
-    /// document's folder, a granted folder, the vault or the site root
-    /// it resolved in. Anything else is refused (nil).
-    func linkTarget(_ url: URL) -> URL? {
-        guard let folder else { return nil }
-        return PreviewFolder.linkTarget(url, folder: folder, openedRoot: openedRoot, vaultRoot: vaultRoot)
-    }
+    struct LinkScope: Sendable {
+        let folder: URL?
+        let openedRoot: URL?
+        let vaultRoot: URL?
 
-    /// The root a link's file (from `linkTarget`) may open in: the vault,
-    /// the granted folder or the document's folder, whichever holds it.
-    func linkFolder(_ file: URL) -> URL? {
-        let path = file.standardizedFileURL.path
-        for root in [vaultRoot, openedRoot, folder].compactMap({ $0 }) {
-            let r = root.standardizedFileURL.path
-            if path.hasPrefix(r.hasSuffix("/") ? r : r + "/") { return root }
+        /// Resolves a clicked link within the same roots as the preview.
+        func linkTarget(_ url: URL) -> URL? {
+            guard let folder else { return nil }
+            return PreviewFolder.linkTarget(url, folder: folder, openedRoot: openedRoot, vaultRoot: vaultRoot)
         }
-        return folder
+
+        /// The root a resolved link may open in.
+        func linkFolder(_ file: URL) -> URL? {
+            let path = file.standardizedFileURL.path
+            for root in [vaultRoot, openedRoot, folder].compactMap({ $0 }) {
+                let r = root.standardizedFileURL.path
+                if path.hasPrefix(r.hasSuffix("/") ? r : r + "/") { return root }
+            }
+            return folder
+        }
     }
 }
 
