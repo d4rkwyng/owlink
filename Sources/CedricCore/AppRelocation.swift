@@ -199,6 +199,68 @@ public struct FileIdentity: Hashable, Sendable {
     }
 }
 
+/// Which app a bundle is, for "is the app already in Applications this
+/// Owlink?": its bundle identifier and name (from its Info.plist) and the
+/// team that signed it (from an intact code signature). Any field is nil
+/// when it couldn't be read; an ad hoc or unsigned app has no team.
+public struct AppIdentity: Equatable, Sendable {
+    public var bundleIdentifier: String?
+    public var teamIdentifier: String?
+    /// CFBundleDisplayName, else CFBundleName.
+    public var name: String?
+
+    public init(bundleIdentifier: String? = nil, teamIdentifier: String? = nil, name: String? = nil) {
+        self.bundleIdentifier = bundleIdentifier
+        self.teamIdentifier = teamIdentifier
+        self.name = name
+    }
+
+    /// The app on disk at `url`. The bundle identifier and name are read
+    /// from Contents/Info.plist itself (Bundle(url:) caches). The team is
+    /// only taken from a signature that checks out (default validation),
+    /// so a broken or tampered one gives none. Nothing at `url`: all nil.
+    public static func of(appAt url: URL) -> AppIdentity {
+        let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+        func text(_ key: String) -> String? { nonEmpty(info?[key] as? String) }
+        return AppIdentity(bundleIdentifier: text("CFBundleIdentifier"), teamIdentifier: team(ofAppAt: url),
+                           name: text("CFBundleDisplayName") ?? text("CFBundleName"))
+    }
+
+    /// The running app: the bundle's identifier and name, and the team in
+    /// the running process's own code signature (valid as it runs). nil
+    /// when the process's code can't be asked at all.
+    public static func runningApp(bundle: Bundle = .main) -> AppIdentity? {
+        var me: SecCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me else { return nil }
+        var team: String?
+        var st: SecStaticCode?
+        if SecCodeCheckValidity(me, [], nil) == errSecSuccess,
+           SecCodeCopyStaticCode(me, [], &st) == errSecSuccess, let st {
+            team = teamIdentifier(st)
+        }
+        func text(_ key: String) -> String? { nonEmpty(bundle.object(forInfoDictionaryKey: key) as? String) }
+        return AppIdentity(bundleIdentifier: nonEmpty(bundle.bundleIdentifier), teamIdentifier: team,
+                           name: text("CFBundleDisplayName") ?? text("CFBundleName"))
+    }
+
+    static func team(ofAppAt url: URL) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess
+        else { return nil }
+        return teamIdentifier(code)
+    }
+
+    private static func teamIdentifier(_ code: SecStaticCode) -> String? {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return nonEmpty((info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String)
+    }
+
+    private static func nonEmpty(_ s: String?) -> String? { (s?.isEmpty ?? true) ? nil : s }
+}
+
 /// The file operations the move needs, so tests can fail any one of them.
 public protocol AppInstallFileSystem {
     func exists(_ url: URL) -> Bool
@@ -223,6 +285,12 @@ public protocol AppInstallFileSystem {
     /// running app's own: its designated requirement and code hash.
     func signatureMatchesRunningApp(_ url: URL) -> Bool
     func isReadOnlyVolume(_ url: URL) -> Bool
+    /// Which app is at `url`: its bundle identifier, signing team and name
+    /// (nil fields for what can't be read).
+    func appIdentity(at url: URL) -> AppIdentity
+    /// The running app's own (nil when it can't be read; then nothing is
+    /// ever replaced).
+    var runningAppIdentity: AppIdentity? { get }
 }
 
 public enum AppMoveError: Error, Equatable, Sendable {
@@ -232,6 +300,10 @@ public enum AppMoveError: Error, Equatable, Sendable {
     /// The item at the destination isn't the one there when the user was
     /// asked (it was replaced meanwhile); it is left alone.
     case destinationChanged(URL)
+    /// The app at the destination isn't this Owlink (its bundle identifier
+    /// or signing team differs, or one of them couldn't be read): it is
+    /// never replaced. Carries what it was read to be.
+    case destinationNotOwlink(URL, AppIdentity)
     case noWritableApplicationsFolder
     case copyFailed(String)
     case signatureInvalid
@@ -335,6 +407,29 @@ public struct AppMover {
         public var replacedLeftBehind: URL? = nil
     }
 
+    /// `destination` may be replaced by the running app: both bundle
+    /// identifiers and both signing teams are known and equal. Anything
+    /// unreadable (nil or empty) on either side is a no.
+    public static func isRunningApp(_ destination: AppIdentity, running: AppIdentity?) -> Bool {
+        guard let running,
+              let bundle = running.bundleIdentifier, !bundle.isEmpty,
+              let team = running.teamIdentifier, !team.isEmpty
+        else { return false }
+        return destination.bundleIdentifier == bundle && destination.teamIdentifier == team
+    }
+
+    /// Why the app at the plan's destination must not be replaced: it
+    /// isn't this Owlink, signed by the same team. nil when nothing is
+    /// there, or it is. Asked before the user is, and again by `install`.
+    public func destinationRefusal(_ plan: AppMovePlan) -> AppMoveError? {
+        guard plan.destinationExists,
+              fs.identity(plan.destination) != nil || fs.exists(plan.destination)
+        else { return nil }
+        let found = fs.appIdentity(at: plan.destination)
+        if Self.isRunningApp(found, running: fs.runningAppIdentity) { return nil }
+        return .destinationNotOwlink(plan.destination, found)
+    }
+
     /// `replaceExisting`: the user agreed to replace a destination that
     /// isn't this app's original.
     public func install(_ plan: AppMovePlan, replaceExisting: Bool) throws -> Outcome {
@@ -418,11 +513,16 @@ public struct AppMover {
 }
 
 /// The real file system. `expectedCode`: the signing identity a staged
-/// copy must have (the running process's, by default).
+/// copy must have (the running process's, by default). `runningApp`: the
+/// bundle identifier and team an app already at the destination must have
+/// to be replaced (the running app's, by default).
 public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public var expectedCode: CodeIdentity?
-    public init(expectedCode: CodeIdentity? = CodeIdentity.runningProcess()) {
+    public var runningAppIdentity: AppIdentity?
+    public init(expectedCode: CodeIdentity? = CodeIdentity.runningProcess(),
+                runningApp: AppIdentity? = AppIdentity.runningApp()) {
         self.expectedCode = expectedCode
+        self.runningAppIdentity = runningApp
     }
     private var fm: FileManager { .default }
     public func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
@@ -446,6 +546,7 @@ public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public func isReadOnlyVolume(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
     }
+    public func appIdentity(at url: URL) -> AppIdentity { AppIdentity.of(appAt: url) }
 
     static func renamex(_ from: URL, _ to: URL, _ flags: UInt32) throws {
         let rc: Int32 = from.withUnsafeFileSystemRepresentation { f in
