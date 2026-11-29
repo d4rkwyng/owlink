@@ -607,11 +607,11 @@ final class HelpMenuTests: XCTestCase {
     // recording what they are asked to present.
 
     typealias Stand = SettingsAndCloseTests.Stand
-    typealias StandNav = SettingsAndCloseTests.StandNav
 
-    /// StandNav that also records what it is asked to present, as Stand
-    /// does: StandNav's own `present` is UIKit's, which never completes
-    /// here, so a presentation that shouldn't happen would go unseen.
+    /// A stand-in navigation controller, as SettingsAndCloseTests.StandNav,
+    /// that also records what it is asked to present, as Stand does:
+    /// StandNav's own `present` is UIKit's, which never completes here, so
+    /// a presentation that shouldn't happen would go unseen.
     final class RecordingNav: UINavigationController {
         var presented: UIViewController?
         var presenting: UIViewController?
@@ -629,6 +629,28 @@ final class HelpMenuTests: XCTestCase {
         override func present(_ controller: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
             presentCalls.append(controller)
         }
+    }
+
+    /// What UIViewController's own `present` is asked for while `body`
+    /// runs (presenter, presented), presenting nothing; put back after.
+    /// The editor hands a sheet to `super.present` when nothing it shows
+    /// is on top of its navigation controller, which is also the case
+    /// with an alert straight on it (sheetPresenter() skips an alert), so
+    /// no stand-in's `present` sees that call.
+    private func recordingBasePresent(_ body: () -> Void) -> [(UIViewController, UIViewController)] {
+        let sel = #selector(UIViewController.present(_:animated:completion:))
+        guard let method = class_getInstanceMethod(UIViewController.self, sel) else {
+            XCTFail("no UIViewController.present")
+            return []
+        }
+        final class Calls { var all: [(UIViewController, UIViewController)] = [] }
+        let calls = Calls()
+        typealias Present = @convention(block) (UIViewController, UIViewController, Bool, (@convention(block) () -> Void)?) -> Void
+        let record: Present = { presenter, presented, _, _ in calls.all.append((presenter, presented)) }
+        let original = method_setImplementation(method, imp_implementationWithBlock(record))
+        defer { method_setImplementation(method, original) }
+        body()
+        return calls.all
     }
 
     /// An iPad's editor in a stand-in navigation controller, which shows
@@ -711,8 +733,11 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertEqual(EditorCommandRouting.modal(over: nav), .alert)
         XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
         XCTAssertTrue(answerer(editor.textView) === editor)
-        editor.showKeyboardShortcuts(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let base = recordingBasePresent {
+            editor.showKeyboardShortcuts(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertTrue(base.isEmpty, "presented with an alert up: \(base.map { "\(type(of: $0.1)) by \(type(of: $0.0))" })")
         XCTAssertTrue(nav.presentCalls.isEmpty, "under the alert, on the editor's navigation controller")
         XCTAssertTrue(alert.presentCalls.isEmpty, "over the alert")
 
@@ -724,7 +749,7 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertTrue(editor.sheetPresenter() === sheet)
         editor.showKeyboardShortcuts(nil)
         XCTAssertEqual(sheet.presentCalls.count, 1, "over an alert")
-        XCTAssertNil(alert.presentedViewController, "over an alert")
+        XCTAssertTrue(alert.presentCalls.isEmpty, "over an alert")
         // With the alert gone the same call presents: the alert stopped it.
         sheet.presented = nil
         XCTAssertEqual(EditorCommandRouting.modal(over: nav), .sheet)
