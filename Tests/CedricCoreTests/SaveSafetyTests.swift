@@ -128,33 +128,66 @@ import Testing
     /// A write that arrives while a read is about to set junk aside waits
     /// for it (another store value on the same folder too): the junk goes
     /// aside, and the new copy stays live and readable.
+    ///
+    /// The writer runs on a thread of its own, not DispatchQueue.global().
+    /// On the 3-core CI runners the block dispatched there didn't start
+    /// within 20 s (run 46301848600). The leading explanation, and the one
+    /// the controlled local repro matches, is how the process's worker pool
+    /// admits blocks: with 28 CPU-bound blocks or Tasks running in this
+    /// process (as other tests in parallel do) the block stays queued the
+    /// same way, while sleeping blocks, or CPU load from other processes,
+    /// don't hold it back. The read waits for the writer's first step,
+    /// whichever it is: held at the lock, or (a lock that doesn't hold it)
+    /// already written, which fails the check. The bounds on the waits
+    /// are deadlock guards, not scheduling assumptions: a writer that
+    /// signals no step, or never finishes, fails the test instead of
+    /// hanging the run.
     @Test func aWriteDuringSetAsideStaysLive() throws {
+        // The lock hook exists only in check builds; without it the read
+        // would wait for a signal that never comes.
+        try #require(DevEnvironment.checksEnabled, "this test needs a check build (CEDRIC_CHECKS)")
         let t = try temp(); defer { try? fm.removeItem(at: t) }
         let arrived = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        // Signaled at each step the writer takes; the read waits for the first.
+        let step = DispatchSemaphore(value: 0)
+        let steps = Synced()
         var w = RecoveryStore(directory: t)
         // Fires only when the writer finds the folder locked and is about to wait.
-        w.checkLockContended = { arrived.signal() }
+        w.checkLockContended = { steps.add("held at the lock"); arrived.signal(); step.signal() }
         let writer = w
         var reader = RecoveryStore(directory: t)
         let junk = reader.fileURL(forDocumentPath: "/docs/a.txt")
         try Data("not a plist".utf8).write(to: junk)
         let fresh = record(text: "new")
-        let done = DispatchSemaphore(value: 0)
+        let tookAStep = Flag()
         let blocked = Flag()
         reader.checkBeforeSetAside = { _ in
-            DispatchQueue.global().async {
+            Thread.detachNewThread {
                 try? writer.write(fresh)
+                steps.add("written")
                 done.signal()
+                step.signal()
             }
+            // This read holds the folder lock here, so a writer that waits
+            // for it without saying so would never signal: on a timeout the
+            // read goes on and lets the lock go, and the test fails below.
+            guard step.wait(timeout: .now() + 60) == .success else { return }
+            tookAStep.set(true)
             // The writer has reached the lock this read holds and waits there.
-            blocked.set(arrived.wait(timeout: .now() + 10) == .success && done.wait(timeout: .now()) == .timedOut)
+            blocked.set(steps.paths == ["held at the lock"] && arrived.wait(timeout: .now()) == .success
+                        && done.wait(timeout: .now()) == .timedOut)
         }
         #expect(reader.read(documentPath: "/docs/a.txt") == nil)
+        #expect(tookAStep.value, "the writer reached the folder lock, or wrote, within 60 s")
         #expect(blocked.value, "the writer arrived and was held at the folder lock")
-        #expect(done.wait(timeout: .now() + 10) == .success)
+        // Released, the writer only has to take the lock and write. A
+        // writer that doesn't finish may still hold the lock, so nothing
+        // below (it takes the same lock) runs without it.
+        try #require(done.wait(timeout: .now() + 60) == .success, "the writer finished once the read let the lock go")
         #expect(writer.read(documentPath: "/docs/a.txt") == fresh)
         let aside = try setAside(in: t)
-        #expect(aside.count == 1)
+        try #require(aside.count == 1)
         #expect(try Data(contentsOf: aside[0]) == Data("not a plist".utf8))
     }
 
