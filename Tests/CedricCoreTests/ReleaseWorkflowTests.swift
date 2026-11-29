@@ -89,7 +89,7 @@ import Testing
         #expect(rc != 0, "\(out)")
     }
 
-    // MARK: - A published release is never touched
+    // MARK: - A published release is refused
 
     static let guardNames = ["Refuse a published release", "Refuse a published release (again, right before the upload)"]
 
@@ -132,6 +132,7 @@ import Testing
         let b = try #require(Self.runBlock(of: Self.guardNames[1]))
         #expect(a == b)
         #expect(a.contains("gh api -i \"repos/$GITHUB_REPOSITORY/releases/tags/$TAG\""))
+        #expect(a.contains("--jq '\(Self.draftFilter)'"))
         for name in Self.guardNames {
             let n = try #require(lines.firstIndex(of: "      - name: \(name)"))
             let step = lines[(n + 1)...].prefix { !$0.hasPrefix("      - ") && !$0.hasPrefix("      #") }
@@ -141,10 +142,25 @@ import Testing
         }
     }
 
+    /// The guards' --jq filter. Only a JSON boolean becomes draft=true or
+    /// draft=false: gh prints a string "true" and the boolean true alike.
+    static let draftFilter = #"if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end"#
+
+    /// What gh 2.105 prints on stdout for a 2xx `body` with `draftFilter`
+    /// (checked against the real gh): nil where its jq fails (invalid JSON,
+    /// indexing a string, number or array), and gh exits 1.
+    static func ghPrints(_ body: String) -> String? {
+        guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8), options: [.fragmentsAllowed]) else { return nil }
+        if value is NSNull { return "draft=not-a-boolean" }
+        guard let object = value as? [String: Any] else { return nil }
+        if let draft = object["draft"] as? NSNumber, CFGetTypeID(draft) == CFBooleanGetTypeID() { return "draft=\(draft.boolValue)" }
+        return "draft=not-a-boolean"
+    }
+
     /// What the stub `gh` answers for the release of the tag, as
-    /// `gh api -i … --jq .draft` prints it (gh 2.105): the status line,
-    /// the headers, a blank line, then the filtered body; exit 1 and
-    /// "gh: … (HTTP nnn)" on stderr for an HTTP error.
+    /// `gh api -i … --jq <draftFilter>` prints it (gh 2.105): the status
+    /// line, the headers, a blank line, then the filtered body (the raw
+    /// body for an HTTP error, with exit 1 and "gh: … (HTTP nnn)" on stderr).
     enum ReleaseAnswer {
         case http(Int, String, body: String)
         /// No HTTP answer at all (no network, no token): stderr and exit 1.
@@ -153,8 +169,8 @@ import Testing
         case raw(String)
 
         static let missing = ReleaseAnswer.http(404, "Not Found", body: #"{"message":"Not Found","status":"404"}"#)
-        static let draft = ReleaseAnswer.http(200, "OK", body: "true")
-        static let published = ReleaseAnswer.http(200, "OK", body: "false")
+        static let draft = ReleaseAnswer.http(200, "OK", body: #"{"tag_name":"v0.6.2","draft":true}"#)
+        static let published = ReleaseAnswer.http(200, "OK", body: #"{"tag_name":"v0.6.2","draft":false}"#)
     }
 
     /// Runs the guard step `name` for `tag` against the stub. The stub
@@ -167,11 +183,13 @@ import Testing
         let reply: String
         switch answer {
         case .http(let code, let reason, let body):
-            try body.write(to: tmp.appendingPathComponent("body"), atomically: true, encoding: .utf8)
+            // A 2xx prints the filter's output; an HTTP error, the raw body.
+            let filtered = code < 400 ? ghPrints(body) : body
+            try (filtered ?? "").write(to: tmp.appendingPathComponent("body"), atomically: true, encoding: .utf8)
             reply = """
                 printf 'HTTP/2.0 \(code) \(reason)\\n'
                 printf 'Content-Type: application/json; charset=utf-8\\r\\nX-Github-Request-Id: 1234:200:404\\r\\n\\r\\n'
-                cat "$(dirname "$0")/body"; echo
+                \(filtered == nil ? "echo 'gh: jq: error' >&2; exit 1" : #"cat "$(dirname "$0")/body"; echo"#)
                 [ \(code) -lt 400 ] || { echo 'gh: \(reason) (HTTP \(code))' >&2; exit 1; }
                 exit 0
                 """
@@ -181,9 +199,10 @@ import Testing
             try text.write(to: tmp.appendingPathComponent("body"), atomically: true, encoding: .utf8)
             reply = "cat \"$(dirname \"$0\")/body\"; exit 0"
         }
+        try draftFilter.write(to: tmp.appendingPathComponent("filter"), atomically: true, encoding: .utf8)
         let gh = """
             #!/bin/bash
-            [ "$*" = "api -i repos/owner/repo/releases/tags/\(tag) --jq .draft" ] || { echo "stub gh: unexpected call: $*" >&2; exit 97; }
+            [ $# = 5 ] && [ "$1 $2 $3 $4" = "api -i repos/owner/repo/releases/tags/\(tag) --jq" ] && [ "$5" = "$(cat "$(dirname "$0")/filter")" ] || { echo "stub gh: unexpected call: $*" >&2; exit 97; }
             [ "$GH_TOKEN" = stub-token ] || { echo "stub gh: no token" >&2; exit 97; }
             \(reply)
             """
@@ -235,7 +254,12 @@ import Testing
             ("no network", .noAnswer),
             ("200 with no draft field", .http(200, "OK", body: "null")),
             ("200 with an empty body", .http(200, "OK", body: "")),
-            ("200 with another value", .http(200, "OK", body: "\"false\"")),
+            ("200 with a JSON string, not an object", .http(200, "OK", body: "\"false\"")),
+            ("200 with draft the string \"true\"", .http(200, "OK", body: #"{"draft":"true"}"#)),
+            ("200 with draft the string \"false\"", .http(200, "OK", body: #"{"draft":"false"}"#)),
+            ("200 with draft missing", .http(200, "OK", body: #"{"tag_name":"v0.6.2"}"#)),
+            ("200 with draft null", .http(200, "OK", body: #"{"draft":null}"#)),
+            ("200 with draft 1", .http(200, "OK", body: #"{"draft":1}"#)),
             ("200 with True", .http(200, "OK", body: "True")),
             ("exit 0 with no output", .raw("")),
             ("exit 0 with only a value, no status line", .raw("true\n")),

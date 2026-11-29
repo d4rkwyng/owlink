@@ -93,37 +93,43 @@ jobs:
           fi
           echo "refs/tags/$TAG exists"
 
-      # A release for TAG that is already PUBLISHED is never touched: the
+      # A release for TAG that is already PUBLISHED must not be changed: the
       # upload step at the end would attach to it, or replace its assets,
       # and change what people and the updater download from a live release
       # (a re-run, or a run by hand, for a shipped tag). No release for the
       # tag (HTTP 404) and a draft both pass; a published release fails the
       # job, and so does any answer that is neither (403, 5xx, no network,
-      # a draft value that isn't true or false): when in doubt, no upload.
+      # a draft value that isn't a JSON true or false): when in doubt, no
+      # upload.
       # The check runs twice with the same script (a test holds the two
       # copies equal). Here, before the checkout, so a run for a shipped tag
       # stops in seconds and not after an hour of signing and notarizing.
       # And again as the last step before the upload, because the answer can
       # change while the job builds: the owner may publish the draft in that
       # hour. Nothing between that second check and the upload creates or
-      # changes a release; the seconds between the two are all that is left.
+      # changes a release, but the two checks can't close every gap: if the
+      # owner publishes in the seconds between the second check and the
+      # upload action's own lookup, the action still updates that release.
       - name: Refuse a published release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # -i puts the HTTP status line first: a 404 is told from every
           # other failure by the status itself, never by gh's exit code.
-          # gh's own error text (stderr) goes to the log as it is.
+          # gh's own error text (stderr) goes to the log as it is. The type
+          # is checked inside the filter: gh prints the string "true" and the
+          # boolean true alike, so only a JSON boolean becomes draft=true or
+          # draft=false, and anything else (a string, null, no field) fails.
           RC=0
-          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .draft) || RC=$?
+          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
           STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
           DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
           if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
             echo "no release for $TAG yet"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = true ]; then
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
             echo "the release for $TAG is a draft"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = false ]; then
-            echo "::error::The release for $TAG is already published. This workflow never changes a published release's assets: nothing was uploaded. Ship a fix as a new version."
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
+            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
             exit 1
           else
             echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
@@ -363,17 +369,20 @@ jobs:
         run: |
           # -i puts the HTTP status line first: a 404 is told from every
           # other failure by the status itself, never by gh's exit code.
-          # gh's own error text (stderr) goes to the log as it is.
+          # gh's own error text (stderr) goes to the log as it is. The type
+          # is checked inside the filter: gh prints the string "true" and the
+          # boolean true alike, so only a JSON boolean becomes draft=true or
+          # draft=false, and anything else (a string, null, no field) fails.
           RC=0
-          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .draft) || RC=$?
+          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
           STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
           DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
           if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
             echo "no release for $TAG yet"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = true ]; then
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
             echo "the release for $TAG is a draft"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = false ]; then
-            echo "::error::The release for $TAG is already published. This workflow never changes a published release's assets: nothing was uploaded. Ship a fix as a new version."
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
+            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
             exit 1
           else
             echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
