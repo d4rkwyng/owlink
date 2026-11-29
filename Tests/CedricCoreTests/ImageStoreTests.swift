@@ -1202,7 +1202,8 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         #expect(listing(images).isEmpty)
     }
 
-    #if os(macOS)
+    #if os(macOS) && compiler(>=6.2)
+    // Exit tests (#expect(processExitsWith:), ExitTest) need Swift 6.2; the Swift 6.1 CI job builds the rest of this file.
     // Other suites open files concurrently. Count descriptors in a separate process.
     @Test func copiesRestoreTheProcessDescriptorCount() async throws {
         await #expect(processExitsWith: .success) {
@@ -1224,7 +1225,8 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
     }
     #endif
 
-    #if os(macOS)
+    #if os(macOS) && compiler(>=6.2)
+    // Exit tests (#expect(processExitsWith:), ExitTest) need Swift 6.2; the Swift 6.1 CI job builds the rest of this file.
     /// r7 c (Astra r6 must-fix 3): a published image has the mode a new
     /// file made 0666 gets under the umask at the time, never wider: 0600
     /// under 077, 0644 under 022, under 077 still with no file descriptor to
@@ -1257,7 +1259,8 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
     #endif
 }
 
-#if os(macOS)
+#if os(macOS) && compiler(>=6.2)
+// Only exit tests call this, and those need Swift 6.2.
 /// r7 c, in an exit test's own process: under `umask`, a copy is published
 /// with the mode a new 0666 file gets. `starved`: the copy runs with no file
 /// descriptor to spare beyond the ones it needs itself (the fewest that let
