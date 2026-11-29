@@ -257,7 +257,9 @@ final class SidebarClickBench {
         case .settle(let until):
             guard t >= until else { return }
             current.after = max(0, maxGap) * 1000
+            #if CEDRIC_CHECKS
             current.phases = OpenSignpost.stopRecording()
+            #endif
             wait = .done
             finishSample?(current)
         }
@@ -340,12 +342,16 @@ final class SidebarClickBench {
                 self.finishSample = nil
                 if let s { self.samples[key, default: []].append(s) } else {
                     print("sidebarclick: \(key) \(url.lastPathComponent): not shown within 60 s")
+                    #if CEDRIC_CHECKS
                     _ = OpenSignpost.stopRecording()
+                    #endif
                     DevChecks.expect(false, "\(key): \(url.lastPathComponent) shown within 60 s")
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { next() }
             }
+            #if CEDRIC_CHECKS
             OpenSignpost.startRecording()
+            #endif
             let t0 = Self.now()
             deadline = t0 + 60
             lastTick = t0
