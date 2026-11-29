@@ -678,7 +678,7 @@ final class OwlinkUITests: XCTestCase {
     /// offscreen after the sheet, nor any other list), on screen, and the
     /// last of those opened (a submenu over its parent on an iPhone,
     /// beside it on an iPad). Nil if no menu is open.
-    private func activeMenuList(_ app: XCUIApplication) -> XCUIElement? {
+    func activeMenuList(_ app: XCUIApplication) -> XCUIElement? {
         let window = app.windows.firstMatch.frame
         let menus = app.collectionViews.allElementsBoundByIndex.filter { list in
             guard list.exists, list.identifier != "activityCollectionView" else { return false }
@@ -712,7 +712,7 @@ final class OwlinkUITests: XCTestCase {
     /// from the middle shown row to the top (or bottom) one, by screen
     /// point. An element swipe isn't used: on an iPad mini, Language ›'s
     /// list and its rows (on screen) fail it with "visible frame is empty".
-    private func swipeMenu(_ app: XCUIApplication, _ list: XCUIElement, up: Bool,
+    func swipeMenu(_ app: XCUIApplication, _ list: XCUIElement, up: Bool,
                            file: StaticString = #filePath, line: UInt = #line) {
         // A snapshot that fails is tried again; one that never comes fails
         // the test, not a swipe silently skipped (Codex b18 re-check 3).

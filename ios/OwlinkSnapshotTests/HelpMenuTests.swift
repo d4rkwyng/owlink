@@ -595,10 +595,233 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertTrue(HelpMenu.isShortcutsSheet(top(previewNav)))
     }
 
-    // Presenting over the editor's sheet and alert, over a root, and each
-    // scene answering for its own window are tested in the real app
-    // (OwlinkUITests/HelpShortcutsUITests.swift): this target has no host
-    // app, and UIKit never completes those presentations here.
+    // MARK: Who answers, and the guards (no presentation to wait for)
+    //
+    // This target has no host app, and UIKit never completes a
+    // presentation here (SettingsAndCloseTests): where the sheet appears
+    // on screen is tested in the real app
+    // (OwlinkUITests/HelpShortcutsUITests.swift). Who answers the command
+    // and what stops it are decisions the code takes before UIKit presents
+    // anything, so they are tested here, with SettingsAndCloseTests'
+    // stand-ins reporting what the app's presentation chain would and
+    // recording what they are asked to present.
+
+    typealias Stand = SettingsAndCloseTests.Stand
+    typealias StandNav = SettingsAndCloseTests.StandNav
+
+    /// An iPad's editor in a stand-in navigation controller, which shows
+    /// what a test says it presents.
+    private func standEditor() -> (StandNav, EditorViewController) {
+        WindowSupport.overrideForTests = (multipleScenes: true, isPhone: false)
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md"))
+        doc.language.choose(.markdown)
+        doc.text = "# Owls\n"
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let nav = StandNav(rootViewController: editor)
+        _ = host(nav, size: CGSize(width: 1024, height: 768))
+        return (nav, editor)
+    }
+
+    /// `controller` with its view in a window, as a shown sheet's or
+    /// alert's is.
+    private func shown<C: UIViewController>(_ controller: C) -> C {
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        w.addSubview(controller.view)
+        w.isHidden = false
+        windows.append(w)
+        return controller
+    }
+
+    private func answerer(_ responder: UIResponder) -> AnyObject? {
+        responder.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject?
+    }
+
+    /// Over a sheet of the editor's the editor still answers (the command
+    /// doesn't fall through to another window) and the list goes on top;
+    /// already up, nothing more; over an alert, nothing.
+    func testKeyboardShortcutsOverTheEditorsSheetAndAlert() throws {
+        let (nav, editor) = standEditor()
+        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
+        let sheet = shown(Stand())
+        nav.presented = sheet
+        sheet.presenting = nav
+        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .sheet)
+        XCTAssertFalse(editor.canPerformAction(#selector(EditorViewController.goToLine), withSender: nil), "the sheet policy is as it was")
+        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
+        XCTAssertTrue(sheet.presentingViewController === nav)
+        // The editor answers, and what it presents goes on the sheet.
+        XCTAssertTrue(try send(from: editor.textView) === editor)
+        XCTAssertEqual(sheet.presentCalls.count, 1, "not presented on the editor's sheet")
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentCalls.first), "not on top of the editor's sheet")
+
+        // From the sheet: it hands its commands to its presenter, the
+        // editor's navigation controller (the app's own), which leads to
+        // its editor.
+        let appEditor = self.editor(iPhone: false)
+        let appNav = try XCTUnwrap(appEditor.navigationController as? EditorNavigationController)
+        XCTAssertTrue(answerer(appNav) === appEditor)
+        let over = Stand()
+        over.forwardTo = appNav
+        XCTAssertTrue(answerer(over) === appEditor, "from a sheet over the editor, not its editor")
+
+        // Already up on that sheet: the guard's own decision, and nothing
+        // more is presented, on the editor's sheet or on the list.
+        let list = try shown(XCTUnwrap(sheet.presentCalls.first))
+        sheet.presented = list
+        XCTAssertTrue(editor.sheetPresenter() === list)
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(editor.sheetPresenter()))
+        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
+        XCTAssertTrue(try send(from: editor.textView) === editor)
+        XCTAssertEqual(sheet.presentCalls.count, 1, "a second sheet")
+        XCTAssertNil(list.presentedViewController, "a second sheet on the first")
+        sheet.presented = nil
+
+        // An alert on the editor: the editor still answers (the command
+        // goes to no other window) and presents nothing.
+        let alert = UIAlertController(title: "Owls", message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        _ = shown(alert)
+        nav.presented = alert
+        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .alert)
+        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
+        XCTAssertTrue(answerer(editor.textView) === editor)
+        editor.showKeyboardShortcuts(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(nav.presentedViewController === alert)
+        XCTAssertNil(alert.presentedViewController, "over an alert")
+
+        // An alert on the editor's sheet: nothing goes on the sheet under
+        // it (where the editor would present) nor on the alert.
+        nav.presented = sheet
+        sheet.presented = alert
+        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .alert)
+        XCTAssertTrue(editor.sheetPresenter() === sheet)
+        editor.showKeyboardShortcuts(nil)
+        XCTAssertEqual(sheet.presentCalls.count, 1, "over an alert")
+        XCTAssertNil(alert.presentedViewController, "over an alert")
+        // With the alert gone the same call presents: the alert stopped it.
+        sheet.presented = nil
+        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .sheet)
+        editor.showKeyboardShortcuts(nil)
+        XCTAssertEqual(sheet.presentCalls.count, 2, "nothing without the alert either")
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentCalls.last))
+    }
+
+    /// Each scene delegate answers for its own window: the browser's scene
+    /// presents over its own root (or hands the command to the editor it
+    /// shows), a preview's over its own, also when the other window
+    /// already has the sheet. The browser, the preview and the editor
+    /// answer for themselves.
+    func testSceneDelegatesAnswerForTheirOwnWindow() throws {
+        let browserRoot = Stand()
+        let scene = SceneDelegate()
+        scene.window = host(browserRoot)
+        let previewRoot = Stand()
+        let previewScene = PreviewSceneDelegate()
+        previewScene.window = host(previewRoot)
+
+        XCTAssertTrue(try send(from: previewScene) === previewScene)
+        XCTAssertEqual(previewRoot.presentCalls.count, 1, "not in the preview's window, which asked")
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(previewRoot.presentCalls.first))
+        XCTAssertNil(browserRoot.presentedViewController, "in the window that didn't ask")
+        XCTAssertTrue(browserRoot.presentCalls.isEmpty, "in the window that didn't ask")
+        // The preview window's sheet stays up from here on.
+        previewRoot.presented = previewRoot.presentCalls.first
+
+        XCTAssertTrue(try send(from: scene) === scene)
+        XCTAssertEqual(browserRoot.presentCalls.count, 1, "dropped: the other window has the sheet")
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(browserRoot.presentCalls.first), "dropped: the other window has the sheet")
+        XCTAssertEqual(previewRoot.presentCalls.count, 1, "in the window that didn't ask")
+
+        // Again in each, each with its sheet up: still one per window.
+        browserRoot.presented = browserRoot.presentCalls.first
+        XCTAssertTrue(try send(from: scene) === scene)
+        XCTAssertTrue(try send(from: previewScene) === previewScene)
+        XCTAssertEqual(browserRoot.presentCalls.count, 1, "a second sheet on the first")
+        XCTAssertEqual(previewRoot.presentCalls.count, 1, "a second sheet on the first")
+        browserRoot.presented = nil
+
+        // With an editor up in that window, the scene hands it to the
+        // editor, over a sheet of the editor's too, and the editor
+        // presents (on its sheet), not the scene (over its root).
+        let (nav, editor) = standEditor()
+        browserRoot.presented = nav
+        XCTAssertTrue(scene.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject === editor)
+        let sheet = shown(Stand())
+        nav.presented = sheet
+        XCTAssertTrue(scene.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject === editor)
+        XCTAssertTrue(try send(from: scene) === editor)
+        XCTAssertEqual(sheet.presentCalls.count, 1, "the editor didn't present on its sheet")
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentCalls.first))
+        XCTAssertEqual(browserRoot.presentCalls.count, 1, "the scene presented over its root with an editor up")
+        // The preview's scene has no editor to hand it to.
+        XCTAssertTrue(answerer(previewScene) === previewScene)
+        // No editor up any more: the scene answers again.
+        browserRoot.presented = nil
+        XCTAssertTrue(answerer(scene) === scene)
+
+        // The document browser itself answers too.
+        let browser = DocumentBrowserViewController()
+        XCTAssertTrue(browser.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject === browser)
+        // The detached preview answers from anywhere in its window.
+        let viewer = detachedPreview()
+        XCTAssertTrue(answerer(viewer) === viewer)
+        XCTAssertTrue(answerer(viewer.preview.view) === viewer)
+        // The editor, from its text.
+        XCTAssertTrue(answerer(editor.textView) === editor)
+        // The app delegate's, at the end of every chain, isn't built into
+        // this target; the window it picks is
+        // testLastResortWindowIsNeverAGuess.
+    }
+
+    /// `presentShortcuts(over:)`: on the topmost controller, once; not over
+    /// an alert; nothing without a root.
+    func testPresentShortcutsOverARoot() throws {
+        XCTAssertFalse(HelpMenu.presentShortcuts(over: nil))
+        // Nothing presented: on the root itself.
+        let bare = Stand()
+        XCTAssertTrue(HelpMenu.presentShortcuts(over: bare))
+        XCTAssertEqual(bare.presentCalls.count, 1)
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(bare.presentCalls.first))
+
+        let root = Stand()
+        let sheet = Stand()
+        root.presented = sheet
+        XCTAssertTrue(HelpMenu.presentShortcuts(over: root))
+        XCTAssertEqual(sheet.presentCalls.count, 1, "not on the topmost controller")
+        XCTAssertTrue(root.presentCalls.isEmpty, "under the sheet")
+        sheet.presented = try XCTUnwrap(sheet.presentCalls.first)
+        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentedViewController))
+        XCTAssertFalse(HelpMenu.presentShortcuts(over: root), "a second sheet on the first")
+        XCTAssertNil(sheet.presentedViewController?.presentedViewController)
+        XCTAssertEqual(sheet.presentCalls.count, 1, "a second sheet on the first")
+        XCTAssertTrue(root.presentCalls.isEmpty)
+
+        // A sheet on its way out isn't presented on: the root takes it.
+        let leaving = Stand()
+        let going = Stand()
+        going.dismissing = true
+        leaving.presented = going
+        XCTAssertTrue(HelpMenu.presentShortcuts(over: leaving))
+        XCTAssertEqual(leaving.presentCalls.count, 1)
+        XCTAssertTrue(going.presentCalls.isEmpty, "on a sheet on its way out")
+
+        let other = Stand()
+        let alert = UIAlertController(title: "Owls", message: nil, preferredStyle: .alert)
+        other.presented = alert
+        XCTAssertFalse(HelpMenu.presentShortcuts(over: other))
+        XCTAssertNil(alert.presentedViewController)
+        XCTAssertTrue(other.presentCalls.isEmpty, "under an alert")
+        // An alert on a sheet: neither.
+        let under = Stand()
+        let covered = Stand()
+        under.presented = covered
+        covered.presented = alert
+        XCTAssertFalse(HelpMenu.presentShortcuts(over: under))
+        XCTAssertTrue(covered.presentCalls.isEmpty, "under an alert")
+        XCTAssertTrue(under.presentCalls.isEmpty, "under an alert")
+        XCTAssertNil(alert.presentedViewController)
+    }
 
     /// AppDelegate's last resort never guesses between windows: the only
     /// active one, or among several active the only key one, else none.
