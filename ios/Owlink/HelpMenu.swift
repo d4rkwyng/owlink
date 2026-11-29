@@ -116,6 +116,34 @@ enum HelpMenu {
         return true
     }
 
+    /// UI tests only: the launch argument that adds `uiTestShortcutsKey`.
+    static let uiTestShortcutsKeyArgument = "-OwlinkUITestShortcutsKey"
+
+    /// UI tests only (OwlinkUITests/HelpShortcutsUITests.swift), never in a
+    /// release build or a launch without `-OwlinkUITestShortcutsKey`: ⌃⌥⇧⌘K,
+    /// a hidden key command in the main menu that sends the menu bar's own
+    /// `showKeyboardShortcuts(_:)` up the responder chain from the key
+    /// window's first responder (or the window itself), as UIKit does for
+    /// Help › Keyboard Shortcuts, so the per-window routing the tests check
+    /// is the real one. It is needed because Help › Keyboard Shortcuts has
+    /// no key of its own, XCUITest can't open the iPad menu bar, and the
+    /// ••• menu (which calls the editor directly, not the chain) isn't
+    /// reachable over Settings or an alert, nor in the document browser or
+    /// a preview window at all. Its own `propertyList` keeps it distinct from
+    /// the menu bar's command (UIKit refuses two of the same action and
+    /// property list); it is added after the menu is read for the Shortcuts
+    /// list, and hidden, so it isn't listed.
+    @MainActor static func uiTestShortcutsKey(arguments: [String] = ProcessInfo.processInfo.arguments,
+                                              enabled: Bool = TestLaunch.enabled) -> UIKeyCommand? {
+        guard enabled, arguments.contains(uiTestShortcutsKeyArgument) else { return nil }
+        let key = UIKeyCommand(title: shortcutsTitle, action: #selector(HelpCommands.showKeyboardShortcuts(_:)),
+                               input: "k", modifierFlags: [.control, .alternate, .shift, .command],
+                               propertyList: "uiTestShortcutsKey")
+        key.attributes = .hidden
+        key.wantsPriorityOverSystemBehavior = true
+        return key
+    }
+
     /// A window AppDelegate might present in when no responder in the
     /// command's own window answered (none of Owlink's scenes: each has
     /// its own).

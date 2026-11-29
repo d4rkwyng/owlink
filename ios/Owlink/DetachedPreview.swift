@@ -156,6 +156,8 @@ final class PreviewSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let viewer = DetachedPreviewViewController(target: target)
         let nav = UINavigationController(rootViewController: viewer)
         let w = UIWindow(windowScene: ws)
+        // For the UI tests: which window a sheet went up in.
+        w.accessibilityIdentifier = "window.preview"
         w.rootViewController = nav
         w.makeKeyAndVisible()
         window = w

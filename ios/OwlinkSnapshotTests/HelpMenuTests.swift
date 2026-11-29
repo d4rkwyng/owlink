@@ -595,103 +595,10 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertTrue(HelpMenu.isShortcutsSheet(top(previewNav)))
     }
 
-    /// Over a sheet of the editor's the editor still answers (the command
-    /// doesn't fall through to another window) and the list goes on top;
-    /// over an alert, nothing.
-    func testKeyboardShortcutsOverTheEditorsSheetAndAlert() throws {
-        let editor = editor(iPhone: false)
-        let nav = try XCTUnwrap(editor.navigationController)
-        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
-        let sheet = UIViewController()
-        nav.present(sheet, animated: false)
-        spin { sheet.viewIfLoaded?.window != nil }
-        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .sheet)
-        XCTAssertFalse(editor.canPerformAction(#selector(EditorViewController.goToLine), withSender: nil), "the sheet policy is as it was")
-        XCTAssertTrue(editor.canPerformAction(Self.showShortcuts, withSender: nil))
-        // From the sheet: it hands its commands to its presenter, the
-        // editor's navigation controller, which leads to this editor.
-        XCTAssertTrue(sheet.presentingViewController === nav)
-        XCTAssertTrue(try send(from: nav) === editor)
-        spin { sheet.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentedViewController), "not on top of the editor's sheet")
-        nav.dismiss(animated: false)
-        spin { nav.presentedViewController == nil }
-
-        let alert = UIAlertController(title: "Owls", message: nil, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        nav.present(alert, animated: false)
-        spin { alert.viewIfLoaded?.window != nil }
-        XCTAssertEqual(EditorCommandRouting.modal(over: nav), .alert)
-        editor.showKeyboardShortcuts(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertTrue(nav.presentedViewController === alert)
-        XCTAssertNil(alert.presentedViewController, "over an alert")
-    }
-
-    /// A window with no first responder sends the command from the window
-    /// up to its scene delegate: the browser's scene presents in its own
-    /// window (or hands it to the editor it shows), a preview's in its own.
-    func testSceneDelegatesAnswerForTheirOwnWindow() throws {
-        let browserRoot = UIViewController()
-        let scene = SceneDelegate()
-        scene.window = host(browserRoot)
-        let previewRoot = UIViewController()
-        let previewScene = PreviewSceneDelegate()
-        previewScene.window = host(previewRoot)
-
-        XCTAssertTrue(try send(from: previewScene) === previewScene)
-        spin { previewRoot.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.isShortcutsSheet(previewRoot.presentedViewController))
-        XCTAssertNil(browserRoot.presentedViewController, "in the window that didn't ask")
-
-        XCTAssertTrue(try send(from: scene) === scene)
-        spin { browserRoot.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.isShortcutsSheet(browserRoot.presentedViewController), "dropped: the other window has the sheet")
-        browserRoot.dismiss(animated: false)
-        spin { browserRoot.presentedViewController == nil }
-
-        // With an editor up in that window, the scene hands it to the editor.
-        WindowSupport.overrideForTests = (multipleScenes: true, isPhone: false)
-        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md"))
-        doc.text = "# Owls\n"
-        let editor = EditorViewController(document: doc, readModeOnOpen: false)
-        let nav = EditorNavigationController(rootViewController: editor)
-        nav.modalPresentationStyle = .fullScreen
-        browserRoot.present(nav, animated: false)
-        spin { nav.viewIfLoaded?.window != nil }
-        XCTAssertTrue(scene.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject === editor)
-        try send(from: scene)
-        spin { nav.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.isShortcutsSheet(nav.presentedViewController))
-
-        // The document browser itself answers too.
-        let browser = DocumentBrowserViewController()
-        XCTAssertTrue(browser.target(forAction: Self.showShortcuts, withSender: nil) as AnyObject === browser)
-    }
-
-    /// `presentShortcuts(over:)`: on the topmost controller, once; not over
-    /// an alert; nothing without a root.
-    func testPresentShortcutsOverARoot() {
-        XCTAssertFalse(HelpMenu.presentShortcuts(over: nil))
-        let root = UIViewController()
-        _ = host(root)
-        let sheet = UIViewController()
-        root.present(sheet, animated: false)
-        spin { root.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.presentShortcuts(over: root))
-        spin { sheet.presentedViewController != nil }
-        XCTAssertTrue(HelpMenu.isShortcutsSheet(sheet.presentedViewController))
-        XCTAssertFalse(HelpMenu.presentShortcuts(over: root), "a second sheet on the first")
-        XCTAssertNil(sheet.presentedViewController?.presentedViewController)
-
-        let other = UIViewController()
-        _ = host(other)
-        let alert = UIAlertController(title: "Owls", message: nil, preferredStyle: .alert)
-        other.present(alert, animated: false)
-        spin { other.presentedViewController != nil }
-        XCTAssertFalse(HelpMenu.presentShortcuts(over: other))
-        XCTAssertNil(alert.presentedViewController)
-    }
+    // Presenting over the editor's sheet and alert, over a root, and each
+    // scene answering for its own window are tested in the real app
+    // (OwlinkUITests/HelpShortcutsUITests.swift): this target has no host
+    // app, and UIKit never completes those presentations here.
 
     /// AppDelegate's last resort never guesses between windows: the only
     /// active one, or among several active the only key one, else none.

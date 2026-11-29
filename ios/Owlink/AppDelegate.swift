@@ -48,6 +48,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         super.buildMenu(with: builder)
         guard builder.system == .main else { return }
         MenuBar.build(builder)
+        // UI tests only (TestLaunch, -OwlinkUITestShortcutsKey): a hidden
+        // key for Help › Keyboard Shortcuts, sent up the same responder
+        // chain as the menu bar's command (HelpMenu.uiTestShortcutsKey).
+        if let key = HelpMenu.uiTestShortcutsKey() {
+            let group = UIMenu(options: .displayInline, children: [key])
+            if builder.menu(for: .file) != nil {
+                builder.insertChild(group, atEndOfMenu: .file)
+            } else {
+                builder.insertChild(group, atEndOfMenu: .root)
+            }
+        }
     }
 }
 

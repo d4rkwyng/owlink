@@ -21,6 +21,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let browser = DocumentBrowserViewController()
         let w = UIWindow(windowScene: ws)
         Self.configure(w)
+        // For the UI tests: which window a sheet went up in (a document
+        // window, the browser's or its editor's, or a preview window's).
+        w.accessibilityIdentifier = "window.document"
         w.rootViewController = browser
         // Launch opens a file of its own (a URL from another app,
         // `-OwlinkOpen`), or reopens the last document: decided once per
