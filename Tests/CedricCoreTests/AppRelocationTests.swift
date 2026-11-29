@@ -269,7 +269,10 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
             "copy \(Self.translocated) -> \(Self.staging)",
             "unquarantine \(Self.staging)",
             "swap \(Self.staging) <-> \(Self.dest)",
-            "trash \(Self.staging)",
+            "mkdir \(Self.holder)",
+            "rename \(Self.staging) -> \(Self.heldOld)",
+            "trash \(Self.heldOld)",
+            "rm \(Self.holder)",
         ])
         // The installed path was never empty, the new copy is there, and
         // the item in the Trash is the old app.
@@ -293,14 +296,14 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
     @Test func aReplacedAppThatWontGoToTheTrashLeavesTheNewInstallUsable() throws {
         let (fs, p) = try Self.translocatedFromApplications()
         let old = fs.ids[Self.dest]!
-        fs.fail = ["trash:\(Self.staging)"]
+        fs.fail = ["trash:\(Self.heldOld)"]
         let out = try Self.mover(fs).install(p, replaceExisting: false)
         #expect(out.installed.path == Self.dest)
-        #expect(out.replacedLeftBehind?.path == Self.staging)
+        #expect(out.replacedLeftBehind?.path == Self.heldOld)
         #expect(fs.ids[Self.dest] == fs.lastCopyID)
         #expect(fs.signatureMatchesRunningApp(Self.url(Self.dest)))
-        #expect(fs.ids[Self.staging] == old)   // kept, not deleted
-        #expect(!fs.log.contains("rm \(Self.staging)"))
+        #expect(fs.ids[Self.heldOld] == old)   // kept, not deleted
+        #expect(!fs.log.contains { $0.hasPrefix("rm ") })
     }
 
     @Test func anOriginalReplacedWhileThePromptWasOpenIsLeftAlone() throws {
@@ -393,10 +396,11 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         #expect(fs.log.isEmpty)   // nothing written, nothing unquarantined
         // With the user's yes it goes to the Trash (not deleted) and is replaced.
         _ = try Self.mover(fs).install(p, replaceExisting: true)
-        #expect(fs.trashed == [Self.staging, Self.download])
+        #expect(fs.trashed == [Self.heldOld, Self.download])
         #expect(fs.trashedIDs.first == old)
         #expect(fs.wentMissing.isEmpty)
-        #expect(!fs.log.contains { $0.hasPrefix("rm ") })
+        // Only the emptied holder folder is ever removed.
+        #expect(fs.log.filter { $0.hasPrefix("rm ") } == ["rm \(Self.holder)"])
     }
 
     @Test func aFailedCopyRemovesThePartialStagingCopyAndTouchesNothingElse() throws {

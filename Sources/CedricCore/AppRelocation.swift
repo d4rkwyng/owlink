@@ -372,7 +372,11 @@ public struct AppMovePlan: Equatable, Sendable {
 }
 
 /// Copies the running bundle into Applications as LetsMove does, but in
-/// steps that each undo themselves on failure:
+/// steps that each undo themselves on failure. Before any of them, an app
+/// already at the destination must be this Owlink (the running app's
+/// bundle identifier and signing team, `destinationRefusal`); anything
+/// else, or anything that can't be read, is refused with nothing copied,
+/// written or trashed.
 ///  1. copy `source` to a hidden staging bundle beside the destination
 ///     (same volume, so step 4 is a rename);
 ///  2. check the copy is the running app: intact signature, the running
@@ -381,7 +385,11 @@ public struct AppMovePlan: Equatable, Sendable {
 ///  4. publish: an existing destination (only the very item the plan saw)
 ///     is exchanged with the staging copy in one atomic rename, so the
 ///     installed path always holds a whole app; the displaced old app,
-///     now at the staging name, goes to the Trash (never deleted). With no
+///     now at the staging name, goes to the Trash (never deleted) under
+///     the app's own visible name: it is first renamed into a hidden
+///     holder folder beside it (the staging name + "-old"), which is
+///     removed once the app has left it. If the holder can't be made or
+///     used, it goes to the Trash from the staging name. With no
 ///     destination, an exclusive rename that never overwrites;
 ///  5. the original goes to the Trash when `plan.trashOriginal`, if it is
 ///     still the item the plan saw. A failure here (or in 4's Trash step)
@@ -403,7 +411,8 @@ public struct AppMover {
         /// The original couldn't go to the Trash (a note for the user).
         public var originalLeftBehind: URL? = nil
         /// The replaced app couldn't go to the Trash and is still here,
-        /// under the hidden staging name, beside the new install.
+        /// in the hidden holder folder (or under the hidden staging name)
+        /// beside the new install.
         public var replacedLeftBehind: URL? = nil
     }
 
@@ -439,6 +448,9 @@ public struct AppMover {
         if !fs.exists(plan.folder) {
             do { try fs.createFolder(plan.folder) } catch { throw AppMoveError.noWritableApplicationsFolder }
         }
+        // Only this Owlink is ever replaced: decided before anything is
+        // copied or written.
+        if let refusal = destinationRefusal(plan) { throw refusal }
         let staging = plan.folder.appendingPathComponent(makeStagingName(), isDirectory: true)
         func dropStaging() { try? fs.remove(staging) }
 
@@ -481,7 +493,7 @@ public struct AppMover {
                 throw AppMoveError.destinationChanged(plan.destination)
             }
             // Just checked: it is the replaced app, so it goes to the Trash.
-            do { try fs.trash(staging) } catch { replacedLeft = staging }
+            replacedLeft = trashReplaced(at: staging, named: plan.destination.lastPathComponent)
         } else {
             do { try fs.renameExclusive(staging, to: plan.destination) } catch {
                 dropStaging()
@@ -500,6 +512,30 @@ public struct AppMover {
             }
         }
         return Outcome(installed: plan.destination, originalLeftBehind: left, replacedLeftBehind: replacedLeft)
+    }
+
+    /// Sends the replaced app, now at `staging`, to the Trash as `name`
+    /// (the Trash would hide it under the staging name): renamed into a
+    /// hidden holder folder first. Returns where it still is if it
+    /// couldn't go. Nothing but the emptied holder is ever removed.
+    private func trashReplaced(at staging: URL, named name: String) -> URL? {
+        let holder = staging.deletingLastPathComponent()
+            .appendingPathComponent(staging.lastPathComponent + "-old", isDirectory: true)
+        let named = holder.appendingPathComponent(name, isDirectory: true)
+        var holderMade = false
+        var left: URL?
+        do {
+            try fs.createFolder(holder)
+            holderMade = true
+            try fs.renameExclusive(staging, to: named)
+            do { try fs.trash(named) } catch { left = named }
+        } catch {
+            // No holder, or the app wouldn't go into it: as it is.
+            do { try fs.trash(staging) } catch { left = staging }
+        }
+        // Our own holder, and only once the app is no longer in it.
+        if holderMade && !fs.exists(named) { try? fs.remove(holder) }
+        return left
     }
 
     /// The shell command that reopens `app` once process `pid` has quit

@@ -54,6 +54,13 @@ enum MoveToApplications {
         }
         guard answer == .alertFirstButtonReturn else { return }
 
+        // An app already there that isn't this Owlink (by bundle identifier
+        // and signing team) is never replaced, so there is nothing to ask.
+        if let refusal = AppMover(fs: fs).destinationRefusal(plan) {
+            report(String(localized: "Owlink couldn’t be moved to \(plan.folder.path): \(describe(refusal)). It keeps running from where it is."))
+            return
+        }
+
         var replace = false
         if plan.destinationExists && !plan.destinationIsOriginal {
             let ask = NSAlert()
