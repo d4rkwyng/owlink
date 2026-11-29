@@ -261,6 +261,9 @@ import Testing
             ("200 with draft null", .http(200, "OK", body: #"{"draft":null}"#)),
             ("200 with draft 1", .http(200, "OK", body: #"{"draft":1}"#)),
             ("200 with True", .http(200, "OK", body: "True")),
+            // A draft answer counts only with status 200: any other 2xx is not
+            // the answer the guard expects, so it fails closed too.
+            ("201 with draft true", .http(201, "Created", body: #"{"draft":true}"#)),
             ("exit 0 with no output", .raw("")),
             ("exit 0 with only a value, no status line", .raw("true\n")),
             ("exit 0 with a 404 status line", .raw("HTTP/2.0 404 Not Found\n\r\n{}\n")),
