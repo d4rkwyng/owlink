@@ -503,4 +503,324 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "b\n")
         XCTAssertTrue(editor.bookmarks.isEmpty)
     }
+
+    // MARK: Round 2: line endings, the background search, the menu bar
+
+    /// An editor on `bytes` as read from disk (so the document keeps its mixed endings).
+    private func editor(bytes: String) throws -> EditorViewController {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".swift"))
+        try doc.load(fromContents: Data(bytes.utf8), ofType: nil)
+        doc.language.choose(.swift)
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return editor
+    }
+
+    /// The bytes a save would write.
+    private func saved(_ editor: EditorViewController) throws -> String {
+        String(decoding: try editor.document.serialized(editor.textView.textStorage.string), as: UTF8.self)
+    }
+
+    /// Polls (up to a deadline) rather than sleeping a fixed time.
+    private func until(_ timeout: TimeInterval = 10, _ condition: () -> Bool) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return false }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    /// The find navigator, up, with its session.
+    private func findSession(_ editor: EditorViewController) async throws -> UIFindSession {
+        let previous = AppSettings.defaults.object(forKey: AppSettings.Key.findRegex)
+        addTeardownBlock { @MainActor in
+            if let previous { AppSettings.defaults.set(previous, forKey: AppSettings.Key.findRegex) }
+            else { AppSettings.defaults.removeObject(forKey: AppSettings.Key.findRegex) }
+        }
+        editor.regexFind.setEnabled(true)
+        let interaction = try XCTUnwrap(editor.textView.findInteraction)
+        interaction.presentFindNavigator(showingReplace: false)
+        let visible = try await until { interaction.isFindNavigatorVisible && interaction.activeFindSession != nil }
+        XCTAssertTrue(visible, "the find navigator is up")
+        return try XCTUnwrap(interaction.activeFindSession)
+    }
+
+    func testDeleteBookmarkedLinesLeavesOtherLinesTheirLineEndings() throws {
+        let original = "a\nb\nc\r\nd\ne\n"
+        let editor = try editor(bytes: original)
+        XCTAssertTrue(editor.document.mixedLineEndings)
+        XCTAssertEqual(try saved(editor), original)
+        editor.bookmarks = Bookmarks([1, 3])
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(editor.textView.text, "a\nc\ne\n")
+        XCTAssertEqual(try saved(editor), "a\nc\r\ne\n", "c keeps its CRLF")
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), original)
+        XCTAssertEqual(editor.bookmarks.lines, [1, 3])
+        XCTAssertFalse(editor.textView.undoManager?.canUndo ?? false, "one undo step")
+        editor.textView.undoManager?.redo()
+        XCTAssertEqual(try saved(editor), "a\nc\r\ne\n")
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), original)
+    }
+
+    func testDeleteBookmarkedLinesPutsDeletedLineEndingsBackOnUndo() throws {
+        // The deleted lines are the CRLF ones; the last has no newline, so
+        // the line before it gives up its own.
+        let original = "a\nb\r\nc\nd\r\ne"
+        let editor = try editor(bytes: original)
+        editor.bookmarks = Bookmarks([1, 4])
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(try saved(editor), "a\nc\nd")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), original)
+        XCTAssertEqual(editor.bookmarks.lines, [1, 4])
+        editor.textView.undoManager?.redo()
+        XCTAssertEqual(try saved(editor), "a\nc\nd")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), original)
+    }
+
+    func testDeleteBookmarkedLinesMatchesLineFilterAtTheEdges() {
+        // Runs of lines, the first line, the last line with and without a
+        // newline, an empty line kept before a deleted last one, every line.
+        let cases: [(String, [Int])] = [
+            ("a\nb\nc\nd\ne\n", [0, 1, 3]), ("a\nb\nc", [2]), ("a\nb\nc", [0, 2]), ("a\nb\n\nc", [1, 3]),
+            ("a\nb\nc", [0, 1, 2]), ("a\nb\nc\n", [0, 1, 2]), ("a", [0]), ("a\n\n\nb\n", [1, 2]), ("a\nb\nc\n", [2, 3]),
+        ]
+        for (text, lines) in cases {
+            let editor = editor(text)
+            editor.bookmarks = Bookmarks(lines)
+            let marked = Set(lines)
+            let expected = LineFilter.removing(in: text as NSString, where: { line, _ in marked.contains(line) })
+            let ns = NSMutableString(string: text)
+            if let edit = expected?.edit { ns.replaceCharacters(in: edit.range, with: edit.replacement) }
+            editor.deleteBookmarkedLines()
+            XCTAssertEqual(editor.textView.text, ns as String, "\(text.debugDescription) \(lines)")
+            XCTAssertEqual(editor.textView.selectedRange, expected?.edit.selection, "\(text.debugDescription) \(lines)")
+            editor.textView.undoManager?.undo()
+            XCTAssertEqual(editor.textView.text, text, "\(text.debugDescription) \(lines)")
+            XCTAssertEqual(editor.bookmarks.lines, lines, "\(text.debugDescription) \(lines)")
+            editor.textView.undoManager?.redo()
+            XCTAssertEqual(editor.textView.text, ns as String, "\(text.debugDescription) \(lines)")
+        }
+    }
+
+    func testNoOpsSayWhy() {
+        let editor = editor("a b\n\nc\n")
+        var said: [String] = []
+        editor.announceAccessibility = { said.append($0) }
+        // No word under the caret: nothing to bookmark.
+        caret(editor, line: 1)
+        editor.bookmarkAllMatchesMenu(nil)
+        XCTAssertEqual(said, ["No matches to bookmark."])
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        // A search that finds nothing.
+        XCTAssertEqual(editor.bookmarkAllMatches(find: ("zzz", FindOptions())), 0)
+        XCTAssertEqual(said, ["No matches to bookmark.", "No matches to bookmark."])
+        // Only the empty line after the final newline is bookmarked: Delete is on, and has nothing to delete.
+        editor.bookmarks = Bookmarks([3])
+        XCTAssertTrue(editor.canDeleteBookmarkedLines)
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(said.last, "No bookmarked lines to delete.")
+        XCTAssertEqual(said.count, 3)
+        XCTAssertEqual(editor.textView.text, "a b\n\nc\n")
+        XCTAssertEqual(editor.bookmarks.lines, [3])
+        XCTAssertFalse(editor.textView.undoManager?.canUndo ?? false)
+        // Something to do: nothing said.
+        editor.textView.selectedRange = NSRange(location: 0, length: 1)
+        editor.bookmarkAllMatchesMenu(nil)
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(editor.textView.text, "\nc\n")
+        XCTAssertEqual(said.count, 3)
+    }
+
+    func testBookmarkAllMatchesSearchesThroughTheLiveFindNavigator() async throws {
+        let text = "Foo 1\nbar\nfood\nbaz\n"
+        let editor = editor(text)
+        var said: [String] = []
+        editor.announceAccessibility = { said.append($0) }
+        XCTAssertNil(editor.findNavigatorSearch)
+        let session = try await findSession(editor)
+        session.performSearch(query: "foo", options: BookmarkFindOptions())
+        let searched = try await until { session.resultCount == 2 }
+        XCTAssertTrue(searched, "saw \(session.resultCount) results")
+        // The navigator's own search, as RegexFind keeps it.
+        XCTAssertEqual(editor.regexFind.currentSearch?.query, "foo")
+        XCTAssertEqual(editor.findNavigatorSearch?.query, "foo")
+        XCTAssertEqual(editor.findNavigatorSearch?.options.regex, true)
+        XCTAssertEqual(editor.findNavigatorSearch?.options.caseSensitive, false)
+        // The selection is something else: the search wins.
+        editor.textView.selectedRange = NSRange(location: 6, length: 3) // "bar"
+        editor.bookmarkAllMatchesMenu(nil)
+        XCTAssertTrue(editor.bookmarks.isEmpty, "the search runs off the main thread: nothing yet")
+        let done = try await until { !editor.bookmarks.isEmpty }
+        XCTAssertTrue(done, "said \(said), search \(String(describing: editor.findNavigatorSearch)), status \(editor.regexFind.status)")
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2])
+        XCTAssertEqual(editor.textView.text, text)
+        // A regular expression, from the ••• menu's item.
+        session.performSearch(query: "^ba.$", options: BookmarkFindOptions())
+        let again = try await until { session.resultCount == 2 && editor.regexFind.currentSearch?.query == "^ba.$" }
+        XCTAssertTrue(again)
+        try nestedMenuItem(editor, "editor.bookmarkAllMatches").performWithSender(nil, target: nil)
+        let all = try await until { editor.bookmarks.lines == [0, 1, 2, 3] }
+        XCTAssertTrue(all, "saw \(editor.bookmarks.lines)")
+        // Regex off: the same text is searched for literally.
+        editor.clearBookmarks()
+        editor.regexFind.setEnabled(false)
+        XCTAssertEqual(editor.findNavigatorSearch?.options.regex, false)
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        let literal = try await until { count != nil }
+        XCTAssertTrue(literal)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        // The navigator goes: the selection again.
+        editor.textView.findInteraction?.dismissFindNavigator()
+        let gone = try await until { editor.findNavigatorSearch == nil }
+        XCTAssertTrue(gone)
+        editor.textView.selectedRange = NSRange(location: 6, length: 3)
+        editor.bookmarkAllMatchesMenu(nil)
+        XCTAssertEqual(editor.bookmarks.lines, [1])
+    }
+
+    func testBookmarkAllMatchesGivesUpOnARunawayExpression() async throws {
+        // ^(a+)+$ against a long near-match backtracks without end.
+        let text = "x\n" + String(repeating: "a", count: 40) + "!\n"
+        let editor = editor(text)
+        editor.regexFind.timeLimitOverride = 0.2
+        var said: [String] = []
+        editor.announceAccessibility = { said.append($0) }
+        let session = try await findSession(editor)
+        session.performSearch(query: "^(a+)+$", options: BookmarkFindOptions())
+        let live = try await until(30) { editor.regexFind.status == .timedOut }
+        XCTAssertTrue(live)
+        XCTAssertEqual(editor.findNavigatorSearch?.query, "^(a+)+$")
+        let before = said.count
+        var count: Int?
+        let started = Date()
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        XCTAssertNil(count, "the search runs off the main thread")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2, "the command returns without waiting for the search")
+        let done = try await until(30) { count != nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertEqual(Array(said.dropFirst(before)), ["The search took too long. Try a simpler expression."])
+        XCTAssertEqual(editor.regexFind.lastMessage, "The search took too long. Try a simpler expression.")
+        // The one that searches before it returns is bounded too.
+        XCTAssertEqual(editor.bookmarkAllMatches(), 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertEqual(said.last, "The search took too long. Try a simpler expression.")
+        XCTAssertEqual(said.count, before + 2)
+    }
+
+    func testBookmarkAllMatchesSaysTooManyMatches() async throws {
+        let editor = editor(String(repeating: "a\n", count: RegexFind.maxReplacements + 1))
+        editor.regexFind.timeLimitOverride = 60
+        let session = try await findSession(editor)
+        session.performSearch(query: "a", options: BookmarkFindOptions())
+        let live = try await until(60) { editor.regexFind.status == .tooManyMatches }
+        XCTAssertTrue(live)
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        let done = try await until(60) { count != nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertEqual(editor.regexFind.lastMessage, String(localized: "Too many matches (\(RegexFind.maxReplacements)+). Narrow the pattern."))
+    }
+
+    func testBookmarkAllMatchesBookmarksNothingIfTheTextChangedMeanwhile() async throws {
+        let editor = editor("foo\nbar\nfoo\n")
+        var said: [String] = []
+        editor.announceAccessibility = { said.append($0) }
+        let session = try await findSession(editor)
+        session.performSearch(query: "foo", options: BookmarkFindOptions())
+        let searched = try await until { session.resultCount == 2 }
+        XCTAssertTrue(searched)
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        // Before the search comes back: its ranges are no longer this text's.
+        editor.textView.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x\n")
+        let done = try await until { count != nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertEqual(said.last, "The text changed during the search, so nothing was bookmarked.")
+        // Asked again, on the text as it is now.
+        count = nil
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        let again = try await until { count != nil }
+        XCTAssertTrue(again)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(editor.bookmarks.lines, [1, 3])
+    }
+
+    // MARK: The menu bar's Text › Bookmarks
+
+    func testMenuBarBookmarksEndWithCopyAndDeleteAsOnTheMac() throws {
+        let text = try XCTUnwrap(MenuBar.insertions(hasFind: true, hasSpelling: true).map(\.menu).first { $0.title == "Text" })
+        let menu = try XCTUnwrap(text.children.compactMap { $0 as? UIMenu }.first { $0.title == "Bookmarks" })
+        XCTAssertEqual(menu.children.compactMap { ($0 as? UICommand)?.title },
+                       ["Bookmark Line", "Next Bookmark", "Previous Bookmark", "Bookmark All Matches", "Clear Bookmarks"])
+        // After a separator (an inline group), in the Mac's order, with no shortcuts.
+        XCTAssertEqual(menu.children.count, 6)
+        let group = try XCTUnwrap(menu.children.last as? UIMenu)
+        XCTAssertTrue(group.options.contains(.displayInline))
+        let commands = try group.children.map { try XCTUnwrap($0 as? UICommand) }
+        XCTAssertEqual(commands.map(\.title), ["Copy Bookmarked Lines", "Delete Bookmarked Lines"])
+        XCTAssertEqual(commands.map(\.action), [#selector(EditorViewController.copyBookmarkedLinesMenu(_:)),
+                                                #selector(EditorViewController.deleteBookmarkedLinesMenu(_:))])
+        XCTAssertTrue(commands.allSatisfy { !($0 is UIKeyCommand) })
+    }
+
+    func testMenuBarCopyAndDeleteValidationAndActions() {
+        keepPasteboard()
+        let copy = #selector(EditorViewController.copyBookmarkedLinesMenu(_:))
+        let delete = #selector(EditorViewController.deleteBookmarkedLinesMenu(_:))
+        let editor = editor("a\nb\nc\n")
+        // No bookmarks: both off.
+        XCTAssertFalse(editor.canPerformAction(copy, withSender: nil))
+        XCTAssertFalse(editor.canPerformAction(delete, withSender: nil))
+        editor.bookmarks = Bookmarks([1])
+        XCTAssertTrue(editor.canPerformAction(copy, withSender: nil))
+        XCTAssertTrue(editor.canPerformAction(delete, withSender: nil))
+        let count = UIPasteboard.general.changeCount
+        editor.copyBookmarkedLinesMenu(nil)
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, count)
+        XCTAssertEqual(editor.textView.text, "a\nb\nc\n")
+        editor.deleteBookmarkedLinesMenu(nil)
+        XCTAssertEqual(editor.textView.text, "a\nc\n")
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertFalse(editor.canPerformAction(copy, withSender: nil))
+        XCTAssertFalse(editor.canPerformAction(delete, withSender: nil))
+
+        // Read-only: Copy stays (with bookmarks), Delete is off.
+        let locked = self.editor("a\nb\nc\n", readOnly: true)
+        XCTAssertFalse(locked.canPerformAction(copy, withSender: nil))
+        XCTAssertFalse(locked.canPerformAction(delete, withSender: nil))
+        locked.bookmarks = Bookmarks([1])
+        XCTAssertTrue(locked.canPerformAction(copy, withSender: nil))
+        XCTAssertFalse(locked.canPerformAction(delete, withSender: nil))
+        let lockedCount = UIPasteboard.general.changeCount
+        locked.copyBookmarkedLinesMenu(nil)
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, lockedCount)
+        locked.deleteBookmarkedLinesMenu(nil)
+        XCTAssertEqual(locked.textView.text, "a\nb\nc\n")
+        XCTAssertEqual(locked.bookmarks.lines, [1])
+    }
+}
+
+@MainActor
+private final class BookmarkFindOptions: UITextSearchOptions {
+    override var stringCompareOptions: NSString.CompareOptions { [.caseInsensitive] }
+    override var wordMatchMethod: UITextSearchOptions.WordMatchMethod { .contains }
 }

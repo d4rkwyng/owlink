@@ -38,6 +38,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     private let queue = DispatchQueue(label: "app.owlink.regexFind", qos: .userInitiated)
     private var job: FindJob?
     private var replacementJob: FindJob?
+    private var bookmarkJob: FindJob?
     /// Changes when Regex is switched or the session ends, not on edits.
     private var lifecycle = 0
     private var keepsMatches = false
@@ -101,6 +102,57 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         case .timedOut: return String(localized: "The search took too long. Try a simpler expression.")
         case .tooManyMatches:
             return String(localized: "More than \(Self.maxHighlightedMatches) matches. Make the expression more specific, or use Replace All.")
+        }
+    }
+
+    // MARK: Bookmark All Matches
+
+    /// What a search for a command outside the navigator came to.
+    /// `failed`: it took too long or found too many, and that was said.
+    enum SearchOutcome { case matches([NSRange]), failed, textChanged }
+
+    /// The live search's time limit for a text of `length` UTF-16 units.
+    func searchTimeLimit(forLength length: Int) -> TimeInterval {
+        timeLimitOverride ?? FindEngine.timeLimit(forLength: length)
+    }
+
+    /// Says why a Bookmark All Matches search gave nothing, as Find does.
+    func reportBookmarkSearchFailure(_ error: Error) {
+        if error as? FindEngine.FindError == .tooManyMatches {
+            report(String(localized: "Too many matches (\(Self.maxReplacements)+). Narrow the pattern."))
+        } else if let text = message(for: error) { report(text) }
+    }
+
+    /// Every match of `query` (FindEngine's options, whether or not Regex
+    /// is on), searched off the main thread on a copy of the text within
+    /// the live search's time limit. `completion` runs on the main thread;
+    /// not at all when a later call took this one's place. The ranges are
+    /// those of the text as it is then (`textChanged` if it isn't the text
+    /// searched any more).
+    func boundedRanges(query: String, options: FindOptions, completion: @escaping @MainActor (SearchOutcome) -> Void) {
+        guard let editor else { return }
+        let text = EditorViewController.immutableCopy(editor.textView.textStorage) as String
+        let limit = searchTimeLimit(forLength: (text as NSString).length)
+        bookmarkJob?.cancel()
+        let job = FindJob()
+        bookmarkJob = job
+        queue.async { [weak self] in
+            let result = Result { () -> [NSRange] in
+                if job.isCancelled { throw FindEngine.FindError.cancelled }
+                let regex = try FindEngine.regex(query, options)
+                return try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
+                                                     isCancelled: { job.isCancelled }).map(\.range)
+            }
+            DispatchQueue.main.async {
+                guard let self, !job.isCancelled, let editor = self.editor else { return }
+                guard editor.textView.textStorage.string == text else { completion(.textChanged); return }
+                switch result {
+                case .success(let ranges): completion(.matches(ranges))
+                case .failure(let error):
+                    self.reportBookmarkSearchFailure(error)
+                    completion(.failed)
+                }
+            }
         }
     }
 
