@@ -52,7 +52,10 @@ Features (Mac 0.6.0, iOS-style):
   whose `[[links]]` lead here) and Tags (every #tag and its notes), read
   from the vault in a folder the preview was granted, or the document's
   folder when Owlink can read it. With the caret in a `[[link]]`, the
-  edit menu offers Open "Note". No `[[` completion yet.
+  edit menu offers Open "Note". Typing `[[` lists the same folder's notes
+  under the caret (filtered as you type, not in fenced code); a tap, or
+  Return or Tab on a hardware keyboard, puts in the name and closes the
+  link with `]]`.
 - **Draw Diagrams and Math** (Preview menu, off by default, per
   document): Mermaid and KaTeX, bundled in the app and served by its own
   handler. This switch runs the bundled files. Off again for another
