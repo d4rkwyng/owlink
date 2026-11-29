@@ -350,7 +350,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let gen = generation
         recordFrontMatterState { [weak self] in
             guard let self, gen == self.generation else { return }
-            self.renderNow(source, palette: palette, scope: scope, vault: vault, accessKey: key, keepPlace: keepPlace)
+            self.renderNow(source, palette: palette, document: document, scope: scope, vault: vault, accessKey: key, keepPlace: keepPlace)
         }
     }
 
@@ -401,7 +401,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     return d ? d.open : null;
     """
 
-    private func renderNow(_ source: Source, palette: EditorPalette, scope: PreviewFiles.LinkScope,
+    private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, scope: PreviewFiles.LinkScope,
                            vault: WikiVault?, accessKey: String, keepPlace: Bool) {
         showingCSV = false
         csv?.view.isHidden = true
