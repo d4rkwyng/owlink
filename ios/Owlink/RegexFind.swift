@@ -69,6 +69,16 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
                     wordPrefix: options.wordMatchMethod == .startsWith)
     }
 
+    /// The search the find navigator last ran, as FindEngine options (nil:
+    /// none yet, an empty one, or the session ended). Bookmark All Matches
+    /// searches for the same thing.
+    var currentSearch: (query: String, options: FindOptions)? {
+        guard let lastQuery, !lastQuery.isEmpty, let lastSearchOptions else { return nil }
+        var options = Self.findOptions(lastSearchOptions)
+        options.regex = enabled
+        return (lastQuery, options)
+    }
+
     // MARK: Messages
 
     /// `once`: a search repeats per keystroke, so say its message once until

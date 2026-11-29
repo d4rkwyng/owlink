@@ -299,4 +299,208 @@ final class BookmarkTests: XCTestCase {
         window.layoutIfNeeded()
         XCTAssertTrue(numbers.isHidden)
     }
+
+    // MARK: Bookmark All Matches, Copy / Delete Bookmarked Lines
+
+    /// Puts the pasteboard back as it was after the test.
+    private func keepPasteboard() {
+        let previous = UIPasteboard.general.items
+        addTeardownBlock { @MainActor in UIPasteboard.general.items = previous }
+    }
+
+    /// A Bookmarks submenu item, also inside its inline groups.
+    private func nestedMenuItem(_ editor: EditorViewController, _ id: String) throws -> UIAction {
+        func actions(_ menu: UIMenu) -> [UIAction] {
+            menu.children.flatMap { ($0 as? UIAction).map { [$0] } ?? ($0 as? UIMenu).map(actions) ?? [] }
+        }
+        return try XCTUnwrap(actions(editor.bookmarksMenu()).first { $0.accessibilityIdentifier == id }, id)
+    }
+
+    func testBookmarkAllMatchesWithSelection() {
+        let text = "foo 1\nbar\nfoo foo\nfood\nxfoo\nfoo\n"
+        let editor = editor(text)
+        editor.bookmarks = Bookmarks([1])
+        editor.textView.selectedRange = NSRange(location: 0, length: 3)
+        editor.bookmarkAllMatchesMenu(nil)
+        // Whole words, as Mark All: not "food" or "xfoo"; a line with two
+        // matches once; the bookmark that was there stays.
+        XCTAssertEqual(editor.bookmarks.lines, [0, 1, 2, 5])
+        XCTAssertEqual(editor.textView.text, text)
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 0, length: 3))
+        XCTAssertFalse(editor.textView.undoManager?.canUndo ?? false)
+    }
+
+    func testBookmarkAllMatchesUsesTheWordUnderTheCaret() {
+        let editor = editor("alpha\nbeta\nalpha beta\n")
+        editor.textView.selectedRange = NSRange(location: 7, length: 0)
+        XCTAssertEqual(editor.bookmarkAllMatches(), 2)
+        XCTAssertEqual(editor.bookmarks.lines, [1, 2])
+    }
+
+    func testBookmarkAllMatchesWithNoMatchChangesNothing() {
+        let editor = editor("a b\n\nc\n")
+        editor.bookmarks = Bookmarks([2])
+        // An empty line: no word under the caret.
+        caret(editor, line: 1)
+        XCTAssertEqual(editor.bookmarkAllMatches(), 0)
+        // A selection Occurrences takes no needle from (it spans lines).
+        editor.textView.selectedRange = NSRange(location: 0, length: 5)
+        editor.bookmarkAllMatchesMenu(nil)
+        XCTAssertEqual(editor.bookmarks.lines, [2])
+        XCTAssertEqual(editor.textView.text, "a b\n\nc\n")
+    }
+
+    func testBookmarkAllMatchesWorksReadOnly() throws {
+        let editor = editor("a\nb\na\n", readOnly: true)
+        XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.bookmarkAllMatchesMenu(_:)), withSender: nil))
+        XCTAssertFalse(try nestedMenuItem(editor, "editor.bookmarkAllMatches").attributes.contains(.disabled))
+        editor.textView.selectedRange = NSRange(location: 0, length: 1)
+        editor.bookmarkAllMatchesMenu(nil)
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2])
+        XCTAssertEqual(editor.textView.text, "a\nb\na\n")
+    }
+
+    // The test host may not read the general pasteboard back ("Operation
+    // not authorized"), so these check what is written (bookmarkedLinesText)
+    // and that a write happened (changeCount), as InvisiblesTests does.
+    func testCopyBookmarkedLinesPutsThemInOrderOnThePasteboard() {
+        keepPasteboard()
+        let editor = editor("a\nb\nc\nd")
+        var count = UIPasteboard.general.changeCount
+        XCTAssertNil(editor.bookmarkedLinesText)
+        editor.copyBookmarkedLines()
+        XCTAssertEqual(UIPasteboard.general.changeCount, count, "no bookmarks: the pasteboard is left alone")
+        editor.bookmarks = Bookmarks([3, 0, 2])
+        XCTAssertEqual(editor.bookmarkedLinesText, "a\nc\nd\n")
+        count = UIPasteboard.general.changeCount
+        editor.copyBookmarkedLines()
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, count)
+        if let copied = UIPasteboard.general.string { XCTAssertEqual(copied, "a\nc\nd\n") }
+        XCTAssertEqual(editor.textView.text, "a\nb\nc\nd")
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2, 3])
+    }
+
+    func testCopyBookmarkedLinesWorksReadOnly() {
+        keepPasteboard()
+        let editor = editor("a\nb\nc\n", readOnly: true)
+        editor.bookmarks = Bookmarks([1])
+        XCTAssertEqual(editor.bookmarkedLinesText, "b\n")
+        let count = UIPasteboard.general.changeCount
+        editor.copyBookmarkedLines()
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, count)
+    }
+
+    // MARK: Bookmark All Matches with the find navigator's search
+
+    func testBookmarkAllMatchesUsesTheFindSearchOverTheSelection() {
+        let editor = editor("Foo 1\nbar\nfood\nbaz\n")
+        editor.textView.selectedRange = NSRange(location: 6, length: 3) // "bar"
+        // Plain text, not case-sensitive, anywhere in a word: lines 0 and 2.
+        XCTAssertEqual(editor.bookmarkAllMatches(find: ("foo", FindOptions())), 2)
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2])
+        // A regular expression.
+        XCTAssertEqual(editor.bookmarkAllMatches(find: ("^ba.$", FindOptions(regex: true))), 2)
+        XCTAssertEqual(editor.bookmarks.lines, [0, 1, 2, 3])
+        XCTAssertEqual(editor.textView.text, "Foo 1\nbar\nfood\nbaz\n")
+    }
+
+    func testBookmarkAllMatchesFindSearchFallbacks() {
+        let editor = editor("foo\nbar\nfoo\n")
+        editor.textView.selectedRange = NSRange(location: 0, length: 3)
+        // A valid search that finds nothing: nothing, not the selection.
+        XCTAssertEqual(editor.bookmarkAllMatches(find: ("zzz", FindOptions())), 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        // Not a valid pattern, or no search: the selection.
+        XCTAssertEqual(editor.bookmarkAllMatches(find: ("(", FindOptions(regex: true))), 2)
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2])
+        editor.clearBookmarks()
+        XCTAssertEqual(editor.bookmarkAllMatches(find: nil), 2)
+        // The find navigator isn't up: no search of its own.
+        XCTAssertNil(editor.findNavigatorSearch)
+    }
+
+    func testDeleteBookmarkedLinesIsOneUndoStep() {
+        let editor = editor("a\nb\nc\nd\ne\n")
+        editor.bookmarks = Bookmarks([1, 3])
+        caret(editor, line: 4)
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(editor.textView.text, "a\nc\ne\n")
+        XCTAssertTrue(editor.bookmarks.isEmpty, "every bookmarked line went")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, "a\nb\nc\nd\ne\n")
+        XCTAssertEqual(editor.bookmarks.lines, [1, 3])
+        XCTAssertFalse(editor.textView.undoManager?.canUndo ?? false, "one undo step")
+        editor.textView.undoManager?.redo()
+        XCTAssertEqual(editor.textView.text, "a\nc\ne\n")
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+    }
+
+    func testDeleteBookmarkedLinesKeepsBookmarksOnLinesThatStay() {
+        // The last bookmark is on the empty line after the final newline:
+        // not a line to delete, so it stays and follows.
+        let editor = editor("a\nb\nc\n")
+        editor.bookmarks = Bookmarks([0, 3])
+        editor.deleteBookmarkedLines()
+        XCTAssertEqual(editor.textView.text, "b\nc\n")
+        XCTAssertEqual(editor.bookmarks.lines, [2])
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, "a\nb\nc\n")
+        XCTAssertEqual(editor.bookmarks.lines, [0, 3])
+    }
+
+    func testDeleteBookmarkedLinesDoesNothingReadOnlyOrWithoutBookmarks() {
+        let plain = editor("a\nb\n")
+        plain.deleteBookmarkedLines()
+        XCTAssertEqual(plain.textView.text, "a\nb\n")
+        XCTAssertFalse(plain.textView.undoManager?.canUndo ?? false)
+        let locked = editor("a\nb\n", readOnly: true)
+        locked.bookmarks = Bookmarks([0])
+        locked.deleteBookmarkedLines()
+        XCTAssertEqual(locked.textView.text, "a\nb\n")
+        XCTAssertEqual(locked.bookmarks.lines, [0])
+    }
+
+    func testCopyDeleteMenuOrderAndEnablement() throws {
+        let editor = editor("a\nb\nc\n")
+        // The Mac's order, Copy / Delete after a separator (an inline group).
+        let menu = editor.bookmarksMenu()
+        XCTAssertEqual(menu.children.compactMap { ($0 as? UIAction)?.accessibilityIdentifier },
+                       ["editor.bookmarkLine", "editor.nextBookmark", "editor.previousBookmark", "editor.bookmarkAllMatches",
+                        "editor.clearBookmarks"])
+        let group = try XCTUnwrap(menu.children.last as? UIMenu)
+        XCTAssertTrue(group.options.contains(.displayInline))
+        XCTAssertEqual(group.children.map(\.title), ["Copy Bookmarked Lines", "Delete Bookmarked Lines"])
+        XCTAssertEqual(group.children.compactMap { ($0 as? UIAction)?.accessibilityIdentifier },
+                       ["editor.copyBookmarkedLines", "editor.deleteBookmarkedLines"])
+        XCTAssertEqual(try nestedMenuItem(editor, "editor.bookmarkAllMatches").title, "Bookmark All Matches")
+        XCTAssertFalse(try nestedMenuItem(editor, "editor.bookmarkAllMatches").attributes.contains(.disabled))
+        // No bookmarks: both off.
+        XCTAssertTrue(try nestedMenuItem(editor, "editor.copyBookmarkedLines").attributes.contains(.disabled))
+        XCTAssertTrue(try nestedMenuItem(editor, "editor.deleteBookmarkedLines").attributes.contains(.disabled))
+        editor.bookmarks = Bookmarks([1])
+        XCTAssertFalse(try nestedMenuItem(editor, "editor.copyBookmarkedLines").attributes.contains(.disabled))
+        XCTAssertFalse(try nestedMenuItem(editor, "editor.deleteBookmarkedLines").attributes.contains(.disabled))
+
+        // Read-only: Copy stays, Delete is off, with or without bookmarks.
+        let locked = self.editor("a\nb\nc\n", readOnly: true)
+        XCTAssertTrue(try nestedMenuItem(locked, "editor.copyBookmarkedLines").attributes.contains(.disabled))
+        XCTAssertTrue(try nestedMenuItem(locked, "editor.deleteBookmarkedLines").attributes.contains(.disabled))
+        locked.bookmarks = Bookmarks([1])
+        XCTAssertFalse(try nestedMenuItem(locked, "editor.copyBookmarkedLines").attributes.contains(.disabled))
+        XCTAssertTrue(try nestedMenuItem(locked, "editor.deleteBookmarkedLines").attributes.contains(.disabled))
+    }
+
+    func testMenuItemsPerform() throws {
+        keepPasteboard()
+        let editor = editor("a\nb\na\n")
+        editor.textView.selectedRange = NSRange(location: 0, length: 1)
+        try nestedMenuItem(editor, "editor.bookmarkAllMatches").performWithSender(nil, target: nil)
+        XCTAssertEqual(editor.bookmarks.lines, [0, 2])
+        let count = UIPasteboard.general.changeCount
+        try nestedMenuItem(editor, "editor.copyBookmarkedLines").performWithSender(nil, target: nil)
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, count)
+        try nestedMenuItem(editor, "editor.deleteBookmarkedLines").performWithSender(nil, target: nil)
+        XCTAssertEqual(editor.textView.text, "b\n")
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+    }
 }

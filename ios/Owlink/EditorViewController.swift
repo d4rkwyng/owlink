@@ -4459,7 +4459,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if action == #selector(findTodos) { return canFindTodos }
         if action == #selector(markAll) { return textView.window != nil }
         if action == #selector(clearMarks) { return hasMarks }
-        if action == #selector(toggleBookmarkMenu(_:)) { return true }
+        if action == #selector(toggleBookmarkMenu(_:)) || action == #selector(bookmarkAllMatchesMenu(_:)) { return true }
         if action == #selector(nextBookmarkMenu(_:)) || action == #selector(previousBookmarkMenu(_:))
             || action == #selector(clearBookmarksMenu(_:)) { return !bookmarks.isEmpty }
         if Self.foldingActions.contains(action) { return foldingMenuState.fold }

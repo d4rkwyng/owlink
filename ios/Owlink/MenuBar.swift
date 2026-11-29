@@ -328,6 +328,7 @@ enum MenuBar {
             key(String(localized: "Bookmark Line"), #selector(EditorViewController.toggleBookmarkMenu(_:)), f2, .command),
             key(String(localized: "Next Bookmark"), #selector(EditorViewController.nextBookmarkMenu(_:)), f2, []),
             key(String(localized: "Previous Bookmark"), #selector(EditorViewController.previousBookmarkMenu(_:)), f2, .shift),
+            key(String(localized: "Bookmark All Matches"), #selector(EditorViewController.bookmarkAllMatchesMenu(_:)), f2, [.command, .alternate]),
             key(String(localized: "Clear Bookmarks"), #selector(EditorViewController.clearBookmarksMenu(_:)), f2, [.command, .shift]),
         ])
         // The Mac's shortcuts: ⌥⌘← / ⌥⌘→, with ⇧ for all.
