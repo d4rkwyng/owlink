@@ -166,6 +166,13 @@ final class PreviewSceneDelegate: UIResponder, UIWindowSceneDelegate {
         DetachedPreviews.detach(window: scene.session.persistentIdentifier)
     }
 
+    /// The menu bar's Help › Keyboard Shortcuts with no first responder in
+    /// this preview window: the sheet goes up here (HelpCommands), not in
+    /// the editor's window.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: window?.rootViewController)
+    }
+
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
         guard let t = PreviewWindows.target(userInfo: scene.session.userInfo) else { return nil }
         let a = NSUserActivity(activityType: PreviewWindows.activityType)
@@ -195,6 +202,12 @@ final class DetachedPreviewViewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The menu bar's Help › Keyboard Shortcuts in this preview window:
+    /// the sheet goes up here (HelpCommands), not in the editor's window.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: navigationController ?? self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

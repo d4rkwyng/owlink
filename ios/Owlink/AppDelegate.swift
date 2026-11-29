@@ -51,6 +51,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
+/// Help's menu-bar commands (HelpMenu). The links open from here, at the
+/// end of every responder chain, so they work in any window, with or
+/// without a document, and over a sheet.
+extension AppDelegate: HelpCommands {
+    @objc func openHelpLink(_ sender: Any?) {
+        guard let link = HelpMenu.link(from: sender) else { return }
+        HelpMenu.openURL(link.url)
+    }
+
+    /// The last resort. The window the command came from answers it
+    /// first (its editor, browser or preview, or its scene delegate: see
+    /// HelpCommands), so this is reached only from a window with none of
+    /// those, and presents only where there is no doubt which window that
+    /// is (`HelpMenu.lastResort`).
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcutsAsLastResort()
+    }
+}
+
 /// The built-in model engine: llama.cpp is compiled into the app for iOS
 /// device builds only (no simulator slice in the pinned XCFramework).
 enum BuiltInSetup {

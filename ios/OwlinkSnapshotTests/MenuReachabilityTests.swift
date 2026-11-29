@@ -198,12 +198,15 @@ final class MenuReachabilityTests: XCTestCase {
     /// Everything reachable at b60886f still is, per size class and
     /// document, layout by layout: by touch with the bar as wide as it gets,
     /// by touch with every button collapsed into the ••• menu, and at all
-    /// (a keyboard too).
+    /// (a keyboard too). So is what was added since (`addedSinceBaseline`).
     func testEverythingReachableBeforeStillIs() throws {
         XCTAssertEqual(Self.baseline.count, Self.sizeClasses.count * Self.documents.count)
         for sc in Self.sizeClasses {
             for ext in Self.documents {
-                let base = try XCTUnwrap(Self.baseline[key(sc, ext)], key(sc, ext))
+                let dump = try XCTUnwrap(Self.baseline[key(sc, ext)], key(sc, ext))
+                let added = Self.addedSinceBaseline
+                let base = (expanded: dump.expanded + added.expanded, collapsed: dump.collapsed + added.collapsed,
+                            keys: dump.keys + added.keys)
                 let now = reach(sc, ext)
                 XCTAssertEqual(Set(base.expanded).subtracting(now.expanded).sorted(), [], "\(key(sc, ext)): no longer reachable by touch (bar not collapsed)")
                 XCTAssertEqual(Set(base.collapsed).subtracting(now.collapsed).sorted(), [], "\(key(sc, ext)): no longer reachable by touch (bar collapsed)")
