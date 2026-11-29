@@ -95,6 +95,20 @@ import Testing
         #expect(wl?.gitDir.path == repo.appendingPathComponent(".git/worktrees/wt").standardizedFileURL.path)
     }
 
+    #if !os(macOS)
+    // No process can be launched here, so there is no git to run, whatever
+    // is on disk (an iOS simulator sees the host's /opt/homebrew/bin/git)
+    // and whatever `override` names.
+    @Test func noGitExecutableWhereNoProcessCanBeLaunched() {
+        #expect(GitRunner.executable == nil)
+        let before = GitRunner.override
+        defer { GitRunner.override = before }
+        GitRunner.override = "/opt/homebrew/bin/git"
+        #expect(GitRunner.executable == nil)
+        #expect(GitRunner.run(["--version"], cwd: URL(fileURLWithPath: NSTemporaryDirectory())) == nil)
+    }
+    #endif
+
     @Test(.offPool) func realRepositoryAndWorktree() throws {
         guard GitRunner.executable != nil else { return }
         let root = try tempDir()
@@ -105,19 +119,19 @@ import Testing
         try "one\ntwo\n".write(to: repo.appendingPathComponent("src/a.txt"), atomically: true, encoding: .utf8)
         #expect(GitRunner.run(["add", "."], cwd: repo)?.status == 0)
         #expect(GitRunner.run(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], cwd: repo)?.status == 0)
-        let loc = GitLocation.find(for: repo.appendingPathComponent("src/a.txt"))
-        #expect(loc?.workTree.path == repo.standardizedFileURL.path)
-        #expect(GitHead.parse((try? String(contentsOf: loc!.gitDir.appendingPathComponent("HEAD"), encoding: .utf8)) ?? "") == .branch("main"))
+        let loc = try #require(GitLocation.find(for: repo.appendingPathComponent("src/a.txt")))
+        #expect(loc.workTree.path == repo.standardizedFileURL.path)
+        #expect(GitHead.parse((try? String(contentsOf: loc.gitDir.appendingPathComponent("HEAD"), encoding: .utf8)) ?? "") == .branch("main"))
         let st = GitRunner.run(["status", "--porcelain=v2", "--branch", "-z", "--", "a.txt"], cwd: repo.appendingPathComponent("src"))
         let parsed = GitFileStatus.parse(porcelainV2: st?.text ?? "")
         #expect(parsed.branch == "main" && parsed.headSHA?.count == 40 && !parsed.changed)
         // A linked work tree: its own HEAD and index under .git/worktrees/<name>.
         let wt = root.appendingPathComponent("wt")
         #expect(GitRunner.run(["worktree", "add", "-q", "-b", "side", wt.path], cwd: repo)?.status == 0)
-        let wl = GitLocation.find(for: wt.appendingPathComponent("src/a.txt"))
-        #expect(wl?.workTree.path == wt.standardizedFileURL.path)
-        #expect(FileManager.default.fileExists(atPath: wl!.gitDir.appendingPathComponent("HEAD").path))
-        #expect(GitHead.parse((try? String(contentsOf: wl!.gitDir.appendingPathComponent("HEAD"), encoding: .utf8)) ?? "") == .branch("side"))
+        let wl = try #require(GitLocation.find(for: wt.appendingPathComponent("src/a.txt")))
+        #expect(wl.workTree.path == wt.standardizedFileURL.path)
+        #expect(FileManager.default.fileExists(atPath: wl.gitDir.appendingPathComponent("HEAD").path))
+        #expect(GitHead.parse((try? String(contentsOf: wl.gitDir.appendingPathComponent("HEAD"), encoding: .utf8)) ?? "") == .branch("side"))
     }
 }
 
