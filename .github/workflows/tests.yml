@@ -171,9 +171,11 @@ jobs:
           echo "bundle id: $BID"
           { defaults read "$BID" 2>&1 || true; } | tee ci-launch/defaults-before.txt
           echo "--- key OwlinkMoveToApplicationsSuppressed:"
-          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed 2>&1 | tee ci-launch/suppress-key-before.txt; then
+          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed >ci-launch/suppress-key-before.txt 2>&1; then
+            cat ci-launch/suppress-key-before.txt
             echo "::error::the suppress key is already in the runner's defaults, the proof below would mean nothing"; exit 1
           fi
+          cat ci-launch/suppress-key-before.txt
 
       # Screenshots every 3 s while the launch check runs, and the windows
       # System Events can see, so a prompt that stops Owlink from quitting
@@ -200,9 +202,11 @@ jobs:
           BID=$(plutil -extract CFBundleIdentifier raw dist/Owlink.app/Contents/Info.plist)
           { defaults read "$BID" 2>&1 || true; } | tee ci-launch/defaults-after.txt
           echo "--- key OwlinkMoveToApplicationsSuppressed:"
-          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed 2>&1 | tee ci-launch/suppress-key-after.txt; then
+          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed >ci-launch/suppress-key-after.txt 2>&1; then
+            cat ci-launch/suppress-key-after.txt
             echo "::error::the launch argument wrote OwlinkMoveToApplicationsSuppressed into the runner's defaults"; exit 1
           fi
+          cat ci-launch/suppress-key-after.txt
           echo "--- defaults diff (before -> after; the app's own keys, if any):"
           diff ci-launch/defaults-before.txt ci-launch/defaults-after.txt || true
           echo "the suppress key is absent before and after: the argument domain wrote nothing"
