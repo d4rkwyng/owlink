@@ -211,6 +211,154 @@ final class TextTransformTests: XCTestCase {
         }
     }
 
+    /// The selection, in UTF-16 units after an emoji (two units), through
+    /// the transform, undo and redo: the result is selected, undo selects
+    /// what was selected before, redo the result again.
+    func testUndoAndRedoRestoreTheSelection() throws {
+        let text = "🦉 owl hoots\nnext\n"
+        let ns = text as NSString
+        let before = ns.range(of: "owl")
+        XCTAssertEqual(before, NSRange(location: 3, length: 3))
+        for tool in [TextTool.uppercase, .base64Encode] {
+            let editor = editor(text)
+            let undo = try XCTUnwrap(editor.textView.undoManager)
+            editor.textView.selectedRange = before
+            editor.applyTextTool(tool)
+            let output = try TextTools.apply(tool, to: "owl")
+            let after = NSRange(location: before.location, length: (output as NSString).length)
+            let want = ns.replacingCharacters(in: before, with: output)
+            XCTAssertEqual(editor.textView.text, want, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, after, tool.rawValue)
+            undo.undo()
+            XCTAssertEqual(editor.textView.text, text, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, before, tool.rawValue)
+            undo.redo()
+            XCTAssertEqual(editor.textView.text, want, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, after, tool.rawValue)
+            undo.undo()
+            XCTAssertEqual(editor.textView.text, text, tool.rawValue)
+            XCTAssertEqual(editor.textView.selectedRange, before, tool.rawValue)
+        }
+        XCTAssertEqual(try TextTools.apply(.base64Encode, to: "owl"), "b3ds")
+        // A line tool: the whole lines the selection touches, then the
+        // selection as it was.
+        let editor = editor("🦉 b\n🦉 a\nlast\n")
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        let partial = NSRange(location: 3, length: 5)
+        editor.textView.selectedRange = partial
+        editor.applyTextTool(.sortAscending)
+        XCTAssertEqual(editor.textView.text, "🦉 a\n🦉 b\nlast\n")
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 0, length: 10))
+        undo.undo()
+        XCTAssertEqual(editor.textView.text, "🦉 b\n🦉 a\nlast\n")
+        XCTAssertEqual(editor.textView.selectedRange, partial)
+        undo.redo()
+        XCTAssertEqual(editor.textView.text, "🦉 a\n🦉 b\nlast\n")
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 0, length: 10))
+    }
+
+    // MARK: Mixed line endings
+
+    private func wait(_ what: String, _ start: (@escaping (Bool) -> Void) -> Void) {
+        let done = expectation(description: what)
+        var ok = false
+        start { ok = $0; done.fulfill() }
+        wait(for: [done], timeout: 20)
+        XCTAssertTrue(ok, what)
+    }
+
+    /// A file on disk with `bytes`, opened in an editor.
+    private func opened(_ bytes: String) throws -> (URL, TextDocument, EditorViewController) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("TextTransformTests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("mixed.txt")
+        try Data(bytes.utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        wait("open") { doc.open(completionHandler: $0) }
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return (url, doc, editor)
+    }
+
+    private func bytes(_ editor: EditorViewController) throws -> [UInt8] {
+        [UInt8](try editor.document.serialized(editor.textView.textStorage.string))
+    }
+
+    /// Trim Trailing Whitespace keeps every line, so a file that mixes
+    /// line endings keeps each one as it was (as the Mac does): byte for
+    /// byte through the transform, undo, redo, a save and a reload.
+    func testTrimTrailingWhitespaceKeepsMixedLineEndings() throws {
+        let cases: [(original: String, trimmed: String)] = [
+            ("a \nb \r\nc \n", "a\nb\r\nc\n"),
+            ("a\t\r\nb  \nc \r\n\r\nd \re  ", "a\r\nb\nc\r\n\r\nd\re"),
+        ]
+        for (original, trimmed) in cases {
+            let (url, doc, editor) = try opened(original)
+            XCTAssertTrue(doc.mixedLineEndings, original.debugDescription)
+            let undo = try XCTUnwrap(editor.textView.undoManager)
+            XCTAssertEqual(try bytes(editor), Array(original.utf8))
+            editor.applyTextTool(.trimTrailingWhitespace)
+            XCTAssertEqual(try bytes(editor), Array(trimmed.utf8), "transform")
+            XCTAssertEqual(undo.undoActionName, TextTool.trimTrailingWhitespace.displayName)
+            undo.undo()
+            XCTAssertEqual(try bytes(editor), Array(original.utf8), "undo")
+            XCTAssertFalse(undo.canUndo)
+            undo.redo()
+            XCTAssertEqual(try bytes(editor), Array(trimmed.utf8), "redo")
+            undo.undo()
+            XCTAssertEqual(try bytes(editor), Array(original.utf8), "second undo")
+            undo.redo()
+            XCTAssertEqual(try bytes(editor), Array(trimmed.utf8), "second redo")
+            // Saved, and read back by a document of its own.
+            wait("save") { doc.save(to: url, for: .forOverwriting, completionHandler: $0) }
+            XCTAssertEqual([UInt8](try Data(contentsOf: url)), Array(trimmed.utf8), "saved")
+            let again = TextDocument(fileURL: url)
+            wait("reopen") { again.open(completionHandler: $0) }
+            XCTAssertTrue(again.mixedLineEndings)
+            XCTAssertEqual(again.text, editor.textView.text)
+            XCTAssertEqual([UInt8](try again.serialized(again.text)), Array(trimmed.utf8), "reloaded")
+            // Undo after the save: the file's first bytes again, and saved.
+            undo.undo()
+            XCTAssertEqual(try bytes(editor), Array(original.utf8), "undo after save")
+            wait("save undone") { doc.save(to: url, for: .forOverwriting, completionHandler: $0) }
+            XCTAssertEqual([UInt8](try Data(contentsOf: url)), Array(original.utf8), "saved undone")
+            wait("close again") { again.close(completionHandler: $0) }
+            wait("close") { doc.close(completionHandler: $0) }
+        }
+    }
+
+    /// A partial selection: only the lines it touches are trimmed, and
+    /// every break, inside the edit and after it, stays its own kind.
+    func testTrimSelectionKeepsMixedLineEndings() throws {
+        let original = "a \r\nb \nc \r\nd \ne \r\n"
+        let (_, doc, editor) = try opened(original)
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        // LF text "a \nb \nc \nd \ne \n": from "b" into "c".
+        XCTAssertEqual(editor.textView.text, "a \nb \nc \nd \ne \n")
+        editor.textView.selectedRange = NSRange(location: 3, length: 4)
+        editor.applyTextTool(.trimTrailingWhitespace)
+        XCTAssertEqual(editor.textView.text, "a \nb\nc\nd \ne \n")
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 3, length: 4))
+        XCTAssertEqual(try bytes(editor), Array("a \r\nb\nc\r\nd \ne \r\n".utf8))
+        undo.undo()
+        XCTAssertEqual(try bytes(editor), Array(original.utf8))
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 3, length: 4))
+        undo.redo()
+        XCTAssertEqual(try bytes(editor), Array("a \r\nb\nc\r\nd \ne \r\n".utf8))
+        // A tool that rewrites lines (not line-keeping) still gives its
+        // breaks the file's most common kind (CRLF here), as before.
+        XCTAssertEqual(doc.lineEnding, .crlf)
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        editor.applyTextTool(.reverseLines)
+        XCTAssertEqual(try bytes(editor), Array("e \r\nd \r\nc\r\nb\r\na \r\n".utf8))
+        wait("close") { doc.close(completionHandler: $0) }
+    }
+
     /// A tool that changes nothing leaves no undo step.
     func testNoChangeLeavesNoUndoStep() throws {
         let editor = editor("a\nb\n")
