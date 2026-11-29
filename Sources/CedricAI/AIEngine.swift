@@ -44,12 +44,21 @@ public enum AIEngines {
 
     /// The engine the settings select.
     public static func engine(for settings: LocalAISettings, session: URLSession? = nil) -> any AIEngine {
+        engine(for: settings, session: session, configureClient: { _ in })
+    }
+
+    /// The same, with a say over a server engine's client before the engine
+    /// takes it. Tests only (the app uses the one above): they take the
+    /// client's deadline off the wall clock.
+    static func engine(for settings: LocalAISettings, session: URLSession?,
+                       configureClient: (inout LocalModelClient) -> Void) -> any AIEngine {
         switch settings.backend {
         case .builtIn: return BuiltInEngine()
         case .apple: return AppleIntelligenceEngine()
         case .lmStudio, .ollama, .custom:
-            return ServerEngine(kind: settings.backend,
-                                client: LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session))
+            var client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
+            configureClient(&client)
+            return ServerEngine(kind: settings.backend, client: client)
         }
     }
 }
