@@ -34,6 +34,10 @@ final class TextTransformTests: XCTestCase {
     ]
     private static var tools: [TextTool] { groups.flatMap { $0 } }
 
+    /// The ••• submenu's last group: the two that read the selection.
+    private static let selectionToolIDs = ["tools.transform.explainRegex", "tools.transform.decode"]
+    private static let transformIDs = tools.map { "tools.transform.\($0.rawValue)" }
+
     private func actions(_ elements: [UIMenuElement]) -> [UIAction] {
         elements.flatMap { e -> [UIAction] in
             if let m = e as? UIMenu { return actions(m.children) }
@@ -75,15 +79,94 @@ final class TextTransformTests: XCTestCase {
         XCTAssertEqual(groups.count, menu.children.count)
         XCTAssertTrue(groups.allSatisfy { $0.options.contains(.displayInline) })
         XCTAssertEqual(groups.map { actions($0.children).compactMap(\.accessibilityIdentifier) },
-                       Self.groups.map { $0.map { "tools.transform.\($0.rawValue)" } })
-        XCTAssertEqual(actions(menu.children).map(\.title), Self.tools.map(\.displayName))
+                       Self.groups.map { $0.map { "tools.transform.\($0.rawValue)" } } + [Self.selectionToolIDs])
+        XCTAssertEqual(actions(menu.children).map(\.title), Self.tools.map(\.displayName) + ["Explain Regex", "Decode Selection"])
         XCTAssertFalse(actions(menu.children).contains { $0.title == TextTool.xmlPrettyPrint.displayName })
-        XCTAssertTrue(actions(menu.children).allSatisfy { !$0.attributes.contains(.disabled) })
+        // Every transform is enabled; with nothing selected, only Explain
+        // Regex and Decode Selection are not.
+        XCTAssertEqual(actions(menu.children).filter { $0.attributes.contains(.disabled) }.compactMap(\.accessibilityIdentifier),
+                       Self.selectionToolIDs)
         // Inside More ›, not a row of the ••• menu itself.
         let top = editor.moreMenuItems().compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { ($0 as? UIMenu)?.title }
         XCTAssertFalse(top.contains("Text Tools"))
         let more = try XCTUnwrap(allSubmenus(editor.moreMenuItems()).first { $0.title == "More" })
         XCTAssertTrue(more.children.compactMap { $0 as? UIMenu }.flatMap(\.children).contains { ($0 as? UIMenu)?.title == "Text Tools" })
+    }
+
+    private func selectionTool(_ editor: EditorViewController, _ id: String) throws -> UIAction {
+        try XCTUnwrap(actions(try moreTextTools(editor).children).first { $0.accessibilityIdentifier == id }, "\(id) missing")
+    }
+
+    /// Explain Regex and Decode Selection close the ••• submenu, as on the
+    /// Mac: one inline group after the transforms, each enabled only while
+    /// the selection looks like its kind.
+    func testOverflowMenuEndsWithExplainRegexAndDecodeSelection() throws {
+        let jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."
+        let text = "^[a-z]+$ \(jwt) ordinary"
+        let ns = text as NSString
+        let editor = editor(text)
+        let last = try XCTUnwrap(try moreTextTools(editor).children.last as? UIMenu)
+        XCTAssertTrue(last.options.contains(.displayInline))
+        XCTAssertEqual(last.children.count, 2)
+        XCTAssertEqual(last.children.compactMap { ($0 as? UIAction)?.accessibilityIdentifier }, Self.selectionToolIDs)
+        XCTAssertEqual(last.children.map(\.title), ["Explain Regex", "Decode Selection"])
+
+        func enabled(_ id: String) throws -> Bool { !(try selectionTool(editor, id).attributes.contains(.disabled)) }
+        // Nothing selected.
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        XCTAssertFalse(try enabled("tools.transform.explainRegex"))
+        XCTAssertFalse(try enabled("tools.transform.decode"))
+        // A regex.
+        editor.textView.selectedRange = ns.range(of: "^[a-z]+$")
+        XCTAssertTrue(try enabled("tools.transform.explainRegex"))
+        XCTAssertFalse(try enabled("tools.transform.decode"))
+        // Something that decodes.
+        editor.textView.selectedRange = ns.range(of: jwt)
+        XCTAssertFalse(try enabled("tools.transform.explainRegex"))
+        XCTAssertTrue(try enabled("tools.transform.decode"))
+        // Plain text.
+        editor.textView.selectedRange = ns.range(of: "ordinary")
+        XCTAssertFalse(try enabled("tools.transform.explainRegex"))
+        XCTAssertFalse(try enabled("tools.transform.decode"))
+        // Neither changes the text or leaves an undo step.
+        XCTAssertEqual(editor.textView.text, text)
+        XCTAssertFalse(editor.textView.undoManager?.canUndo ?? false)
+    }
+
+    /// The menu items open the same results as the commands they call.
+    func testOverflowExplainRegexAndDecodeSelectionPresentTheirResults() throws {
+        let jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."
+        let text = "^[a-z]+$ \(jwt) ordinary"
+        let ns = text as NSString
+        for (id, selection) in [("tools.transform.explainRegex", "^[a-z]+$"), ("tools.transform.decode", jwt)] {
+            let editor = editor(text)
+            editor.textView.selectedRange = ns.range(of: selection)
+            try selectionTool(editor, id).performWithSender(nil, target: nil)
+            for _ in 0..<50 where editor.presentedViewController == nil {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            XCTAssertNotNil(editor.presentedViewController, id)
+            XCTAssertEqual(editor.textView.text, text, id)
+        }
+    }
+
+    /// They are not edits: a read-only document keeps them, enabled by the
+    /// selection alone, while every transform is disabled.
+    func testReadOnlyKeepsExplainRegexAndDecodeSelection() throws {
+        let jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."
+        let text = "^[a-z]+$ \(jwt) ordinary"
+        let ns = text as NSString
+        let editor = editor(text, readOnly: true)
+        XCTAssertFalse(editor.lineEditable)
+        func disabled() throws -> [String] {
+            actions(try moreTextTools(editor).children).filter { $0.attributes.contains(.disabled) }.compactMap(\.accessibilityIdentifier)
+        }
+        editor.textView.selectedRange = ns.range(of: "^[a-z]+$")
+        XCTAssertEqual(try disabled(), Self.transformIDs + ["tools.transform.decode"])
+        editor.textView.selectedRange = ns.range(of: jwt)
+        XCTAssertEqual(try disabled(), Self.transformIDs + ["tools.transform.explainRegex"])
+        editor.textView.selectedRange = ns.range(of: "ordinary")
+        XCTAssertEqual(try disabled(), Self.transformIDs + Self.selectionToolIDs)
     }
 
     /// The menu bar's Text Tools: the transforms with the Mac's key
@@ -400,7 +483,11 @@ final class TextTransformTests: XCTestCase {
         let editor = editor(text, readOnly: true)
         XCTAssertFalse(editor.lineEditable)
         XCTAssertFalse(editor.canPerformAction(#selector(EditorViewController.textToolMenu(_:)), withSender: nil))
-        let items = actions(try moreTextTools(editor).children)
+        let all = actions(try moreTextTools(editor).children)
+        // The transforms; Explain Regex and Decode Selection, which follow
+        // them, are not edits (testReadOnlyKeepsExplainRegexAndDecodeSelection).
+        XCTAssertEqual(all.compactMap(\.accessibilityIdentifier), Self.transformIDs + Self.selectionToolIDs)
+        let items = Array(all.prefix(Self.tools.count))
         XCTAssertEqual(items.count, Self.tools.count)
         XCTAssertTrue(items.allSatisfy { $0.attributes.contains(.disabled) })
         let insertions = MenuBar.insertions(hasFind: true, hasSpelling: true, hasAppSettings: true)

@@ -53,11 +53,14 @@ extension EditorViewController {
         applyTextTool(tool)
     }
 
-    /// The ⋯ menu's Text Tools submenu (under More ›); disabled when the
-    /// text can't be edited.
+    /// The ⋯ menu's Text Tools submenu (under More ›): the transforms,
+    /// disabled when the text can't be edited, then, as on the Mac, Explain
+    /// Regex and Decode Selection. Those two only read the selection, so a
+    /// read-only document keeps them; each is enabled when the selection
+    /// looks like its kind.
     func textToolsMenu() -> UIMenu {
         let editable = lineEditable
-        let groups = Self.textTransformGroups.map { group in
+        var groups = Self.textTransformGroups.map { group in
             UIMenu(options: .displayInline, children: group.map { entry in
                 let action = UIAction(title: entry.tool.displayName) { [weak self] _ in self?.applyTextTool(entry.tool) }
                 action.accessibilityIdentifier = "tools.transform.\(entry.tool.rawValue)"
@@ -65,6 +68,14 @@ extension EditorViewController {
                 return action
             })
         }
+        let states = textToolStates(selection: textView.selectedRange)
+        let explain = UIAction(title: String(localized: "Explain Regex")) { [weak self] _ in self?.explainRegex() }
+        explain.accessibilityIdentifier = "tools.transform.explainRegex"
+        if !states.explain { explain.attributes = .disabled }
+        let decode = UIAction(title: String(localized: "Decode Selection")) { [weak self] _ in self?.decodeSelection() }
+        decode.accessibilityIdentifier = "tools.transform.decode"
+        if !states.decode { decode.attributes = .disabled }
+        groups.append(UIMenu(options: .displayInline, children: [explain, decode]))
         return UIMenu(title: String(localized: "Text Tools"), image: UIImage(systemName: "textformat"), children: groups)
     }
 
