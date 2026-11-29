@@ -271,12 +271,18 @@ enum MenuBar {
                                 input: "w", modifierFlags: [.command, .alternate])
         let detach = UICommand(title: String(localized: "Open Preview in New Window"),
                                action: #selector(EditorViewController.openPreviewInNewWindow))
+        let javaScript = UICommand(title: String(localized: "Allow JavaScript in Preview"),
+                                   action: #selector(EditorViewController.togglePreviewJavaScript))
+        javaScript.accessibilityIdentifier = "editor.menu.allowJavaScript"
+        let network = UICommand(title: String(localized: "Allow Network in Preview"),
+                                action: #selector(EditorViewController.togglePreviewNetwork))
+        network.accessibilityIdentifier = "editor.menu.allowNetwork"
         let contextBar = UICommand(title: AppSettings.showContextBar ? String(localized: "Hide Context Bar") : String(localized: "Show Context Bar"),
                                    action: #selector(EditorViewController.toggleContextBarMenu))
         let invisibles = UICommand(title: AppSettings.showInvisibles ? String(localized: "Hide Invisibles") : String(localized: "Show Invisibles"),
                                    action: #selector(EditorViewController.toggleInvisibles))
         let statistics = UICommand(title: String(localized: "Show Statistics"), action: #selector(EditorViewController.showStatistics))
-        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [preview, focus, detach, refresh, bigger, bigger2, smaller, actual, wrap, invisibles, contextBar, statistics]), place: .startOf(.view)))
+        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [preview, focus, detach, refresh, javaScript, network, bigger, bigger2, smaller, actual, wrap, invisibles, contextBar, statistics]), place: .startOf(.view)))
         let writing = UIMenu(title: String(localized: "Writing Mode"), children: [
             UICommand(title: String(localized: "Typewriter Scrolling"), action: #selector(EditorViewController.toggleTypewriter)),
             UICommand(title: String(localized: "Focus"), action: #selector(EditorViewController.toggleWritingFocus)),

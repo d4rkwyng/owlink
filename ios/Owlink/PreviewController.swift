@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import CedricCore
 
 /// The Markdown preview: the core's renderer and page (`Markdown.render`,
-/// `PreviewHTML`, the same as the Mac's) in a WKWebView with JavaScript off,
-/// scripts stripped and nothing loaded from the network.
+/// `PreviewHTML`, the same as the Mac's) in a WKWebView with JavaScript off by default,
+/// page scripts stripped and network access blocked by default.
 ///
 /// The text size is the person's zoom (pinch, or ⌘+ and ⌘− in Focus
 /// Preview), kept for the app, times the Dynamic Type scale, as the web
@@ -13,7 +13,7 @@ import CedricCore
 /// reloads that follow typing, and can be set as a share of the page
 /// (Focus Preview keeps text and preview at the same place).
 ///
-/// Images and wikilinks resolve on disk only. The page is loaded from
+/// Local images and wikilinks resolve on disk. The page is loaded from
 /// `cedric-doc://doc/<folder>/` (not `loadHTMLString`, which on iOS does
 /// not adopt a custom-scheme base URL, so `/images/…` never reaches the
 /// handler). `PreviewFiles` serves that page and the files: the document's
@@ -45,23 +45,99 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     static let grantURL = "owlink-preview:open-folder"
     /// The open document (its folder is the page's base).
     var documentURL: URL? {
-        didSet { if documentURL?.standardizedFileURL != oldValue?.standardizedFileURL { drawDiagramsAndMath = false } }
+        didSet {
+            guard documentURL?.standardizedFileURL != oldValue?.standardizedFileURL else { return }
+            home = nil
+            history = [.home]
+            historyIndex = 0
+            linkScope = nil
+            resetTrust()
+            homeFraction = nil
+            pendingFraction = nil
+            pendingAnchor = nil
+            if isViewLoaded { updateNav() }
+        }
     }
     /// A text file a preview link names, to open in Owlink.
     var onOpenFile: ((URL) -> Void)?
-    private let files = PreviewFiles()
+    private var files = PreviewFiles()
+    // Link routing follows the selected entry even while its page is being prepared.
+    private var linkScope: PreviewFiles.LinkScope?
     /// The bundled Mermaid and KaTeX, served only while a page asks for them.
-    let richAssets = PreviewRichAssets()
+    private(set) var richAssets = PreviewRichAssets()
     /// Draw Diagrams and Math (off by default, never on by itself): this
     /// document's own page may run the bundled Mermaid and KaTeX, and only
     /// them (the page's own scripts stay stripped and blocked by the
     /// policy). Not for linked pages, and back off for another document or
     /// when the document is read again from disk (as the Mac's Allow
     /// JavaScript, 0.6.0). Nothing is fetched from the network either way.
-    var drawDiagramsAndMath = false {
-        didSet {
-            guard drawDiagramsAndMath != oldValue, let home, isHome else { return }
-            render(.markdown(home.markdown), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: true)
+    private var drawsDiagramsAndMath = false
+    var drawDiagramsAndMath: Bool {
+        get { drawsDiagramsAndMath }
+        set {
+            guard drawsDiagramsAndMath != newValue else { return }
+            drawsDiagramsAndMath = newValue
+            refreshHome()
+        }
+    }
+
+    private var homeJavaScript = false
+    private var homeNetwork = false
+    var allowJavaScript: Bool {
+        get { isHome && homeJavaScript }
+        set {
+            guard isHome, homeJavaScript != newValue else { return }
+            homeJavaScript = newValue
+            if !newValue, pageJavaScript { retireTrustedPage() }
+            refreshHome()
+        }
+    }
+    var allowNetwork: Bool {
+        get { isHome && homeNetwork }
+        set {
+            guard isHome, homeNetwork != newValue else { return }
+            homeNetwork = newValue
+            if !newValue, pageNetwork { retireTrustedPage() }
+            refreshHome()
+        }
+    }
+
+    /// Drops trust before the editor supplies the replacement text from disk.
+    func resetTrust() {
+        homeJavaScript = false
+        homeNetwork = false
+        drawsDiagramsAndMath = false
+        guard isHome else { return }
+        generation += 1
+        retireTrustedPage()
+        web?.stopLoading()
+        expectedPageURL = nil
+        pageNavigation = nil
+    }
+
+    private func refreshHome() {
+        guard isHome, let home, !showingCSV else { return }
+        render(.markdown(home.markdown), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: true)
+    }
+
+    private static var blockRules: WKContentRuleList?
+    private static var waitingForRules: [(WKContentRuleList?) -> Void] = []
+    private(set) var networkRulesInstalled = false
+
+    private static func withBlockRules(_ then: @escaping (WKContentRuleList?) -> Void) {
+        if let blockRules { then(blockRules); return }
+        waitingForRules.append(then)
+        guard waitingForRules.count == 1 else { return }
+        let rules = #"[{"trigger":{"url-filter":"^https?:"},"action":{"type":"block"}},"#
+            + #"{"trigger":{"url-filter":"^wss?:"},"action":{"type":"block"}},"#
+            + #"{"trigger":{"url-filter":"^ftp:"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "owlink-block-network-v1", encodedContentRuleList: rules) { list, _ in
+            MainActor.assumeIsolated {
+                blockRules = list
+                let waiting = waitingForRules
+                waitingForRules = []
+                for then in waiting { then(list) }
+            }
         }
     }
     /// What the page shown asked for (tests).
@@ -81,6 +157,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// A scroll share to apply once the page has loaded (and laid out).
     private var pendingFraction: Double?
     private var loaded = false
+    var finishedPageLoad: Bool { loaded }
     /// The URL of the page the latest render loads (with its `?r=`), or
     /// about:blank: the one `.other` load the local preview allows (as the
     /// Mac's `expectedPageURL`). A meta refresh or any other load the page
@@ -90,6 +167,10 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private(set) var expectedPageURL: URL?
     /// The load of `expectedPageURL`, to know when it is over.
     private var pageNavigation: WKNavigation?
+    private var pageLoads = 0
+    private var pageJavaScript = false
+    private var pageNetwork = false
+    private var externalGate = ExternalLinkGate()
     /// The page in the view: the render generation it was loaded for, and
     /// whether its front matter block was rendered open. A read of the
     /// block's state counts only for that page, and only a change from
@@ -103,13 +184,13 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// Called with the new zoom (for a short "Text 120%" note).
     var onZoom: ((Double) -> Void)?
 
-    override func loadView() {
+    private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(files, forURLScheme: PreviewFolder.scheme)
         config.setURLSchemeHandler(richAssets, forURLScheme: PreviewRich.scheme)
-        web = WKWebView(frame: .zero, configuration: config)
+        let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         // No new windows (`createWebViewWith`): a target=_blank link asks
         // like any other.
@@ -124,7 +205,40 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         pinch.delegate = self
         web.addGestureRecognizer(pinch)
+        return web
+    }
+
+    /// Give the next page its own scheme handlers before changing the roots
+    /// or lifting restrictions. The outgoing page may still be running script.
+    private func retireTrustedPage() {
+        guard pageJavaScript || pageNetwork, let web else { return }
+        if loaded, pendingFraction == nil { pendingFraction = liveFraction }
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        web.stopLoading()
+        web.removeFromSuperview()
+        files = PreviewFiles()
+        richAssets = PreviewRichAssets()
+        let replacement = makeWebView()
+        replacement.frame = view.bounds
+        replacement.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        replacement.isHidden = web.isHidden
+        self.web = replacement
+        view.insertSubview(replacement, at: 0)
+        pageJavaScript = false
+        pageNetwork = false
+        networkRulesInstalled = false
+        loaded = false
+        shownPage = nil
+        expectedPageURL = nil
+        pageNavigation = nil
+        pageURL = nil
+        applyZoom(keepingPlace: false)
+    }
+
+    override func loadView() {
         let container = UIView()
+        web = makeWebView()
         web.frame = container.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(web)
@@ -251,22 +365,31 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     /// Renders `source` for `document` (its folder is the page's base) in
-    /// the local preview: scripts stripped, the strict CSP, JavaScript off.
+    /// the local preview with the current entry's permissions.
     private func render(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
-        generation += 1
-        let gen = generation
+        let folder = document?.deletingLastPathComponent().standardizedFileURL
+        let opened = folder.flatMap(PreviewFolderGrants.shared.root(for:)) ?? rootOverride
+        let key = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
+        if key != vaultKey {
+            vaultKey = key
+            vault = folder.map { Self.vault(for: $0, granted: opened) }
+        }
+        let vault = self.vault
+        let scope = PreviewFiles.LinkScope(folder: folder, openedRoot: opened, vaultRoot: vault?.root)
+        linkScope = scope
         // The front matter block as the reader left it on the page now
         // (a tap opens or closes it), kept for this render and the next.
+        generation += 1
+        let gen = generation
         recordFrontMatterState { [weak self] in
-            guard let self, self.generation == gen else { return }
-            self.renderNow(source, palette: palette, document: document, rootOverride: rootOverride, keepPlace: keepPlace)
+            guard let self, gen == self.generation else { return }
+            self.renderNow(source, palette: palette, document: document, scope: scope, vault: vault, accessKey: key, keepPlace: keepPlace)
         }
     }
 
     /// Reads whether the page's front matter `<details>` is open, from the
     /// app's own content world (`.defaultClient`, as the anchor scroll
-    /// does): a read, with no handler or bridge into the page, which runs
-    /// no script of its own. A change is kept as the preference the next
+    /// does): a read, with no handler or bridge into the page. A change is kept as the preference the next
     /// render (and the next document) opens the block from. Then `then`,
     /// at once when there's no loaded page with front matter.
     ///
@@ -311,7 +434,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     return d ? d.open : null;
     """
 
-    private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, rootOverride: URL?, keepPlace: Bool) {
+    private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, scope: PreviewFiles.LinkScope,
+                           vault: WikiVault?, accessKey: String, keepPlace: Bool) {
         if showingCSV {
             showingCSV = false
             updateNav()
@@ -321,26 +445,14 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         csvPalette = palette
         let gen = generation
         web.backgroundColor = UIColor(hex: palette.background)
-        let folder = document?.deletingLastPathComponent().standardizedFileURL
-        let opened = folder.flatMap(PreviewFolderGrants.shared.root(for:)) ?? rootOverride
-        let key = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
-        if key != vaultKey {
-            vaultKey = key
-            vault = folder.map { Self.vault(for: $0, granted: opened) }
-        }
-
-        let vault = self.vault
-        files.folder = folder
-        files.openedRoot = opened
-        files.vaultRoot = vault?.root
-        files.vault = vault
+        let folder = scope.folder, opened = scope.openedRoot
         let baseURL = folder.flatMap(PreviewFolder.pageURL(for:))
-        let accessKey = "\(folder?.path ?? "-")|\(opened?.path ?? "-")"
         let cachedAccess = folderAccess?.key == accessKey ? folderAccess?.readable : nil
         let frontMatterExpanded = AppSettings.previewFrontMatterExpanded
         let hint = "<p class=\"preview-hint\"><a href=\"\(Self.grantURL)\">" + Markdown.escape(String(localized: "Open the folder to see its images")) + "</a></p>\n"
         // Only this document's own page, only when asked for, only with the files bundled.
         let rich = drawDiagramsAndMath && isHome && PreviewRichAssets.available
+        let js = allowJavaScript, network = allowNetwork
         let dark = palette.isDark
         queue.async { [weak self] in
             // Warm the vault's name index here, off the main thread, so the
@@ -348,13 +460,14 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             vault?.prepareIndex()
             var body: String
             switch source {
-            // Web links keep their address (a tap asks, then the system
-            // opens it); nothing else remote is kept.
             case .markdown(let markdown):
                 var options = Markdown.Options.preview(vault: vault, frontMatterExpanded: frontMatterExpanded)
                 options.math = rich
-                body = HTMLScrub.noScriptNoRemoteKeepingLinks(Markdown.render(markdown, options: options))
-            case .html(let html): body = HTMLScrub.noScriptNoRemoteKeepingLinks(html)
+                body = Markdown.render(markdown, options: options)
+            case .html(let html): body = html
+            }
+            if !js {
+                body = network ? HTMLScrub.noScript(body) : HTMLScrub.noScriptNoRemoteKeepingLinks(body)
             }
             let readable: Bool
             if let cachedAccess {
@@ -371,42 +484,66 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 body = PreviewImageAccess.hideUnreadable(body, folder: folder, openedRoot: opened, folderReadable: readable, hint: hint, vault: vault).html
             }
             let page: String
-            var needs: PreviewRich.Needs = []
+            let needs: PreviewRich.Needs
             switch source {
             case .markdown:
                 needs = rich ? PreviewRich.needs(body: body) : []
-                page = Self.richPage(PreviewHTML.page(body: body, palette: palette, csp: Self.richCSP(needs), viewport: true),
+                let policy = js || network
+                    ? PreviewRich.csp(allowJavaScript: js || !needs.isEmpty, allowNetwork: network, needs: needs, pageScripts: js)
+                    : Self.richCSP(needs)
+                page = Self.richPage(PreviewHTML.page(body: body, palette: palette, csp: policy, viewport: true),
                                      needs: needs, dark: dark)
-            case .html: page = Self.htmlPage(body)
+            case .html:
+                needs = []
+                page = Self.htmlPage(body)
             }
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
-                // JavaScript only for a page that loads the bundled files.
-                self.pageNeeds = needs
-                self.richAssets.scriptOn = !needs.isEmpty
-                self.web.configuration.defaultWebpagePreferences.allowsContentJavaScript = !needs.isEmpty
-                self.folderAccess = (accessKey, readable)
-                self.files.pageHTML = page
-                self.files.pageURL = baseURL
-                // A reload goes back to the top: keep the reader's place.
-                if keepPlace, self.loaded, self.pendingFraction == nil { self.pendingFraction = self.liveFraction }
-                self.loaded = false
-                self.shownPage = (gen, frontMatterExpanded)
-                guard let baseURL else {
-                    self.expectedPageURL = URL(string: "about:blank")
-                    self.pageURL = self.expectedPageURL
-                    self.pageNavigation = self.web.loadHTMLString(page, baseURL: nil)
-                    return
+                let go: (WKContentRuleList?) -> Void = { [weak self] rules in
+                    guard let self, gen == self.generation else { return }
+                    guard network || rules != nil else {
+                        self.notice(String(localized: "Could not load the preview’s network protection."))
+                        return
+                    }
+                    let ucc = self.web.configuration.userContentController
+                    ucc.removeAllContentRuleLists()
+                    if let rules { ucc.add(rules) }
+                    self.networkRulesInstalled = rules != nil
+                    self.pageLoads += 1
+                    self.pageJavaScript = js
+                    self.pageNetwork = network
+                    self.files.folder = folder
+                    self.files.openedRoot = opened
+                    self.files.vaultRoot = scope.vaultRoot
+                    self.files.vault = vault
+                    self.files.scriptOn = js
+                    self.pageNeeds = needs
+                    self.richAssets.scriptOn = !needs.isEmpty
+                    self.web.configuration.defaultWebpagePreferences.allowsContentJavaScript = js || !needs.isEmpty
+                    self.folderAccess = (accessKey, readable)
+                    self.files.pageHTML = page
+                    self.files.pageURL = baseURL
+                    // A reload goes back to the top: keep the reader's place.
+                    if keepPlace, self.loaded, self.pendingFraction == nil { self.pendingFraction = self.liveFraction }
+                    self.loaded = false
+                    self.shownPage = (gen, frontMatterExpanded)
+                    guard let baseURL else {
+                        self.expectedPageURL = URL(string: "about:blank")
+                        self.pageURL = self.expectedPageURL
+                        self.pageNavigation = self.web.loadHTMLString(page, baseURL: nil)
+                        return
+                    }
+                    // A distinct URL per render, so a repeat load isn't served
+                    // from WebKit's cache. The query is not part of the page match.
+                    var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+                    parts?.queryItems = [URLQueryItem(name: "r", value: String(gen))]
+                    var request = URLRequest(url: parts?.url ?? baseURL)
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                    self.expectedPageURL = request.url
+                    self.pageURL = request.url
+                    self.pageNavigation = self.web.load(request)
                 }
-                // A distinct URL per render, so a repeat load isn't served
-                // from WebKit's cache. The query is not part of the page match.
-                var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-                parts?.queryItems = [URLQueryItem(name: "r", value: String(gen))]
-                var request = URLRequest(url: parts?.url ?? baseURL)
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                self.expectedPageURL = request.url
-                self.pageURL = request.url
-                self.pageNavigation = self.web.load(request)
+                if network { go(nil) } else { Self.withBlockRules(go) }
             }
         }
     }
@@ -429,6 +566,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                  onSelectField: @escaping (Int, Int) -> Void) {
         loadViewIfNeeded()
         generation += 1
+        retireTrustedPage()
+        linkScope = nil
         showingCSV = true
         csvPalette = palette
         web.isHidden = true
@@ -512,7 +651,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === web else { return }
+        guard webView === web, let navigation, navigation === pageNavigation else { return }
         pageLoadEnded(navigation)
         loaded = true
         if let anchor = pendingAnchor, Self.renderGeneration(of: webView.url) == anchor.generation {
@@ -811,7 +950,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// A clicked link that isn't a place in the page shown
     /// (`linkActivated`). A `cedric-doc:` link counts only as the file
-    /// `PreviewFiles.linkTarget` confines it to (the document's folder, a
+    /// the selected entry's link scope confines it to (the document's folder, a
     /// granted folder, the vault or the site root); a `file:` link is
     /// refused; other URLs go by scheme (`PreviewLinkAction.previewAction`):
     /// web and mail links ask first (`confirmOpen`).
@@ -819,7 +958,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let scheme = url.scheme?.lowercased() ?? ""
         let routed: URL
         if scheme == PreviewFolder.scheme {
-            guard let file = files.linkTarget(url) else {
+            guard let file = linkScope?.linkTarget(url) else {
                 lastLinkAction = .ignore("missing")
                 notice(String(localized: "The preview link points to a file that isn’t there or that Owlink can’t read."))
                 return
@@ -832,7 +971,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         } else {
             routed = url
         }
-        let root = routed.isFileURL ? files.linkFolder(routed) : files.folder
+        let root = routed.isFileURL ? linkScope?.linkFolder(routed) : linkScope?.folder
         let act = PreviewLinkAction.previewAction(for: routed, folder: root, command: command, isText: Self.opensInOwlink)
         lastLinkAction = act
         switch act {
@@ -938,6 +1077,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func displayEntry(keepPlace: Bool, scrollToFragment: Bool = true) {
         loadViewIfNeeded()
         pendingAnchor = nil
+        generation += 1
         switch history[historyIndex] {
         case .home:
             web.isHidden = false
@@ -947,6 +1087,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 render(.markdown(home.markdown), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: keepPlace)
             }
         case .local(let file, let root, let fragment):
+            retireTrustedPage()
             web.isHidden = false
             // The same rules again (the file may have changed since the
             // click), checked and read by the same symlink-free path, so a
@@ -989,11 +1130,15 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// direction-changing characters made visible (`ExternalLinkText`, the
     /// Mac's wording). Cancel is the preferred action (Return answers it).
     /// One at a time: a link tapped while a prompt shows is dropped, so
-    /// prompts can't stack. (The Mac's rule that a declined page asks no
-    /// more applies only while page JavaScript is on, which it never is
-    /// here: only the person can tap.)
+    /// prompts can't stack. Declining a script-capable page suppresses its
+    /// prompts until a fresh load.
     func confirmOpen(_ url: URL) {
-        if let shown = linkPrompt, shown.presentingViewController != nil {
+        let load = pageLoads, scriptCanClick = pageJavaScript
+        guard externalGate.asks(load: load, scriptCanClick: scriptCanClick) else {
+            droppedPrompts += 1
+            return
+        }
+        if let shown = linkPrompt, scriptCanClick || shown.presentingViewController != nil {
             droppedPrompts += 1
             return
         }
@@ -1007,6 +1152,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 self.linkPrompt = nil
                 self.answerPrompt = nil
             }
+            self.externalGate.answered(opened: open, load: load, scriptCanClick: scriptCanClick)
             if open { self.openExternal(url) }
         }
         a.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { _ in answer(true) })

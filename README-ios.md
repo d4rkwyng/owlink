@@ -55,8 +55,15 @@ Features (Mac 0.6.0, iOS-style):
   edit menu offers Open "Note". No `[[` completion yet.
 - **Draw Diagrams and Math** (Preview menu, off by default, per
   document): Mermaid and KaTeX, bundled in the app and served by its own
-  handler; only those files may run, the page's own scripts stay off,
-  nothing is fetched. Off again for another document or a reload.
+  handler. This switch runs the bundled files. Off again for another
+  document or a reload.
+- **Allow JavaScript in Preview** and **Allow Network in Preview**
+  (Preview menu and iPad View menu) start off for each Markdown document.
+  Use them only for documents you trust. With both on, page scripts can
+  send what the page shows elsewhere. Both reset when the file reloads
+  from disk or another document opens. Linked pages and detached previews
+  keep both off. Back or This Document restores the open document's
+  choices. Web and mail links still ask before opening outside Owlink.
 - **The Context Bar's Image button**: Photo Library…, Choose File… or the
   empty Image Link. Picked images are copied into `images/` next to the
   document (never overwriting) with relative links, one undo step. It
@@ -164,10 +171,7 @@ its changes where they apply on iOS:
 
 - **Preview links.** A linked document is checked and read by the same
   resolved path (a symbolic link swapped in between can't point the read
-  outside the folder, and a link is judged by its target's name). Page
-  JavaScript and network stay off for every page the preview shows,
-  after a link, Back, Forward or This Document and after the document
-  changes on disk (iOS has no JavaScript/Network switch to reset).
+  outside the folder, and a link is judged by its target's name).
   Browsing with Back, Forward and This Document, the prompt before a web
   page leaves the app, and links to a heading in another document were
   already on iOS.
@@ -291,9 +295,9 @@ Details for both are under What it does below.
   note's own vault (`WikiVault.vaultRoot`).
   Links browse in the preview (attached and detached), with **Back**,
   **Forward** and **This Document**: a Markdown or HTML file the link
-  rules allow renders there under the same policy (JavaScript off, strict
-  CSP); other text files open in the editor; a linked file is checked and
-  read by its resolved path, which also gives its kind and folder. A web
+  rules allow renders there with page JavaScript and network access off.
+  Other text files open in the editor. A linked file is checked and read
+  by its resolved path, which also gives its kind and folder. A web
   page never loads in the preview (0.5.2): a tap (or `⌘`-tap) on a web or
   mail link asks first, naming the site on its own line (a non-ASCII name
   as its punycode, flagged; a user name before the `@` called out), with

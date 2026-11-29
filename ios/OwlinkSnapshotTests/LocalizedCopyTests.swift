@@ -10,6 +10,14 @@ final class LocalizedCopyTests: XCTestCase {
         return try String(contentsOf: root.appendingPathComponent("Owlink/\(name)"), encoding: .utf8)
     }
 
+    func testPreviewTrustTitlesAreLocalizedInBothMenus() throws {
+        for file in ["EditorViewController.swift", "MenuBar.swift"] {
+            let menu = try source(file)
+            XCTAssertTrue(menu.contains(#"String(localized: "Allow JavaScript in Preview")"#))
+            XCTAssertTrue(menu.contains(#"String(localized: "Allow Network in Preview")"#))
+        }
+    }
+
     func testUnitsPlaceholdersAndLabelsAreLocalized() throws {
         let settings = try source("SettingsView.swift")
         XCTAssertTrue(settings.contains(#"Text(String(localized: "\(Int(fontSize)) pt"))"#))

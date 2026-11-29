@@ -949,7 +949,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             self?.toggleFocusPreview()
         }
         focus.accessibilityIdentifier = "editor.menu.focusPreview"
-        let children: [UIMenuElement] = [toggle, focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 }
+        let children: [UIMenuElement] = [toggle, focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
         return UIMenu(title: String(localized: "Preview"), image: UIImage(systemName: previewOn ? "eye.fill" : "eye"), children: children)
     }
 
@@ -959,7 +959,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             self?.toggleFocusPreview()
         }
         focus.accessibilityIdentifier = "editor.previewMenu.focus"
-        return [focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 }
+        return [focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
     }
 
     private func refreshPreviewAction() -> UIAction? {
@@ -985,6 +985,38 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         a.subtitle = String(localized: "Runs the bundled Mermaid and KaTeX in this preview. Nothing is downloaded.")
         a.accessibilityIdentifier = "editor.menu.drawDiagrams"
         return a
+    }
+
+    private var canChangePreviewTrust: Bool {
+        document.language.language == .markdown && previewOn && preview?.isHome == true
+    }
+
+    private func previewTrustActions() -> [UIAction] {
+        guard document.language.language == .markdown, previewOn, let preview else { return [] }
+        let attributes: UIMenuElement.Attributes = canChangePreviewTrust ? [] : .disabled
+        let javaScript = UIAction(title: String(localized: "Allow JavaScript in Preview"), image: UIImage(systemName: "curlybraces"),
+                                  attributes: attributes, state: preview.allowJavaScript ? .on : .off) { [weak self] _ in
+            self?.togglePreviewJavaScript()
+        }
+        javaScript.subtitle = String(localized: "Off by default. Only for pages you trust. With Network on, scripts can send what the page shows elsewhere. Turns off when the file reloads from disk.")
+        javaScript.accessibilityIdentifier = "editor.menu.allowJavaScript"
+        let network = UIAction(title: String(localized: "Allow Network in Preview"), image: UIImage(systemName: "network"),
+                               attributes: attributes, state: preview.allowNetwork ? .on : .off) { [weak self] _ in
+            self?.togglePreviewNetwork()
+        }
+        network.subtitle = String(localized: "Off by default. Only for pages you trust. With JavaScript on, scripts can send what the page shows elsewhere. Turns off when the file reloads from disk.")
+        network.accessibilityIdentifier = "editor.menu.allowNetwork"
+        return [javaScript, network]
+    }
+
+    @objc func togglePreviewJavaScript() {
+        guard canChangePreviewTrust else { return }
+        preview?.allowJavaScript.toggle()
+    }
+
+    @objc func togglePreviewNetwork() {
+        guard canChangePreviewTrust else { return }
+        preview?.allowNetwork.toggle()
     }
 
     /// "Open Preview in New Window": iPad only (hidden on an iPhone).
@@ -1036,8 +1068,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         applyProseChecking()
         markdownFenceIndex.invalidateAll()
         refreshEncodingNotice()
-        // Read again from disk: the preview's scripts go back off (as the Mac's Allow JavaScript).
-        preview?.drawDiagramsAndMath = false
+        // Read again from disk: the new content needs its own preview trust.
+        preview?.resetTrust()
         cachedIndentation = nil
         lineIndentation = nil
         let hadBookmarks = !bookmarks.isEmpty
@@ -2085,6 +2117,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     override func validate(_ command: UICommand) {
         super.validate(command)
         switch command.action {
+        case #selector(togglePreviewJavaScript): command.state = preview?.allowJavaScript == true ? .on : .off
+        case #selector(togglePreviewNetwork): command.state = preview?.allowNetwork == true ? .on : .off
         case #selector(toggleTypewriter): command.state = writing.typewriter ? .on : .off
         case #selector(toggleWritingFocus): command.state = writing.focus ? .on : .off
         case #selector(toggleInvisibles): command.state = AppSettings.showInvisibles ? .on : .off
@@ -4445,6 +4479,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return canInlineAssist(action == #selector(explainSelection) ? .explain : .rewrite, selection: textView.selectedRange)
         }
         if action == #selector(refreshPreviewMenu) { return canRefreshPreview }
+        if action == #selector(togglePreviewJavaScript) || action == #selector(togglePreviewNetwork) {
+            return canChangePreviewTrust
+        }
         if action == #selector(togglePreview) || action == #selector(toggleFocusPreview) {
             return hasEditorPreview
         }
