@@ -3362,7 +3362,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             let pct = Int((z * 100).rounded())
             self?.zoomNote(String(localized: "Text \(pct)%"))
         }
-        p.currentMarkdown = { [weak self] in self?.textView.text }
+        p.refreshHome = { [weak self] in self?.refreshPreview() }
         p.onOpenFile = { [weak self] url in self?.openLinked(url) }
         preview = p
         updatePreviewHeader()
@@ -3652,7 +3652,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         UIAccessibility.post(notification: .layoutChanged, argument: divider)
     }
 
-    private var canRefreshPreview: Bool {
+    /// Refresh Preview (menu, ⌥⌘R): Markdown with its preview open.
+    var canRefreshPreview: Bool {
         previewOn && !closing && document.language.language == .markdown
     }
 
