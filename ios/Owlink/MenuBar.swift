@@ -231,10 +231,13 @@ enum MenuBar {
         }
         let copyHTML = UICommand(title: String(localized: "Copy as HTML"), action: #selector(EditorViewController.copyAsHTML))
         let copyRich = UICommand(title: String(localized: "Copy as Rich Text"), action: #selector(EditorViewController.copyAsRichText))
-        let tools = UIMenu(title: String(localized: "Text Tools"), children: [
-            UICommand(title: String(localized: "Explain Regex"), action: #selector(EditorViewController.explainRegex)),
-            UICommand(title: String(localized: "Decode Selection"), action: #selector(EditorViewController.decodeSelection)),
-            UICommand(title: String(localized: "Find TODOs"), action: #selector(EditorViewController.findTodos)),
+        // The Mac's transforms (⌃⌘ + a letter), then Explain & tidy.
+        let tools = UIMenu(title: String(localized: "Text Tools"), children: EditorViewController.textTransformKeyCommands() + [
+            UIMenu(options: .displayInline, children: [
+                UICommand(title: String(localized: "Explain Regex"), action: #selector(EditorViewController.explainRegex)),
+                UICommand(title: String(localized: "Decode Selection"), action: #selector(EditorViewController.decodeSelection)),
+                UICommand(title: String(localized: "Find TODOs"), action: #selector(EditorViewController.findTodos)),
+            ]),
         ])
         out.append(Insertion(menu: tools, place: .endOf(.edit)))
         out.append(Insertion(menu: UIMenu(options: .displayInline, children: [copyHTML, copyRich]), place: .endOf(.edit)))
