@@ -187,9 +187,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// only clean files go to Reopen Closed Tab: SessionReopenPolicy.plan).
     /// Unless that save fails: then the app stays open (`prepareToQuit`).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Normally done already (OwlinkApplication.terminate); a quit that
-        // got here with the Move to Applications sheet still up ends it now.
-        _ = MoveToApplications.dismissForQuit()
         // Closing the last window already saved (quitAfterLastClose / a
         // last-window terminate started from windowShouldClose).
         if !terminating, !prepareToQuit() { return .terminateCancel }

@@ -31,20 +31,3 @@ public enum MovePromptPlacement: Equatable, Sendable, CaseIterable {
         visible && !isPanel && !isSheet && !hasSheet && canBecomeMain
     }
 }
-
-/// What a quit does about the prompt (OwlinkApplication.terminate in the
-/// app): AppKit doesn't finish a quit while a sheet is showing, so the
-/// sheet is ended first, unanswered, and the quit goes on once it is down.
-public enum QuitWhilePrompt: Equatable, Sendable, CaseIterable {
-    /// No prompt sheet was up: quit as usual.
-    case terminateNow
-    /// A prompt sheet was up and has just been ended: quit on the next
-    /// turn of the main queue, when AppKit has taken it down.
-    case endSheetThenTerminateNextTurn
-
-    /// - sheetWasUp: one of the prompt's sheets was showing and was ended
-    ///   for this quit.
-    public static func decide(sheetWasUp: Bool) -> QuitWhilePrompt {
-        sheetWasUp ? .endSheetThenTerminateNextTurn : .terminateNow
-    }
-}

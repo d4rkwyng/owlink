@@ -62,18 +62,6 @@ import Testing
         #expect(MovePromptPlacement.decide(hasPresentableWindow: free, terminating: false) == .attachSheet)
     }
 
-    /// A quit while one of the prompt's sheets is up ends the sheet and
-    /// quits a turn later; with none up it quits at once. Either way it
-    /// quits: there is no case that keeps the app open for the prompt.
-    @Test func aQuitEndsTheSheetAndStillQuits() {
-        #expect(QuitWhilePrompt.decide(sheetWasUp: true) == .endSheetThenTerminateNextTurn)
-        #expect(QuitWhilePrompt.decide(sheetWasUp: false) == .terminateNow)
-        #expect(Set(QuitWhilePrompt.allCases) == [.terminateNow, .endSheetThenTerminateNextTurn])
-        for quit in QuitWhilePrompt.allCases {
-            #expect(String(describing: quit).lowercased().contains("terminate"), "\(quit)")
-        }
-    }
-
     /// The prompt is still due in a release build run from outside
     /// Applications, wherever that is (AppLocation.shouldOffer), and not in
     /// Applications, after "Don't ask again", or in a check or debug build.
@@ -101,9 +89,9 @@ import Testing
 @Suite struct MoveToApplicationsSourceTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// The file's code (a file in Sources/CedricApp): its `//` comment lines taken out.
-    static func source(_ file: String = "MoveToApplications.swift") throws -> String {
-        code(try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/\(file)"), encoding: .utf8))
+    /// The file's code: its `//` comment lines taken out.
+    static func source() throws -> String {
+        code(try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/MoveToApplications.swift"), encoding: .utf8))
     }
 
     /// `text` without the lines that are only a `//` or `///` comment (a
@@ -138,32 +126,5 @@ import Testing
         #expect(text.components(separatedBy: "beginSheetModal(for:").count - 1 == 1)
         // The suppression key is the one users already have.
         #expect(text.contains("\"OwlinkMoveToApplicationsSuppressed\""))
-    }
-
-    /// A sheet alone doesn't let Owlink quit: the quit has to end it. The
-    /// app object is the one that does (OwlinkApplication.terminate), so
-    /// main.swift must make that one and not the plain class.
-    @Test func aQuitEndsTheSheet() throws {
-        let prompt = try Self.source()
-        #expect(prompt.contains("static func dismissForQuit() -> Bool"))
-        #expect(prompt.contains("endSheet("))
-        // Only Move and Not Now are answers: a sheet a quit ended is neither.
-        #expect(prompt.contains("answer == .alertFirstButtonReturn"))
-        #expect(prompt.contains("answer == .alertSecondButtonReturn"))
-        #expect(!prompt.contains("answer != ."))
-
-        let main = try Self.source("main.swift")
-        #expect(main.contains("OwlinkApplication.shared"))
-        #expect(!main.contains("NSApplication.shared"))
-
-        let app = try Self.source("OwlinkApplication.swift")
-        #expect(app.contains("final class OwlinkApplication: NSApplication"))
-        #expect(app.contains("override func terminate("))
-        #expect(app.contains("MoveToApplications.dismissForQuit()"))
-        #expect(app.contains("QuitWhilePrompt.decide("))
-        #expect(app.contains("super.terminate("))
-
-        let delegate = try Self.source("AppDelegate.swift")
-        #expect(delegate.contains("MoveToApplications.dismissForQuit()"))
     }
 }

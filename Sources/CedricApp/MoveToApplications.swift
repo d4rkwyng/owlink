@@ -144,24 +144,6 @@ enum MoveToApplications {
     private static var waiting: (@MainActor () -> Void)?
     private static var windowObservers: [NSObjectProtocol] = []
 
-    /// The sheet that is up right now and the window it is on (nil when
-    /// none is): what a quit has to end.
-    private static var sheet: (parent: NSWindow, alert: NSAlert)?
-
-    /// Owlink is asked to quit (OwlinkApplication.terminate): ends the
-    /// sheet that is up, unanswered, and forgets an alert still waiting
-    /// for a window. True when a sheet was up; the caller then quits a
-    /// turn later, once it is down. The answer it ends with is neither
-    /// Move nor Not Now, so nothing is recorded and no move starts: the
-    /// next launch asks again.
-    static func dismissForQuit() -> Bool {
-        stopWaiting()
-        guard let up = sheet else { return false }
-        sheet = nil
-        up.parent.endSheet(up.alert.window, returnCode: .abort)
-        return true
-    }
-
     private static var isTerminating: Bool {
         (NSApp.delegate as? AppDelegate)?.terminating ?? false
     }
@@ -194,9 +176,7 @@ enum MoveToApplications {
         case .attachSheet:
             guard let window else { return }
             stopWaiting()
-            sheet = (window, alert)
             alert.beginSheetModal(for: window) { answer in
-                if sheet?.alert === alert { sheet = nil }
                 DispatchQueue.main.async {
                     guard !isTerminating else { return }
                     done(answer)
