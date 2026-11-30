@@ -21,6 +21,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let browser = DocumentBrowserViewController()
         let w = UIWindow(windowScene: ws)
         Self.configure(w)
+        // For the UI tests: which window a sheet went up in (a document
+        // window, the browser's or its editor's, or a preview window's).
+        w.accessibilityIdentifier = "window.document"
         w.rootViewController = browser
         // Launch opens a file of its own (a URL from another app,
         // `-OwlinkOpen`), or reopens the last document: decided once per
@@ -118,6 +121,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return editor
         }
         return super.target(forAction: action, withSender: sender)
+    }
+
+    /// The menu bar's Help › Keyboard Shortcuts with no first responder
+    /// in this window (the browser alone) or none that answers: the sheet
+    /// goes up in this scene's window (HelpCommands). With an editor up,
+    /// `target(forAction:)` hands it to the editor.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: window?.rootViewController)
     }
 
     /// The launch's reopen decision, taken by the process's first window.
@@ -565,6 +576,13 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             return editor
         }
         return super.target(forAction: action, withSender: sender)
+    }
+
+    /// The menu bar's Help › Keyboard Shortcuts in a window showing the
+    /// browser: on top of whatever it shows (HelpCommands). With an editor
+    /// up, `target(forAction:)` hands it to the editor.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: self)
     }
 
     override func viewDidAppear(_ animated: Bool) {

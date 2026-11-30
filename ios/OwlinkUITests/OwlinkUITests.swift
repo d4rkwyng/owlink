@@ -9,14 +9,14 @@ final class OwlinkUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ name: String, fresh: Bool, extra: [String] = []) -> XCUIApplication {
+    func launch(_ name: String, fresh: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-OwlinkOpen", name, "-OwlinkResetSettings"] + (fresh ? ["-OwlinkFreshSample"] : []) + extra
         app.launch()
         return app
     }
 
-    private func editor(_ app: XCUIApplication) -> XCUIElement {
+    func editor(_ app: XCUIApplication) -> XCUIElement {
         let tv = app.textViews["editor.text"]
         XCTAssertTrue(tv.waitForExistence(timeout: 15), "editor didn't open")
         return tv
@@ -26,7 +26,7 @@ final class OwlinkUITests: XCTestCase {
     /// text view never gives it focus on the iPad simulators (iOS 27.2: no
     /// caret, no keyboard, textViewDidBeginEditing not called), while a tap
     /// at the same point does, on iPhone and iPad alike.
-    private func tapText(_ tv: XCUIElement) {
+    func tapText(_ tv: XCUIElement) {
         tv.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
@@ -53,7 +53,7 @@ final class OwlinkUITests: XCTestCase {
     /// Leaves read mode (an iPhone opens files read-only): Edit must be
     /// on the bar itself there, not collapsed into the ••• menu behind
     /// disabled Undo/Redo (0.5.2 (17): a 402-pt iPhone hid it).
-    private func beginEditing(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    func beginEditing(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let edit = app.navigationBars.buttons["editor.edit"]
         if UIDevice.current.userInterfaceIdiom == .phone {
             XCTAssertTrue(edit.waitForExistence(timeout: 5) && edit.isHittable,
@@ -607,9 +607,9 @@ final class OwlinkUITests: XCTestCase {
 
     // MARK: Settings and the back chevron (0.5.2 (17))
 
-    private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
+    var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
 
-    private func shoot(_ name: String) {
+    func shoot(_ name: String) {
         sleep(1) // the appearance animation
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "\(device)-\(name)"
@@ -617,7 +617,7 @@ final class OwlinkUITests: XCTestCase {
         add(shot)
     }
 
-    private func openMore(_ app: XCUIApplication) {
+    func openMore(_ app: XCUIApplication) {
         let more = app.navigationBars.buttons["More"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10), "no ••• button")
         more.tap()
@@ -627,7 +627,7 @@ final class OwlinkUITests: XCTestCase {
     /// top level is short (0.5.2 (18): seven or eight rows) and a swipe on a
     /// list that fits closes the menu, so the list is scrolled only if it
     /// runs past the screen (More › and Language › can, on an iPhone).
-    private func menuItem(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+    func menuItem(_ app: XCUIApplication, _ label: String) -> XCUIElement {
         let item = app.collectionViews.buttons[label].firstMatch
         // Down the list, then back up if a swipe went past it.
         for i in 0..<14 {
@@ -678,7 +678,7 @@ final class OwlinkUITests: XCTestCase {
     /// offscreen after the sheet, nor any other list), on screen, and the
     /// last of those opened (a submenu over its parent on an iPhone,
     /// beside it on an iPad). Nil if no menu is open.
-    private func activeMenuList(_ app: XCUIApplication) -> XCUIElement? {
+    func activeMenuList(_ app: XCUIApplication) -> XCUIElement? {
         let window = app.windows.firstMatch.frame
         let menus = app.collectionViews.allElementsBoundByIndex.filter { list in
             guard list.exists, list.identifier != "activityCollectionView" else { return false }
@@ -712,7 +712,7 @@ final class OwlinkUITests: XCTestCase {
     /// from the middle shown row to the top (or bottom) one, by screen
     /// point. An element swipe isn't used: on an iPad mini, Language ›'s
     /// list and its rows (on screen) fail it with "visible frame is empty".
-    private func swipeMenu(_ app: XCUIApplication, _ list: XCUIElement, up: Bool,
+    func swipeMenu(_ app: XCUIApplication, _ list: XCUIElement, up: Bool,
                            file: StaticString = #filePath, line: UInt = #line) {
         // A snapshot that fails is tried again; one that never comes fails
         // the test, not a swipe silently skipped (Codex b18 re-check 3).
@@ -751,13 +751,13 @@ final class OwlinkUITests: XCTestCase {
     }
 
     /// Opens a submenu of the open ••• menu (More ›, Share & Export ›, …).
-    private func openSubmenu(_ app: XCUIApplication, _ label: String) {
+    func openSubmenu(_ app: XCUIApplication, _ label: String) {
         menuItem(app, label).tap()
         sleep(1) // the submenu's animation
     }
 
     /// Closes an open menu by tapping outside it (on the status line).
-    private func closeMenu(_ app: XCUIApplication) {
+    func closeMenu(_ app: XCUIApplication) {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
         sleep(1)
     }
@@ -780,16 +780,16 @@ final class OwlinkUITests: XCTestCase {
     /// and on all four gate devices in the 3b9e5a9 gate run after the •••
     /// menu closed and after Ask Cedric closed (/tmp/ios-gate-run-20261124-065834).
     /// A real keyboard sends ⌘'s own key-down first, as AXe does.
-    private func primeHardwareKeyboard(_ app: XCUIApplication) {
+    func primeHardwareKeyboard(_ app: XCUIApplication) {
         app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
         sleep(1)
     }
 
-    private func settingsShown(_ app: XCUIApplication) -> Bool {
+    func settingsShown(_ app: XCUIApplication) -> Bool {
         app.descendants(matching: .any)["settings.font"].waitForExistence(timeout: 8)
     }
 
-    private func closeSettings(_ app: XCUIApplication) {
+    func closeSettings(_ app: XCUIApplication) {
         let done = app.navigationBars.buttons["Done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5), "no Done in Settings")
         done.tap()
@@ -799,7 +799,7 @@ final class OwlinkUITests: XCTestCase {
 
     /// Ask Cedric from the ••• menu. As a sheet: an iPad at regular width
     /// docks it beside the text, so there it is popped out into the sheet.
-    private func openAsk(_ app: XCUIApplication, sheet: Bool) {
+    func openAsk(_ app: XCUIApplication, sheet: Bool) {
         openMore(app)
         menuItem(app, "Ask Cedric").tap()
         let done = app.buttons["ask.done"].firstMatch
@@ -828,7 +828,7 @@ final class OwlinkUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5), "Ask Cedric didn't stay open")
     }
 
-    private func closeAskWithDone(_ app: XCUIApplication) {
+    func closeAskWithDone(_ app: XCUIApplication) {
         app.buttons["ask.done"].firstMatch.tap()
         let gone = NSPredicate { _, _ in !app.buttons["ask.done"].exists }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 8)
@@ -849,7 +849,7 @@ final class OwlinkUITests: XCTestCase {
 
     /// The back chevron closes the document: the file list (the document
     /// browser, with its own Settings button) comes back.
-    private func assertBackReturnsToFiles(_ app: XCUIApplication, _ state: String, file: StaticString = #filePath, line: UInt = #line) {
+    func assertBackReturnsToFiles(_ app: XCUIApplication, _ state: String, file: StaticString = #filePath, line: UInt = #line) {
         let back = app.navigationBars.buttons["BackButton"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "\(state): no back chevron", file: file, line: line)
         back.tap()
@@ -925,7 +925,7 @@ final class OwlinkUITests: XCTestCase {
     /// moving (Done hittable, its frame the same on two reads), so a tap
     /// that follows is the one being tested, not one that activates the
     /// window or lands mid-animation.
-    private func waitForAskSheetToSettle(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    func waitForAskSheetToSettle(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Owlink isn't in front", file: file, line: line)
         let done = app.buttons["ask.done"].firstMatch
         var last = CGRect.null

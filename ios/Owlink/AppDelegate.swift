@@ -48,6 +48,36 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         super.buildMenu(with: builder)
         guard builder.system == .main else { return }
         MenuBar.build(builder)
+        // UI tests only (TestLaunch, -OwlinkUITestShortcutsKey): a hidden
+        // key for Help › Keyboard Shortcuts, sent up the same responder
+        // chain as the menu bar's command (HelpMenu.uiTestShortcutsKey).
+        if let key = HelpMenu.uiTestShortcutsKey() {
+            let group = UIMenu(options: .displayInline, children: [key])
+            if builder.menu(for: .file) != nil {
+                builder.insertChild(group, atEndOfMenu: .file)
+            } else {
+                builder.insertChild(group, atEndOfMenu: .root)
+            }
+        }
+    }
+}
+
+/// Help's menu-bar commands (HelpMenu). The links open from here, at the
+/// end of every responder chain, so they work in any window, with or
+/// without a document, and over a sheet.
+extension AppDelegate: HelpCommands {
+    @objc func openHelpLink(_ sender: Any?) {
+        guard let link = HelpMenu.link(from: sender) else { return }
+        HelpMenu.openURL(link.url)
+    }
+
+    /// The last resort. The window the command came from answers it
+    /// first (its editor, browser or preview, or its scene delegate: see
+    /// HelpCommands), so this is reached only from a window with none of
+    /// those, and presents only where there is no doubt which window that
+    /// is (`HelpMenu.lastResort`).
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcutsAsLastResort()
     }
 }
 
