@@ -38,6 +38,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     private let queue = DispatchQueue(label: "app.owlink.regexFind", qos: .userInitiated)
     private var job: FindJob?
     private var replacementJob: FindJob?
+    private var bookmarkJob: FindJob?
     /// Changes when Regex is switched or the session ends, not on edits.
     private var lifecycle = 0
     private var keepsMatches = false
@@ -69,6 +70,16 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
                     wordPrefix: options.wordMatchMethod == .startsWith)
     }
 
+    /// The search the find navigator last ran, as FindEngine options (nil:
+    /// none yet, an empty one, or the session ended). Bookmark All Matches
+    /// searches for the same thing.
+    var currentSearch: (query: String, options: FindOptions)? {
+        guard let lastQuery, !lastQuery.isEmpty, let lastSearchOptions else { return nil }
+        var options = Self.findOptions(lastSearchOptions)
+        options.regex = enabled
+        return (lastQuery, options)
+    }
+
     // MARK: Messages
 
     /// `once`: a search repeats per keystroke, so say its message once until
@@ -91,6 +102,65 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         case .timedOut: return String(localized: "The search took too long. Try a simpler expression.")
         case .tooManyMatches:
             return String(localized: "More than \(Self.maxHighlightedMatches) matches. Make the expression more specific, or use Replace All.")
+        }
+    }
+
+    // MARK: Bookmark All Matches
+
+    /// What a search for a command outside the navigator came to.
+    /// `failed`: it took too long or found too many, and that was said.
+    enum SearchOutcome { case matches([NSRange]), failed, textChanged }
+
+    /// The live search's time limit for a text of `length` UTF-16 units.
+    func searchTimeLimit(forLength length: Int) -> TimeInterval {
+        timeLimitOverride ?? FindEngine.timeLimit(forLength: length)
+    }
+
+    /// Says why a Bookmark All Matches search gave nothing, as Find does.
+    func reportBookmarkSearchFailure(_ error: Error) {
+        if error as? FindEngine.FindError == .tooManyMatches {
+            report(String(localized: "Too many matches (\(Self.maxReplacements)+). Narrow the pattern."))
+        } else if let text = message(for: error) { report(text) }
+    }
+
+    func cancelBookmarkSearch() {
+        bookmarkJob?.cancel()
+        bookmarkJob = nil
+    }
+
+    /// Every match of `query` (FindEngine's options, whether or not Regex
+    /// is on), searched off the main thread on a copy of the text within
+    /// the live search's time limit. `completion` runs on the main thread
+    /// unless the search is canceled by clearing bookmarks or starting another
+    /// bookmark search. It receives `textChanged` if the UTF-16 contents differ
+    /// from the snapshot.
+    func boundedRanges(query: String, options: FindOptions, completion: @escaping @MainActor (SearchOutcome) -> Void) {
+        guard let editor else { return }
+        let text = EditorViewController.immutableCopy(editor.textView.textStorage) as String
+        let limit = searchTimeLimit(forLength: (text as NSString).length)
+        cancelBookmarkSearch()
+        let job = FindJob()
+        bookmarkJob = job
+        queue.async { [weak self] in
+            let result = Result { () -> [NSRange] in
+                if job.isCancelled { throw FindEngine.FindError.cancelled }
+                let regex = try FindEngine.regex(query, options)
+                return try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
+                                                     isCancelled: { job.isCancelled }).map(\.range)
+            }
+            DispatchQueue.main.async {
+                guard let self, !job.isCancelled, let editor = self.editor else { return }
+                guard editor.textView.textStorage.string.utf16.elementsEqual(text.utf16) else {
+                    completion(.textChanged)
+                    return
+                }
+                switch result {
+                case .success(let ranges): completion(.matches(ranges))
+                case .failure(let error):
+                    self.reportBookmarkSearchFailure(error)
+                    completion(.failed)
+                }
+            }
         }
     }
 
