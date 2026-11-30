@@ -64,8 +64,22 @@ final class WritingModeTests: XCTestCase {
         editor.toggleTypewriter()
         XCTAssertGreaterThan(editor.textView.contentInset.bottom, original)
         editor.textView.selectedRange = NSRange(location: editor.textView.textStorage.length, length: 0)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        editor.updateWriting()
+        // TextKit lays out the end of the text, and the editor runs its own queued writing
+        // updates, some time after the selection moves. Center on every poll, so a caret
+        // rect that settles late still gets a centering pass before the checks below.
+        func centering() -> (caret: CGFloat, mid: CGFloat)? {
+            guard let position = editor.textView.selectedTextRange?.end else { return nil }
+            let top = editor.textView.contentOffset.y + editor.textView.adjustedContentInset.top
+            let bottom = editor.textView.contentOffset.y + editor.textView.bounds.height
+            return (editor.textView.caretRect(for: position).midY, (top + bottom) / 2)
+        }
+        let centered = wait {
+            editor.updateWriting()
+            guard let now = centering() else { return false }
+            return editor.textView.contentOffset.y > 0 && abs(now.caret - now.mid) <= 30
+        }
+        XCTAssertTrue(centered, "caret not centered: caret.midY \(centering().map { "\($0.caret)" } ?? "missing"), "
+            + "expected mid \(centering().map { "\($0.mid)" } ?? "missing"), contentOffset.y \(editor.textView.contentOffset.y)")
         XCTAssertGreaterThan(editor.textView.contentOffset.y, 0)
         if let position = editor.textView.selectedTextRange?.end {
             let caret = editor.textView.caretRect(for: position)
