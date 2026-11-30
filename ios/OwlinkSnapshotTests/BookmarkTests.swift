@@ -642,31 +642,28 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(said.count, 3)
     }
 
-    func testBookmarkAllMatchesStaysEnabledWhileFindHasFocus() async throws {
+    /// Bookmark All Matches stays on while another text input has the
+    /// keyboard; Clear Bookmarks, a document mutation, goes off. A plain
+    /// field stands in for Find's.
+    func testBookmarkAllMatchesStaysEnabledWhileAnotherTextInputHasFocus() throws {
         let editor = editor("foo\nbar\n")
         let window = try XCTUnwrap(editor.view.window)
-        let interaction = try XCTUnwrap(editor.textView.findInteraction)
+        let bookmarkAll = #selector(EditorViewController.bookmarkAllMatchesMenu(_:))
         let clear = #selector(EditorViewController.clearBookmarksMenu(_:))
+        XCTAssertFalse(EditorViewController.documentMutationActions.contains(bookmarkAll))
         editor.bookmarks = Bookmarks([1])
         XCTAssertTrue(editor.canPerformAction(clear, withSender: nil))
 
-        let query = "foo"
-        interaction.searchText = query
-        _ = try await findSession(editor)
-        // Find's prefilled query identifies its text field in the view hierarchy.
-        func searchField(in view: UIView) -> UITextField? {
-            if let field = view as? UITextField, field.text == query { return field }
-            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+        window.addSubview(field)
+        defer {
+            field.resignFirstResponder()
+            field.removeFromSuperview()
         }
-        let focused = try await until {
-            let windows = [window] + (window.windowScene?.windows ?? [])
-            let field = windows.lazy.compactMap { searchField(in: $0) }.first
-            return field?.becomeFirstResponder() == true && field?.isFirstResponder == true
-        }
-        XCTAssertTrue(focused, "The Find field should take first responder.")
-        XCTAssertTrue(editor.otherTextInputHasFocus)
-        XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.bookmarkAllMatchesMenu(_:)), withSender: nil))
-        XCTAssertFalse(editor.canPerformAction(clear, withSender: nil))
+        XCTAssertTrue(field.becomeFirstResponder(), "the other field didn't take first responder")
+        XCTAssertTrue(editor.otherTextInputHasFocus, "no other text input has focus")
+        XCTAssertTrue(editor.canPerformAction(bookmarkAll, withSender: nil))
+        XCTAssertFalse(editor.canPerformAction(clear, withSender: nil), "the focus policy isn't in effect")
     }
 
     func testBookmarkAllMatchesSearchesThroughTheLiveFindNavigator() async throws {
