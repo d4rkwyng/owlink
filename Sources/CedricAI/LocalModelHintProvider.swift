@@ -76,8 +76,15 @@ public enum LocalAIOwl {
     /// Qwen can be found. Goes through the settings' `AIEngine`.
     public static func makeProvider(settings: LocalAISettings,
                                     session: URLSession? = nil) async -> (any OwlHintProvider)? {
+        await makeProvider(settings: settings, session: session, configureClient: { _ in })
+    }
+
+    /// The same, with a say over a server engine's client
+    /// (`AIEngines.engine(for:session:configureClient:)`). Tests only.
+    static func makeProvider(settings: LocalAISettings, session: URLSession?,
+                             configureClient: (inout LocalModelClient) -> Void) async -> (any OwlHintProvider)? {
         guard settings.enabled else { return nil }
-        let engine = AIEngines.engine(for: settings, session: session)
+        let engine = AIEngines.engine(for: settings, session: session, configureClient: configureClient)
         guard engine.isAvailable else { return nil }
         return await engine.makeProvider(model: settings.model)
     }
