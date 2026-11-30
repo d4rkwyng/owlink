@@ -24,7 +24,12 @@ import XCTest
 ///   and a second send), so the browser isn't asked this way.
 /// - The iPad menu bar's Help › Keyboard Shortcuts itself
 ///   (`chooseInMenuBar`): the only menu the document browser has with it
-///   (no ••• menu there, and its Settings has no Help). iPad only.
+///   (no ••• menu there, and its Settings has no Help). iPad only. Drags
+///   from the top edge and the pointer there didn't show the bar on a new
+///   iPad Pro 13-inch simulator (iOS 27.2, 2026-11-29). So the bar is also
+///   asked for by Owlink's name in the status bar, and if nothing shows
+///   it, the simulator is set to Windowed Apps in Settings: Apple's iPad
+///   User Guide gives the menu bar only there and in Stage Manager.
 ///
 /// Which window a sheet is in: the scenes' windows are
 /// `window.document` (the browser and its editor) and `window.preview` (a
@@ -213,10 +218,10 @@ extension OwlinkUITests {
             ]
             for (what, query) in typed {
                 let e = query[title].firstMatch
-                if e.exists, !e.frame.isEmpty { return (e, "\(name) \(what)") }
+                if e.exists, !e.frame.isEmpty, e.frame.minY >= 0 { return (e, "\(name) \(what)") }
             }
             let labelled = host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
-            for e in labelled.allElementsBoundByIndex where e.exists && !e.frame.isEmpty && e.frame.minY < 44 && e.frame.maxY <= 64 {
+            for e in labelled.allElementsBoundByIndex where e.exists && !e.frame.isEmpty && e.frame.minY >= 0 && e.frame.minY < 64 && e.frame.maxY <= 80 {
                 return (e, "\(name), an element (type \(e.elementType.rawValue)) labelled \(title) at the top edge")
             }
         }
@@ -270,32 +275,175 @@ extension OwlinkUITests {
         }
     }
 
-    /// Shows the iPad menu bar, hidden until asked for, and returns
-    /// `title` in it: already showing, else a short drag down from the
-    /// middle of the top edge (a finger's way), a longer one, then the
-    /// pointer moved to the top edge (a trackpad's way). A failure, with
-    /// the screen and both trees attached, if `title` never shows: the
-    /// test doesn't fall back to a key.
-    func revealMenuBar(_ app: XCUIApplication, _ title: String, _ state: String,
-                       file: StaticString = #filePath, line: UInt = #line) -> (element: XCUIElement, how: String)? {
+    /// Owlink's name in the status bar, at the top left, if either tree
+    /// has it: on iPadOS 27, tapping it opens the menu bar. Only something
+    /// small in the left half of the status bar's strip counts (not the
+    /// app, a window, or a title in a navigation bar below).
+    func statusBarAppName(_ app: XCUIApplication) -> XCUIElement? {
+        for (_, host) in menuBarHosts(app) {
+            let named = host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Owlink"))
+            for e in named.allElementsBoundByIndex where e.exists && e.elementType != .application && e.elementType != .window {
+                let f = e.frame
+                if !f.isEmpty, f.minY >= 0, f.maxY <= 44, f.width < 300, f.midX < host.frame.midX { return e }
+            }
+        }
+        return nil
+    }
+
+    /// Everything labelled in the top 80 points of both trees, for a
+    /// failure's message: the log has it even where the attachments (in
+    /// the result bundle) aren't at hand.
+    func topStripReport(_ app: XCUIApplication) -> String {
+        menuBarHosts(app).map { name, host in
+            guard let root = try? host.snapshot() else { return "\(name): no snapshot" }
+            var found: [String] = []
+            func walk(_ e: XCUIElementSnapshot) {
+                let f = e.frame
+                if !e.label.isEmpty, !f.isEmpty, f.minY >= 0, f.maxY <= 80 {
+                    found.append("\(e.elementType.rawValue) '\(e.label)' \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))")
+                }
+                e.children.forEach(walk)
+            }
+            walk(root)
+            return "\(name) top strip: [\(found.prefix(40).joined(separator: "; "))]"
+        }.joined(separator: ". ")
+    }
+
+    /// Each way of asking for the hidden menu bar in turn, until `title`
+    /// is in it: already showing; Owlink's name in the status bar (tapped);
+    /// a short drag down from the middle of the top edge (a finger's way),
+    /// a longer one, then the pointer at the top edge (a trackpad's way).
+    /// What was tried is added to `tried`.
+    func askForMenuBar(_ app: XCUIApplication, _ title: String,
+                       tried: inout [String]) -> (element: XCUIElement, how: String)? {
         let top = XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
         func drag(_ points: CGFloat) {
             top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: points)), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        let ways: [(String, TimeInterval, () -> Void)] = [
-            ("already showing", 0.5, {}),
-            ("a 40-point drag down from the top edge", 3, { drag(40) }),
-            ("a 100-point drag down from the top edge", 3, { drag(100) }),
-            ("the pointer at the top edge", 3, { top.withOffset(CGVector(dx: 0, dy: 1)).hover() }),
+        let ways: [(String, TimeInterval, () -> Bool)] = [
+            ("already showing", 0.5, { true }),
+            ("a tap on Owlink in the status bar", 3, {
+                guard let name = self.statusBarAppName(app) else { return false }
+                self.tapMiddle(name)
+                return true
+            }),
+            ("a 40-point drag down from the top edge", 3, { drag(40); return true }),
+            ("a 100-point drag down from the top edge", 3, { drag(100); return true }),
+            ("the pointer at the top edge", 3, { top.withOffset(CGVector(dx: 0, dy: 1)).hover(); return true }),
         ]
-        var tried: [String] = []
         for (way, wait, act) in ways {
-            act()
+            guard act() else {
+                tried.append("\(way) (not in either tree)")
+                continue
+            }
             if let found = waitForMenuBarTitle(app, title, timeout: wait) { return (found.element, "\(way); \(found.how)") }
             tried.append(way)
         }
+        return nil
+    }
+
+    /// An element of `app` whose label begins with `label` and can be
+    /// tapped, in a list scrolled up to it if need be: the Settings app's
+    /// sidebar is the first list, its detail the last.
+    func settingsElement(_ app: XCUIApplication, _ label: String, inSidebar: Bool) -> XCUIElement? {
+        let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", label))
+        for swipe in 0...6 {
+            _ = matches.firstMatch.waitForExistence(timeout: swipe == 0 ? 5 : 1)
+            if let e = matches.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return e }
+            let lists = app.collectionViews.allElementsBoundByIndex + app.tables.allElementsBoundByIndex
+            guard let list = inSidebar ? lists.first : lists.last, list.exists else { return nil }
+            list.swipeUp()
+        }
+        return nil
+    }
+
+    /// Sets the simulator to Windowed Apps (Settings › Multitasking &
+    /// Gestures) and, where there is the switch, keeps the menu bar shown
+    /// (Automatically Show and Hide Menu Bar off), then brings Owlink back
+    /// as it was. Both are put back when the test ends, where their
+    /// earlier values could be read. Returns what was done or what
+    /// couldn't be found; it doesn't fail the test itself (the menu bar's
+    /// not showing does, with this in the message).
+    func turnOnWindowedApps(_ app: XCUIApplication, _ state: String) -> String {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.terminate()
+        settings.launch()
+        var done: [String] = []
+        func openPage() -> Bool {
+            guard let row = settingsElement(settings, "Multitasking", inSidebar: true) else { return false }
+            row.tap()
+            sleep(1)
+            return true
+        }
+        let autoHide = "Automatically Show and Hide Menu Bar"
+        if !openPage() {
+            done.append("no Multitasking row in Settings")
+        } else if let windowed = settingsElement(settings, "Windowed Apps", inSidebar: false) {
+            let modes = ["Full Screen Apps", "Windowed Apps", "Stage Manager"]
+            let was = modes.first { mode in
+                settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", mode))
+                    .allElementsBoundByIndex.contains { $0.exists && $0.isSelected }
+            }
+            windowed.tap()
+            sleep(2)
+            done.append("chose Windowed Apps (was \(was ?? "unknown"))")
+            var hidWasOn = false
+            let toggle = settings.switches[autoHide].firstMatch
+            if toggle.waitForExistence(timeout: 3), toggle.isHittable, toggle.value as? String == "1" {
+                // The row's own switch is at its trailing end.
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+                sleep(1)
+                hidWasOn = toggle.value as? String == "0"
+                done.append(hidWasOn ? "turned off \(autoHide)" : "couldn't turn off \(autoHide)")
+            } else {
+                done.append(toggle.exists ? "\(autoHide) left as it was" : "no \(autoHide) switch")
+            }
+            addTeardownBlock { [self] in
+                let restore = was.flatMap { $0 == "Windowed Apps" ? nil : $0 }
+                guard hidWasOn || restore != nil else { return }
+                settings.activate()
+                if hidWasOn, toggle.waitForExistence(timeout: 3), toggle.isHittable, toggle.value as? String == "0" {
+                    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+                    sleep(1)
+                }
+                if let restore { settingsElement(settings, restore, inSidebar: false)?.tap() }
+                settings.terminate()
+            }
+        } else {
+            done.append("no Windowed Apps choice on the Multitasking page")
+        }
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "\(device)-windowed apps setup-\(state)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let summary = done.joined(separator: ", ")
+        // Not launched again if it has gone: that would lose the screen
+        // under test (the check after this says so).
+        if app.state != .notRunning { app.activate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10),
+                      "\(state): Owlink didn't come back from Settings (\(summary))")
+        sleep(2)
+        return summary
+    }
+
+    /// Shows the iPad menu bar and returns `title` in it (askForMenuBar).
+    /// If none of those ways shows it, the simulator is set to Windowed
+    /// Apps (turnOnWindowedApps) and they are tried once more. A failure,
+    /// with the screen and both trees attached and the top of both in the
+    /// message, if `title` never shows: the test doesn't fall back to a
+    /// key.
+    func revealMenuBar(_ app: XCUIApplication, _ title: String, _ state: String,
+                       file: StaticString = #filePath, line: UInt = #line) -> (element: XCUIElement, how: String)? {
+        var tried: [String] = []
+        if let found = askForMenuBar(app, title, tried: &tried) { return found }
+        attachMenuBarState(app, "no menu bar before Windowed Apps-\(state)")
+        let setup = turnOnWindowedApps(app, state)
+        var again: [String] = []
+        if let found = askForMenuBar(app, title, tried: &again) {
+            return (found.element, "Windowed Apps setup (\(setup)), then \(found.how)")
+        }
         attachMenuBarState(app, "no menu bar-\(state)")
-        XCTFail("\(state): couldn't show the iPad menu bar's \(title) (tried: \(tried.joined(separator: "; "))). \(shortcutsReport(app))",
+        XCTFail("\(state): couldn't show the iPad menu bar's \(title) (tried: \(tried.joined(separator: "; ")). Windowed Apps setup: \(setup). Tried again: \(again.joined(separator: "; "))). \(shortcutsReport(app)). \(topStripReport(app))",
                 file: file, line: line)
         return nil
     }
