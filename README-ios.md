@@ -293,6 +293,9 @@ Details for both are under What it does below.
   Duo. **Focus Preview** (the bar's expand button, the ⋯ menu, `⌥⌘P`)
   shows the preview alone on any screen; back with Edit, Esc, `⇧⌘P`, a
   swipe down at the top of the page or a swipe in from the leading edge.
+  **Refresh Preview** (the preview’s circular arrow, the Preview
+  menu, or `⌥⌘R`) rereads linked pages and images and keeps your
+  scroll position.
   Print documents, or export Markdown as HTML or a rendered PDF, from the
   document menu. Exported and printed Markdown PDFs are cut between
   blocks (the Mac's `PageBreaks`), so a line is not split across pages

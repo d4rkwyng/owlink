@@ -60,6 +60,169 @@ final class PreviewNavigationTests: XCTestCase {
         return try XCTUnwrap(URL(string: relative, relativeTo: page)?.absoluteURL)
     }
 
+    // MARK: Refresh Preview
+
+    private func waitForPage(_ preview: PreviewController, after previous: URL? = nil) async throws {
+        try await waitFor("fresh page loaded") {
+            guard let page = preview.pageURL else { return false }
+            return page != previous && preview.web.url == page && !preview.web.isLoading && preview.expectedPageURL == nil
+        }
+    }
+
+    func testRefreshThisDocumentKeepsScrollHistoryAndDrawDiagrams() async throws {
+        let (root, doc) = try tree()
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        let paragraphs = (1...80).map { "Paragraph \($0)." }.joined(separator: "\n\n")
+        preview.show(markdown: "```mermaid\ngraph TD\n  A-->B\n```\n\nPrice $x^2$ here.\n\n" + paragraphs, palette: EditorPalettes.light)
+        try await waitForPage(preview)
+        let homePage = try XCTUnwrap(preview.pageURL)
+        preview.handleLink(try link("other.md", in: root), command: false)
+        try await waitForPage(preview, after: homePage)
+        let linkedPage = try XCTUnwrap(preview.pageURL)
+        preview.goBack()
+        try await waitForPage(preview, after: linkedPage)
+        let beforeDiagrams = try XCTUnwrap(preview.pageURL)
+        preview.drawDiagramsAndMath = true
+        try await waitForPage(preview, after: beforeDiagrams)
+        preview.scrollFraction = 0.55
+        let fraction = preview.scrollFraction
+        XCTAssertEqual(fraction, 0.55, accuracy: 0.03)
+        let history = preview.history
+        let index = preview.historyIndex
+        let beforeRefresh = try XCTUnwrap(preview.pageURL)
+        let rich = preview.drawDiagramsAndMath && PreviewRichAssets.available
+        if rich { XCTAssertFalse(preview.pageNeeds.isEmpty, "the document has a diagram and math") }
+
+        let button = try XCTUnwrap(find("preview.nav.refresh", in: preview.view) as? UIButton)
+        XCTAssertEqual(button.accessibilityLabel, "Refresh Preview")
+        XCTAssertFalse(button.isHidden)
+        button.sendActions(for: .primaryActionTriggered)
+        try await waitForPage(preview, after: beforeRefresh)
+        try await waitFor("scroll restored") { abs(preview.scrollFraction - fraction) < 0.03 }
+        XCTAssertEqual(preview.history, history)
+        XCTAssertEqual(preview.historyIndex, index)
+        XCTAssertTrue(preview.canGoForward)
+        XCTAssertTrue(preview.drawDiagramsAndMath)
+        if rich {
+            try await waitFor("rich page again") { !preview.pageNeeds.isEmpty }
+            XCTAssertTrue(preview.servedPageHTML?.contains(PreviewController.richCSP(preview.pageNeeds)) == true,
+                          "the refreshed page is still the rich one")
+        }
+    }
+
+    /// Refresh while a CSV is shown: nothing happens, the button stays hidden.
+    func testRefreshWhileCSVIsShownDoesNothing() throws {
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = try tree().doc
+        preview.show(markdown: "# Home", palette: EditorPalettes.light)
+        preview.showCSV(text: "a,b\n1,2\n" as NSString, fileName: "t.csv", large: false, sourceGeneration: 0,
+                        palette: EditorPalettes.light, scrollFraction: 0, isSourceCurrent: { true }, onSelectField: { _, _ in })
+        let button = try XCTUnwrap(find("preview.nav.refresh", in: preview.view))
+        XCTAssertTrue(button.isHidden)
+        let page = preview.pageURL
+        var called = false
+        preview.onRefreshHome = { called = true }
+        preview.refresh()
+        XCTAssertFalse(called)
+        XCTAssertEqual(preview.pageURL, page)
+        XCTAssertTrue(button.isHidden)
+        XCTAssertTrue(preview.showingCSV)
+    }
+
+    /// The editor's Refresh goes through its own refreshPreview(); with the
+    /// preview off, or for a CSV, the menu item and ⌥⌘R are off.
+    func testEditorRefreshGoesThroughItsPreviewPathAndIsOffWithoutPreview() async throws {
+        func editor(_ ext: String, _ text: String) -> EditorViewController {
+            let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext))
+            doc.language.choose(ext == "csv" ? .csv : .markdown)
+            doc.text = text
+            let e = EditorViewController(document: doc, readModeOnOpen: false)
+            let nav = UINavigationController(rootViewController: e)
+            nav.traitOverrides.horizontalSizeClass = .compact
+            host(nav)
+            return e
+        }
+        let md = editor("md", "# Owls\n\nHoot.\n")
+        let refresh = #selector(EditorViewController.refreshPreviewMenu)
+        if md.previewOn { md.togglePreview() }
+        XCTAssertFalse(md.canRefreshPreview, "preview off")
+        XCTAssertFalse(md.canPerformAction(refresh, withSender: nil))
+        md.togglePreview()
+        XCTAssertTrue(md.canRefreshPreview)
+        XCTAssertTrue(md.canPerformAction(refresh, withSender: nil))
+        let preview = try XCTUnwrap(md.preview)
+        try await waitFor("preview loaded") { preview.pageURL != nil && !preview.web.isLoading }
+        let before = try XCTUnwrap(preview.pageURL)
+        md.refreshPreviewMenu()
+        try await waitForPage(preview, after: before)
+
+        let csv = editor("csv", "a,b\n1,2\n")
+        if !csv.previewOn { csv.togglePreview() }
+        XCTAssertFalse(csv.canRefreshPreview, "a CSV is not refreshed")
+        XCTAssertFalse(csv.canPerformAction(refresh, withSender: nil))
+    }
+
+    func testRefreshLinkedPageRereadsFileAndImage() async throws {
+        let (root, doc) = try tree()
+        let file = root.appendingPathComponent("other.md")
+        let image = root.appendingPathComponent("refresh.png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        func writeImage(width: Int) throws {
+            let size = CGSize(width: CGFloat(width), height: 10)
+            let data = UIGraphicsImageRenderer(size: size, format: format).pngData {
+                $0.fill(CGRect(origin: .zero, size: size))
+            }
+            try data.write(to: image, options: .atomic)
+        }
+        try writeImage(width: 20)
+        try "# Original\n\n![Image](refresh.png)".write(to: file, atomically: true, encoding: .utf8)
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        preview.show(markdown: "# Home", palette: EditorPalettes.light)
+        try await waitForPage(preview)
+        let homePage = try XCTUnwrap(preview.pageURL)
+        preview.handleLink(try link("other.md", in: root), command: false)
+        try await waitForPage(preview, after: homePage)
+        let original = try XCTUnwrap(preview.pageURL)
+        let history = preview.history
+        let index = preview.historyIndex
+        func imageWidth() async throws -> Int? {
+            let width = try await preview.web.callAsyncJavaScript(
+                "return document.images[0]?.naturalWidth", arguments: [:], in: nil, contentWorld: .defaultClient)
+            return (width as? NSNumber)?.intValue
+        }
+        let originalWidth = try await imageWidth()
+        XCTAssertEqual(originalWidth, 20)
+        XCTAssertTrue(preview.servedPageHTML?.contains("Original") == true)
+
+        try writeImage(width: 40)
+        try "# Updated\n\n![Image](refresh.png)".write(to: file, atomically: true, encoding: .utf8)
+        preview.refresh()
+        try await waitForPage(preview, after: original)
+        let updatedWidth = try await imageWidth()
+        XCTAssertEqual(updatedWidth, 40)
+        XCTAssertTrue(preview.servedPageHTML?.contains("Updated") == true)
+        XCTAssertEqual(preview.history, history)
+        XCTAssertEqual(preview.historyIndex, index)
+    }
+
+    func testRefreshWithoutDocumentDoesNothing() throws {
+        let preview = PreviewController()
+        preview.refresh()
+        XCTAssertFalse(preview.isViewLoaded)
+        preview.loadViewIfNeeded()
+        preview.refresh()
+        let button = try XCTUnwrap(find("preview.nav.refresh", in: preview.view))
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(preview.pageURL)
+        XCTAssertEqual(preview.history, [.home])
+    }
+
     // MARK: One web view
 
     /// 0.5.2 S1: the isolated browser is gone. The preview holds one web
@@ -904,6 +1067,12 @@ final class PreviewNavigationTests: XCTestCase {
         // The document itself, no link followed yet: no bar, no margin.
         XCTAssertFalse(preview.navBarVisible)
         XCTAssertEqual(preview.anchorClearance, 0)
+        // Refresh Preview is visible here, but in the trailing header: no
+        // control floats over the leading start of the text, which is why
+        // there is still no margin.
+        let refresh = try XCTUnwrap(find("preview.nav.refresh", in: preview.view))
+        XCTAssertFalse(refresh.isHidden)
+        XCTAssertGreaterThan(refresh.convert(refresh.bounds, to: preview.view).minX, preview.view.bounds.midX, "Refresh is not in the leading corner")
         let home = try XCTUnwrap(preview.web.url)
         var n = preview.anchorScrolls
         preview.linkActivated(try XCTUnwrap(URL(string: "#below", relativeTo: home)?.absoluteURL), mainFrame: true, command: false)
@@ -1160,12 +1329,34 @@ final class PreviewNavigationTests: XCTestCase {
         preview.handleLink(try link("other.md", in: root), command: false)
         XCTAssertFalse(preview.isHome)
         XCTAssertTrue(preview.navBarVisible, "the nav bar shows in a detached preview too")
+        XCTAssertEqual(find("preview.nav.refresh", in: preview.view)?.accessibilityLabel, "Refresh Preview")
         // Its next snapshot (the editor typing) leaves the reader there.
         viewer.show(DetachedPreviews.Snapshot(url: doc, markdown: "[o](other.md) typed", palette: EditorPalettes.light))
         XCTAssertFalse(preview.isHome)
         preview.goHome()
         XCTAssertTrue(preview.isHome)
         XCTAssertTrue(preview.canGoBack)
+    }
+
+    /// A detached preview's Refresh Preview (menu and ⌥⌘R): off and doing
+    /// nothing while blank, on once it has a snapshot.
+    func testDetachedPreviewRefreshMenuAndBlankState() async throws {
+        let (_, doc) = try tree()
+        let target = PreviewWindows.Target(documentPath: doc.path, editorWindow: "w", title: "doc.md")
+        let viewer = DetachedPreviewViewController(target: target)
+        let nav = UINavigationController(rootViewController: viewer)
+        host(nav)
+        let refresh = #selector(DetachedPreviewViewController.refreshPreviewMenu)
+        XCTAssertFalse(viewer.canPerformAction(refresh, withSender: nil), "blank: nothing to refresh")
+        viewer.refreshPreviewMenu()
+        XCTAssertNil(viewer.preview.pageURL, "blank: refresh does nothing")
+
+        viewer.show(DetachedPreviews.Snapshot(url: doc, markdown: "# Home", palette: EditorPalettes.light))
+        XCTAssertTrue(viewer.canPerformAction(refresh, withSender: nil))
+        try await waitForPage(viewer.preview)
+        let before = try XCTUnwrap(viewer.preview.pageURL)
+        viewer.refreshPreviewMenu()
+        try await waitForPage(viewer.preview, after: before)
     }
 
     /// A text note opens in an editor window (not in place, not in the

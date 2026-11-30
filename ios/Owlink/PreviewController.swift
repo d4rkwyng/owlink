@@ -37,7 +37,7 @@ import CedricCore
 final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
     private(set) var web: WKWebView!
     private(set) var csv: CSVPreviewController?
-    private var showingCSV = false
+    private(set) var showingCSV = false
     private let queue = DispatchQueue(label: "owlink.preview", qos: .userInitiated)
     private var generation = 0
     static let csp = "default-src 'none'; img-src data: \(PreviewFolder.scheme):; media-src data: \(PreviewFolder.scheme):; style-src 'unsafe-inline'; font-src data:; script-src 'none'; connect-src 'none'"
@@ -147,6 +147,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// Folder-access probe for this document and grant. Preview refreshes
     /// on each edit; the probe (real file opens) runs once per folder.
     private var folderAccess: (key: String, readable: Bool)?
+    /// The attached editor's own refresh of This Document (see `refresh()`).
+    var onRefreshHome: (() -> Void)?
     /// The open document's latest render (This Document), kept while the
     /// reader is on a linked page so edits don't pull them back.
     private var home: (markdown: String, palette: EditorPalette, document: URL?)?
@@ -252,6 +254,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// back out of it) and, where there can be more windows (iPad), Open
     /// Preview in New Window, which can also be dragged out to make one.
     private let header = UIStackView()
+    private let refreshButton = UIButton(configuration: .gray())
     private let focusButton = UIButton(configuration: .gray())
     private let detachButton = UIButton(configuration: .gray())
     private var onFocus: (() -> Void)?
@@ -262,7 +265,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         header.axis = .horizontal
         header.spacing = 6
         header.translatesAutoresizingMaskIntoConstraints = false
-        for (b, id) in [(focusButton, "preview.header.focus"), (detachButton, "preview.header.detach")] {
+        for (b, id) in [(refreshButton, "preview.nav.refresh"), (focusButton, "preview.header.focus"), (detachButton, "preview.header.detach")] {
             var c = b.configuration ?? .gray()
             c.cornerStyle = .capsule
             c.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
@@ -273,6 +276,11 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             b.pointerStyleProvider = { button, _, _ in UIPointerStyle(effect: .highlight(UITargetedPreview(view: button))) }
             header.addArrangedSubview(b)
         }
+        refreshButton.configuration?.image = UIImage(systemName: "arrow.clockwise")
+        refreshButton.accessibilityLabel = String(localized: "Refresh Preview")
+        refreshButton.largeContentTitle = String(localized: "Refresh Preview")
+        refreshButton.showsLargeContentViewer = true
+        refreshButton.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .primaryActionTriggered)
         focusButton.addAction(UIAction { [weak self] _ in self?.onFocus?() }, for: .primaryActionTriggered)
         detachButton.addAction(UIAction { [weak self] _ in self?.onDetach?() }, for: .primaryActionTriggered)
         detachButton.configuration?.image = UIImage(systemName: "macwindow.badge.plus")
@@ -300,7 +308,15 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         detachButton.isHidden = onDetach == nil
         focusButton.configuration?.image = UIImage(systemName: focusOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
         focusButton.accessibilityLabel = focusOn ? String(localized: "Exit Focus Preview") : String(localized: "Focus Preview")
-        header.isHidden = onFocus == nil && onDetach == nil
+        updateHeaderVisibility()
+    }
+
+    /// The header shows while anything in it does: Refresh (Markdown, not
+    /// a CSV), Focus or Detach. Refresh lives here, trailing, so nothing
+    /// floats over the start of the text at the leading corner.
+    private func updateHeaderVisibility() {
+        refreshButton.isHidden = showingCSV || home == nil
+        header.isHidden = refreshButton.isHidden && onFocus == nil && onDetach == nil
     }
 
     override func viewDidLoad() {
@@ -316,8 +332,25 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     func show(markdown: String, palette: EditorPalette) {
         loadViewIfNeeded()
         home = (markdown, palette, documentURL)
+        updateNav()
         guard isHome else { return }
         render(.markdown(markdown), palette: palette, document: documentURL, rootOverride: nil, keepPlace: true)
+    }
+
+    /// Rebuilds the current page through the checked local render path.
+    /// This Document goes back through `onRefreshHome` when the editor set
+    /// one (its own `refreshPreview()`, as on the Mac: detached previews
+    /// are republished, the document's URL is current); a linked page is
+    /// read from disk again.
+    func refresh() {
+        guard !showingCSV, let home else { return }
+        folderAccess = nil
+        vaultKey = nil
+        if isHome {
+            if let onRefreshHome { onRefreshHome() } else { show(markdown: home.markdown, palette: home.palette) }
+        } else {
+            displayEntry(keepPlace: true, scrollToFragment: false)
+        }
     }
 
     /// The front matter block's state is kept when the preview goes too.
@@ -403,7 +436,10 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     private func renderNow(_ source: Source, palette: EditorPalette, document: URL?, scope: PreviewFiles.LinkScope,
                            vault: WikiVault?, accessKey: String, keepPlace: Bool) {
-        showingCSV = false
+        if showingCSV {
+            showingCSV = false
+            updateNav()
+        }
         csv?.view.isHidden = true
         web.isHidden = false
         csvPalette = palette
@@ -1038,7 +1074,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         homeFraction = loaded ? liveFraction : pendingFraction
     }
 
-    private func displayEntry(keepPlace: Bool) {
+    private func displayEntry(keepPlace: Bool, scrollToFragment: Bool = true) {
         loadViewIfNeeded()
         pendingAnchor = nil
         generation += 1
@@ -1071,7 +1107,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                    rootOverride: root, keepPlace: keepPlace)
             // Scrolled to once this render's page has loaded (also on Back,
             // Forward and a folder-grant refresh), ahead of the place above.
-            pendingAnchor = fragment.map { ($0, generation) }
+            if scrollToFragment { pendingAnchor = fragment.map { ($0, generation) } }
         }
         updateNav()
     }
@@ -1138,7 +1174,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     // MARK: Navigation bar (Back, Forward, This Document)
 
     /// Leading top corner, once a link has been followed (also in a
-    /// detached preview, where the trailing header is hidden).
+    /// detached preview).
     private let navBar = UIStackView()
     private let backButton = UIButton(configuration: .gray())
     private let forwardButton = UIButton(configuration: .gray())
@@ -1191,6 +1227,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         forwardButton.isEnabled = canGoForward
         homeButton.isEnabled = !isHome
         navBar.isHidden = showingCSV || history.count < 2
+        updateHeaderVisibility()
         onNavigationChange?()
     }
 

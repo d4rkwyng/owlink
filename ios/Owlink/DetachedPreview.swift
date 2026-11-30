@@ -305,6 +305,16 @@ final class DetachedPreviewViewController: UIViewController {
         UIApplication.shared.requestSceneSessionDestruction(s, options: nil, errorHandler: nil)
     }
 
+    @objc func refreshPreviewMenu() {
+        guard palette != nil, !preview.view.isHidden else { return }
+        preview.refresh()
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(refreshPreviewMenu) { return palette != nil && !preview.view.isHidden }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     // ⌘+, ⌘− and ⌘0 (the View menu's) size the preview's text here.
     @objc func biggerFont() { preview.bigger() }
     @objc func smallerFont() { preview.smaller() }

@@ -30,4 +30,11 @@ final class LocalizedCopyTests: XCTestCase {
         let typos = try source("FixTypos.swift")
         XCTAssertTrue(typos.contains(#"word = String(localized: "“\(c.word)”")"#))
     }
+
+    func testRefreshPreviewCopyIsLocalized() throws {
+        for file in ["PreviewController.swift", "EditorViewController.swift", "MenuBar.swift"] {
+            let swift = try source(file)
+            XCTAssertTrue(swift.contains(#"String(localized: "Refresh Preview")"#), file)
+        }
+    }
 }

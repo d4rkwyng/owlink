@@ -981,7 +981,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             self?.toggleFocusPreview()
         }
         focus.accessibilityIdentifier = "editor.menu.focusPreview"
-        let children: [UIMenuElement] = [toggle, focus] + [detachPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
+        let children: [UIMenuElement] = [toggle, focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
         return UIMenu(title: String(localized: "Preview"), image: UIImage(systemName: previewOn ? "eye.fill" : "eye"), children: children)
     }
 
@@ -991,7 +991,17 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             self?.toggleFocusPreview()
         }
         focus.accessibilityIdentifier = "editor.previewMenu.focus"
-        return [focus] + [detachPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
+        return [focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
+    }
+
+    private func refreshPreviewAction() -> UIAction? {
+        guard document.language.language == .markdown else { return nil }
+        let action = UIAction(title: String(localized: "Refresh Preview"), image: UIImage(systemName: "arrow.clockwise"),
+                              attributes: canRefreshPreview ? [] : .disabled) { [weak self] _ in
+            self?.refreshPreviewMenu()
+        }
+        action.accessibilityIdentifier = "editor.menu.refreshPreview"
+        return action
     }
 
     /// Draw Diagrams and Math: Mermaid and KaTeX, bundled, for this
@@ -1065,7 +1075,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let actual = UIAction(title: String(localized: "Actual Size"), image: UIImage(systemName: "textformat.size")) { [weak self] _ in
             self?.preview?.actualSize()
         }
-        return [UIMenu(options: .displayInline, children: [back]), UIMenu(options: .displayInline, children: [bigger, smaller, actual])]
+        return [UIMenu(options: .displayInline, children: [back] + [refreshPreviewAction()].compactMap { $0 }), UIMenu(options: .displayInline, children: [bigger, smaller, actual])]
     }
 
     // MARK: Text
@@ -3426,6 +3436,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             let pct = Int((z * 100).rounded())
             self?.zoomNote(String(localized: "Text \(pct)%"))
         }
+        p.onRefreshHome = { [weak self] in self?.refreshPreview() }
         p.onOpenFile = { [weak self] url in self?.openLinked(url) }
         preview = p
         updatePreviewHeader()
@@ -3713,6 +3724,16 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) { self.view.layoutIfNeeded() }
         }
         UIAccessibility.post(notification: .layoutChanged, argument: divider)
+    }
+
+    /// Refresh Preview (menu, ⌥⌘R): Markdown with its preview open.
+    var canRefreshPreview: Bool {
+        previewOn && !closing && document.language.language == .markdown
+    }
+
+    @objc func refreshPreviewMenu() {
+        guard canRefreshPreview else { return }
+        preview?.refresh()
     }
 
     private func refreshPreview() {
@@ -4505,6 +4526,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if action == #selector(explainSelection) || action == #selector(rewriteSelection) {
             return canInlineAssist(action == #selector(explainSelection) ? .explain : .rewrite, selection: textView.selectedRange)
         }
+        if action == #selector(refreshPreviewMenu) { return canRefreshPreview }
         if action == #selector(togglePreviewJavaScript) || action == #selector(togglePreviewNetwork) {
             return canChangePreviewTrust
         }

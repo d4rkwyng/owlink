@@ -527,6 +527,21 @@ final class OverflowMenuTests: XCTestCase {
         }
     }
 
+    func testRefreshPreviewMenuAndShortcut() throws {
+        let editor = markdownEditor(width: .compact)
+        editor.togglePreview()
+        let submenu = try XCTUnwrap(allSubmenus(editor.moreMenuItems()).first { $0.title == "Preview" })
+        let action = try XCTUnwrap(actions(submenu.children).first { $0.accessibilityIdentifier == "editor.menu.refreshPreview" })
+        XCTAssertEqual(action.title, "Refresh Preview")
+        XCTAssertFalse(action.attributes.contains(.disabled))
+
+        let menus = MenuBar.insertions(hasFind: true, hasSpelling: true)
+        let view = try XCTUnwrap(menus.first { $0.place == .startOf(.view) })
+        let key = try XCTUnwrap(view.menu.children.compactMap { $0 as? UIKeyCommand }.first { $0.title == "Refresh Preview" })
+        XCTAssertEqual(key.input, "r")
+        XCTAssertEqual(key.modifierFlags, [.command, .alternate])
+    }
+
     func testFocusPreviewOverflowMenuHasNoDuplicates() {
         for width in [UIUserInterfaceSizeClass.compact, .regular] {
             let editor = markdownEditor(width: width)
