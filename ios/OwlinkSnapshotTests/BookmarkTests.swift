@@ -729,10 +729,16 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.findNavigatorSearch?.query, "^(a+)+$")
         let before = said.count
         var count: Int?
-        let started = Date()
-        editor.bookmarkAllMatchesCommand { count = $0 }
+        var completed = false
+        editor.bookmarkAllMatchesCommand {
+            completed = true
+            count = $0
+        }
+        // No wall-clock bound (a loaded runner can stall the main thread):
+        // the completion comes on the main thread, which this test has not
+        // given up yet, so only a command that waited could have run it.
         XCTAssertNil(count, "the search runs off the main thread")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2, "the command returns without waiting for the search")
+        XCTAssertFalse(completed, "the command returns without waiting for the search")
         let done = try await until(30) { count != nil }
         XCTAssertTrue(done)
         XCTAssertEqual(count, 0)
