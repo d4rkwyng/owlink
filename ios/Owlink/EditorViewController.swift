@@ -2688,7 +2688,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                                                                                    facts: OwlDocumentFacts()) }
     }
 
-    private func owlSnapshot() -> EditorOwl.Snapshot {
+    func owlSnapshot() -> EditorOwl.Snapshot {
         let text = (textView.textStorage.string as NSString).copy() as! NSString
         return EditorOwl.Snapshot(text: text, visible: SyntaxColorizer.visibleRange(textView) ?? NSRange(location: 0, length: text.length),
                                   selection: textView.selectedRange, fileName: document.displayName,
@@ -2697,6 +2697,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                                                           unsavedSince: document.firstUnsavedEdit, lineEnding: document.lineEnding,
                                                           mixedLineEndings: document.mixedLineEndings,
                                                           languageIsManual: document.language.isManual,
+                                                          styleTips: AppSettings.owlStyleTips,
                                                           styleCheck: AppSettings.styleCheckSettings),
                                   autoReviewCapped: autoReviewCapped)
     }
