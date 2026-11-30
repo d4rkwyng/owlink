@@ -5,6 +5,7 @@ import CedricCore
 @MainActor
 final class BookmarkTests: XCTestCase {
     private var windows: [UIWindow] = []
+    private var editors: [EditorViewController] = []
     private var previousLineNumbers: Any?
 
     override func setUp() async throws {
@@ -12,6 +13,11 @@ final class BookmarkTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        for editor in editors {
+            editor.regexFind.bookmarkSearchGate = nil
+            editor.regexFind.cancelBookmarkSearch()
+        }
+        editors = []
         for window in windows { window.isHidden = true; window.rootViewController = nil }
         windows = []
         if let previousLineNumbers { AppSettings.defaults.set(previousLineNumbers, forKey: AppSettings.Key.lineNumbers) }
@@ -29,6 +35,7 @@ final class BookmarkTests: XCTestCase {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         windows.append(window)
+        editors.append(editor)
         return editor
     }
 
@@ -733,6 +740,10 @@ final class BookmarkTests: XCTestCase {
         // Holds the search until the checks below are done. The timeout only
         // frees a command that waits for the search, which then fails them.
         let release = DispatchSemaphore(value: 0)
+        defer {
+            editor.regexFind.bookmarkSearchGate = nil
+            release.signal()
+        }
         editor.regexFind.bookmarkSearchGate = { _ = release.wait(timeout: .now() + 30) }
         editor.bookmarkAllMatchesCommand {
             completed = true
