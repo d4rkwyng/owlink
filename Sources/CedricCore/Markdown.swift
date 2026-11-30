@@ -269,7 +269,7 @@ final class MarkdownRenderer {
                 var j = i + 1
                 // Continuation: indented lines, and blank lines followed by one.
                 while j < lines.count {
-                    if leadingSpaces(lines[j]) >= 4 { body.append(String(lines[j].dropFirst(min(4, lines[j].prefix { $0 == " " }.count)))); lines[j] = ""; j += 1; continue }
+                    if leadingSpaces(lines[j]) >= 4 { body.append(dropLeading(lines[j], 4, spacesOnly: true)); lines[j] = ""; j += 1; continue }
                     if lines[j].trimmingCharacters(in: .whitespaces).isEmpty, j + 1 < lines.count, leadingSpaces(lines[j + 1]) >= 4,
                        !lines[j + 1].trimmingCharacters(in: .whitespaces).isEmpty {
                         body.append(""); j += 1; continue
@@ -436,7 +436,7 @@ final class MarkdownRenderer {
                 var j = i + 1
                 while j < end, !(leadingSpaces(lines[j]) <= 3 && lines[j].trimmingCharacters(in: .whitespaces).hasPrefix(fence)
                                  && lines[j].trimmingCharacters(in: .whitespaces).allSatisfy({ $0 == fence.first })) {
-                    body.append(String(lines[j].dropFirst(min(indent, leadingSpaces(lines[j])))))
+                    body.append(dropLeading(lines[j], min(indent, leadingSpaces(lines[j])), keepingTabs: true))
                     j += 1
                 }
                 let lang = info.split(separator: " ").first.map { " class=\"language-\(escape(String($0)))\"" } ?? ""
@@ -461,7 +461,7 @@ final class MarkdownRenderer {
                 var body: [String] = []
                 var j = i
                 while j < end, leadingSpaces(lines[j]) >= 4 || lines[j].trimmingCharacters(in: .whitespaces).isEmpty {
-                    body.append(String(lines[j].dropFirst(min(4, leadingSpaces(lines[j])))))
+                    body.append(dropLeading(lines[j], min(4, leadingSpaces(lines[j]))))
                     j += 1
                 }
                 while body.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { body.removeLast() }
@@ -474,10 +474,20 @@ final class MarkdownRenderer {
             if trimmed.hasPrefix("#") {
                 let level = trimmed.prefix { $0 == "#" }.count
                 let rest = trimmed.dropFirst(level)
-                if level <= 6, rest.isEmpty || rest.first == " " {
+                if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
                     var text = rest.trimmingCharacters(in: .whitespaces)
-                    // Optional closing #s.
-                    while text.hasSuffix("#") { text.removeLast() }
+                    // Optional closing #s. After a tab separator they need
+                    // whitespace before them (or to be the whole text), so
+                    // the `#` ending a word (`C#`) is kept.
+                    if rest.first == "\t" {
+                        var cut = text.endIndex
+                        while cut > text.startIndex, text[text.index(before: cut)] == "#" { cut = text.index(before: cut) }
+                        if cut == text.startIndex || text[text.index(before: cut)] == " " || text[text.index(before: cut)] == "\t" {
+                            text = String(text[..<cut])
+                        }
+                    } else {
+                        while text.hasSuffix("#") { text.removeLast() }
+                    }
                     text = text.trimmingCharacters(in: .whitespaces)
                     out += "<h\(level)\(attr(i)) id=\"\(uniqueSlug(text))\">\(inline(text))</h\(level)>\n"
                     i += 1
@@ -499,9 +509,14 @@ final class MarkdownRenderer {
                 while j < end {
                     let t = lines[j].trimmingCharacters(in: .whitespaces)
                     guard t.hasPrefix(">") else { break }
-                    var rest = t.dropFirst()
-                    if rest.first == " " { rest = rest.dropFirst() }
-                    inner.append(String(rest))
+                    // The optional space after `>`: a tab gives one column
+                    // of its width, the rest of it stays as spaces.
+                    let rest = t.dropFirst()
+                    if rest.first == " " || rest.first == "\t" {
+                        inner.append(dropColumns(rest, 1, from: leadingSpaces(lines[j]) + 1))
+                    } else {
+                        inner.append(String(rest))
+                    }
                     j += 1
                 }
                 if nesting >= Self.maxNesting {
@@ -601,13 +616,14 @@ final class MarkdownRenderer {
     func listMarker(_ line: String) -> ListMarker? {
         let indent = leadingSpaces(line)
         guard indent <= 3 else { return nil }
+        // At most 3 columns of indent: spaces only, as a tab is 4.
         let rest = line.dropFirst(indent)
         guard let f = rest.first else { return nil }
         if f == "-" || f == "*" || f == "+" {
             let after = rest.dropFirst()
             guard after.isEmpty || after.first == " " || after.first == "\t" else { return nil }
             if isThematicBreak(String(rest).trimmingCharacters(in: .whitespaces)) { return nil }
-            let pad = min(4, max(1, after.prefix { $0 == " " }.count))
+            let pad = min(4, max(1, whitespaceColumns(after, from: indent + 1)))
             return ListMarker(ordered: false, start: 1, bullet: f, contentIndent: indent + 1 + (after.isEmpty ? 1 : pad))
         }
         let digits = rest.prefix { $0.isASCII && $0.isNumber }
@@ -615,8 +631,8 @@ final class MarkdownRenderer {
         let after = rest.dropFirst(digits.count)
         guard let delim = after.first, delim == "." || delim == ")" else { return nil }
         let afterDelim = after.dropFirst()
-        guard afterDelim.isEmpty || afterDelim.first == " " else { return nil }
-        let pad = min(4, max(1, afterDelim.prefix { $0 == " " }.count))
+        guard afterDelim.isEmpty || afterDelim.first == " " || afterDelim.first == "\t" else { return nil }
+        let pad = min(4, max(1, whitespaceColumns(afterDelim, from: indent + digits.count + 1)))
         return ListMarker(ordered: true, start: Int(digits) ?? 1, bullet: delim, contentIndent: indent + digits.count + 1 + pad)
     }
 
@@ -631,7 +647,7 @@ final class MarkdownRenderer {
         var marker = first
         while i < end, let m = listMarker(lines[i]), m.ordered == first.ordered, m.bullet == first.bullet {
             marker = m
-            var item: [String] = [String(lines[i].dropFirst(min(m.contentIndent, lines[i].count)))]
+            var item: [String] = [dropLeading(lines[i], m.contentIndent)]
             var j = i + 1
             var sawBlank = false
             while j < end {
@@ -639,7 +655,7 @@ final class MarkdownRenderer {
                 if isBlank(l) { sawBlank = true; item.append(""); j += 1; continue }
                 if leadingSpaces(l) >= marker.contentIndent {
                     if sawBlank { loose = true }
-                    item.append(dropIndent(l, marker.contentIndent))
+                    item.append(dropColumns(l, marker.contentIndent))
                     sawBlank = false
                     j += 1
                     continue
@@ -831,14 +847,68 @@ final class MarkdownRenderer {
         return n
     }
 
-    /// `line` without its first `k` characters; by bytes when they are
-    /// ASCII (the indent of a nested list item), which is the same thing.
-    func dropIndent(_ line: String, _ k: Int) -> String {
+    /// `line` without its first `k` columns, `line` itself starting at
+    /// column `start`. A tab advances to the next multiple of 4 (CommonMark
+    /// tab stops), so it can be worth up to four columns; when only part of
+    /// one is dropped, the rest of it is kept as spaces. When the cut is not
+    /// on a tab stop, the tabs still leading the rest are written as spaces
+    /// too, so that indent keeps its width once the rest starts at column 0;
+    /// not with `keepingTabs`, for a fenced code line, where what is left is
+    /// the code itself. Tabs after the indent are kept as they are. Any
+    /// other character is one column (only list and quote markers are
+    /// dropped with the indent).
+    func dropColumns<S: StringProtocol>(_ line: S, _ k: Int, from start: Int = 0, keepingTabs: Bool = false) -> String {
         let u = line.utf8
-        if let cut = u.index(u.startIndex, offsetBy: k, limitedBy: u.endIndex), u[u.startIndex..<cut].allSatisfy({ $0 < 0x80 }) {
-            return String(line[cut...])
+        let target = start + k
+        var i = u.startIndex
+        var col = start
+        var pad = 0
+        while col < target, i < u.endIndex {
+            let b = u[i]
+            if b == 0x09 {
+                let next = col + 4 - col % 4
+                if next > target { pad = next - target }
+                col = next
+                i = u.index(after: i)
+            } else if b < 0x80 {
+                col += 1
+                i = u.index(after: i)
+            } else {
+                col += 1
+                i = line.index(after: i)
+            }
         }
-        return String(line.dropFirst(k))
+        var lead = String(repeating: " ", count: pad)
+        if target % 4 != 0, !keepingTabs {
+            col = target + pad
+            while i < u.endIndex, u[i] == 0x20 || u[i] == 0x09 {
+                let w = u[i] == 0x09 ? 4 - col % 4 : 1
+                lead += String(repeating: " ", count: w)
+                col += w
+                i = u.index(after: i)
+            }
+        }
+        return lead + String(line[i...])
+    }
+
+    /// `dropColumns` for a line with a tab in it. A line without one loses
+    /// its first `k` characters, exactly as before tabs were counted in
+    /// columns (`spacesOnly`: at most as many as it has leading space
+    /// characters), so that tab-free text renders as it always did.
+    func dropLeading(_ line: String, _ k: Int, spacesOnly: Bool = false, keepingTabs: Bool = false) -> String {
+        if line.utf8.contains(0x09) { return dropColumns(line, k, keepingTabs: keepingTabs) }
+        return String(line.dropFirst(spacesOnly ? min(k, line.prefix { $0 == " " }.count) : k))
+    }
+
+    /// Columns of the spaces and tabs at the start of `s`, which itself
+    /// starts at column `start`. By characters: a space or tab carrying a
+    /// combining mark is text, not padding.
+    func whitespaceColumns<S: StringProtocol>(_ s: S, from start: Int) -> Int {
+        var col = start
+        for c in s {
+            if c == " " { col += 1 } else if c == "\t" { col += 4 - col % 4 } else { break }
+        }
+        return col - start
     }
 
     /// Only spaces and tabs (what `trimmingCharacters(in: .whitespaces).isEmpty`
