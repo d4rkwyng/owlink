@@ -1146,10 +1146,14 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         var entry = stat()
         var name: String?
         var originalFD: Int32?
+        // This test's own reference to the staging file's open file description.
+        var probe: Int32 = -1
+        defer { if probe >= 0 { close(probe) } }
         var observations = 0
         ImageStore.writeFault = { fd in
             // An empty copy reaches this hook immediately after fill, before fsync.
             originalFD = fd
+            probe = fcntl(fd, F_DUPFD_CLOEXEC, 0)
             name = self.staged(images).first
             if let name {
                 let rc = fstatat(store.fd, name, &entry, AT_SYMLINK_NOFOLLOW)
@@ -1181,12 +1185,14 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
             _ = try store.copy(from: source, name: output)
             error = nil
         } catch let failure { error = failure }
-        // Probe before any other file operation can reuse the descriptor number.
-        var closed = stat()
-        let rc = fstat(originalFD ?? -1, &closed)
-        let code = errno
+        // Other suites in this process open files meanwhile and can be handed the closed
+        // descriptor number at once, so an fstat of it may succeed (ios-test run 46335406560).
+        // Probe the open file description, not the number alone: the number must no longer
+        // share one with the duplicate taken while the staging file was held.
         #expect(originalFD != nil && name != nil)
-        #expect(rc == -1 && code == EBADF)
+        #expect(probe >= 0)
+        let stillOpen = sharesDescription(originalFD ?? -1, with: probe)
+        #expect(!stillOpen, "\(scenario): the staging descriptor \(originalFD ?? -1) is still open after the copy")
         #expect(observations == (scenario == "unlink before rename" ? 2 : 1))
         switch scenario {
         case "publish":
@@ -1200,6 +1206,24 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
             #expect(error as? ImageStore.Failure == .destinationChanged)
         }
         #expect(listing(images).isEmpty)
+    }
+
+    /// Whether the descriptor number `number` refers to the open file
+    /// description `probe` does. Two descriptors of one description share
+    /// its offset: `probe` alone is moved, twice, and `number` only asked
+    /// where it is (nothing of another test's file moves if the number is
+    /// theirs now). A closed number (EBADF), one that can't seek, or one
+    /// whose offset doesn't follow both moves is another description.
+    func sharesDescription(_ number: Int32, with probe: Int32) -> Bool {
+        guard number >= 0, probe >= 0, number != probe else { return false }
+        let start = lseek(probe, 0, SEEK_CUR)
+        guard start >= 0 else { return false }
+        defer { _ = lseek(probe, start, SEEK_SET) }
+        for offset: off_t in [0x5EED_CED1, 0x1DE5_C0DE] {
+            guard lseek(probe, offset, SEEK_SET) == offset else { return false }
+            guard lseek(number, 0, SEEK_CUR) == offset else { return false }
+        }
+        return true
     }
 
     #if os(macOS) && compiler(>=6.2)
