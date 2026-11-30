@@ -4,6 +4,11 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
+## [0.6.3] - 2026-11-30
+
+### Fixed
+- **Tab-indented Markdown no longer loses text in the preview.** A tab used as indent is one character and up to four columns. The preview measured indent in columns, then dropped that many characters, so the text after the tab disappeared: a tab-indented code block lost the words after the tab, a list item's tab-indented continuation could drop a line, and a tab after `>` could leave an empty quote. The preview now drops indent by columns, and a partly used tab is kept as spaces. The document itself was never rewritten.
+
 ## [0.6.2] - 2026-11-28
 
 Owlink 0.6.2 contains everything that was planned for 0.6.1, plus a safeguard in Move to Applications (in its entry below). 0.6.1 was never published.
