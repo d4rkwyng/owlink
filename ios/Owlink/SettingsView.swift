@@ -63,6 +63,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.tabWidth) private var tabWidth = 4
     @AppStorage(AppSettings.Key.highlightOccurrences) private var highlightOccurrences = true
     @AppStorage(AppSettings.Key.owlHints) private var owlHints = true
+    @AppStorage(AppSettings.Key.owlStyleTips) private var owlStyleTips = false
     @AppStorage(AppSettings.Key.theme) private var theme = EditorTheme.system.rawValue
     @AppStorage(AppSettings.Key.saveAutomatically) private var saveAutomatically = true
     @AppStorage(AppSettings.Key.openReadOnly) private var openReadOnly = AppSettings.openReadOnlyDefault
@@ -152,6 +153,8 @@ struct SettingsView: View {
                     Toggle(String(localized: "Highlight occurrences"), isOn: $highlightOccurrences)
                         .accessibilityIdentifier("settings.highlightOccurrences")
                     Toggle(String(localized: "Cedric’s Hints"), isOn: $owlHints)
+                    Toggle(String(localized: "Style tips in code"), isOn: $owlStyleTips)
+                        .accessibilityIdentifier("settings.styleTips")
                 } header: {
                     Text(String(localized: "Editor"))
                 } footer: {
@@ -166,6 +169,7 @@ struct SettingsView: View {
                 .onChange(of: autoCloseBrackets) { AppSettings.post() }
                 .onChange(of: highlightOccurrences) { AppSettings.post() }
                 .onChange(of: owlHints) { AppSettings.post() }
+                .onChange(of: owlStyleTips) { AppSettings.post() }
                 .onChange(of: theme) { AppSettings.post() }
 
                 Section {
