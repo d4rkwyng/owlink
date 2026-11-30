@@ -180,7 +180,7 @@ jobs:
       # Without the allowance a hung test sits until the job is cancelled,
       # and the log has its "started" line and no result. The maximum is
       # also 300 s, so a test cannot raise its own allowance past that. The
-      # longest healthy test seen in this job took about 119 s.
+      # longest healthy test seen in this job took about 160 s.
       - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
         run: |
           set -o pipefail
