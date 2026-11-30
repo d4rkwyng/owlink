@@ -176,6 +176,11 @@ jobs:
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO
 
+      # Each test gets 300 s, then XCTest fails it and the run goes on.
+      # Without the allowance a hung test sits until the job is cancelled,
+      # and the log has its "started" line and no result. The maximum is
+      # also 300 s, so a test cannot raise its own allowance past that. The
+      # longest healthy test seen in this job took about 119 s.
       - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
         run: |
           set -o pipefail
@@ -185,6 +190,9 @@ jobs:
             -derivedDataPath build/dd \
             -resultBundlePath build/ios-tests.xcresult \
             -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Upload test results
