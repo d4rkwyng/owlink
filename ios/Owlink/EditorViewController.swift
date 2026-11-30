@@ -4489,9 +4489,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if action == #selector(findTodos) { return canFindTodos }
         if action == #selector(markAll) { return textView.window != nil }
         if action == #selector(clearMarks) { return hasMarks }
-        if action == #selector(toggleBookmarkMenu(_:)) { return true }
+        if action == #selector(toggleBookmarkMenu(_:)) || action == #selector(bookmarkAllMatchesMenu(_:)) { return true }
         if action == #selector(nextBookmarkMenu(_:)) || action == #selector(previousBookmarkMenu(_:))
-            || action == #selector(clearBookmarksMenu(_:)) { return !bookmarks.isEmpty }
+            || action == #selector(clearBookmarksMenu(_:)) || action == #selector(copyBookmarkedLinesMenu(_:)) {
+            return !bookmarks.isEmpty
+        }
+        if action == #selector(deleteBookmarkedLinesMenu(_:)) { return canDeleteBookmarkedLines }
         if Self.foldingActions.contains(action) { return foldingMenuState.fold }
         if action == #selector(unfoldMenu(_:)) { return foldingMenuState.unfold }
         if action == #selector(unfoldAllMenu(_:)) { return foldingMenuState.unfoldAll }
@@ -4523,7 +4526,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         .union(foldingActions)
         .union(textTransformActions)
         .union([#selector(commentSelection(_:)), #selector(unfoldMenu(_:)), #selector(unfoldAllMenu(_:)),
-                #selector(toggleBookmarkMenu(_:)), #selector(clearBookmarksMenu(_:)), #selector(explainSelection),
+                #selector(toggleBookmarkMenu(_:)), #selector(clearBookmarksMenu(_:)),
+                #selector(deleteBookmarkedLinesMenu(_:)), #selector(explainSelection),
                 #selector(rewriteSelection), #selector(fixTypos)])
 
     /// A text field, or a text view other than the editor's, is first
