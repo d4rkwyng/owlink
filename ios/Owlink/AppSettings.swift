@@ -13,6 +13,7 @@ enum AppSettings {
         static let fontName = "fontName"
         static let wrap = "ios.wrap"
         static let owlHints = "ios.owlHints"
+        static let owlStyleTips = "ios.owlStyleTips"
         static let lineNumbers = "ios.lineNumbers"
         static let showInvisibles = MenuToggleSetting.showInvisibles.defaultsKey
         static let showContextBar = "showContextBar"
@@ -51,7 +52,7 @@ enum AppSettings {
     static let defaults = UserDefaults.standard
 
     /// Cleared at launch by `-OwlinkResetSettings` (UI tests, debug runs).
-    static let launchResetKeys = [Key.fontSize, Key.fontName, Key.wrap, Key.lineNumbers, Key.showInvisibles, Key.showContextBar, Key.owlHints, Key.theme,
+    static let launchResetKeys = [Key.fontSize, Key.fontName, Key.wrap, Key.lineNumbers, Key.showInvisibles, Key.showContextBar, Key.owlHints, Key.owlStyleTips, Key.theme,
                                   Key.saveAutomatically, Key.openReadOnly, Key.reopenFilesFromLastSession,
                                   Key.owlPlacement, Key.owlManualPlacement, Key.focusUnit,
                                   Key.checkSpellingWhileTyping, Key.checkGrammarInProse, Key.previewFrontMatterExpanded]
@@ -160,6 +161,14 @@ enum AppSettings {
     static var owlHints: Bool {
         get { defaults.object(forKey: Key.owlHints) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.owlHints); post() }
+    }
+
+    /// Settings › "Style tips in code" (the Mac's owlStyleTips): the rules'
+    /// style suggestions for code too. Off by default; the checks for code
+    /// that breaks or does the wrong thing always run.
+    static var owlStyleTips: Bool {
+        get { defaults.bool(forKey: Key.owlStyleTips) }
+        set { defaults.set(newValue, forKey: Key.owlStyleTips); post() }
     }
 
     /// Style Check (filler, redundancies, clichés). Off until turned on.
