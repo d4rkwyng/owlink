@@ -896,10 +896,35 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             UIMenu(options: .displayInline, children: tools),
             UIMenu(options: .displayInline, children: [writingModeMenu(), languageMenu(), indentationMenu(), bookmarksMenu(), foldingMenu(), textToolsMenu(), formatMenu()]),
             UIMenu(options: .displayInline, children: fileGroup),
+            // Help ›, last: an iPhone has no menu bar (nor an iPad
+            // without a keyboard), and More › keeps the top rows as they are.
+            UIMenu(options: .displayInline, children: [helpMenu()]),
         ].filter { !$0.children.isEmpty })
         return [UIMenu(options: .displayInline, children: [save, shareMenu]),
                 UIMenu(options: .displayInline, children: [findMenu, preview ?? viewMenu, ask]),
                 UIMenu(options: .displayInline, children: [more, settings])]
+    }
+
+    /// More › Help ›: the menu bar's Help for touch (HelpMenu).
+    func helpMenu() -> UIMenu {
+        HelpMenu.touchMenu { [weak self] in self?.presentKeyboardShortcuts() }
+    }
+
+    /// Help › Keyboard Shortcuts from the ••• menu or the menu bar: on
+    /// top of whatever this editor shows (its `present`); already up,
+    /// nothing; nor over an alert (it takes the keys and is answered
+    /// first).
+    func presentKeyboardShortcuts() {
+        guard EditorCommandRouting.modal(over: navigationController ?? self) != .alert,
+              !HelpMenu.isShortcutsSheet(sheetPresenter()) else { return }
+        present(HelpMenu.shortcutsSheet(), animated: true)
+    }
+
+    /// The menu bar's Help › Keyboard Shortcuts, in this editor's window
+    /// (HelpCommands): the chain of the window the command came from
+    /// reaches this editor, not another window's.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        presentKeyboardShortcuts()
     }
 
     /// What a bar button shows when the bar runs out of room and it
@@ -4453,6 +4478,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        // Help › Keyboard Shortcuts: always this window's to answer, over
+        // a sheet too (it goes on top; `presentKeyboardShortcuts` leaves
+        // an alert alone), so it never falls through to another window.
+        if action == #selector(HelpCommands.showKeyboardShortcuts(_:)) { return true }
         // What a modal over the editor leaves available (one policy for the
         // text's own chain and for the navigation controller, browser and
         // scene, which route here).

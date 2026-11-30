@@ -156,6 +156,8 @@ final class PreviewSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let viewer = DetachedPreviewViewController(target: target)
         let nav = UINavigationController(rootViewController: viewer)
         let w = UIWindow(windowScene: ws)
+        // For the UI tests: which window a sheet went up in.
+        w.accessibilityIdentifier = "window.preview"
         w.rootViewController = nav
         w.makeKeyAndVisible()
         window = w
@@ -164,6 +166,13 @@ final class PreviewSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         DetachedPreviews.detach(window: scene.session.persistentIdentifier)
+    }
+
+    /// The menu bar's Help › Keyboard Shortcuts with no first responder in
+    /// this preview window: the sheet goes up here (HelpCommands), not in
+    /// the editor's window.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: window?.rootViewController)
     }
 
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
@@ -195,6 +204,12 @@ final class DetachedPreviewViewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The menu bar's Help › Keyboard Shortcuts in this preview window:
+    /// the sheet goes up here (HelpCommands), not in the editor's window.
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        HelpMenu.presentShortcuts(over: navigationController ?? self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

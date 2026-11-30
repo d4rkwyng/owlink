@@ -72,6 +72,13 @@ Features (Mac 0.6.0, iOS-style):
   document (never overwriting) with relative links, one undo step. It
   needs the document's folder (granted, or Owlink's own); otherwise it
   asks for it.
+- **Help**, as the Mac's: Owlink Help (⌘?, the manual for this
+  version), Keyboard Shortcuts, Owlink on GitHub and Report an Issue…, in
+  the iPad menu bar's Help and, for touch, at the end of More ›.
+  Keyboard Shortcuts is a sheet, in the window you asked from, listing
+  every shortcut in the menu bar with its path ("⌘S  File › Save",
+  "⌘X  Edit › Cut"): the system's Edit commands and Owlink's own, read
+  from the menu bar itself.
 - **CSV preview**: the # cell above the row numbers restores file order.
 - **Guessed encoding**: a file that isn't valid UTF-8 says so in a slim
   notice with Reopen with Encoding… and Keep ("Latin-1 (guessed)" in the
