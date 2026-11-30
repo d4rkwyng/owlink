@@ -649,6 +649,23 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(said.count, 3)
     }
 
+    /// The UI tests' ⌃⌥⇧⌘M and ⌃⌥⇧⌘X: only in a test build launched with
+    /// the argument, hidden, and with the menu bar's own actions.
+    func testUITestBookmarkKeysOnlyInATestLaunch() {
+        let argument = MenuBar.uiTestBookmarkKeysArgument
+        XCTAssertTrue(MenuBar.uiTestBookmarkKeys(arguments: [], enabled: true).isEmpty)
+        XCTAssertTrue(MenuBar.uiTestBookmarkKeys(arguments: [argument], enabled: false).isEmpty)
+        let keys = MenuBar.uiTestBookmarkKeys(arguments: [argument], enabled: true)
+        XCTAssertEqual(keys.map(\.action), [#selector(EditorViewController.bookmarkAllMatchesMenu(_:)),
+                                            #selector(EditorViewController.clearBookmarksMenu(_:))])
+        XCTAssertEqual(keys.map(\.input), [MenuBar.uiTestBookmarkAllMatchesInput, MenuBar.uiTestClearBookmarksInput])
+        for key in keys {
+            XCTAssertEqual(key.modifierFlags, [.control, .alternate, .shift, .command])
+            XCTAssertTrue(key.attributes.contains(.hidden))
+            XCTAssertNotNil(key.propertyList, "the same action and property list as the menu bar's command")
+        }
+    }
+
     /// Bookmark All Matches stays on while another text input has the
     /// keyboard; Clear Bookmarks, a document mutation, goes off. A plain
     /// field stands in for Find's.

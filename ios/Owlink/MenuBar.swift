@@ -48,6 +48,44 @@ enum MenuBar {
     /// (KeyboardShortcuts.name).
     static let functionKeyF2 = "\u{F705}"
 
+    /// UI tests only: the launch argument that adds `uiTestBookmarkKeys`.
+    static let uiTestBookmarkKeysArgument = "-OwlinkUITestBookmarkKeys"
+    /// The letters of `uiTestBookmarkKeys`, each with ⌃⌥⇧⌘.
+    static let uiTestBookmarkAllMatchesInput = "m", uiTestClearBookmarksInput = "x"
+
+    /// UI tests only (OwlinkUITests/FindFocusBookmarkUITests.swift), never
+    /// in a release build or a launch without `-OwlinkUITestBookmarkKeys`:
+    /// ⌃⌥⇧⌘M and ⌃⌥⇧⌘X, hidden key commands in the main menu with the
+    /// actions of Text › Bookmarks › Bookmark All Matches (⌥⌘F2) and Clear
+    /// Bookmarks (⇧⌘F2). UIKit finds their target and asks
+    /// `canPerformAction` along the first responder's chain exactly as for
+    /// the F2 commands, so whether each is on while the Find field has the
+    /// keyboard is the real answer. They are needed because a synthesized
+    /// F2 chord did nothing on the iOS 27.2 iPad simulator (⇧⌘F2 with the
+    /// text focused left the bookmarks; 2026-11-29), while ⌃⌥⇧⌘ with a
+    /// letter arrives (HelpMenu.uiTestShortcutsKey), and XCUITest can't
+    /// open the iPad menu bar. Their own `propertyList` keeps them distinct
+    /// from the menu bar's commands (UIKit refuses two of the same action
+    /// and property list); they are added after the menu is read for the
+    /// Shortcuts list, and hidden, so they aren't listed.
+    @MainActor static func uiTestBookmarkKeys(arguments: [String] = ProcessInfo.processInfo.arguments,
+                                              enabled: Bool = TestLaunch.enabled) -> [UIKeyCommand] {
+        guard enabled, arguments.contains(uiTestBookmarkKeysArgument) else { return [] }
+        let keys = [
+            UIKeyCommand(title: String(localized: "Bookmark All Matches"), action: #selector(EditorViewController.bookmarkAllMatchesMenu(_:)),
+                         input: uiTestBookmarkAllMatchesInput, modifierFlags: [.control, .alternate, .shift, .command],
+                         propertyList: "uiTestBookmarkKeys"),
+            UIKeyCommand(title: String(localized: "Clear Bookmarks"), action: #selector(EditorViewController.clearBookmarksMenu(_:)),
+                         input: uiTestClearBookmarksInput, modifierFlags: [.control, .alternate, .shift, .command],
+                         propertyList: "uiTestBookmarkKeys"),
+        ]
+        for key in keys {
+            key.attributes = .hidden
+            key.wantsPriorityOverSystemBehavior = true
+        }
+        return keys
+    }
+
     /// Owlink's Settings… menu, in place of the app menu's `.preferences`.
     static let settingsMenuIdentifier = UIMenu.Identifier("net.cyduck.owlink.settings")
 
