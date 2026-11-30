@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import CedricCore
 
 /// Wiki links and tags on iOS (Mac 0.6.0's Backlinks beside Outline, and
@@ -229,6 +230,109 @@ final class NoteLinksModel: ObservableObject {
         return (out, truncated)
     }
 
+    /// The notes beneath the open folder `root` (relative paths), listed
+    /// as `notes(under:)` lists them (no hidden files or folders, no
+    /// packages' insides, at most `WikiVault.maxDepth` deep and
+    /// `WikiVault.maxEntries` entries) but from the descriptor: each folder
+    /// is opened from the one above it, never by a path and never through
+    /// a symbolic link, so what is listed is inside the folder that was
+    /// opened, whatever the paths to it lead to by now.
+    nonisolated static func notes(beneath root: Int32, cancelled: () -> Bool = { false }) -> (paths: [String], truncated: Bool) {
+        var out: [String] = []
+        var seen = 0
+        var truncated = false
+        // False: stop (cancelled, or past the entries). Takes `fd`.
+        func walk(_ fd: Int32, _ prefix: String, _ level: Int) -> Bool {
+            guard let d = fdopendir(fd) else { close(fd); return true }
+            defer { closedir(d) }
+            while let e = readdir(d) {
+                if cancelled() { return false }
+                let name = withUnsafePointer(to: &e.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(cString: $0) }
+                }
+                guard !name.hasPrefix("."), Beneath.isName(name) else { continue }
+                var st = stat()
+                guard fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0, st.st_flags & UInt32(UF_HIDDEN) == 0 else { continue }
+                seen += 1
+                if seen > WikiVault.maxEntries { truncated = true; return false }
+                let kind = st.st_mode & S_IFMT
+                if kind == S_IFREG {
+                    if WikiLinks.isNote(name) { out.append(prefix + name) }
+                } else if kind == S_IFDIR {
+                    let ext = (name as NSString).pathExtension
+                    let package = !ext.isEmpty && UTType(filenameExtension: ext)?.conforms(to: .package) == true
+                    guard level < WikiVault.maxDepth, !package else { continue }
+                    let sub = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    if sub >= 0, !walk(sub, prefix + name + "/", level + 1) { return false }
+                }
+            }
+            return true
+        }
+        // Give fdopendir a duplicate of the validated open directory.
+        let top = fcntl(root, F_DUPFD_CLOEXEC, 0)
+        guard top >= 0 else { return ([], false) }
+        _ = walk(top, "", 1)
+        return (out, truncated)
+    }
+
+    /// The notes' names and the document's folder relative to the root,
+    /// for `[[` completion.
+    struct ListedNotes: Sendable {
+        var index: NoteIndex
+        var truncated: Bool
+        var folder: String
+        /// The root as listed (its device and inode).
+        var rootID: Beneath.FileID
+    }
+
+    nonisolated static func listedNotes(root: URL, document: URL, anchor: Anchor? = nil,
+                                        home: URL = URL(fileURLWithPath: NSHomeDirectory()),
+                                        cancelled: () -> Bool = { false }) -> ListedNotes? {
+        let dir = openRoot(root, expected: nil, anchor: anchor, walk: true)
+        guard dir >= 0 else { return nil }
+        defer { close(dir) }
+
+        // A grant opens the recorded folder even if its original URL has
+        // been retargeted. Apply the vault bound to the descriptor's path
+        // and require both paths to still name the directory we hold.
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard !cancelled(), let id = Beneath.FileID(fd: dir),
+              fcntl(dir, F_GETPATH, &buffer) == 0 else { return nil }
+        let path = String(cString: buffer)
+        let opened = URL(fileURLWithPath: path, isDirectory: true)
+        guard completionRoot(opened, document: document, granted: anchor?.resolved, home: home) != nil,
+              id != Beneath.FileID(path: home.path, followLast: true),
+              let rel = relativePath(of: document, under: opened),
+              Beneath.FileID(path: path, followLast: false) == id,
+              Beneath.FileID(path: root.path, followLast: false) == id else { return nil }
+
+        let listed = notes(beneath: dir, cancelled: cancelled)
+        if cancelled() { return nil }
+        return ListedNotes(index: NoteIndex(paths: listed.paths), truncated: listed.truncated,
+                           folder: (rel as NSString).deletingLastPathComponent, rootID: id)
+    }
+
+    /// `root` when `[[` completion may list it, else nil: with a grant,
+    /// the grant itself or a folder inside it (where the paths lead,
+    /// symbolic links resolved); with none, the document's own folder.
+    /// Either way the completion root must be a folder a vault may be
+    /// (`WikiVault.mayBeVaultRoot`: never `/`, a volume root, or the home
+    /// folder or one above it). `listedNotes` applies this policy to the
+    /// open folder's path.
+    nonisolated static func completionRoot(_ root: URL?, document: URL, granted: URL?,
+                                           home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> URL? {
+        guard let root else { return nil }
+        let r = PreviewFolder.resolved(root.standardizedFileURL)
+        if let granted {
+            let g = PreviewFolder.resolved(granted.standardizedFileURL)
+            guard FolderTree.relativePath(of: r, in: g) != nil else { return nil }
+        } else {
+            let folder = PreviewFolder.resolved(document.deletingLastPathComponent().standardizedFileURL)
+            guard FolderTree.sameBytes(r.path, folder.path) else { return nil }
+        }
+        return WikiVault.mayBeVaultRoot(root, home: home) ? root : nil
+    }
+
     /// What one read did (tests): the most links and tags it held at once,
     /// and how many it parsed in all.
     final class ScanStats: @unchecked Sendable {
@@ -244,7 +348,8 @@ final class NoteLinksModel: ObservableObject {
     /// the root's own path is never looked up. Without: the root's path,
     /// not a symbolic link. Either way still `expected` when given (the
     /// folder as first read).
-    nonisolated static func openRoot(_ root: URL, expected: Beneath.FileID?, anchor: Anchor? = nil) -> Int32 {
+    nonisolated static func openRoot(_ root: URL, expected: Beneath.FileID?, anchor: Anchor? = nil,
+                                     walk: Bool = !Beneath.kernelEnforced) -> Int32 {
         let dir: Int32
         if let anchor {
             guard let id = anchor.id else { return -1 }
@@ -257,7 +362,7 @@ final class NoteLinksModel: ObservableObject {
             if below.isEmpty {
                 dir = grant
             } else {
-                dir = Beneath.open(below, beneath: grant, flags: O_RDONLY | O_DIRECTORY)
+                dir = Beneath.open(below, beneath: grant, flags: O_RDONLY | O_DIRECTORY, walk: walk)
                 close(grant)
                 guard dir >= 0 else { return -1 }
             }
