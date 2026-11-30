@@ -360,11 +360,14 @@ extension OwlinkUITests {
     /// Sets the simulator to Windowed Apps (Settings › Multitasking &
     /// Gestures) and, where there is the switch, keeps the menu bar shown
     /// (Automatically Show and Hide Menu Bar off), then brings Owlink back
-    /// as it was. Both are put back when the test ends, where their
-    /// earlier values could be read. Returns what was done or what
-    /// couldn't be found; it doesn't fail the test itself (the menu bar's
-    /// not showing does, with this in the message).
-    func turnOnWindowedApps(_ app: XCUIApplication, _ state: String) -> String {
+    /// as it was. Both are put back when the test ends. A setting whose
+    /// earlier value can't be read isn't changed, so nothing is left
+    /// changed that can't be put back: if no mode reports itself selected,
+    /// the mode is left alone and the summary says so. Returns what was
+    /// done or what couldn't be found; the menu bar's not showing fails
+    /// the test, with this in the message.
+    func turnOnWindowedApps(_ app: XCUIApplication, _ state: String,
+                            file: StaticString = #filePath, line: UInt = #line) -> String {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.terminate()
         settings.launch()
@@ -384,9 +387,15 @@ extension OwlinkUITests {
                 settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", mode))
                     .allElementsBoundByIndex.contains { $0.exists && $0.isSelected }
             }
-            windowed.tap()
-            sleep(2)
-            done.append("chose Windowed Apps (was \(was ?? "unknown"))")
+            if let was {
+                windowed.tap()
+                sleep(2)
+                done.append("chose Windowed Apps (was \(was))")
+            } else {
+                // Not switched: with no earlier mode to go back to, the
+                // simulator would stay windowed for every later test.
+                done.append("current mode unreadable (none of \(modes.joined(separator: " / ")) reports itself selected), so Windowed Apps was not chosen")
+            }
             var hidWasOn = false
             let toggle = settings.switches[autoHide].firstMatch
             if toggle.waitForExistence(timeout: 3), toggle.isHittable, toggle.value as? String == "1" {
@@ -399,6 +408,7 @@ extension OwlinkUITests {
                 done.append(toggle.exists ? "\(autoHide) left as it was" : "no \(autoHide) switch")
             }
             addTeardownBlock { [self] in
+                // `was` is nil only where the mode was never changed.
                 let restore = was.flatMap { $0 == "Windowed Apps" ? nil : $0 }
                 guard hidWasOn || restore != nil else { return }
                 settings.activate()
@@ -421,7 +431,7 @@ extension OwlinkUITests {
         // under test (the check after this says so).
         if app.state != .notRunning { app.activate() }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10),
-                      "\(state): Owlink didn't come back from Settings (\(summary))")
+                      "\(state): Owlink didn't come back from Settings (\(summary))", file: file, line: line)
         sleep(2)
         return summary
     }
@@ -437,7 +447,7 @@ extension OwlinkUITests {
         var tried: [String] = []
         if let found = askForMenuBar(app, title, tried: &tried) { return found }
         attachMenuBarState(app, "no menu bar before Windowed Apps-\(state)")
-        let setup = turnOnWindowedApps(app, state)
+        let setup = turnOnWindowedApps(app, state, file: file, line: line)
         var again: [String] = []
         if let found = askForMenuBar(app, title, tried: &again) {
             return (found.element, "Windowed Apps setup (\(setup)), then \(found.how)")
