@@ -160,4 +160,57 @@ final class StyleTipsTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, text, "no edit was made")
         XCTAssertEqual(editor.owlSnapshot().generation, generation, "no edit was made")
     }
+
+    // MARK: The Settings screen's row
+
+    /// Puts the real Settings screen in a window of its own.
+    private func showSettings() {
+        let settings = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        settings.rootViewController = UIHostingSettings.make()
+        settings.isHidden = false
+        settings.layoutIfNeeded()
+        windows.append(settings)
+    }
+
+    /// The row itself, in the mounted Settings screen. This test only writes
+    /// the value under the row's key, as the switch does through
+    /// @AppStorage, which posts nothing by itself. It never posts
+    /// `AppSettings.changed` and never uses the `AppSettings` setter: the
+    /// notification the open editor needs has to come from the row's
+    /// .onChange. So a row bound to another key, or one without its
+    /// .onChange, fails here.
+    func testMountedSettingsRowPostsChangedAndRechecksTheOpenEditor() {
+        UserDefaults.standard.set(true, forKey: AppSettings.Key.owlHints)
+        let editor = editor(python)
+        XCTAssertEqual(editor.document.language.language, .python)
+        showSettings()
+
+        // Off: the rules have run, and the style hint is not among them.
+        XCTAssertTrue(wait { self.ruleIDs(editor).contains(self.alwaysOnID) },
+                      "the owl's first pass never showed \(alwaysOnID); hints: \(ruleIDs(editor))")
+        wait(1.5) { false }   // let the Settings screen finish appearing
+        XCTAssertFalse(ruleIDs(editor).contains(bareExceptID), "style tips are off: \(ruleIDs(editor))")
+
+        // Nothing posts `AppSettings.changed` while the key is left alone,
+        // so a post after the write below is the row's.
+        let quiet = expectation(forNotification: AppSettings.changed, object: nil)
+        quiet.isInverted = true
+        wait(for: [quiet], timeout: 0.5)
+
+        // On: written under the key only. The view posts; the editor rechecks.
+        let postedOn = expectation(forNotification: AppSettings.changed, object: nil)
+        UserDefaults.standard.set(true, forKey: key)
+        wait(for: [postedOn], timeout: 5)
+        XCTAssertTrue(wait { self.ruleIDs(editor).contains(self.bareExceptID) },
+                      "the row turned on did not bring \(bareExceptID); hints: \(ruleIDs(editor))")
+        XCTAssertTrue(ruleIDs(editor).contains(alwaysOnID))
+
+        // Off: the same way. The style hint goes, the always-on one stays.
+        let postedOff = expectation(forNotification: AppSettings.changed, object: nil)
+        UserDefaults.standard.set(false, forKey: key)
+        wait(for: [postedOff], timeout: 5)
+        XCTAssertTrue(wait { !self.ruleIDs(editor).contains(self.bareExceptID) },
+                      "the row turned off left \(bareExceptID); hints: \(ruleIDs(editor))")
+        XCTAssertTrue(ruleIDs(editor).contains(alwaysOnID), "the rules ran, not just cleared: \(ruleIDs(editor))")
+    }
 }
