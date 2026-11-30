@@ -6,20 +6,25 @@ import XCTest
 /// the scene handing off to its editor) and the guards themselves (no
 /// root, an alert, already showing) are HelpMenuTests' snapshot tests,
 /// which need no presentation to complete (that target has no host app,
-/// where UIKit never completes one). The real-app checks of which window
-/// the sheet goes up in, with two windows and in the document browser,
-/// are a separate harness item, not part of this file yet.
+/// where UIKit never completes one). The document browser's own sheet is
+/// testPresentShortcutsOverARoot, by the iPad menu bar. The real-app check
+/// of which window the sheet goes up in with two windows is a separate
+/// harness item, not part of this file yet.
 ///
-/// Two ways in:
+/// Three ways in:
 /// - The ••• menu's More › Help › Keyboard Shortcuts, the touch path,
 ///   wherever the ••• menu can be reached.
 /// - ⌃⌥⇧⌘K, a hidden key command only in a launch with
 ///   `-OwlinkUITestShortcutsKey` (HelpMenu.uiTestShortcutsKey). It sends the
 ///   menu bar's own `showKeyboardShortcuts(_:)` up the responder chain from
 ///   the key window's first responder, as the iPad menu bar's Help ›
-///   Keyboard Shortcuts does, which XCUITest can't open. It is the only way
-///   in over Settings or an alert, and in the document browser and a
-///   preview window, which have no ••• menu.
+///   Keyboard Shortcuts does. It is how the tests ask over Settings or an
+///   alert. In the document browser it was dropped (iPad Pro 13-inch,
+///   iOS 27.2, 2026-11-29: no sheet in any window, even after a plain key
+///   and a second send), so the browser isn't asked this way.
+/// - The iPad menu bar's Help › Keyboard Shortcuts itself
+///   (`chooseInMenuBar`): the only menu the document browser has with it
+///   (no ••• menu there, and its Settings has no Help). iPad only.
 ///
 /// Which window a sheet is in: the scenes' windows are
 /// `window.document` (the browser and its editor) and `window.preview` (a
@@ -186,6 +191,190 @@ extension OwlinkUITests {
         scrolledMenuItem(app, "editor.menu.help.shortcuts", file: file, line: line).tap()
     }
 
+    // MARK: The iPad menu bar
+
+    /// Where the menu bar's elements may be: the bar is the system's, drawn
+    /// over the app, with the app's menus in it, so both trees are looked in.
+    func menuBarHosts(_ app: XCUIApplication) -> [(name: String, host: XCUIApplication)] {
+        [("Owlink", app), ("SpringBoard", XCUIApplication(bundleIdentifier: "com.apple.springboard"))]
+    }
+
+    /// The menu bar's `title` (a menu's name in the bar), if the bar is
+    /// showing, and where it was found. By its type (a menu bar item), or
+    /// failing that anything with that label lying in the strip the bar
+    /// takes at the top of the screen, where neither the editor nor the
+    /// document browser has anything named Help.
+    func menuBarTitle(_ app: XCUIApplication, _ title: String) -> (element: XCUIElement, how: String)? {
+        for (name, host) in menuBarHosts(app) {
+            let typed: [(String, XCUIElementQuery)] = [
+                ("menuBars.menuBarItems", host.menuBars.menuBarItems),
+                ("menuBarItems", host.menuBarItems),
+                ("menuBars.buttons", host.menuBars.buttons),
+            ]
+            for (what, query) in typed {
+                let e = query[title].firstMatch
+                if e.exists, !e.frame.isEmpty { return (e, "\(name) \(what)") }
+            }
+            let labelled = host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
+            for e in labelled.allElementsBoundByIndex where e.exists && !e.frame.isEmpty && e.frame.minY < 44 && e.frame.maxY <= 64 {
+                return (e, "\(name), an element (type \(e.elementType.rawValue)) labelled \(title) at the top edge")
+            }
+        }
+        return nil
+    }
+
+    func waitForMenuBarTitle(_ app: XCUIApplication, _ title: String, timeout: TimeInterval) -> (element: XCUIElement, how: String)? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let found = menuBarTitle(app, title) { return found }
+            usleep(300_000)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// `item` of the menu the bar has open, and where it was found: a menu
+    /// item, or a button as the ••• menu's rows are. Never the Shortcuts
+    /// sheet's own title or list, which have the same name (a static text
+    /// and a text view).
+    func openMenuBarItem(_ app: XCUIApplication, _ item: String, timeout: TimeInterval) -> (element: XCUIElement, how: String)? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for (name, host) in menuBarHosts(app) {
+                let typed: [(String, XCUIElementQuery)] = [
+                    ("menuItems", host.menuItems),
+                    ("collectionViews.buttons", host.collectionViews.buttons),
+                    ("buttons", host.buttons),
+                ]
+                for (what, query) in typed {
+                    let e = query[item].firstMatch
+                    if e.exists, !e.frame.isEmpty { return (e, "\(name) \(what)") }
+                }
+            }
+            usleep(300_000)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// For a failure to drive the menu bar: a screenshot and both trees,
+    /// kept, so the next attempt starts from what was on screen.
+    func attachMenuBarState(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "\(device)-\(name)-screen"
+        shot.lifetime = .keepAlways
+        add(shot)
+        for (host, tree) in menuBarHosts(app).map({ ($0.name, $0.host.debugDescription) }) {
+            let note = XCTAttachment(string: tree)
+            note.name = "\(device)-\(name)-tree-\(host)"
+            note.lifetime = .keepAlways
+            add(note)
+        }
+    }
+
+    /// Shows the iPad menu bar, hidden until asked for, and returns
+    /// `title` in it: already showing, else a short drag down from the
+    /// middle of the top edge (a finger's way), a longer one, then the
+    /// pointer moved to the top edge (a trackpad's way). A failure, with
+    /// the screen and both trees attached, if `title` never shows: the
+    /// test doesn't fall back to a key.
+    func revealMenuBar(_ app: XCUIApplication, _ title: String, _ state: String,
+                       file: StaticString = #filePath, line: UInt = #line) -> (element: XCUIElement, how: String)? {
+        let top = XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+        func drag(_ points: CGFloat) {
+            top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: points)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        let ways: [(String, TimeInterval, () -> Void)] = [
+            ("already showing", 0.5, {}),
+            ("a 40-point drag down from the top edge", 3, { drag(40) }),
+            ("a 100-point drag down from the top edge", 3, { drag(100) }),
+            ("the pointer at the top edge", 3, { top.withOffset(CGVector(dx: 0, dy: 1)).hover() }),
+        ]
+        var tried: [String] = []
+        for (way, wait, act) in ways {
+            act()
+            if let found = waitForMenuBarTitle(app, title, timeout: wait) { return (found.element, "\(way); \(found.how)") }
+            tried.append(way)
+        }
+        attachMenuBarState(app, "no menu bar-\(state)")
+        XCTFail("\(state): couldn't show the iPad menu bar's \(title) (tried: \(tried.joined(separator: "; "))). \(shortcutsReport(app))",
+                file: file, line: line)
+        return nil
+    }
+
+    /// A finger at the middle of `element`, whichever tree it is in (an
+    /// element of the system's isn't always one XCUITest will tap itself).
+    func tapMiddle(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// The iPad menu bar's `menu` › `item`, by touch: the bar shown, the
+    /// menu opened, the item tapped. Returns whether the item was enabled;
+    /// a disabled one isn't tapped and the menu is closed again by its
+    /// title (not by a tap beside it, which would close a sheet). A
+    /// failure if the bar or the item can't be reached. What was found
+    /// where is attached ("menu bar path").
+    @discardableResult
+    func chooseInMenuBar(_ app: XCUIApplication, menu: String = "Help", item: String = "Keyboard Shortcuts", _ state: String,
+                         file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let bar = revealMenuBar(app, menu, state, file: file, line: line) else { return false }
+        tapMiddle(bar.element)
+        guard let row = openMenuBarItem(app, item, timeout: 5) else {
+            attachMenuBarState(app, "no menu bar item-\(state)")
+            XCTFail("\(state): the menu bar's \(menu) (\(bar.how)) didn't open on \(item). \(shortcutsReport(app))", file: file, line: line)
+            return false
+        }
+        let enabled = row.element.isEnabled
+        let note = XCTAttachment(string: "\(state): \(menu) by \(bar.how); \(item) in \(row.how), \(enabled ? "enabled" : "disabled")")
+        note.name = "\(device)-menu bar path-\(state)"
+        note.lifetime = .keepAlways
+        add(note)
+        tapMiddle(enabled ? row.element : bar.element)
+        sleep(1) // the menu's closing animation
+        return enabled
+    }
+
+    /// The menu bar's Help › Keyboard Shortcuts, chosen in the bar itself
+    /// while `window` is the one in front: `window`, with no Shortcuts
+    /// sheet yet, gets one, and no other window gets one with it. No key
+    /// is sent, and nothing is retried: the command either presents or
+    /// this fails.
+    func assertMenuBarPresents(_ app: XCUIApplication, in window: XCUIElement, _ state: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let before = shortcutsSheets(in: app)
+        XCTAssertEqual(shortcutsSheets(in: window), 0, "\(state): a Shortcuts sheet is already up in the window", file: file, line: line)
+        let enabled = chooseInMenuBar(app, state, file: file, line: line)
+        XCTAssertTrue(enabled, "\(state): the menu bar's Help › Keyboard Shortcuts is disabled (nothing in the window answers it). \(shortcutsReport(app))",
+                      file: file, line: line)
+        _ = waitForShortcutsSheets(window, 1)
+        XCTAssertEqual(shortcutsSheets(in: window), 1,
+                       "\(state): Help › Keyboard Shortcuts was chosen in the menu bar and no Shortcuts sheet is in the window that asked (in another window, or the command wasn't answered). \(shortcutsReport(app))",
+                       file: file, line: line)
+        XCTAssertEqual(shortcutsSheets(in: app), before + 1,
+                       "\(state): a Shortcuts sheet in a window that didn't ask. \(shortcutsReport(app))", file: file, line: line)
+    }
+
+    /// Asks again in the menu bar, with the sheet up, and gives a second
+    /// sheet the time to come up: `scope` still shows `count`. (A
+    /// disabled item can't stack one either.)
+    func assertNoSecondSheetFromMenuBar(_ app: XCUIApplication, _ scope: XCUIElement, _ count: Int, _ state: String,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        chooseInMenuBar(app, state, file: file, line: line)
+        sleep(2)
+        XCTAssertEqual(shortcutsSheets(in: scope), count, "\(state): a second Shortcuts sheet on the first. \(shortcutsReport(app))",
+                       file: file, line: line)
+    }
+
+    /// The document browser is alone in front in its window (the editor's
+    /// dismissal over), Owlink is active, and nothing is on top of it.
+    func settleInBrowser(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        if app.state != .runningForeground { app.activate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5), "Owlink isn't in front", file: file, line: line)
+        XCTAssertTrue(documentWindow(app).waitForExistence(timeout: 5), "no document window. \(shortcutsReport(app))", file: file, line: line)
+        XCTAssertEqual(shortcutsSheets(in: app), 0, "a Shortcuts sheet was left up. \(shortcutsReport(app))", file: file, line: line)
+        sleep(1) // the editor's dismissal: UIKit presents nothing during it
+        XCTAssertFalse(app.alerts.firstMatch.exists,
+                       "an alert is over the document browser: \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "")", file: file, line: line)
+    }
+
     // MARK: Waits
 
     /// `element` can be tapped, and still can on two more looks (not a
@@ -202,6 +391,60 @@ extension OwlinkUITests {
     }
 
     // MARK: Tests
+
+    /// Was testPresentShortcutsOverARoot (HelpMenuTests, which keeps
+    /// `presentShortcuts(over:)`'s own answers). A window with nothing
+    /// presented gets exactly one Shortcuts sheet, and asking again doesn't
+    /// stack a second on it: the editor's (by the ••• menu, then by the
+    /// key) and, on an iPad, the document browser's, by the menu bar's
+    /// Help › Keyboard Shortcuts itself (the browser's only menu with it;
+    /// the test key was dropped there). One Done leaves no sheet, so there
+    /// never was a second under the first.
+    ///
+    /// Before the browser the same menu bar path is taken once in the
+    /// editor: if it fails there too, it is the menu bar that couldn't be
+    /// driven; if only the browser's fails, it is the browser's answer.
+    func testPresentShortcutsOverARoot() throws {
+        let app = launchForShortcuts()
+        let window = documentWindow(app)
+        XCTAssertTrue(window.exists, "no document window")
+        XCTAssertTrue(window.textViews["editor.text"].firstMatch.exists, "the editor isn't in window.document")
+        XCTAssertEqual(shortcutsSheets(in: app), 0)
+
+        // The editor, from the ••• menu; again by the menu bar's command.
+        openShortcutsFromMoreMenu(app)
+        XCTAssertTrue(waitForShortcutsSheets(window, 1), "nothing from the ••• menu's Help › Keyboard Shortcuts. \(shortcutsReport(app))")
+        XCTAssertEqual(shortcutsSheets(in: app), 1)
+        shoot("help-shortcuts-editor")
+        assertNoSecondSheet(app, app, 1, "editor, ••• menu then the key")
+        dismissShortcuts(window)
+        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
+
+        // The editor, by the menu bar's command twice.
+        assertKeyPresents(app, in: window, "editor")
+        assertNoSecondSheet(app, app, 1, "editor, the key twice")
+        dismissShortcuts(window)
+        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
+
+        // From here on, the menu bar itself: an iPhone has none, and its
+        // document browser no menu with Keyboard Shortcuts at all.
+        try XCTSkipIf(device != "ipad",
+                      "the document browser's only Help › Keyboard Shortcuts is the iPad menu bar's (the editor's checks above ran)")
+
+        // The editor, by the menu bar: the same path as the browser's below.
+        assertMenuBarPresents(app, in: window, "editor, the menu bar")
+        dismissShortcuts(window)
+        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
+
+        // The document browser, nothing presented: the menu bar, twice.
+        assertBackReturnsToFiles(app, "Keyboard Shortcuts in the editor")
+        settleInBrowser(app)
+        assertMenuBarPresents(app, in: window, "document browser")
+        shoot("help-shortcuts-browser")
+        assertNoSecondSheetFromMenuBar(app, app, 1, "document browser, the menu bar twice")
+        dismissShortcuts(window)
+        XCTAssertEqual(shortcutsSheets(in: app), 0, "a second sheet was under the first")
+    }
 
     /// Was testKeyboardShortcutsOverTheEditorsSheetAndAlert (HelpMenuTests,
     /// which keeps who answers and the guards). Over a sheet of the
