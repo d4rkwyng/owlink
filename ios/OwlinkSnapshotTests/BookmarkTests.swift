@@ -5,6 +5,7 @@ import CedricCore
 @MainActor
 final class BookmarkTests: XCTestCase {
     private var windows: [UIWindow] = []
+    private var editors: [EditorViewController] = []
     private var previousLineNumbers: Any?
 
     override func setUp() async throws {
@@ -12,6 +13,11 @@ final class BookmarkTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        for editor in editors {
+            editor.regexFind.bookmarkSearchGate = nil
+            editor.regexFind.cancelBookmarkSearch()
+        }
+        editors = []
         for window in windows { window.isHidden = true; window.rootViewController = nil }
         windows = []
         if let previousLineNumbers { AppSettings.defaults.set(previousLineNumbers, forKey: AppSettings.Key.lineNumbers) }
@@ -29,6 +35,7 @@ final class BookmarkTests: XCTestCase {
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         windows.append(window)
+        editors.append(editor)
         return editor
     }
 
@@ -642,6 +649,23 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(said.count, 3)
     }
 
+    /// The UI tests' ⌃⌥⇧⌘M and ⌃⌥⇧⌘X: only in a test build launched with
+    /// the argument, hidden, and with the menu bar's own actions.
+    func testUITestBookmarkKeysOnlyInATestLaunch() {
+        let argument = MenuBar.uiTestBookmarkKeysArgument
+        XCTAssertTrue(MenuBar.uiTestBookmarkKeys(arguments: [], enabled: true).isEmpty)
+        XCTAssertTrue(MenuBar.uiTestBookmarkKeys(arguments: [argument], enabled: false).isEmpty)
+        let keys = MenuBar.uiTestBookmarkKeys(arguments: [argument], enabled: true)
+        XCTAssertEqual(keys.map(\.action), [#selector(EditorViewController.bookmarkAllMatchesMenu(_:)),
+                                            #selector(EditorViewController.clearBookmarksMenu(_:))])
+        XCTAssertEqual(keys.map(\.input), [MenuBar.uiTestBookmarkAllMatchesInput, MenuBar.uiTestClearBookmarksInput])
+        for key in keys {
+            XCTAssertEqual(key.modifierFlags, [.control, .alternate, .shift, .command])
+            XCTAssertTrue(key.attributes.contains(.hidden))
+            XCTAssertNotNil(key.propertyList, "the same action and property list as the menu bar's command")
+        }
+    }
+
     /// Bookmark All Matches stays on while another text input has the
     /// keyboard; Clear Bookmarks, a document mutation, goes off. A plain
     /// field stands in for Find's.
@@ -729,10 +753,28 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.findNavigatorSearch?.query, "^(a+)+$")
         let before = said.count
         var count: Int?
-        let started = Date()
-        editor.bookmarkAllMatchesCommand { count = $0 }
+        var completed = false
+        // Holds the search until the checks below are done. The timeout only
+        // frees a command that waits for the search, which then fails them.
+        let release = DispatchSemaphore(value: 0)
+        defer {
+            editor.regexFind.bookmarkSearchGate = nil
+            release.signal()
+        }
+        editor.regexFind.bookmarkSearchGate = { _ = release.wait(timeout: .now() + 30) }
+        editor.bookmarkAllMatchesCommand {
+            completed = true
+            count = $0
+        }
+        // No tight wall-clock bound (a loaded runner can stall the main
+        // thread). The completion comes on the main thread, which this test
+        // has not given up yet, so these two catch a completion run inline.
         XCTAssertNil(count, "the search runs off the main thread")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2, "the command returns without waiting for the search")
+        XCTAssertFalse(completed, "the command returns without waiting for the search")
+        // A command that waited would find the search itself finished.
+        XCTAssertTrue(editor.regexFind.bookmarkSearchPending, "the command returns while the search is still pending")
+        editor.regexFind.bookmarkSearchGate = nil
+        release.signal()
         let done = try await until(30) { count != nil }
         XCTAssertTrue(done)
         XCTAssertEqual(count, 0)
