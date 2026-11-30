@@ -42,6 +42,12 @@ enum MenuBar {
         func replace(menu identifier: UIMenu.Identifier, with menu: UIMenu) { builder.replace(menu: identifier, with: menu) }
     }
 
+    /// F2's input character (NSF2FunctionKey on the Mac), the binding
+    /// Bookmarks have always had. UIKit has a named constant too,
+    /// `UIKeyCommand.f2`; Keyboard Shortcuts names either one "F2"
+    /// (KeyboardShortcuts.name).
+    static let functionKeyF2 = "\u{F705}"
+
     /// Owlink's Settings… menu, in place of the app menu's `.preferences`.
     static let settingsMenuIdentifier = UIMenu.Identifier("net.cyduck.owlink.settings")
 
@@ -137,8 +143,12 @@ enum MenuBar {
     /// is the other half, and stays whatever the menu does.)
     @MainActor static func apply(to builder: some Editing) {
         let hasAppSettings = builder.menu(for: .preferences) != nil
-        let all = insertions(hasFind: builder.menu(for: .find) != nil, hasSpelling: builder.menu(for: .spelling) != nil,
-                             hasAppSettings: hasAppSettings)
+        let built = Build(hasFind: builder.menu(for: .find) != nil, hasSpelling: builder.menu(for: .spelling) != nil,
+                          hasAppSettings: hasAppSettings, hasHelp: builder.menu(for: .help) != nil,
+                          hasWindow: builder.menu(for: .window) != nil)
+        lastBuild = built
+        let all = insertions(hasFind: built.hasFind, hasSpelling: built.hasSpelling,
+                             hasAppSettings: built.hasAppSettings, hasHelp: built.hasHelp, hasWindow: built.hasWindow)
         // Owlink's own Format menu (Markdown) replaces the system's.
         builder.remove(menu: .format)
         for i in all {
@@ -149,6 +159,9 @@ enum MenuBar {
             case .replacing(let id): builder.replace(menu: id, with: i.menu)
             }
         }
+        // The whole menu bar as it now is, the system's menus with
+        // Owlink's in them: what Help › Keyboard Shortcuts lists.
+        lastRoot = builder.menu(for: .root)
         // The current build's state: replaced now, or missing now (again,
         // perhaps, after an earlier build replaced it), in which case the
         // retries go on (one pending at most, within the cap).
@@ -158,12 +171,29 @@ enum MenuBar {
         }
     }
 
+    /// Which of the system's menus the latest build found, so Help ›
+    /// Keyboard Shortcuts lists the menu bar as it is (Settings… in the
+    /// app menu or in Cedric, Mark All in Edit › Find or in Edit). Before
+    /// any build: as a current iPad's.
+    struct Build: Equatable {
+        var hasFind = true, hasSpelling = true, hasAppSettings = true, hasHelp = true, hasWindow = true
+    }
+    @MainActor private(set) static var lastBuild = Build()
+
+    /// The main menu the latest build left (`.root`, after Owlink's
+    /// insertions): the system's File, Edit (Undo, Cut, Copy, Paste, Find…),
+    /// View, Window and Help with Owlink's commands in them, and Owlink's
+    /// own menus. `nil` before any build, or when the builder has no root.
+    @MainActor private(set) static var lastRoot: UIMenu?
+
     /// For the tests: as at launch, nothing replaced, no retry pending or
     /// delivered (a timer left from before does nothing).
     @MainActor static func resetRebuildForTesting() {
         appSettingsReplaced = false
         appSettingsRebuilds = 0
         pendingRetry = nil
+        lastBuild = Build()
+        lastRoot = nil
     }
 
     /// For the tests: the pending retry fires now (as its timer would),
@@ -190,7 +220,10 @@ enum MenuBar {
     /// In the order they are applied. `hasFind` / `hasSpelling`: the
     /// system's Edit › Find and Edit › Spelling menus exist.
     /// `hasAppSettings`: the app menu has the system's Settings… item.
-    static func insertions(hasFind: Bool, hasSpelling: Bool, hasAppSettings: Bool = false) -> [Insertion] {
+    /// `hasHelp`: the system's Help menu exists. `hasWindow`: its Window
+    /// menu does (where Owlink's own Help goes without the system's).
+    static func insertions(hasFind: Bool, hasSpelling: Bool, hasAppSettings: Bool = false, hasHelp: Bool = true,
+                           hasWindow: Bool = true) -> [Insertion] {
         var out: [Insertion] = []
         /// Shortcuts iPadOS, UIKit, `UITextView` or the preview's
         /// `WKWebView` may take ahead of Owlink's (⌘W Close Window, ⌘B /
@@ -321,9 +354,7 @@ enum MenuBar {
             command(String(localized: "Convert Indentation to Spaces"), #selector(EditorViewController.convertIndentationToSpaces(_:))),
             command(String(localized: "Convert Indentation to Tabs"), #selector(EditorViewController.convertIndentationToTabs(_:))),
         ])
-        // F2 is the function key's input character (NSF2FunctionKey on the
-        // Mac); UIKit has no named constant for it.
-        let f2 = "\u{F705}"
+        let f2 = functionKeyF2
         let bookmarks = UIMenu(title: String(localized: "Bookmarks"), children: [
             key(String(localized: "Bookmark Line"), #selector(EditorViewController.toggleBookmarkMenu(_:)), f2, .command),
             key(String(localized: "Next Bookmark"), #selector(EditorViewController.nextBookmarkMenu(_:)), f2, []),
@@ -396,6 +427,32 @@ enum MenuBar {
                                  place: .replacing(.preferences)))
         } else {
             out.append(Insertion(menu: UIMenu(title: "Cedric", children: [ask, explain, rewrite, check, checkScript, settings]), place: .after(.view)))
+        }
+
+        // Help, as the Mac's: Owlink Help (⌘?), Keyboard Shortcuts | Owlink
+        // on GitHub, Report an Issue…. AppDelegate opens the links (last in
+        // every chain: they work with no document open too); Keyboard
+        // Shortcuts is answered in the window the command came from (see
+        // HelpCommands). Each link command names its page by
+        // `propertyList` (HelpMenu.Link), the shared core's URLs. In the
+        // system's Help menu; on a system without one, a Help menu of
+        // Owlink's own after Window, or last in the menu bar when there
+        // is no Window menu to put it after either.
+        func link(_ l: HelpMenu.Link) -> UICommand {
+            UICommand(title: l.title, action: #selector(HelpCommands.openHelpLink(_:)), propertyList: l.rawValue)
+        }
+        let manual = claimed(UIKeyCommand(title: HelpMenu.Link.help.title, action: #selector(HelpCommands.openHelpLink(_:)),
+                                          input: "?", modifierFlags: .command, propertyList: HelpMenu.Link.help.rawValue))
+        let shortcuts = UICommand(title: HelpMenu.shortcutsTitle, action: #selector(HelpCommands.showKeyboardShortcuts(_:)))
+        let help: [UIMenuElement] = [
+            UIMenu(options: .displayInline, children: [manual, shortcuts]),
+            UIMenu(options: .displayInline, children: [link(.repository), link(.newIssue)]),
+        ]
+        if hasHelp {
+            out.append(Insertion(menu: UIMenu(options: .displayInline, children: help), place: .startOf(.help)))
+        } else {
+            out.append(Insertion(menu: UIMenu(title: String(localized: "Help"), children: help),
+                                 place: hasWindow ? .after(.window) : .endOf(.root)))
         }
         return out
     }
