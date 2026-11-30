@@ -730,15 +730,23 @@ final class BookmarkTests: XCTestCase {
         let before = said.count
         var count: Int?
         var completed = false
+        // Holds the search until the checks below are done. The timeout only
+        // frees a command that waits for the search, which then fails them.
+        let release = DispatchSemaphore(value: 0)
+        editor.regexFind.bookmarkSearchGate = { _ = release.wait(timeout: .now() + 30) }
         editor.bookmarkAllMatchesCommand {
             completed = true
             count = $0
         }
-        // No wall-clock bound (a loaded runner can stall the main thread):
-        // the completion comes on the main thread, which this test has not
-        // given up yet, so only a command that waited could have run it.
+        // No tight wall-clock bound (a loaded runner can stall the main
+        // thread). The completion comes on the main thread, which this test
+        // has not given up yet, so these two catch a completion run inline.
         XCTAssertNil(count, "the search runs off the main thread")
         XCTAssertFalse(completed, "the command returns without waiting for the search")
+        // A command that waited would find the search itself finished.
+        XCTAssertTrue(editor.regexFind.bookmarkSearchPending, "the command returns while the search is still pending")
+        editor.regexFind.bookmarkSearchGate = nil
+        release.signal()
         let done = try await until(30) { count != nil }
         XCTAssertTrue(done)
         XCTAssertEqual(count, 0)

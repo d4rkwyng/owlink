@@ -4,6 +4,9 @@ import CedricCore
 private final class FindJob: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
+    private var finished = false
+    func finish() { lock.lock(); finished = true; lock.unlock() }
+    var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return finished }
     func cancel() { lock.lock(); stopped = true; lock.unlock() }
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 }
@@ -49,6 +52,11 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     private(set) var lastMessage: String?
     /// Tests: replaces the length-scaled search time limit.
     var timeLimitOverride: TimeInterval?
+    /// Tests: runs on the search queue before a bookmark search, to hold it.
+    var bookmarkSearchGate: (@Sendable () -> Void)?
+    /// Tests: true until the current bookmark search's background work has
+    /// finished, which is before its completion is queued on the main thread.
+    var bookmarkSearchPending: Bool { bookmarkJob.map { !$0.isFinished } ?? false }
 
     init(editor: EditorViewController) {
         self.editor = editor
@@ -141,13 +149,16 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         cancelBookmarkSearch()
         let job = FindJob()
         bookmarkJob = job
+        let gate = bookmarkSearchGate
         queue.async { [weak self] in
+            gate?()
             let result = Result { () -> [NSRange] in
                 if job.isCancelled { throw FindEngine.FindError.cancelled }
                 let regex = try FindEngine.regex(query, options)
                 return try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
                                                      isCancelled: { job.isCancelled }).map(\.range)
             }
+            job.finish()
             DispatchQueue.main.async {
                 guard let self, !job.isCancelled, let editor = self.editor else { return }
                 guard editor.textView.textStorage.string.utf16.elementsEqual(text.utf16) else {
