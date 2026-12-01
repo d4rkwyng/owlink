@@ -63,7 +63,30 @@ jobs:
           exit 1
 
       - name: Tests
-        run: Scripts/test.sh
+        run: |
+          set -o pipefail
+          Scripts/test.sh 2>&1 | tee test.log
+
+      # On failure, keep what a trap or crash leaves behind (the test
+      # process's crash reports, often with the trapping frame) and the full
+      # log. Collection only: timing and parallelism are unchanged.
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          mkdir -p crash-reports
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -maxdepth 1 -newer Package.swift \( -name '*.ips' -o -name '*.crash' \) -exec cp {} crash-reports/ \; 2>/dev/null || true
+          ls -la crash-reports
+
+      - name: Upload test log and crash reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ github.job }}-failure-logs
+          path: |
+            test.log
+            crash-reports/
+          retention-days: 14
+          if-no-files-found: ignore
 
   test-swift61:
     # The oldest toolchain Cedric builds with: macOS 15's default Xcode
@@ -109,7 +132,30 @@ jobs:
           exit 1
 
       - name: Tests
-        run: Scripts/test.sh
+        run: |
+          set -o pipefail
+          Scripts/test.sh 2>&1 | tee test.log
+
+      # On failure, keep what a trap or crash leaves behind (the test
+      # process's crash reports, often with the trapping frame) and the full
+      # log. Collection only: timing and parallelism are unchanged.
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          mkdir -p crash-reports
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -maxdepth 1 -newer Package.swift \( -name '*.ips' -o -name '*.crash' \) -exec cp {} crash-reports/ \; 2>/dev/null || true
+          ls -la crash-reports
+
+      - name: Upload test log and crash reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ github.job }}-failure-logs
+          path: |
+            test.log
+            crash-reports/
+          retention-days: 14
+          if-no-files-found: ignore
 
   ios-test:
     # Owlink for iPhone and iPad (ios/Owlink.xcodeproj) on an iOS Simulator.
