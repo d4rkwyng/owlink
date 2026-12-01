@@ -54,11 +54,16 @@ extension FolderSidebar {
     private func runFilter(_ q: String, _ idx: FolderIndex) {
         let gen = filterGeneration, url = rootURL
         let ref = WeakRef(self)
+        let queued = ProcessInfo.processInfo.systemUptime
         filterQueue.async {
+            let t0 = ProcessInfo.processInfo.systemUptime
             let result = MainBox(value: FolderFilterResult.make(idx, query: q, rootURL: url))
+            let work = (ProcessInfo.processInfo.systemUptime - t0) * 1000, wait = (t0 - queued) * 1000
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let s = ref.value, gen == s.filterGeneration else { return }
+                    s.lastFilterWorkMs = work
+                    s.lastFilterWaitMs = wait
                     s.showFilter(result.value, truncatedIndex: idx.isTruncated)
                 }
             }
@@ -66,18 +71,32 @@ extension FolderSidebar {
     }
 
     private func showFilter(_ result: FolderFilterResult, truncatedIndex: Bool) {
+        let mainStart = ProcessInfo.processInfo.systemUptime
+        defer { lastFilterMainMs = (ProcessInfo.processInfo.systemUptime - mainStart) * 1000 }
         if filterResult == nil { expandedBeforeFilter = expandedPaths() }
         let keep = selectedNodes.first?.url
         filterResult = result
+        let tA = ProcessInfo.processInfo.systemUptime
         outline.reloadData()
-        for rel in result.expand {
-            if let n = result.root.descendant(rel) { outline.expandItem(n.compactHead) }
+        let tB = ProcessInfo.processInfo.systemUptime
+        // Each row once (a folded chain is one row), parents first.
+        var opened = Set<ObjectIdentifier>()
+        bulkExpand {
+            for n in result.expandNodes {
+                let head = n.compactHead
+                if opened.insert(ObjectIdentifier(head)).inserted { outline.expandItem(head) }
+            }
         }
+        let tC = ProcessInfo.processInfo.systemUptime
         if let keep { reveal(keep) }
+        // Check builds: CEDRIC_FILTER_TRACE=1 prints the main-thread phases.
+        if DevEnvironment.values["CEDRIC_FILTER_TRACE"] != nil {
+            print(String(format: "filtertrace: reload=%.1f expand=%.1f (%d) rows=%d", (tB - tA) * 1000, (tC - tB) * 1000, opened.count, outline.numberOfRows))
+        }
         if result.total == 0 {
             setFilterStatus(String(localized: "No matches"))
         } else if result.shown < result.total {
-            setFilterStatus(String(localized: "Showing \(result.shown) of \(result.total) matches"))
+            setFilterStatus(String(localized: "Showing the first \(result.shown) of \(result.total) matches"))
         } else if truncatedIndex {
             setFilterStatus(String(localized: "Only the first 200,000 items were searched"))
         } else {
@@ -85,6 +104,21 @@ extension FolderSidebar {
         }
         lastFilterMs = (ProcessInfo.processInfo.systemUptime - filterStarted) * 1000
         onFiltered?()
+    }
+
+    /// Expands many rows at once: no animation, and the per-row "changed"
+    /// callback (a session save each) only once at the end.
+    func bulkExpand(_ body: () -> Void) {
+        bulkExpanding = true
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        // One update for all the rows (each expansion alone lays out rows).
+        outline.beginUpdates()
+        body()
+        outline.endUpdates()
+        NSAnimationContext.endGrouping()
+        bulkExpanding = false
     }
 
     /// The field emptied: the folder's tree again, as it was.
@@ -96,8 +130,10 @@ extension FolderSidebar {
         outline.reloadData()
         let saved = expandedBeforeFilter ?? []
         expandedBeforeFilter = nil
-        for rel in saved.sorted(by: { $0.utf8.count < $1.utf8.count }) {
-            if let n = root.descendant(rel), n.isLoaded { outline.expandItem(n.compactHead) }
+        bulkExpand {
+            for rel in saved.sorted(by: { $0.utf8.count < $1.utf8.count }) {
+                if let n = root.descendant(rel), n.isLoaded { outline.expandItem(n.compactHead) }
+            }
         }
         if let keep { reveal(keep) }
         lastFilterMs = (ProcessInfo.processInfo.systemUptime - filterStarted) * 1000
@@ -456,12 +492,26 @@ final class FolderIcons: @unchecked Sendable {
     private let pathLimit = 500
     private var pathCount = 0
 
+    /// Whether an extension names a package type: a Launch Services
+    /// lookup, so once per extension.
+    private static let packageLock = NSLock()
+    nonisolated(unsafe) private static var packageExt: [String: Bool] = [:]
+
+    static func isPackageExtension(_ ext: String) -> Bool {
+        packageLock.lock()
+        if let known = packageExt[ext] { packageLock.unlock(); return known }
+        packageLock.unlock()
+        let pkg = UTType(filenameExtension: ext)?.conforms(to: .package) ?? false
+        packageLock.lock(); packageExt[ext] = pkg; packageLock.unlock()
+        return pkg
+    }
+
     static func key(_ e: FolderEntry, _ url: URL) -> String {
         if e.isSymlink { return "path:" + url.path }
         if e.isDirectory { return "folder" }
         let ext = (e.name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty else { return "ext:" }
-        if let t = UTType(filenameExtension: ext), t.conforms(to: .package) { return "path:" + url.path }
+        if isPackageExtension(ext) { return "path:" + url.path }
         return "ext:" + ext
     }
 

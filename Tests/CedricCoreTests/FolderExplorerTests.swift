@@ -121,6 +121,7 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(r.root.descendant("a/b")?.children?.map(\.name) == ["target.txt"])
         #expect(r.shown == 2 && r.total == 2)
         #expect(Set(r.expand) == ["a", "a/b", "c"])
+        #expect(r.expandNodes.map(\.name) == r.expand.map { FolderTree.components($0).last! }, "the same folders, as nodes")
         // Each node's URL is under the real root, so opening it opens the file.
         #expect(r.root.descendant("a/b/target.txt")?.url.path == "/r/a/b/target.txt")
     }
@@ -173,7 +174,7 @@ private func model(_ paths: [String]) -> FolderNode {
         let t0 = Date()
         let r = FolderFilterResult.make(i, query: "match", rootURL: URL(fileURLWithPath: "/r"))
         let ms = Date().timeIntervalSince(t0) * 1000
-        #expect(r.total == 72 * 99 && r.shown == 2000)
+        #expect(r.total == 72 * 99 && r.shown == 300)
         #expect(ms < 250, "took \(ms) ms")
     }
 }

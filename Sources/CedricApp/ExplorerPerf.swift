@@ -79,6 +79,8 @@ extension DevChecks {
                         if done {
                             s.outline.displayIfNeeded()
                             times[label, default: []].append(s.lastFilterMs)
+                            times[label + "_main", default: []].append(s.lastFilterMainMs)
+                            times[label + "_work", default: []].append(s.lastFilterWorkMs)
                             next(); return
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.001) { MainActor.assumeIsolated { poll() } }

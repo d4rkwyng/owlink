@@ -1280,7 +1280,7 @@ only records the folder (`CEDRIC_CHECK=terminalhere`, in tools-check).
   `FileManager` enumerator on the first keystroke, the sidebar's rules,
   links not followed, capped at 200,000; names folded once and matched
   as bytes; `FolderFilterResult` builds a `FolderNode` tree of the first
-  2,000 matches and their folders, off the main thread, newest
+  300 matches and their folders, off the main thread, newest
   keystroke wins; FSEvents mark the index stale and, while filtering,
   read it again 0.4 s after a burst), `FolderMove.swift` (drop plans:
   never into itself, never over a name in use; `renamex_np` with

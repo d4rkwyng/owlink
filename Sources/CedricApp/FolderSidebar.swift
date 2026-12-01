@@ -432,8 +432,14 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     let filterQueue = DispatchQueue(label: "cedric.folder-filter", qos: .userInitiated)
     /// Keystroke to rows shown, last filter (the explorer check reads it).
     var lastFilterMs: Double = 0
+    /// Its parts: on the filter queue (waiting, working) and on the main thread.
+    var lastFilterWaitMs: Double = 0
+    var lastFilterWorkMs: Double = 0
+    var lastFilterMainMs: Double = 0
     var filterStarted: Double = 0
     var onFiltered: (() -> Void)?
+    /// Many rows expanding at once (the filter): no per-row callbacks.
+    var bulkExpanding = false
     /// Selected when the root is first listed (Open Enclosing Folder).
     var folderOpenPath: (() -> String?)?
     var pendingReveal: URL?
@@ -1289,7 +1295,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         FolderQuickLook.selectionChanged(self)
     }
 
-    func outlineViewItemDidExpand(_ notification: Notification) { onChange?() }
+    func outlineViewItemDidExpand(_ notification: Notification) { if !bulkExpanding { onChange?() } }
     func outlineViewItemDidCollapse(_ notification: Notification) { onChange?() }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {

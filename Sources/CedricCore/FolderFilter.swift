@@ -67,6 +67,7 @@ public struct FolderIndex: Sendable {
         let rootPath = root.standardizedFileURL
         // The enumerator may spell paths with the root's links resolved (/private/var).
         let realRoot = rootPath.resolvingSymlinksInPath()
+        let prefix = Array((rootPath.path.hasSuffix("/") ? rootPath.path : rootPath.path + "/").utf8)
         var n = 0
         while let u = e.nextObject() as? URL {
             n += 1
@@ -77,8 +78,15 @@ public struct FolderIndex: Sendable {
                 if v?.isDirectory == true { e.skipDescendants() }
                 continue
             }
-            guard let rel = FolderTree.relativePath(of: u, in: rootPath) ?? FolderTree.relativePath(of: u, in: realRoot),
-                  !rel.isEmpty else { continue }
+            // The enumerator builds each URL under the root as given: cut its
+            // bytes (no standardizing per entry); anything else the slow way.
+            let p = u.path.utf8
+            let rel: String
+            if p.count > prefix.count, p.starts(with: prefix) {
+                rel = String(decoding: p.dropFirst(prefix.count), as: UTF8.self)
+            } else if let r = FolderTree.relativePath(of: u, in: rootPath) ?? FolderTree.relativePath(of: u, in: realRoot), !r.isEmpty {
+                rel = r
+            } else { continue }
             let link = v?.isSymbolicLink ?? false
             let dir = (v?.isDirectory ?? false) && !(v?.isPackage ?? false) && !link
             if index.count >= limit { index.isTruncated = true; break }
@@ -134,6 +142,9 @@ public struct FolderIndex: Sendable {
 }
 
 /// A filter's result as a tree: the matches and the folders above them.
+/// At most `limit` matches (300 by default) are put in the tree: past
+/// that the user types more, and opening thousands of rows on every
+/// keystroke would make typing lag.
 public struct FolderFilterResult {
     /// A root standing in for the folder's: its loaded descendants are
     /// the matches and their folders (Finder's order). A matching folder
@@ -146,9 +157,11 @@ public struct FolderFilterResult {
     public let total: Int
     /// The folders to expand to show every match: relative paths, parents first.
     public let expand: [String]
+    /// The same folders as nodes of `root`, parents first.
+    public let expandNodes: [FolderNode]
 
     /// Builds the tree for `query` from `index` below `rootURL`.
-    public static func make(_ index: FolderIndex, query: String, rootURL: URL, limit: Int = 2_000) -> FolderFilterResult {
+    public static func make(_ index: FolderIndex, query: String, rootURL: URL, limit: Int = 300) -> FolderFilterResult {
         let (hits, total) = index.matches(query, limit: limit)
         // Folder relative path -> its entries in the result.
         var listing = FolderTree.PathMap<[FolderEntry]>()
@@ -179,18 +192,19 @@ public struct FolderFilterResult {
         }
         let root = FolderNode(root: rootURL)
         var expand: [String] = []
+        var expandNodes: [FolderNode] = []
         func fill(_ node: FolderNode, _ rel: String) {
             guard let entries = listing[rel] else { return }
             // A matching folder with no match below it: left unlisted.
             if entries.isEmpty, matchedFolders.contains(FolderTree.PathKey(rel)), !rel.isEmpty { return }
             node.apply(FolderTree.sorted(entries))
-            if !rel.isEmpty { expand.append(rel) }
+            if !rel.isEmpty { expand.append(rel); expandNodes.append(node) }
             for c in node.children ?? [] where c.isDirectory {
                 fill(c, rel.isEmpty ? c.name : rel + "/" + c.name)
             }
         }
         fill(root, "")
-        return FolderFilterResult(root: root, shown: hits.count, total: total, expand: expand)
+        return FolderFilterResult(root: root, shown: hits.count, total: total, expand: expand, expandNodes: expandNodes)
     }
 }
 
