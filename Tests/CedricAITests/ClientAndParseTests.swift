@@ -202,8 +202,12 @@ import CedricCore
 // not 3: each stub stalls far longer than that (an hour, a 20 s stream,
 // one-minute lookups) unless the deadline under test ends it. The two
 // dribble tests run on virtual time instead (`StreamClock`, Support.swift).
+// Per-test `.timeLimit` is 5 minutes (CI-runner budget): under a busy
+// ios-test simulator, URLSession stub handshakes starved past 1 minute
+// even with StreamClock / withoutRealDeadline (run 46566398574). There is
+// no further clock seam for the stub's real scheduling waits.
 @Suite(.timely) struct RequestTests {
-    @Test(.timeLimit(.minutes(1))) func sendsOnlyCappedContextLanguageAndFileName() async throws {
+    @Test(.timeLimit(.minutes(5))) func sendsOnlyCappedContextLanguageAndFileName() async throws {
         let server = StubServer()
         server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#))
         let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
@@ -254,7 +258,7 @@ import CedricCore
     /// Few requests per test, one after another, and no short real timer:
     /// on a starved pool each request can wait seconds for a thread (with
     /// ten in one test, one run took the whole minute).
-    @Test(.timeLimit(.minutes(1))) func discoveryCarriesRequestTimeout() async throws {
+    @Test(.timeLimit(.minutes(5))) func discoveryCarriesRequestTimeout() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "m"]]])
         var client = LocalModelClient(baseURL: server.baseURL, timeout: 3_700, session: server.session).withoutRealDeadline()
@@ -267,7 +271,7 @@ import CedricCore
 
     /// The same for a chat and a streamed chat; without `requestTimeout`
     /// they keep `timeout` (an hour, so it can't fire here either).
-    @Test(.timeLimit(.minutes(1)), arguments: [4_321.5, nil] as [TimeInterval?])
+    @Test(.timeLimit(.minutes(5)), arguments: [4_321.5, nil] as [TimeInterval?])
     func chatCarriesRequestTimeout(_ override: TimeInterval?) async throws {
         let server = StubServer()
         server.json("/v1/chat/completions", chatCompletion("ok"))
@@ -339,57 +343,56 @@ import CedricCore
     /// A slow model: the whole answer takes far longer than `timeout`, but
     /// a chunk keeps coming well inside the idle limit, so it all arrives.
     ///
-    /// On virtual time (`StreamClock`): on wall-clock time, with 3 s limits
-    /// against 0.2 s gaps, stalls of 2-3 s on GitHub's macOS runners failed
-    /// this (release run 45208720302). Now each gap is exactly 1 s against
-    /// a 2 s idle limit however busy the runner is, and the answer takes
-    /// 33.1 s against a 30 s first-byte deadline (`timeout`); the stub has
-    /// the client's deadline loop look at the clock at that point, so a
+    /// On virtual time (`StreamClock`): each gap is exactly 1 s against a
+    /// 2 s idle limit, and the answer takes 8.1 s against a 6 s first-byte
+    /// deadline (`timeout`) — same ordering as the old 32×1 s / 30 s
+    /// shape, fewer real stub handshakes so a starved ios-test simulator
+    /// is less likely to burn the suite budget (run 46566398574). The stub
+    /// has the client's deadline loop look at the clock at the end, so a
     /// first-byte deadline that ended the whole stream, or an idle limit
     /// that a chunk didn't reset, fails this every time. URLSession's own
-    /// real-time limit between chunks is off (`requestTimeout`), so no
-    /// stall of the runner can end it either.
-    @Test(.timeLimit(.minutes(1))) func chatStreamSlowDribbleOutlivesTheFirstByteDeadline() async throws {
+    /// real-time limit between chunks is off (`requestTimeout`).
+    @Test(.timeLimit(.minutes(5))) func chatStreamSlowDribbleOutlivesTheFirstByteDeadline() async throws {
         let clock = StreamClock()
         let server = StubServer()
         server.route("/v1/chat/completions") { _, _ in
-            StubServer.Response(body: Data(), delay: 0.1, chunks: Self.deltas(32), every: 1.0, clock: clock)
+            StubServer.Response(body: Data(), delay: 0.05, chunks: Self.deltas(8), every: 1.0, clock: clock)
         }
-        var client = LocalModelClient(baseURL: server.baseURL, timeout: 30, session: server.session)
+        var client = LocalModelClient(baseURL: server.baseURL, timeout: 6, session: server.session)
         client.streamIdleLimit = 2.0
         client.streamClock = clock.read
         client.streamTouched = clock.touched
         client.requestTimeout = .infinity
         let start = clock.now
         let acc = try await client.chatStream(model: "m", messages: [], tools: nil, maxTokens: 8) { _ in }
-        #expect(clock.now - start > 32, "ran past the first-byte deadline")
-        #expect(clock.touchReads >= 33, "each chunk touched the watch")
-        #expect(acc.content.hasPrefix("w0 w1 ") && acc.content.hasSuffix("w31 "))
+        #expect(clock.now - start > 8, "ran past the first-byte deadline")
+        #expect(clock.touchReads >= 9, "each chunk touched the watch")
+        #expect(acc.content.hasPrefix("w0 w1 ") && acc.content.hasSuffix("w7 "))
     }
 
     /// A plain JSON body dribbled two bytes at a time with no newline,
     /// each chunk well inside the idle limit, for far longer than it: every
-    /// chunk keeps the stream alive. Virtual time, as above: 1 s gaps
-    /// against a 2 s idle limit, exactly; the body takes about 38 s (past
-    /// the 30 s first-byte deadline too), so an idle limit that only
-    /// newlines reset fails this every time.
-    @Test(.timeLimit(.minutes(1))) func chatStreamNewlineFreeDribbleDoesNotTimeOut() async throws {
+    /// chunk keeps the stream alive. Virtual time: 1 s gaps against a 2 s
+    /// idle limit; first-byte deadline 6 s. Chunks are larger (8 bytes) so
+    /// there are fewer real stub handshakes than the old 2-byte / 30 s
+    /// shape, with the same "past idle and first-byte" ordering.
+    @Test(.timeLimit(.minutes(5))) func chatStreamNewlineFreeDribbleDoesNotTimeOut() async throws {
         let body = Data(#"{"choices":[{"message":{"role":"assistant","content":"slow and steady"}}]}"#.utf8)
-        let chunks = stride(from: 0, to: body.count, by: 2).map { body.subdata(in: $0..<min(body.count, $0 + 2)) }
+        let chunks = stride(from: 0, to: body.count, by: 8).map { body.subdata(in: $0..<min(body.count, $0 + 8)) }
         let clock = StreamClock()
         let server = StubServer()
         server.route("/v1/chat/completions") { _, _ in
             StubServer.Response(body: Data(), delay: 0.05, chunks: chunks, every: 1.0, clock: clock)
         }
-        var client = LocalModelClient(baseURL: server.baseURL, timeout: 30, session: server.session)
+        var client = LocalModelClient(baseURL: server.baseURL, timeout: 6, session: server.session)
         client.streamIdleLimit = 2.0
         client.streamClock = clock.read
         client.streamTouched = clock.touched
         client.requestTimeout = .infinity
         let start = clock.now
         let acc = try await client.chatStream(model: "m", messages: [], tools: nil, maxTokens: 8) { _ in }
-        #expect(chunks.count >= 36)
-        #expect(clock.now - start > 35, "ran well past the idle limit and the first-byte deadline")
+        #expect(chunks.count >= 9)
+        #expect(clock.now - start > 8, "ran well past the idle limit and the first-byte deadline")
         #expect(clock.touchReads >= chunks.count, "each chunk touched the watch, with no newline in it")
         #expect(acc.content == "slow and steady")
     }
@@ -407,7 +410,7 @@ import CedricCore
     /// loop has decided at that instant: an idle limit that didn't fire
     /// finds time left, gets `[DONE]` and an answer, not `.timedOut`. No
     /// URLSession timeout of its own (`requestTimeout`).
-    @Test(.timeLimit(.minutes(1))) func chatStreamStallAfterFirstByteHitsTheIdleLimit() async {
+    @Test(.timeLimit(.minutes(5))) func chatStreamStallAfterFirstByteHitsTheIdleLimit() async {
         let clock = StreamClock()
         let server = StubServer()
         // "data: {w0}\n\ndata: {w1}\n": no byte after the line that yields "w1 ".
@@ -444,7 +447,7 @@ import CedricCore
     /// limit applied to the first byte ends it with `.timedOut`. No
     /// URLSession timeout of its own (`requestTimeout`). The 0.2 s idle
     /// limit against the 0.6 s wait is what this checks.
-    @Test(.timeLimit(.minutes(1))) func chatStreamFirstByteGetsTheLongerWait() async throws {
+    @Test(.timeLimit(.minutes(5))) func chatStreamFirstByteGetsTheLongerWait() async throws {
         let clock = StreamClock()
         let server = StubServer()
         server.route("/v1/chat/completions") { _, _ in
@@ -531,10 +534,14 @@ import CedricCore
     }
 
     // The answer comes back, not "in time" by the wall clock: the deadline
-    // never passes on its own, so a busy runner can't make it late.
-    @Test(.timeLimit(.minutes(1))) func slowButInTimeStillAnswers() async throws {
+    // never passes on its own, so a busy runner can't make it late. Stub
+    // delay is 0.01 s (was 0.1): still "slow but in time" vs a 5 s timeout,
+    // fewer wall milliseconds under load. 5-minute limit: CI-runner budget
+    // when the stub is starved (run 46566398574); withoutRealDeadline is
+    // already the clock seam for the client's wait.
+    @Test(.timeLimit(.minutes(5))) func slowButInTimeStillAnswers() async throws {
         let server = StubServer()
-        server.json("/v1/chat/completions", chatCompletion("ok"), delay: 0.1)
+        server.json("/v1/chat/completions", chatCompletion("ok"), delay: 0.01)
         let asked = Locked<[TimeInterval]>([])
         let client = LocalModelClient(baseURL: server.baseURL, timeout: 5, session: server.session).withoutRealDeadline(asked)
         #expect(try await client.chat(model: "m", messages: [], maxTokens: 1).content == "ok")
