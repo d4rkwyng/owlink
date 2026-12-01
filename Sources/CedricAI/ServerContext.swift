@@ -167,15 +167,41 @@ public final class ServerContextCache: @unchecked Sendable {
     /// How long `refresh` waits when not told (tests: long, so only the
     /// probe decides).
     private let defaultWait: TimeInterval
+    /// Monotonic clock for `refresh`'s wait only (not entry freshness:
+    /// that uses `now`, which tests often freeze). Defaults match
+    /// ContinuousClock; tests put a FakeClock in so a slow probe's wait
+    /// and a stalled lookup don't depend on wall-clock speed.
+    private let waitNow: @Sendable () -> TimeInterval
+    private let waitSleep: @Sendable (TimeInterval) async -> Void
 
     init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          defaultWait: TimeInterval = probeTimeout,
+         waitNow: (@Sendable () -> TimeInterval)? = nil,
+         waitSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+             // Continuous, as before the seam: the wait keeps counting while
+             // the Mac sleeps, so a probe waiting across a sleep times out on
+             // wake instead of waiting out its whole budget again.
+             guard seconds > 0 else { return }
+             try? await Task.sleep(for: .seconds(seconds), clock: .continuous)
+         },
          probe: @escaping @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextReport? = {
              client, model, kind in
              let quick = LocalModelClient(baseURL: client.baseURL, timeout: ServerContextCache.probeTimeout, session: client.session)
              return await quick.contextReport(model: model, kind: kind)
          }) {
         self.now = now; self.probe = probe; self.defaultWait = defaultWait
+        if let waitNow {
+            self.waitNow = waitNow
+        } else {
+            // ContinuousClock from a fixed origin (it counts during sleep;
+            // systemUptime would not).
+            let origin = ContinuousClock.now
+            self.waitNow = {
+                let d = origin.duration(to: .now).components
+                return Double(d.seconds) + Double(d.attoseconds) * 1e-18
+            }
+        }
+        self.waitSleep = waitSleep
     }
 
     static func key(_ client: LocalModelClient, _ model: String, _ kind: LocalAISettings.Backend) -> String {
@@ -201,11 +227,13 @@ public final class ServerContextCache: @unchecked Sendable {
         // The deadline counts from this call (taken before the lookup), not
         // from when the lookup ends or the timer task first runs, so neither
         // a busy pool nor a caller descheduled after the lookup can stretch
-        // the wait.
-        let start = ContinuousClock.now
+        // the wait. `waitNow` / `waitSleep` are the injectable seam for that
+        // monotonic wait (freshness still uses `now`).
+        let start = waitNow()
         let found = lookup(Self.key(client, model, kind), client, model, kind)
         guard let task = found.probe else { return found.entry?.report }
-        let deadline = start + .seconds(max(0, wait ?? defaultWait))
+        let budget = max(0, wait ?? defaultWait)
+        let deadline = start + budget
         // Whichever ends first: the probe, or the wait (nil; the probe
         // goes on and stores its answer for the next read). Not a task
         // group: leaving one waits for every child, the probe included.
@@ -213,17 +241,20 @@ public final class ServerContextCache: @unchecked Sendable {
         @Sendable func finish(_ r: ServerContextReport?) {
             pending.mutate { c in defer { c = nil }; return c }?.resume(returning: r)
         }
+        let sleep = waitSleep
+        let clockNow = waitNow
         return await withCheckedContinuation { (c: CheckedContinuation<ServerContextReport?, Never>) in
             pending.mutate { $0 = c }
             let timer = Task {
-                try? await Task.sleep(until: deadline, clock: .continuous)
+                // Remaining budget after the lookup (time spent there counts).
+                await sleep(max(0, deadline - clockNow()))
                 if !Task.isCancelled { finish(nil) }
             }
             Task {
                 let report = await task.value
                 // An answer after the deadline is late even when the timer
                 // hasn't run yet: nil, as the wait promised (it is stored).
-                finish(ContinuousClock.now < deadline ? report : nil)
+                finish(clockNow() < deadline ? report : nil)
                 timer.cancel()
             }
         }
