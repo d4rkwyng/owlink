@@ -1,7 +1,6 @@
 import XCTest
 import UIKit
 import CedricCore
-@testable import Owlink
 
 /// The read-only file viewers (PDF, image, Office, .xlsx): what opens
 /// where, the grid for a workbook, and that viewing never changes the file.
