@@ -356,16 +356,34 @@ final class MenuReachabilityTests: XCTestCase {
                     }
                 }
                 let original = editor.textView.text ?? ""
-                // A turn of the run loop, as between two touches: the typing's
-                // undo group closes (the undo manager groups by event).
-                func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
-                settle()
+                // Poll the run loop until the undo group / menu state the next
+                // assert needs has landed (grouping closes between events;
+                // undo item updates are dispatched async on the main queue).
+                func waitFor(_ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) {
+                    let end = Date().addingTimeInterval(timeout)
+                    repeat {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                        if done() { return }
+                    } while Date() < end
+                    XCTAssertTrue(done(), "\(name): timed out waiting for \(what)", file: file, line: line)
+                }
+                func undoReady(_ undo: Bool, _ redo: Bool) -> Bool {
+                    let um = editor.textView.undoManager
+                    return um?.groupingLevel == 0
+                        && um?.canUndo == undo
+                        && um?.canRedo == redo
+                        && (try? enabled("editor.menu.undo")) == undo
+                        && (try? enabled("editor.menu.redo")) == redo
+                        && (try? bar("editor.undo").isEnabled) == undo
+                        && (try? bar("editor.redo").isEnabled) == redo
+                }
+                waitFor("read mode") { (try? item("editor.menu.edit").title) == "Edit" }
 
                 // Read mode: Edit, nothing to undo or redo.
                 XCTAssertEqual(try item("editor.menu.edit").title, "Edit", "\(name): read mode")
                 try states(false, false, "in read mode")
                 try item("editor.menu.edit").performWithSender(nil, target: nil)
-                settle()
+                waitFor("editing") { editor.textView.isEditable && (try? item("editor.menu.edit").title) == "Done" }
                 XCTAssertTrue(editor.textView.isEditable, "\(name): Edit from the representative didn't enter editing")
                 XCTAssertEqual(try item("editor.menu.edit").title, "Done", "\(name): editing")
                 XCTAssertEqual(try bar("editor.edit").title, "Done", "\(name): editing, the pinned button")
@@ -374,22 +392,31 @@ final class MenuReachabilityTests: XCTestCase {
                 // Typed: Undo from the representative removes it, Redo restores it.
                 editor.textView.selectedRange = NSRange(location: (original as NSString).length, length: 0)
                 editor.textView.insertText("hoot")
-                settle()
+                waitFor("typing undo ready") {
+                    (editor.textView.text ?? "") == original + "hoot" && undoReady(true, false)
+                }
                 let typed = editor.textView.text ?? ""
                 XCTAssertEqual(typed, original + "hoot", "\(name): typing")
                 try states(true, false, "with typing to undo")
                 try item("editor.menu.undo").performWithSender(nil, target: nil)
-                settle()
+                waitFor("after Undo") {
+                    editor.textView.text == original && undoReady(false, true)
+                }
                 XCTAssertEqual(editor.textView.text, original, "\(name): Undo from the representative")
                 try states(false, true, "after Undo")
                 try item("editor.menu.redo").performWithSender(nil, target: nil)
-                settle()
+                waitFor("after Redo") {
+                    editor.textView.text == typed && undoReady(true, false)
+                }
                 XCTAssertEqual(editor.textView.text, typed, "\(name): Redo from the representative")
                 try states(true, false, "after Redo")
 
                 // Done: back to read mode, Undo and Redo disabled.
                 try item("editor.menu.edit").performWithSender(nil, target: nil)
-                settle()
+                waitFor("back in read mode") {
+                    !editor.textView.isEditable
+                        && (try? item("editor.menu.edit").title) == "Edit"
+                }
                 XCTAssertFalse(editor.textView.isEditable, "\(name): Done from the representative didn't leave editing")
                 XCTAssertEqual(try item("editor.menu.edit").title, "Edit", "\(name): back in read mode")
                 XCTAssertEqual(editor.textView.text, typed, "\(name): Done changed the text")

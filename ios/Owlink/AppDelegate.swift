@@ -51,8 +51,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // UI tests only (TestLaunch, -OwlinkUITestShortcutsKey): a hidden
         // key for Help › Keyboard Shortcuts, sent up the same responder
         // chain as the menu bar's command (HelpMenu.uiTestShortcutsKey).
-        if let key = HelpMenu.uiTestShortcutsKey() {
-            let group = UIMenu(options: .displayInline, children: [key])
+        // The same for Bookmark All Matches and Clear Bookmarks, whose F2
+        // chords did nothing when XCUITest sent them (MenuBar.uiTestBookmarkKeys).
+        let testKeys = [HelpMenu.uiTestShortcutsKey()].compactMap { $0 } + MenuBar.uiTestBookmarkKeys()
+        if !testKeys.isEmpty {
+            let group = UIMenu(options: .displayInline, children: testKeys)
             if builder.menu(for: .file) != nil {
                 builder.insertChild(group, atEndOfMenu: .file)
             } else {
