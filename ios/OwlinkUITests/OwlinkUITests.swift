@@ -82,7 +82,37 @@ final class OwlinkUITests: XCTestCase {
         }
     }
 
+    /// The file `-OwlinkFreshSample` published for the launch that began at
+    /// `since`: Documents/FreshSample-<uuid>/<name> in the app's data
+    /// container. The simulator shares the Mac's file system, so the test
+    /// finds it there (SIMULATOR_HOST_HOME is the Mac user's home).
+    func freshSampleFile(_ name: String, since: Date, udid: String? = ProcessInfo.processInfo.environment["SIMULATOR_UDID"],
+                         hostHome: String? = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]) throws -> URL {
+        let udid = try XCTUnwrap(udid, "SIMULATOR_UDID is not set")
+        let home = try XCTUnwrap(hostHome, "SIMULATOR_HOST_HOME is not set")
+        let apps = URL(fileURLWithPath: home).appendingPathComponent(
+            "Library/Developer/CoreSimulator/Devices/\(udid)/data/Containers/Data/Application")
+        let fm = FileManager.default
+        var found: [(URL, Date)] = []
+        for container in (try? fm.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)) ?? [] {
+            let docs = container.appendingPathComponent("Documents")
+            for dir in (try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? []
+            where dir.lastPathComponent.hasPrefix("FreshSample-") {
+                let file = dir.appendingPathComponent(name)
+                if let date = (try? fm.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date {
+                    found.append((file, date))
+                }
+            }
+        }
+        // The newest FreshSample file; it must be from this test's launch
+        // or later (the folder is created at launch, the save comes after).
+        let newest = try XCTUnwrap(found.max { $0.1 < $1.1 }, "no FreshSample-*/\(name) in \(apps.path)")
+        XCTAssertGreaterThanOrEqual(newest.1, since.addingTimeInterval(-2), "the newest FreshSample file is older than this launch")
+        return newest.0
+    }
+
     func testOpenEditSaveReopen() throws {
+        let started = Date()
         var app = launch("sample.swift", fresh: true)
         var tv = editor(app)
         XCTAssertTrue((tv.value as? String ?? "").contains("struct Owl"))
@@ -98,9 +128,20 @@ final class OwlinkUITests: XCTestCase {
         sleep(2)
         app.terminate()
 
+        // -OwlinkFreshSample saved into its own folder, so the file the
+        // edit went to is that one, not Documents/sample.swift. Read its
+        // bytes, then put them where a plain relaunch opens and reopen
+        // through the UI. A save that didn't happen fails both checks.
+        let saved = try freshSampleFile("sample.swift", since: started)
+        let bytes = try Data(contentsOf: saved)
+        XCTAssertTrue(String(decoding: bytes, as: UTF8.self).contains("// typed by the UI test"),
+                      "the edit wasn't saved to \(saved.path)")
+        let plain = saved.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("sample.swift")
+        try bytes.write(to: plain)
+
         app = launch("sample.swift", fresh: false)
         tv = editor(app)
-        XCTAssertTrue((tv.value as? String ?? "").contains("typed by the UI test"), "the edit wasn't saved")
+        XCTAssertTrue((tv.value as? String ?? "").contains("typed by the UI test"), "the saved file didn't reopen with the edit")
         XCTAssertTrue(app.buttons["editor.format"].label.contains("UTF-8"))
     }
 
