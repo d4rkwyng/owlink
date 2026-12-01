@@ -33,11 +33,12 @@ public struct BuiltInEngine: AIEngine {
     }
     #endif
     public var needsAddress: Bool { false }
+    /// The caveat on Intel Macs (`note` there).
+    public static let slowHardwareNote = "Slow on Intel Macs: the built-in model runs on the CPU here. Another Mac on your network will be much faster."
+
     public var note: String? {
         #if CEDRIC_BUILTIN
-        LlamaRuntime.isSlowHardware
-            ? "Slow on Intel Macs: the built-in model runs on the CPU here. Another Mac on your network will be much faster."
-            : nil
+        LlamaRuntime.isSlowHardware ? Self.slowHardwareNote : nil
         #else
         nil
         #endif

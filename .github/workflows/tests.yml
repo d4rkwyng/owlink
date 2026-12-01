@@ -195,3 +195,154 @@ jobs:
           path: build/ios-tests.xcresult
           retention-days: 7
           if-no-files-found: ignore
+
+  # The same unsigned release-config compile Scripts/release.sh uses
+  # (bundle-app.sh --no-sign --release --universal). Debug-config Tests
+  # define CEDRIC_CHECKS; this build does not, so a missing guard around a
+  # check-only API fails PR CI instead of the Release workflow after a tag.
+  release-config:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Toolchain
+        run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
+
+      # llama.cpp's XCFramework is a SwiftPM binary target (a 65 MB zip from
+      # github.com/ggml-org/llama.cpp releases). SwiftPM keeps downloaded
+      # binary artifacts in this global cache and reuses them on the next
+      # resolve without the network, so cache it, keyed on Package.swift
+      # (where the URL and checksum are pinned).
+      - name: Cache SwiftPM binary artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/artifacts
+          key: spm-artifacts-${{ runner.os }}-${{ hashFiles('Package.swift') }}
+
+      # The binary-target fetch has hung before (a stalled download, no
+      # error). Each try gets 5 minutes, then it is killed and retried.
+      - name: Resolve packages (timeout and retry)
+        timeout-minutes: 20
+        run: |
+          for i in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 300 swift package resolve; then
+              ls ~/Library/Caches/org.swift.swiftpm/artifacts || true
+              exit 0
+            fi
+            echo "::warning::swift package resolve: try $i failed or took over 5 minutes"
+            sleep 15
+          done
+          echo "::error::swift package resolve failed 3 times (the llama.cpp binary target?)"
+          exit 1
+
+      - name: Unsigned release-config build
+        run: Scripts/bundle-app.sh --no-sign --release --universal
+
+      # The release gate release.yml runs (release.sh's launch-check) on the
+      # same release-config app, so a prompt or hang at launch fails a PR
+      # instead of the Release workflow after a tag. Same command line and
+      # environment as release.sh:401. Only difference: release.yml signs
+      # with the Developer ID certificate; this job has no secrets, so the
+      # app is ad-hoc signed (an unsigned arm64 slice won't run on Apple
+      # silicon). The runner is a disposable VM, which is what the gate
+      # requires (it uses the account's real Application Support).
+      - name: Ad-hoc sign for the launch check (CI only)
+        run: Scripts/sign-adhoc.sh dist/Owlink.app
+
+      # The gate launches pass -OwlinkMoveToApplicationsSuppressed YES (the
+      # argument domain: that launch only). Show, in the log, that the
+      # runner's own defaults for Owlink don't get that key from it: the
+      # domain before and after, and the key itself read both times.
+      - name: Owlink defaults before the launch check
+        run: |
+          mkdir -p ci-launch
+          BID=$(plutil -extract CFBundleIdentifier raw dist/Owlink.app/Contents/Info.plist)
+          echo "bundle id: $BID"
+          { defaults read "$BID" 2>&1 || true; } | tee ci-launch/defaults-before.txt
+          echo "--- key OwlinkMoveToApplicationsSuppressed:"
+          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed >ci-launch/suppress-key-before.txt 2>&1; then
+            cat ci-launch/suppress-key-before.txt
+            echo "::error::the suppress key is already in the runner's defaults, the proof below would mean nothing"; exit 1
+          fi
+          cat ci-launch/suppress-key-before.txt
+
+      # Screenshots every 3 s while the launch check runs, and the windows
+      # System Events can see, so a prompt that stops Owlink from quitting
+      # is seen on the artifact, not guessed.
+      - name: Launch check (release gate)
+        run: |
+          mkdir -p ci-launch
+          (
+            for i in $(seq 1 60); do
+              screencapture -x -t jpg "ci-launch/shot-$(printf %02d "$i").jpg" 2>>ci-launch/screencapture.err || true
+              { date +%T; osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose background only is false)' 2>&1; } >> ci-launch/windows.txt || true
+              sleep 3
+            done
+          ) &
+          SHOTS=$!
+          set +e
+          env OWLINK_RELEASE_GATE=1 Scripts/launch-check.sh --release dist/Owlink.app --runs 5 --seconds 10 2>&1 | tee ci-launch/launch-check.log
+          rc=${PIPESTATUS[0]}
+          kill "$SHOTS" 2>/dev/null
+          exit "$rc"
+
+      - name: Owlink defaults after the launch check
+        run: |
+          BID=$(plutil -extract CFBundleIdentifier raw dist/Owlink.app/Contents/Info.plist)
+          { defaults read "$BID" 2>&1 || true; } | tee ci-launch/defaults-after.txt
+          echo "--- key OwlinkMoveToApplicationsSuppressed:"
+          if defaults read "$BID" OwlinkMoveToApplicationsSuppressed >ci-launch/suppress-key-after.txt 2>&1; then
+            cat ci-launch/suppress-key-after.txt
+            echo "::error::the launch argument wrote OwlinkMoveToApplicationsSuppressed into the runner's defaults"; exit 1
+          fi
+          cat ci-launch/suppress-key-after.txt
+          echo "--- defaults diff (before -> after; the app's own keys, if any):"
+          diff ci-launch/defaults-before.txt ci-launch/defaults-after.txt || true
+          echo "the suppress key is absent before and after: the argument domain wrote nothing"
+
+      # The same app without the argument must still ask: the gate above
+      # would pass if the prompt had silently vanished. One launch, no
+      # argument: the prompt's window has to be on screen (its Not Now
+      # button through accessibility) and is screenshotted; nothing is
+      # clicked, so nothing is saved, and the process is stopped by its pid.
+      - name: Without the argument the prompt appears
+        run: |
+          mkdir -p ci-prompt
+          env CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 dist/Owlink.app/Contents/MacOS/Cedric -ApplePersistenceIgnoreState YES >ci-prompt/stdout.txt 2>&1 &
+          pid=$!
+          found=no
+          for i in $(seq 1 30); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || { echo "Owlink exited early"; break; }
+            found=$(osascript -e 'tell application "System Events" to tell process "Cedric"' \
+                              -e 'set r to "no"' \
+                              -e 'repeat with w in windows' \
+                              -e 'if (exists button "Not Now" of w) then set r to "prompt"' \
+                              -e 'end repeat' \
+                              -e 'return r' \
+                              -e 'end tell' 2>&1 | tr -d '\n')
+            [ "$found" = prompt ] && break
+          done
+          echo "prompt probe: $found (after $i s)" | tee ci-prompt/probe.txt
+          sleep 1
+          screencapture -x -t jpg ci-prompt/prompt-shown.jpg || true
+          kill "$pid" 2>/dev/null || true
+          sleep 2
+          kill -9 "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          if [ "$found" != prompt ]; then
+            echo "::error::Owlink outside Applications did not show the Move to Applications prompt"
+            exit 1
+          fi
+
+      - name: Keep the launch check's screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: launch-check-${{ github.run_id }}
+          path: |
+            ci-launch/
+            ci-prompt/
+          if-no-files-found: ignore
+          retention-days: 14
