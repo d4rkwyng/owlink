@@ -14,3 +14,6 @@ __pycache__/
 .dd/
 ios/Vendor/
 !ios/Owlink.xcodeproj/
+
+# Spotlight marker from the worktree volume
+.metadata_never_index
