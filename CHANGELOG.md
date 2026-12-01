@@ -16,6 +16,9 @@ are its section below (`Scripts/changelog-section.sh`).
 ### Changed
 - Move to Trash in the sidebar no longer asks first: like Finder, it is undoable instead (⌘Z with the tree focused). The menu item is now "Move to Trash", without an ellipsis.
 
+### Fixed
+- **The folder sidebar no longer goes blank after an image tab.** Switching from an image, PDF or other viewer tab to a text tab could leave the sidebar's column empty until another folder was opened. It is now drawn in every tab.
+
 ## [0.6.3] - 2026-11-30
 
 ### Fixed
