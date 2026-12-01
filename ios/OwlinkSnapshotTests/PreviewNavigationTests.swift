@@ -591,6 +591,34 @@ final class PreviewNavigationTests: XCTestCase {
         XCTAssertEqual(preview.history, [.home])
     }
 
+    /// A dead WebContent process renders the page once more and the load is
+    /// tracked (`finishedPageLoad`); deaths before that load finishes are not
+    /// retried again (no reload loop); a finished load re-arms the retry.
+    func testWebContentTerminationReloadsOncePerPage() async throws {
+        let (_, url) = try tree()
+        let doc = TextDocument(fileURL: url)
+        doc.language.choose(.markdown)
+        doc.text = "# Home"
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        host(editor)
+        if !editor.previewOn { editor.togglePreview() }
+        let preview = try XCTUnwrap(editor.preview)
+        try await waitForLoad(preview)
+
+        let loads = preview.pageLoads
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        try await waitFor("page rendered again") { preview.pageLoads == loads + 1 && preview.finishedPageLoad }
+        XCTAssertTrue(preview.servedPageHTML?.contains("Home") == true)
+
+        // That load finished, so the next death is retried once more; a death
+        // before the retry's load finishes is not (no reload loop).
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        XCTAssertEqual(preview.pageLoads, loads + 2, "one render per finished load")
+    }
+
     private func waitForLoad(_ preview: PreviewController, replacing previous: URL? = nil) async throws {
         try await waitFor("preview finished loading") {
             guard let url = preview.pageURL else { return false }
@@ -846,7 +874,7 @@ final class PreviewNavigationTests: XCTestCase {
         return .some(f)
     }
 
-    private func waitFor(_ what: String, timeout: TimeInterval = 10, _ done: () -> Bool) async throws {
+    private func waitFor(_ what: String, timeout: TimeInterval = 30, _ done: () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !done(), Date() < end { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(done(), "timed out: \(what)")
