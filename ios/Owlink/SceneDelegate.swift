@@ -653,7 +653,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
     }
 
     func presentDocument(at url: URL, binaryOK: Bool = false, recovered: RecoveryRecord? = nil, reopening: Bool = false,
-                         expecting: Beneath.FileID? = nil) {
+                         expecting: Beneath.FileID? = nil, viewerChecked: Bool = false) {
         // Every way a reopen ends clears the hold on the recovery offer,
         // even with this browser gone, and a reopen that failed forgets
         // the record (and its security scope).
@@ -667,6 +667,18 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             }
         }
         if bringForwardIfOpenElsewhere(url) { finishReopen(false); return }
+        // What the Mac opens in a viewer tab (PDF, image, Office / iWork,
+        // .xlsx) opens in a read-only viewer; only the rest is text, and
+        // only an unknown binary among it gets the binary notice. A linked
+        // note (`expecting`), recovered text or Open Anyway is text already.
+        if !viewerChecked, !binaryOK, recovered == nil, expecting == nil {
+            FileViewer.present(url, over: self) { [weak self] shown in
+                if shown { finishReopen(true); return }
+                self?.presentDocument(at: url, binaryOK: binaryOK, recovered: recovered, reopening: reopening,
+                                      expecting: expecting, viewerChecked: true)
+            }
+            return
+        }
         DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: !reopening) { [weak self] outcome in
             guard let self else {
                 if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
