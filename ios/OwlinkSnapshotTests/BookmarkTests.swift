@@ -719,7 +719,9 @@ final class BookmarkTests: XCTestCase {
         // ^(a+)+$ against a long near-match backtracks without end.
         let text = "x\n" + String(repeating: "a", count: 40) + "!\n"
         let editor = editor(text)
-        editor.regexFind.timeLimitOverride = 0.2
+        // CI-runner budget: 0.2 s flakes under load (0.237 s seen); keep
+        // the runaway search short without a tight wall-clock assert.
+        editor.regexFind.timeLimitOverride = 1.0
         var said: [String] = []
         editor.announceAccessibility = { said.append($0) }
         let session = try await findSession(editor)

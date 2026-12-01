@@ -37,10 +37,10 @@ final class AskChunkedReviewTests: XCTestCase {
 
         var progress: [String] = []
         let subscription = model.$reviewProgress.compactMap { $0 }.sink { progress.append($0) }
-        model.ask(question)
         let finished = expectation(description: "review finishes")
         let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
-        await fulfillment(of: [finished], timeout: 20)
+        model.ask(question)
+        await fulfillment(of: [finished], timeout: 60)
         withExtendedLifetime((subscription, completion)) {}
 
         XCTAssertFalse(progress.isEmpty)

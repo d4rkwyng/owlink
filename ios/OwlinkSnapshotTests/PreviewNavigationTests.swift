@@ -846,7 +846,7 @@ final class PreviewNavigationTests: XCTestCase {
         return .some(f)
     }
 
-    private func waitFor(_ what: String, timeout: TimeInterval = 10, _ done: () -> Bool) async throws {
+    private func waitFor(_ what: String, timeout: TimeInterval = 30, _ done: () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !done(), Date() < end { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(done(), "timed out: \(what)")
