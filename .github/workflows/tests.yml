@@ -190,6 +190,7 @@ jobs:
             -derivedDataPath build/dd \
             -resultBundlePath build/ios-tests.xcresult \
             -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
+            # Retries apply to XCTest only; Swift Testing failures (the CedricAI/CedricCore suites) are not retried — keep those tests load-tolerant.
             -retry-tests-on-failure -test-iterations 3 \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
