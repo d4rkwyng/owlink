@@ -1,26 +1,41 @@
 import CoreServices
 import Foundation
+import CedricCore
 
 /// FSEvents on the folder sidebar's root (plan-0.2.0.md §6). Directory
 /// level only (no per-file events): enough to know which folder changed,
 /// coalesced by a 0.3 s latency. Runs only while a folder is open and the
 /// sidebar shows; `stop()` (or deinit) ends the stream.
 final class FolderWatcher: @unchecked Sendable {
-    enum Change: Sendable {
-        /// The contents of this folder (a real path) changed.
-        case folder(String)
-        /// Events were dropped or coalesced under this folder: re-list
-        /// everything loaded below it.
-        case subtree(String)
-        /// The root itself was moved or deleted.
-        case rootChanged
-    }
+    typealias Change = FolderEvent
 
     let root: String
     private var stream: FSEventStreamRef?
     /// What the C callback gets: the handler, retained by the stream's
     /// context until the stream is gone (never `self`, which may be going).
-    private final class Box { let handler: @Sendable ([Change]) -> Void; init(_ h: @escaping @Sendable ([Change]) -> Void) { handler = h } }
+    /// Batches that came while the main thread was busy are gathered here
+    /// and handed over once, coalesced (`FolderEvents.coalesce`).
+    private final class Box: @unchecked Sendable {
+        let handler: @Sendable ([Change]) -> Void
+        private let lock = NSLock()
+        private var pending: [Change] = []
+        init(_ h: @escaping @Sendable ([Change]) -> Void) { handler = h }
+        func add(_ changes: [Change]) {
+            lock.lock()
+            let first = pending.isEmpty
+            pending += changes
+            lock.unlock()
+            guard first else { return }
+            DispatchQueue.main.async { [self] in
+                lock.lock()
+                let all = pending
+                pending = []
+                lock.unlock()
+                let merged = FolderEvents.coalesce(all)
+                if !merged.isEmpty { handler(merged) }
+            }
+        }
+    }
     private var box: Unmanaged<Box>?
     private let queue = DispatchQueue(label: "cedric.folder-watcher", qos: .utility)
     private let handler: @Sendable ([Change]) -> Void
@@ -57,8 +72,7 @@ final class FolderWatcher: @unchecked Sendable {
                 }
             }
             guard !changes.isEmpty else { return }
-            let h = me.handler
-            DispatchQueue.main.async { h(changes) }
+            me.add(changes)
         }
         guard let s = FSEventStreamCreate(nil, callback, &ctx, [root] as CFArray,
                                           FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, FSEventStreamCreateFlags(flags)) else {

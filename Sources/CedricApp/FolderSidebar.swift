@@ -107,6 +107,10 @@ extension AppDelegate {
         }
         s.onRename = { [weak self] old, new, directory in self?.folderItemRenamed(old, to: new, directory: directory) }
         s.onTrash = { [weak self] url, directory in self?.folderItemTrashed(url, directory: directory) }
+        // A drag in the tree (and its undo): open tabs follow, unsaved edits kept.
+        s.onMove = { [weak self] steps in
+            for st in steps { self?.folderItemRenamed(st.source, to: st.destination, directory: st.isDirectory) }
+        }
         s.onPrepareFileOperation = { [weak self] in self?.finishRestore() }
         s.onFindInFolder = { [weak self] dir in
             guard let self else { return }
@@ -310,14 +314,41 @@ extension AppDelegate {
 
 /// The outline view: Return opens the selected file (or toggles a folder);
 /// a right click selects the row under it before the context menu.
+/// 0.6.4: ⌘⌫ moves the selection to the Trash, Space shows it in Quick
+/// Look, ⌘F goes to the filter field, and ⌘Z undoes the tree's own file
+/// operations (its own undo manager, apart from the text's).
 @MainActor
 final class FolderOutlineView: NSOutlineView {
     var onReturn: (() -> Void)?
+    var onTrash: (() -> Void)?
+    var onQuickLook: (() -> Void)?
+    var onFind: (() -> Void)?
+    /// The sidebar's file operations (trash, rename, move), apart from the text's undo.
+    var fileUndo: UndoManager?
+
+    override var undoManager: UndoManager? { fileUndo ?? super.undoManager }
 
     override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.keyCode == 36 || event.keyCode == 76 { onReturn?(); return }
+        if event.keyCode == 51 && mods == .command { onTrash?(); return }
+        if event.keyCode == 49 && mods.isEmpty, let onQuickLook { onQuickLook(); return }
         super.keyDown(with: event)
     }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command, event.charactersIgnoringModifiers == "f", window?.firstResponder === self, let onFind {
+            onFind()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    // Quick Look (QuickLookUI is loaded on first use: FolderQuickLook).
+    @objc func acceptsPreviewPanelControl(_ panel: AnyObject?) -> Bool { FolderQuickLook.source != nil }
+    @objc func beginPreviewPanelControl(_ panel: AnyObject?) { FolderQuickLook.begin(panel) }
+    @objc func endPreviewPanelControl(_ panel: AnyObject?) { FolderQuickLook.end(panel) }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = self.row(at: convert(event.locationInWindow, from: nil))
@@ -333,7 +364,7 @@ final class FolderOutlineView: NSOutlineView {
 /// changed and the rows are inserted/removed in place (expansion and
 /// selection kept).
 @MainActor
-final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
+final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSTextFieldDelegate, NSSearchFieldDelegate {
     /// The one sidebar (nil until a folder is opened).
     static var shared: FolderSidebar?
     /// A folder from the session whose sidebar was hidden: nothing built.
@@ -383,9 +414,28 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     var onRename: ((URL, URL, Bool) -> Void)?
     var onTrash: ((URL, Bool) -> Void)?
     var onPrepareFileOperation: (() -> Void)?
-    private var renamingNode: FolderNode?
+    var renamingNode: FolderNode?
+    /// Undo for the tree's file operations (trash, rename, move, copy).
+    let fileUndo = UndoManager()
+    var onMove: (([FolderMove.Step]) -> Void)?
+    /// The filter field (0.6.4) and what it shows.
+    let filterField = NSSearchField()
+    let filterStatus = NSTextField(labelWithString: "")
+    /// The filter's tree while the field has text; nil shows the folder.
+    var filterResult: FolderFilterResult?
+    /// Every name below the root, read on the first keystroke (FolderIndex).
+    var filterIndex: FolderIndex?
+    var indexBuilding = false
+    var indexStale = false
+    var filterGeneration = 0
+    var expandedBeforeFilter: [String]?
+    let filterQueue = DispatchQueue(label: "cedric.folder-filter", qos: .userInitiated)
+    /// Keystroke to rows shown, last filter (the explorer check reads it).
+    var lastFilterMs: Double = 0
+    var filterStarted: Double = 0
+    var onFiltered: (() -> Void)?
     /// Selected when the root is first listed (Open Enclosing Folder).
-    fileprivate var folderOpenPath: (() -> String?)?
+    var folderOpenPath: (() -> String?)?
     var pendingReveal: URL?
     /// Hidden items shown after being created or renamed here.
     private var revealedHiddenURLs = Set<URL>()
@@ -451,8 +501,10 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.style = .sourceList
-        outline.rowHeight = 20
-        outline.indentationPerLevel = 12
+        // Finder's list: 16 pt icons on 22 pt rows, a 13 pt name.
+        outline.rowHeight = 22
+        outline.indentationPerLevel = 14
+        outline.autoresizesOutlineColumn = false
         outline.backgroundColor = .clear
         outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outline.dataSource = self
@@ -461,6 +513,15 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         outline.action = #selector(clicked(_:))
         outline.doubleAction = #selector(doubleClicked(_:))
         outline.onReturn = { [weak self] in self?.activateSelection() }
+        outline.onTrash = { [weak self] in self?.trashItem(nil) }
+        outline.onQuickLook = { [weak self] in self?.toggleQuickLook() }
+        outline.onFind = { [weak self] in self?.focusFilter() }
+        outline.fileUndo = fileUndo
+        outline.allowsMultipleSelection = true
+        outline.registerForDraggedTypes([.fileURL])
+        outline.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
+        outline.setDraggingSourceOperationMask([.copy, .generic, .link], forLocal: false)
+        outline.draggingDestinationFeedbackStyle = .sourceList
         outline.setAccessibilityLabel(String(localized: "Folder"))
         let menu = NSMenu()
         menu.delegate = self
@@ -470,10 +531,26 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        filterField.placeholderString = String(localized: "Filter")
+        filterField.setAccessibilityLabel(String(localized: "Filter Files"))
+        filterField.controlSize = .small
+        filterField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        filterField.sendsSearchStringImmediately = true
+        filterField.sendsWholeSearchString = false
+        filterField.target = self
+        filterField.action = #selector(filterChanged(_:))
+        filterField.delegate = self
+        filterField.identifier = .init("folder-filter")
+        filterStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        filterStatus.textColor = .secondaryLabelColor
+        filterStatus.lineBreakMode = .byTruncatingTail
+        filterStatus.isHidden = true
         addSubview(title)
         addSubview(actions)
         addSubview(close)
         addSubview(scroll)
+        addSubview(filterStatus)
+        addSubview(filterField)
     }
 
     override func layout() {
@@ -483,7 +560,13 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         let actions = subviews.first { $0.identifier?.rawValue == "folder-actions" }
         actions?.frame = NSRect(x: bounds.width - 50, y: 5, width: 20, height: 20)
         title.frame = NSRect(x: 10, y: 7, width: max(0, bounds.width - 64), height: 16)
-        scroll.frame = NSRect(x: 0, y: 28, width: bounds.width, height: max(0, bounds.height - 28))
+        // The filter field at the bottom, as in Xcode's navigators; a status
+        // line above it only while filtering.
+        let fieldH: CGFloat = 22, bottom: CGFloat = fieldH + 12
+        let statusH: CGFloat = filterStatus.isHidden ? 0 : 18
+        filterField.frame = NSRect(x: 8, y: bounds.height - fieldH - 6, width: max(0, bounds.width - 16), height: fieldH)
+        filterStatus.frame = NSRect(x: 10, y: bounds.height - bottom - statusH, width: max(0, bounds.width - 20), height: statusH)
+        scroll.frame = NSRect(x: 0, y: 28, width: bounds.width, height: max(0, bounds.height - 28 - bottom - statusH))
         outline.tableColumns.first?.width = scroll.contentSize.width
     }
 
@@ -542,6 +625,11 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         if superview !== split {
             tracksWidth = false
             undock()
+            // QA 2026-12-01 (B2): a viewer tab's split (inside a stack view,
+            // Auto Layout) turns our autoresizing-mask constraints off; in a
+            // text tab's split (frames) that left the sidebar at 0 × 0, a
+            // blank column. Frames again before docking anywhere.
+            translatesAutoresizingMaskIntoConstraints = true
             split.insertArrangedSubview(self, at: 0)
             split.adjustSubviews()
             split.setHoldingPriority(.init(260), forSubviewAt: 0)
@@ -573,6 +661,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         watcher = nil
         quickOpen?.markStale()
         wikiNotes?.markAllDirty()
+        // No stream while hidden: the names read for the filter may go stale.
+        if filterIndex != nil { indexStale = true }
         let w = window
         undock()
         if let w, let tab = (NSApp.delegate as? AppDelegate)?.tabs.first(where: { $0.window === w }) { w.makeFirstResponder(tab.textView) }
@@ -582,6 +672,9 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     func close() {
         hide()
         onListed = nil
+        filterGeneration += 1
+        filterIndex = nil
+        FolderQuickLook.closeIfShowing(self)
     }
 
     private func undock() {
@@ -640,6 +733,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             var entries: [FolderEntry] = []
             var failure: String?
             do { entries = try FolderTree.list(url, showHidden: hidden, ignore: ignore, revealed: revealed) } catch { failure = error.localizedDescription }
+            // The rows' Finder icons, drawn here so they are ready when the rows are.
+            FolderIcons.shared.warm(entries, in: url)
             let result = MainBox(value: (entries, failure))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -651,31 +746,45 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         }
     }
 
-    private func isInTree(_ node: FolderNode) -> Bool {
+    /// The root of the tree `node` is in (the folder's, or the filter's),
+    /// or nil if it was dropped from its tree.
+    private func treeRoot(_ node: FolderNode) -> FolderNode? {
         var n = node
         while let p = n.parent {
-            guard p.children?.contains(where: { $0 === n }) == true else { return false }
+            guard p.children?.contains(where: { $0 === n }) == true else { return nil }
             n = p
         }
-        return n === root
+        return n === root || n === filterResult?.root ? n : nil
     }
 
+    /// The tree the outline shows: the filter's while filtering, else the folder's.
+    var shownRoot: FolderNode { filterResult?.root ?? root }
+
     private func apply(_ entries: [FolderEntry], to node: FolderNode) {
-        guard isInTree(node) else { return }
+        guard let top = treeRoot(node) else { return }
+        let shown = top === shownRoot
         let wasLoaded = node.isLoaded
+        // The row the node is shown in, and whether its children are that
+        // row's (auto-folded chains, FolderCompact.swift).
+        let headBefore = node.compactHead
+        let wasTail = headBefore.compactTail === node
+        let foldedBefore = node.foldsChild
         let diff = node.apply(entries)
-        let item: Any? = node === root ? nil : node
-        if !wasLoaded {
-            if node === root { outline.reloadData() } else { outline.reloadItem(node, reloadChildren: true) }
-        } else if !diff.isEmpty {
-            outline.beginUpdates()
-            if !diff.removed.isEmpty { outline.removeItems(at: IndexSet(diff.removed), inParent: item, withAnimation: []) }
-            if !diff.inserted.isEmpty { outline.insertItems(at: IndexSet(diff.inserted), inParent: item, withAnimation: []) }
-            outline.endUpdates()
-        }
-        // Kept rows whose flags changed (a .gitignore edited): redrawn in place.
-        if wasLoaded, let children = node.children {
-            for i in diff.changed where i < children.count { outline.reloadItem(children[i], reloadChildren: false) }
+        if shown {
+            let item: Any? = headBefore === top ? nil : headBefore
+            let structural = !wasLoaded || !wasTail || foldedBefore || node.foldsChild || node.compactHead !== headBefore
+            if structural {
+                if item == nil { outline.reloadData() } else { outline.reloadItem(item, reloadChildren: true) }
+            } else if !diff.isEmpty {
+                outline.beginUpdates()
+                if !diff.removed.isEmpty { outline.removeItems(at: IndexSet(diff.removed), inParent: item, withAnimation: []) }
+                if !diff.inserted.isEmpty { outline.insertItems(at: IndexSet(diff.inserted), inParent: item, withAnimation: []) }
+                outline.endUpdates()
+            }
+            // Kept rows whose flags changed (a .gitignore edited): redrawn in place.
+            if wasLoaded, !structural, let children = node.children {
+                for i in diff.changed where i < children.count { outline.reloadItem(children[i], reloadChildren: false) }
+            }
         }
         listings += 1
         // Restoring: the folders that were expanded, top-down, as their parents land.
@@ -685,9 +794,14 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
                 let rel = base.isEmpty ? c.name : base + "/" + c.name
                 if let i = pendingExpand.firstIndex(of: rel) {
                     pendingExpand.remove(at: i)
-                    outline.expandItem(c)
+                    if top === shownRoot { outline.expandItem(c.compactHead) } else if !c.isLoaded { load(c) }
                 }
             }
+        }
+        // A chain that grew under an open row: list its new last folder.
+        if top === shownRoot {
+            let head = node.compactHead, tail = head.compactTail
+            if tail !== node, !tail.isLoaded, !tail.isLoading, head === top || outline.isItemExpanded(head) { load(tail) }
         }
         if folderOpenPath != nil { revealFolderOpenTarget() }
         if let u = pendingReveal, u.deletingLastPathComponent().standardizedFileURL == node.url.standardizedFileURL,
@@ -709,6 +823,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     func handle(_ changes: [FolderWatcher.Change]) {
         wikiNotes?.handle(changes)
         quickOpen?.handle(changes)
+        filterIndexChanged()
         guard isShown, root.isLoaded else { return }
         // A .gitignore (or info/exclude) may have changed: read them again,
         // as each folder is listed again.
@@ -756,10 +871,17 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
 
     var sessionState: SessionFolder {
         // Not a link that loops (it lists nothing).
-        let expanded = root.loadedFolders.dropFirst().filter { $0.loadError == nil && outline.isItemExpanded($0) }.map(relativePath)
+        let expanded = expandedBeforeFilter ?? expandedPaths()
         return SessionFolder(path: rootURL.path, visible: isShown, width: Double(width),
                              expanded: expanded.isEmpty ? nil : Array(expanded.prefix(SessionFolder.expandedLimit)),
                              showHidden: showHidden ? true : nil)
+    }
+
+    /// The folders shown open: each loaded folder whose row is expanded
+    /// (a folder folded into a row is open with it).
+    func expandedPaths() -> [String] {
+        guard filterResult == nil else { return expandedBeforeFilter ?? [] }
+        return root.loadedFolders.dropFirst().filter { $0.loadError == nil && outline.isItemExpanded($0.compactHead) }.map(relativePath)
     }
 
     // MARK: Selection
@@ -779,8 +901,11 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             guard let child = node.child(named: part) else { folderOpenPath = nil; return }
             node = child
             if child.isDirectory {
-                outline.expandItem(child)
-                if child.isLoading { return }
+                outline.expandItem(child.compactHead)
+                if !child.isLoaded {
+                    if !child.isLoading { load(child) }
+                    return
+                }
             }
         }
         folderOpenPath = nil
@@ -791,20 +916,29 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     /// folder is expanded for it).
     func reveal(_ url: URL?) {
         guard let url, let rel = FolderTree.relativePath(of: url.standardizedFileURL, in: rootURL), !rel.isEmpty,
-              let n = root.descendant(rel) else { return }
-        let row = outline.row(forItem: n)
+              let n = shownRoot.descendant(rel) else { return }
+        let row = outline.row(forItem: n.compactHead)
         guard row >= 0, outline.selectedRow != row else { return }
         outline.selectRowIndexes([row], byExtendingSelection: false)
         outline.scrollRowToVisible(row)
     }
 
+    /// The selected row's item (for a folded chain, its last folder: the
+    /// one whose contents the row shows, where New File goes).
     var selectedNode: FolderNode? {
         let row = outline.selectedRow
-        return row >= 0 ? outline.item(atRow: row) as? FolderNode : nil
+        return row >= 0 ? (outline.item(atRow: row) as? FolderNode)?.compactTail : nil
     }
 
-    /// Single click: a file opens in a tab (or its tab is selected).
+    /// Every selected row's item (chains: their last folder).
+    var selectedNodes: [FolderNode] {
+        outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? FolderNode)?.compactTail }
+    }
+
+    /// Single click: a file opens in a tab (or its tab is selected). A
+    /// ⌘- or ⇧-click only selects, as in Finder.
     @objc func clicked(_ sender: Any?) {
+        if let e = NSApp.currentEvent, !e.modifierFlags.intersection([.command, .shift]).isEmpty { return }
         let row = outline.clickedRow
         guard row >= 0, let n = outline.item(atRow: row) as? FolderNode, !n.isDirectory else { return }
         SidebarOpenTrace.clicked(n.url)
@@ -824,6 +958,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         toggleOrOpen(n)
     }
 
+    /// `n`: a row's item (a chain's head).
     private func toggleOrOpen(_ n: FolderNode) {
         if n.isDirectory {
             if outline.isItemExpanded(n) { outline.collapseItem(n) } else { outline.expandItem(n) }
@@ -851,14 +986,21 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         }
         add(String(localized: "New File…"), #selector(newFile(_:)))
         add(String(localized: "New Folder…"), #selector(newFolder(_:)))
-        if n != nil {
+        if let n {
             add(String(localized: "Rename"), #selector(renameItem(_:)))
-            add(String(localized: "Move to Trash…"), #selector(trashItem(_:)))
+            add(String(localized: "Move to Trash"), #selector(trashItem(_:)))
+            menu.items.last?.representedObject = nil
             menu.addItem(.separator())
+            if !n.isDirectory {
+                let openWith = NSMenuItem(title: String(localized: "Open With"), action: nil, keyEquivalent: "")
+                openWith.submenu = openWithMenu(for: n.url)
+                menu.addItem(openWith)
+            }
+            add(String(localized: "Quick Look"), #selector(quickLookItem(_:)))
             add(String(localized: "Reveal in Finder"), #selector(revealInFinder(_:)))
             add(String(localized: "Open in Terminal Here"), #selector(openInTerminal(_:)))
             // A file below the root: its own folder as the sidebar's root.
-            if let n, !n.isDirectory, n.url.deletingLastPathComponent().standardizedFileURL.path != rootURL.standardizedFileURL.path {
+            if !n.isDirectory, n.url.deletingLastPathComponent().standardizedFileURL.path != rootURL.standardizedFileURL.path {
                 add(String(localized: "Open Enclosing Folder"), #selector(openEnclosing(_:)))
             }
             add(String(localized: "Copy Path"), #selector(copyPath(_:)))
@@ -901,7 +1043,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
                     menuItem.target = NSApp.delegate
                 } else {
                     menuItem.target = self
-                    menuItem.representedObject = selectedNode ?? root
+                    // Trash takes the whole selection.
+                    menuItem.representedObject = command == .moveToTrash ? nil : selectedNode ?? root
                 }
                 headerMenu.addItem(menuItem)
             }
@@ -913,7 +1056,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         case .newFile: String(localized: "New File…")
         case .newFolder: String(localized: "New Folder…")
         case .rename: String(localized: "Rename")
-        case .moveToTrash: String(localized: "Move to Trash…")
+        case .moveToTrash: String(localized: "Move to Trash")
         case .revealInFinder: String(localized: "Reveal in Finder")
         case .openInTerminal: String(localized: "Open in Terminal Here")
         case .openEnclosingFolder: String(localized: "Open Enclosing Folder")
@@ -950,7 +1093,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         ((sender as? NSMenuItem)?.representedObject as? FolderNode) ?? selectedNode ?? root
     }
 
-    private func showError(_ error: Error) {
+    func showError(_ error: Error) {
         NSAlert(error: error).runModal()
     }
 
@@ -998,18 +1141,26 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             revealedHiddenURLs.insert(url.standardizedFileURL)
         }
         folderOpenPath = nil
-        pendingReveal = url
-        if parent !== root { outline.expandItem(parent) }
-        load(parent)
         quickOpen?.markStale()
+        // While filtering, the filter runs again on the new names.
+        if filterResult != nil {
+            reloadParent(of: url)
+            return
+        }
+        pendingReveal = url
+        if parent !== root { outline.expandItem(parent.compactHead) }
+        load(parent)
     }
 
     @objc func renameItem(_ sender: Any?) {
         let node = target(sender)
-        guard node !== root, let row = (0..<outline.numberOfRows).first(where: { outline.item(atRow: $0) as? FolderNode === node }),
+        let row = outline.row(forItem: node.compactHead)
+        guard node !== root, node !== filterResult?.root, row >= 0,
               let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
               let field = cell.textField else { NSSound.beep(); return }
         renamingNode = node
+        // A folded row (a/b/c) renames its last folder: only that name is edited.
+        field.stringValue = node.name
         field.isEditable = true
         field.isSelectable = true
         field.selectText(nil)
@@ -1018,52 +1169,45 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, let node = renamingNode else { return }
+        guard let field = notification.object as? NSTextField, field !== filterField, let node = renamingNode else { return }
         renamingNode = nil
         field.isEditable = false
         field.isSelectable = false
-        defer { field.stringValue = node.name }
+        let label = node.compactHead.compactName
+        defer { field.stringValue = label }
         if (notification.userInfo?["NSTextMovement"] as? Int) == NSCancelTextMovement { return }
         guard let parent = node.parent else { return }
         do {
             try checkVisibleName(field.stringValue)
             onPrepareFileOperation?()
-            let new = try FolderActions.rename(node.url, name: field.stringValue)
-            guard new.path != node.url.path else { return }
-            revealedHiddenURLs.remove(node.url.standardizedFileURL)
-            onRename?(node.url, new, node.isDirectory)
+            let old = node.url
+            let new = try FolderActions.rename(old, name: field.stringValue)
+            guard new.path != old.path else { return }
+            revealedHiddenURLs.remove(old.standardizedFileURL)
+            onRename?(old, new, node.isDirectory)
+            registerUndoMove([FolderMove.Step(source: old, destination: new, isDirectory: node.isDirectory)],
+                             name: String(localized: "Rename"))
             revealAfterChange(new, in: parent)
         } catch { showError(error) }
     }
 
+    /// Move to Trash (⌘⌫, the menus): the selected rows (or the row a
+    /// menu was opened on), at once and undoable (⌘Z in the tree puts them
+    /// back), as Finder does. Never a permanent delete.
     @objc func trashItem(_ sender: Any?) {
-        let node = target(sender)
-        guard node !== root else { NSSound.beep(); return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(localized: "Move “\(node.name)” to Trash?")
-        alert.informativeText = String(localized: "You can put it back from the Trash.")
-        alert.addButton(withTitle: String(localized: "Move to Trash"))
-        alert.buttons[0].hasDestructiveAction = true
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        onPrepareFileOperation?()
-        let url = node.url, directory = node.isDirectory
-        let parentURL = url.deletingLastPathComponent()
-        NSWorkspace.shared.recycle([url]) { [self] moved, error in
-            MainActor.assumeIsolated {
-                guard moved[url] != nil else {
-                    self.showError(error ?? NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
-                                                    userInfo: [NSLocalizedDescriptionKey: String(localized: "The item could not be moved to Trash.")]))
-                    return
-                }
-                self.onTrash?(url, directory)
-                self.quickOpen?.markStale()
-                if let rel = FolderTree.relativePath(of: parentURL, in: self.rootURL),
-                   let parent = self.root.descendant(rel) { self.load(parent) }
-                if let error { self.showError(error) }
-            }
-        }
+        var nodes = ((sender as? NSMenuItem)?.representedObject as? FolderNode).map { [$0] } ?? selectedNodes
+        nodes = nodes.filter { $0 !== root && $0 !== filterResult?.root }
+        // A folder and something inside it: the folder covers it.
+        nodes = nodes.filter { n in !nodes.contains { $0 !== n && $0.isDirectory && FolderTree.relativePath(of: n.url, in: $0.url) != nil } }
+        guard !nodes.isEmpty else { NSSound.beep(); return }
+        trash(nodes.map { (url: $0.url, directory: $0.isDirectory) })
+    }
+
+    /// Lists again the loaded folder holding `url`, if any.
+    func reloadParent(of url: URL) {
+        if let rel = FolderTree.relativePath(of: url.deletingLastPathComponent(), in: rootURL),
+           let parent = root.descendant(rel), parent.isLoaded { load(parent) }
+        if filterResult != nil { filterIndexChanged() }
     }
 
     @objc func revealInFinder(_ sender: Any?) {
@@ -1114,23 +1258,35 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
 
     // MARK: Data source
 
+    // Each row's item is a chain's head (FolderCompact.swift); its
+    // children are its last folder's.
+
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        ((item as? FolderNode) ?? root).children?.count ?? 0
+        ((item as? FolderNode)?.compactTail ?? shownRoot).children?.count ?? 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        ((item as? FolderNode) ?? root).children![index]
+        ((item as? FolderNode)?.compactTail ?? shownRoot).children![index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         // A loop link or an unreadable folder: listed once, nothing to open.
-        guard let n = item as? FolderNode else { return false }
+        guard let n = (item as? FolderNode)?.compactTail else { return false }
         return n.isDirectory && n.loadError == nil
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
-        guard let n = notification.userInfo?["NSObject"] as? FolderNode, !n.isLoaded else { return }
+        guard let n = (notification.userInfo?["NSObject"] as? FolderNode)?.compactTail, !n.isLoaded, !n.isLoading else { return }
         load(n)
+    }
+
+    /// Type-select: the row's name as shown.
+    func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+        (item as? FolderNode)?.compactName
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        FolderQuickLook.selectionChanged(self)
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) { onChange?() }
@@ -1146,7 +1302,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             let text = NSTextField(labelWithString: "")
             text.delegate = self
             text.lineBreakMode = .byTruncatingMiddle
-            text.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+            text.font = .systemFont(ofSize: NSFont.systemFontSize)
             for v in [image, text] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; c.addSubview(v) }
             c.imageView = image
             c.textField = text
@@ -1161,15 +1317,21 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             ])
             return c
         }()
-        let symbol = n.entry.isSymlink ? "link" : n.isDirectory ? "folder" : "doc"
-        cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        cell.imageView?.contentTintColor = n.isDirectory ? .controlAccentColor : .secondaryLabelColor
-        cell.textField?.stringValue = n.name
+        // Finder's icon for the item (FolderIcons: by type, drawn off the
+        // main thread; a row whose icon isn't ready yet gets it when it is).
+        let tail = n.compactTail
+        cell.imageView?.image = FolderIcons.shared.icon(for: tail.entry, at: tail.url) { [weak outlineView, weak n] image in
+            guard let outlineView, let n else { return }
+            let r = outlineView.row(forItem: n)
+            if r >= 0, let c = outlineView.view(atColumn: 0, row: r, makeIfNecessary: false) as? NSTableCellView { c.imageView?.image = image }
+        }
+        cell.textField?.stringValue = n.compactName
         // Git-ignored: dimmed further than a hidden file.
-        cell.textField?.textColor = n.entry.isIgnored ? .tertiaryLabelColor
-            : n.entry.isHidden || n.loadError != nil ? .secondaryLabelColor : .labelColor
-        cell.imageView?.alphaValue = n.entry.isIgnored ? 0.45 : 1
-        cell.toolTip = n.loadError.map { "\(n.url.path)\n\($0)" } ?? n.url.path
+        cell.textField?.textColor = tail.entry.isIgnored ? .tertiaryLabelColor
+            : tail.entry.isHidden || tail.loadError != nil ? .secondaryLabelColor : .labelColor
+        cell.imageView?.alphaValue = tail.entry.isIgnored ? 0.45 : tail.entry.isHidden ? 0.7 : 1
+        cell.toolTip = tail.loadError.map { "\(tail.url.path)\n\($0)" } ?? tail.url.path
+        cell.setAccessibilityLabel(n.compactName)
         return cell
     }
 }

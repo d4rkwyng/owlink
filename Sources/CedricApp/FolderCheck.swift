@@ -152,7 +152,7 @@ extension DevChecks {
                 }
                 expect(actions.accessibilityLabel() == String(localized: "Folder Actions") &&
                        actions.toolTip == String(localized: "Folder Actions"), "folder-actions has a VoiceOver label and tooltip")
-                let expectedMenu = ["", "New File…", "New Folder…", "|", "Rename", "Move to Trash…", "|",
+                let expectedMenu = ["", "New File…", "New Folder…", "|", "Rename", "Move to Trash", "|",
                                     "Reveal in Finder", "Open in Terminal Here", "Open Enclosing Folder", "Copy Path", "Find in Folder…", "|",
                                     "Refresh", "Collapse All", "|", "Show Hidden Files", "|", "Open Folder…", "|", "Close Folder"]
                 @MainActor func checkMenu(_ name: String) {
@@ -164,7 +164,7 @@ extension DevChecks {
                 s.outline.deselectAll(nil)
                 checkMenu("header menu titles and separators")
                 expect(enabled("New File…") == true && enabled("New Folder…") == true && enabled("Rename") == false &&
-                       enabled("Move to Trash…") == false && enabled("Reveal in Finder") == true &&
+                       enabled("Move to Trash") == false && enabled("Reveal in Finder") == true &&
                        enabled("Open Enclosing Folder") == false && enabled("Copy Path") == true &&
                        enabled("Find in Folder…") == true && enabled("Refresh") == true &&
                        enabled("Collapse All") == false && enabled("Open Folder…") == true &&
@@ -172,11 +172,11 @@ extension DevChecks {
                        "header menu enablement with no selected row")
                 s.outline.selectRowIndexes([row("alpha.txt")], byExtendingSelection: false)
                 s.updateHeaderMenu()
-                expect(enabled("Rename") == true && enabled("Move to Trash…") == true && enabled("Open Enclosing Folder") == false,
+                expect(enabled("Rename") == true && enabled("Move to Trash") == true && enabled("Open Enclosing Folder") == false,
                        "a root file enables Rename and Trash, not Open Enclosing Folder")
                 s.outline.selectRowIndexes([row("docs")], byExtendingSelection: false)
                 s.updateHeaderMenu()
-                expect(enabled("Rename") == true && enabled("Move to Trash…") == true && enabled("Open Enclosing Folder") == false,
+                expect(enabled("Rename") == true && enabled("Move to Trash") == true && enabled("Open Enclosing Folder") == false,
                        "a selected folder enables Rename and Trash, not Open Enclosing Folder")
                 s.outline.deselectAll(nil)
                 listingsBeforeRefresh = s.listings
