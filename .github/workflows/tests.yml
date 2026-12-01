@@ -196,6 +196,37 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO
 
+      # Retries keep one slow runner from failing the job, but a test that
+      # needed one is still a flake. List them as warnings and in the job
+      # summary so they don't go silent.
+      - name: List tests that needed a retry
+        if: always()
+        run: |
+          [ -d build/ios-tests.xcresult ] || { echo "no result bundle"; exit 0; }
+          xcrun xcresulttool get test-results tests --path build/ios-tests.xcresult > build/ios-tests.json || exit 0
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open("build/ios-tests.json"))
+          retried = []
+          def walk(node, path):
+              kind = node.get("nodeType")
+              name = node.get("name", "")
+              if kind == "Test Case":
+                  reps = [c for c in node.get("children", []) if c.get("nodeType") == "Repetition"]
+                  if len(reps) > 1:
+                      retried.append((path + "/" + name, len(reps), node.get("result")))
+                  return
+              for child in node.get("children", []):
+                  walk(child, path + "/" + name if kind in ("Unit test bundle", "UI test bundle", "Test Suite") else path)
+          for node in data.get("testNodes", []):
+              walk(node, "")
+          lines = [f"- `{p.lstrip('/')}`: {n} runs, final {r}" for p, n, r in retried]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### Tests that needed a retry: {len(retried)}\n" + ("\n".join(lines) or "none") + "\n")
+          for p, n, r in retried:
+              print(f"::warning title=Flaky test::{p.lstrip('/')} needed {n} runs (final: {r})")
+          PY
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
