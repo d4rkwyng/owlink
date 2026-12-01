@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.5.2 (18), set in `ios/Scripts/gen-xcodeproj.py` |
+| Version | 0.6.3 (19), set in `ios/Scripts/gen-xcodeproj.py` |
 | Devices | iPhone and iPad (universal), iOS 17 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -17,7 +17,23 @@ in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
 
-## On the 0.6.0 parity branch (not released)
+## New in 0.6.3 (19)
+
+Build 19 is the 0.6.0 parity work below, shared code up to Mac Owlink
+0.6.3, plus these iOS changes since build 18:
+
+- Text Tools in More ›, and in the menu bar: sort, dedupe, reverse, join,
+  trim, case, JSON, Base64, URL, Explain Regex and Decode Selection, as on
+  the Mac. Trim Trailing Whitespace keeps a mixed file's line endings.
+- `[[` completion for wiki links, from the vault's note names.
+- Bookmark All Matches, Copy Bookmarked Lines and Delete Bookmarked Lines
+  in the ••• Bookmarks submenu and the menu bar.
+- Settings › Style tips in code (off by default).
+- Owlink's Help commands in the iPadOS 27.2 system Help menu.
+- The CSV grid is pinned to the preview's safe area.
+- The preview renders again once after its WebContent process dies.
+
+## On the 0.6.0 parity branch (in 0.6.3 (19))
 
 Speed, memory and Cedric (Mac 0.5.3–0.6.0, where they apply on iOS):
 
