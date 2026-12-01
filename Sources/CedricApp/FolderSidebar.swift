@@ -994,7 +994,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         add(String(localized: "New Folder…"), #selector(newFolder(_:)))
         if let n {
             add(String(localized: "Rename"), #selector(renameItem(_:)))
-            add(String(localized: "Move to Trash"), #selector(trashItem(_:)))
+            add(FolderTrashPrompt.menuTitle(confirms: Settings.shared.confirmMoveToTrash), #selector(trashItem(_:)))
             menu.items.last?.representedObject = nil
             menu.addItem(.separator())
             if !n.isDirectory {
@@ -1062,7 +1062,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         case .newFile: String(localized: "New File…")
         case .newFolder: String(localized: "New Folder…")
         case .rename: String(localized: "Rename")
-        case .moveToTrash: String(localized: "Move to Trash")
+        case .moveToTrash: FolderTrashPrompt.menuTitle(confirms: Settings.shared.confirmMoveToTrash)
         case .revealInFinder: String(localized: "Reveal in Finder")
         case .openInTerminal: String(localized: "Open in Terminal Here")
         case .openEnclosingFolder: String(localized: "Open Enclosing Folder")
@@ -1198,16 +1198,41 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     }
 
     /// Move to Trash (⌘⌫, the menus): the selected rows (or the row a
-    /// menu was opened on), at once and undoable (⌘Z in the tree puts them
-    /// back), as Finder does. Never a permanent delete.
+    /// menu was opened on). Asks first, VS Code style, unless "Don't ask
+    /// again" was checked (Settings › General turns it back on); undoable
+    /// either way (⌘Z in the tree puts them back). Never a permanent delete.
     @objc func trashItem(_ sender: Any?) {
         var nodes = ((sender as? NSMenuItem)?.representedObject as? FolderNode).map { [$0] } ?? selectedNodes
         nodes = nodes.filter { $0 !== root && $0 !== filterResult?.root }
         // A folder and something inside it: the folder covers it.
         nodes = nodes.filter { n in !nodes.contains { $0 !== n && $0.isDirectory && FolderTree.relativePath(of: n.url, in: $0.url) != nil } }
         guard !nodes.isEmpty else { NSSound.beep(); return }
+        guard confirmTrash(nodes.map(\.name)) else { return }
         trash(nodes.map { (url: $0.url, directory: $0.isDirectory) })
     }
+
+    /// The Move to Trash question, when the setting asks for it: true to go
+    /// ahead. "Don't ask again" (with Move to Trash) turns the setting off.
+    func confirmTrash(_ names: [String]) -> Bool {
+        guard Settings.shared.confirmMoveToTrash else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = FolderTrashPrompt.message(names: names)
+        alert.informativeText = String(localized: "You can put it back from the Trash, or press ⌘Z in the folder sidebar.")
+        alert.addButton(withTitle: String(localized: "Move to Trash"))
+        alert.buttons[0].hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = String(localized: "Don’t ask again")
+        Self.presentedTrashAlert = alert
+        defer { Self.presentedTrashAlert = nil }
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        if alert.suppressionButton?.state == .on { Settings.shared.confirmMoveToTrash = false }
+        return true
+    }
+
+    /// The Move to Trash question while it is up (the explorer check answers it).
+    static var presentedTrashAlert: NSAlert?
 
     /// Lists again the loaded folder holding `url`, if any.
     func reloadParent(of url: URL) {

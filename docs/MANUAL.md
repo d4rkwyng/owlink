@@ -178,8 +178,10 @@ Terminal window at the file's folder. All three are off for an untitled tab.
   on that folder). New items go inside the folder, or beside the file;
   a new file opens in a tab. Rename edits the name in the tree (the extension is left unselected) and open
   tabs follow a renamed file or folder without losing edits. Move to Trash
-  puts the item in the Trash at once, never permanently deleting it; ⌘Z
-  in the tree puts it back.
+  asks first ("Move “name” to the Trash?", or how many items) and puts the
+  items in the Trash, never permanently deleting them; ⌘Z in the tree puts
+  them back. Check "Don’t ask again" to skip the question; Settings ›
+  General › "Ask before moving files to the Trash" brings it back.
   An open text tab for a trashed file keeps its text unsaved and shows
   the deleted-or-moved bar below; viewer tabs show a notice. Names already
   in use aren't overwritten. `.git` and `.DS_Store` remain hidden and

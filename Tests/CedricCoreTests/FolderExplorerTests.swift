@@ -358,3 +358,24 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(FolderFilterResult.make(index, query: "new", rootURL: root).total == 1)
     }
 }
+
+/// Derek 0.6.4: Move to Trash asks first unless "Don't ask again" was
+/// checked; the menu title carries an ellipsis while it asks.
+@Suite struct FolderTrashPromptTests {
+    @Test func theQuestionNamesOneItemOrCountsSeveral() {
+        #expect(FolderTrashPrompt.message(names: ["notes.md"]) == "Move “notes.md” to the Trash?")
+        #expect(FolderTrashPrompt.message(names: ["a", "b", "c"]) == "Move 3 items to the Trash?")
+    }
+
+    @Test func theMenuTitleHasAnEllipsisOnlyWhileItAsks() {
+        #expect(FolderTrashPrompt.menuTitle(confirms: true) == "Move to Trash…")
+        #expect(FolderTrashPrompt.menuTitle(confirms: false) == "Move to Trash")
+    }
+
+    @Test func itAsksUnlessTurnedOff() {
+        #expect(FolderTrashPrompt.confirms(nil), "on by default")
+        #expect(FolderTrashPrompt.confirms(true))
+        #expect(!FolderTrashPrompt.confirms(false))
+        #expect(FolderTrashPrompt.defaultsKey == "confirmMoveToTrash")
+    }
+}

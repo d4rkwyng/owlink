@@ -47,6 +47,19 @@ extension DevChecks {
         var filterTimes: [Double] = []
         var tabToFollow: EditorWindowController?
 
+        let savedConfirm = UserDefaults.standard.object(forKey: FolderTrashPrompt.defaultsKey)
+        var trashAsked: String? {
+            get { TrashAnswerer.asked }
+            set { TrashAnswerer.asked = newValue }
+        }
+        func stopAnswering() { TrashAnswerer.stop() }
+        /// Answers the Move to Trash question when it comes up (it runs modal).
+        func answerTrash(confirm: Bool, suppress: Bool) { TrashAnswerer.start(confirm: confirm, suppress: suppress) }
+        func headerTitle(_ s: FolderSidebar, _ title: String) -> Bool {
+            guard let actions = s.subviews.first(where: { $0.identifier?.rawValue == "folder-actions" }) as? NSPopUpButton else { return false }
+            return actions.menu?.items.contains { $0.action == #selector(FolderSidebar.trashItem(_:)) && $0.title == title } == true
+        }
+
         var steps: [Step] = [
             sync {
                 expect(FolderSidebar.shared == nil, "a single file opens with no sidebar (hidden by default)")
@@ -202,18 +215,62 @@ extension DevChecks {
                 let w = node("readme.md").flatMap { s.outlineView(s.outline, pasteboardWriterForItem: $0) } as? NSURL
                 expect((w as URL?)?.lastPathComponent == "readme.md" && (w as URL?)?.isFileURL == true, "a dragged row carries its file URL")
             },
-            // ⌘⌫ moves to the Trash, ⌘Z puts it back.
+            // Move to Trash asks first (Derek, 0.6.4), VS Code style.
+            // Several rows: the count; Cancel trashes nothing.
+            sync {
+                Settings.shared.confirmMoveToTrash = true
+                s.updateHeaderMenu()
+                expect(headerTitle(s, "Move to Trash…") , "the menu item has its ellipsis while it asks first")
+                s.outline.selectRowIndexes([row("data.json"), row("readme.md")], byExtendingSelection: false)
+                s.window?.makeFirstResponder(s.outline)
+                answerTrash(confirm: false, suppress: false)
+                keyTo(s.window, "\u{8}", code: 51, mods: .command)
+                expect(trashAsked == "Move 2 items to the Trash?", "two rows: the question gives the count", trashAsked ?? "no prompt")
+            },
+            sync {
+                let both = fm.fileExists(atPath: proj.appendingPathComponent("data.json").path)
+                    && fm.fileExists(atPath: proj.appendingPathComponent("readme.md").path)
+                expect(both && row("data.json") >= 0 && s.fileUndo.undoActionName != "Move to Trash", "Cancel moves nothing to the Trash")
+                expect(Settings.shared.confirmMoveToTrash, "Cancel leaves the setting on")
+            },
+            // One row, "Don't ask again" checked, Move to Trash.
             sync {
                 s.outline.selectRowIndexes([row("data.json")], byExtendingSelection: false)
                 s.window?.makeFirstResponder(s.outline)
+                answerTrash(confirm: true, suppress: true)
                 keyTo(s.window, "\u{8}", code: 51, mods: .command)
+                expect(trashAsked == "Move “data.json” to the Trash?", "one row: the question names it", trashAsked ?? "no prompt")
             },
             waitFor("⌘⌫ moves it to the Trash") { !fm.fileExists(atPath: proj.appendingPathComponent("data.json").path) && row("data.json") < 0 },
             sync {
+                expect(!Settings.shared.confirmMoveToTrash, "Don't ask again turns the setting off")
+                s.updateHeaderMenu()
+                expect(headerTitle(s, "Move to Trash"), "then the menu item has no ellipsis")
                 expect(s.fileUndo.undoActionName == "Move to Trash", "Undo Move to Trash is offered", s.fileUndo.undoActionName)
                 s.outline.undo(nil)
             },
             waitFor("undo puts it back") { fm.fileExists(atPath: proj.appendingPathComponent("data.json").path) && row("data.json") >= 0 },
+            // Asked never again: ⌘⌫ goes straight to the Trash, undo still works.
+            sync {
+                trashAsked = nil
+                s.outline.selectRowIndexes([row("data.json")], byExtendingSelection: false)
+                s.window?.makeFirstResponder(s.outline)
+                answerTrash(confirm: false, suppress: false)   // would cancel, if it asked
+                keyTo(s.window, "\u{8}", code: 51, mods: .command)
+                expect(trashAsked == nil, "with Don't ask again, no prompt", trashAsked ?? "")
+            },
+            waitFor("then ⌘⌫ trashes at once") { !fm.fileExists(atPath: proj.appendingPathComponent("data.json").path) && row("data.json") < 0 },
+            sync {
+                stopAnswering()
+                s.outline.undo(nil)
+            },
+            waitFor("and undo still puts it back") { fm.fileExists(atPath: proj.appendingPathComponent("data.json").path) && row("data.json") >= 0 },
+            sync {
+                // Settings › General turns the question back on.
+                Settings.shared.confirmMoveToTrash = true
+                s.updateHeaderMenu()
+                expect(headerTitle(s, "Move to Trash…"), "turned back on, the ellipsis returns")
+            },
             // Type-select.
             sync {
                 s.outline.deselectAll(nil)
@@ -304,6 +361,8 @@ extension DevChecks {
                 expect(s.isShown, "and shows it again")
                 print(String(format: "explorer: metric filter_keystroke_ms=%.1f", filterTimes.first ?? -1))
                 for t in app.tabs { t.doc.markSaved() }
+                stopAnswering()
+                UserDefaults.standard.set(savedConfirm, forKey: FolderTrashPrompt.defaultsKey)
             },
         ]
         steps.append(sync { _ = outside })
@@ -351,4 +410,35 @@ final class ExplorerFakeDrag: NSObject, @preconcurrency NSDraggingInfo {
                                 using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
     var springLoadingHighlight: NSSpringLoadingHighlight { .none }
     func resetSpringLoading() {}
+}
+
+/// Answers the folder sidebar's Move to Trash question for the explorer
+/// check: a timer that runs in the modal panel's run loop mode too.
+@MainActor
+enum TrashAnswerer {
+    static var asked: String?
+    static var confirm = false
+    static var suppress = false
+    static var timer: Timer?
+
+    static func start(confirm c: Bool, suppress s: Bool) {
+        stop()
+        asked = nil
+        confirm = c
+        suppress = s
+        let t = Timer(timeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+        RunLoop.main.add(t, forMode: .modalPanel)
+        RunLoop.main.add(t, forMode: .default)
+        timer = t
+    }
+
+    static func stop() { timer?.invalidate(); timer = nil }
+
+    static func tick() {
+        guard let a = FolderSidebar.presentedTrashAlert, NSApp.modalWindow === a.window else { return }
+        asked = a.messageText
+        if suppress { a.suppressionButton?.state = .on }
+        stop()
+        NSApp.stopModal(withCode: confirm ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+    }
 }

@@ -11,10 +11,8 @@ are its section below (`Scripts/changelog-section.sh`).
 - **Filter the folder.** A Filter field at the bottom of the sidebar narrows the tree to the files and folders whose names contain what you type, ignoring case and accents, with the folders above each match shown and opened. Type a `/` to match the path instead (`src/view`). Return opens the first file, ↓ moves into the tree, Esc clears the field and brings back the tree as it was. ⌘F in the tree goes to the field. The first keystroke reads the names below the folder once; later ones search them in memory.
 - **Drag and drop in the sidebar.** Drag files and folders onto another folder in the tree to move them (hold ⌥ to copy). Drop files from Finder or another app to copy them in (hold ⌘ to move). Drag a row to Finder, Terminal or any app that takes files. Names already in use are never overwritten, and a folder can't be moved into itself. Open tabs follow a moved file or folder, unsaved edits included.
 - **Undo in the sidebar.** ⌘Z with the tree focused undoes Move to Trash (the items come back where they were), a rename, a move and a copy; ⇧⌘Z redoes.
-- **More Finder habits.** ⌘⌫ moves the selected rows to the Trash, at once and undoable, never deleted for good. Space shows them in Quick Look. Type a name's first letters to select it. Several rows can be selected with ⌘- and ⇧-click. The row menu gains Open With and Quick Look.
-
-### Changed
-- Move to Trash in the sidebar no longer asks first: like Finder, it is undoable instead (⌘Z with the tree focused). The menu item is now "Move to Trash", without an ellipsis.
+- **Move to Trash can stop asking.** Its question now names the item, or counts several ("Move 3 items to the Trash?"), and has a "Don’t ask again" checkbox. Settings › General › "Ask before moving files to the Trash" turns the question back on. ⌘Z undoes it either way.
+- **More Finder habits.** ⌘⌫ moves the selected rows to the Trash (never deleted for good). Space shows them in Quick Look. Type a name's first letters to select it. Several rows can be selected with ⌘- and ⇧-click. The row menu gains Open With and Quick Look.
 
 ### Fixed
 - **The folder sidebar no longer goes blank after an image tab.** Switching from an image, PDF or other viewer tab to a text tab could leave the sidebar's column empty until another folder was opened. It is now drawn in every tab.

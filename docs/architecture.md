@@ -1296,6 +1296,9 @@ only records the folder (`CEDRIC_CHECK=terminalhere`, in tools-check).
   use, so launch doesn't link it. The tree's file operations have their
   own `UndoManager` (`FolderOutlineView.undoManager`), apart from the
   text's: ⌘Z in the tree undoes Trash (put back), Rename and moves.
+  Move to Trash asks first (`FolderTrashPrompt`: the name or the count,
+  "Don't ask again" stored as `confirmMoveToTrash`, a Settings › General
+  checkbox; the menu title has its ellipsis only while it asks).
   Checks: `CEDRIC_CHECK=explorer` (`ExplorerCheck.swift`) drives all of
   it in the app, including the drop path with an `NSDraggingInfo` of its
   own and a tab with unsaved edits following its moved file;
