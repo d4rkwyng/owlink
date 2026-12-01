@@ -249,6 +249,25 @@ final class HelpMenuTests: XCTestCase {
         var root: UIMenu
         init(root: UIMenu) { self.root = root }
 
+        /// As iPadOS 27.2's builder does: an insertion with a key command
+        /// that has the shortcut of one already in the menu (UIKit's own
+        /// `UIKeyCommand.isEqual`: input and modifiers, whatever the
+        /// action) is refused whole, and so is a replacement that has one
+        /// of a command outside the menu it replaces. Nothing is inserted.
+        var refusesShortcutConflicts = false
+        /// What was refused, in order.
+        private(set) var refused: [UIMenu] = []
+
+        private func refuses(_ menu: UIMenu, replacing identifier: UIMenu.Identifier? = nil) -> Bool {
+            guard refusesShortcutConflicts else { return false }
+            var rest = root
+            if let identifier { rest = edit(root, identifier) { _ in [] } }
+            let present = MenuBar.keyCommands(in: rest)
+            guard MenuBar.keyCommands(in: menu).contains(where: { key in present.contains { $0.isEqual(key) } }) else { return false }
+            refused.append(menu)
+            return true
+        }
+
         func menu(for identifier: UIMenu.Identifier) -> UIMenu? { Self.find(identifier, in: root) }
 
         static func find(_ identifier: UIMenu.Identifier, in menu: UIMenu) -> UIMenu? {
@@ -269,15 +288,23 @@ final class HelpMenuTests: XCTestCase {
 
         func remove(menu identifier: UIMenu.Identifier) { root = edit(root, identifier) { _ in [] } }
         func insertChild(_ menu: UIMenu, atStartOfMenu identifier: UIMenu.Identifier) {
+            if refuses(menu) { return }
             if identifier == .root { root = root.replacingChildren([menu] + root.children); return }
             root = edit(root, identifier) { [$0.replacingChildren([menu] + $0.children)] }
         }
         func insertChild(_ menu: UIMenu, atEndOfMenu identifier: UIMenu.Identifier) {
+            if refuses(menu) { return }
             if identifier == .root { root = root.replacingChildren(root.children + [menu]); return }
             root = edit(root, identifier) { [$0.replacingChildren($0.children + [menu])] }
         }
-        func insertSibling(_ menu: UIMenu, afterMenu identifier: UIMenu.Identifier) { root = edit(root, identifier) { [$0, menu] } }
-        func replace(menu identifier: UIMenu.Identifier, with menu: UIMenu) { root = edit(root, identifier) { _ in [menu] } }
+        func insertSibling(_ menu: UIMenu, afterMenu identifier: UIMenu.Identifier) {
+            if refuses(menu) { return }
+            root = edit(root, identifier) { [$0, menu] }
+        }
+        func replace(menu identifier: UIMenu.Identifier, with menu: UIMenu) {
+            if refuses(menu, replacing: identifier) { return }
+            root = edit(root, identifier) { _ in [menu] }
+        }
     }
 
     private static func systemKey(_ title: String, _ action: String, _ input: String, _ modifiers: UIKeyModifierFlags = .command) -> UIKeyCommand {
@@ -334,13 +361,75 @@ final class HelpMenuTests: XCTestCase {
     }
 
     /// `MenuBar.apply` on a system menu tree, no retry scheduled for real.
-    private func build(_ root: UIMenu) -> TreeBuilder {
+    private func build(_ root: UIMenu, refusingShortcutConflicts: Bool = false) -> TreeBuilder {
         let builder = TreeBuilder(root: root)
+        builder.refusesShortcutConflicts = refusingShortcutConflicts
         let saved = MenuBar.requestRebuild
         MenuBar.requestRebuild = { _ in }
         MenuBar.apply(to: builder)
         MenuBar.requestRebuild = saved
         return builder
+    }
+
+    /// A main menu as iPadOS 27.2 hands it over: its Help menu has a command
+    /// of the system's own on ⌘? (`showHelp:`).
+    private static func systemRootWithHelpOnItsOwnKey() -> UIMenu {
+        let help = UIMenu(title: "Help", identifier: .help, children: [systemKey("Owlink Help", "showHelp:", "?")])
+        return UIMenu(title: "", identifier: .root, children: systemRoot(help: false).children + [help])
+    }
+
+    /// iPadOS 27.2 (the menu bar's Help had only the system's Search field
+    /// and "More Keyboard Shortcuts"): the system's Help menu has its own
+    /// command on ⌘?, and the builder refuses an insertion whole when one
+    /// of its key commands has the shortcut of one already in the menu.
+    /// Owlink's four are in the Help menu the build leaves all the same,
+    /// in the Mac's order, with Owlink Help the only command on ⌘?.
+    func testHelpIsInASystemHelpMenuThatHasItsOwnCommandOnTheSameKey() throws {
+        // The stand-in refuses what 27.2 refused: Owlink's Help group as
+        // it is, put straight into that Help menu, leaves nothing there.
+        let group = try XCTUnwrap(MenuBar.insertions(hasFind: true, hasSpelling: true, hasAppSettings: true, hasHelp: true)
+            .first { $0.place == .startOf(.help) }).menu
+        let refusing = TreeBuilder(root: Self.systemRootWithHelpOnItsOwnKey())
+        refusing.refusesShortcutConflicts = true
+        refusing.insertChild(group, atStartOfMenu: .help)
+        XCTAssertEqual(refusing.refused.count, 1)
+        XCTAssertEqual(commands(try XCTUnwrap(refusing.menu(for: .help))).map(\.action), [Selector(("showHelp:"))])
+
+        let builder = build(Self.systemRootWithHelpOnItsOwnKey(), refusingShortcutConflicts: true)
+        let help = try XCTUnwrap(builder.menu(for: .help))
+        XCTAssertEqual(help.title, "Help")
+        XCTAssertEqual(commands(help).map(\.title), Self.helpTitles)
+        XCTAssertEqual(commands(help).map(\.action), [#selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.showKeyboardShortcuts(_:)),
+                                                      #selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.openHelpLink(_:))])
+        XCTAssertFalse(builder.refused.contains { refused in commands(refused).contains { Self.helpTitles.contains($0.title) } },
+                       "Owlink's Help group was refused")
+        // Help is still the system's menu, last in the bar, and the list
+        // Keyboard Shortcuts shows has ⌘? once, as Owlink Help.
+        XCTAssertEqual((builder.root.children.last as? UIMenu)?.identifier, .help)
+        XCTAssertTrue(MenuBar.lastRoot === builder.root)
+        XCTAssertEqual(KeyboardShortcuts.rows(root: builder.root).filter { $0.keys == "⌘?" }.map(\.path), ["Help › Owlink Help"])
+    }
+
+    /// `clearing` takes out only the commands on a taken shortcut, in
+    /// submenus too, and says so when there is nothing to take out (the
+    /// Help menu of a system without a command on ⌘? is left alone).
+    func testClearingTakesOutOnlyTheCommandsOnATakenShortcut() throws {
+        let taken = [Self.systemKey("Owlink Help", "openHelpLink:", "?")]
+        XCTAssertNil(MenuBar.clearing(taken, from: UIMenu(title: "Help", identifier: .help, children: [])))
+        XCTAssertNil(MenuBar.clearing(taken, from: Self.systemEdit()))
+        XCTAssertNil(MenuBar.clearing([], from: Self.systemRootWithHelpOnItsOwnKey()))
+
+        let tips = UICommand(title: "Tips", action: Selector(("showTips:")))
+        let shifted = Self.systemKey("Other", "other:", "?", [.command, .shift])
+        let menu = UIMenu(title: "Help", identifier: .help, children: [
+            UIMenu(title: "", options: .displayInline, children: [Self.systemKey("Help", "showHelp:", "?"), tips]),
+            shifted,
+        ])
+        let cleared = try XCTUnwrap(MenuBar.clearing(taken, from: menu))
+        XCTAssertEqual(cleared.identifier, .help)
+        XCTAssertEqual(cleared.title, "Help")
+        XCTAssertEqual(commands(cleared).map(\.title), ["Tips", "Other"])
+        XCTAssertEqual(MenuBar.keyCommands(in: cleared).map(\.title), ["Other"])
     }
 
     private func visibleKeys(_ element: UIMenuElement) -> [UIKeyCommand] {

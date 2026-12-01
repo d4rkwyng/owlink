@@ -1,0 +1,592 @@
+import UIKit
+import CedricCore
+
+extension EditorViewController {
+    @objc func saveDocument() {
+        document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
+            if !ok { self?.saveFailed(nil) }
+        }
+    }
+
+    /// With "Save automatically" off and unsaved changes: Save / Don't
+    /// Save / Cancel. Otherwise it closes (autosave saves first when on).
+    @objc func closeDocument() {
+        guard !closing else { return }
+        // The last save failed and the text is still unsaved: say so first.
+        if !saveErrorBanner.isHidden, document.hasUnsavedChanges {
+            let a = UIAlertController(title: String(localized: "\(document.displayName) isn’t saved"),
+                                      message: (saveErrorBanner.message ?? "") + "\n\n" + String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again."),
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+            a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
+                self?.finishClose(saveFirst: false)
+            })
+            // Over a sheet the editor shows (Ask Cedric, Settings), if any.
+            sheetPresenter().present(a, animated: true)
+            return
+        }
+        switch SavePolicy.onClose(saveAutomatically: AppSettings.saveAutomatically, hasUnsavedChanges: document.hasUnsavedChanges) {
+        case .close:
+            finishClose(saveFirst: false)
+        case .ask:
+            let a = UIAlertController(title: String(localized: "Save the changes to \(document.displayName)?"),
+                                      message: String(localized: "If you don’t save, your changes are lost."), preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in self?.finishClose(saveFirst: true) })
+            a.addAction(UIAlertAction(title: String(localized: "Don’t Save"), style: .destructive) { [weak self] _ in
+                self?.finishClose(saveFirst: false, discarding: true)
+            })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+            a.preferredAction = a.actions.first
+            // Over a sheet the editor shows (Ask Cedric, Settings), if any.
+            sheetPresenter().present(a, animated: true)
+        }
+    }
+
+    private func finishClose(saveFirst: Bool, discarding: Bool = false) {
+        if saveFirst {
+            document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
+                guard let self else { return }
+                if ok { self.finishClose(saveFirst: false) } else { self.saveFailed(nil) }
+            }
+            return
+        }
+        closing = true
+        // Ask Cedric's conversation goes with the document.
+        askModel?.stop()
+        // The document is going: so is Fix Typos… (closeWithTab on the Mac).
+        spellStep?.close(restoringFocus: false)
+        stopDailyWordTracking()
+        owl.cancel()
+        textView.resignFirstResponder()
+        document.close { [weak self] _ in
+            guard let self else { return }
+            // A clean close: the opened copy goes, and the recovery copy
+            // unless the changes are still unsaved (a save that failed).
+            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges)
+            self.document.discardOpenedCopy()
+            OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
+            // Closed on purpose: the next launch starts at the browser.
+            LastOpenDocument.shared.forget(self.document.fileURL)
+            // Its detached preview windows close with it.
+            DetachedPreviews.documentClosed(path: self.document.recoveryPath)
+            let after = self.afterClose
+            self.afterClose = nil
+            self.dismissEditor { after?() }
+        }
+    }
+
+    /// Takes the editor off screen, with anything it shows over itself.
+    /// `dismiss` on the editor only dismisses the topmost controller it
+    /// presents when there is one: with the Ask Cedric sheet up (its half
+    /// height leaves the back chevron tappable) or Settings, closing took
+    /// that sheet away, left the editor up with its document closed and
+    /// `closing` set, and the back chevron did nothing from then on.
+    /// Dismissing from the controller that presented the editor's
+    /// navigation controller (the document browser) takes the whole stack.
+    func dismissEditor(_ done: @escaping () -> Void) {
+        // The browser is on the phone's appearance before it is uncovered,
+        // and stays there if the editor is told it appeared after this.
+        dismissRequested = true
+        handWindowBackToPhone()
+        if let hook = dismissEditorForTests { hook(done); return }
+        let shown: UIViewController = navigationController ?? self
+        if let presenter = shown.presentingViewController {
+            presenter.dismiss(animated: true, completion: done)
+        } else {
+            dismiss(animated: true, completion: done)
+        }
+    }
+
+    // MARK: Data safety
+
+    func barItem(_ title: String, _ symbol: String, _ id: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
+        let i = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
+        i.title = title
+        i.accessibilityLabel = title
+        i.accessibilityIdentifier = id
+        return i
+    }
+
+    @objc func undoChanged(_ note: Notification) {
+        guard let um = note.object as? UndoManager, um === textView.undoManager else { return }
+        if note.name == .NSUndoManagerDidUndoChange || note.name == .NSUndoManagerDidRedoChange {
+            scheduleWritingUpdate(center: true)
+        }
+        // After the group is closed (WillClose comes before it is counted).
+        DispatchQueue.main.async { [weak self] in self?.updateUndoItems() }
+    }
+
+    func updateUndoItems() {
+        let um = textView.undoManager
+        undoItem.isEnabled = editGate.isEditable && um?.canUndo ?? false
+        redoItem.isEnabled = editGate.isEditable && um?.canRedo ?? false
+        updateHistoryMenuRow()
+    }
+
+    /// Collapsed into the ••• menu (a narrow bar): Undo, Redo and Edit /
+    /// Done side by side in one row at its top, not a row each (b18 gate:
+    /// a 402-pt iPhone showed nine rows, Undo and Redo a row each). Undo's
+    /// button carries the row; Redo's and Edit's add nothing: by priority
+    /// they collapse only after Undo's, so the row is there when they go.
+    /// Without the priorities (before iOS 27: barPrioritiesInForce) any of
+    /// the three may go alone, first: each is then its own entry, so none
+    /// is ever collapsed out of reach. Pinned (an iPad) they never
+    /// collapse; their own entries all the same.
+    private func updateHistoryMenuRow() {
+        if Self.barPrioritiesInForce && !Self.pinsHistory {
+            undoItem.menuRepresentation = historyMenuRow()
+            redoItem.menuRepresentation = Self.notInOverflowMenu
+            editItem.menuRepresentation = Self.notInOverflowMenu
+        } else {
+            let h = historyActions()
+            undoItem.menuRepresentation = h.undo
+            redoItem.menuRepresentation = h.redo
+            editItem.menuRepresentation = h.edit ?? Self.notInOverflowMenu
+        }
+        // The pinned group's one button (a narrow iPad bar), as they are now.
+        navigationItem.pinnedTrailingGroup?.representativeItem?.menu = UIMenu(children: [historyMenuRow()])
+    }
+
+    /// Undo, Redo (and Edit / Done, in read mode's use) as one row of small
+    /// items (as the edit menu's Cut / Copy / Paste), enabled as the bar's
+    /// buttons are.
+    func historyMenuRow() -> UIMenu {
+        let h = historyActions()
+        let row = UIMenu(options: .displayInline, children: [h.undo, h.redo] + (h.edit.map { [$0] } ?? []))
+        row.preferredElementSize = .small
+        return row
+    }
+
+    /// Undo, Redo and Edit / Done (nil: read mode not in use) as menu
+    /// actions, enabled as the bar's buttons are.
+    private func historyActions() -> (undo: UIAction, redo: UIAction, edit: UIAction?) {
+        let undo = UIAction(title: String(localized: "Undo"), image: UIImage(systemName: "arrow.uturn.backward"),
+                            attributes: undoItem.isEnabled ? [] : .disabled) { [weak self] _ in
+            self?.textView.undoManager?.undo()
+        }
+        undo.accessibilityIdentifier = "editor.menu.undo"
+        let redo = UIAction(title: String(localized: "Redo"), image: UIImage(systemName: "arrow.uturn.forward"),
+                            attributes: redoItem.isEnabled ? [] : .disabled) { [weak self] _ in
+            self?.textView.undoManager?.redo()
+        }
+        redo.accessibilityIdentifier = "editor.menu.redo"
+        let edit: (title: String, symbol: String)?
+        switch editGate.button {
+        case .none: edit = nil
+        case .edit: edit = (String(localized: "Edit"), "pencil")
+        case .done: edit = (String(localized: "Done"), "checkmark")
+        case .readOnly: edit = (String(localized: "Read Only"), "lock")
+        }
+        if let edit {
+            let a = UIAction(title: edit.title, image: UIImage(systemName: edit.symbol),
+                             attributes: editGate.button == .readOnly ? .disabled : []) { [weak self] _ in
+                self?.toggleEditing()
+            }
+            a.accessibilityIdentifier = "editor.menu.edit"
+            return (undo, redo, a)
+        }
+        return (undo, redo, nil)
+    }
+
+    /// Sets one reason the text is read-only, and the text view to match.
+    func setEditLock(_ reason: EditGate.Reason, _ on: Bool) {
+        editGate.set(reason, on)
+        applyEditGate()
+    }
+
+    func applyEditGate() {
+        let editable = editGate.isEditable
+        if textView.isEditable != editable {
+            if !editable { textView.resignFirstResponder() }
+            textView.isEditable = editable
+        }
+        _ = configuredEditItem()
+        updateUndoItems()
+        if isViewLoaded { updateStatus() }
+        askModel?.documentEdited()
+        contextBar?.refreshStates()
+    }
+
+    /// Edit / Done / Read Only for the bar (nil: read mode not in use).
+    func configuredEditItem() -> UIBarButtonItem? {
+        switch editGate.button {
+        case .none:
+            return nil
+        case .edit:
+            editItem.title = String(localized: "Edit")
+            editItem.isEnabled = true
+            editItem.accessibilityHint = String(localized: "Lets you change the text.")
+        case .done:
+            editItem.title = String(localized: "Done")
+            editItem.isEnabled = true
+            editItem.accessibilityHint = String(localized: "Back to reading: the text can’t be changed until you tap Edit.")
+        case .readOnly:
+            editItem.title = String(localized: "Read Only")
+            editItem.isEnabled = false
+            editItem.accessibilityHint = String(localized: "This file looks binary, so Owlink opened it read-only.")
+        }
+        return editItem
+    }
+
+    /// The Edit / Done button.
+    @objc func toggleEditing() {
+        switch editGate.button {
+        case .edit: startEditing()
+        case .done: stopEditing()
+        case .none, .readOnly: break
+        }
+    }
+
+    /// Edit: leaves read mode and puts the caret in the text.
+    func startEditing() {
+        let editable = editGate.beginEditing()
+        applyEditGate()
+        if editable { textView.becomeFirstResponder() }
+    }
+
+    /// Done: back to read mode.
+    func stopEditing() {
+        editGate.endEditing()
+        applyEditGate()
+    }
+
+    /// For changes that come from a command rather than typing (Fix it, an
+    /// Ask Cedric edit): only while the text is editable.
+    func editableOrSay() -> Bool {
+        if editGate.isEditable { return true }
+        switch editGate.button {
+        case .edit: toast(String(localized: "Tap Edit to change the text."))
+        case .readOnly: toast(String(localized: "This file is open read-only."))
+        default: toast(String(localized: "The text can’t be changed right now."))
+        }
+        return false
+    }
+
+    /// For a confirmed change to the whole text (Revert, Restore): leaves
+    /// read mode, but not while the file is binary, locked or in conflict.
+    func explicitChangeAllowed() -> Bool {
+        if editGate.allowExplicitChange() {
+            applyEditGate()
+            return true
+        }
+        return editableOrSay()
+    }
+
+    /// "Edited" as soon as there are unsaved changes, gone once saved:
+    /// UIDocument's own hasUnsavedChanges, no separate flag.
+    func updateEdited() {
+        let edited = document.hasUnsavedChanges
+        let name = document.displayName
+        if #available(iOS 26.0, *) {
+            navigationItem.title = name
+            navigationItem.subtitle = edited ? String(localized: "Edited") : nil
+        } else {
+            navigationItem.title = edited ? String(localized: "\(name) — Edited") : name
+        }
+        view.window?.windowScene?.title = edited ? String(localized: "\(name) — Edited") : name
+        // Setting `title` drops an attributed title. Colour it again.
+        applyBarStyle()
+        saveItem.isEnabled = edited
+    }
+
+    var undoBarItem: UIBarButtonItem { undoItem }
+    var editBarItem: UIBarButtonItem { editItem }
+    var redoBarItem: UIBarButtonItem { redoItem }
+    var saveBarItem: UIBarButtonItem { saveItem }
+    /// The Edited mark is showing (the subtitle, or the title before iOS 26).
+    var editedShown: Bool {
+        let edited = String(localized: "Edited")
+        if #available(iOS 26.0, *), navigationItem.subtitle == edited { return true }
+        return navigationItem.title?.hasSuffix(edited) == true
+    }
+
+    @objc func enteredBackground() {
+        commitDailyWords()
+        recoveryWriter.writeNow()
+    }
+
+    /// iOS may end a suspended app: today's count is kept before that.
+    @objc func resignedActive() {
+        commitDailyWords()
+    }
+
+    /// Replaces the whole text as one undoable edit (Undo brings it back).
+    func replaceAllText(with text: String) {
+        guard let all = textView.textRange(from: textView.beginningOfDocument, to: textView.endOfDocument) else { return }
+        let g = generation
+        textView.replace(all, withText: text)
+        if generation == g { textViewDidChange(textView) }
+        // A whole-text replacement is the one edit that can leave large mode (as on the Mac).
+        reevaluateWritingLarge()
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        textView.scrollRangeToVisible(textView.selectedRange)
+    }
+
+    func revertAction() -> UIAction {
+        let a = UIAction(title: String(localized: "Revert to Opened Version…"), image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+            self?.confirmRevert()
+        }
+        a.accessibilityIdentifier = "editor.revert"
+        if editGate.button == .readOnly { a.attributes = .disabled; return a }
+        switch document.openedCopy {
+        case .kept?:
+            break
+        case .tooLarge?:
+            a.attributes = .disabled
+            a.subtitle = String(localized: "Not available for files over 20 MB")
+        case .failed?, nil:
+            a.attributes = .disabled
+            a.subtitle = String(localized: "No copy of the opened version")
+        }
+        return a
+    }
+
+    /// Restore Previous Version: the safety copies of this file (before
+    /// Owlink saves, conflict versions, text kept before a reload),
+    /// newest first, kept up to 7 days.
+    func previousVersionsMenu() -> UIMenuElement {
+        let copies = SaveSafetyStores.copies.copies(forDocumentPath: document.recoveryPath)
+        let title = String(localized: "Restore Previous Version…")
+        let image = UIImage(systemName: "archivebox")
+        guard !copies.isEmpty, editGate.button != .readOnly else {
+            let a = UIAction(title: title, image: image, attributes: .disabled) { _ in }
+            a.subtitle = String(localized: "No previous versions kept")
+            a.accessibilityIdentifier = "editor.previousVersions"
+            return a
+        }
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        f.doesRelativeDateFormatting = true
+        let items = copies.map { c in
+            UIAction(title: f.string(from: c.sourceDate ?? c.savedAt), subtitle: c.kindTitle) { [weak self] _ in
+                self?.confirmRestore(c)
+            }
+        }
+        let m = UIMenu(title: title, image: image, children: items)
+        m.accessibilityIdentifier = "editor.previousVersions"
+        return m
+    }
+
+    private func confirmRestore(_ c: SafetyCopy) {
+        let a = UIAlertController(title: String(localized: "Restore this version?"),
+                                  message: String(localized: "The text is replaced with \(c.kindTitle.lowercased()) (\(c.byteCount) bytes). You can undo this with Undo."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        a.addAction(UIAlertAction(title: String(localized: "Restore"), style: .destructive) { [weak self] _ in self?.restore(c) })
+        present(a, animated: true)
+    }
+
+    func restore(_ c: SafetyCopy) {
+        guard explicitChangeAllowed() else { return }
+        guard let data = SaveSafetyStores.copies.data(for: c), let decoded = c.decode(data) else {
+            toast(String(localized: "Couldn’t read that version."))
+            return
+        }
+        replaceAllText(with: decoded.text)
+        let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
+                                                                 mixedLineEndings: decoded.mixedLineEndings))
+        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
+        toast(String(localized: "Restored the previous version. Undo brings back the text before it."))
+    }
+
+    private func confirmRevert() {
+        let a = UIAlertController(title: String(localized: "Revert to the version you opened?"),
+                                  message: String(localized: "The text goes back to how \(document.displayName) was when you opened it. You can undo this with Undo."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        a.addAction(UIAlertAction(title: String(localized: "Revert"), style: .destructive) { [weak self] _ in self?.revertToOpened() })
+        present(a, animated: true)
+    }
+
+    func revertToOpened() {
+        guard explicitChangeAllowed() else { return }
+        guard let data = document.openedBytes(), let decoded = TextCodec.decode(data) else {
+            toast(String(localized: "Couldn’t read the opened version."))
+            return
+        }
+        replaceAllText(with: decoded.text)
+        let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
+                                                                 mixedLineEndings: decoded.mixedLineEndings))
+        // In the same undo group as the text: one Undo brings both back.
+        if change.changesEverything { applyFormat(change, actionName: String(localized: "Revert")) }
+        toast(String(localized: "Reverted to the opened version."))
+    }
+
+    func offerRecovered(_ r: RecoveryRecord) {
+        let a = RecoveryOffer.alert(for: r) { [weak self] restore in
+            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath) }
+        }
+        present(a, animated: true)
+    }
+
+    /// The unsaved text comes back as an edit (Undo shows the file's text).
+    func restoreRecovered(_ r: RecoveryRecord) {
+        // Kept for later if the file can't be changed now (it stays offered).
+        guard explicitChangeAllowed() else { return }
+        replaceAllText(with: r.text)
+        let change = FormatChange(from: currentFormat, to: .init(encoding: r.encoding, lineEnding: r.lineEnding,
+                                                                 mixedLineEndings: document.mixedLineEndings))
+        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
+        recoveryWriter.writeNow()
+        toast(String(localized: "Restored the unsaved changes."))
+    }
+
+    @objc func documentStateChanged() {
+        let state = document.documentState
+        setEditLock(.documentLocked, state.contains(.editingDisabled))
+        if state.contains(.savingError), saveErrorBanner.isHidden { saveFailed(nil) }
+        if state.contains(.inConflict), conflictResolver == nil, !closing { beginConflict() }
+    }
+
+    // MARK: Failed saves
+
+    func setUpSaveErrorBanner() {
+        saveErrorBanner.isHidden = true
+        saveErrorBanner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(saveErrorBanner)
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            saveErrorBanner.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
+            saveErrorBanner.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 10),
+            saveErrorBanner.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -10),
+        ])
+    }
+
+    /// A save failed: the text stays here, unsaved (and in the recovery
+    /// copy), and a strip says why until a save succeeds. Not an alert:
+    /// typing goes on.
+    func saveFailed(_ error: Error?) {
+        guard !closing else { return }
+        let name = document.displayName
+        recoveryWriter.writeNow()
+        if let error, case TextDocument.OpenError.unencodable(let enc) = error {
+            saveErrorBanner.show(String(localized: "\(name) isn’t saved: some characters can’t be saved as \(enc.displayName). Your text is kept here."),
+                                 actionTitle: String(localized: "Save as UTF-8")) { [weak self] in
+                self?.saveAsUTF8()
+            }
+            return
+        }
+        let why = error.map { " " + $0.localizedDescription } ?? ""
+        saveErrorBanner.show(String(localized: "Couldn’t save \(name).\(why) Your text is kept here, unsaved."))
+    }
+
+    private func saveAsUTF8() {
+        applyFormat(FormatChange(from: currentFormat, to: .init(encoding: .utf8, lineEnding: document.lineEnding,
+                                                                mixedLineEndings: document.mixedLineEndings)),
+                    actionName: String(localized: "Save as UTF-8"))
+        saveDocument()
+    }
+
+    // MARK: iCloud conflicts
+
+    /// Copies every version (and any unsaved text) first, then asks which
+    /// to keep. Editing is off until it is resolved.
+    private func beginConflict() {
+        let resolver = ConflictResolver(document: document)
+        conflictResolver = resolver
+        setEditLock(.conflict, true)
+        let v = resolver.versions()
+        guard !v.others.isEmpty else { endConflict(); return }
+        resolver.backUp(v, unsavedText: document.hasUnsavedChanges ? textView.text : nil) { [weak self] failure in
+            guard let self else { return }
+            if let failure {
+                // Nothing resolved and nothing removed: the conflict stays
+                // (iCloud keeps every version), and so does the lock.
+                self.showAlert(String(localized: "This file has a conflict"), failure.localizedDescription)
+                return
+            }
+            self.askConflict(resolver, v)
+        }
+    }
+
+    private func askConflict(_ resolver: ConflictResolver, _ v: ConflictResolver.Versions, note: String? = nil) {
+        let a = ConflictResolver.chooser(name: document.displayName, v, note: note) { [weak self] choice in
+            self?.resolveConflict(choice, resolver, v)
+        }
+        present(a, animated: true)
+    }
+
+    private func resolveConflict(_ choice: ConflictResolution.Choice, _ resolver: ConflictResolver, _ v: ConflictResolver.Versions) {
+        resolver.resolve(choice, v) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let f):
+                // Ask again: every version is still there (or copied).
+                self.askConflict(resolver, v, note: f.localizedDescription)
+            case .success(let savedName):
+                switch choice {
+                case .keepThis:
+                    self.toast(String(localized: "Kept this version. The other is in Restore Previous Version for 7 days."))
+                    self.document.markDiskStateStale()
+                    self.endConflict()
+                case .keepBoth:
+                    self.toast(String(localized: "Kept this version and saved the other as “\(savedName ?? "")”."))
+                    self.document.markDiskStateStale()
+                    self.endConflict()
+                case .keepOther:
+                    // The other version is the file now: read it. The text
+                    // shown here (saved or not) is copied already.
+                    self.recoveryWriter.clear()
+                    self.document.revertAfterChoice { [weak self] _ in
+                        self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
+                        self?.endConflict()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Changed elsewhere with unsaved edits
+
+    /// The file changed on disk while the text here had unsaved edits: the
+    /// document did not reload. The text here goes to the recovery store
+    /// and both sides to the safety copies, then Keep Mine / Use Theirs.
+    func externalChange() {
+        guard !closing, document.externalChangePending else { return }
+        setEditLock(.externalChange, true)
+        recoveryWriter.writeNow()
+        DocumentCopies.keepUnsaved(textView.text, of: document)
+        DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
+            self?.askExternalChange()
+        }
+    }
+
+    private func askExternalChange() {
+        guard !closing else { return }
+        let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
+                                  message: String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.document.keepMineAfterExternalChange()
+            self.setEditLock(.externalChange, false)
+            self.toast(String(localized: "Kept your version."))
+        })
+        a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.recoveryWriter.clear()
+            self.document.revertAfterChoice { [weak self] _ in
+                self?.setEditLock(.externalChange, false)
+                self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+            }
+        })
+        present(a, animated: true)
+    }
+
+    private func endConflict() {
+        conflictResolver = nil
+        setEditLock(.conflict, false)
+        // Another conflict may have come in meanwhile.
+        if document.documentState.contains(.inConflict),
+           NSFileVersion.unresolvedConflictVersionsOfItem(at: document.fileURL)?.isEmpty == false {
+            beginConflict()
+        }
+    }
+
+    private func showAlert(_ title: String, _ message: String?) {
+        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(a, animated: true)
+    }
+}

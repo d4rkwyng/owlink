@@ -52,27 +52,27 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private let editorTextInsetLeft: CGFloat = 8
     /// This file's Readable Width choice. Nil follows Settings, which is off.
     private var readableWidthChoice: Bool?
-    private(set) var writing = WritingModeState()
-    private var writingInset: CGFloat = 0
-    private var writingBaseInset: UIEdgeInsets?
-    private var writingUpdatePending = false
-    private var writingCenterPending = false
+    var writing = WritingModeState()
+    var writingInset: CGFloat = 0
+    var writingBaseInset: UIEdgeInsets?
+    var writingUpdatePending = false
+    var writingCenterPending = false
     private var writingLayoutSize = CGSize.zero
-    private(set) var writingLargeReason: LargeDocument.Reason?
+    var writingLargeReason: LargeDocument.Reason?
     /// The text range last dimmed (offsets, from the last paint). Stored
     /// NSTextRanges go stale after edits, so clearing works from this and the
     /// current viewport instead.
-    private var focusPaintedRange: NSRange?
-    private var focusCache: [Int]?
-    private var focusPalette: UInt32?
+    var focusPaintedRange: NSRange?
+    var focusCache: [Int]?
+    var focusPalette: UInt32?
     /// Counts text edits: part of the dimming's cache key, so an edit before
     /// the focus never leaves the old paint standing.
-    private var editCount = 0
+    var editCount = 0
     private var highlightTimer: Timer?
     /// Painted backgrounds, bottom to top: Mark All's marks, the other
     /// occurrences, the matching bracket pair.
-    private enum HighlightKind { case mark, occurrence, bracket }
-    private struct HighlightPaint {
+    enum HighlightKind { case mark, occurrence, bracket }
+    struct HighlightPaint {
         let range: NSRange
         let textRange: NSTextRange
         let kind: HighlightKind
@@ -80,26 +80,26 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
     /// The selection, visible range, generation and setting the
     /// occurrences were found for, and the marks' needle.
-    private struct HighlightKey: Equatable {
+    struct HighlightKey: Equatable {
         var values: [Int]
         var mark: Occurrences.Needle?
     }
-    private var highlightPainted: [HighlightPaint] = []
-    private var highlightKey: HighlightKey?
-    private var highlightBrackets: [NSRange] = []
-    private var highlightOccurrenceRanges: [NSRange] = []
-    private var highlightMarkRanges: [NSRange] = []
+    var highlightPainted: [HighlightPaint] = []
+    var highlightKey: HighlightKey?
+    var highlightBrackets: [NSRange] = []
+    var highlightOccurrenceRanges: [NSRange] = []
+    var highlightMarkRanges: [NSRange] = []
     /// Mark All: the needle (nil: no marks), kept until Clear Marks and
     /// searched again in the visible text after edits and scrolls; the
     /// whole-document count for the status bar (nil when not counted).
-    private var markNeedle: Occurrences.Needle?
-    private(set) var markCount: Int?
-    private var markCountTimer: Timer?
-    private var highlightBracketKey: [Int]?
-    private var highlightPalette: UInt32?
-    private var highlightCaretColor: UInt32?
-    private var highlightContrast = false
-    private var readableWidthOn: Bool { readableWidthChoice ?? AppSettings.readableWidthDefault }
+    var markNeedle: Occurrences.Needle?
+    var markCount: Int?
+    var markCountTimer: Timer?
+    var highlightBracketKey: [Int]?
+    var highlightPalette: UInt32?
+    var highlightCaretColor: UInt32?
+    var highlightContrast = false
+    var readableWidthOn: Bool { readableWidthChoice ?? AppSettings.readableWidthDefault }
     private var lastTextScrollOffsetY: CGFloat?
     /// A jump forces numbers on for this tab without changing the setting.
     private var jumpShowsLineNumbers = false
@@ -120,8 +120,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private(set) var spellingMarkRefreshes: [Bool] = []
     let owl = EditorOwl()
     let hintBar = OwlHintBar()
-    private let statusBar = UIView()
-    private let statusLabel = UILabel()
+    let statusBar = UIView()
+    let statusLabel = UILabel()
     private let wordsButton = UIButton(type: .system)
     private var wordsTimer: Timer?
     private var wordCount: Int?
@@ -153,9 +153,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private let formatButton = UIButton(type: .system)
     /// In the bar that rides on the keyboard, only while it is up.
     let hideKeyboardButton = UIButton(type: .system)
-    private let split = UIStackView()
-    private(set) var preview: PreviewController?
-    private(set) var previewOn = false
+    let split = UIStackView()
+    var preview: PreviewController?
+    var previewOn = false
     var lineIndentation: Indentation?
     /// Bookmarked lines (0-based) for this open document; they follow
     /// edits (storageEdited, applyTextEdits) and are not kept on close or
@@ -188,9 +188,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private var textWidth: NSLayoutConstraint!
     /// Selection, scroll and keyboard while the preview covers the text
     /// (an iPhone Duo folded shut with the preview on).
-    private var continuity: EditorContinuity?
+    var continuity: EditorContinuity?
     /// Ask Cedric docked beside the text on wide screens.
-    private var askPanel: UIViewController?
+    var askPanel: UIViewController?
     /// Ask Cedric as a sheet (compact width).
     private weak var askSheet: UIViewController?
     private var askPanelWidth: NSLayoutConstraint?
@@ -198,35 +198,35 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private var splitTrailing: NSLayoutConstraint!
     /// The split's bottom: on the status line, or (Focus Preview, the status
     /// line hidden) on the safe area's bottom.
-    private var splitBottom: NSLayoutConstraint!
-    private var splitBottomFocus: NSLayoutConstraint!
+    var splitBottom: NSLayoutConstraint!
+    var splitBottomFocus: NSLayoutConstraint!
     /// Status line's bottom and height, offset from the view's bottom.
     private var statusBarBottomPin: NSLayoutConstraint!
     private var statusBarHeightPin: NSLayoutConstraint!
     /// A keyboard animation owns the pin; layout must not fight it.
     private var animatingStatusBar = false
     /// Focus Preview: the preview alone, editor, status line and owl hidden.
-    private(set) var focusOn = false
+    var focusOn = false
     /// The preview was beside the text before Focus Preview (it comes back so).
-    private var previewOnBeforeFocus = false
+    var previewOnBeforeFocus = false
     /// The draggable handle between text and preview (wide screens).
     let divider = SplitDivider()
     /// Where the seam sits, kept per size class; a drag in progress.
-    private(set) var splitPosition: SplitPosition = .fold
-    private var dragFraction: Double?
+    var splitPosition: SplitPosition = .fold
+    var dragFraction: Double?
     /// The preview's scroll share when the text was hidden: if it moved
     /// meanwhile, the text follows it when it comes back.
-    private var previewFractionAtHide: Double?
-    private var focusGestures: [UIGestureRecognizer] = []
+    var previewFractionAtHide: Double?
+    var focusGestures: [UIGestureRecognizer] = []
     /// Undo and Redo in the bar, enabled from the text view's undo manager.
-    private lazy var undoItem = barItem(String(localized: "Undo"), "arrow.uturn.backward", "editor.undo") { [weak self] in
+    lazy var undoItem = barItem(String(localized: "Undo"), "arrow.uturn.backward", "editor.undo") { [weak self] in
         self?.textView.undoManager?.undo()
     }
-    private lazy var redoItem = barItem(String(localized: "Redo"), "arrow.uturn.forward", "editor.redo") { [weak self] in
+    lazy var redoItem = barItem(String(localized: "Redo"), "arrow.uturn.forward", "editor.redo") { [weak self] in
         self?.textView.undoManager?.redo()
     }
     /// Save, in the bar while "Save automatically" is off.
-    private lazy var saveItem: UIBarButtonItem = {
+    lazy var saveItem: UIBarButtonItem = {
         let i = barItem(String(localized: "Save"), "square.and.arrow.down", "editor.save") { [weak self] in
             self?.saveDocument()
         }
@@ -242,9 +242,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         case restore(RecoveryRecord)
     }
     private var pendingRecovery: Recovery?
-    private var recoveryWriter: RecoveryWriter!
+    var recoveryWriter: RecoveryWriter!
     /// The document is closing (Close, or a note opened from a link).
-    private(set) var closing = false
+    var closing = false
     /// The folder grants this editor reads and writes beneath (tests: a
     /// registry of their own).
     lazy var folderGrants: PreviewFolderGrants = .shared
@@ -254,9 +254,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     weak var linkedNoteOpenerForTests: LinkedNoteOpener?
     var dismissEditorForTests: ((@escaping () -> Void) -> Void)?
     /// Why the text is read-only right now (nothing: editable).
-    private(set) var editGate: EditGate
+    var editGate: EditGate
     /// An iCloud conflict is being dealt with (copied, then asked).
-    private var conflictResolver: ConflictResolver?
+    var conflictResolver: ConflictResolver?
     /// A save failed: shown until one succeeds.
     let saveErrorBanner = SaveErrorBanner()
     /// Insert Image's Files and Photos pickers report here.
@@ -269,7 +269,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// The window (scene session) the editor is in, for `OpenDocuments`.
     let windowID: String
     /// Edit / Done (read mode), or a disabled Read Only (a binary file).
-    private lazy var editItem: UIBarButtonItem = {
+    lazy var editItem: UIBarButtonItem = {
         let i = UIBarButtonItem(title: String(localized: "Edit"), image: nil, primaryAction: UIAction { [weak self] _ in
             self?.toggleEditing()
         })
@@ -664,12 +664,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         return []
     }
 
-    private var rightToLeft: Bool { view.effectiveUserInterfaceLayoutDirection == .rightToLeft }
+    var rightToLeft: Bool { view.effectiveUserInterfaceLayoutDirection == .rightToLeft }
 
-    private var sideBySide: Bool { previewOn && !focusOn && !textView.isHidden && preview?.view.isHidden == false }
+    var sideBySide: Bool { previewOn && !focusOn && !textView.isHidden && preview?.view.isHidden == false }
 
     /// The seam's position now: the drag in progress, else the kept one.
-    private var effectiveSplit: SplitPosition { dragFraction.map { .fraction($0) } ?? splitPosition }
+    var effectiveSplit: SplitPosition { dragFraction.map { .fraction($0) } ?? splitPosition }
 
     /// Text and preview side by side: the seam where it was put (a drag
     /// snaps to 1/3, 1/2, 2/3 or the fold), by default on the fold when
@@ -694,7 +694,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateBarButtons()
     }
 
-    private func updateBarButtons() {
+    func updateBarButtons() {
         let find = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in
             self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
         })
@@ -790,211 +790,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
     }
 
-    func moreMenuItems() -> [UIMenuElement] {
-        let save = UIAction(title: String(localized: "Save"), image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-            self?.saveDocument()
-        }
-        let revert = revertAction()
-        let replace = UIAction(title: String(localized: "Find and Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
-            self?.textView.findInteraction?.presentFindNavigator(showingReplace: true)
-        }
-        let goTo = UIAction(title: String(localized: "Go to Line…"), image: UIImage(systemName: "arrow.down.to.line")) { [weak self] _ in
-            self?.goToLine()
-        }
-        let quickly = UIAction(title: String(localized: "Open Quickly…"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
-            self?.openQuickly()
-        }
-        let todos = UIAction(title: String(localized: "Find TODOs"), image: UIImage(systemName: "checklist")) { [weak self] _ in
-            self?.findTodos()
-        }
-        todos.accessibilityIdentifier = "tools.menu.todos"
-        if !canFindTodos { todos.attributes = .disabled }
-        let statistics = UIAction(title: String(localized: "Statistics…"), image: UIImage(systemName: "chart.bar")) { [weak self] _ in
-            self?.showStatistics()
-        }
-        statistics.accessibilityIdentifier = "stats.menu"
-        quickly.accessibilityIdentifier = "editor.menu.quickOpen"
-        let noteLinks = UIAction(title: String(localized: "Backlinks and Tags…"), image: UIImage(systemName: "link.badge.plus")) { [weak self] _ in
-            self?.showNoteLinks()
-        }
-        noteLinks.accessibilityIdentifier = "editor.menu.noteLinks"
-        if !noteLinksApply { noteLinks.attributes = .disabled }
-        let wrap = UIAction(title: String(localized: "Wrap Lines"), image: UIImage(systemName: "text.word.spacing")) { [weak self] _ in
-            self?.toggleWrap()
-        }
-        wrap.state = AppSettings.wrap ? .on : .off
-        wrap.accessibilityIdentifier = "editor.menu.wrapLines"
-        let invisiblesTitle = AppSettings.showInvisibles ? String(localized: "Hide Invisibles") : String(localized: "Show Invisibles")
-        let invisibles = UIAction(title: invisiblesTitle, state: AppSettings.showInvisibles ? .on : .off) { [weak self] _ in
-            self?.toggleInvisibles()
-        }
-        invisibles.accessibilityIdentifier = "editor.menu.showInvisibles"
-        invisibles.accessibilityLabel = invisiblesTitle
-        let readable = UIAction(title: String(localized: "Readable Width"), image: UIImage(systemName: "text.aligncenter")) { [weak self] _ in
-            self?.toggleReadableWidth()
-        }
-        readable.state = readableWidthOn ? .on : .off
-        readable.attributes = AppSettings.wrap ? [] : .disabled
-        readable.accessibilityIdentifier = "editor.menu.readableWidth"
-        let check = UIAction(title: String(localized: "Check with Cedric"), image: UIImage(systemName: "sparkles")) { [weak self] _ in
-            self?.checkWithCedric()
-        }
-        let ask = UIAction(title: String(localized: "Ask Cedric"), image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
-            self?.askCedric()
-        }
-        let settings = UIAction(title: String(localized: "Settings"), image: UIImage(systemName: "gear")) { [weak self] _ in
-            self?.showSettings()
-        }
-        let print = UIAction(title: String(localized: "Print…"), image: UIImage(systemName: "printer")) { [weak self] _ in
-            self?.printDocument()
-        }
-        print.accessibilityIdentifier = "editor.menu.print"
-        let exportHTML = UIAction(title: String(localized: "Export as HTML…"), image: UIImage(systemName: "doc.text")) { [weak self] _ in
-            self?.exportHTMLDocument()
-        }
-        exportHTML.accessibilityIdentifier = "editor.menu.exportHTML"
-        let exportPDF = UIAction(title: String(localized: "Export as PDF…"), image: UIImage(systemName: "doc.richtext")) { [weak self] _ in
-            self?.exportPDFDocument()
-        }
-        exportPDF.accessibilityIdentifier = "editor.menu.exportPDF"
-        if document.language.language != .markdown {
-            exportHTML.attributes = .disabled
-            exportPDF.attributes = .disabled
-        }
-        // Seven rows, in three groups, the way document apps lead (Pages,
-        // Notes, Runestone: file actions first, Settings last): Save, Share
-        // & Export › | Find ›, Preview › (View › without a preview), Ask
-        // Cedric | More ›, Settings. The bar's buttons that collapse into
-        // the menu add nothing to it but one row before Save: Undo, Redo
-        // and Edit / Done (read mode, on an iPhone) side by side. Eight
-        // rows at most, whatever the bar's width.
-        let share = UIAction(title: String(localized: "Share…"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
-            self?.shareFromMenu()
-        }
-        share.accessibilityIdentifier = "editor.menu.share"
-        let findNow = UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
-            self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
-        }
-        findNow.accessibilityIdentifier = "editor.menu.find"
-        let findMenu = UIMenu(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass"), children: [
-            UIMenu(options: .displayInline, children: [findNow, replace, todos]),
-            UIMenu(options: .displayInline, children: markActions()),
-        ])
-        let viewMenu = UIMenu(title: String(localized: "View"), image: UIImage(systemName: "eyeglasses"), children: [wrap, invisibles, readable])
-        let shareMenu = UIMenu(title: String(localized: "Share & Export"), image: UIImage(systemName: "square.and.arrow.up"), children: [
-            UIMenu(options: .displayInline, children: [share, print]),
-            UIMenu(options: .displayInline, children: [exportHTML, exportPDF]),
-        ])
-        let preview = previewSubmenu()
-        var tools: [UIMenuElement] = [fixTyposAction(), check]
-        if let checkScript = checkScriptAction() { tools.append(checkScript) }
-        var fileGroup: [UIMenuElement] = [revert, previousVersionsMenu()]
-        if WindowSupport.multipleScenes { fileGroup.append(Self.newWindowAction()) }
-        let more = UIMenu(title: String(localized: "More"), image: UIImage(systemName: "ellipsis.circle"), children: [
-            UIMenu(options: .displayInline, children: preview == nil ? [] : [viewMenu]),
-            UIMenu(options: .displayInline, children: [goTo, quickly, statistics, noteLinks]),
-            UIMenu(options: .displayInline, children: tools),
-            UIMenu(options: .displayInline, children: [writingModeMenu(), languageMenu(), indentationMenu(), bookmarksMenu(), foldingMenu(), textToolsMenu(), formatMenu()]),
-            UIMenu(options: .displayInline, children: fileGroup),
-            // Help ›, last: an iPhone has no menu bar (nor an iPad
-            // without a keyboard), and More › keeps the top rows as they are.
-            UIMenu(options: .displayInline, children: [helpMenu()]),
-        ].filter { !$0.children.isEmpty })
-        return [UIMenu(options: .displayInline, children: [save, shareMenu]),
-                UIMenu(options: .displayInline, children: [findMenu, preview ?? viewMenu, ask]),
-                UIMenu(options: .displayInline, children: [more, settings])]
-    }
-
-    /// More › Help ›: the menu bar's Help for touch (HelpMenu).
-    func helpMenu() -> UIMenu {
-        HelpMenu.touchMenu { [weak self] in self?.presentKeyboardShortcuts() }
-    }
-
-    /// Help › Keyboard Shortcuts from the ••• menu or the menu bar: on
-    /// top of whatever this editor shows (its `present`); already up,
-    /// nothing; nor over an alert (it takes the keys and is answered
-    /// first).
-    func presentKeyboardShortcuts() {
-        guard EditorCommandRouting.modal(over: navigationController ?? self) != .alert,
-              !HelpMenu.isShortcutsSheet(sheetPresenter()) else { return }
-        present(HelpMenu.shortcutsSheet(), animated: true)
-    }
-
-    /// The menu bar's Help › Keyboard Shortcuts, in this editor's window
-    /// (HelpCommands): the chain of the window the command came from
-    /// reaches this editor, not another window's.
-    @objc func showKeyboardShortcuts(_ sender: Any?) {
-        presentKeyboardShortcuts()
-    }
-
-    /// What a bar button shows when the bar runs out of room and it
-    /// collapses into the ••• menu: nothing (an empty inline group), for
-    /// the buttons whose commands the ••• menu lists itself.
-    static var notInOverflowMenu: UIMenuElement { UIMenu(options: .displayInline, children: []) }
-
-    /// Whether the bar's visibility priorities (iOS 27) order what a narrow
-    /// bar collapses: Undo first, then Redo, Edit / Done last. Only then
-    /// can Undo's collapsed row carry Redo and Edit (historyMenuRow); before
-    /// iOS 27 UIKit collapses the bar's buttons in an order of its own, so
-    /// each keeps its own entry. The one place this is decided; tests set
-    /// `barPrioritiesOverrideForTests` to run either path on any runtime.
-    static var barPrioritiesInForce: Bool {
-        if let forced = barPrioritiesOverrideForTests { return forced }
-        if #available(iOS 27.0, *) { return true }
-        return false
-    }
     /// Tests only: nil follows the runtime (barPrioritiesInForce).
     static var barPrioritiesOverrideForTests: Bool?
 
-    /// An iPad's bar pins Undo, Redo and Edit / Done (pinnedTrailingGroup:
-    /// UIKit never moves it to the ••• menu), so the menu has no history
-    /// row there; an iPhone's bar is too narrow to pin three buttons.
-    static var pinsHistory: Bool {
-        #if targetEnvironment(macCatalyst)
-        return false
-        #else
-        return !WindowSupport.isPhone
-        #endif
-    }
-
-    /// Undo, Redo and Edit / Done as the iPad's pinned group; if even that
-    /// doesn't fit (a narrow slide-over), one button with the three in its
-    /// menu, enabled as the buttons are.
-    private func historyGroup(_ edit: UIBarButtonItem?) -> UIBarButtonItemGroup {
-        let representative = UIBarButtonItem(title: String(localized: "Undo"), image: UIImage(systemName: "arrow.uturn.backward"),
-                                             menu: UIMenu(children: [historyMenuRow()]))
-        representative.accessibilityIdentifier = "editor.history"
-        return UIBarButtonItemGroup(barButtonItems: [undoItem, redoItem] + (edit.map { [$0] } ?? []), representativeItem: representative)
-    }
-
-    /// The ••• menu's Preview submenu: the preview modes side by side, on
-    /// every width (the bar's eye and Focus Preview buttons may or may not
-    /// fit, and never add themselves to the menu). Nil without a preview.
-    private func previewSubmenu() -> UIMenu? {
-        guard hasEditorPreview else { return nil }
-        let toggle = UIAction(title: String(localized: "Preview"), image: UIImage(systemName: "eye"),
-                              state: previewOn ? .on : .off) { [weak self] _ in
-            self?.togglePreview()
-        }
-        toggle.accessibilityIdentifier = "editor.menu.preview"
-        let focus = UIAction(title: String(localized: "Focus Preview"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
-            self?.toggleFocusPreview()
-        }
-        focus.accessibilityIdentifier = "editor.menu.focusPreview"
-        let children: [UIMenuElement] = [toggle, focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
-        return UIMenu(title: String(localized: "Preview"), image: UIImage(systemName: previewOn ? "eye.fill" : "eye"), children: children)
-    }
-
-    /// The preview button's long-press menu.
-    private func previewMenuItems() -> [UIMenuElement] {
-        let focus = UIAction(title: String(localized: "Focus Preview"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
-            self?.toggleFocusPreview()
-        }
-        focus.accessibilityIdentifier = "editor.previewMenu.focus"
-        return [focus] + [detachPreviewAction(), refreshPreviewAction(), drawDiagramsAction()].compactMap { $0 } + previewTrustActions()
-    }
-
-    private func refreshPreviewAction() -> UIAction? {
+    func refreshPreviewAction() -> UIAction? {
         guard document.language.language == .markdown else { return nil }
         let action = UIAction(title: String(localized: "Refresh Preview"), image: UIImage(systemName: "arrow.clockwise"),
                               attributes: canRefreshPreview ? [] : .disabled) { [weak self] _ in
@@ -1004,26 +803,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         return action
     }
 
-    /// Draw Diagrams and Math: Mermaid and KaTeX, bundled, for this
-    /// document's preview only. Off until chosen, and off again for
-    /// another document or a reload from disk. Markdown with the preview open.
-    private func drawDiagramsAction() -> UIAction? {
-        guard document.language.language == .markdown, previewOn, let preview, PreviewRichAssets.available else { return nil }
-        let a = UIAction(title: String(localized: "Draw Diagrams and Math"), image: UIImage(systemName: "function"),
-                         state: preview.drawDiagramsAndMath ? .on : .off) { [weak self] _ in
-            guard let preview = self?.preview else { return }
-            preview.drawDiagramsAndMath.toggle()
-        }
-        a.subtitle = String(localized: "Runs the bundled Mermaid and KaTeX in this preview. Nothing is downloaded.")
-        a.accessibilityIdentifier = "editor.menu.drawDiagrams"
-        return a
-    }
-
     private var canChangePreviewTrust: Bool {
         document.language.language == .markdown && previewOn && preview?.isHome == true
     }
 
-    private func previewTrustActions() -> [UIAction] {
+    func previewTrustActions() -> [UIAction] {
         guard document.language.language == .markdown, previewOn, let preview else { return [] }
         let attributes: UIMenuElement.Attributes = canChangePreviewTrust ? [] : .disabled
         let javaScript = UIAction(title: String(localized: "Allow JavaScript in Preview"), image: UIImage(systemName: "curlybraces"),
@@ -1049,33 +833,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     @objc func togglePreviewNetwork() {
         guard canChangePreviewTrust else { return }
         preview?.allowNetwork.toggle()
-    }
-
-    /// "Open Preview in New Window": iPad only (hidden on an iPhone).
-    private func detachPreviewAction() -> UIAction? {
-        guard document.language.language == .markdown, DetachedPreviews.available else { return nil }
-        let a = UIAction(title: String(localized: "Open Preview in New Window"), image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
-            self?.openPreviewInNewWindow()
-        }
-        a.accessibilityIdentifier = "editor.menu.detachPreview"
-        return a
-    }
-
-    /// The overflow menu in Focus Preview: back to the text, the text size.
-    func focusMenuItems() -> [UIMenuElement] {
-        let back = UIAction(title: String(localized: "Exit Focus Preview"), image: UIImage(systemName: "arrow.down.right.and.arrow.up.left")) { [weak self] _ in
-            self?.exitFocusPreview()
-        }
-        let bigger = UIAction(title: String(localized: "Bigger Text"), image: UIImage(systemName: "textformat.size.larger")) { [weak self] _ in
-            self?.preview?.bigger()
-        }
-        let smaller = UIAction(title: String(localized: "Smaller Text"), image: UIImage(systemName: "textformat.size.smaller")) { [weak self] _ in
-            self?.preview?.smaller()
-        }
-        let actual = UIAction(title: String(localized: "Actual Size"), image: UIImage(systemName: "textformat.size")) { [weak self] _ in
-            self?.preview?.actualSize()
-        }
-        return [UIMenu(options: .displayInline, children: [back] + [refreshPreviewAction()].compactMap { $0 }), UIMenu(options: .displayInline, children: [bigger, smaller, actual])]
     }
 
     // MARK: Text
@@ -1865,7 +1622,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         return (textView.textStorage.string as NSString).substring(with: range)
     }
 
-    private var canFindTodos: Bool { (1...4_000_000).contains(textView.textStorage.length) }
+    var canFindTodos: Bool { (1...4_000_000).contains(textView.textStorage.length) }
 
     @objc func explainRegex() {
         guard let text = selectedTextForTools(textView.selectedRange), RegexExplain.looksLikeRegex(text) else { return }
@@ -1969,34 +1726,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
     }
 
-    private func languageMenu() -> UIMenu {
-        let current = document.language.language
-        let items = Language.allCases.sorted { $0.displayName < $1.displayName }.map { l in
-            UIAction(title: l.displayName, state: l == current ? .on : .off) { [weak self] _ in self?.setLanguage(l) }
-        }
-        return UIMenu(title: String(localized: "Language"), image: UIImage(systemName: "chevron.left.forwardslash.chevron.right"), children: items)
-    }
-
-    private func formatMenu() -> UIMenu {
-        let enc = TextEncoding.allCases.map { e in
-            UIAction(title: e.displayName, state: e == document.encoding ? .on : .off) { [weak self] _ in self?.setEncoding(e) }
-        }
-        let ends = LineEnding.allCases.map { le in
-            UIAction(title: le.displayName, state: le == document.lineEnding ? .on : .off) { [weak self] _ in
-                self?.setLineEnding(le)
-            }
-        }
-        // They rewrite the whole file: not while it can't be edited.
-        if !editGate.isEditable {
-            for a in enc + ends where a.state != .on { a.attributes = .disabled }
-        }
-        return UIMenu(title: String(localized: "Encoding and Line Endings"), image: UIImage(systemName: "doc.text"), children: [
-            reopenWithEncodingAction(),
-            UIMenu(title: String(localized: "Save As Encoding"), options: .displayInline, children: enc),
-            UIMenu(title: String(localized: "Line Endings"), options: .displayInline, children: ends),
-        ])
-    }
-
     func setLanguage(_ l: Language) {
         let oldHasPreview = hasEditorPreview
         let newHasPreview = l == .markdown || l == .csv
@@ -2022,7 +1751,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
 
     /// Asks first (it rewrites the whole file when saved); Undo puts it back.
-    private func setEncoding(_ e: TextEncoding) {
+    func setEncoding(_ e: TextEncoding) {
         guard e != document.encoding, editGate.isEditable else { return }
         guard TextCodec.canEncode(textView.text, as: e) else {
             toast(String(localized: "Some characters can’t be saved as \(e.displayName)."))
@@ -2034,7 +1763,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                             message: String(localized: "When it is saved, the whole file is rewritten in \(e.displayName). You can undo this with Undo."))
     }
 
-    private func setLineEnding(_ le: LineEnding) {
+    func setLineEnding(_ le: LineEnding) {
         guard le != document.lineEnding || document.mixedLineEndings, editGate.isEditable else { return }
         let change = FormatChange(from: currentFormat, to: .init(encoding: document.encoding, lineEnding: le))
         let message = document.mixedLineEndings
@@ -2043,7 +1772,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         confirmFormatChange(change, title: String(localized: "Use \(le.displayName) line endings?"), message: message)
     }
 
-    private var currentFormat: FormatChange.Format {
+    var currentFormat: FormatChange.Format {
         .init(encoding: document.encoding, lineEnding: document.lineEnding, mixedLineEndings: document.mixedLineEndings)
     }
 
@@ -2118,40 +1847,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         refreshPreview()
     }
 
-    func writingModeMenu() -> UIMenu {
-        let typewriter = UIAction(title: String(localized: "Typewriter Scrolling"), state: writing.typewriter ? .on : .off) { [weak self] _ in
-            self?.toggleTypewriter()
-        }
-        let focus = UIAction(title: String(localized: "Focus"), state: writing.focus ? .on : .off) { [weak self] _ in
-            self?.toggleWritingFocus()
-        }
-        let paragraph = UIAction(title: String(localized: "Focus on Paragraph"), state: AppSettings.focusUnit == .paragraph ? .on : .off) { _ in
-            AppSettings.focusUnit = .paragraph
-        }
-        let sentence = UIAction(title: String(localized: "Focus on Sentence"), state: AppSettings.focusUnit == .sentence ? .on : .off) { _ in
-            AppSettings.focusUnit = .sentence
-        }
-        return UIMenu(title: String(localized: "Writing Mode"), children: [typewriter, focus,
-            UIMenu(options: .displayInline, children: [paragraph, sentence])])
-    }
-
-    @objc func toggleTypewriter() {
-        writing.typewriter.toggle()
-        updateWritingInset()
-        scheduleWritingUpdate()
-        if writing.typewriter, let reason = writingLargeReason { showWritingPaused(reason) }
-    }
-
-    @objc func toggleWritingFocus() {
-        writing.focus.toggle()
-        if !writing.focus { clearFocusRendering() }
-        scheduleWritingUpdate()
-        if writing.focus, let reason = writingLargeReason { showWritingPaused(reason) }
-    }
-
-    @objc func focusParagraph() { AppSettings.focusUnit = .paragraph }
-    @objc func focusSentence() { AppSettings.focusUnit = .sentence }
-
     override func validate(_ command: UICommand) {
         super.validate(command)
         switch command.action {
@@ -2171,141 +1866,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
     }
 
-    private func updateWritingInset() {
-        let active = writing.typewriter && writingLargeReason == nil
-        if writingBaseInset == nil {
-            guard active else { return }
-            writingBaseInset = textView.contentInset
-        }
-        guard let original = writingBaseInset else { return }
-        let base = max(0, textView.adjustedContentInset.bottom - writingInset)
-        let height = max(0, textView.bounds.height - textView.adjustedContentInset.top - base)
-        let line = textView.font?.lineHeight ?? 20
-        let extra = active ? CGFloat(Typewriter.bottomInset(visibleHeight: Double(height), lineHeight: Double(line))) : 0
-        guard abs(extra - writingInset) > 0.5 else { return }
-        var inset = original
-        inset.bottom += extra
-        writingInset = extra
-        textView.contentInset = inset
-        if extra == 0 { writingBaseInset = nil }
-    }
-
-    private func showWritingPaused(_ reason: LargeDocument.Reason) {
-        switch reason {
-        case .longLine: toast(String(localized: "Very long lines: coloring, spell check, the owl and Writing Mode are paused for speed."))
-        case .size: toast(String(localized: "Large file: coloring, spell check, the owl and Writing Mode are paused for speed."))
-        }
-    }
-
-    /// Re-checks the large-document pause after the whole text was replaced
-    /// (the Mac leaves large mode only then, not while typing a long line shorter).
-    private func reevaluateWritingLarge() {
-        let reason = LargeDocument.reason(for: lineIndex)
-        guard reason != writingLargeReason else { return }
-        writingLargeReason = reason
-        clearFocusRendering()
-        updateWritingInset()
-        applyProseChecking()
-        if reason != nil { foldingContextChanged() }
-        if reason == nil { scheduleWritingUpdate() }
-        else if !writing.isOff { showWritingPaused(reason!) }
-    }
-
-    /// Takes the dimming off the range painted last, and `current` if given
-    /// (clamped to the text, so an edit that moved things cannot leave paint behind).
-    private func clearFocusRendering(also current: NSRange? = nil) {
-        defer { focusPaintedRange = nil; focusCache = nil; focusPalette = nil }
-        guard let layout = textView.textLayoutManager, let manager = layout.textContentManager else { return }
-        let length = textView.textStorage.length
-        var spans = [focusPaintedRange, current].compactMap { $0 }
-            .map { NSIntersectionRange($0, NSRange(location: 0, length: length)) }.filter { $0.length > 0 }
-            .sorted { $0.location < $1.location }
-        if spans.count == 2, NSMaxRange(spans[0]) >= spans[1].location {
-            spans = [NSUnionRange(spans[0], spans[1])]
-        }
-        let origin = layout.documentRange.location
-        for span in spans {
-            if let a = manager.location(origin, offsetBy: span.location),
-               let b = manager.location(a, offsetBy: span.length),
-               let range = NSTextRange(location: a, end: b) {
-                layout.removeRenderingAttribute(.foregroundColor, for: range)
-            } else {
-                layout.removeRenderingAttribute(.foregroundColor, for: layout.documentRange)
-                break
-            }
-        }
-    }
-
-    private func scheduleWritingUpdate(center: Bool = true) {
-        guard !writing.isOff, writingLargeReason == nil else { return }
-        writingCenterPending = writingCenterPending || center
-        guard !writingUpdatePending else { return }
-        writingUpdatePending = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.writingUpdatePending = false
-            let center = self.writingCenterPending
-            self.writingCenterPending = false
-            self.updateWriting(center: center)
-        }
-    }
-
-    func updateWriting(center: Bool = true) {
-        guard writingLargeReason == nil, textView.markedTextRange == nil else { return }
-        if writing.typewriter && center {
-            updateWritingInset()
-            if !textView.isTracking, !textView.isDragging, let position = textView.selectedTextRange?.end {
-                // Lay out up to the caret only when it is near the viewport:
-                // a far-away caret would otherwise lay out everything between.
-                if let layout = textView.textLayoutManager, let manager = layout.textContentManager,
-                   let viewport = layout.textViewportLayoutController.viewportRange {
-                    let start = manager.offset(from: layout.documentRange.location, to: viewport.location)
-                    let viewportLength = manager.offset(from: viewport.location, to: viewport.endLocation)
-                    let relative = NSMaxRange(textView.selectedRange) - start
-                    if relative >= -3_000, relative <= viewportLength + 3_000,
-                       let location = manager.location(viewport.location, offsetBy: relative) {
-                        layout.ensureLayout(for: NSTextRange(location: location))
-                    }
-                    layout.textViewportLayoutController.layoutViewport()
-                }
-                let rect = textView.caretRect(for: position)
-                let top = textView.adjustedContentInset.top
-                let baseBottom = max(0, textView.adjustedContentInset.bottom - writingInset)
-                let height = max(0, textView.bounds.height - top - baseBottom)
-                if let target = Typewriter.scrollTarget(caretMidY: Double(rect.midY + top), visibleHeight: Double(height),
-                    currentY: Double(textView.contentOffset.y + top), documentHeight: Double(textView.contentSize.height + top),
-                    bottomInset: Double(writingInset)) {
-                    let minY = -top
-                    let maxY = max(minY, textView.contentSize.height + textView.adjustedContentInset.bottom - textView.bounds.height)
-                    textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: min(maxY, max(minY, CGFloat(target) - top))), animated: false)
-                }
-            }
-        }
-        guard writing.focus, let layout = textView.textLayoutManager,
-              let manager = layout.textContentManager,
-              let visible = editorVisibleRange() else { return }
-        let text = textView.textStorage.string as NSString
-        let focus = FocusRange.range(AppSettings.focusUnit, in: text, caret: textView.selectedRange.location)
-        let contrast = UIAccessibility.isDarkerSystemColorsEnabled
-        let key = [focus.location, focus.length, visible.location, visible.length, text.length, editCount, contrast ? 1 : 0]
-        if focusCache == key, focusPalette == palette.foreground { return }
-        guard let viewport = layout.textViewportLayoutController.viewportRange else { return }
-        let viewportStart = manager.offset(from: layout.documentRange.location, to: viewport.location)
-        guard let start = manager.location(viewport.location, offsetBy: visible.location - viewportStart) else { return }
-        clearFocusRendering(also: visible)
-        // Increase Contrast dims less, so the unfocused text stays readable.
-        let color = UIColor(hex: palette.foreground).withAlphaComponent(contrast ? 0.6 : 0.4)
-        for range in FocusRange.dimmed(visible: visible, focus: focus) {
-            guard let a = manager.location(start, offsetBy: range.location - visible.location),
-                  let b = manager.location(a, offsetBy: range.length),
-                  let textRange = NSTextRange(location: a, end: b) else { continue }
-            layout.addRenderingAttribute(.foregroundColor, value: color, for: textRange)
-        }
-        focusPaintedRange = visible
-        focusCache = key
-        focusPalette = palette.foreground
-    }
-
     func editorVisibleRange() -> NSRange? {
         guard let layout = textView.textLayoutManager, let manager = layout.textContentManager else { return nil }
         if let visible = SyntaxColorizer.visibleRange(textView), visible.length > 0 { return visible }
@@ -2322,7 +1882,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         scheduleEditorHighlights(selectionChanged: false)
     }
 
-    private func clearEditorHighlights() {
+    func clearEditorHighlights() {
         if let layout = textView.textLayoutManager {
             for paint in highlightPainted {
                 layout.removeRenderingAttribute(.backgroundColor, for: paint.textRange)
@@ -2346,202 +1906,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         highlightTimer = timer
     }
 
-    // MARK: Mark All
-
     /// Mark counts are kept up to date while typing only up to this size
     /// (UTF-16 units, the Mac's `markRecountLimit`); a bigger document is
     /// counted when Mark All runs.
     static let markRecountLimit = 2_000_000
-
-    var hasMarks: Bool { markNeedle != nil }
-
-    /// The status line as shown (for tests and VoiceOver).
-    var statusText: String { statusLabel.text ?? "" }
-
-    /// Mark All: every occurrence of the selection, or of the word under
-    /// the caret (Occurrences.needle: literal, whole word as highlighting
-    /// does), until Clear Marks. Only the needle is kept; the visible text
-    /// is searched again after edits. Nothing to mark: nothing happens.
-    @objc func markAll() {
-        let text = textView.textStorage.string as NSString
-        let selection = textView.selectedRange
-        guard selection.location != NSNotFound, NSMaxRange(selection) <= text.length,
-              let needle = Occurrences.needle(selection: selection, in: text) else { return }
-        let had = hasMarks
-        markCountTimer?.invalidate()
-        markCountTimer = nil
-        markNeedle = needle
-        markCount = Occurrences.count(needle, in: text)
-        refreshEditorHighlights()
-        updateStatus()
-        if !had { UIMenuSystem.main.setNeedsRebuild() }
-    }
-
-    @objc func clearMarks() {
-        guard hasMarks else { return }
-        markCountTimer?.invalidate()
-        markCountTimer = nil
-        markNeedle = nil
-        markCount = nil
-        refreshEditorHighlights()
-        updateStatus()
-        UIMenuSystem.main.setNeedsRebuild()
-    }
-
-    /// After an edit: count the marks again a moment later (documents up
-    /// to `markRecountLimit`; a bigger one loses its count, not its marks).
-    private func scheduleMarkRecount() {
-        guard let needle = markNeedle else { return }
-        markCountTimer?.invalidate()
-        markCountTimer = nil
-        guard textView.textStorage.length <= Self.markRecountLimit else {
-            if markCount != nil {
-                markCount = nil
-                updateStatus()
-            }
-            return
-        }
-        let timer = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.markNeedle == needle else { return }
-                self.markCountTimer = nil
-                self.markCount = Occurrences.count(needle, in: self.textView.textStorage.string as NSString)
-                self.updateStatus()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        markCountTimer = timer
-    }
-
-    private func markActions() -> [UIAction] {
-        let mark = UIAction(title: String(localized: "Mark All"), image: UIImage(systemName: "highlighter")) { [weak self] _ in
-            self?.markAll()
-        }
-        mark.accessibilityIdentifier = "editor.markAll"
-        let clear = UIAction(title: String(localized: "Clear Marks"), image: UIImage(systemName: "eraser")) { [weak self] _ in
-            self?.clearMarks()
-        }
-        clear.accessibilityIdentifier = "editor.clearMarks"
-        if !hasMarks { clear.attributes = .disabled }
-        return [mark, clear]
-    }
-
-    /// Paints Mark All's marks, the matching bracket pair (always, as on
-    /// the Mac) and, with "Highlight occurrences" on, the other occurrences
-    /// of the word or selection in view. `includeOccurrences: false` keeps the occurrences
-    /// as they were (a selection change: the debounced pass catches up).
-    func refreshEditorHighlights(includeOccurrences: Bool = true) {
-        guard textView.markedTextRange == nil,
-              let layout = textView.textLayoutManager, let manager = layout.textContentManager,
-              let visible = editorVisibleRange(),
-              let viewport = layout.textViewportLayoutController.viewportRange else { clearEditorHighlights(); return }
-        let text = textView.textStorage.string as NSString
-        let selection = textView.selectedRange
-        guard selection.location != NSNotFound, NSMaxRange(selection) <= text.length else { clearEditorHighlights(); return }
-        let wantOccurrences = AppSettings.highlightOccurrences
-        let contrast = UIAccessibility.isDarkerSystemColorsEnabled
-        let key = HighlightKey(values: [selection.location, selection.length, visible.location, visible.length, generation, editCount,
-                                        wantOccurrences ? 1 : 0],
-                               mark: markNeedle)
-        let sameLook = highlightPalette == palette.findMatch && highlightCaretColor == palette.caret && highlightContrast == contrast
-        if includeOccurrences, sameLook, highlightKey == key { return }
-        let bracketKey = [selection.location, selection.length, generation]
-        if highlightBracketKey != bracketKey {
-            highlightBracketKey = bracketKey
-            highlightBrackets = []
-            if selection.length == 0, let (first, second) = AutoEdit.matchingBracket(in: text, caret: selection.location) {
-                highlightBrackets = [first, second]
-            }
-        }
-        var occurrences = highlightOccurrenceRanges
-        var marks = highlightMarkRanges
-        if includeOccurrences {
-            occurrences = []
-            marks = []
-            let start = max(0, visible.location - 2_000)
-            let end = min(text.length, NSMaxRange(visible) + 2_000)
-            let searched = NSRange(location: start, length: end - start)
-            if let markNeedle {
-                marks = Occurrences.find(markNeedle, in: text, range: searched)
-                    .map { NSIntersectionRange($0, visible) }.filter { $0.length > 0 }
-            }
-            if wantOccurrences, let needle = Occurrences.needle(selection: selection, in: text) {
-                let found = Occurrences.find(needle, in: text, range: searched)
-                let source = selection.length == 0 ? Occurrences.word(at: selection.location, in: text) : selection
-                if found.count >= 2 || source.map({ !found.contains($0) }) == true {
-                    occurrences = found.filter { $0 != selection }.map { NSIntersectionRange($0, visible) }.filter { $0.length > 0 }
-                }
-            }
-            highlightOccurrenceRanges = occurrences
-            highlightMarkRanges = marks
-            highlightKey = key
-        }
-        if !wantOccurrences { occurrences = [] }
-        if markNeedle == nil { marks = [] }
-        // An occurrence that is also a mark keeps the mark's (full) colour,
-        // as the Mac's half-alpha layer over a mark does.
-        if !marks.isEmpty { occurrences = occurrences.filter { !marks.contains($0) } }
-        let brackets = highlightBrackets.map { NSIntersectionRange($0, visible) }.filter { $0.length > 0 }
-        let wanted = marks.map { ($0, HighlightKind.mark) } + occurrences.map { ($0, HighlightKind.occurrence) }
-            + brackets.map { ($0, HighlightKind.bracket) }
-        let unchanged = highlightPainted.count == wanted.count
-            && zip(highlightPainted, wanted).allSatisfy { $0.range == $1.0 && $0.kind == $1.1 }
-        let previousKey = highlightKey
-        let canDiffBrackets = !includeOccurrences && sameLook && previousKey.map {
-            Array($0.values[2...]) == Array(key.values[2...]) && $0.mark == key.mark
-        } == true
-        func color(_ kind: HighlightKind) -> UIColor {
-            switch kind {
-            // The theme's find colour is opaque: marks are already at full
-            // strength, with or without Increase Contrast.
-            case .mark: UIColor(hex: palette.findMatch)
-            case .occurrence: UIColor(hex: palette.findMatch).withAlphaComponent(contrast ? 0.85 : 0.55)
-            case .bracket: UIColor(hex: palette.caret).withAlphaComponent(contrast ? 0.65 : 0.3)
-            }
-        }
-        if !unchanged && canDiffBrackets {
-            let oldBrackets = highlightPainted.filter(\.bracket)
-            let removed = oldBrackets.filter { !brackets.contains($0.range) }
-            let added = brackets.filter { range in !oldBrackets.contains { $0.range == range } }
-            let start = manager.offset(from: layout.documentRange.location, to: viewport.location)
-            func paint(_ range: NSRange, kind: HighlightKind) -> HighlightPaint? {
-                guard let a = manager.location(viewport.location, offsetBy: range.location - start),
-                      let b = manager.location(a, offsetBy: range.length),
-                      let r = NSTextRange(location: a, end: b) else { return nil }
-                layout.addRenderingAttribute(.backgroundColor, value: color(kind), for: r)
-                return HighlightPaint(range: range, textRange: r, kind: kind)
-            }
-            for old in removed {
-                layout.removeRenderingAttribute(.backgroundColor, for: old.textRange)
-                // Put back what the bracket covered, marks under occurrences.
-                for (range, kind) in wanted where kind != .bracket {
-                    let overlap = NSIntersectionRange(old.range, range)
-                    if overlap.length > 0 { _ = paint(overlap, kind: kind) }
-                }
-            }
-            highlightPainted.removeAll { paint in paint.bracket && removed.contains { $0.range == paint.range } }
-            for range in added {
-                if let painted = paint(range, kind: .bracket) { highlightPainted.append(painted) }
-            }
-        } else if !unchanged || !sameLook {
-            // A handful of ranges: take all the paint off and put it back,
-            // marks, then occurrences, then brackets, so a bracket on top
-            // of one stays visible.
-            for paint in highlightPainted { layout.removeRenderingAttribute(.backgroundColor, for: paint.textRange) }
-            highlightPainted = []
-            let start = manager.offset(from: layout.documentRange.location, to: viewport.location)
-            for (range, kind) in wanted {
-                guard let a = manager.location(viewport.location, offsetBy: range.location - start),
-                      let b = manager.location(a, offsetBy: range.length),
-                      let r = NSTextRange(location: a, end: b) else { continue }
-                layout.addRenderingAttribute(.backgroundColor, value: color(kind), for: r)
-                highlightPainted.append(HighlightPaint(range: range, textRange: r, kind: kind))
-            }
-        }
-        highlightPalette = palette.findMatch
-        highlightCaretColor = palette.caret
-        highlightContrast = contrast
-    }
 
     /// The window the theme overrode, so dismissing the editor can put the
     /// document browser back on the phone's appearance. `view.window` is
@@ -2561,7 +1929,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     /// Set once the editor has asked to be taken away (`dismissEditor`):
     /// it never covers the browser again.
-    private var dismissRequested = false
+    var dismissRequested = false
 
     /// The editor is on its way out: closed, asked to be dismissed, or in a
     /// dismissal (its own or its navigation controller's). The window stays
@@ -2574,7 +1942,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// window's interface style while the editor covers the browser;
     /// System leaves it unspecified so it tracks the phone, and never
     /// replaces the accent tint. See `EditorBarStyle`.
-    private func applyBarStyle() {
+    func applyBarStyle() {
         let style = EditorBarStyle.interfaceStyle(theme: AppSettings.theme, isDark: palette.isDark)
         let window = themesWindow ? view.window : nil
         if let window { themedWindow = window }
@@ -2917,7 +2285,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
 
     /// "Check Script for Risks…", only for a script (the overflow menu and the owl's).
-    private func checkScriptAction() -> UIAction? {
+    func checkScriptAction() -> UIAction? {
         guard canCheckScript else { return nil }
         let action = UIAction(title: String(localized: "Check Script for Risks…"), image: UIImage(systemName: "exclamationmark.shield")) { [weak self] _ in
             self?.checkScriptForRisks()
@@ -3047,7 +2415,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if owlSprite.isHidden != hide { owlSprite.isHidden = hide }
     }
 
-    private func updateOwlBadge() {
+    func updateOwlBadge() {
         let count = shownHints.count
         let large = LargeDocument.reason(for: lineIndex) != nil
         let state = OwlBadge.make(hints: count, previous: lastHintCount, bubbleOpen: bubbleOpen,
@@ -3402,400 +2770,20 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         return .applied
     }
 
-    // MARK: Preview
-
-    private var hasEditorPreview: Bool {
-        document.language.language == .markdown || document.language.language == .csv
-    }
-
-    @objc func togglePreview() {
-        guard hasEditorPreview else { return }
-        // ⇧⌘P in Focus Preview: back to the text.
-        if focusOn { exitFocusPreview(); return }
-        // Hiding it: the front matter block's state is kept first.
-        if previewOn { preview?.recordFrontMatterState() }
-        previewOn.toggle()
-        if previewOn { makePreview() }
-        if document.language.language == .csv {
-            refreshPreview()
-            layoutPreview()
-        } else {
-            layoutPreview()
-            refreshPreview()
-        }
-        updateBarButtons()
-        contextBar?.refreshStates()
-    }
-
-    private func makePreview() {
-        guard preview == nil else { return }
-        let p = PreviewController()
-        addChild(p)
-        p.didMove(toParent: self)
-        p.onZoom = { [weak self] (z: Double) in
-            let pct = Int((z * 100).rounded())
-            self?.zoomNote(String(localized: "Text \(pct)%"))
-        }
-        p.onRefreshHome = { [weak self] in self?.refreshPreview() }
-        p.onOpenFile = { [weak self] url in self?.openLinked(url) }
-        preview = p
-        updatePreviewHeader()
-    }
-
-    /// The preview's own corner controls: Focus Preview in and out, and on
-    /// iPad Open Preview in New Window (also dragged out to make one).
-    private func updatePreviewHeader() {
-        guard let p = preview else { return }
-        let detach = document.language.language == .markdown && DetachedPreviews.available
-        p.configureHeader(focusOn: focusOn,
-                          onFocus: { [weak self] in self?.toggleFocusPreview() },
-                          onDetach: detach ? { [weak self] in self?.openPreviewInNewWindow() } : nil,
-                          detachActivity: detach ? { [weak self] in self?.detachedPreviewActivity() } : nil)
-    }
-
-    // MARK: Detached preview (iPad)
-
-    private var detachedTarget: PreviewWindows.Target {
-        PreviewWindows.Target(documentPath: document.recoveryPath, editorWindow: windowID, title: document.displayName)
-    }
-
-    private var detachedSnapshot: DetachedPreviews.Snapshot {
-        DetachedPreviews.Snapshot(url: document.fileURL, markdown: textView.text, palette: palette)
-    }
-
-    private func detachedPreviewActivity() -> NSUserActivity {
-        DetachedPreviews.activity(for: detachedTarget, snapshot: detachedSnapshot)
-    }
-
-    /// A window with the preview alone, following this text live. It never
-    /// writes the document (it has none of its own).
-    @objc func openPreviewInNewWindow() {
-        guard document.language.language == .markdown, DetachedPreviews.available else { return }
-        DetachedPreviews.open(detachedTarget, snapshot: detachedSnapshot, from: view.window?.windowScene) { [weak self] error in
-            self?.toast(String(localized: "Couldn’t open a new window: \(error.localizedDescription)"))
-        }
-    }
-
-    @objc private func detachedPreviewNeedsText(_ n: Notification) {
-        guard let path = n.userInfo?["path"] as? String,
-              OpenDocumentRegistry.key(forPath: path) == OpenDocumentRegistry.key(forPath: document.recoveryPath), !closing else { return }
-        DetachedPreviews.publish(path: document.recoveryPath, snapshot: detachedSnapshot)
-        if !textView.isHidden { DetachedPreviews.scroll(path: document.recoveryPath, fraction: textScrollFraction) }
-    }
-
-    /// iPad (regular width): side by side. iPhone: the preview replaces the
-    /// text. Focus Preview: the preview alone, everywhere.
-    /// Never three columns: Ask Cedric's panel takes the preview's place on
-    /// a wide screen (EditorPanes).
-    var paneLayout: EditorPanes.Layout {
-        // Only the docked panel takes a column. The sheet floats over the
-        // editor, so a phone in landscape keeps text and preview side by side.
-        EditorPanes.layout(previewOn: previewOn, askOpen: askPanel != nil, focus: focusOn,
-                           regularWidth: traitCollection.horizontalSizeClass == .regular)
-    }
-
-    private func layoutPreview() {
-        guard let p = preview else { return }
-        let l = paneLayout
-        if l.preview {
-            let wasShowing = p.view.superview === split && !p.view.isHidden
-            if p.view.superview !== split { split.addArrangedSubview(p.view) }
-            p.view.isHidden = false
-            if !l.text, !textView.isHidden { hideTextKeepingState(previewWasShowing: wasShowing) }
-            if l.text, textView.isHidden { showTextRestoringState() }
-        } else {
-            p.view.isHidden = true
-            if textView.isHidden { showTextRestoringState() }
-        }
-        view.setNeedsLayout()
-    }
-
-    /// The text's scroll share (0 top, 1 bottom).
-    private var textScrollFraction: Double {
-        let i = textView.adjustedContentInset
-        return ScrollSync.fraction(offset: textView.contentOffset.y, contentHeight: textView.contentSize.height,
-                                   visibleHeight: textView.bounds.height, insetTop: i.top, insetBottom: i.bottom)
-    }
-
-    /// The preview takes the whole screen (Focus Preview, or an iPhone Duo
-    /// folded shut with the preview on): remember the caret, selection,
-    /// scroll and keyboard. A preview that wasn't showing opens at the
-    /// text's place.
-    private func hideTextKeepingState(previewWasShowing: Bool) {
-        continuity = EditorContinuity(selection: textView.selectedRange, contentOffset: textView.contentOffset,
-                                      wasEditing: textView.isFirstResponder)
-        if let p = preview {
-            if !previewWasShowing { p.scrollFraction = textScrollFraction }
-            previewFractionAtHide = p.scrollFraction
-        }
-        textView.resignFirstResponder()
-        textView.isHidden = true
-    }
-
-    /// The text is back (opened again, the preview turned off, Focus
-    /// Preview left): as it was, or, if the preview was scrolled meanwhile,
-    /// at the preview's place (the keyboard then stays down, so the caret
-    /// doesn't pull the text back).
-    private func showTextRestoringState() {
-        textView.isHidden = false
-        let moved: Double? = {
-            guard let at = previewFractionAtHide, let now = preview?.scrollFraction, abs(now - at) > 0.02 else { return nil }
-            return now
-        }()
-        previewFractionAtHide = nil
-        guard let c = continuity else { return }
-        continuity = nil
-        textView.selectedRange = c.restoredSelection(length: (textView.text as NSString).length)
-        view.layoutIfNeeded()
-        let maxOffset = CGPoint(x: textView.contentSize.width + textView.adjustedContentInset.right - textView.bounds.width,
-                                y: textView.contentSize.height + textView.adjustedContentInset.bottom - textView.bounds.height)
-        if let f = moved {
-            let i = textView.adjustedContentInset
-            let y = ScrollSync.offset(fraction: f, contentHeight: textView.contentSize.height, visibleHeight: textView.bounds.height,
-                                      insetTop: i.top, insetBottom: i.bottom)
-            textView.setContentOffset(CGPoint(x: c.restoredOffset(maxOffset: maxOffset).x, y: y), animated: false)
-            return
-        }
-        textView.setContentOffset(c.restoredOffset(maxOffset: maxOffset), animated: false)
-        if c.wasEditing { textView.becomeFirstResponder() }
-    }
-
-    // MARK: Focus Preview
-
-    /// One tap: the preview alone (turned on if it was off), on any screen.
-    @objc func toggleFocusPreview() {
-        guard hasEditorPreview else { return }
-        if focusOn { exitFocusPreview(); return }
-        // The preview alone: a docked Ask Cedric panel closes.
-        closeAskPanel()
-        previewOnBeforeFocus = previewOn
-        focusOn = true
-        previewOn = true
-        makePreview()
-        closeHint()
-        setFocusChrome(true)
-        updatePreviewHeader()
-        if document.language.language == .csv {
-            refreshPreview()
-            layoutPreview()
-        } else {
-            layoutPreview()
-            refreshPreview()
-        }
-        updateBarButtons()
-        updateOwlBadge()
-        UIAccessibility.post(notification: .screenChanged, argument: String(localized: "Focus Preview. Edit returns to the text."))
-    }
-
-    /// Back to the text: side by side again on a wide screen if the preview
-    /// was beside it before; on a phone-sized screen, the text.
-    @objc func exitFocusPreview() {
-        guard focusOn else { return }
-        focusOn = false
-        let regular = traitCollection.horizontalSizeClass == .regular
-        previewOn = regular && previewOnBeforeFocus
-        setFocusChrome(false)
-        updatePreviewHeader()
-        layoutPreview()
-        updateBarButtons()
-        updateOwlBadge()
-        UIAccessibility.post(notification: .screenChanged, argument: textView)
-    }
-
-    /// The status line goes in Focus Preview (the preview runs to the bottom).
-    private func setFocusChrome(_ focus: Bool) {
-        statusBar.isHidden = focus
-        if focus {
-            splitBottom.isActive = false
-            splitBottomFocus.isActive = true
-        } else {
-            splitBottomFocus.isActive = false
-            splitBottom.isActive = true
-        }
-        if focus { hintBar.isHidden = true }
-        focusGestures.forEach { $0.isEnabled = focus }
-        divider.isHidden = true
-        view.setNeedsLayout()
-        // The status bar and home indicator step aside where the system
-        // lets them (not while a hardware status bar is forced, or in a
-        // Split View / Stage Manager window).
-        navigationController?.setNeedsStatusBarAppearanceUpdate()
-        setNeedsStatusBarAppearanceUpdate()
-        navigationController?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-        setNeedsUpdateOfHomeIndicatorAutoHidden()
-    }
-
     override var prefersStatusBarHidden: Bool { focusOn }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var prefersHomeIndicatorAutoHidden: Bool { focusOn }
 
-    /// Ways back besides Edit and Esc: a swipe down with the preview at its
-    /// top, and a swipe in from the leading edge.
-    private func setUpFocusGestures() {
-        let down = UISwipeGestureRecognizer(target: self, action: #selector(swipedDownInFocus))
-        down.direction = .down
-        down.delegate = self
-        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeSwipedInFocus(_:)))
-        edge.edges = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
-        for g in [down, edge] as [UIGestureRecognizer] {
-            g.isEnabled = false
-            view.addGestureRecognizer(g)
-        }
-        focusGestures = [down, edge]
-    }
-
-    @objc private func swipedDownInFocus() { exitFocusPreview() }
-
-    @objc private func edgeSwipedInFocus(_ g: UIScreenEdgePanGestureRecognizer) {
-        guard g.state == .ended, abs(g.translation(in: view).x) > 60 else { return }
-        exitFocusPreview()
-    }
-
     /// A short note for the preview's text size (one at a time).
-    private weak var zoomLabel: UILabel?
-    private func zoomNote(_ text: String) {
-        zoomLabel?.removeFromSuperview()
-        toast(text)
-        zoomLabel = view.subviews.last { $0.accessibilityIdentifier == "editor.toast" } as? UILabel
-    }
-
-    // MARK: Resizable split
-
-    private var splitStore: PreviewSplitStore { PreviewSplitStore(defaults: AppSettings.defaults) }
-
-    private func setUpDivider() {
-        view.insertSubview(divider, aboveSubview: split)
-        divider.isHidden = true
-        splitPosition = splitStore.position(regularWidth: traitCollection.horizontalSizeClass == .regular,
-                                            regularHeight: traitCollection.verticalSizeClass == .regular)
-        divider.onDrag = { [weak self] (x: CGFloat, ended: Bool) in self?.dividerDragged(to: x, ended: ended) }
-        divider.onReset = { [weak self] in self?.setSplit(.fold) }
-        divider.onStep = { [weak self] (direction: Int) in
-            guard let self else { return }
-            // Increment gives the preview (the trailing pane) more room.
-            self.setSplit(PreviewSplit.step(self.splitPosition, by: -direction, content: self.split.frame, folds: self.folds(),
-                                            rightToLeft: self.rightToLeft))
-        }
-        divider.value = { [weak self] in self?.dividerValue() ?? "" }
-    }
-
-    private func dividerValue() -> String {
-        let pct = PreviewSplit.previewPercent(splitPosition, content: split.frame, folds: folds(), rightToLeft: rightToLeft)
-        if splitPosition == .fold, PreviewSplit.foldFraction(content: split.frame, folds: folds()) != nil {
-            return String(localized: "At the fold, preview \(pct)%")
-        }
-        return String(localized: "Preview \(pct)%")
-    }
-
-    private func layoutDivider() {
-        guard sideBySide, split.frame.width > 0 else {
-            if !divider.isHidden { divider.isHidden = true }
-            return
-        }
-        divider.isHidden = false
-        let x = PreviewSplit.seamX(effectiveSplit, content: split.frame, folds: folds(), spacing: 1, rightToLeft: rightToLeft)
-        divider.frame = CGRect(x: x - SplitDivider.hitWidth / 2, y: split.frame.minY,
-                               width: SplitDivider.hitWidth, height: split.frame.height)
-    }
-
-    private func dividerDragged(to x: CGFloat, ended: Bool) {
-        let f = PreviewSplit.fraction(seamAt: x, content: split.frame, rightToLeft: rightToLeft)
-        guard ended else {
-            dragFraction = f
-            view.setNeedsLayout()
-            view.layoutIfNeeded()
-            return
-        }
-        dragFraction = nil
-        setSplit(PreviewSplit.snap(f, content: split.frame, folds: folds(), rightToLeft: rightToLeft))
-    }
-
-    /// Moves the seam to `p` (snapped, animated) and keeps it for this size class.
-    private func setSplit(_ p: SplitPosition) {
-        let changed = p != splitPosition
-        splitPosition = p
-        splitStore.set(p, regularWidth: traitCollection.horizontalSizeClass == .regular,
-                       regularHeight: traitCollection.verticalSizeClass == .regular)
-        if changed { UISelectionFeedbackGenerator().selectionChanged() }
-        view.setNeedsLayout()
-        if UIAccessibility.isReduceMotionEnabled {
-            view.layoutIfNeeded()
-        } else {
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) { self.view.layoutIfNeeded() }
-        }
-        UIAccessibility.post(notification: .layoutChanged, argument: divider)
-    }
-
-    /// Refresh Preview (menu, ⌥⌘R): Markdown with its preview open.
-    var canRefreshPreview: Bool {
-        previewOn && !closing && document.language.language == .markdown
-    }
-
-    @objc func refreshPreviewMenu() {
-        guard canRefreshPreview else { return }
-        preview?.refresh()
-    }
-
-    private func refreshPreview() {
-        if DetachedPreviews.hasPreviews(forPath: document.recoveryPath) {
-            DetachedPreviews.publish(path: document.recoveryPath, snapshot: detachedSnapshot)
-        }
-        guard previewOn, let p = preview else { return }
-        p.documentURL = document.fileURL
-        if document.language.language == .csv {
-            let snapshot = textView.textStorage.string as NSString
-            let oldFraction = p.scrollFraction
-            let sourceGeneration = generation
-            p.showCSV(text: snapshot, fileName: document.fileURL.lastPathComponent,
-                      large: LargeDocument.reason(for: lineIndex) != nil, sourceGeneration: sourceGeneration,
-                      palette: palette, scrollFraction: oldFraction,
-                      isSourceCurrent: { [weak self] in self?.generation == sourceGeneration }) { [weak self] offset, sourceGeneration in
-                guard let self, self.generation == sourceGeneration else { return }
-                if self.focusOn { self.exitFocusPreview() }
-                if self.textView.isHidden { self.togglePreview() }
-                let selection = NSRange(location: min(offset, self.textView.textStorage.length), length: 0)
-                self.textView.selectedRange = selection
-                self.revealRange(selection)
-                if self.textView.isEditable { self.textView.becomeFirstResponder() }
-            }
-        } else {
-            p.show(markdown: textView.text, palette: palette)
-        }
-    }
+    weak var zoomLabel: UILabel?
 
     /// Opens a note a preview link names: this document closes the usual
     /// way (saved, or asked about), then the browser opens the note.
     /// `expecting`: the file the note was checked to be (`checkedNote`); it
     /// opens only if it is still that file when it is read.
-    private var afterClose: (() -> Void)?
-
-    func openLinked(_ url: URL, expecting: Beneath.FileID? = nil) {
-        guard url.standardizedFileURL != document.fileURL.standardizedFileURL else { return }
-        let opener = linkedNoteOpenerForTests ?? navigationController?.presentingViewController as? LinkedNoteOpener
-        afterClose = { [weak opener] in opener?.openLinkedNote(at: url, expecting: expecting) }
-        closeDocument()
-    }
+    var afterClose: (() -> Void)?
 
     // MARK: Commands
-
-    func findError(_ message: String, announce: Bool = true) {
-        toast(message)
-        if announce { announceAccessibility(message) }
-    }
-
-    @discardableResult
-    func applyFindReplacement(range: NSRange, replacement: String, name: String) -> Bool {
-        applyFindReplacements([(range, replacement)], name: name)
-    }
-
-    /// Find's replacements (ascending, not overlapping) as one undo step.
-    @discardableResult
-    func applyFindReplacements(_ edits: [(range: NSRange, replacement: String)], name: String) -> Bool {
-        guard textView.isEditable, editGate.isEditable, textView.markedTextRange == nil, let last = edits.last else { return false }
-        // The caret goes after the last replacement, in the new text.
-        let caret = last.range.location + (edits.dropLast().reduce(0) { $0 + ($1.replacement as NSString).length - $1.range.length }) + (last.replacement as NSString).length
-        return applyTextEdits(edits, selection: NSRange(location: caret, length: 0), actionName: name)
-    }
 
     @objc func copyAsHTML() {
         copyMarkdown(rich: false, selection: textView.selectedRange)
@@ -4079,101 +3067,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         present(alert, animated: true)
     }
 
-    @objc func saveDocument() {
-        document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
-            if !ok { self?.saveFailed(nil) }
-        }
-    }
-
-    /// With "Save automatically" off and unsaved changes: Save / Don't
-    /// Save / Cancel. Otherwise it closes (autosave saves first when on).
-    @objc func closeDocument() {
-        guard !closing else { return }
-        // The last save failed and the text is still unsaved: say so first.
-        if !saveErrorBanner.isHidden, document.hasUnsavedChanges {
-            let a = UIAlertController(title: String(localized: "\(document.displayName) isn’t saved"),
-                                      message: (saveErrorBanner.message ?? "") + "\n\n" + String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again."),
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
-            a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
-                self?.finishClose(saveFirst: false)
-            })
-            // Over a sheet the editor shows (Ask Cedric, Settings), if any.
-            sheetPresenter().present(a, animated: true)
-            return
-        }
-        switch SavePolicy.onClose(saveAutomatically: AppSettings.saveAutomatically, hasUnsavedChanges: document.hasUnsavedChanges) {
-        case .close:
-            finishClose(saveFirst: false)
-        case .ask:
-            let a = UIAlertController(title: String(localized: "Save the changes to \(document.displayName)?"),
-                                      message: String(localized: "If you don’t save, your changes are lost."), preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in self?.finishClose(saveFirst: true) })
-            a.addAction(UIAlertAction(title: String(localized: "Don’t Save"), style: .destructive) { [weak self] _ in
-                self?.finishClose(saveFirst: false, discarding: true)
-            })
-            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
-            a.preferredAction = a.actions.first
-            // Over a sheet the editor shows (Ask Cedric, Settings), if any.
-            sheetPresenter().present(a, animated: true)
-        }
-    }
-
-    private func finishClose(saveFirst: Bool, discarding: Bool = false) {
-        if saveFirst {
-            document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
-                guard let self else { return }
-                if ok { self.finishClose(saveFirst: false) } else { self.saveFailed(nil) }
-            }
-            return
-        }
-        closing = true
-        // Ask Cedric's conversation goes with the document.
-        askModel?.stop()
-        // The document is going: so is Fix Typos… (closeWithTab on the Mac).
-        spellStep?.close(restoringFocus: false)
-        stopDailyWordTracking()
-        owl.cancel()
-        textView.resignFirstResponder()
-        document.close { [weak self] _ in
-            guard let self else { return }
-            // A clean close: the opened copy goes, and the recovery copy
-            // unless the changes are still unsaved (a save that failed).
-            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges)
-            self.document.discardOpenedCopy()
-            OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
-            // Closed on purpose: the next launch starts at the browser.
-            LastOpenDocument.shared.forget(self.document.fileURL)
-            // Its detached preview windows close with it.
-            DetachedPreviews.documentClosed(path: self.document.recoveryPath)
-            let after = self.afterClose
-            self.afterClose = nil
-            self.dismissEditor { after?() }
-        }
-    }
-
-    /// Takes the editor off screen, with anything it shows over itself.
-    /// `dismiss` on the editor only dismisses the topmost controller it
-    /// presents when there is one: with the Ask Cedric sheet up (its half
-    /// height leaves the back chevron tappable) or Settings, closing took
-    /// that sheet away, left the editor up with its document closed and
-    /// `closing` set, and the back chevron did nothing from then on.
-    /// Dismissing from the controller that presented the editor's
-    /// navigation controller (the document browser) takes the whole stack.
-    func dismissEditor(_ done: @escaping () -> Void) {
-        // The browser is on the phone's appearance before it is uncovered,
-        // and stays there if the editor is told it appeared after this.
-        dismissRequested = true
-        handWindowBackToPhone()
-        if let hook = dismissEditorForTests { hook(done); return }
-        let shown: UIViewController = navigationController ?? self
-        if let presenter = shown.presentingViewController {
-            presenter.dismiss(animated: true, completion: done)
-        } else {
-            dismiss(animated: true, completion: done)
-        }
-    }
-
     // ⌘+, ⌘− and ⌘0 size the preview's text in Focus Preview, the editor's otherwise.
     @objc func biggerFont() { if focusOn { preview?.bigger() } else { AppSettings.fontSize += 1 } }
     @objc func smallerFont() { if focusOn { preview?.smaller() } else { AppSettings.fontSize -= 1 } }
@@ -4231,20 +3124,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             top = next
         }
         return top
-    }
-
-    @objc func newWindow() {
-        UIApplication.shared.requestSceneSessionActivation(nil, userActivity: nil, options: nil)
-    }
-
-    /// New Window as the system's scene activation action: the system
-    /// hides or refuses it where a new window can't open (an iPhone Duo's
-    /// outer display) instead of the request failing silently.
-    static func newWindowAction() -> UIAction {
-        UIWindowScene.ActivationAction(title: String(localized: "New Window"), image: UIImage(systemName: "macwindow.badge.plus"),
-                                      identifier: nil, alternate: nil) { _ in
-            UIWindowScene.ActivationConfiguration(userActivity: NSUserActivity(activityType: "app.owlink.ios.newWindow"))
-        }
     }
 
     /// Headings of the open Markdown file, and files under a folder this
@@ -4575,499 +3454,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if view === textView { return false }
         if view.isFirstResponder && (view is UITextField || view is UITextView) { return true }
         return view.subviews.contains { hasOtherFocusedTextInput(in: $0) }
-    }
-
-    // MARK: Data safety
-
-    private func barItem(_ title: String, _ symbol: String, _ id: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
-        let i = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
-        i.title = title
-        i.accessibilityLabel = title
-        i.accessibilityIdentifier = id
-        return i
-    }
-
-    @objc private func undoChanged(_ note: Notification) {
-        guard let um = note.object as? UndoManager, um === textView.undoManager else { return }
-        if note.name == .NSUndoManagerDidUndoChange || note.name == .NSUndoManagerDidRedoChange {
-            scheduleWritingUpdate(center: true)
-        }
-        // After the group is closed (WillClose comes before it is counted).
-        DispatchQueue.main.async { [weak self] in self?.updateUndoItems() }
-    }
-
-    func updateUndoItems() {
-        let um = textView.undoManager
-        undoItem.isEnabled = editGate.isEditable && um?.canUndo ?? false
-        redoItem.isEnabled = editGate.isEditable && um?.canRedo ?? false
-        updateHistoryMenuRow()
-    }
-
-    /// Collapsed into the ••• menu (a narrow bar): Undo, Redo and Edit /
-    /// Done side by side in one row at its top, not a row each (b18 gate:
-    /// a 402-pt iPhone showed nine rows, Undo and Redo a row each). Undo's
-    /// button carries the row; Redo's and Edit's add nothing: by priority
-    /// they collapse only after Undo's, so the row is there when they go.
-    /// Without the priorities (before iOS 27: barPrioritiesInForce) any of
-    /// the three may go alone, first: each is then its own entry, so none
-    /// is ever collapsed out of reach. Pinned (an iPad) they never
-    /// collapse; their own entries all the same.
-    private func updateHistoryMenuRow() {
-        if Self.barPrioritiesInForce && !Self.pinsHistory {
-            undoItem.menuRepresentation = historyMenuRow()
-            redoItem.menuRepresentation = Self.notInOverflowMenu
-            editItem.menuRepresentation = Self.notInOverflowMenu
-        } else {
-            let h = historyActions()
-            undoItem.menuRepresentation = h.undo
-            redoItem.menuRepresentation = h.redo
-            editItem.menuRepresentation = h.edit ?? Self.notInOverflowMenu
-        }
-        // The pinned group's one button (a narrow iPad bar), as they are now.
-        navigationItem.pinnedTrailingGroup?.representativeItem?.menu = UIMenu(children: [historyMenuRow()])
-    }
-
-    /// Undo, Redo (and Edit / Done, in read mode's use) as one row of small
-    /// items (as the edit menu's Cut / Copy / Paste), enabled as the bar's
-    /// buttons are.
-    func historyMenuRow() -> UIMenu {
-        let h = historyActions()
-        let row = UIMenu(options: .displayInline, children: [h.undo, h.redo] + (h.edit.map { [$0] } ?? []))
-        row.preferredElementSize = .small
-        return row
-    }
-
-    /// Undo, Redo and Edit / Done (nil: read mode not in use) as menu
-    /// actions, enabled as the bar's buttons are.
-    private func historyActions() -> (undo: UIAction, redo: UIAction, edit: UIAction?) {
-        let undo = UIAction(title: String(localized: "Undo"), image: UIImage(systemName: "arrow.uturn.backward"),
-                            attributes: undoItem.isEnabled ? [] : .disabled) { [weak self] _ in
-            self?.textView.undoManager?.undo()
-        }
-        undo.accessibilityIdentifier = "editor.menu.undo"
-        let redo = UIAction(title: String(localized: "Redo"), image: UIImage(systemName: "arrow.uturn.forward"),
-                            attributes: redoItem.isEnabled ? [] : .disabled) { [weak self] _ in
-            self?.textView.undoManager?.redo()
-        }
-        redo.accessibilityIdentifier = "editor.menu.redo"
-        let edit: (title: String, symbol: String)?
-        switch editGate.button {
-        case .none: edit = nil
-        case .edit: edit = (String(localized: "Edit"), "pencil")
-        case .done: edit = (String(localized: "Done"), "checkmark")
-        case .readOnly: edit = (String(localized: "Read Only"), "lock")
-        }
-        if let edit {
-            let a = UIAction(title: edit.title, image: UIImage(systemName: edit.symbol),
-                             attributes: editGate.button == .readOnly ? .disabled : []) { [weak self] _ in
-                self?.toggleEditing()
-            }
-            a.accessibilityIdentifier = "editor.menu.edit"
-            return (undo, redo, a)
-        }
-        return (undo, redo, nil)
-    }
-
-    /// Sets one reason the text is read-only, and the text view to match.
-    func setEditLock(_ reason: EditGate.Reason, _ on: Bool) {
-        editGate.set(reason, on)
-        applyEditGate()
-    }
-
-    private func applyEditGate() {
-        let editable = editGate.isEditable
-        if textView.isEditable != editable {
-            if !editable { textView.resignFirstResponder() }
-            textView.isEditable = editable
-        }
-        _ = configuredEditItem()
-        updateUndoItems()
-        if isViewLoaded { updateStatus() }
-        askModel?.documentEdited()
-        contextBar?.refreshStates()
-    }
-
-    /// Edit / Done / Read Only for the bar (nil: read mode not in use).
-    private func configuredEditItem() -> UIBarButtonItem? {
-        switch editGate.button {
-        case .none:
-            return nil
-        case .edit:
-            editItem.title = String(localized: "Edit")
-            editItem.isEnabled = true
-            editItem.accessibilityHint = String(localized: "Lets you change the text.")
-        case .done:
-            editItem.title = String(localized: "Done")
-            editItem.isEnabled = true
-            editItem.accessibilityHint = String(localized: "Back to reading: the text can’t be changed until you tap Edit.")
-        case .readOnly:
-            editItem.title = String(localized: "Read Only")
-            editItem.isEnabled = false
-            editItem.accessibilityHint = String(localized: "This file looks binary, so Owlink opened it read-only.")
-        }
-        return editItem
-    }
-
-    /// The Edit / Done button.
-    @objc func toggleEditing() {
-        switch editGate.button {
-        case .edit: startEditing()
-        case .done: stopEditing()
-        case .none, .readOnly: break
-        }
-    }
-
-    /// Edit: leaves read mode and puts the caret in the text.
-    func startEditing() {
-        let editable = editGate.beginEditing()
-        applyEditGate()
-        if editable { textView.becomeFirstResponder() }
-    }
-
-    /// Done: back to read mode.
-    func stopEditing() {
-        editGate.endEditing()
-        applyEditGate()
-    }
-
-    /// For changes that come from a command rather than typing (Fix it, an
-    /// Ask Cedric edit): only while the text is editable.
-    private func editableOrSay() -> Bool {
-        if editGate.isEditable { return true }
-        switch editGate.button {
-        case .edit: toast(String(localized: "Tap Edit to change the text."))
-        case .readOnly: toast(String(localized: "This file is open read-only."))
-        default: toast(String(localized: "The text can’t be changed right now."))
-        }
-        return false
-    }
-
-    /// For a confirmed change to the whole text (Revert, Restore): leaves
-    /// read mode, but not while the file is binary, locked or in conflict.
-    func explicitChangeAllowed() -> Bool {
-        if editGate.allowExplicitChange() {
-            applyEditGate()
-            return true
-        }
-        return editableOrSay()
-    }
-
-    /// "Edited" as soon as there are unsaved changes, gone once saved:
-    /// UIDocument's own hasUnsavedChanges, no separate flag.
-    func updateEdited() {
-        let edited = document.hasUnsavedChanges
-        let name = document.displayName
-        if #available(iOS 26.0, *) {
-            navigationItem.title = name
-            navigationItem.subtitle = edited ? String(localized: "Edited") : nil
-        } else {
-            navigationItem.title = edited ? String(localized: "\(name) — Edited") : name
-        }
-        view.window?.windowScene?.title = edited ? String(localized: "\(name) — Edited") : name
-        // Setting `title` drops an attributed title. Colour it again.
-        applyBarStyle()
-        saveItem.isEnabled = edited
-    }
-
-    var undoBarItem: UIBarButtonItem { undoItem }
-    var editBarItem: UIBarButtonItem { editItem }
-    var redoBarItem: UIBarButtonItem { redoItem }
-    var saveBarItem: UIBarButtonItem { saveItem }
-    /// The Edited mark is showing (the subtitle, or the title before iOS 26).
-    var editedShown: Bool {
-        let edited = String(localized: "Edited")
-        if #available(iOS 26.0, *), navigationItem.subtitle == edited { return true }
-        return navigationItem.title?.hasSuffix(edited) == true
-    }
-
-    @objc private func enteredBackground() {
-        commitDailyWords()
-        recoveryWriter.writeNow()
-    }
-
-    /// iOS may end a suspended app: today's count is kept before that.
-    @objc private func resignedActive() {
-        commitDailyWords()
-    }
-
-    /// Replaces the whole text as one undoable edit (Undo brings it back).
-    func replaceAllText(with text: String) {
-        guard let all = textView.textRange(from: textView.beginningOfDocument, to: textView.endOfDocument) else { return }
-        let g = generation
-        textView.replace(all, withText: text)
-        if generation == g { textViewDidChange(textView) }
-        // A whole-text replacement is the one edit that can leave large mode (as on the Mac).
-        reevaluateWritingLarge()
-        textView.selectedRange = NSRange(location: 0, length: 0)
-        textView.scrollRangeToVisible(textView.selectedRange)
-    }
-
-    private func revertAction() -> UIAction {
-        let a = UIAction(title: String(localized: "Revert to Opened Version…"), image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
-            self?.confirmRevert()
-        }
-        a.accessibilityIdentifier = "editor.revert"
-        if editGate.button == .readOnly { a.attributes = .disabled; return a }
-        switch document.openedCopy {
-        case .kept?:
-            break
-        case .tooLarge?:
-            a.attributes = .disabled
-            a.subtitle = String(localized: "Not available for files over 20 MB")
-        case .failed?, nil:
-            a.attributes = .disabled
-            a.subtitle = String(localized: "No copy of the opened version")
-        }
-        return a
-    }
-
-    /// Restore Previous Version: the safety copies of this file (before
-    /// Owlink saves, conflict versions, text kept before a reload),
-    /// newest first, kept up to 7 days.
-    private func previousVersionsMenu() -> UIMenuElement {
-        let copies = SaveSafetyStores.copies.copies(forDocumentPath: document.recoveryPath)
-        let title = String(localized: "Restore Previous Version…")
-        let image = UIImage(systemName: "archivebox")
-        guard !copies.isEmpty, editGate.button != .readOnly else {
-            let a = UIAction(title: title, image: image, attributes: .disabled) { _ in }
-            a.subtitle = String(localized: "No previous versions kept")
-            a.accessibilityIdentifier = "editor.previousVersions"
-            return a
-        }
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        f.doesRelativeDateFormatting = true
-        let items = copies.map { c in
-            UIAction(title: f.string(from: c.sourceDate ?? c.savedAt), subtitle: c.kindTitle) { [weak self] _ in
-                self?.confirmRestore(c)
-            }
-        }
-        let m = UIMenu(title: title, image: image, children: items)
-        m.accessibilityIdentifier = "editor.previousVersions"
-        return m
-    }
-
-    private func confirmRestore(_ c: SafetyCopy) {
-        let a = UIAlertController(title: String(localized: "Restore this version?"),
-                                  message: String(localized: "The text is replaced with \(c.kindTitle.lowercased()) (\(c.byteCount) bytes). You can undo this with Undo."),
-                                  preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        a.addAction(UIAlertAction(title: String(localized: "Restore"), style: .destructive) { [weak self] _ in self?.restore(c) })
-        present(a, animated: true)
-    }
-
-    func restore(_ c: SafetyCopy) {
-        guard explicitChangeAllowed() else { return }
-        guard let data = SaveSafetyStores.copies.data(for: c), let decoded = c.decode(data) else {
-            toast(String(localized: "Couldn’t read that version."))
-            return
-        }
-        replaceAllText(with: decoded.text)
-        let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
-                                                                 mixedLineEndings: decoded.mixedLineEndings))
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
-        toast(String(localized: "Restored the previous version. Undo brings back the text before it."))
-    }
-
-    private func confirmRevert() {
-        let a = UIAlertController(title: String(localized: "Revert to the version you opened?"),
-                                  message: String(localized: "The text goes back to how \(document.displayName) was when you opened it. You can undo this with Undo."),
-                                  preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        a.addAction(UIAlertAction(title: String(localized: "Revert"), style: .destructive) { [weak self] _ in self?.revertToOpened() })
-        present(a, animated: true)
-    }
-
-    func revertToOpened() {
-        guard explicitChangeAllowed() else { return }
-        guard let data = document.openedBytes(), let decoded = TextCodec.decode(data) else {
-            toast(String(localized: "Couldn’t read the opened version."))
-            return
-        }
-        replaceAllText(with: decoded.text)
-        let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
-                                                                 mixedLineEndings: decoded.mixedLineEndings))
-        // In the same undo group as the text: one Undo brings both back.
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Revert")) }
-        toast(String(localized: "Reverted to the opened version."))
-    }
-
-    private func offerRecovered(_ r: RecoveryRecord) {
-        let a = RecoveryOffer.alert(for: r) { [weak self] restore in
-            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath) }
-        }
-        present(a, animated: true)
-    }
-
-    /// The unsaved text comes back as an edit (Undo shows the file's text).
-    private func restoreRecovered(_ r: RecoveryRecord) {
-        // Kept for later if the file can't be changed now (it stays offered).
-        guard explicitChangeAllowed() else { return }
-        replaceAllText(with: r.text)
-        let change = FormatChange(from: currentFormat, to: .init(encoding: r.encoding, lineEnding: r.lineEnding,
-                                                                 mixedLineEndings: document.mixedLineEndings))
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
-        recoveryWriter.writeNow()
-        toast(String(localized: "Restored the unsaved changes."))
-    }
-
-    @objc private func documentStateChanged() {
-        let state = document.documentState
-        setEditLock(.documentLocked, state.contains(.editingDisabled))
-        if state.contains(.savingError), saveErrorBanner.isHidden { saveFailed(nil) }
-        if state.contains(.inConflict), conflictResolver == nil, !closing { beginConflict() }
-    }
-
-    // MARK: Failed saves
-
-    private func setUpSaveErrorBanner() {
-        saveErrorBanner.isHidden = true
-        saveErrorBanner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(saveErrorBanner)
-        let g = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            saveErrorBanner.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
-            saveErrorBanner.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 10),
-            saveErrorBanner.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -10),
-        ])
-    }
-
-    /// A save failed: the text stays here, unsaved (and in the recovery
-    /// copy), and a strip says why until a save succeeds. Not an alert:
-    /// typing goes on.
-    func saveFailed(_ error: Error?) {
-        guard !closing else { return }
-        let name = document.displayName
-        recoveryWriter.writeNow()
-        if let error, case TextDocument.OpenError.unencodable(let enc) = error {
-            saveErrorBanner.show(String(localized: "\(name) isn’t saved: some characters can’t be saved as \(enc.displayName). Your text is kept here."),
-                                 actionTitle: String(localized: "Save as UTF-8")) { [weak self] in
-                self?.saveAsUTF8()
-            }
-            return
-        }
-        let why = error.map { " " + $0.localizedDescription } ?? ""
-        saveErrorBanner.show(String(localized: "Couldn’t save \(name).\(why) Your text is kept here, unsaved."))
-    }
-
-    private func saveAsUTF8() {
-        applyFormat(FormatChange(from: currentFormat, to: .init(encoding: .utf8, lineEnding: document.lineEnding,
-                                                                mixedLineEndings: document.mixedLineEndings)),
-                    actionName: String(localized: "Save as UTF-8"))
-        saveDocument()
-    }
-
-    // MARK: iCloud conflicts
-
-    /// Copies every version (and any unsaved text) first, then asks which
-    /// to keep. Editing is off until it is resolved.
-    private func beginConflict() {
-        let resolver = ConflictResolver(document: document)
-        conflictResolver = resolver
-        setEditLock(.conflict, true)
-        let v = resolver.versions()
-        guard !v.others.isEmpty else { endConflict(); return }
-        resolver.backUp(v, unsavedText: document.hasUnsavedChanges ? textView.text : nil) { [weak self] failure in
-            guard let self else { return }
-            if let failure {
-                // Nothing resolved and nothing removed: the conflict stays
-                // (iCloud keeps every version), and so does the lock.
-                self.showAlert(String(localized: "This file has a conflict"), failure.localizedDescription)
-                return
-            }
-            self.askConflict(resolver, v)
-        }
-    }
-
-    private func askConflict(_ resolver: ConflictResolver, _ v: ConflictResolver.Versions, note: String? = nil) {
-        let a = ConflictResolver.chooser(name: document.displayName, v, note: note) { [weak self] choice in
-            self?.resolveConflict(choice, resolver, v)
-        }
-        present(a, animated: true)
-    }
-
-    private func resolveConflict(_ choice: ConflictResolution.Choice, _ resolver: ConflictResolver, _ v: ConflictResolver.Versions) {
-        resolver.resolve(choice, v) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .failure(let f):
-                // Ask again: every version is still there (or copied).
-                self.askConflict(resolver, v, note: f.localizedDescription)
-            case .success(let savedName):
-                switch choice {
-                case .keepThis:
-                    self.toast(String(localized: "Kept this version. The other is in Restore Previous Version for 7 days."))
-                    self.document.markDiskStateStale()
-                    self.endConflict()
-                case .keepBoth:
-                    self.toast(String(localized: "Kept this version and saved the other as “\(savedName ?? "")”."))
-                    self.document.markDiskStateStale()
-                    self.endConflict()
-                case .keepOther:
-                    // The other version is the file now: read it. The text
-                    // shown here (saved or not) is copied already.
-                    self.recoveryWriter.clear()
-                    self.document.revertAfterChoice { [weak self] _ in
-                        self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
-                        self?.endConflict()
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: Changed elsewhere with unsaved edits
-
-    /// The file changed on disk while the text here had unsaved edits: the
-    /// document did not reload. The text here goes to the recovery store
-    /// and both sides to the safety copies, then Keep Mine / Use Theirs.
-    private func externalChange() {
-        guard !closing, document.externalChangePending else { return }
-        setEditLock(.externalChange, true)
-        recoveryWriter.writeNow()
-        DocumentCopies.keepUnsaved(textView.text, of: document)
-        DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
-            self?.askExternalChange()
-        }
-    }
-
-    private func askExternalChange() {
-        guard !closing else { return }
-        let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
-                                  message: String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days."),
-                                  preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.document.keepMineAfterExternalChange()
-            self.setEditLock(.externalChange, false)
-            self.toast(String(localized: "Kept your version."))
-        })
-        a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.recoveryWriter.clear()
-            self.document.revertAfterChoice { [weak self] _ in
-                self?.setEditLock(.externalChange, false)
-                self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
-            }
-        })
-        present(a, animated: true)
-    }
-
-    private func endConflict() {
-        conflictResolver = nil
-        setEditLock(.conflict, false)
-        // Another conflict may have come in meanwhile.
-        if document.documentState.contains(.inConflict),
-           NSFileVersion.unresolvedConflictVersionsOfItem(at: document.fileURL)?.isEmpty == false {
-            beginConflict()
-        }
-    }
-
-    private func showAlert(_ title: String, _ message: String?) {
-        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-        present(a, animated: true)
     }
 
     // MARK: Toast

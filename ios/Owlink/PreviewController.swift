@@ -167,7 +167,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private(set) var expectedPageURL: URL?
     /// The load of `expectedPageURL`, to know when it is over.
     private var pageNavigation: WKNavigation?
-    private var pageLoads = 0
+    private(set) var pageLoads = 0
     private var pageJavaScript = false
     private var pageNetwork = false
     private var externalGate = ExternalLinkGate()
@@ -685,6 +685,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         guard webView === web, let navigation, navigation === pageNavigation else { return }
         pageLoadEnded(navigation)
         loaded = true
+        terminationRetryEntry = nil
         if let anchor = pendingAnchor, Self.renderGeneration(of: webView.url) == anchor.generation {
             pendingAnchor = nil
             // The heading wins over the place (top, for a new page): that
@@ -704,6 +705,27 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self.pendingFraction = f
             self.applyPendingFraction()
         }
+    }
+
+    /// The history entry (and its index) the preview rendered again itself
+    /// after a WebContent process death. Another death on that same entry
+    /// before a load finishes is not retried (a page that kills the process
+    /// every time is retried once, not forever); a different entry, such as
+    /// the user moving to another page, is eligible. Cleared when a load finishes.
+    private var terminationRetryEntry: (index: Int, entry: Entry)?
+
+    /// The WebContent process died (memory pressure, a crash in a page).
+    /// Render the shown entry once more, through the normal render path (its
+    /// rules, policy and tracked navigation), keeping the reader's place.
+    /// A second death before a load finishes leaves the page blank.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web else { return }
+        pageNavigation = nil
+        let current = (index: historyIndex, entry: history[historyIndex])
+        let alreadyRetried = terminationRetryEntry.map { $0.index == current.index && $0.entry == current.entry } ?? false
+        guard shownPage != nil, !alreadyRetried else { loaded = false; return }
+        terminationRetryEntry = current
+        displayEntry(keepPlace: true)
     }
 
     /// The render a local page load belongs to (its `?r=` query).

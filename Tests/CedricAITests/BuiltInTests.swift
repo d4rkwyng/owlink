@@ -53,11 +53,14 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         /// hanging.
         var dropWhen: (@Sendable () -> Bool)?
         /// Stop sending after this many bytes until the test sets it to nil
-        /// (`update`) or the task stops (pause, cancel); at most 60 s. A
-        /// test that pauses or cancels mid-download needs the download not
-        /// to finish first: unheld, the whole body arrives in well under a
-        /// second, and a runner that stalls the test that long finds the
-        /// partial already installed and gone (macos-26 CI).
+        /// (`update`) or the task stops (pause, cancel); at most 180 s
+        /// (CI-runner budget: URLSession can sit on already-sent chunks
+        /// for tens of seconds under load, and the pause/cancel tests'
+        /// `eventually` window matches). A test that pauses or cancels
+        /// mid-download needs the download not to finish first: unheld,
+        /// the whole body arrives in well under a second, and a runner
+        /// that stalls the test that long finds the partial already
+        /// installed and gone (macos-26 CI).
         var holdAfter: Int?
     }
     private static let lock = NSLock()
@@ -119,7 +122,10 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
             while sent < body.count {
                 if stopped.value { return }
                 if let hold = blob.holdAfter, sent >= hold {
-                    let deadline = Date().addingTimeInterval(60)
+                    // 180 s: same CI-runner budget as the pause/cancel
+                    // `eventually` windows below (no clock seam on
+                    // URLSession delivering protocol bytes to the store).
+                    let deadline = Date().addingTimeInterval(180)
                     while !stopped.value, Date() < deadline,
                           Self.lock.withLock({ Self.blobs[url.path]?.holdAfter }) != nil { Thread.sleep(forTimeInterval: 0.001) }
                     if stopped.value { return }
@@ -358,8 +364,11 @@ func randomBlob(_ n: Int) -> Data {
         let store = ModelStore(directory: dir)
         let dl = downloader(dir)
         try await dl.start(model)
-        // Can't overrun now, so a generous window: it returns once the held bytes are written.
-        #expect(await eventually(seconds: 30) { store.partialBytes(model) >= 40_960 })
+        // Can't overrun now (holdAfter): returns once the held bytes are
+        // written. 180 s is the CI-runner budget — URLSession has no
+        // injectable clock, and under a busy ios-test simulator 30 s ran
+        // out before the partial landed (run 46566398574).
+        #expect(await eventually(seconds: 180) { store.partialBytes(model) >= 40_960 })
         await dl.pause(model)
         let paused = await dl.waitUntilSettled(model)
         guard case .paused(let got, let total) = paused else { Issue.record("not paused: \(paused)"); return }
@@ -423,7 +432,9 @@ func randomBlob(_ n: Int) -> Data {
         let store = ModelStore(directory: dir)
         let dl = downloader(dir)
         try await dl.start(model)
-        #expect(await eventually(seconds: 30) { store.partialBytes(model) >= 20_480 })
+        // 180 s CI-runner budget: same as pauseKeepsThePartial (no clock
+        // seam on URLSession → store); 30 s failed on run 46566398574.
+        #expect(await eventually(seconds: 180) { store.partialBytes(model) >= 20_480 })
         await dl.cancel(model)
         #expect(await dl.waitUntilSettled(model) == .notDownloaded)
         #expect(!FileManager.default.fileExists(atPath: store.partialURL(for: model).path))
