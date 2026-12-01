@@ -284,3 +284,77 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(Date().timeIntervalSince(t0) < 1)
     }
 }
+
+/// Review 0.6.4 (MEDIUM): a change that lands while the filter's index is
+/// being read must not be lost when that read ends.
+@Suite struct FolderIndexRefreshTests {
+    @Test func aChangeDuringAReadAsksForAnotherRead() throws {
+        var r = FolderIndexRefresh()
+        #expect(r.isStale, "no index yet")
+        let firstToken = r.start()
+        let first = try #require(firstToken)
+        let second = r.start()
+        #expect(second == nil, "one read at a time")
+        r.changed()                                   // FSEvents mid-read
+        let again = r.finish(first)
+        #expect(again, "the read ended stale: read again")
+        #expect(r.isStale && !r.isBuilding)
+        let tokenToken = r.start()
+        let token = try #require(tokenToken)
+        let againAfter = r.finish(token)
+        #expect(!againAfter && !r.isStale, "nothing changed during the second read: current")
+    }
+
+    @Test func aChangeAfterAReadMarksItStaleWithoutARereadOfItsOwn() throws {
+        var r = FolderIndexRefresh()
+        let tToken = r.start()
+        let t = try #require(tToken)
+        let again = r.finish(t)
+        #expect(!again && !r.isStale)
+        r.changed()
+        #expect(r.isStale && !r.isBuilding, "stale until the next keystroke or the debounced rebuild")
+    }
+
+    @Test func severalChangesDuringOneReadAskForOneMoreRead() throws {
+        var r = FolderIndexRefresh()
+        let tToken = r.start()
+        let t = try #require(tToken)
+        r.changed(); r.changed(); r.changed()
+        let again = r.finish(t)
+        #expect(again)
+        let t2Token = r.start()
+        let t2 = try #require(t2Token)
+        let again2 = r.finish(t2)
+        #expect(!again2)
+    }
+
+    /// The interleaving on disk: the first read starts, a file is created
+    /// (as an FSEvent would report), the first read's end asks for a
+    /// second, and the second read has the file.
+    @Test func theRereadIncludesTheChange() throws {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cedric-refresh-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("src/old.swift"))
+        var r = FolderIndexRefresh()
+        let tToken = r.start()
+        let t = try #require(tToken)
+        let firstRead = FolderIndex.build(root: root, showHidden: false)
+        try Data().write(to: root.appendingPathComponent("src/new.swift"))
+        r.changed()
+        #expect(!firstRead.paths.contains("src/new.swift"), "the first read missed it")
+        var index = firstRead
+        var reads = 1
+        if r.finish(t), let t2 = r.start() {
+            index = FolderIndex.build(root: root, showHidden: false)
+            reads += 1
+            let again = r.finish(t2)
+            #expect(!again)
+        }
+        #expect(reads == 2, "the change during the first read caused a second read")
+        #expect(index.paths.contains("src/new.swift"), "the final index has the change")
+        #expect(!r.isStale)
+        #expect(FolderFilterResult.make(index, query: "new", rootURL: root).total == 1)
+    }
+}

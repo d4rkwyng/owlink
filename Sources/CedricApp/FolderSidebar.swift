@@ -425,8 +425,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     var filterResult: FolderFilterResult?
     /// Every name below the root, read on the first keystroke (FolderIndex).
     var filterIndex: FolderIndex?
-    var indexBuilding = false
-    var indexStale = false
+    /// Whether the filter's index is current (FolderIndexRefresh).
+    var indexRefresh = FolderIndexRefresh()
     var filterGeneration = 0
     var expandedBeforeFilter: [String]?
     let filterQueue = DispatchQueue(label: "cedric.folder-filter", qos: .userInitiated)
@@ -668,7 +668,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         quickOpen?.markStale()
         wikiNotes?.markAllDirty()
         // No stream while hidden: the names read for the filter may go stale.
-        if filterIndex != nil { indexStale = true }
+        if filterIndex != nil || indexRefresh.isBuilding { indexRefresh.changed() }
         let w = window
         undock()
         if let w, let tab = (NSApp.delegate as? AppDelegate)?.tabs.first(where: { $0.window === w }) { w.makeFirstResponder(tab.textView) }
@@ -1245,6 +1245,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     @objc func toggleHidden(_ sender: Any?) {
         showHidden.toggle()
         if showHidden { revealedHiddenURLs.removeAll() }
+        // The filter's names were read with the old setting.
+        filterIndexChanged()
         for n in root.loadedFolders { load(n) }
         onChange?()
     }

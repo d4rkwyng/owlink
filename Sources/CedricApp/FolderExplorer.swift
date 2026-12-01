@@ -22,7 +22,7 @@ extension FolderSidebar {
         filterStarted = ProcessInfo.processInfo.systemUptime
         filterGeneration += 1
         if q.isEmpty { endFilter(); return }
-        if let idx = filterIndex, !indexStale { runFilter(q, idx) } else { buildIndex() }
+        if let idx = filterIndex, !indexRefresh.isStale { runFilter(q, idx) } else { buildIndex() }
     }
 
     /// The text in the field, or nil when it is empty.
@@ -32,8 +32,8 @@ extension FolderSidebar {
     }
 
     private func buildIndex() {
-        guard !indexBuilding else { return }
-        indexBuilding = true
+        // A read under way: its end reads again if a change came in meanwhile.
+        guard let token = indexRefresh.start() else { return }
         if filterResult == nil { setFilterStatus(String(localized: "Reading the folder…")) }
         let url = rootURL, hidden = showHidden
         let ref = WeakRef(self)
@@ -42,10 +42,12 @@ extension FolderSidebar {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let s = ref.value else { return }
-                    s.indexBuilding = false
+                    let again = s.indexRefresh.finish(token)
                     s.filterIndex = idx
-                    s.indexStale = false
+                    // Show what was read (better than nothing), then read
+                    // again at once if something changed during the read.
                     if let q = s.filterQuery { s.runFilter(q, idx) } else { s.setFilterStatus(nil) }
+                    if again, s.filterQuery != nil { s.buildIndex() }
                 }
             }
         }
@@ -161,15 +163,15 @@ extension FolderSidebar {
     /// are stale. While filtering they are read again, once a burst is
     /// over, and the filter runs again; otherwise on the next keystroke.
     func filterIndexChanged() {
-        guard filterIndex != nil || indexBuilding else { return }
-        indexStale = true
-        guard filterResult != nil else { return }
+        guard filterIndex != nil || indexRefresh.isBuilding else { return }
+        indexRefresh.changed()
+        guard filterResult != nil, !indexRefresh.isBuilding else { return }
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(rebuildFilterIndex), object: nil)
         perform(#selector(rebuildFilterIndex), with: nil, afterDelay: 0.4)
     }
 
     @objc private func rebuildFilterIndex() {
-        guard filterQuery != nil, indexStale else { return }
+        guard filterQuery != nil, indexRefresh.isStale else { return }
         buildIndex()
     }
 

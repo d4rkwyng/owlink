@@ -214,3 +214,46 @@ extension FolderTree.PathMap {
         set { self[key] = newValue }
     }
 }
+
+/// When the filter's index must be read again (0.6.4 review): a change
+/// on disk can land while a read is under way, and that read may already
+/// have passed the changed folder. Each change bumps a generation; a read
+/// remembers the one it started at, and when it ends it is current only if
+/// nothing changed meanwhile. Otherwise the index stays stale and the
+/// caller reads it again at once. Not thread-safe: the main thread owns it.
+public struct FolderIndexRefresh: Equatable, Sendable {
+    public private(set) var generation = 0
+    public private(set) var isBuilding = false
+    /// No index yet, or one older than the last change.
+    public private(set) var isStale = true
+
+    public init() {}
+
+    /// Something below the root changed (FSEvents, a file operation, the
+    /// hidden-files setting).
+    public mutating func changed() {
+        generation += 1
+        isStale = true
+    }
+
+    /// Starts a read: the token to hand to `finish`, or nil if one is
+    /// already under way (its `finish` will ask for another if needed).
+    public mutating func start() -> Int? {
+        guard !isBuilding else { return nil }
+        isBuilding = true
+        return generation
+    }
+
+    /// The read started with `token` ended. Returns true if a change came
+    /// in during it: the index it produced is still stale, read again.
+    @discardableResult
+    public mutating func finish(_ token: Int) -> Bool {
+        isBuilding = false
+        if token == generation {
+            isStale = false
+            return false
+        }
+        isStale = true
+        return true
+    }
+}
