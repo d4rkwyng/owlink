@@ -167,7 +167,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private(set) var expectedPageURL: URL?
     /// The load of `expectedPageURL`, to know when it is over.
     private var pageNavigation: WKNavigation?
-    private var pageLoads = 0
+    private(set) var pageLoads = 0
     private var pageJavaScript = false
     private var pageNetwork = false
     private var externalGate = ExternalLinkGate()
@@ -685,6 +685,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         guard webView === web, let navigation, navigation === pageNavigation else { return }
         pageLoadEnded(navigation)
         loaded = true
+        retriedAfterTermination = false
         if let anchor = pendingAnchor, Self.renderGeneration(of: webView.url) == anchor.generation {
             pendingAnchor = nil
             // The heading wins over the place (top, for a new page): that
@@ -706,8 +707,21 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    /// Whether the preview already rendered its page again once after its
+    /// WebContent process died. Cleared only when a page load finishes, so a
+    /// page that kills the process every time is retried once, not forever.
+    private var retriedAfterTermination = false
+
+    /// The WebContent process died (memory pressure, a crash in a page).
+    /// Render the shown entry once more, through the normal render path (its
+    /// rules, policy and tracked navigation), keeping the reader's place.
+    /// A second death before a load finishes leaves the page blank.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        guard webView === web else { return }
+        pageNavigation = nil
+        guard shownPage != nil, !retriedAfterTermination else { loaded = false; return }
+        retriedAfterTermination = true
+        displayEntry(keepPlace: true)
     }
 
     /// The render a local page load belongs to (its `?r=` query).
