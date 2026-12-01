@@ -4,7 +4,32 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
-## [Unreleased]
+## [0.6.3] - 2026-11-30
+
+### Fixed
+- **Tab-indented Markdown no longer loses text in the preview.** A tab used as indent is one character and up to four columns. The preview measured indent in columns, then dropped that many characters, so the text after the tab disappeared: a tab-indented code block lost the words after the tab, a list item's tab-indented continuation could drop a line, and a tab after `>` could leave an empty quote. The preview now drops indent by columns, and a partly used tab is kept as spaces. The document itself was never rewritten.
+
+## [0.6.2] - 2026-11-28
+
+Owlink 0.6.2 contains everything that was planned for 0.6.1, plus a safeguard in Move to Applications (in its entry below). 0.6.1 was never published.
+
+### Added
+- **A disk image to install from.** Each release now has `Owlink-<version>.dmg`: open it and drag Owlink onto the Applications folder beside it. The disk image and the app in it are signed and notarized. The `.zip` is still there, for the updater. Homebrew (`brew install --cask d4rkwyng/tap/owlink`) installs it too and can check for updates.
+- **Move to Applications.** When Owlink runs from somewhere it can't update itself (the disk image, Downloads or anywhere else outside Applications, or a temporary copy macOS makes when an app wasn't moved into Applications with Finder), it offers to move itself to Applications and reopen from there. It copies itself, checks that the copy is the same signed app, and removes the download marking from that copy only. If you say Replace, an older Owlink in Applications is swapped out in one step and goes to the Trash as `Owlink.app`. Only an app with Owlink's own bundle identifier and the same signing developer is ever replaced: any other app that happens to be named Owlink in Applications is left untouched, and Owlink tells you what it found there and doesn't move. The copy you opened can go to the Trash too, when Owlink can write where it is. The download's own marking and Gatekeeper's settings are left as they were.
+
+### Fixed
+- **Check for Updates works after a scripted install.** Owlink moved into Applications by a script (a Finder `move` in AppleScript, or `mv`) kept running from App Translocation, and Check for Updates said Owlink “can't be updated if it's running from the location it was downloaded to”, though it was already in Applications. Owlink now offers Move to Applications in that case, and updates work after it reopens.
+- **Undo after Revert to Saved keeps the file's encoding.** After Revert to Saved or Reload, ⌘Z now brings back the earlier text with its own encoding, including whether it had a byte order mark (BOM), as it already did for line endings. Before, a save after ⌘Z could add a BOM the file never had, or drop one it had. If the encoding is the only difference, the tab shows as unsaved.
+- **UTF-16 files without a BOM are saved without one.** Owlink recognized UTF-16 without a byte order mark but always wrote one when saving. The encoding menus now list UTF-16 LE and BE without BOM, and a file opened, reloaded or followed in that form is saved as it was. A Revert to Saved between versions with and without a BOM, followed by ⌘Z, leaves the tab unsaved.
+- Follow File decodes added UTF-16 text with Owlink's own decoder, so a U+FEFF character in it is shown and saved the same way on every macOS version. A UTF-16 log that is truncated and then rewritten with a new BOM is read as a new version. Before, the BOM appeared as a character, and an unedited save wrote two.
+- Wiki links: when a folder's disk information can't be read, as on some network or Time Machine mounts, automatic vault discovery stops there, so links in a note don't search the whole mount. A folder you opened yourself still takes precedence. The same check stops the preview's search upward for links that start with `/`.
+- **Clicking a binary file in the sidebar no longer decodes the whole file first.** A pcap or other file that looks binary is identified from its first 8 KB. The tab shows the “Open Anyway” bar at once; the bytes are decoded only if you ask to see them as text. Measured in the app on an M4 Pro (the sidebar-click benchmark), a click on a 5 MB capture took 394.5 ms to show its tab before, 313 ms of it decoding, and takes 57.3 ms now.
+- **File › Open Folder selects the current tab's file when it is in that folder.** Opening a folder that holds the front document now highlights it in the sidebar, the same way switching tabs does. Before, File › Open Folder listed the folder and left no row selected if that tab was already in front.
+- **Opening a file switches the folder sidebar to its folder.** A file opened from outside the folder shown in the sidebar (File › Open, Open Recent, a double-click or Open With in Finder, a file dropped on the Dock icon or a window, or `owlink file`) now shows its own folder in the sidebar, with the file selected. Before, the sidebar stayed on the folder opened earlier. A hidden sidebar stays hidden, and opening a file never loads a folder when none is open. Files opened from inside Owlink (the sidebar, Quick Open, links) leave the folder as it is.
+- **Markdown preview no longer crashes on text with private-use characters.** Two kinds of text could crash the preview of a Markdown document: a backslash-escaped `*` followed by certain private-use characters, and a code span holding private-use characters that point at themselves. The preview now takes its internal markers from characters the document doesn't contain, so such text shows as typed.
+
+### Changed
+- **Settings › Cedric is about half as tall.** The built-in engine's five download rows are now one Model menu: each model is tagged recommended, non-commercial or with its size, and one button beside it downloads, pauses, resumes or deletes the model shown, with its progress on one line. Picking a model that isn't downloaded doesn't change the model in use. Full details (license, memory, source) are in the (i) button and tooltips, and long notes are one line with the full text in a tooltip. A saved model this build doesn't list now says so, instead of saying no models are bundled.
 
 ## [0.6.0] - 2026-11-27
 

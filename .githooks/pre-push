@@ -37,6 +37,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
         fail "working tree is not clean. Commit or stash, then run Scripts/verify.sh."
     fi
+    # An annotated tag's sha is the tag object, not a commit: compare and
+    # stamp-check the commit it points to.
+    if [ "$(git cat-file -t "$local_sha" 2>/dev/null)" = "tag" ]; then
+        local_sha="$(git rev-parse "$local_sha^{commit}")" || fail "can't peel tag $local_ref to a commit"
+    fi
     head="$(git rev-parse HEAD)"
     if [ "$head" != "$local_sha" ]; then
         fail "HEAD ($head) is not the tip being pushed ($local_sha). Check out that commit, run Scripts/verify.sh, and push from a clean tree."

@@ -121,8 +121,15 @@ fi
 for run in $(seq 1 "$RUNS"); do
     before=$(crash_reports)
     # One session folder for all runs: run 1 saves it, later runs restore it.
+    # -OwlinkMoveToApplicationsSuppressed YES (the argument domain of
+    # UserDefaults.standard: this launch only, nothing is written) is a
+    # returning user who chose "Don't ask again": a build outside
+    # Applications otherwise opens the Move to Applications prompt, a
+    # modal AppKit won't end on a Quit event (⌘Q beeps), and the run fails
+    # "did not quit". The prompt itself is covered by AppLocationTests and
+    # the release-config CI job's launch without this argument.
     "${ENV_CLEAN[@]}" CEDRIC_SESSION_DIR="$LW/session" CEDRIC_REPLACE_UNDO_DIR="$LW/replace-undo" ${GATE_ENV[@]+"${GATE_ENV[@]}"} \
-        "$BIN_ABS" -ApplePersistenceIgnoreState YES >/dev/null 2>&1 &
+        "$BIN_ABS" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES >/dev/null 2>&1 &
     pid=$!
     alive=1
     for _ in $(seq 1 "$SECONDS_UP"); do

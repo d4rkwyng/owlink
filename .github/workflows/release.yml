@@ -2,9 +2,13 @@ name: Release
 
 # Builds a universal "Owlink.app", signs it with the owner's Developer ID
 # (hardened runtime, secure timestamp; llama.framework first, then the app),
-# notarizes and staples it, Sparkle-signs the zip and writes a signed
-# appcast.xml for it, and attaches Owlink-<version>.zip and appcast.xml to the
-# GitHub Release for the tag. Every release it makes is a DRAFT (final tags
+# notarizes and staples it, zips it, then puts that same stapled app in
+# Owlink-<version>.dmg (drag-to-install, with an /Applications alias) and
+# signs, notarizes and staples the DMG too; launch-smoke-tests both,
+# Sparkle-signs the zip (the update enclosure: docs/updates.md says why the
+# zip and not the DMG) and writes a signed appcast.xml for it, and attaches
+# Owlink-<version>.dmg (the download people use), Owlink-<version>.zip
+# and appcast.xml to the GitHub Release for the tag. Every release it makes is a DRAFT (final tags
 # too): the owner publishes it by hand. A tag with a suffix (v0.1.0-rc1) is
 # also a prerelease. Nothing is uploaded to owlink.app: the owner puts
 # appcast.xml at https://owlink.app/appcast.xml by hand after publishing.
@@ -43,7 +47,7 @@ jobs:
     runs-on: macos-26   # macOS 26 SDK: the Apple Intelligence engine (FoundationModels) compiles in; tests.yml uses the same runner
     timeout-minutes: 90
     permissions:
-      contents: write  # create the release and upload Owlink-<version>.zip
+      contents: write  # create the release and upload Owlink-<version>.dmg/.zip
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
@@ -65,9 +69,83 @@ jobs:
             exit 1
           fi
 
+      # TAG must be an existing tag, refs/tags/<TAG> exactly: by hand, the
+      # input could otherwise name a branch or a commit, be built, and have
+      # the release action create a new tag of that name for it. The build
+      # checks out refs/tags/<TAG> itself, and the next step checks that
+      # this is what HEAD is.
+      - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9][0-9A-Za-z._-]*$'; then
+            echo "::error::'$TAG' is not a release tag name (v<version>, e.g. v0.6.1)."
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::pushed ref $GITHUB_REF is not refs/tags/$TAG."
+            exit 1
+          fi
+          # git/ref (singular) matches the whole ref name only, never a prefix.
+          if ! REF=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .ref 2>/dev/null) || [ "$REF" != "refs/tags/$TAG" ]; then
+            echo "::error::refs/tags/$TAG does not exist. Push the tag first; a branch or commit of that name is not built."
+            exit 1
+          fi
+          echo "refs/tags/$TAG exists"
+
+      # A release for TAG that is already PUBLISHED must not be changed: the
+      # upload step at the end would attach to it, or replace its assets,
+      # and change what people and the updater download from a live release
+      # (a re-run, or a run by hand, for a shipped tag). No release for the
+      # tag (HTTP 404) and a draft both pass; a published release fails the
+      # job, and so does any answer that is neither (403, 5xx, no network,
+      # a draft value that isn't a JSON true or false): when in doubt, no
+      # upload.
+      # The check runs twice with the same script (a test holds the two
+      # copies equal). Here, before the checkout, so a run for a shipped tag
+      # stops in seconds and not after an hour of signing and notarizing.
+      # And again as the last step before the upload, because the answer can
+      # change while the job builds: the owner may publish the draft in that
+      # hour. Nothing between that second check and the upload creates or
+      # changes a release, but the two checks can't close every gap: if the
+      # owner publishes in the seconds between the second check and the
+      # upload action's own lookup, the action still updates that release.
+      - name: Refuse a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # -i puts the HTTP status line first: a 404 is told from every
+          # other failure by the status itself, never by gh's exit code.
+          # gh's own error text (stderr) goes to the log as it is. The type
+          # is checked inside the filter: gh prints the string "true" and the
+          # boolean true alike, so only a JSON boolean becomes draft=true or
+          # draft=false, and anything else (a string, null, no field) fails.
+          RC=0
+          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
+          STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
+          DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
+          if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
+            echo "no release for $TAG yet"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
+            echo "the release for $TAG is a draft"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
+            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
+            exit 1
+          else
+            echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
+            exit 1
+          fi
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Check the checkout is the tag
+        run: |
+          WANT=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}") || { echo "::error::refs/tags/$TAG is not in the checkout."; exit 1; }
+          HAVE=$(git rev-parse HEAD)
+          [ "$WANT" = "$HAVE" ] || { echo "::error::checked out $HAVE, but refs/tags/$TAG is $WANT."; exit 1; }
+          echo "building refs/tags/$TAG at $HAVE"
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
@@ -81,9 +159,11 @@ jobs:
             echo "Owlink ${TAG}: a fast, native text editor for macOS 14 Sonoma and later (universal: Intel and Apple silicon). Signed with Developer ID and notarized."
             echo
             BASE="${TAG#v}"; BASE="${BASE%%-*}"   # v0.1.0-rc1 -> 0.1.0
+            echo "**Download: \`Owlink-${BASE}.dmg\`.** Open it and drag Owlink onto the Applications folder beside it, then open Owlink from Applications. (Or with Homebrew: \`brew install --cask d4rkwyng/tap/owlink\`.)"
+            echo
             Scripts/changelog-section.sh "$BASE"
             echo
-            echo "Install: download \`Owlink-${BASE}.zip\`, open it, and move Owlink to Applications."
+            echo "\`Owlink-${BASE}.zip\` is the same app, for Owlink's built-in updater (Owlink › Check for Updates…); you don't need to download it. Opened from anywhere but Applications (a zip unpacked in Downloads, or the DMG itself), Owlink offers to move itself to Applications, where it can update."
           } > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
 
@@ -124,22 +204,6 @@ jobs:
           V="${TAG#v}"; export CEDRIC_VERSION="${V%%-*}"
           ./Scripts/release.sh
 
-      # Apple's notarization answer and log, kept also when the step above
-      # failed (an Invalid submission's issues list is in the log). Apple's
-      # log has no credentials: id, status, archive name, sha256, cdhashes
-      # and the issues. Nothing to upload when the run stopped before
-      # notarizing.
-      - name: Keep the notarization log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: notary-${{ env.TAG }}
-          path: |
-            dist/notary-result.json
-            dist/notary-log.json
-          if-no-files-found: ignore
-          retention-days: 90
-
       # Launch the zip that ships: Scripts/smoke-launch.sh unzips the exact
       # dist/Owlink-<version>.zip the next step uploads into a fresh temp
       # folder, checks the bundle's layout, hides this checkout's Resources
@@ -165,6 +229,51 @@ jobs:
           # uses this account's real Application Support): allowed here
           # because the runner is a disposable VM.
           OWLINK_RELEASE_GATE=1 Scripts/smoke-launch.sh --seconds 10 "$ZIP"
+
+      # The DMG, from the app the zip has (release.sh's stapled
+      # dist/Owlink.app, never rebuilt or re-signed): Scripts/make-dmg.sh
+      # lays it out with an /Applications alias and checks the app on it is
+      # that bundle (same files, same CDHash, ticket present); then the DMG
+      # is signed, notarized, stapled and assessed by Gatekeeper (open
+      # context for the image, exec for the app on it).
+      - name: DMG (sign, notarize, staple)
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          V="${TAG#v}"; export CEDRIC_VERSION="${V%%-*}"
+          ./Scripts/release-dmg.sh
+
+      # Apple's notarization answers and logs (the app's zip and the DMG),
+      # kept also when a step above failed (an Invalid submission's issues list is in the log). Apple's
+      # log has no credentials: id, status, archive name, sha256, cdhashes
+      # and the issues. Nothing to upload when the run stopped before
+      # notarizing.
+      - name: Keep the notarization log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: notary-${{ env.TAG }}
+          path: |
+            dist/notary-result.json
+            dist/notary-log.json
+            dist/notary-dmg-result.json
+            dist/notary-dmg-log.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      # The same clean-machine launch as the zip's, from the DMG: mounted
+      # read-only, its Owlink.app copied out as a Finder drag would, the
+      # image detached, then layout, hidden fallbacks, llama check, a 10 s
+      # run, a Quit and no crash report (Scripts/smoke-launch.sh).
+      - name: DMG launch smoke test
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"; DMG="dist/Owlink-${V%%-*}.dmg"
+          [ -f "$DMG" ] || { echo "::error::$DMG is missing; the DMG step did not finish."; ls -la dist || true; exit 1; }
+          # A release gate on a disposable runner, as for the zip.
+          OWLINK_RELEASE_GATE=1 Scripts/smoke-launch.sh --seconds 10 "$DMG"
 
       # The Sparkle update (docs/updates.md): the same steps as
       # `Scripts/release.sh --appcast`, run on the zip that was just
@@ -234,10 +343,14 @@ jobs:
             -- --ed-key-file "$KEYFILE"
           SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
           echo "sha256 $SHA  $ZIP"
+          DMG="dist/Owlink-${VERSION}.dmg"
+          DMG_SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+          echo "sha256 $DMG_SHA  $DMG"
           {
             echo "### Owlink ${VERSION} (${TAG})"
             echo
-            echo "- \`Owlink-${VERSION}.zip\` sha256 \`$SHA\`, ${ED_LEN} bytes"
+            echo "- \`Owlink-${VERSION}.dmg\` (the download; notarized, stapled) sha256 \`$DMG_SHA\`, $(stat -f '%z' "$DMG") bytes. For the cask (d4rkwyng/tap Casks/owlink.rb) once published: url .../download/${TAG}/Owlink-${VERSION}.dmg, sha256 \`$DMG_SHA\`."
+            echo "- \`Owlink-${VERSION}.zip\` (the Sparkle enclosure) sha256 \`$SHA\`, ${ED_LEN} bytes"
             echo "- Sparkle edSignature \`$ED_SIG\` (verified with \`$OWLINK_SPARKLE_PUBLIC_KEY\`)"
             echo "- Enclosure: $ENCLOSURE"
             echo "- \`appcast.xml\` (signed) is attached to the draft. Not uploaded to $OWLINK_SPARKLE_FEED_URL: do that by hand after publishing the release."
@@ -248,11 +361,40 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/sparkle-key"
 
+      # The same check as "Refuse a published release" above, again: the
+      # draft may have been published while this job was building.
+      - name: Refuse a published release (again, right before the upload)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # -i puts the HTTP status line first: a 404 is told from every
+          # other failure by the status itself, never by gh's exit code.
+          # gh's own error text (stderr) goes to the log as it is. The type
+          # is checked inside the filter: gh prints the string "true" and the
+          # boolean true alike, so only a JSON boolean becomes draft=true or
+          # draft=false, and anything else (a string, null, no field) fails.
+          RC=0
+          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
+          STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
+          DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
+          if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
+            echo "no release for $TAG yet"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
+            echo "the release for $TAG is a draft"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
+            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
+            exit 1
+          else
+            echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
+            exit 1
+          fi
+
       - name: Upload to the release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3
         with:
           tag_name: ${{ env.TAG }}
           files: |
+            dist/Owlink-*.dmg
             dist/Owlink-*.zip
             dist/appcast.xml
           fail_on_unmatched_files: true

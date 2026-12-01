@@ -36,13 +36,21 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         var status = 200
         /// Drop the connection after this many bytes of this response.
         var dropAfter: Int?
-        /// Before dropping, wait (up to 5 s) until this says the client has
-        /// taken the bytes sent so far. URLSession buffers what a protocol
-        /// hands it and delivers it to the task delegate later; an error
-        /// that arrives first discards the buffer, so the delegate never
-        /// sees those bytes (a busy machine made that the case in ~1 run in
-        /// 4). A real dropped connection comes after bytes the app has
-        /// already received, which is what the test is about.
+        /// The drop happens only once this says the client has taken the
+        /// bytes sent so far (or the task stopped). URLSession buffers what
+        /// a protocol hands it and delivers it to the task delegate later;
+        /// an error that arrives first discards the buffer, so the delegate
+        /// never sees those bytes. A real dropped connection comes after
+        /// bytes the app has already received, which is what the test is
+        /// about. The double has no deadline of its own: a 5 s one dropped
+        /// "as if ready", and a starved runner (every downloader test took
+        /// ~55 s, CI run 46281721263) had delivered nothing by then, so
+        /// the partial was empty. The wait ends only when this is true or
+        /// the load is stopped. What bounds it is URLSession's request
+        /// timeout (ModelDownloader's own setting): a client that never
+        /// writes goes idle, URLSession stops the load, and
+        /// `stoppedUnready` reports it, so the test fails instead of
+        /// hanging.
         var dropWhen: (@Sendable () -> Bool)?
         /// Stop sending after this many bytes until the test sets it to nil
         /// (`update`) or the task stops (pause, cancel); at most 180 s
@@ -58,10 +66,14 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var blobs: [String: Blob] = [:]
     nonisolated(unsafe) private static var log: [String: [String?]] = [:]   // path → Range headers seen
+    nonisolated(unsafe) private static var unready: Set<String> = []        // paths stopped while `dropWhen` was still false
 
     static func serve(_ path: String, _ blob: Blob) { lock.withLock { blobs[path] = blob } }
     static func update(_ path: String, _ f: (inout Blob) -> Void) { lock.withLock { if var b = blobs[path] { f(&b); blobs[path] = b } } }
     static func ranges(_ path: String) -> [String?] { lock.withLock { log[path] ?? [] } }
+    /// True when a load was stopped while it still waited for `dropWhen`:
+    /// the client never took the bytes.
+    static func stoppedUnready(_ path: String) -> Bool { lock.withLock { unready.contains(path) } }
 
     static var configuration: URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
@@ -70,6 +82,7 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private let stopped = Box(false)
+    private let awaitingDrop = Box(false)   // inside the `dropWhen` wait; guarded by `lock`
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -83,6 +96,7 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         }
         let client = self.client
         let stopped = self.stopped
+        let awaitingDrop = self.awaitingDrop
         let me = UncheckedRef(self)
         guard let blob else {
             let r = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
@@ -118,8 +132,15 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
                 }
                 if let drop = blob.dropAfter, sent >= drop {
                     if let ready = blob.dropWhen {
-                        let deadline = Date().addingTimeInterval(5)
-                        while !ready(), !stopped.value, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+                        // No deadline here: only `ready` or a stop ends the
+                        // wait. `stopLoading` records a stop that comes first.
+                        Self.lock.withLock { awaitingDrop.mutate { $0 = true } }
+                        while !stopped.value {
+                            if ready() { break }
+                            Thread.sleep(forTimeInterval: 0.001)
+                        }
+                        Self.lock.withLock { awaitingDrop.mutate { $0 = false } }
+                        if stopped.value { return }
                     }
                     client?.urlProtocol(me.value, didFailWithError: URLError(.networkConnectionLost))
                     return
@@ -133,7 +154,13 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    override func stopLoading() { stopped.mutate { $0 = true } }
+    override func stopLoading() {
+        let path = request.url?.path
+        Self.lock.withLock {
+            if awaitingDrop.value, let path { Self.unready.insert(path) }
+            stopped.mutate { $0 = true }
+        }
+    }
 }
 
 func randomBlob(_ n: Int) -> Data {
@@ -142,6 +169,37 @@ func randomBlob(_ n: Int) -> Data {
 }
 
 // MARK: - Catalog
+
+@Suite struct BuiltInCheckTargetTests {
+    @Test func orphanLoadCheckStampPreventsACleanDownloadTarget() throws {
+        let directory = tempDir()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ModelStore(directory: directory)
+        let model = testModel(body: Data([1]))
+        let stamp = directory.appendingPathComponent(model.fileName + ".loadcheck")
+        try Data("existing stamp".utf8).write(to: stamp)
+        #expect(!store.isInstalled(model))
+        #expect(store.partialBytes(model) == 0)
+        let found = store.cleanTargetEntries(for: model).filter { CheckIsolation.entryExists($0.path) }
+        #expect(found == [stamp])
+        try store.delete(model)
+        #expect(!CheckIsolation.entryExists(stamp.path))
+    }
+
+    @Test func twoModelsShowingDownloadAreDistinctTargets() {
+        let expected = testModel(id: "first", body: Data([1]))
+        let other = testModel(id: "second", body: Data([2]))
+        func matches(_ target: BuiltInModel, _ displayed: BuiltInModel, _ selected: BuiltInModel) -> Bool {
+            CheckIsolation.isDownloadTarget(expectedID: expected.id, targetID: target.id, displayedID: displayed.id,
+                                            selectedID: selected.id, actionTitle: "Download", notDownloaded: true)
+        }
+        #expect(matches(expected, expected, expected))
+        #expect(!matches(other, other, other))
+        #expect(!matches(other, expected, expected))
+        #expect(!matches(expected, other, expected))
+        #expect(!matches(expected, expected, other))
+    }
+}
 
 @Suite struct ModelCatalogTests {
     @Test func bundledCatalogIsValidAndPinned() throws {
@@ -346,12 +404,15 @@ func randomBlob(_ n: Int) -> Data {
         let model = testModel(body: body)
         let dir = tempDir()
         let store = ModelStore(directory: dir)
-        // The connection drops once the downloader has written some of what arrived.
+        // The connection drops only once the downloader has written some of
+        // what arrived, however long that takes: a starved runner needed
+        // more than the 5 s the fake server used to wait (CI run 46281721263).
         BlobProtocol.serve(model.url.path, .init(data: body, delay: 0, dropAfter: 40_960,
                                                  dropWhen: { store.partialBytes(model) > 0 }))
         let dl = downloader(dir)
         try await dl.start(model)
         let s = await dl.waitUntilSettled(model)
+        #expect(!BlobProtocol.stoppedUnready(model.url.path), "the downloader wrote nothing before the request timed out")
         guard case .failed(.transport) = s else { Issue.record("expected transport failure, got \(s)"); return }
         let kept = store.partialBytes(model)
         #expect(kept > 0 && kept <= 40_960)
