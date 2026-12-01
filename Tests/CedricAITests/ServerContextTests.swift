@@ -159,7 +159,11 @@ import Testing
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct ServerContextCacheTests {
+// `.timely`: under a busy ios-test simulator these cache tests sat behind
+// other suites and hit the 1-minute suite limit without finishing (run
+// 46566398574). The 5-minute limit is the CI-runner budget for scheduling;
+// the wait itself is driven by FakeClock where a real sleep used to be.
+@Suite(.timely, .timeLimit(.minutes(5))) struct ServerContextCacheTests {
     final class Fake: @unchecked Sendable {
         let lock = NSLock()
         var time: TimeInterval = 1_000
@@ -194,13 +198,23 @@ import Testing
     }
 
     /// `refresh` waits an hour unless told otherwise, so only the probe
-    /// (instant, or held by `gate`) decides what it returns.
-    func cache(_ fake: Fake, gate: Gate? = nil) -> ServerContextCache {
-        ServerContextCache(now: { fake.now }, defaultWait: 3_600, probe: { _, _, _ in
-            fake.called()
-            await gate?.wait()
-            return fake.probe()
-        })
+    /// (instant, or held by `gate`) decides what it returns. Optional
+    /// `waitClock` drives the refresh deadline without wall-clock sleep.
+    func cache(_ fake: Fake, gate: Gate? = nil, waitClock: FakeClock? = nil) -> ServerContextCache {
+        let wait = waitClock
+        return ServerContextCache(
+            now: { fake.now },
+            defaultWait: 3_600,
+            waitNow: { wait?.now ?? ProcessInfo.processInfo.systemUptime },
+            waitSleep: { seconds in
+                if let wait { try? await wait.sleep(seconds: seconds) }
+                else if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            },
+            probe: { _, _, _ in
+                fake.called()
+                await gate?.wait()
+                return fake.probe()
+            })
     }
 
     @Test func engineBudgetFollowsTheServersContext() async {
@@ -242,9 +256,14 @@ import Testing
     @Test func aSlowProbeDoesNotHoldTheEngineAndIsAskedOnce() async {
         let fake = Fake()
         let gate = Gate()
-        let contexts = cache(fake, gate: gate)
-        // The probe can't answer until the gate opens: the short wait ends first.
-        #expect(await contexts.refresh(client: client, model: "m", kind: .ollama, wait: 0.01) == nil, "the wait ends first")
+        let waitClock = FakeClock()
+        let contexts = cache(fake, gate: gate, waitClock: waitClock)
+        // The probe can't answer until the gate opens: advance the wait
+        // clock so the short budget ends first (no wall-clock 0.01 s).
+        let first = Task { await contexts.refresh(client: client, model: "m", kind: .ollama, wait: 0.01) }
+        #expect(await eventually { waitClock.pendingSleepers >= 1 })
+        waitClock.advance(0.01)
+        #expect(await first.value == nil, "the wait ends first")
         #expect(contexts.current(client: client, model: "m", kind: .ollama) == nil)
         // A second wait joins the same probe (still held), then the probe answers.
         let second = Task { await contexts.refresh(client: client, model: "m", kind: .ollama, wait: 3_600) }
@@ -282,22 +301,30 @@ import Testing
 
     /// The wait counts from the call, not from the end of the lookup: a
     /// caller held up inside the lookup (here the clock read that checks
-    /// freshness stalls past the whole wait) has no budget left, so even
-    /// an instant answer is late. Counted from the lookup's end, it would
-    /// get a fresh full wait and take the answer.
+    /// freshness advances the wait clock past the whole wait) has no
+    /// budget left, so even an instant answer is late. Counted from the
+    /// lookup's end, it would get a fresh full wait and take the answer.
     @Test func aCallerHeldUpInTheLookupGetsNoFreshWait() async {
         let fake = Fake()
+        let waitClock = FakeClock()
         let stall = Locked<TimeInterval>(0)
-        let contexts = ServerContextCache(now: {
-            let s = stall.mutate { v in defer { v = 0 }; return v }
-            if s > 0 { Thread.sleep(forTimeInterval: s); fake.advance(s) }
-            return fake.now
-        }, defaultWait: 3_600, probe: { _, _, _ in fake.called(); return fake.probe() })
+        let contexts = ServerContextCache(
+            now: {
+                let s = stall.mutate { v in defer { v = 0 }; return v }
+                // Advance the wait clock (no Thread.sleep): the lookup
+                // spends the caller's budget the same way a wall stall did.
+                if s > 0 { waitClock.advance(s); fake.advance(s) }
+                return fake.now
+            },
+            defaultWait: 3_600,
+            waitNow: { waitClock.now },
+            waitSleep: { try? await waitClock.sleep(seconds: $0) },
+            probe: { _, _, _ in fake.called(); return fake.probe() })
         #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio)?.tokens == 4_096)
         fake.advance(301)
-        // The next clock read is the stale check in the lookup: it stalls
-        // 1 s against a 0.5 s wait, so the deadline has passed before the
-        // probe starts.
+        // The next freshness clock read is the stale check in the lookup:
+        // it advances the wait clock 1 s against a 0.5 s wait, so the
+        // deadline has passed before the probe starts.
         stall.mutate { $0 = 1 }
         #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio, wait: 0.5) == nil, "the wait was spent in the lookup")
         // The late answer is still stored for the next read.

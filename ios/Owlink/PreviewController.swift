@@ -167,7 +167,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private(set) var expectedPageURL: URL?
     /// The load of `expectedPageURL`, to know when it is over.
     private var pageNavigation: WKNavigation?
-    private var pageLoads = 0
+    private(set) var pageLoads = 0
     private var pageJavaScript = false
     private var pageNetwork = false
     private var externalGate = ExternalLinkGate()
@@ -265,6 +265,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         header.axis = .horizontal
         header.spacing = 6
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.accessibilityIdentifier = "preview.header"
         for (b, id) in [(refreshButton, "preview.nav.refresh"), (focusButton, "preview.header.focus"), (detachButton, "preview.header.detach")] {
             var c = b.configuration ?? .gray()
             c.cornerStyle = .capsule
@@ -290,7 +291,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         container.addSubview(header)
         let g = container.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: g.topAnchor, constant: 8),
+            header.topAnchor.constraint(equalTo: g.topAnchor, constant: Self.headerTopGap),
             header.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -10),
         ])
         header.isHidden = true
@@ -317,6 +318,26 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func updateHeaderVisibility() {
         refreshButton.isHidden = showingCSV || home == nil
         header.isHidden = refreshButton.isHidden && onFocus == nil && onDetach == nil
+        updateCSVHeaderInset()
+    }
+
+    /// The gap above the header (its top pin in `setUpHeader`).
+    private static let headerTopGap: CGFloat = 8
+
+    /// Keeps the CSV grid's content clear of the header. The grid's view
+    /// fills the preview and is not tied to the header (pinning it to the
+    /// header's bottom stretched the header and left the grid no height);
+    /// its own top safe-area inset moves the column titles and rows below
+    /// the buttons instead. The inset comes from the header's fitting size,
+    /// which does not depend on the grid, so this cannot feed back.
+    private func updateCSVHeaderInset() {
+        guard let csv else { return }
+        var top: CGFloat = 0
+        if !header.isHidden {
+            let fitting = header.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+            if fitting > 0 { top = Self.headerTopGap + fitting.rounded(.up) }
+        }
+        if csv.additionalSafeAreaInsets.top != top { csv.additionalSafeAreaInsets.top = top }
     }
 
     override func viewDidLoad() {
@@ -324,7 +345,15 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         applyZoom(keepingPlace: false)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.applyZoom(keepingPlace: true)
+            self.updateCSVHeaderInset()
         }
+    }
+
+    /// The header's buttons grow with Dynamic Type, and the views take the
+    /// new size by the time they lay out: the grid's inset follows here.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateCSVHeaderInset()
     }
 
     /// Renders the open document. Away from it (a linked page), only the
@@ -585,13 +614,15 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             grid.view.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(grid.view, belowSubview: header)
             NSLayoutConstraint.activate([
-                grid.view.topAnchor.constraint(equalTo: header.bottomAnchor),
+                // Not the header's bottom: see `updateCSVHeaderInset`.
+                grid.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
                 grid.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 grid.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 grid.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             ])
             grid.didMove(toParent: self)
             csv = grid
+            updateCSVHeaderInset()
         }
         grid.view.isHidden = false
         grid.onSelectField = onSelectField
@@ -654,6 +685,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         guard webView === web, let navigation, navigation === pageNavigation else { return }
         pageLoadEnded(navigation)
         loaded = true
+        terminationRetryEntry = nil
         if let anchor = pendingAnchor, Self.renderGeneration(of: webView.url) == anchor.generation {
             pendingAnchor = nil
             // The heading wins over the place (top, for a new page): that
@@ -673,6 +705,27 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self.pendingFraction = f
             self.applyPendingFraction()
         }
+    }
+
+    /// The history entry (and its index) the preview rendered again itself
+    /// after a WebContent process death. Another death on that same entry
+    /// before a load finishes is not retried (a page that kills the process
+    /// every time is retried once, not forever); a different entry, such as
+    /// the user moving to another page, is eligible. Cleared when a load finishes.
+    private var terminationRetryEntry: (index: Int, entry: Entry)?
+
+    /// The WebContent process died (memory pressure, a crash in a page).
+    /// Render the shown entry once more, through the normal render path (its
+    /// rules, policy and tracked navigation), keeping the reader's place.
+    /// A second death before a load finishes leaves the page blank.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web else { return }
+        pageNavigation = nil
+        let current = (index: historyIndex, entry: history[historyIndex])
+        let alreadyRetried = terminationRetryEntry.map { $0.index == current.index && $0.entry == current.entry } ?? false
+        guard shownPage != nil, !alreadyRetried else { loaded = false; return }
+        terminationRetryEntry = current
+        displayEntry(keepPlace: true)
     }
 
     /// The render a local page load belongs to (its `?r=` query).

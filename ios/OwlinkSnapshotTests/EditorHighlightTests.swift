@@ -46,6 +46,12 @@ final class EditorHighlightTests: XCTestCase {
         return color
     }
 
+    private func waitFor(_ what: String, timeout: TimeInterval = 10, _ done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(timeout)
+        while !done(), Date() < end { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), "timed out: \(what)")
+    }
+
     func testOccurrencesFollowSelectionAndSettingWithoutEditing() throws {
         let text = "alpha beta alpha alphabet alpha"
         let editor = editor(text)
@@ -153,11 +159,11 @@ final class EditorHighlightTests: XCTestCase {
         let editor = editor("alpha\r\nalpha\r\nlast")
         editor.textView.selectedRange = NSRange(location: 1, length: 0)
         editor.textViewDidChangeSelection(editor.textView)
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitFor("occurrence highlight after selection") { (try? background(at: 8, in: editor)) != nil }
         XCTAssertNotNil(try background(at: 8, in: editor))
         editor.textView.selectedRange = NSRange(location: editor.textView.textStorage.length, length: 0)
         editor.textViewDidChangeSelection(editor.textView)
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitFor("occurrence highlight cleared after caret move") { (try? background(at: 8, in: editor)) == nil }
         XCTAssertNil(try background(at: 8, in: editor))
     }
 
@@ -191,7 +197,7 @@ final class EditorHighlightTests: XCTestCase {
         editor.textView.setContentOffset(CGPoint(x: 0, y: 1_000), animated: false)
         editor.textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
         editor.scrollViewDidScroll(editor.textView)
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitFor("occurrence highlight after scroll") { (try? background(at: last, in: editor)) != nil }
         let visible = try XCTUnwrap(editor.editorVisibleRange())
         XCTAssertTrue(NSLocationInRange(last, visible))
         XCTAssertNotNil(try background(at: last, in: editor))
@@ -308,7 +314,7 @@ final class EditorHighlightTests: XCTestCase {
         let end = editor.textView.textStorage.length
         editor.textView.selectedRange = NSRange(location: end, length: 0)
         editor.textView.insertText(" alpha")
-        try await Task.sleep(for: .milliseconds(500))
+        try await waitFor("mark recount after insert") { editor.markCount == 4 }
         XCTAssertTrue(editor.hasMarks)
         XCTAssertEqual(editor.markCount, 4)
         XCTAssertTrue(editor.statusText.contains(String(localized: "\(4) marked")), editor.statusText)
@@ -317,7 +323,7 @@ final class EditorHighlightTests: XCTestCase {
         // An edit that breaks one up: it is no longer marked.
         editor.textView.selectedRange = NSRange(location: 13, length: 0)
         editor.textView.insertText("x")
-        try await Task.sleep(for: .milliseconds(500))
+        try await waitFor("mark recount after break") { editor.markCount == 3 }
         XCTAssertEqual(editor.markCount, 3)
         XCTAssertNotEqual(try background(at: 12, in: editor), mark)
     }
