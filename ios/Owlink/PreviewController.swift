@@ -706,6 +706,10 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
     /// The render a local page load belongs to (its `?r=` query).
     static func renderGeneration(of url: URL?) -> Int? {
         guard let url, let r = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "r" })?.value else { return nil }
