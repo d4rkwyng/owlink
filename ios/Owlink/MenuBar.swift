@@ -191,7 +191,14 @@ enum MenuBar {
         builder.remove(menu: .format)
         for i in all {
             switch i.place {
-            case .startOf(let id): builder.insertChild(i.menu, atStartOfMenu: id)
+            case .startOf(let id):
+                // Help: the system's own command on ⌘? goes first, or the
+                // builder refuses Owlink's whole group (see `clearing`).
+                if id == .help, let system = builder.menu(for: id),
+                   let cleared = clearing(keyCommands(in: i.menu), from: system) {
+                    builder.replace(menu: id, with: cleared)
+                }
+                builder.insertChild(i.menu, atStartOfMenu: id)
             case .endOf(let id): builder.insertChild(i.menu, atEndOfMenu: id)
             case .after(let id): builder.insertSibling(i.menu, afterMenu: id)
             case .replacing(let id): builder.replace(menu: id, with: i.menu)
@@ -207,6 +214,45 @@ enum MenuBar {
         if !hasAppSettings {
             rebuildForAppSettingsIfNeeded()
         }
+    }
+
+    /// The key commands in `element`, its submenus' too.
+    @MainActor static func keyCommands(in element: UIMenuElement) -> [UIKeyCommand] {
+        if let menu = element as? UIMenu { return menu.children.flatMap { keyCommands(in: $0) } }
+        return (element as? UIKeyCommand).map { [$0] } ?? []
+    }
+
+    /// `menu` without the key commands (its submenus' too) that have the
+    /// shortcut of one of `taken`, or `nil` when it has none of them.
+    ///
+    /// iPadOS 27.2's menu builder refuses an insertion whole (it logs
+    /// "Inserted elements conflict with existing elements" and inserts
+    /// nothing) when one of the inserted key commands has the shortcut of
+    /// a command already in the main menu; `wantsPriorityOverSystemBehavior`
+    /// doesn't exempt it. The system's Help menu there comes with a
+    /// command of its own on ⌘? (`showHelp:`, which nothing in Owlink
+    /// answers, so it is never shown), and Owlink Help is on ⌘? too: none
+    /// of Owlink's Help group (Owlink Help, Keyboard Shortcuts, the two
+    /// links) was in the menu bar's Help, which had only the system's
+    /// Search field and "More Keyboard Shortcuts". The system's command is
+    /// taken out first, so Owlink's group goes in. Two commands have the
+    /// same shortcut when UIKit says they're equal (`UIKeyCommand.isEqual`:
+    /// the input and the modifiers, whatever the action), which is what
+    /// its builder compares.
+    @MainActor static func clearing(_ taken: [UIKeyCommand], from menu: UIMenu) -> UIMenu? {
+        var changed = false
+        let kept = menu.children.compactMap { child -> UIMenuElement? in
+            if let key = child as? UIKeyCommand, taken.contains(where: { $0.isEqual(key) }) {
+                changed = true
+                return nil
+            }
+            if let sub = child as? UIMenu, let cleared = clearing(taken, from: sub) {
+                changed = true
+                return cleared
+            }
+            return child
+        }
+        return changed ? menu.replacingChildren(kept) : nil
     }
 
     /// Which of the system's menus the latest build found, so Help ›
@@ -475,9 +521,10 @@ enum MenuBar {
         // Shortcuts is answered in the window the command came from (see
         // HelpCommands). Each link command names its page by
         // `propertyList` (HelpMenu.Link), the shared core's URLs. In the
-        // system's Help menu; on a system without one, a Help menu of
-        // Owlink's own after Window, or last in the menu bar when there
-        // is no Window menu to put it after either.
+        // system's Help menu (in place of the system's own command on ⌘?,
+        // where it has one: see `clearing`); on a system without one, a
+        // Help menu of Owlink's own after Window, or last in the menu bar
+        // when there is no Window menu to put it after either.
         func link(_ l: HelpMenu.Link) -> UICommand {
             UICommand(title: l.title, action: #selector(HelpCommands.openHelpLink(_:)), propertyList: l.rawValue)
         }
