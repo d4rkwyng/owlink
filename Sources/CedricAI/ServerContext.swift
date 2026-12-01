@@ -176,10 +176,13 @@ public final class ServerContextCache: @unchecked Sendable {
 
     init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          defaultWait: TimeInterval = probeTimeout,
-         waitNow: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         waitNow: (@Sendable () -> TimeInterval)? = nil,
          waitSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+             // Continuous, as before the seam: the wait keeps counting while
+             // the Mac sleeps, so a probe waiting across a sleep times out on
+             // wake instead of waiting out its whole budget again.
              guard seconds > 0 else { return }
-             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+             try? await Task.sleep(for: .seconds(seconds), clock: .continuous)
          },
          probe: @escaping @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextReport? = {
              client, model, kind in
@@ -187,7 +190,18 @@ public final class ServerContextCache: @unchecked Sendable {
              return await quick.contextReport(model: model, kind: kind)
          }) {
         self.now = now; self.probe = probe; self.defaultWait = defaultWait
-        self.waitNow = waitNow; self.waitSleep = waitSleep
+        if let waitNow {
+            self.waitNow = waitNow
+        } else {
+            // ContinuousClock from a fixed origin (it counts during sleep;
+            // systemUptime would not).
+            let origin = ContinuousClock.now
+            self.waitNow = {
+                let d = origin.duration(to: .now).components
+                return Double(d.seconds) + Double(d.attoseconds) * 1e-18
+            }
+        }
+        self.waitSleep = waitSleep
     }
 
     static func key(_ client: LocalModelClient, _ model: String, _ kind: LocalAISettings.Backend) -> String {
