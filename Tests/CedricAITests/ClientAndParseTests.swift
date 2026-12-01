@@ -66,7 +66,7 @@ import CedricCore
         #expect(models.first?.sizeLabel == "1.5B · Q4_K_M · 1.0 GB")
     }
 
-    @Test func providerFactoryIsOffByDefaultAndLocalOnly() async {
+    @Test(.timeLimit(.minutes(2))) func providerFactoryIsOffByDefaultAndLocalOnly() async {
         #expect(LocalAISettings().enabled == false)
         #expect(await LocalAIOwl.makeProvider(settings: LocalAISettings()) == nil)
         let cloud = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "https://api.openai.com/v1"), model: "x")
@@ -75,7 +75,12 @@ import CedricCore
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "qwen/qwen3.6-35b-a3b"], ["id": "qwen2.5-coder-1.5b-instruct"]]])
         let on = LocalAISettings(enabled: true, backend: .custom, baseURL: server.baseURL)
-        let p = await LocalAIOwl.makeProvider(settings: on, session: server.session)
+        // `.withoutRealDeadline()` on the client the factory builds: with the
+        // real 20 s deadline, other tests' CPU (the deep-JSON one above all)
+        // made `try? await models()` come back nil after ~47 s on CI job
+        // 141519716945, so no provider. The time limit bounds a hang instead.
+        let p = await LocalAIOwl.makeProvider(settings: on, session: server.session,
+                                              configureClient: { $0 = $0.withoutRealDeadline() })
         #expect((p as? LocalModelHintProvider)?.model == "qwen2.5-coder-1.5b-instruct")
         #expect(p?.name == "local:qwen2.5-coder-1.5b-instruct")
     }

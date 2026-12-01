@@ -1157,12 +1157,32 @@ File › Open Folder… (⇧⌘O), a folder dropped on the Dock icon or on an
 editor window (the text, or anywhere beside it: `FileDropStackView`), or
 `cedric some/dir` (all reach `AppDelegate.open`, which routes a folder
 that isn't a package to `openFolder`) shows a folder tree at the left of
-the editor. View › Show Folder Sidebar (⌃⌘1) hides and shows it; it is
-disabled until a folder is open. The model is `CedricCore/FolderTree.swift`
+the editor. After any folder open, the sidebar selects the front tab's
+file if that file is inside the folder (`pendingReveal`; File › Open
+Folder does not pass `reveal:` itself). View › Show Folder Sidebar
+(⌃⌘1) hides and shows it; it is disabled until a folder is open. The model is `CedricCore/FolderTree.swift`
 (tested in `FolderTreeTests.swift`); the app side is `FolderSidebar.swift`
 and `FolderWatcher.swift`. `cedric -w some/dir` returns at once: `-w`
 waits for each file's tab, a folder has none, so the app deletes the
 folder's wait marker as it opens it (the `cli` check).
+
+Opening a file from outside the app switches the folder (0.6.2). The
+user's own entry points (File › Open, Open Recent, `application(_:open:)`
+and the launch's files, `FileDrop.open`, `cedric://open?path=`) call
+`AppDelegate.openFromOutside` (`FolderSidebar.swift`) instead of `open`;
+the app's own opens (sidebar clicks, Quick Open, links, Find in Files,
+the owl, restore) keep calling `open` and never switch. The rule is
+`FolderTree.folderToSwitchTo` (`FolderSwitchPolicyTests`): only with a
+sidebar shown, only for a regular file outside the loaded root (links
+resolved on both sides, then by identity), never a volume root. Then
+`openFolder(_:reveal:dock:)` docks it in the file's own tab once that tab
+exists (a viewer tab, or a big file's tab after its background read).
+For several files opened at once, the last one whose tab is up at once
+switches the folder when the batch is submitted; a file read in the
+background switches it again when its tab comes to the front (if that
+read fails, the folder stays where the batch left it). At launch the
+switch waits for the first frame, after the session's sidebar is rebuilt.
+The `folder` check drives each entry point and the opens that must not switch.
 
 Open in Terminal Here (File menu, the sidebar's row and header menus;
 `OpenInTerminal.swift`, the folder from `CedricCore/TerminalHere.swift`,
@@ -2008,12 +2028,25 @@ cookies, no cache, no identifiers, User-Agent `Cedric`. Nothing is sent
 about the user or their code, and there is no telemetry. Inference is
 fully local; the owl's text never leaves the process.
 
-**Settings sheet.** With Built-in selected, a "Download:" row lists the
-catalog: name (the default marked recommended), size, licence, a memory
-warning where it applies, and per-model Download / Pause / Resume / Cancel
-/ Delete with a progress bar and status. The Model menu offers the
-downloaded models; Automatic picks the default if downloaded. Test
-Connection loads the model and times a first answer.
+**Settings sheet.** With Built-in selected, one "Model:" popup is both the
+choice and the download chooser: Automatic first ("Automatic (<id>)", or
+"Automatic (download a model)" when none is installed), then every catalog
+model, installed or not, titled with a tag (`BuiltInModel.menuTitle`):
+"recommended" for the default, else "non-commercial" when the license is,
+else the size. Picking Automatic or an installed model saves it as today;
+picking one that isn't downloaded only makes it the download target (the
+saved model stays in effect, and a finished download doesn't switch it).
+Beside the popup, one button (Download / Pause / Resume / Delete, plus
+Cancel while downloading or paused) and an (i) button whose popover, like
+the tooltip, has the full description (`BuiltInModel.details`: summary,
+parameters, quantization, size, license, memory, Hugging Face source). One
+status line under it shows the state and progress of the shown model (with
+Automatic: the model it uses, else the default), and one line says where
+downloads go (the full path in its tooltip). Downloading is still
+`BuiltInDownloads` → `ModelDownloader`, and Download still shows the
+bundled license (NON-COMMERCIAL marked) before anything starts. Test
+Connection loads the model and times a first answer. The tab is about 60%
+of its old height (`SettingsCheck.cedricTabMaxHeight`).
 
 **Tests.** `BuiltInTests.swift`: the bundled catalog (valid, pinned, one
 default) and its validation; the downloader against a URLProtocol fake
@@ -2028,9 +2061,22 @@ Qwen3 `/no_think`, the scheduler's timeout cancelling a generation).
 default model for real (optionally pausing and resuming with
 `CEDRIC_BUILTIN_PAUSE=1`) and runs the three owl snippets;
 `CEDRIC_APPLE_LIVE=1 swift test --filter LiveAppleTests` does the same on
-Apple Intelligence. `CEDRIC_BUILTIN_CHECK=/out CEDRIC_MODELS_DIR=/tmp/x`
-runs `BuiltInCheck` in the app: real clicks on Download, Pause, Resume and
-Delete in the sheet, with snapshots.
+Apple Intelligence. `CEDRIC_BUILTIN_CHECK=/out CEDRIC_MODELS_DIR=/tmp/x
+CEDRIC_AI_DEFAULTS=cedric-check-<id>` runs `BuiltInCheck` in the app: real
+clicks on Download, Pause, Resume and Delete in the sheet, with snapshots.
+It, and `CEDRIC_CHECK=settings`, fail before Settings opens unless both the
+models folder (an existing folder outside `~/Library`) and the AI defaults
+suite (`cedric-check-` then letters, digits or hyphens: never the app's
+standard domain or another program's) are the check's own
+(`CheckIsolation`). The folder is resolved as the file system does
+(symbolic links, then `..`), its ancestors are compared with `~/Library` by
+device and inode, and `ModelStore` opens that resolved folder, not the
+string in the environment. The Settings check also needs the folder empty,
+creates its stand-in model's files only if nothing has their names, removes
+only those, and reads what was saved from the suite's own persistent domain.
+BuiltInCheck selects its model only once it is cleanly Not downloaded (no
+model, marker or partial file), and presses Download only while that model
+is still the one shown.
 
 ### Ask Cedric tool calls: the eval
 
@@ -2391,7 +2437,8 @@ launches it. `Scripts/check-isolation-lint.sh` fails if any other script sets
   signing nor notarization sees it.
 
 **On GitHub.** `.github/workflows/release.yml` runs on a `v*` tag push (or by hand with a
-tag) on `macos-26`: checks the six secrets, builds the release notes from
+tag) on `macos-26`: checks the six secrets, checks that the tag exists as `refs/tags/<tag>`
+(by hand, a branch or commit name is refused) and checks out exactly that tag, builds the release notes from
 `CHANGELOG.md` (`Scripts/changelog-section.sh`, after Tankard's), restores the SwiftPM
 artifact cache, resolves packages, imports the certificate, runs `Scripts/test.sh`, then
 `Scripts/release.sh` with `CEDRIC_VERSION` from the tag, smoke-launches the zip, then
