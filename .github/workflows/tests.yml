@@ -1,13 +1,15 @@
 name: Tests
 
-# Runs the unit tests (Scripts/test.sh) on pushes to main and release
-# branches and on pull requests, so a failing test shows up before a release
-# tag is pushed (the Release workflow runs them again). No secrets, no
-# signing, read-only token. Docs-only changes don't trigger it.
+# Runs the unit tests (Scripts/test.sh) on pushes to main, release and
+# ios/** branches and on pull requests, so a failing test shows up before a
+# release tag is pushed (the Release workflow runs them again). The ios-test
+# job also builds the iOS app (ios/Owlink.xcodeproj) and runs the package's
+# tests on an iOS Simulator. No secrets, no signing, read-only token.
+# Docs-only changes don't trigger it.
 
 on:
   push:
-    branches: [main, "release-*", "release/**"]
+    branches: [main, "release-*", "release/**", "ios/**"]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
@@ -26,6 +28,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Workflow lint (no comment inside a continued command)
+        run: python3 Scripts/workflow-lint.py
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
@@ -105,6 +110,138 @@ jobs:
 
       - name: Tests
         run: Scripts/test.sh
+
+  ios-test:
+    # Owlink for iPhone and iPad (ios/Owlink.xcodeproj) on an iOS Simulator.
+    # build-for-testing compiles the app and all four test targets, then
+    # OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests run (the
+    # package's own tests plus the in-app XCTest suite, on the simulator).
+    # OwlinkUITests need a simulator that draws (README-ios.md, "Building
+    # and testing on this Mac"); they are still compiled here, so they
+    # cannot rot. No signing
+    # (CODE_SIGNING_ALLOWED=NO) and no secrets. The "Fetch llama (device)"
+    # build phase only runs for iphoneos, so it does not run for the
+    # simulator. Xcode is picked with DEVELOPER_DIR, never xcode-select.
+    # xcode-27, not macos-26: the app uses iOS 27.0 and 27.1 UIKit APIs
+    # (UIBarButtonItem.visibilityPriority, UIView.reservedRegions), and
+    # #available only guards at run time, so the declarations must be in the
+    # SDK: it needs the iOS 27.1+ SDK, which macos-26's Xcode 26.6 (iOS 26.5
+    # SDK) lacks. Xcode 27.2 (iOS 27.2 SDK and simulator) matches the fleet
+    # Mac Studio (actions/runner-images, xcode-27 readme).
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          echo "iOS Simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcrun simctl list runtimes
+
+      # The project references the local package at "..", which pulls
+      # llama.cpp's XCFramework, a SwiftPM binary target (a 65 MB zip from
+      # github.com/ggml-org/llama.cpp releases). Same global cache and key
+      # as the jobs above: Package.swift pins the URL and checksum.
+      - name: Cache SwiftPM binary artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/artifacts
+          key: spm-artifacts-${{ runner.os }}-${{ hashFiles('Package.swift') }}
+
+      # The binary-target fetch has hung before (a stalled download, no
+      # error). Each try gets 5 minutes, then it is killed and retried.
+      - name: Resolve packages (timeout and retry)
+        timeout-minutes: 20
+        run: |
+          for i in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 300 xcodebuild -resolvePackageDependencies -project ios/Owlink.xcodeproj -scheme Owlink -derivedDataPath build/dd; then
+              ls ~/Library/Caches/org.swift.swiftpm/artifacts || true
+              exit 0
+            fi
+            echo "::warning::xcodebuild -resolvePackageDependencies: try $i failed or took over 5 minutes"
+            sleep 15
+          done
+          echo "::error::xcodebuild -resolvePackageDependencies failed 3 times (the llama.cpp binary target?)"
+          exit 1
+
+      # Raw xcodebuild output on purpose (no xcpretty or xcbeautify), so
+      # compiler errors, test counts and failing test names are in the log
+      # verbatim.
+      - name: Build for testing (app and all four test targets)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project ios/Owlink.xcodeproj -scheme Owlink \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO
+
+      # Each test gets 300 s, then XCTest fails it and the run goes on.
+      # Without the allowance a hung test sits until the job is cancelled,
+      # and the log has its "started" line and no result. The maximum is
+      # also 300 s, so a test cannot raise its own allowance past that. The
+      # longest healthy test seen in this job took about 160 s.
+      # -retry-tests-on-failure applies to XCTest only; Swift Testing failures
+      # (the CedricAI/CedricCore suites) are not retried, so keep those tests
+      # load-tolerant. Never put a comment inside the continued command below:
+      # it ends the command there.
+      - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project ios/Owlink.xcodeproj -scheme Owlink \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -derivedDataPath build/dd \
+            -resultBundlePath build/ios-tests.xcresult \
+            -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
+            -retry-tests-on-failure -test-iterations 3 \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
+            CODE_SIGNING_ALLOWED=NO
+
+      # Retries keep one slow runner from failing the job, but a test that
+      # needed one is still a flake. List them as warnings and in the job
+      # summary so they don't go silent.
+      - name: List tests that needed a retry
+        if: always()
+        run: |
+          [ -d build/ios-tests.xcresult ] || { echo "no result bundle"; exit 0; }
+          xcrun xcresulttool get test-results tests --path build/ios-tests.xcresult > build/ios-tests.json || exit 0
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open("build/ios-tests.json"))
+          retried = []
+          def walk(node, path):
+              kind = node.get("nodeType")
+              name = node.get("name", "")
+              if kind == "Test Case":
+                  reps = [c for c in node.get("children", []) if c.get("nodeType") == "Repetition"]
+                  if len(reps) > 1:
+                      retried.append((path + "/" + name, len(reps), node.get("result")))
+                  return
+              for child in node.get("children", []):
+                  walk(child, path + "/" + name if kind in ("Unit test bundle", "UI test bundle", "Test Suite") else path)
+          for node in data.get("testNodes", []):
+              walk(node, "")
+          lines = [f"- `{p.lstrip('/')}`: {n} runs, final {r}" for p, n, r in retried]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### Tests that needed a retry: {len(retried)}\n" + ("\n".join(lines) or "none") + "\n")
+          for p, n, r in retried:
+              print(f"::warning title=Flaky test::{p.lstrip('/')} needed {n} runs (final: {r})")
+          PY
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ios-tests-xcresult
+          path: build/ios-tests.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The same unsigned release-config compile Scripts/release.sh uses
   # (bundle-app.sh --no-sign --release --universal). Debug-config Tests

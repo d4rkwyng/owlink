@@ -180,12 +180,29 @@ $not math$
     }
 
     /// Openers that never close, with no blank line to stop the scan.
-    @Test func unclosedDisplayOpenersStayLinear() {
-        let doc = String(repeating: "\\[a\n# h\n", count: 10_000)
+    /// Linearity is the cost of five times the openers, in this thread's
+    /// CPU time, which waiting for a core doesn't add to: about 5 times
+    /// when linear, about 25 when quadratic. The wall-clock ceiling and the
+    /// time limit only catch a runaway or a hang.
+    @Test(.timeLimit(.minutes(10))) func unclosedDisplayOpenersStayLinear() {
+        func measure(_ openers: Int) -> (out: String, cpu: Double) {
+            let doc = String(repeating: "\\[a\n# h\n", count: openers)
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            let out = m(doc)
+            return (out, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9)
+        }
         let t0 = Date()
-        let out = m(doc)
-        #expect(out.contains("math") == false)
-        #expect(Date().timeIntervalSince(t0) < 5)
+        let out = measure(10_000)
+        #expect(Date().timeIntervalSince(t0) < 300)
+        #expect(out.out.contains("math") == false)
+        // The best of up to three runs of each: a run can land on a slower core.
+        var small = measure(2_000).cpu
+        var large = out.cpu
+        for _ in 0..<2 where large >= small * 12 {
+            small = min(small, measure(2_000).cpu)
+            large = min(large, measure(10_000).cpu)
+        }
+        #expect(large < small * 12, "CPU seconds: \(small) for 2,000 openers, \(large) for 10,000")
         // Past the cap no block is looked for: the lines are a paragraph
         // (whose `$$…$$` is then an inline display span).
         let long = "$$\n" + String(repeating: "x\n", count: MarkdownRenderer.maxDisplayMathLines + 5) + "$$"

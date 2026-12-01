@@ -88,6 +88,12 @@ public enum PreviewRoot {
 }
 
 extension PreviewFolder {
+    static func containsFolder(_ folder: URL, in root: URL) -> Bool {
+        let base = resolved(root).path
+        let path = resolved(folder).path
+        return path == base || path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+    }
+
     /// The `cedric-doc:` URL a page uses for `file`.
     public static func pageURL(forFile file: URL) -> URL? {
         var c = URLComponents()
@@ -121,21 +127,56 @@ extension PreviewFolder {
         func containsFolder(_ root: URL) -> Bool {
             FolderTree.relativePath(of: resolved(folder), in: resolved(root)) != nil
         }
-        if let f = file(for: url, in: folder, scriptOn: scriptOn), FileManager.default.fileExists(atPath: f.path) { return (folder, f) }
-        if let requested = fileURL(for: url), requested.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
-            let resolver = vault ?? WikiVault(documentFolder: folder, openedRoot: openedRoot)
-            if resolver.documentFolder == folder.standardizedFileURL, containsFolder(resolver.root),
-               let hit = resolver.resolveImage(requested.lastPathComponent), let page = pageURL(forFile: hit),
-               let safe = file(for: page, in: resolver.root, scriptOn: scriptOn) { return (resolver.root, safe) }
+        if let f = file(for: url, in: folder, scriptOn: scriptOn), isExistingFile(f, .default) { return (folder, f) }
+        // Bare vault names resolve only through the vault the caller
+        // supplied. Inventing one here would search the opened folder
+        // even when the preview passed no vault, and would leave that
+        // caller's vault index unbuilt (`indexIsFresh`).
+        if let vault, let requested = fileURL(for: url),
+           requested.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
+            if vault.documentFolder == folder.standardizedFileURL, containsFolder(vault.root),
+               let hit = vault.resolveImage(requested.lastPathComponent), let page = pageURL(forFile: hit),
+               let safe = file(for: page, in: vault.root, scriptOn: scriptOn) { return (vault.root, safe) }
         }
         for root in [openedRoot, vaultRoot].compactMap({ $0 }).filter(containsFolder) {
-            if let f = file(for: url, in: root, scriptOn: scriptOn), FileManager.default.fileExists(atPath: f.path) { return (root, f) }
+            if let f = file(for: url, in: root, scriptOn: scriptOn), isExistingFile(f, .default) { return (root, f) }
         }
         guard siteRoots, let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
               let hit = PreviewRoot.resolve(path, from: folder, openedRoot: openedRoot),
               let page = pageURL(forFile: hit.file),
               let f = file(for: page, in: hit.root, scriptOn: scriptOn) else { return nil }
         return (hit.root, f)
+    }
+
+    /// A clicked link's file, or nil when it must not be opened.
+    ///
+    /// The real path, symbolic links resolved, has to sit under the
+    /// document's folder, a granted folder, the vault, or the site root
+    /// the path resolved in. That is the same rule `file(for:in:openedRoot:vaultRoot:scriptOn:)`
+    /// uses for images (`..`, an absolute path and a link that leaves its
+    /// root are refused). A site-root link may name a page
+    /// (`/projects/intelbrew` → `projects/intelbrew.md`). A directory is
+    /// not a file, so it is refused too.
+    public static func linkTarget(_ url: URL, folder: URL, openedRoot: URL?, vaultRoot: URL? = nil,
+                                  fileManager fm: FileManager = .default) -> URL? {
+        guard url.scheme == scheme else { return nil }
+        for root in [folder, openedRoot, vaultRoot].compactMap({ $0 }) {
+            if let file = file(for: url, in: root, scriptOn: false), isExistingFile(file, fm) {
+                return file
+            }
+        }
+        guard let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              let hit = PreviewRoot.resolve(path, from: folder, openedRoot: openedRoot, pages: true, fileManager: fm),
+              let page = pageURL(forFile: hit.file),
+              let file = file(for: page, in: hit.root, scriptOn: false),
+              isExistingFile(file, fm) else { return nil }
+        return file
+    }
+
+    /// `file` exists and is not a directory, following symbolic links.
+    private static func isExistingFile(_ file: URL, _ fm: FileManager) -> Bool {
+        var isDir: ObjCBool = false
+        return fm.fileExists(atPath: resolved(file).path, isDirectory: &isDir) && !isDir.boolValue
     }
 }
 
@@ -172,13 +213,19 @@ public enum PreviewImageAccess {
     }
 
     /// Whether the preview can read `src`, for a document in `folder`.
-    public static func readable(_ src: String, folder: URL, openedRoot: URL?, fileManager fm: FileManager = .default) -> Bool {
+    public static func readable(_ src: String, folder: URL, openedRoot: URL?, vault: WikiVault? = nil,
+                                fileManager fm: FileManager = .default) -> Bool {
+        let vaultRoot = vault.flatMap { $0.documentFolder == folder.standardizedFileURL ? $0.root : nil }
+        let roots = [folder, openedRoot, vaultRoot].compactMap { $0 }
+            .filter { PreviewFolder.containsFolder(folder, in: $0) }
         if src.lowercased().hasPrefix(PreviewFolder.scheme + ":") || src.lowercased().hasPrefix("file:") {
             guard let u = URL(string: src) else { return false }
-            let vault = WikiVault(documentFolder: folder, openedRoot: openedRoot, fileManager: fm)
             let page = u.isFileURL ? PreviewFolder.pageURL(forFile: u) : u
-            guard let page, let f = PreviewFolder.file(for: page, in: vault.root, scriptOn: false) else { return false }
-            return fm.isReadableFile(atPath: f.path)
+            guard let page else { return false }
+            return roots.contains { root in
+                guard let f = PreviewFolder.file(for: page, in: root, scriptOn: false) else { return false }
+                return fm.isReadableFile(atPath: f.path)
+            }
         }
         // Site-absolute by its first byte: a "/" then a combining mark is
         // one Swift character, which a text test took for a relative link.
@@ -190,15 +237,18 @@ public enum PreviewImageAccess {
         }
         var p = PreviewRoot.cutQuery(src)
         p = p.removingPercentEncoding ?? p
-        let vault = WikiVault(documentFolder: folder, openedRoot: openedRoot, fileManager: fm)
         guard p.utf8.first != 0x2f else { return false }
         let relative = folder.appendingPathComponent(p).standardizedFileURL
-        if let page = PreviewFolder.pageURL(forFile: relative),
-           PreviewFolder.file(for: page, in: vault.root, scriptOn: false) != nil,
-           let file = PreviewFolder.file(for: page, in: folder, openedRoot: openedRoot, vaultRoot: vault.root, scriptOn: false, vault: vault) {
-            return fm.isReadableFile(atPath: file.path)
+        guard let page = PreviewFolder.pageURL(forFile: relative) else { return false }
+        if p.split(separator: "/").contains("..") {
+            return roots.contains { root in
+                guard let file = PreviewFolder.file(for: page, in: root, scriptOn: false) else { return false }
+                return fm.isReadableFile(atPath: file.path)
+            }
         }
-        return false
+        guard let file = PreviewFolder.file(for: page, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot,
+                                            scriptOn: false, vault: vault) else { return false }
+        return fm.isReadableFile(atPath: file.path)
     }
 
     /// `html` with the images it can't read taken out and `hint` (HTML) put
@@ -206,6 +256,7 @@ public enum PreviewImageAccess {
     /// document's folder); unchanged otherwise, so a genuinely missing
     /// image still shows its alt text as it would on the site.
     public static func hideUnreadable(_ html: String, folder: URL, openedRoot: URL?, folderReadable: Bool, hint: String,
+                                      vault: WikiVault? = nil,
                                       fileManager fm: FileManager = .default) -> (html: String, hidden: Int) {
         guard !folderReadable, html.range(of: "<img", options: .caseInsensitive) != nil else { return (html, 0) }
         let ns = html as NSString
@@ -214,7 +265,7 @@ public enum PreviewImageAccess {
         var hidden = 0
         for m in img.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
             let v = unquote(ns.substring(with: m.range(at: 1)))
-            guard isLocal(v), !readable(v, folder: folder, openedRoot: openedRoot, fileManager: fm) else { continue }
+            guard isLocal(v), !readable(v, folder: folder, openedRoot: openedRoot, vault: vault, fileManager: fm) else { continue }
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             last = m.range.location + m.range.length
             hidden += 1

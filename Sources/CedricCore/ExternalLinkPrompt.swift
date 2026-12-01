@@ -41,7 +41,8 @@ public struct ExternalLinkGate: Equatable, Sendable {
 /// - `url`: the whole URL, or for a long one the URL cut in the middle
 ///   (`…`): the scheme, the host and its port are always kept whole, a
 ///   long user name is cut, and the path, query and fragment share what
-///   is left, their start and their end.
+///   is left, their start and their end. A `mailto:` keeps its address
+///   (up to `?`) whole and cuts only the query.
 public struct ExternalLinkText: Equatable, Sendable {
     public let host: String?
     public let unicodeHost: String?
@@ -80,6 +81,14 @@ public struct ExternalLinkText: Equatable, Sendable {
 
     static func shortened(_ raw: String, _ c: URLComponents?, maxURL: Int) -> String {
         guard raw.count > maxURL else { return raw }
+        if c?.rangeOfHost == nil, raw.lowercased().hasPrefix("mailto:") {
+            // The address (through "?") is who the mail goes to: kept
+            // whole, so a cut can't hide the recipient's domain behind an
+            // `…support@apple.com` tail; only the query is cut.
+            guard let q = raw.firstIndex(of: "?") else { return raw }
+            let head = String(raw[..<q])
+            return head + middle(raw[q...], max(maxURL - head.count, 24))
+        }
         guard let c, let h = c.rangeOfHost else { return middle(raw[...], maxURL) }
         // The head: scheme://[user@]host[:port], with a long user name cut.
         let authorityEnd = c.rangeOfPort?.upperBound ?? h.upperBound
@@ -97,5 +106,33 @@ public struct ExternalLinkText: Equatable, Sendable {
         guard s.count > n, n > 2 else { return String(s) }
         let keep = n - 1
         return String(s.prefix(keep - keep / 2)) + "…" + String(s.suffix(keep / 2))
+    }
+}
+
+extension ExternalLinkText {
+    /// The "Open this link?" prompt's title for `url`: "Write an email?"
+    /// for a `mailto:` link.
+    public static func promptTitle(for url: URL) -> String {
+        url.scheme?.lowercased() == "mailto" ? String(localized: "Write an email?") : String(localized: "Open this link?")
+    }
+
+    /// The prompt's text, one paragraph each: the site on a line of its
+    /// own; for a host that isn't plain ASCII (`аpple.com`, Cyrillic а)
+    /// the punycode the browser opens, flagged with how it reads; for a
+    /// user name before the `@` (`https://www.apple.com%2Fsignin@evil.example/`)
+    /// that it is not the site; then the URL (whole, or cut in the middle
+    /// keeping the host). A misleading link text can't hide where it goes.
+    /// Shared by the Mac's and iOS's prompts.
+    public var promptMessage: String {
+        var lines: [String] = []
+        if let host { lines.append(String(localized: "Site: \(host)")) }
+        if let unicodeHost, let host {
+            lines.append(String(localized: "The site’s name is not plain ASCII: \(host) reads as “\(unicodeHost)”, which can imitate another site."))
+        }
+        if let userinfo, let host {
+            lines.append(String(localized: "Before the “@” is a user name (“\(userinfo)”), not the site. This link goes to \(host)."))
+        }
+        lines.append(url)
+        return lines.joined(separator: "\n\n")
     }
 }

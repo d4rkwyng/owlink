@@ -27,6 +27,14 @@ import Testing
         #expect(throws: LineFilter.FilterError.emptyPattern) { try run(t, "", keep: true) }
     }
 
+    @Test func caseInsensitiveUnicodeFilterPreservesSurvivingLines() throws {
+        let text = "😀 keep\nDROP\né keep\ndrop"
+        let result = try #require(try LineFilter.filter(text as NSString, pattern: "^drop$", regex: true,
+                                                        caseSensitive: false, keepMatching: false))
+        #expect(result.removed == [1, 3])
+        #expect(result.edit.applied(to: text) == "😀 keep\né keep")
+    }
+
     @Test func lastLineWithoutNewline() throws {
         #expect(try run("a\nb\nx", "x", keep: false) == "a\nb")
         #expect(try run("x\na", "x", keep: false) == "a")
@@ -59,5 +67,29 @@ import Testing
         #expect(LineFilter.renumber(2, removed: removed) == nil)
         #expect(LineFilter.renumber(3, removed: removed) == 2)
         #expect(LineFilter.renumber(6, removed: removed) == 3)
+    }
+
+    @Test func cancelledFilterThrows() async {
+        let text = String(repeating: "line\n", count: 50_000) as NSString
+        let task = Task.detached { () -> Bool in
+            while !Task.isCancelled { await Task.yield() }
+            do { _ = try LineFilter.filter(text, pattern: "line", regex: false, caseSensitive: true, keepMatching: false); return false }
+            catch is CancellationError { return true } catch { return false }
+        }
+        task.cancel()
+        #expect(await task.value)
+    }
+
+    @Test func removingStopsImmediatelyWhenPredicateThrows() {
+        let text = String(repeating: "line\n", count: 10_000) as NSString
+        var visited = 0
+        #expect(throws: CancellationError.self) {
+            try LineFilter.removing(in: text) { _, _ in
+                visited += 1
+                if visited == 3 { throw CancellationError() }
+                return false
+            }
+        }
+        #expect(visited == 3)
     }
 }

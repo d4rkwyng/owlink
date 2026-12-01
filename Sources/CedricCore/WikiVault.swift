@@ -41,6 +41,21 @@ public final class WikiVault: @unchecked Sendable {
         self.indexDepth = confined ? 1 : Self.maxDepth
     }
 
+    /// The vault root to pass as `openedRoot` when the app may read only
+    /// `granted` (iOS: a folder the person picked): the Obsidian vault
+    /// (`.obsidian/` at or above `folder`, within `obsidianRoot`'s bounds)
+    /// when it lies inside the grant, so its `.obsidian/app.json`
+    /// (attachmentFolderPath) is read and names resolve in that vault
+    /// rather than across every vault the grant holds; otherwise the grant
+    /// itself (a vault above it can't be read).
+    public static func vaultRoot(for folder: URL, granted: URL?, fileManager fm: FileManager = .default, home: URL? = nil) -> URL? {
+        guard let granted else { return nil }
+        let folder = folder.standardizedFileURL
+        guard contains(folder, in: granted) else { return granted }
+        if let vault = obsidianRoot(above: folder, fileManager: fm, home: home), contains(vault, in: granted) { return vault }
+        return granted
+    }
+
     /// The nearest folder at or above `folder` that holds `.obsidian/`, as
     /// long as it may be a vault root (`mayBeVaultRoot`). The walk stops at
     /// the first folder that may not: a stray `~/.obsidian` or one at a
@@ -239,9 +254,25 @@ public final class WikiVault: @unchecked Sendable {
             let parts = path.split(separator: "/")
             if path.isEmpty || path == "current" {
                 attachmentFolder = documentFolder
-            } else if !path.hasPrefix("/"), !parts.contains(".."), !path.contains("\\") {
-                let folder = root.appendingPathComponent(path).standardizedFileURL
-                if Self.contains(folder, in: root) { attachmentFolder = folder }
+            } else {
+                #if os(iOS)
+                // iOS also takes Obsidian's "/" (the vault root) and "./sub"
+                // (under the note's folder), and refuses ':' and NUL. The Mac
+                // keeps 0.5.2's rule (2c8664a): a relative path under the root.
+                if path == "/" {
+                    attachmentFolder = root
+                } else if !path.hasPrefix("/"), !parts.contains(".."), !path.contains("\\"),
+                          !path.contains("\0"), !path.contains(":") {
+                    let base = path.hasPrefix("./") ? documentFolder : root
+                    let folder = base.appendingPathComponent(path).standardizedFileURL
+                    if Self.contains(folder, in: root) { attachmentFolder = folder }
+                }
+                #else
+                if !path.hasPrefix("/"), !parts.contains(".."), !path.contains("\\") {
+                    let folder = root.appendingPathComponent(path).standardizedFileURL
+                    if Self.contains(folder, in: root) { attachmentFolder = folder }
+                }
+                #endif
             }
         }
         built = Date()

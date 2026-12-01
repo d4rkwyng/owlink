@@ -270,7 +270,9 @@ public enum GitRunner {
         public var text: String { String(decoding: output, as: UTF8.self) }
     }
 
-    /// For tests and checks: a git to use instead of looking.
+    /// For tests and checks: a git to use instead of looking. Has no
+    /// effect where no process can be launched (anything but macOS):
+    /// `executable` is nil there whatever this is set to.
     nonisolated(unsafe) public static var override: String?
 
     private static let lock = NSLock()
@@ -278,7 +280,11 @@ public enum GitRunner {
 
     /// The git executable, or nil. Looked up once (spawns `xcode-select -p`
     /// the first time, so call it off the main thread).
+    /// Always nil where `launch` can't start a process (anything but macOS),
+    /// `override` or not: an iOS simulator sees the host's files, so a git
+    /// found there (say `/opt/homebrew/bin/git`) is one that can never run.
     public static var executable: String? {
+        #if os(macOS)
         if let override { return override }
         lock.lock()
         defer { lock.unlock() }
@@ -286,6 +292,9 @@ public enum GitRunner {
         let f = locate()
         found = .some(f)
         return f
+        #else
+        return nil
+        #endif
     }
 
     static func locate() -> String? {
@@ -336,6 +345,7 @@ public enum GitRunner {
     }
 
     static func launch(_ path: String, _ args: [String], cwd: URL?, timeout: TimeInterval) -> Result? {
+        #if os(macOS)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -366,6 +376,9 @@ public enum GitRunner {
         p.waitUntilExit()
         timer.cancel()
         return Result(status: p.terminationStatus, output: data)
+        #else
+        return nil // iOS: no Process, no git.
+        #endif
     }
 }
 

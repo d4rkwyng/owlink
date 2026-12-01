@@ -125,6 +125,28 @@ final class SlowProvider: OwlHintProvider, @unchecked Sendable {
     }
 }
 
+/// A provider that answers only after `release()`, with the same hint as
+/// `SlowProvider`, so a test decides when an in-flight check finishes.
+/// Cancelling it answers nothing.
+final class GatedProvider: OwlHintProvider, @unchecked Sendable {
+    let name = "local:test-qwen"
+    private let lock = NSLock()
+    private var _calls = 0
+    private var _released = false
+    var calls: Int { lock.withLock { _calls } }
+    private var released: Bool { lock.withLock { _released } }
+    func release() { lock.withLock { _released = true } }
+
+    func hints(for context: OwlContext) async -> [OwlHint] {
+        lock.withLock { _calls += 1 }
+        while !released, !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+        if Task.isCancelled { return [] }
+        let r = (context.text as NSString).range(of: "<=")
+        return [OwlHint(id: "ai-\(context.editGeneration)", kind: .fix, title: "Off by one",
+                        range: r.location == NSNotFound ? nil : r, replacement: "<", source: name)]
+    }
+}
+
 @MainActor
 @Suite(.serialized) struct BridgeTests {
     @MainActor final class Rig {
@@ -263,15 +285,22 @@ final class SlowProvider: OwlHintProvider, @unchecked Sendable {
 
     /// Interval and automatic checks retune the scheduler. They must not
     /// rebuild the provider or cancel a check that's already running.
-    @Test func intervalOrAutomaticChangeKeepsTheProviderAndTheCheck() async {
-        let provider = SlowProvider(delay: 0.4)
+    /// The check is held until the schedule has changed. The time limit
+    /// only bounds a hang.
+    @Test(.timeLimit(.minutes(1))) func intervalOrAutomaticChangeKeepsTheProviderAndTheCheck() async throws {
+        let provider = GatedProvider()
+        defer { provider.release() }
         let rig = Rig(provider: provider)
-        await rig.bridge.apply(Self.fast)
+        // A running check keeps the timeout it started with, so this one
+        // must outlast the time limit, however busy the runner is.
+        var initial = Self.fast
+        initial.timeout = 120
+        await rig.bridge.apply(initial)
         let running = rig.bridge.scheduler
         let doc = UUID()
         #expect(rig.bridge.checkNow(context("if i <= n { print(indexValue) }", gen: 1, doc: doc)))
         #expect(await eventually { @MainActor in rig.bridge.thinking.contains(doc) })
-        var tweaked = Self.fast
+        var tweaked = initial
         tweaked.minInterval = 30
         tweaked.automaticChecks = false
         tweaked.pauseDelay = 2
@@ -285,7 +314,11 @@ final class SlowProvider: OwlHintProvider, @unchecked Sendable {
         let config = await rig.bridge.scheduler?.config
         #expect(config?.minInterval == 30 && config?.automatic == false)
         #expect(config?.pauseDelay == 2 && config?.timeout == 8 && config?.minIdle == 1)
-        #expect(await eventually { @MainActor in rig.hints.first?.1.first?.title == "Off by one" })
+        provider.release()
+        // Wait for the check to finish, whatever its outcome. Hints are
+        // delivered before the bridge stops thinking.
+        while rig.bridge.thinking.contains(doc) { try await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(rig.hints.first?.1.first?.title == "Off by one")
         #expect(provider.calls == 1)
     }
 
@@ -341,7 +374,11 @@ final class SlowProvider: OwlHintProvider, @unchecked Sendable {
         var s = LocalAISettings(enabled: true)
         s.backend = .builtIn
         let built = AIEngines.engine(for: s)
+        #if os(iOS)   // no llama runtime in the test bundle (the app sets one on a device)
+        #expect(!built.isAvailable && built.unavailableReason == BuiltInPlatform.unavailableReason && !built.needsAddress)
+        #else
         #expect(built.isAvailable && built.unavailableReason == nil && !built.needsAddress)
+        #endif
         s.backend = .apple
         let apple = AIEngines.engine(for: s)
         #expect(!apple.needsAddress)
@@ -357,7 +394,11 @@ final class SlowProvider: OwlHintProvider, @unchecked Sendable {
         let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in nil })
         await bridge.apply(LocalAISettings(enabled: true, backend: .builtIn))
         #expect(!registry.hasAIProvider)
+        #if os(iOS)
+        #expect(bridge.lastProblem == BuiltInPlatform.unavailableReason)
+        #else
         #expect(bridge.lastProblem?.contains("No model downloaded") == true)
+        #endif
         await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio))
         #expect(bridge.lastProblem?.contains("start the server") == true)
     }

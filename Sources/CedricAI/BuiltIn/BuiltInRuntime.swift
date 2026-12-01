@@ -91,6 +91,27 @@ public protocol LoadedModel: AnyObject, Sendable {
     func unload()
 }
 
+#if !CEDRIC_BUILTIN
+/// iOS: the pinned llama.cpp XCFramework has an iOS device slice but no
+/// iOS Simulator slice, and SwiftPM can't tell the two apart, so CedricAI
+/// doesn't link it on iOS. The iOS app compiles LlamaRuntime.swift and
+/// CLlamaLoader.c itself for device builds only and sets `runtime` at
+/// launch, before anything touches `BuiltInModelHost.shared`.
+public enum BuiltInPlatform {
+    nonisolated(unsafe) public static var runtime: (any BuiltInRuntime)?
+    /// Shown where the built-in engine would be, when `runtime` is nil.
+    public static let unavailableReason = "Built-in model: needs a real device."
+}
+
+/// Every load fails with a clear reason (the iOS Simulator).
+public struct NoBuiltInRuntime: BuiltInRuntime {
+    public init() {}
+    public func load(modelAt url: URL) async throws -> any LoadedModel {
+        throw BuiltInError.loadFailed(BuiltInPlatform.unavailableReason)
+    }
+}
+#endif
+
 extension LoadedModel {
     public func generate(_ request: GenerationRequest, onText: @escaping @Sendable (String) -> Void) async throws -> GenerationResult {
         let r = try await generate(request)
@@ -128,7 +149,11 @@ public actor BuiltInModelHost {
         #if DEBUG
         if DevEnvironment.values["CEDRIC_BUILTIN_SPY"] == "1" { return BuiltInModelHost(runtime: SpyBuiltInRuntime.shared) }
         #endif
+        #if CEDRIC_BUILTIN
         return BuiltInModelHost(runtime: LlamaRuntime())
+        #else
+        return BuiltInModelHost(runtime: BuiltInPlatform.runtime ?? NoBuiltInRuntime())
+        #endif
     }()
 
     let runtime: any BuiltInRuntime
@@ -442,6 +467,48 @@ public actor BuiltInModelHost {
         }
         armIdleTimer()
         return false
+    }
+}
+
+/// The device runtime is compiled in the iOS app rather than this package.
+#if !CEDRIC_BUILTIN
+public enum LlamaRuntime {
+    #if os(iOS)
+    public static let contextTokens: Int32 = 8192
+    #else
+    public static let contextTokens: Int32 = 16384
+    #endif
+}
+#endif
+
+/// iOS kills an app (jetsam) that goes past its memory limit, which is far
+/// below the device's RAM. Before loading a model the iOS app asks how much
+/// it may still use (`os_proc_available_memory`) and refuses with a clear
+/// message rather than getting killed mid-load.
+public enum ModelMemoryGate {
+    /// Weights, plus KV/compute buffers estimated for a 4K context (at least
+    /// 400 MB), scaled with contextTokens, plus 256 MB slack.
+    /// A conservative default when the caller has no model window yet:
+    /// 8K on iOS (jetsam), else the largest 0.6.0 built-in step (16K).
+    public static var defaultContextTokens: Int32 {
+        #if os(iOS)
+        8192
+        #else
+        Int32(ContextWindow.builtInSteps[0])
+        #endif
+    }
+
+    public static func bytesNeeded(forModelOfSize size: Int64, contextTokens: Int32 = defaultContextTokens) -> Int64 {
+        let contextScale = max(1, Int64(contextTokens) / 4096)
+        return size + max(400 * 1_048_576, size / 4) * contextScale + 256 * 1_048_576
+    }
+
+    /// Nil when `available` bytes are enough for `model`, else why not.
+    public static func refusal(for model: BuiltInModel, available: Int64, contextTokens: Int32 = defaultContextTokens) -> String? {
+        let need = bytesNeeded(forModelOfSize: model.sizeBytes, contextTokens: contextTokens)
+        guard available < need else { return nil }
+        let gb = { (b: Int64) in String(format: "%.1f GB", Double(b) / 1_073_741_824) }
+        return "Not enough memory for \(model.name): it needs about \(gb(need)) and Owlink can use \(gb(max(0, available))) right now. Close other apps or pick a smaller model."
     }
 }
 

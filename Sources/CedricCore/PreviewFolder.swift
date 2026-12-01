@@ -111,7 +111,8 @@ public enum PageBreaks {
 /// opens in Cedric, any other local file is only shown in Finder, and
 /// every other scheme is ignored.
 public enum PreviewLinkAction: Equatable, Sendable {
-    /// A Markdown or HTML file inside the document's folder: shown in the preview.
+    /// A Markdown or HTML file inside the document's folder: shown in the
+    /// preview (same renderer, same strict page policy); never launched.
     case openInPreview(URL)
     /// http, https or mailto: ask first, showing the whole URL, then hand it
     /// to the system. A web page never loads inside the preview (0.5.2 S1),

@@ -1,3 +1,5 @@
+// macOS only: runs the release scripts with Process (not on iOS).
+#if os(macOS)
 import Foundation
 import Testing
 
@@ -283,3 +285,4 @@ import Testing
         }
     }
 }
+#endif

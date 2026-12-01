@@ -1,3 +1,6 @@
+// macOS only: Move to Applications, code signing (Security's SecCode API
+// is not on iOS, which installs from the App Store).
+#if os(macOS)
 import Darwin
 import Foundation
 import Security
@@ -1283,3 +1286,4 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
         _ = AppIdentity.runningApp()
     }
 }
+#endif

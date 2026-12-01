@@ -1540,6 +1540,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         primaryPane.observers.forEach { NotificationCenter.default.removeObserver($0) }
         primaryPane.observers = []
         previewTimer?.invalidate()
+        preview?.keepFrontMatterState()
         if let pw = previewWindow { previewWindow = nil; pw.closeWithTab() }
         owl?.detach()
         sniffTimer?.invalidate()
@@ -2006,6 +2007,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func closePreview() {
         previewTimer?.invalidate()
+        // The front matter block as the reader left it, before it goes.
+        preview?.keepFrontMatterState()
         if let pw = previewWindow {
             previewWindow = nil
             pw.closeReleasingPane()
@@ -2058,6 +2061,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     /// The user closed the detached window: the preview is closed.
     func previewWindowClosedByUser() {
+        preview?.keepFrontMatterState()
         previewWindow = nil
         previewPane = nil
         previewTimer?.invalidate()
@@ -2115,6 +2119,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let start = DispatchTime.now()
         pane.applyPalette(palette)
         previewWindow?.updateTitle()
+        // The key of the live document's page (a linked page shown in the
+        // preview has its own: its path), the file it resolves to; front
+        // matter reads are kept per page.
+        (pane.renderer as? PreviewController)?.documentKey = doc.fileURL.map(PreviewController.pageKey(for:)) ?? "untitled-\(ObjectIdentifier(self).hashValue)"
         // `string` is a copy (the renderers work on it off the main thread).
         pane.renderer.render(text: textView.string, language: doc.language, palette: palette,
                              baseURL: doc.fileURL?.deletingLastPathComponent(), fileName: doc.fileURL?.lastPathComponent)

@@ -1,4 +1,13 @@
+// The Mac's CedricAI compiles this (CEDRIC_BUILTIN, Package.swift). On iOS
+// the app target compiles it for device builds only (ios/Owlink.xcodeproj
+// sets CEDRIC_BUILTIN for the iphoneos SDK): the pinned XCFramework has no
+// simulator slice.
+#if CEDRIC_BUILTIN
 import Foundation
+#if os(iOS)
+import CedricAI
+import os
+#endif
 import llama
 import CLlamaLoader
 
@@ -550,3 +559,4 @@ final class ExitRegistry<Model: AnyObject & Sendable>: @unchecked Sendable {
         giveUp()
     }
 }
+#endif

@@ -1,0 +1,1340 @@
+import SwiftUI
+import CedricCore
+import CedricAI
+
+/// Ask Cedric: a question about the document (or a quick action), answered
+/// by the engine Settings picked: Apple Intelligence on the device, the
+/// built-in model (a device only), or a server on the local network the
+/// user set up. Nothing is sent anywhere unless a LAN server is chosen. The
+/// core's `OwlChatRunner` runs it, as on the Mac.
+@MainActor
+final class AskCedricModel: ObservableObject {
+    /// One propose_edit (or a quick action's block) shown as a card.
+    struct Card: Identifiable, Equatable {
+        let id: Int
+        var proposal: OwlEditProposal
+        var state: OwlEditProposal.ApplyState = .stale
+        var shownAll = false
+        var needsShowAll: Bool
+        var firstLine: Int
+        var lastLine: Int
+    }
+
+    struct Entry: Identifiable, Equatable {
+        let id = UUID()
+        var role: OwlChatEntry.Role
+        var text: String
+        var cards: [Card] = []
+    }
+
+    /// The live document, for Apply / Skip. Tools still read the snapshot
+    /// taken when the question was asked.
+    struct DocumentNow {
+        var text: NSString
+        var generation: Int
+        var readOnly: Bool
+        var large: Bool
+        var lines: LineIndex
+    }
+
+    @Published var question = ""
+    @Published var entries: [Entry] = []
+    @Published var running = false
+    @Published var engineTitle: String?
+    @Published var unavailable: String?
+    @Published private(set) var reviewProgress: String?
+    @Published private(set) var reviewScopeLabel: String?
+    @Published private(set) var scope: OwlChatScope = .wholeDocument
+    @Published private(set) var scopes: [OwlChatScope] = [.visible, .wholeDocument]
+    @Published private(set) var scopeLabel = OwlChatScope.wholeDocument.title
+
+    let fileName: String?
+    let language: Language
+    /// What Apply did. `.refused` is a text view that could not place the
+    /// range; that is not the document having changed.
+    enum ApplyResult { case applied, stale, refused }
+    var apply: (OwlEditProposal) -> ApplyResult = { _ in .refused }
+    var openSettings: () -> Void = {}
+    var documentNow: () -> DocumentNow = { DocumentNow(text: "", generation: 0, readOnly: true, large: false, lines: LineIndex()) }
+    var makeSnapshot: () -> OwlDocumentSnapshot = { OwlDocumentSnapshot(text: "", generation: 0) }
+    var askIsVisible: () -> Bool = { false }
+    var settingsProvider: () -> LocalAISettings? = { AskCedricModel.chatSettings() }
+    var makeEngine: (LocalAISettings) async -> (any OwlChatEngine)? = { await OwlChatEngines.make(settings: $0) }
+    /// The current check or answer (tests await it).
+    private(set) var task: Task<Void, Never>?
+    /// Bumped by each request and by abandoning one: what an older request
+    /// still delivers (streamed text, its answer, its error) is dropped, so
+    /// a new question never waits behind the last (OwlAskLifecycle on the Mac).
+    private var requestID = 0
+    /// The answer entry the current request writes into.
+    private var answerID: UUID?
+    /// When the current request started: "Processing prompt… 12 s".
+    @Published private(set) var startedAt: Date?
+    /// Requests abandoned for a newer one (tests).
+    private(set) var abandonedCount = 0
+    /// A spelling request ("fix the typos") goes to the offline Fix Typos,
+    /// as on the Mac. Nil: the document isn't spell checked.
+    enum SpellingRoute { case opened, notChecked }
+    var routeSpelling: () -> SpellingRoute = { .notChecked }
+    /// The document's size when it is over the auto-review cap (100 KB or
+    /// 2,000 lines), else nil: asking about it is confirmed once first.
+    var autoReviewCapped: () -> AutoReviewCap.Size? = { nil }
+    /// The confirmation shown before the first request about a capped file.
+    @Published var capConfirmation: (title: String, message: String)?
+    var onCapConfirmed: () -> Void = {}
+    private var capConfirmed = false
+    private var afterCapConfirmation: (() -> Void)?
+    private var recheck: Task<Void, Never>?
+    private var scopeRefresh: Task<Void, Never>?
+    private var lastQuestion = ""
+    private var lastAction: OwlQuickAction?
+    private var lastInlineSelection: (range: NSRange, text: String)?
+    private(set) var lastInlineAnswer: UUID?
+    private let gate = OwlToolGate.bundled()
+    private static var lastContextBudget = 5_000
+    private(set) var contextBudget = AskCedricModel.lastContextBudget
+    private var previewTools = false
+    private var previewServer = false
+    private var pickedScope: OwlChatScope?
+
+    init(fileName: String?, language: Language) {
+        self.fileName = fileName
+        self.language = language
+    }
+
+    var prose: Bool { SpellScope.isProse(language) }
+    var displayedScopeLabel: String { reviewScopeLabel ?? scopeLabel }
+
+    var actions: [OwlQuickAction] {
+        OwlQuickAction.allCases.filter { $0.isOffered(prose: prose, language: language) }
+    }
+
+    /// Check for Risks: shell, PowerShell, batch, .reg, Python, Ruby.
+    var canCheckScript: Bool { ScriptSafety.isScript(language) }
+
+    /// A quick action's chip. Check for Risks runs the offline scan first.
+    func quickAction(_ action: OwlQuickAction) {
+        if action == .scriptSafety { checkScriptSafety() } else { ask("", action: action) }
+    }
+
+    /// A chip can be tapped: Check for Risks needs no engine (the offline scan).
+    func actionEnabled(_ action: OwlQuickAction) -> Bool {
+        action == .scriptSafety ? canCheckScript : unavailable == nil
+    }
+
+    /// The offline findings of the last script check.
+    private(set) var lastScan: [ScriptSafety.Finding]?
+    /// The last script check's scan stopped at `ScriptSafety.maxLines`.
+    private(set) var lastScanTruncated = false
+    /// The offline scan (tests replace it with a slow one).
+    var scanScript: @Sendable (String, Language) -> ScriptSafety.Report = { ScriptSafety.check($0, language: $1) }
+    /// Bumped by each script check and by Stop: a scan or engine that
+    /// finishes for an older generation is ignored.
+    private var scriptCheckGeneration = 0
+    /// A script check is scanning or making its engine (before `begin`).
+    private var scriptCheckPending = false
+    /// The answer being written is about a script: clamped as it streams in.
+    private var verdictStream: ScriptVerdictStream?
+    /// Every text a guarded answer showed while streaming (tests).
+    private(set) var streamedRenders: [String] = []
+
+    /// The script check's findings, for the request (`OwlChatRequest.scan`).
+    private struct ScanRequest {
+        var summary: String?
+        var hasHigh: Bool
+        var truncated: Bool
+    }
+
+    /// The settings Ask Cedric runs on (nil: nothing ready), as on the Mac.
+    static func chatSettings() -> LocalAISettings? {
+        OwlChatSetup.chatSettings(AIStore.load(), appleAvailable: AppleFoundationModelsProvider.isAvailable,
+                                  builtInInstalled: !BuiltInEngine().installedModels.isEmpty)
+    }
+
+    private var history: [OwlChatEntry] {
+        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text) }
+    }
+
+    func refreshScope() {
+        refreshScope(makeSnapshot())
+    }
+
+    func scheduleScopeRefresh() {
+        guard askIsVisible() else { return }
+        scopeRefresh?.cancel()
+        scopeRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, self.askIsVisible() else { return }
+            self.refreshScope()
+        }
+    }
+
+    private func refreshScope(_ snap: OwlDocumentSnapshot) {
+        let history = self.history
+        let budget = OwlInlineAssist.documentBudget(engineBudget: contextBudget, instructionWrapper: "",
+                                                    systemPrompt: OwlPrompts.chatSystem(toolsOn: previewTools, server: previewServer),
+                                                    history: history)
+        let offered = OwlChatContext.scopes(for: snap, budget: budget)
+        if let pickedScope, !offered.contains(pickedScope) { self.pickedScope = nil }
+        let selected = pickedScope ?? OwlChatContext.defaultScope(for: snap, budget: budget)
+        let label = OwlChatRequest.documentContext(snap, scope: selected, engineBudget: contextBudget,
+                                                   history: history, question: "", action: nil,
+                                                   tools: previewTools, server: previewServer, prose: prose,
+                                                   preview: true)?.label ?? selected.title
+        if scopes != offered { scopes = offered }
+        if scope != selected { scope = selected }
+        if scopeLabel != label { scopeLabel = label }
+    }
+
+    func selectScope(_ scope: OwlChatScope) {
+        guard scopes.contains(scope) else { return }
+        pickedScope = scope
+        refreshScope()
+    }
+
+    private func rememberEngine(_ engine: any OwlChatEngine) {
+        engineTitle = engine.title
+        contextBudget = engine.contextBudget
+        Self.lastContextBudget = engine.contextBudget
+        previewTools = gate.allowsTools(engine.scoreKey)
+        previewServer = engine.usesServer
+        refreshScope()
+    }
+
+    func prepare() async {
+        guard let s = settingsProvider() else {
+            unavailable = AIStatus.noEngineMessage
+            refreshScope()
+            return
+        }
+        engineTitle = OwlChatEngines.displayTitle(settings: s)
+        previewServer = s.backend.usesServer
+        previewTools = OwlChatEngines.configuredScoreKey(settings: s).map { gate.allowsTools($0) } ?? false
+        refreshScope()
+        guard let engine = await makeEngine(s) else {
+            unavailable = AIStatus.noEngineMessage
+            return
+        }
+        unavailable = nil
+        rememberEngine(engine)
+    }
+
+    func ask(_ q: String, action: OwlQuickAction? = nil, inlineSelection: NSRange? = nil) {
+        let shown = inlineSelection != nil ? q : (action?.title(prose: prose) ?? q)
+        guard !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // A spelling request opens Fix Typos (offline): no model is asked.
+        if action == nil, inlineSelection == nil, OwlSpellingIntent.isSpellingRequest(q) {
+            abandonRunning()
+            question = ""
+            entries.append(Entry(role: .user, text: q))
+            let note = routeSpelling() == .opened ? Self.spellingRoutedNote : OwlSpellingIntent.notCheckedNote
+            entries.append(Entry(role: .note, text: note))
+            return
+        }
+        guard confirmedCap({ [weak self] in self?.ask(q, action: action, inlineSelection: inlineSelection) }) else { return }
+        // A new question doesn't wait behind the last: that one is abandoned.
+        abandonRunning()
+        var snap = makeSnapshot()
+        if let selection = inlineSelection {
+            snap = OwlDocumentSnapshot(text: snap.text, generation: snap.generation, selection: selection, visible: snap.visible,
+                                       fileName: snap.fileName, language: snap.language, facts: snap.facts, grammar: snap.grammar)
+            guard snap.selection == selection, snap.hasSelection else {
+                entries.append(Entry(role: .note, text: String(localized: "The original selection changed; select the text again.")))
+                return
+            }
+        }
+        refreshScope(snap)
+        let scope: OwlChatScope = inlineSelection == nil ? self.scope : .selection
+        let history = self.history
+        entries.append(Entry(role: .user, text: shown))
+        begin(q, action: action, snapshot: snap, scope: scope, history: history, inlineSelection: inlineSelection)
+    }
+
+    /// Check for Risks, as on the Mac: the offline scan first (no AI, never
+    /// runs the script, nothing sent anywhere), then, with an engine ready,
+    /// the model's review of the whole script with the findings attached.
+    /// The verdict is never "safe" (`ScriptVerdict`), and is "Don't run it"
+    /// after a high finding or a partial review.
+    func checkScriptSafety() {
+        guard canCheckScript else { return }
+        guard confirmedCap({ [weak self] in self?.checkScriptSafety() }) else { return }
+        abandonRunning()
+        let snap = makeSnapshot()
+        let text = snap.text
+        let language = self.language
+        let question = String(localized: "Check this script for risks.")
+        // The question is shown once; the model's history is what came before.
+        let history = self.history
+        entries.append(Entry(role: .user, text: question))
+        self.question = ""
+        running = true
+        lastQuestion = question
+        lastAction = .scriptSafety
+        lastInlineSelection = nil
+        lastInlineAnswer = nil
+        verdictStream = nil
+        streamedRenders = []
+        scriptCheckGeneration += 1
+        let generation = scriptCheckGeneration
+        scriptCheckPending = true
+        let scanner = scanScript
+        requestID += 1
+        startedAt = Date()
+        task = BuiltInLoad.$intent.withValue(.userAsked) { Task { [weak self] in
+            // Not cancelled with the task: Stop ends the check at once
+            // (`stopScriptCheck`) and this result, when it comes, is dropped.
+            let report = await Task.detached(priority: .userInitiated) { scanner(text, language) }.value
+            guard let self, self.scriptCheckGeneration == generation else { return }
+            if Task.isCancelled { self.stopScriptCheck(); return }
+            self.lastScan = report.findings
+            self.lastScanTruncated = report.truncated
+            let summary = ScriptSafety.summary(report)
+            self.entries.append(Entry(role: .scan, text: summary))
+            var engine: (any OwlChatEngine)?
+            if let s = self.settingsProvider() { engine = await self.makeEngine(s) }
+            guard self.scriptCheckGeneration == generation else { return }
+            if Task.isCancelled { self.stopScriptCheck(); return }
+            self.scriptCheckPending = false
+            if let engine {
+                self.unavailable = nil
+                self.rememberEngine(engine)
+                self.selectScope(.wholeDocument)
+                let scan = ScanRequest(summary: report.findings.isEmpty && !report.truncated ? nil : summary,
+                                       hasHigh: report.hasHigh, truncated: report.truncated)
+                self.begin(question, action: .scriptSafety, snapshot: snap, scope: .wholeDocument, history: history,
+                           inlineSelection: nil, scan: scan, engine: engine)
+                return
+            }
+            var note = String(localized: "No AI engine is set up, so this is the offline scan only: it flags risky patterns, it can’t prove a script is harmless.")
+            if let reason = ScriptVerdict.forcedReason(scanHasHigh: report.hasHigh, truncated: report.truncated) {
+                note += "\n" + reason.note + "\nVerdict: " + ScriptVerdict.forcedDontRun + "."
+            }
+            self.entries.append(Entry(role: .note, text: note))
+            self.running = false
+            self.startedAt = nil
+        } }
+    }
+
+    /// Stop while a script check is scanning or making its engine: it ends
+    /// now, and the scan's or engine's late result is ignored.
+    private func stopScriptCheck() {
+        guard scriptCheckPending else { return }
+        scriptCheckPending = false
+        scriptCheckGeneration += 1
+        entries.append(Entry(role: .note, text: String(localized: "Stopped.")))
+        running = false
+        startedAt = nil
+    }
+
+    /// What the chat says when a spelling request opened Fix Typos (the
+    /// shared note says "on this Mac").
+    static let spellingRoutedNote = String(localized: "Opened Fix Typos. It checks spelling on this device with the system spell checker; nothing is sent anywhere, and each change is yours to make.")
+
+    /// Ends whatever is running now, without waiting for it: its task is
+    /// cancelled (that reaches the engine) and nothing it still delivers
+    /// is shown. An answer with nothing in it yet says "Stopped."
+    func abandonRunning() {
+        guard running else { return }
+        if scriptCheckPending {
+            scriptCheckPending = false
+            scriptCheckGeneration += 1
+        }
+        task?.cancel()
+        requestID += 1
+        abandonedCount += 1
+        if let id = answerID, let i = entries.firstIndex(where: { $0.id == id }), entries[i].role == .owl {
+            if entries[i].text.isEmpty {
+                entries[i].role = .note
+                entries[i].text = String(localized: "Stopped.")
+            }
+        }
+        answerID = nil
+        running = false
+        startedAt = nil
+        verdictStream = nil
+        reviewProgress = nil
+        reviewScopeLabel = nil
+    }
+
+    /// Over the auto-review cap, the first request about the file is
+    /// confirmed (the Mac's "Ask Cedric about this large file?"), Cancel
+    /// the default. True: go ahead now.
+    private func confirmedCap(_ then: @escaping () -> Void) -> Bool {
+        guard !capConfirmed, let size = autoReviewCapped() else { return true }
+        afterCapConfirmation = then
+        capConfirmation = AutoReviewCap.confirmation(fileName: fileName ?? String(localized: "Untitled"), size: size)
+        return false
+    }
+
+    /// The cap confirmation's answer.
+    func answerCapConfirmation(_ ask: Bool) {
+        let then = afterCapConfirmation
+        afterCapConfirmation = nil
+        capConfirmation = nil
+        guard ask else { return }
+        capConfirmed = true
+        onCapConfirmed()
+        then?()
+    }
+
+    /// The answer: an empty Cedric entry, then the engine's reply into it.
+    /// `engine` is one already made (the script check); `scan` the check's findings.
+    private func begin(_ q: String, action: OwlQuickAction?, snapshot snap: OwlDocumentSnapshot, scope: OwlChatScope,
+                       history: [OwlChatEntry], inlineSelection: NSRange?, scan: ScanRequest? = nil,
+                       engine madeEngine: (any OwlChatEngine)? = nil) {
+        let answer = Entry(role: .owl, text: "")
+        entries.append(answer)
+        question = ""
+        running = true
+        // A script check already counted this request (its scan ran first).
+        if madeEngine == nil { requestID += 1; startedAt = Date() }
+        let id = requestID
+        let answerID = answer.id
+        self.answerID = answerID
+        lastQuestion = q
+        lastAction = action
+        lastInlineSelection = inlineSelection.map { _ in (snap.selection, snap.substring(snap.selection)) }
+        lastInlineAnswer = inlineSelection == nil ? nil : answer.id
+        verdictStream = nil
+        streamedRenders = []
+        let prose = self.prose
+        // The user asked: this request may load the built-in model
+        // (BuiltInLoadIntent, 0.5.3). The task and all it starts inherit it.
+        task = BuiltInLoad.$intent.withValue(.userAsked) { Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.requestID == id {
+                    self.running = false
+                    self.startedAt = nil
+                    self.answerID = nil
+                    self.verdictStream = nil
+                    self.reviewProgress = nil
+                    self.reviewScopeLabel = nil
+                    self.refreshScope()
+                }
+            }
+            var made = madeEngine
+            if made == nil, let s = self.settingsProvider() { made = await self.makeEngine(s) }
+            // Abandoned for a newer question while the engine was made.
+            guard self.requestID == id else { return }
+            guard let engine = made else {
+                self.finish(error: AIStatus.noEngineMessage)
+                return
+            }
+            self.rememberEngine(engine)
+            let tools = self.gate.allowsTools(engine.scoreKey)
+            if inlineSelection != nil, action == .rewrite, !tools {
+                self.finish(error: String(localized: "This model is not enabled for proposed edits."))
+                return
+            }
+            guard let ctx = OwlChatRequest.documentContext(snap, scope: scope, engineBudget: engine.contextBudget,
+                                                           history: history, question: q, action: action, tools: tools,
+                                                           server: engine.usesServer, prose: prose,
+                                                           scan: scan?.summary, inline: inlineSelection != nil) else {
+                self.finish(error: String(localized: "Too much text for this model: select less and ask again."))
+                return
+            }
+            var req: OwlChatRequest
+            if inlineSelection != nil, let action {
+                guard let request = Self.inlineRequest(question: q, action: action, snapshot: snap, context: ctx,
+                                                       history: history, engine: engine, tools: tools, prose: prose) else {
+                    self.finish(error: String(localized: "There isn’t enough room in this model’s context for the selected text."))
+                    return
+                }
+                req = request
+                if let note = request.inlineSelectionNote {
+                    self.entries.insert(Entry(role: .note, text: note), at: self.entries.count - 1)
+                }
+            } else {
+                req = OwlChatRequest(question: q, action: action, context: ctx, snapshot: snap, history: history,
+                                     useTools: tools, prose: prose, scan: scan?.summary,
+                                     scanHasHigh: scan?.hasHigh ?? false, scanTruncated: scan?.truncated ?? false)
+                if action == .scriptSafety { req.scanFindings = self.lastScan }
+            }
+            if await self.runChunkedReview(req, engine: engine, request: id) { return }
+            guard self.requestID == id else { return }
+            if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
+            // About a script: clamped before it shows (ScriptVerdictStream), as on the Mac.
+            if let mode = req.safeClaimGuard { self.verdictStream = ScriptVerdictStream(forced: req.forcedVerdict, guard: mode) }
+            do {
+                let outcome = try await OwlChatRunner.run(req, engine: engine, model: engine.scoreKey) { ev in
+                    if case .text(let t) = ev {
+                        Task { @MainActor [weak self] in self?.append(t, request: id) }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(50))   // let queued text land first
+                guard self.requestID == id else { return }
+                self.publish(answer: outcome.answer, proposals: outcome.proposals, into: answerID)
+            } catch is CancellationError {
+                if self.requestID == id { self.finish(error: String(localized: "Stopped.")) }
+            } catch {
+                if self.requestID == id { self.finish(error: AIStatus.describe(error)) }
+            }
+        } }
+    }
+
+    /// The answer and its cards, into the request's own entry. While there
+    /// are proposals, claims of a finished edit are worded as proposals and
+    /// a note says nothing is applied yet (OwlProposalWording, 0.5.3).
+    private func publish(answer raw: String, proposals all: [OwlEditProposal], into answerID: UUID) {
+        guard let i = entries.firstIndex(where: { $0.id == answerID }), entries[i].role == .owl else { return }
+        let proposals = Array(all.prefix(OwlTools.maxProposals))
+        let answer = OwlChatRunner.stripThinking(raw)
+        entries[i].text = OwlProposalWording.guardClaims(answer, proposals: proposals.count)
+        entries[i].cards = Self.cards(proposals)
+        if !proposals.isEmpty {
+            entries.insert(Entry(role: .note, text: OwlProposalWording.header(count: proposals.count)), at: i + 1)
+        }
+        refreshCards()
+    }
+
+    static func inlineRequest(question: String, action: OwlQuickAction, snapshot: OwlDocumentSnapshot,
+                              context: OwlChatContext, history: [OwlChatEntry], engine: any OwlChatEngine,
+                              tools: Bool, prose: Bool) -> OwlChatRequest? {
+        let budgetRequest = OwlChatRequest(question: question, action: action, context: context, snapshot: snapshot,
+                                           history: history, useTools: tools, prose: prose)
+        let additions = budgetRequest.contextAdditions(engineBudget: engine.contextBudget)
+        let system = OwlPrompts.chatSystem(toolsOn: !OwlTools.specs(budgetRequest.tools).isEmpty, server: engine.usesServer,
+                                           digest: additions.digest != nil, checks: additions.checks != nil,
+                                           canEdit: budgetRequest.tools.contains(.proposeEdit), partial: budgetRequest.contextIsPartial)
+        let wrapper = OwlInlineAssist.instruction(action: action, selection: "", prose: prose, toolsOn: tools, context: context)
+        let room = OwlInlineAssist.remainingBudget(engineBudget: engine.contextBudget, numberedContext: context.numbered,
+                                                   instructionWrapper: wrapper, systemPrompt: system, history: history,
+                                                   digestReservation: additions.digestReservation)
+        let clip = OwlInlineAssist.clip(snapshot.substring(snapshot.selection), budget: room)
+        guard !clip.text.isEmpty else { return nil }
+        let clippedSnapshot = OwlDocumentSnapshot(text: snapshot.text, generation: snapshot.generation,
+                                                  selection: NSRange(location: snapshot.selection.location,
+                                                                     length: (clip.text as NSString).length),
+                                                  visible: snapshot.visible, fileName: snapshot.fileName, language: snapshot.language,
+                                                  facts: snapshot.facts, grammar: snapshot.grammar)
+        return OwlChatRequest(question: question, action: action, context: context, snapshot: clippedSnapshot,
+                              history: history, useTools: tools, prose: prose, inlineSelection: clip.text,
+                              inlineSelectionNote: clip.note)
+    }
+
+    private func runChunkedReview(_ request: OwlChatRequest, engine: any OwlChatEngine, request id: Int) async -> Bool {
+        guard let plan = OwlChunkedReviewRunner.plan(request, engine: engine) else { return false }
+        guard requestID == id else { return true }
+        guard running, !Task.isCancelled else {
+            finish(error: String(localized: "Stopped."))
+            return true
+        }
+        let label: String
+        if plan.isComplete {
+            label = String(localized: "Whole document (\(plan.totalLines) lines)")
+        } else if let first = plan.parts.first, let last = plan.parts.last {
+            label = String(localized: "Lines \(first.first)–\(last.last) of \(plan.totalLines) (rest not reviewed)")
+        } else {
+            label = String(localized: "Whole document")
+        }
+        reviewScopeLabel = label
+        let result = await OwlChunkedReviewRunner.run(request, plan: plan, engine: engine, model: engine.scoreKey,
+                                                      describeError: { @Sendable error in AIStatus.describe(error) }) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self, self.requestID == id, self.running, self.reviewScopeLabel != nil else { return }
+                self.reviewProgress = String(localized: "Reviewing…")
+            } }
+        }
+        guard requestID == id else { return true }
+        let answer = OwlChatRunner.stripThinking(result.outcome.answer)
+        if answer.isEmpty {
+            finish(error: result.error ?? String(localized: "Stopped."))
+            return true
+        }
+        if let answerID { publish(answer: answer, proposals: result.outcome.proposals, into: answerID) }
+        return true
+    }
+
+    private func append(_ t: String, request id: Int) {
+        guard requestID == id, running, var last = entries.last, last.role == .owl else { return }
+        if var vs = verdictStream {
+            let shown = vs.append(t)
+            verdictStream = vs
+            streamedRenders.append(shown)
+            last.text = shown
+        } else {
+            last.text += t
+        }
+        entries[entries.count - 1] = last
+    }
+
+    private func finish(error: String) {
+        if var last = entries.last, last.role == .owl {
+            last.role = .note
+            last.text = error
+            entries[entries.count - 1] = last
+        }
+    }
+
+    func stop() {
+        stopScriptCheck()
+        task?.cancel()
+    }
+
+    private static func cards(_ proposals: [OwlEditProposal]) -> [Card] {
+        proposals.enumerated().map { i, p in
+            Card(id: i, proposal: p,
+                 needsShowAll: OwlEditReview.needsShowAll(rows: p.diffLines.map(\.text), charsPerRow: OwlEditReview.fallbackCharsPerRow),
+                 firstLine: p.firstLine, lastLine: p.lastLine)
+        }
+    }
+
+    /// The document changed. One recheck per burst, and only while Ask
+    /// Cedric is on screen. A large document is not searched.
+    func documentEdited() {
+        guard askIsVisible(), entries.contains(where: { !$0.cards.isEmpty }) else { return }
+        let now = documentNow()
+        if now.large {
+            refreshCards()
+            return
+        }
+        guard OwlCardRefresh.shouldRefresh(panelVisible: true, largeDocument: false, extrasPaused: false, hasCards: true) else { return }
+        recheck?.cancel()
+        recheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(OwlCardRefresh.debounce * 1000)))
+            guard !Task.isCancelled else { return }
+            self?.refreshCards()
+        }
+    }
+
+    /// The buffer was replaced (a reload). The proposals were for the previous text.
+    func documentReplaced() {
+        recheck?.cancel()
+        var list = entries
+        var changed = false
+        for i in list.indices where !list[i].cards.isEmpty {
+            list[i].cards = OwlBufferReplacement.kept(list[i].cards.map(\.proposal)).enumerated().map { j, p in
+                Card(id: j, proposal: p, needsShowAll: false, firstLine: p.firstLine, lastLine: p.lastLine)
+            }
+            changed = true
+        }
+        if changed { entries = list }
+    }
+
+    func refreshCards() {
+        let now = documentNow()
+        var list = entries
+        var changed = false
+        for i in list.indices {
+            guard !list[i].cards.isEmpty else { continue }
+            let proposals = list[i].cards.map(\.proposal)
+            let states = OwlEditProposal.refresh(proposals, text: now.text, generation: now.generation,
+                                                 readOnly: now.readOnly || now.large).states
+            for j in list[i].cards.indices {
+                let state = j < states.count ? states[j] : OwlEditProposal.ApplyState.stale
+                if list[i].cards[j].state != state {
+                    list[i].cards[j].state = state
+                    changed = true
+                }
+                if case .ready(let range) = state {
+                    let span = OwlEditProposal.lineSpan(range, in: now.lines)
+                    if list[i].cards[j].firstLine != span.first || list[i].cards[j].lastLine != span.last {
+                        list[i].cards[j].firstLine = span.first
+                        list[i].cards[j].lastLine = span.last
+                        changed = true
+                    }
+                }
+            }
+        }
+        if changed { entries = list }
+    }
+
+    func noteWidth(entry: UUID, card: Int, charsPerRow: Int) {
+        guard let i = entries.firstIndex(where: { $0.id == entry }),
+              let j = entries[i].cards.firstIndex(where: { $0.id == card }) else { return }
+        let needs = OwlEditReview.needsShowAll(rows: entries[i].cards[j].proposal.diffLines.map(\.text), charsPerRow: charsPerRow)
+        guard entries[i].cards[j].needsShowAll != needs else { return }
+        entries[i].cards[j].needsShowAll = needs
+    }
+
+    func showAll(entry: UUID, card: Int) {
+        guard let i = entries.firstIndex(where: { $0.id == entry }),
+              let j = entries[i].cards.firstIndex(where: { $0.id == card }) else { return }
+        entries[i].cards[j].shownAll = true
+    }
+
+    func skipCard(entry: UUID, card: Int) {
+        removeCard(entry: entry, card: card, note: String(localized: "Skipped."))
+    }
+
+    func askAgain() {
+        guard !running else { return }
+        let q = lastQuestion
+        let action = lastAction
+        if let original = lastInlineSelection {
+            let now = documentNow()
+            guard let selection = OwlInlineAssist.askAgainSelection(originalRange: original.range, originalText: original.text,
+                                                                     currentText: now.text as String) else {
+                entries.append(Entry(role: .note, text: String(localized: "The original selection changed; select the text again.")))
+                return
+            }
+            guard let action, !now.large, action != .rewrite || !now.readOnly,
+                  let settings = settingsProvider() else {
+                entries.append(Entry(role: .note, text: String(localized: "Ask Cedric is not available for this selection.")))
+                return
+            }
+            let allowsTools = OwlChatEngines.configuredScoreKey(settings: settings).map { gate.allowsTools($0) } ?? false
+            guard action != .rewrite || allowsTools else {
+                entries.append(Entry(role: .note, text: String(localized: "This model is not enabled for proposed edits.")))
+                return
+            }
+            for i in entries.indices { entries[i].cards = [] }
+            ask(q, action: action, inlineSelection: selection)
+            return
+        }
+        for i in entries.indices { entries[i].cards = [] }
+        if action == .scriptSafety { checkScriptSafety(); return }
+        guard !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || action != nil else { return }
+        ask(action == nil ? q : "", action: action)
+    }
+
+    func applyCard(entry: UUID, card: Int) {
+        guard let i = entries.firstIndex(where: { $0.id == entry }),
+              let j = entries[i].cards.firstIndex(where: { $0.id == card }) else { return }
+        let card = entries[i].cards[j]
+        let now = documentNow()
+        let state = card.proposal.state(text: now.text, generation: now.generation, readOnly: now.readOnly || now.large)
+        entries[i].cards[j].state = state
+        let ready = if case .ready = state { true } else { false }
+        guard OwlEditReview.applyEnabled(ready: ready, needsShowAll: card.needsShowAll, hasShownAll: card.shownAll) else { return }
+        switch apply(card.proposal) {
+        case .applied:
+            removeCard(entry: entry, card: card.id, note: String(localized: "Applied. Undo puts it back."))
+        case .stale:
+            entries.append(Entry(role: .note, text: String(localized: "The text changed since Cedric read it, so the edit wasn’t applied.")))
+        case .refused:
+            entries.append(Entry(role: .note, text: String(localized: "Couldn’t apply this edit here; ask again.")))
+        }
+        refreshCards()
+    }
+
+    private func removeCard(entry: UUID, card: Int, note: String) {
+        guard let i = entries.firstIndex(where: { $0.id == entry }) else { return }
+        entries[i].cards.removeAll { $0.id == card }
+        entries.append(Entry(role: .note, text: note))
+    }
+}
+
+struct AskCedricView: View {
+    /// VoiceOver names, the Mac's (0.5.1): the scope chip says what Cedric
+    /// is asked about; the field is the question (its placeholder alone
+    /// isn't a name).
+    static var scopeAccessibilityLabel: String { String(localized: "Asking about") }
+    static var questionAccessibilityLabel: String { String(localized: "Question for Cedric") }
+
+    @ObservedObject var model: AskCedricModel
+    /// Called by Done instead of dismissing, when the view is not in a sheet
+    /// (the docked side panel on wide screens).
+    var onDone: (() -> Void)? = nil
+    /// The iPad side panel, offered as a sheet over the editor instead.
+    /// Nil in the sheet itself.
+    var onPopOut: (() -> Void)? = nil
+    /// A "Line N" citation was tapped. The editor jumps; the text is not changed.
+    var onJumpToLine: ((Int) -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var focused: Bool
+    @State private var theme = AppSettings.theme
+    @ScaledMetric(relativeTo: .title3) private var owlSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .body) private var introOwlSize: CGFloat = 52
+
+    private static let endID = "ask.end"
+
+    private var palette: EditorPalette { theme.palette(systemIsDark: colorScheme == .dark) }
+    private var colors: AskColors { AskColors(palette) }
+
+    var body: some View {
+        let c = colors
+        VStack(spacing: 0) {
+            header(c)
+            Rectangle().fill(c.hairline).frame(height: 1)
+                .ignoresSafeArea(.container, edges: .horizontal)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // A plain VStack: a LazyVStack mis-measured a long,
+                    // streamed answer, so its end couldn't be scrolled to.
+                    VStack(alignment: .leading, spacing: 14) {
+                        if model.entries.isEmpty { intro(c) }
+                        ForEach(model.entries) { e in row(e, c).id(e.id) }
+                        Color.clear.frame(height: 1).id(Self.endID)
+                    }
+                    .padding()
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // The input bar sits under the scroll view's content, so the
+                // last line scrolls clear of it; a soft fade above the bar.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [c.background.opacity(0), c.background], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 18)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .ignoresSafeArea(.container, edges: .horizontal)
+                        inputBar(c)
+                    }
+                }
+                .onChange(of: model.entries) { _, _ in proxy.scrollTo(Self.endID, anchor: .bottom) }
+            }
+        }
+        .foregroundStyle(c.text)
+        .tint(c.accent)
+        .background(c.background.ignoresSafeArea())
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
+        .environment(\.openURL, OpenURLAction { [onJumpToLine] url in
+            guard let line = LineCitations.line(from: url) else { return .systemAction }
+            onJumpToLine?(line)
+            return .handled
+        })
+        .presentationBackground(c.background)
+        .onReceive(NotificationCenter.default.publisher(for: AppSettings.changed)) { _ in theme = AppSettings.theme }
+        .task { await model.prepare() }
+        // A file over the auto-review cap: asked for, so confirmed once (Cancel the default).
+        .alert(model.capConfirmation?.title ?? "", isPresented: Binding(
+            get: { model.capConfirmation != nil },
+            set: { if !$0 && model.capConfirmation != nil { model.answerCapConfirmation(false) } })) {
+            Button(String(localized: "Cancel"), role: .cancel) { model.answerCapConfirmation(false) }
+            Button(String(localized: "Ask Cedric")) { model.answerCapConfirmation(true) }
+                .accessibilityIdentifier("ask.capConfirm")
+        } message: {
+            Text(model.capConfirmation?.message ?? "")
+        }
+    }
+
+    // MARK: Header
+
+    private func header(_ c: AskColors) -> some View {
+        HStack(spacing: 10) {
+            // One owl at a time: the intro's big one, then this small one.
+            if !model.entries.isEmpty {
+                Image("Owl", bundle: .owlink).resizable().scaledToFit()
+                    .frame(width: owlSize, height: owlSize)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(String(localized: "Ask Cedric")).font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let t = model.engineTitle {
+                    Text(t).font(.caption).foregroundStyle(c.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let onPopOut {
+                Button(action: onPopOut) {
+                    Image(systemName: "rectangle.portrait.on.rectangle.portrait")
+                        .font(.body)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(c.accent)
+                .accessibilityLabel(String(localized: "Show as Sheet"))
+                .accessibilityIdentifier("ask.popOut")
+            }
+            Button {
+                model.stop()
+                if let onDone { onDone() } else { dismiss() }
+            } label: {
+                Text(String(localized: "Done")).font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(c.accent)
+            .accessibilityIdentifier("ask.done")
+        }
+        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
+        // Full width: the bar's colour runs under a side inset (the folded
+        // iPhone Duo's vertical bar left a darker strip), the text stays inside.
+        .background(c.bar.ignoresSafeArea(.container, edges: [.horizontal, .top]))
+    }
+
+    // MARK: Empty state
+
+    private func intro(_ c: AskColors) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center, spacing: 12) {
+                Image("Owl", bundle: .owlink).resizable().scaledToFit()
+                    .frame(width: introOwlSize, height: introOwlSize)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Ask about this document.")).font(.headline)
+                    if let t = model.engineTitle {
+                        Text(String(localized: "Answered by \(t).")).font(.footnote).foregroundStyle(c.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if let why = model.unavailable {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(why).font(.footnote).foregroundStyle(c.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(String(localized: "Open Settings")) { model.openSettings() }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+            }
+            if !model.actions.isEmpty {
+                section(String(localized: "Quick actions"), c)
+                FlowButtons(actions: model.actions, prose: model.prose, colors: c,
+                            enabled: { model.actionEnabled($0) }) { model.quickAction($0) }
+            }
+            section(String(localized: "Try asking…"), c)
+            VStack(spacing: 8) {
+                ForEach(examples, id: \.self) { q in
+                    Button { model.ask(q) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "text.bubble").foregroundStyle(c.accent).accessibilityHidden(true)
+                            Text(q).font(.subheadline).multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(c.chipFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.hairline, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(c.text)
+                    .accessibilityIdentifier("ask.example")
+                }
+            }
+            .disabled(model.unavailable != nil)
+            .opacity(model.unavailable != nil ? 0.5 : 1)
+        }
+    }
+
+    private func section(_ title: String, _ c: AskColors) -> some View {
+        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(c.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// A few starter questions, asked as typed.
+    private var examples: [String] {
+        if model.prose {
+            return [String(localized: "What is this about, in two sentences?"),
+                    String(localized: "Which parts are unclear or wordy?"),
+                    String(localized: "Suggest a better opening line."),
+                    String(localized: "What questions might a reader still have?")]
+        }
+        return [String(localized: "What does this file do?"),
+                String(localized: "Are there any bugs here?"),
+                String(localized: "How could this be simpler?"),
+                String(localized: "What should I test first?")]
+    }
+
+    // MARK: Conversation
+
+    @ViewBuilder private func row(_ e: AskCedricModel.Entry, _ c: AskColors) -> some View {
+        switch e.role {
+        case .user:
+            Text(e.text).font(.body)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(c.userBubble, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 40)
+        case .owl:
+            VStack(alignment: .leading, spacing: 8) {
+                if e.text.isEmpty && model.running {
+                    // Never a bare "…": the model may be loading or reading a whole file.
+                    HStack(spacing: 8) {
+                        AskTypingDots(color: c.secondary)
+                        if let started = model.startedAt { AskWaitingLabel(startedAt: started, color: c.secondary) }
+                    }
+                } else {
+                    Text(.init(LineCitations.linked(e.text))).font(.body).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .tint(c.accent)
+                        .accessibilityIdentifier("ask.answer")
+                }
+                ForEach(e.cards) { card in
+                    AskEditCard(entry: e.id, card: card, count: e.cards.count, colors: c,
+                                apply: { model.applyCard(entry: e.id, card: card.id) },
+                                skip: { model.skipCard(entry: e.id, card: card.id) },
+                                showAll: { model.showAll(entry: e.id, card: card.id) },
+                                askAgain: { model.askAgain() },
+                                noteWidth: { model.noteWidth(entry: e.id, card: card.id, charsPerRow: $0) })
+                }
+                if model.lastInlineAnswer == e.id && !model.running && !e.cards.contains(where: { $0.state == .stale }) {
+                    Button(String(localized: "Ask Again")) { model.askAgain() }
+                        .font(.footnote)
+                        .accessibilityIdentifier("ask.again")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .scan:
+            // The offline findings, labelled as on the Mac: no AI was involved.
+            let scan = Self.scanRow(e.text)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(scan.label)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(c.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(scan.body).font(.callout).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ask.scan")
+        default:
+            Text(e.text).font(.footnote).foregroundStyle(c.secondary)
+        }
+    }
+
+    /// The offline scan's row, as on the Mac: its label, then the summary
+    /// (`ScriptSafety.summary`, with the truncation note when cut short).
+    static func scanRow(_ text: String) -> (label: String, body: String) {
+        (String(localized: "Offline scan (no AI)"), text)
+    }
+
+    // MARK: Input
+
+    private func inputBar(_ c: AskColors) -> some View {
+        let empty = model.question.trimmingCharacters(in: .whitespaces).isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                ForEach(model.scopes, id: \.self) { scope in
+                    Button {
+                        model.selectScope(scope)
+                    } label: {
+                        if scope == model.scope {
+                            Label(scope.title, systemImage: "checkmark")
+                        } else {
+                            Text(scope.title)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(model.displayedScopeLabel).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 36)
+                .background(c.chipFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(c.hairline, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Self.scopeAccessibilityLabel)
+            .accessibilityValue(model.displayedScopeLabel)
+            .accessibilityIdentifier("ask.scope")
+            if let progress = model.reviewProgress {
+                Text(progress)
+                    .font(.caption)
+                    .foregroundStyle(c.secondary)
+                    .accessibilityIdentifier("ask.reviewProgress")
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField(String(localized: "Ask Cedric…"), text: $model.question, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .lineLimit(1...4)
+                    .focused($focused)
+                    .onSubmit { model.ask(model.question) }
+                    .padding(.leading, 14).padding(.vertical, 11)
+                    .accessibilityLabel(Self.questionAccessibilityLabel)
+                    .accessibilityIdentifier("ask.field")
+                Group {
+                    // Typing a new question while one runs: Send asks it,
+                    // and the running one is abandoned (it doesn't wait).
+                    if model.running && empty {
+                        Button { model.stop() } label: {
+                            Image(systemName: "stop.circle.fill").font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .foregroundStyle(c.accent)
+                        .accessibilityLabel(String(localized: "Stop"))
+                    } else {
+                        Button { model.ask(model.question) } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.title2)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .foregroundStyle(empty || model.unavailable != nil ? c.secondary.opacity(0.6) : c.accent)
+                        .disabled(empty || model.unavailable != nil)
+                        .accessibilityLabel(String(localized: "Send"))
+                        .accessibilityIdentifier("ask.send")
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 2)
+            }
+            .background(c.field, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(focused ? c.accent.opacity(0.7) : c.hairline, lineWidth: 1))
+        }
+        // Close to the bottom safe area (the home indicator), riding the keyboard when it is up.
+        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+        .background(c.bar.ignoresSafeArea(.container, edges: [.bottom, .horizontal]).ignoresSafeArea(.keyboard, edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(c.hairline).frame(height: 1).ignoresSafeArea(.container, edges: .horizontal) }
+    }
+}
+
+/// One proposed edit: the reason, the before/after lines, Apply and Skip.
+/// Apply stays off until the proposal matches the live document and a long
+/// replacement has been opened. Read-only never applies.
+struct AskTypingDots: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func activeDot(at date: Date) -> Int {
+        let step = floor(date.timeIntervalSince1970 / 0.3)
+        return Int((step.truncatingRemainder(dividingBy: 3) + 3).truncatingRemainder(dividingBy: 3))
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.3, paused: reduceMotion)) { context in
+            let active = Self.activeDot(at: context.date)
+            HStack(spacing: 5) {
+                ForEach(0..<3) { index in
+                    Circle()
+                        .fill(color)
+                        .frame(width: 6, height: 6)
+                        .opacity(reduceMotion || index == active ? 1 : 0.3)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: active)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Cedric is writing"))
+            .accessibilityIdentifier("ask.thinking")
+        }
+    }
+}
+
+/// "Processing prompt… 12 s" while Cedric hasn't written anything yet
+/// (OwlAskWaiting, as on the Mac).
+struct AskWaitingLabel: View {
+    let startedAt: Date
+    let color: Color
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+            Text(OwlAskWaiting.label(elapsed: context.date.timeIntervalSince(startedAt)))
+                .font(.footnote).foregroundStyle(color)
+                .monospacedDigit()
+                .accessibilityIdentifier("ask.waiting")
+        }
+    }
+}
+
+struct AskEditCard: View {
+    let entry: UUID
+    let card: AskCedricModel.Card
+    let count: Int
+    let colors: AskColors
+    var apply: () -> Void
+    var skip: () -> Void
+    var showAll: () -> Void
+    var askAgain: () -> Void
+    var noteWidth: (Int) -> Void
+
+    private var ready: Bool { if case .ready = card.state { return true }; return false }
+    private var canApply: Bool { OwlEditReview.applyEnabled(ready: ready, needsShowAll: card.needsShowAll, hasShownAll: card.shownAll) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.footnote.weight(.semibold))
+                Spacer(minLength: 4)
+                // The app says whether an edit happened, not the model.
+                Text(OwlProposalWording.badge)
+                    .font(.caption2.weight(.semibold)).foregroundStyle(colors.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .overlay(Capsule().strokeBorder(colors.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("ask.card.badge")
+            }
+            if !reason.isEmpty {
+                Text(reason).font(.footnote).foregroundStyle(colors.secondary)
+            }
+            if let failure = card.proposal.check.failureText {
+                Text(failure).font(.footnote.weight(.semibold)).foregroundStyle(.red)
+                    .accessibilityIdentifier("ask.card.failure")
+            }
+            if let warning = card.proposal.check.warningText {
+                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(.orange)
+                    .accessibilityIdentifier("ask.card.warning")
+            }
+            if OwlEditInvisibles.contains(card.proposal.original) || OwlEditInvisibles.contains(card.proposal.replacement) {
+                Text(OwlEditInvisibles.warning).font(.footnote.weight(.semibold)).foregroundStyle(.purple)
+            }
+            diff
+            if card.needsShowAll && !card.shownAll {
+                Button(String(localized: "Show all"), action: showAll)
+                    .font(.footnote)
+                    .accessibilityIdentifier("ask.showAll")
+            }
+            if case .stale = card.state {
+                Text(String(localized: "Text changed or isn’t unique; ask again.")).font(.footnote).foregroundStyle(.orange)
+                Button(String(localized: "Ask Again"), action: askAgain).font(.footnote)
+            } else if case .readOnly = card.state {
+                Text(String(localized: "This document is read-only, so the change can’t be applied.")).font(.footnote).foregroundStyle(.orange)
+            }
+            HStack {
+                Button(String(localized: "Apply"), action: apply)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canApply)
+                    .accessibilityIdentifier("ask.apply")
+                Button(String(localized: "Skip"), action: skip)
+                    .accessibilityIdentifier("ask.skip")
+            }
+            .font(.footnote)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(colors.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(colors.hairline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("ask.card")
+    }
+
+    var title: String {
+        let lines = card.firstLine == card.lastLine
+            ? String(localized: "line \(card.firstLine)")
+            : String(localized: "lines \(card.firstLine)–\(card.lastLine)")
+        if count > 1 { return String(localized: "Change \(card.id + 1) of \(count), \(lines)") }
+        return card.firstLine == card.lastLine
+            ? String(localized: "Proposed change to line \(card.firstLine)")
+            : String(localized: "Proposed change to lines \(card.firstLine)–\(card.lastLine)")
+    }
+
+    /// The model's reason, worded as a proposal ("Fixed the typo" → "Proposed fix: the typo").
+    var reason: String { OwlProposalWording.guardReason(card.proposal.reason) }
+
+    /// What VoiceOver reads for the card (tests read it too).
+    var label: String {
+        var text = title + ", " + OwlProposalWording.badge
+        if !reason.isEmpty { text += ": " + reason }
+        if let failure = card.proposal.check.failureText { text += ". " + failure }
+        if let warning = card.proposal.check.warningText { text += ". " + warning }
+        text += ". " + card.proposal.spokenDiff
+        return text
+    }
+
+    private var diff: some View {
+        let rows = card.proposal.diffLines
+        let cap: CGFloat = card.shownAll || !card.needsShowAll ? 220 : CGFloat(OwlEditReview.visibleRows) * 18
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    let rendered = OwlEditInvisibles.render(row.text).text
+                    let prefix = row.kind == .removed ? "- " : row.kind == .added ? "+ " : "  "
+                    Text(prefix + rendered)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(row.kind == .removed ? Color.red.opacity(0.18) : row.kind == .added ? Color.green.opacity(0.18) : Color.clear)
+                }
+            }
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: AskDiffWidth.self, value: geo.size.width)
+            })
+        }
+        .frame(maxHeight: cap)
+        .onPreferenceChange(AskDiffWidth.self) { width in
+            let sample = ("0" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width
+            guard sample > 0.5, width > 20 else { return }
+            noteWidth(max(8, Int(width / sample)))
+        }
+    }
+}
+
+private struct AskDiffWidth: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// The view's colours, from the editor theme's palette.
+struct AskColors {
+    let background, text, secondary, accent, bar, field, hairline, chipFill, userBubble: Color
+
+    init(_ p: EditorPalette) {
+        let fg = Color(uiColor: UIColor(hex: p.foreground))
+        let accent = Color(uiColor: UIColor(hex: p.caret))
+        background = Color(uiColor: UIColor(hex: p.background))
+        text = fg
+        secondary = Color(uiColor: UIColor(hex: p.gutterForeground))
+        self.accent = accent
+        bar = Color(uiColor: UIColor(hex: p.statusBar))
+        field = Color(uiColor: UIColor(hex: p.gutterBackground))
+        hairline = fg.opacity(p.isDark ? 0.18 : 0.14)
+        chipFill = accent.opacity(p.isDark ? 0.14 : 0.08)
+        userBubble = accent.opacity(p.isDark ? 0.24 : 0.14)
+    }
+}
+
+/// The quick actions as a wrapping row of chips.
+struct FlowButtons: View {
+    let actions: [OwlQuickAction]
+    let prose: Bool
+    let colors: AskColors
+    /// Check for Risks works without an engine; the others need one.
+    var enabled: (OwlQuickAction) -> Bool = { _ in true }
+    let tap: (OwlQuickAction) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(actions, id: \.self) { a in
+                Button { tap(a) } label: {
+                    Text(a.title(prose: prose)).font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                        .background(colors.chipFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(colors.hairline, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(colors.text)
+                .disabled(!enabled(a))
+                .opacity(enabled(a) ? 1 : 0.5)
+                .accessibilityIdentifier(a == .scriptSafety ? "ask.action.checkScript" : "ask.action")
+            }
+        }
+    }
+}
+
+/// Lays its children out left to right, wrapping onto new rows.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(range: Range<Int>, height: CGFloat, sizes: [CGSize])] {
+        var result: [(range: Range<Int>, height: CGFloat, sizes: [CGSize])] = []
+        var start = 0, x: CGFloat = 0, h: CGFloat = 0
+        var sizes: [CGSize] = []
+        for (i, v) in subviews.enumerated() {
+            var s = v.sizeThatFits(.unspecified)
+            if s.width > width { s = v.sizeThatFits(ProposedViewSize(width: width, height: nil)); s.width = min(s.width, width) }
+            if i > start && x + spacing + s.width > width {
+                result.append((start..<i, h, sizes))
+                start = i; x = 0; h = 0; sizes = []
+            }
+            x += (i > start ? spacing : 0) + s.width
+            h = max(h, s.height)
+            sizes.append(s)
+        }
+        if start < subviews.count { result.append((start..<subviews.count, h, sizes)) }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let rs = rows(width, subviews)
+        let used = rs.map { $0.sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max($0.sizes.count - 1, 0)) }.max() ?? 0
+        let height = rs.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rs.count - 1, 0))
+        return CGSize(width: proposal.width ?? used, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for r in rows(bounds.width, subviews) {
+            var x = bounds.minX
+            for (k, i) in r.range.enumerated() {
+                let s = r.sizes[k]
+                subviews[i].place(at: CGPoint(x: x, y: y + (r.height - s.height) / 2), proposal: ProposedViewSize(s))
+                x += s.width + spacing
+            }
+            y += r.height + spacing
+        }
+    }
+}

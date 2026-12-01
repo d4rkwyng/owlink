@@ -70,6 +70,7 @@ import Testing
         #expect(throws: TextToolError.self) { try t(.jsonMinify, "\"open") }
     }
 
+    #if os(macOS)   // iOS has no XMLDocument: the tool isn't offered there
     @Test func xmlPretty() throws {
         let out = try t(.xmlPrettyPrint, "<root b=\"2\" a=\"1\"><item>x</item><empty/><!-- c --></root>")
         #expect(out.contains("<root b=\"2\" a=\"1\">"))
@@ -78,6 +79,7 @@ import Testing
         #expect(!out.hasPrefix("<?xml"))
         #expect(throws: TextToolError.self) { try t(.xmlPrettyPrint, "<a><b></a>") }
     }
+    #endif
 
     @Test func base64() throws {
         #expect(try t(.base64Encode, "héllo") == "aMOpbGxv")
@@ -519,6 +521,7 @@ import Testing
         #expect(events.all == [.reset("ab"), .appended("cd")])
     }
 
+#if os(macOS)
     /// 0.2.1 review M5: closing a followed tab stops its tail (EditorWindowController.windowWillClose);
     /// a stopped tail, or one freed without `stop`, holds no descriptor or timer.
     @Test func stopLeavesNoDescriptor() async throws {
@@ -562,6 +565,7 @@ import Testing
         try await Task.sleep(nanoseconds: 400_000_000)
         #expect(FileTail.descriptorsOpen(on: gone) == 0 && !waiting.isWatching, "the file showing up later opens nothing")
     }
+#endif
 
     @Test func splitMultibyteCharacterIsHeldBack() async throws {
         let dir = tempDir()

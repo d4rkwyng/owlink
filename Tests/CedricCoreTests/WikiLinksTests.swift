@@ -223,6 +223,34 @@ private func writeTree(_ files: [String: String]) throws -> URL {
         #expect(scan.backlinks(to: "Alpha.md", in: notes).map(\.source) == ["Small.md"])
     }
 
+    /// iOS reads notes through the granted folder's descriptor
+    /// (`readBeneath`): a note replaced by a link out, or reached through a
+    /// folder link that leads out, is skipped, never read.
+    @Test func readBeneathSkipsLinksOut() throws {
+        let root = try writeTree(["Alpha.md": "a\n", "Beta.md": "[[Alpha]]\n", "Gone.md": "[[Alpha]]\n"])
+        let outside = try writeTree(["Secret.md": "[[Alpha]] secret\n", "dir/Deep.md": "[[Alpha]] deep\n"])
+        let fm = FileManager.default
+        try fm.removeItem(at: root.appendingPathComponent("Gone.md"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Gone.md"), withDestinationURL: outside.appendingPathComponent("Secret.md"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("out"), withDestinationURL: outside.appendingPathComponent("dir"))
+        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        #expect(fd >= 0)
+        defer { close(fd) }
+        if case .read(_, _, let data) = BacklinkScan.readBeneath("Beta.md", root: fd) {
+            #expect(String(decoding: data, as: UTF8.self) == "[[Alpha]]\n")
+        } else { Issue.record("Beta.md should be read") }
+        guard case .skipped = BacklinkScan.readBeneath("Gone.md", root: fd) else { Issue.record("a note replaced by a link is read"); return }
+        guard case .skipped = BacklinkScan.readBeneath("out/Deep.md", root: fd) else { Issue.record("a folder link out is followed"); return }
+        guard case .gone = BacklinkScan.readBeneath("Missing.md", root: fd) else { Issue.record("a missing note isn't gone"); return }
+        guard case .skipped = BacklinkScan.readBeneath("Beta.md", root: fd, maxBytes: 3) else { Issue.record("over maxBytes is read"); return }
+        let names = ["Alpha.md", "Beta.md", "Gone.md", "out/Deep.md"]
+        let notes = NoteIndex(paths: names)
+        var scan = BacklinkScan(root: root)
+        scan.update(notes: names, dirty: nil, read: { BacklinkScan.readBeneath($0, root: fd) })
+        #expect(scan.backlinks(to: "Alpha.md", in: notes).map(\.source) == ["Beta.md"])
+        #expect(scan.isPartial && scan.skipped == 2)
+    }
+
     @Test func selfLinksAndBinariesLeftOut() throws {
         var bin = Data("[[Alpha]]".utf8); bin.append(0)
         let root = try writeTree(["Alpha.md": "[[Alpha]] me\n"])
@@ -231,5 +259,123 @@ private func writeTree(_ files: [String: String]) throws -> URL {
         var scan = BacklinkScan(root: root)
         scan.update(notes: notes.paths, dirty: nil)
         #expect(scan.backlinks(to: "Alpha.md", in: notes).isEmpty)
+    }
+
+    /// iOS's one pass (`collect`) finds what `update` and `backlinks(to:)`
+    /// and `tagsByNote` find, in the same order, within its limits; past
+    /// them it stops collecting and says so, and a cancel stops it
+    /// (Sol round 2, must-fix 4).
+    @Test func collectMatchesTheCacheWithinItsLimits() throws {
+        let root = try writeTree([
+            "Alpha.md": "# A #self\n[[Alpha]] me\n",
+            "Beta.md": "[[Alpha]] one #x\n```\n[[Alpha]] code\n```\n[[alpha]] two #y #x\n",
+            "sub/Gamma.md": "---\ntags: [front]\n---\n[[sub/Alpha]] nope [[Alpha#H|a]] #z\n",
+            "Delta.txt": "no links #w\n",
+        ])
+        let notes = NoteIndex(paths: FileIndex.build(root: root, showHidden: false).paths)
+        var scan = BacklinkScan(root: root)
+        scan.update(notes: notes.paths, dirty: nil, tags: true)
+        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        defer { close(fd) }
+        let all = BacklinkScan.collect(notes: notes.paths, to: "Alpha.md", in: notes, maxBacklinks: 100, maxTagRefs: 100) {
+            BacklinkScan.readBeneath($0, root: fd)
+        }
+        #expect(all.backlinks == scan.backlinks(to: "Alpha.md", in: notes))
+        #expect(all.tagsByNote.mapValues { $0.map(\.name) } == scan.tagsByNote.mapValues { $0.map(\.name) })
+        #expect(!all.truncated && !all.cancelled && all.skipped == 0)
+        // Limits: the first ones in that order, and truncated.
+        let few = BacklinkScan.collect(notes: notes.paths, to: "Alpha.md", in: notes, maxBacklinks: 1, maxTagRefs: 2) {
+            BacklinkScan.readBeneath($0, root: fd)
+        }
+        #expect(few.backlinks == Array(all.backlinks.prefix(1)))
+        #expect(few.tagsByNote.values.reduce(0) { $0 + $1.count } == 2)
+        #expect(few.truncated)
+        // Cancelled before anything: nothing collected.
+        let none = BacklinkScan.collect(notes: notes.paths, to: "Alpha.md", in: notes, maxBacklinks: 100, maxTagRefs: 100,
+                                        cancelled: { true }) { BacklinkScan.readBeneath($0, root: fd) }
+        #expect(none.cancelled && none.backlinks.isEmpty && none.tagsByNote.isEmpty && none.parsed == 0)
+    }
+}
+/// The round-3 parsers, kept here as they were (whole-line arrays): the
+/// streaming ones must find exactly the same links and tags.
+enum OldLineParsers {
+    static func links(_ b: UnsafeBufferPointer<UInt16>) -> [WikiLinks.Link] {
+        var out: [WikiLinks.Link] = []
+        let n = b.count
+        var i = 0
+        while i < n {
+            let c = b[i]
+            if c == WikiLinks.bs { i += 2; continue }
+            if c == WikiLinks.tick {
+                let (runEnd, span) = WikiLinks.codeSpanEnd(b, at: i)
+                i = span ?? runEnd
+                continue
+            }
+            if c == WikiLinks.lb, let e = WikiLinks.end(in: b, open: i) {
+                let embed = i > 0 && b[i - 1] == WikiLinks.bang && !(i > 1 && b[i - 2] == WikiLinks.bs)
+                let start = embed ? i - 1 : i
+                out.append(WikiLinks.parse(b, open: i, end: e, start: start, embed: embed))
+                i = e
+                continue
+            }
+            i += 1
+        }
+        return out
+    }
+
+    static func refs(_ text: String) -> [WikiLinks.Ref] {
+        var out: [WikiLinks.Ref] = []
+        var fence: (UInt16, Int)?
+        var line = 0
+        text.enumerateLines { l, _ in
+            defer { line += 1 }
+            let u = Array(l.utf16)
+            if WikiLinks.fenceLine(u, fence: &fence) { return }
+            guard u.count >= 5 else { return }
+            let found = u.withUnsafeBufferPointer { links($0) }
+            guard !found.isEmpty else { return }
+            let snippet = WikiLinks.snippet(l)
+            for f in found where !f.target.isEmpty { out.append(WikiLinks.Ref(target: f.target, line: line, snippet: snippet)) }
+        }
+        return out
+    }
+
+    static let corpus: [String] = [
+        "# Alpha\nSee [[Beta]] for more. #project\n",
+        "[[a]] [[b|B]] ![[c.png]] \\![[d]] `[[code]]` ``[[x]]`` [[e#H]] [[#Self]] [[ ]] [[f\n[[g]]\n",
+        "```\n[[fenced]]\n```\n~~~~\n[[tilde]]\n~~~\n~~~~\n[[after]] #t\n",
+        "---\ntags: [one, \"two\", #three]\n---\n#inline #a/b//c/ #123 #2024/11 a#b &#123; # Heading\n",
+        "---\ntags:\n  - x\n  # note\n  - 'y z'\nother: 1\n---\nbody #x #X\n",
+        "---\ntag: a, b c\t d # comment\n---\n",
+        "\u{FEFF}---\ntags: [u]\n---\n#ü #日本 #😀 #a_b-c `#code` \\#esc\n",
+        String(repeating: "[[Beta]] #t ", count: 3_000) + "\n" + String(repeating: "word ", count: 400) + "[[Last]]\n",
+        (0..<500).map { "line \($0) [[n\($0 % 7)]] #k\($0 % 11)" }.joined(separator: "\n"),
+        "[[" + String(repeating: "x", count: 600) + "]] [[ok]]\n[[a]]]] [[[b]] [[c|]] [[|d]]\n",
+    ]
+}
+
+@Suite struct StreamingParsersTests {
+    @Test func linksAndRefsMatchTheWholeLineParser() {
+        for text in OldLineParsers.corpus {
+            #expect(WikiLinks.refs(in: text) == OldLineParsers.refs(text))
+            text.enumerateLines { l, _ in
+                let u = Array(l.utf16)
+                u.withUnsafeBufferPointer { b in #expect(WikiLinks.links(inLine: b) == OldLineParsers.links(b)) }
+            }
+        }
+    }
+
+    @Test func streamingStopsWhenAskedAndWhenCancelled() {
+        let line = Array(String(repeating: "[[x]] ", count: 10_000).utf16)
+        var seen = 0
+        let stopped = line.withUnsafeBufferPointer { WikiLinks.forEachLink(inLine: $0) { _ in seen += 1; return seen < 5 } }
+        #expect(!stopped && seen == 5)
+        seen = 0
+        var asked = 0
+        let cancelled = line.withUnsafeBufferPointer { b in
+            WikiLinks.forEachLink(inLine: b, cancelled: { asked += 1; return asked >= 2 }) { _ in seen += 1; return true }
+        }
+        // Asked first after `cancelInterval` units, then again after as many.
+        #expect(!cancelled && asked == 2 && seen <= 2 * WikiLinks.cancelInterval / 6 + 1)
     }
 }

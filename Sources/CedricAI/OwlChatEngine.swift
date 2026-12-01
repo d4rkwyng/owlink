@@ -951,6 +951,7 @@ public struct BuiltInChatEngine: OwlChatEngine {
 
     public var title: String { "Built-in · \(model.name)" }
     public var scoreKey: String { "builtIn:\(model.id)" }
+
     /// From the n_ctx `LlamaRuntime` loads this model with on this Mac
     /// (16 384, 8192 or 4096 tokens by memory and model size), less the
     /// reply reserve: 23 040, 10 752 or 4608 units.

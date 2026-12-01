@@ -41,6 +41,98 @@ import Testing
         #expect(PreviewLinkAction.action(for: URL(fileURLWithPath: doc.path + "/a.md"), folder: nil, isText: isText) == .revealInFinder(doc.appendingPathComponent("a.md").standardizedFileURL))
     }
 
+    /// iOS opens a preview link only when the resolved path sits under the
+    /// document's folder, a granted folder, the vault or the site root.
+    @Test func linkTargetsStayInsideTheirRoots() throws {
+        let t = try makeTree([
+            "notes/a.md", "notes/sibling.md", "notes-evil/x.md",
+            "outside/secret.md",
+            "site/content/blog/post.md", "site/content/projects/intelbrew.md",
+            "vault/other.md",
+        ])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let notes = t.appendingPathComponent("notes")
+        let outside = t.appendingPathComponent("outside/secret.md")
+        let sibling = notes.appendingPathComponent("sibling.md")
+        let fm = FileManager.default
+        try fm.createSymbolicLink(at: notes.appendingPathComponent("escape.md"), withDestinationURL: outside)
+        try fm.createSymbolicLink(at: t.appendingPathComponent("site/content/out.md"), withDestinationURL: outside)
+        func open(_ path: String, folder: URL, granted: URL? = nil, vault: URL? = nil) -> URL? {
+            PreviewFolder.linkTarget(URL(string: "cedric-doc://doc" + path)!, folder: folder, openedRoot: granted, vaultRoot: vault)
+        }
+        #expect(open(sibling.path, folder: notes)?.path == sibling.path, "a sibling in the folder opens")
+        #expect(open(notes.path + "/../outside/secret.md", folder: notes) == nil, "`..` is refused")
+        #expect(open(notes.path + "/%2E%2E/outside/secret.md", folder: notes) == nil, "encoded `..` is refused")
+        #expect(open(outside.path, folder: notes) == nil, "an absolute path outside the folder is refused")
+        #expect(open("/etc/passwd", folder: notes) == nil, "a cedric-doc URL of an absolute path is refused")
+        #expect(open(notes.appendingPathComponent("escape.md").path, folder: notes) == nil, "a symlink out of the folder is refused")
+        #expect(open(t.appendingPathComponent("notes-evil/x.md").path, folder: notes) == nil, "a look-alike prefix is refused")
+        #expect(open(outside.path, folder: notes, granted: t)?.path == outside.path, "a granted folder covers the file")
+        #expect(open(t.appendingPathComponent("vault/other.md").path, folder: notes, vault: t.appendingPathComponent("vault"))?.path == t.appendingPathComponent("vault/other.md").path)
+        let blog = t.appendingPathComponent("site/content/blog")
+        let page = t.appendingPathComponent("site/content/projects/intelbrew.md")
+        #expect(open("/projects/intelbrew", folder: blog)?.path == page.path, "a site-root page opens under the root it resolved in")
+        #expect(open("/out.md", folder: t.appendingPathComponent("site/content")) == nil, "a site-root symlink out of that root is refused")
+    }
+
+    /// One start and one stored bookmark per resolved path, including a
+    /// symlink to a folder already granted and a second pass over the same
+    /// bookmarks (the next time they are loaded).
+    @Test func folderGrantsStartAndStoreOnce() throws {
+        let t = try makeTree(["vault/a.md", "other/b.md"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let vault = t.appendingPathComponent("vault")
+        let via = t.appendingPathComponent("via")
+        try FileManager.default.createSymbolicLink(at: via, withDestinationURL: vault)
+        #expect(PreviewGrantSet.resolvedPath(via) == PreviewGrantSet.resolvedPath(vault))
+
+        var grants = PreviewGrantSet()
+        var starts = 0
+        var stores = 0
+        func add(_ url: URL, storeSucceeds: Bool = true) {
+            grants.apply(url, start: { _ in starts += 1; return true }, store: { _ in
+                guard storeSucceeds else { return false }
+                stores += 1
+                return true
+            })
+        }
+        add(vault, storeSucceeds: false)
+        #expect(starts == 1 && stores == 0 && grants.stored.isEmpty, "a failed bookmark is not remembered")
+        add(vault)
+        add(vault)
+        add(via)
+        #expect(starts == 1 && stores == 1, "the same folder, and a symlink to it, start and store once")
+        #expect(grants.stored == [PreviewGrantSet.resolvedPath(vault)])
+        let again = grants.decide(vault)
+        #expect(!again.start && !again.store)
+        let other = t.appendingPathComponent("other")
+        #expect(grants.decide(other) == PreviewGrantSet.Decision(start: true, store: true))
+        add(other)
+        #expect(starts == 2 && stores == 2 && grants.stored.count == 2)
+
+        var loaded = PreviewGrantSet()
+        var loadedStarts = 0
+        for url in [vault, vault, via, other] {
+            loaded.apply(url, start: { _ in loadedStarts += 1; return true }, store: { _ in true })
+        }
+        #expect(loadedStarts == 2, "loading duplicate bookmarks starts each resolved path once")
+        #expect(loaded.stored.count == 2)
+
+        // A start that failed is not remembered: the next apply tries again.
+        var retry = PreviewGrantSet()
+        var tries = 0
+        retry.apply(vault, start: { _ in tries += 1; return false }, store: { _ in true })
+        #expect(retry.started.isEmpty && tries == 1)
+        retry.apply(vault, start: { _ in tries += 1; return true }, store: { _ in true })
+        #expect(tries == 2 && retry.started == [PreviewGrantSet.resolvedPath(vault)])
+        // Forgotten (evicted): stopped if it was started, and no longer stored.
+        let first = retry.forget(PreviewGrantSet.resolvedPath(vault))
+        #expect(first)
+        #expect(retry.started.isEmpty && retry.stored.isEmpty)
+        let second = retry.forget(PreviewGrantSet.resolvedPath(vault))
+        #expect(!second)
+    }
+
     @Test func previewRoutingKeepsSecurityRules() throws {
         let t = try makeTree(["vault/doc.md", "vault/page.html", "vault/page.xhtml", "vault/note.mdown", "vault/run.sh", "vault/installer.pkg", "outside.md"])
         defer { try? FileManager.default.removeItem(at: t) }
@@ -433,6 +525,27 @@ import Testing
         #expect(m.url.count == ExternalLinkText.maxURL && m.url.hasPrefix("mailto:a@example.com") && m.url.contains("…"))
     }
 
+    // Grok 4.7 review (0.5.2 parity, SHOULD-FIX 1): a long mailto keeps
+    // its address, through "?", whole; only the query is cut, so the cut
+    // can't hide the recipient's domain behind an attacker-chosen tail.
+    @Test func aLongMailtoKeepsTheAddressWhole() {
+        let address = "mailto:support@" + String(repeating: "a", count: 70) + ".evil.example,"
+            + String(repeating: "x", count: 60) + "support@apple.com"
+        let m = text(address + "?subject=" + String(repeating: "s", count: 300) + "&body=end")
+        #expect(m.url.hasPrefix(address + "?"), "\(m.url)")
+        #expect(m.url.contains(".evil.example") && m.url.contains("…") && m.url.hasSuffix("body=end"), "\(m.url)")
+        #expect(m.url.count == address.count + 24, "the query gets at least 24: \(m.url.count)")
+        // Under the limit: the query keeps what the address leaves.
+        let short = "mailto:someone@example.com"
+        let s = text(short + "?body=" + String(repeating: "b", count: 400))
+        #expect(s.url.count == ExternalLinkText.maxURL && s.url.hasPrefix(short + "?body=") && s.url.contains("…"), "\(s.url)")
+        // A long address with no query: shown whole.
+        let bare = "mailto:" + String(repeating: "r", count: 200) + "@evil.example"
+        #expect(text(bare).url == bare)
+        // As 0.5.2: a short mailto is whole.
+        #expect(text("mailto:a@example.com?subject=hi").url == "mailto:a@example.com?subject=hi")
+    }
+
     // Grok 4.7 review: a homograph host (Cyrillic а in `аpple.com`) is
     // shown as the punycode the opened URL has, and flagged with its
     // Unicode reading; the user-name warning names the punycode too.
@@ -460,6 +573,24 @@ import Testing
             #expect(text(s).unicodeHost == nil, "\(s)")
         }
         #expect(text("mailto:someone@example.com").unicodeHost == nil)
+    }
+
+    /// The prompt's wording (shared by the Mac's and iOS's prompts): the
+    /// site on its own line, the flags, then the URL; mailto asks to write.
+    @Test func thePromptNamesTheSiteThenTheURL() {
+        let plain = URL(string: "https://example.com/a?b=1")!
+        #expect(ExternalLinkText.promptTitle(for: plain) == "Open this link?")
+        #expect(ExternalLinkText(plain).promptMessage == "Site: example.com\n\nhttps://example.com/a?b=1")
+        let dressed = text("https://www.apple.com%2Fsignin@evil.example/").promptMessage
+        #expect(dressed == "Site: evil.example\n\nBefore the “@” is a user name (“www.apple.com/signin”), not the site. This link goes to evil.example.\n\nhttps://www.apple.com%2Fsignin@evil.example/", "\(dressed)")
+        let homograph = ExternalLinkText(URL(string: "https://аpple.com/signin")!)
+        let host = homograph.host ?? "?"
+        #expect(homograph.promptMessage.hasPrefix("Site: \(host)\n\nThe site’s name is not plain ASCII: \(host) reads as “аpple.com”, which can imitate another site.\n\n"),
+                "\(homograph.promptMessage)")
+        let mail = URL(string: "mailto:someone@example.com")!
+        #expect(ExternalLinkText.promptTitle(for: mail) == "Write an email?")
+        #expect(ExternalLinkText.promptTitle(for: URL(string: "MAILTO:someone@example.com")!) == "Write an email?")
+        #expect(ExternalLinkText(mail).promptMessage == "mailto:someone@example.com", "no host: the URL alone")
     }
 
     @Test func hiddenCharactersStayVisible() {

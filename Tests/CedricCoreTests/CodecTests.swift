@@ -229,3 +229,45 @@ import Testing
         #expect(back.encoding == .macRoman)
     }
 }
+
+/// Decode, then encode with what decoding found, gives back the same
+/// bytes for the encodings 0.6.0 round-trips (UTF-8 with or without a BOM,
+/// mixed line endings). UTF-16 without a BOM is a known 0.6.0 limit: the
+/// encoder always writes a BOM (fixed for 0.6.1 on Mac).
+@Suite struct RoundTripTests {
+    func roundTrip(_ data: Data, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard let d = TextCodec.decode(data) else {
+            Issue.record("didn't decode", sourceLocation: sourceLocation)
+            return
+        }
+        let back = TextCodec.encodeDocument(d.text, encoding: d.encoding, lineEnding: d.lineEnding, lineBreaks: d.lineBreaks)
+        #expect(back == data, sourceLocation: sourceLocation)
+    }
+
+    @Test func utf8WithAndWithoutBOM() {
+        roundTrip(Data("héllo\nwörld\n".utf8))
+        roundTrip(Data([0xEF, 0xBB, 0xBF]) + Data("héllo\nwörld\n".utf8))
+        #expect(TextCodec.decode(Data([0xEF, 0xBB, 0xBF]) + Data("a".utf8))?.encoding == .utf8BOM)
+        #expect(TextCodec.decode(Data("a".utf8))?.encoding == .utf8)
+    }
+
+    @Test func utf16WithBOMRoundTrips() {
+        roundTrip(Data([0xFF, 0xFE]) + "with bom\n".data(using: .utf16LittleEndian)!)
+        roundTrip(Data([0xFE, 0xFF]) + "with bom\n".data(using: .utf16BigEndian)!)
+    }
+
+    @Test func mixedLineEndingsKeptExactly() {
+        let mixed = Data("one\r\ntwo\nthree\r\nfour\rfive\n".utf8)
+        let d = TextCodec.decode(mixed)!
+        #expect(d.mixedLineEndings)
+        #expect(d.lineBreaks?.isMixed == true)
+        roundTrip(mixed)
+    }
+
+    @Test func noTrailingNewlineStaysWithout() {
+        roundTrip(Data("last line has no newline".utf8))
+        roundTrip(Data("a\r\nb\r\nno newline".utf8))
+        roundTrip(Data("a\r\nb\nno newline".utf8))
+        roundTrip(Data())
+    }
+}

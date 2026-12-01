@@ -133,3 +133,83 @@ public struct OwlPlacement: Codable, Equatable, Sendable {
                       tailOnTop: !above, tailAtLeft: !towardsLeft)
     }
 }
+
+// MARK: UIKit (y-down) coordinates
+
+/// The same rules for a y-down (UIKit) view: the iOS app's owl. The math
+/// is the y-up one above, flipped inside `area`, so the Mac and iOS owls
+/// snap, clamp and place their bubble identically.
+extension OwlPlacement {
+    /// Flips a rect between y-up and y-down inside `area` (its own inverse).
+    public static func flipped(_ r: CGRect, in area: CGRect) -> CGRect {
+        CGRect(x: r.minX, y: area.minY + area.maxY - r.maxY, width: r.width, height: r.height)
+    }
+
+    /// His frame in a y-down `area`.
+    public func frameYDown(in area: CGRect, size: CGSize) -> CGRect {
+        Self.flipped(CGRect(origin: origin(in: area, size: size), size: size), in: area)
+    }
+
+    /// A bottom slot in a trailing navigation rail, in y-down window coordinates.
+    /// On the Duo, an 84 pt trailing safe inset has its centre at x=424 in
+    /// a 466 pt window; the rail buttons centre at x=417.5. The 6.5 pt
+    /// correction follows that column. The controls aren't exposed as UIKit
+    /// views: with the clock shown they end at 425–446 pt, without it at
+    /// about 295 pt. Reserve 460 or 310 pt respectively from the window top.
+    public enum RailOwlSlot {
+        private static let controlsBottomWithStatus: CGFloat = 460
+        private static let controlsBottomWithoutStatus: CGFloat = 310
+        private static let columnCorrection: CGFloat = 6.5
+        private static let minimumTrailingInset: CGFloat = 60
+        private static let minimumInsetDifference: CGFloat = 30
+
+        public static func railControlsBottom(statusBarShown: Bool) -> CGFloat {
+            statusBarShown ? controlsBottomWithStatus : controlsBottomWithoutStatus
+        }
+
+        public static func frame(screen: CGRect, safe: CGRect, navigationBar: CGRect, statusTop: CGFloat, statusBarShown: Bool,
+                                 size: CGSize, margin: CGFloat = 4) -> CGRect? {
+            let leading = safe.minX - screen.minX
+            let trailing = screen.maxX - safe.maxX
+            guard !screen.isNull, !screen.isEmpty, !safe.isNull, !safe.isEmpty,
+                  size.width > 0, size.height > 0, margin >= 0,
+                  trailing >= minimumTrailingInset, trailing >= leading + minimumInsetDifference,
+                  navigationBar.intersects(screen) else { return nil }
+            let x = screen.maxX - trailing / 2 - columnCorrection - size.width / 2
+            let y = min(safe.maxY, screen.maxY, statusTop) - margin - size.height
+            let frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+            guard frame.minX >= screen.minX + margin, frame.maxX <= screen.maxX - margin,
+                  frame.minY >= max(safe.minY, screen.minY + railControlsBottom(statusBarShown: statusBarShown)) + margin else { return nil }
+            return frame
+        }
+    }
+
+    /// The placement for an owl dropped at y-down `frame` in `area`.
+    public static func snapped(frameYDown frame: CGRect, in area: CGRect) -> OwlPlacement {
+        snapped(origin: flipped(frame, in: area).origin, size: frame.size, in: area)
+    }
+
+    /// The bubble for a y-down owl frame, avoiding y-down `avoid`; the
+    /// result is y-down (`tailOnTop` true means the tail points up at him,
+    /// i.e. the bubble is below him on screen).
+    public static func bubbleYDown(owl: CGRect, size: CGSize, in area: CGRect, avoid: CGRect?) -> Bubble {
+        let b = bubble(owl: flipped(owl, in: area), size: size, in: area, avoid: avoid.map { flipped($0, in: area) })
+        // y-up "tail on top" = bubble below him; on screen that is still
+        // below him with the tail pointing up, so the flag carries over.
+        return Bubble(frame: flipped(b.frame, in: area), tailOnTop: b.tailOnTop, tailAtLeft: b.tailAtLeft)
+    }
+
+    /// Keeps a frame off the fold (iPhone Duo's division regions, y-down or
+    /// y-up alike: only x is used): moved to the side of the fold its centre
+    /// is on, by `gap`, and kept inside `area` horizontally. Folds that don't
+    /// cross the frame are ignored.
+    public static func avoidingFolds(_ frame: CGRect, folds: [CGRect], in area: CGRect, gap: CGFloat = 8) -> CGRect {
+        var f = frame
+        for fold in folds where fold.width >= 0 && f.minX < fold.maxX && f.maxX > fold.minX
+            && f.minY < fold.maxY && f.maxY > fold.minY {
+            f.origin.x = f.midX < fold.midX ? fold.minX - gap - f.width : fold.maxX + gap
+        }
+        f.origin.x = max(area.minX, min(f.origin.x, area.maxX - f.width))
+        return f
+    }
+}

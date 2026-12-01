@@ -54,6 +54,28 @@ public enum QuickOpen {
         }
         return CommandIndex(candidates).rank(query: query)
     }
+
+    /// A file Open Quickly may open. The real path, symbolic links resolved,
+    /// has to be an existing file under `root` — the same rule as a preview
+    /// link (`PreviewFolder.linkTarget` / `SafePaths.isInside`). A link that
+    /// leaves the folder, a directory, and a missing path are refused.
+    public static func containedFile(_ url: URL, under root: URL, fileManager fm: FileManager = .default) -> URL? {
+        guard SafePaths.isInside(url, root) else { return nil }
+        let target = PreviewFolder.resolved(url.standardizedFileURL)
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: target.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
+        return url.standardizedFileURL
+    }
+
+    /// The folder Open Quickly lists. A directory listing is not access:
+    /// the document's folder counts only when `readable` (a sibling, or the
+    /// lone document, actually opened — see `PreviewFolderAccess`). Otherwise
+    /// the granted folder, whose security scope was started once. Nil when
+    /// neither holds, so nothing is listed that cannot be opened.
+    public static func folderRoot(documentFolder: URL, readable: Bool, granted: URL?) -> URL? {
+        if readable { return documentFolder }
+        return granted
+    }
 }
 
 /// The files below a folder, for Open Quickly: names per folder (relative

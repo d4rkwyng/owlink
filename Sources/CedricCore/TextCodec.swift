@@ -73,7 +73,7 @@ public enum TextEncoding: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    var bom: [UInt8] {
+    public var bom: [UInt8] {
         switch self {
         case .utf8BOM: return [0xEF, 0xBB, 0xBF]
         case .utf16LE: return [0xFF, 0xFE]

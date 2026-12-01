@@ -177,6 +177,7 @@ Owlink 0.6.2 contains everything that was planned for 0.6.1, plus a safeguard in
 
 - **The docked preview comes back.** A Markdown tab whose preview was docked when you quit (or closed the window) reopens with it docked, at the width you left it, once the first frame is up; it is remembered per tab with the session, so a tab without one stays without.
 ### Fixed
+- **The file name stayed near-black on a dark theme.** On iPhone the editor shows the document's name as the navigation title (the editor-style document menu). That title is drawn from the window scene's tint and the navigation bar's appearance proxy, so colouring only the bar's title attributes left it on the phone's label colour. The window tint, the bar tint, the appearance proxy and the scene's interface style now follow the theme, and so does the title itself.
 - **Context Bar clicks did nothing.** The Markdown buttons were refreshed while the window was still being built, before it was the current tab, so they stayed disabled and a click never ran the command. They enable once the tab is current. A click still works while the docked preview has the keyboard.
 - **Ask Cedric's coverage note** ("I can see lines 1–12 of N") is left off when the question isn't about the document: a sum or a translation no longer gets it.
 - **Copy as Rich Text** builds the folder's note-name index off the main thread, so the first copy in a large vault no longer pauses, and a copy that finishes late will not overwrite something you copied since.

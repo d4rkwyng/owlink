@@ -31,6 +31,11 @@ public enum Markdown {
         /// relative to the document's folder, not by a `cedric-doc:` URL,
         /// and an unresolved wikilink is plain text.
         public var exportLinks = false
+        /// YAML front matter is a collapsed `<details>` block ("Front
+        /// matter · title"); true renders it open (the reader's last
+        /// choice, or a page that leaves the app). Works with page
+        /// JavaScript off: `<details>` opens by itself.
+        public var frontMatterExpanded = false
         /// TeX math for KaTeX (the preview with Allow JavaScript on):
         /// `$…$` inline, `$$…$$` and `\[…\]` display, as
         /// `<span class="math math-inline">` / `math-display` holding the
@@ -40,18 +45,26 @@ public enum Markdown {
         /// Off, and wherever a document has no math, the output is the same
         /// as without it.
         public var math = false
-        public init(highlightCode: Bool = false, obsidian: Bool = false, vault: WikiVault? = nil, exportLinks: Bool = false) {
+        public init(highlightCode: Bool = false, obsidian: Bool = false, vault: WikiVault? = nil, exportLinks: Bool = false,
+                    frontMatterExpanded: Bool = false, math: Bool = false) {
             self.highlightCode = highlightCode
             self.obsidian = obsidian
             self.vault = vault
             self.exportLinks = exportLinks
+            self.frontMatterExpanded = frontMatterExpanded
+            self.math = math
         }
         /// The live preview's (and export's) options.
         public static let preview = Options(highlightCode: true, obsidian: true)
         /// `preview`, resolving wikilinks in `vault`.
-        public static func preview(vault: WikiVault?) -> Options { Options(highlightCode: true, obsidian: true, vault: vault) }
-        /// `preview(vault:)` for export (see `exportLinks`).
-        public static func export(vault: WikiVault?) -> Options { Options(highlightCode: true, obsidian: true, vault: vault, exportLinks: true) }
+        public static func preview(vault: WikiVault?, frontMatterExpanded: Bool = false) -> Options {
+            Options(highlightCode: true, obsidian: true, vault: vault, frontMatterExpanded: frontMatterExpanded)
+        }
+        /// `preview(vault:)` for export (see `exportLinks`). The front
+        /// matter is open: a printed or exported page has no one to tap it.
+        public static func export(vault: WikiVault?) -> Options {
+            Options(highlightCode: true, obsidian: true, vault: vault, exportLinks: true, frontMatterExpanded: true)
+        }
     }
 
     public static func render(_ source: String, options: Options = Options()) -> String {
@@ -221,25 +234,35 @@ final class MarkdownRenderer {
         return nil
     }
 
-    /// The frontmatter as a small key/value table (nested values verbatim).
+    /// The frontmatter as a collapsible block: `<details>`, closed unless
+    /// `frontMatterExpanded`, its summary "Front matter · <title>" (the
+    /// `title` key's value when there is one), then the values as a
+    /// key/value table, nested maps as nested tables and lists as lists.
+    /// Every key and value is escaped.
     func frontmatter(_ lines: ArraySlice<String>) -> String {
-        var rows: [(String, String)] = []
-        for line in lines {
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-            if let f = line.first, f != " ", f != "\t", f != "-", f != "#", let colon = line.firstIndex(of: ":"),
-               line.index(after: colon) == line.endIndex || line[line.index(after: colon)] == " " {
-                var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                if value.count >= 2, let q = value.first, q == "\"" || q == "'", value.last == q { value = String(value.dropFirst().dropLast()) }
-                rows.append((String(line[..<colon]), value))
-            } else if !rows.isEmpty {
-                rows[rows.count - 1].1 += (rows[rows.count - 1].1.isEmpty ? "" : "\n") + line
-            } else {
-                rows.append(("", line))
-            }
+        let value = FrontMatter.parse(lines)
+        var summary = String(localized: "Front matter")
+        if let title = FrontMatter.title(value) { summary += " · " + title }
+        var out = "<details class=\"frontmatter\" data-line=\"0\"\(options.frontMatterExpanded ? " open" : "")>\n"
+        out += "<summary>\(escape(summary))</summary>\n"
+        switch value {
+        case .map: out += frontmatterHTML(value, top: true)
+        default: out += "<table class=\"frontmatter\">\n<tbody>\n<tr><td>\(frontmatterHTML(value, top: false))</td></tr>\n</tbody>\n</table>\n"
         }
-        var out = "<table class=\"frontmatter\" data-line=\"0\">\n<tbody>\n"
-        for (k, v) in rows { out += "<tr><th>\(escape(k))</th><td>\(escape(v))</td></tr>\n" }
-        return out + "</tbody>\n</table>\n"
+        return out + "</details>\n"
+    }
+
+    private func frontmatterHTML(_ value: FrontMatter.Value, top: Bool) -> String {
+        switch value {
+        case .scalar(let s):
+            return escape(s)
+        case .list(let items):
+            return "<ul class=\"fm-list\">" + items.map { "<li>\(frontmatterHTML($0, top: false))</li>" }.joined() + "</ul>"
+        case .map(let pairs):
+            var out = top ? "<table class=\"frontmatter\">\n<tbody>\n" : "<table class=\"fm-map\"><tbody>"
+            for (k, v) in pairs { out += "<tr><th>\(escape(k))</th><td>\(frontmatterHTML(v, top: false))</td></tr>" + (top ? "\n" : "") }
+            return out + (top ? "</tbody>\n</table>\n" : "</tbody></table>")
+        }
     }
 
     // MARK: Definitions
@@ -1693,43 +1716,171 @@ public enum HTMLScrub {
     nonisolated(unsafe) static let pairs = regex(#"<(script|iframe|object|embed|noscript)\b[^>]*>.*?</\1\s*>"#)
     nonisolated(unsafe) static let singles = regex(#"<(script|iframe|object|embed|frame|frameset|base)\b[^>]*/?>"#)
     nonisolated(unsafe) static let refresh = regex(#"<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>"#)
-    /// A start tag, quoted attribute values included (a `>` inside quotes
-    /// doesn't end it).
-    nonisolated(unsafe) static let tags = regex(#"<[a-z][a-z0-9:-]*(?:"[^"]*"|'[^']*'|[^'">])*>?"#)
     /// An `on…=` handler inside a tag: after whitespace, a `/` (`<svg/onload=…>`)
     /// or a closing quote (`<a href="x"onclick=…>`), as browsers read them.
     nonisolated(unsafe) static let handlers = regex(#"(?<=[\s/"'])on[a-z0-9_-]*\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)"#)
+    /// A `ping` attribute (hyperlink auditing: a tap on the link POSTs to
+    /// each URL listed, out of sight), the whole attribute, after the same
+    /// separators as `handlers` (`<a/ping=…>`, `<a href="x"ping=…>`).
+    nonisolated(unsafe) static let ping = regex(#"(?<=[\s/"'])ping(?=[\s/>=]|$)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?"#)
     /// A URL attribute inside a tag, after whitespace, a `/` (`<a/href=…>`)
     /// or a closing quote, as browsers read them. Group 1 is everything up
     /// to the value, group 2 the value with its quotes.
     nonisolated(unsafe) static let urlAttr = regex(#"((?<=[\s/"'])(?:href|src|action|formaction|xlink:href)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]*)"#)
-    nonisolated(unsafe) static let remoteAttr = regex(#"\s(?:src|href|srcset|background|poster|data|xlink:href)\s*=\s*("\s*(?:https?:|ftp:|//)[^"]*"|'\s*(?:https?:|ftp:|//)[^']*'|(?:https?:|ftp:|//)[^\s>]*)"#)
+    /// A remote URL attribute, after the same separators as `urlAttr`:
+    /// whitespace (taken with the match), a `/` (`<img/src=…>`) or a
+    /// closing quote (`<img alt=""src=…>`).
+    nonisolated(unsafe) static let remoteAttr = regex(#"(?:\s|(?<=[/"']))(?:src|href|srcset|background|poster|data|xlink:href)\s*=\s*("\s*(?:https?:|ftp:|//)[^"]*"|'\s*(?:https?:|ftp:|//)[^']*'|(?:https?:|ftp:|//)[^\s>]*)"#)
     nonisolated(unsafe) static let links = regex(#"<link\b[^>]*>"#)
+    /// A `rel` attribute (group 1 the value with its quotes).
+    nonisolated(unsafe) static let relAttr = regex(#"(?<=[\s/"'])rel(?=[\s/>=]|$)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?"#)
+    /// `rel` keywords that fetch ahead of a tap (or resolve a host).
+    static let fetchingRel: Set<String> = ["prefetch", "preload", "prerender", "modulepreload", "preconnect", "dns-prefetch"]
     nonisolated(unsafe) static let remoteCSS = regex(#"(@import\s+)?url\(\s*["']?\s*(?:https?:|ftp:|//)[^)]*\)|@import\s+["']\s*(?:https?:|ftp:|//)[^"']*["']"#)
 
     static func replace(_ r: NSRegularExpression, in s: String, with t: String) -> String {
         r.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: t)
     }
 
-    /// No script, frames, handlers or script URLs.
+    /// No script, frames, handlers, `ping` or script URLs.
     public static func noScript(_ html: String) -> String {
         var s = replace(pairs, in: html, with: "")
         s = replace(singles, in: s, with: "")
         s = replace(refresh, in: s, with: "")
+        s = noHTTPEquivMeta(s)
         s = noHandlers(s)
         return s
     }
 
-    /// Every start tag without its event-handler attributes, and with any
-    /// script URL replaced by `"#"` (text between tags is left alone).
+    nonisolated(unsafe) static let metaStart = regex(#"<meta(?=[\s/>]|$)"#)
+
+    /// Every `<meta>` with an `http-equiv` other than a Content Security
+    /// Policy removed (a refresh above all, however it is written:
+    /// `http-equiv="&#114;efresh"` is a refresh to a browser). The tag is
+    /// read the way a browser tokenizes it (a quote opens a value only
+    /// after `=`), and the value decoded and trimmed as WebKit does. A CSP
+    /// stays: it only restricts, and the rich-text copy scrubs a whole page
+    /// that starts with the app's own.
+    ///
+    /// Every `<meta` is looked at, even one the tag scan would take for
+    /// part of another tag's value (a comment or raw text can hide that
+    /// tag's start from a browser).
+    static func noHTTPEquivMeta(_ html: String) -> String {
+        guard asciiContains(html, "http-equiv") else { return html }
+        let ns = html as NSString
+        let u = Array(html.utf16)
+        var out = "", last = 0
+        for m in metaStart.matches(in: html, range: NSRange(location: 0, length: ns.length)) where m.range.location >= last {
+            let (end, equiv) = startTag(u, attributesFrom: NSMaxRange(m.range), named: "http-equiv")
+            guard let equiv else { continue }
+            // Trimmed of ASCII whitespace only, and ASCII-lowercased: anything
+            // else is not read as a CSP here, and the tag goes (fail safe).
+            let kind = asciiLowercased(decodeCharacterReferences(equiv).trimmingCharacters(in: asciiWhitespace))
+            guard kind != "content-security-policy" else { continue }
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            last = end
+        }
+        out += ns.substring(from: last)
+        return out
+    }
+
+    static let asciiWhitespace = CharacterSet(charactersIn: " \t\n\u{0C}\r")
+
+    /// `s` with only `A`–`Z` lowercased, as the HTML tokenizer folds tag
+    /// and attribute names (not the locale's or Unicode's case mapping:
+    /// `İ` and the Kelvin sign `K` stay as they are).
+    static func asciiLowercased(_ s: String) -> String {
+        String(decoding: s.utf8.map { (0x41...0x5A).contains($0) ? $0 | 0x20 : $0 }, as: UTF8.self)
+    }
+
+    /// Whether `s`, ASCII-lowercased, contains `needle` (already lowercase
+    /// ASCII), compared code unit by code unit.
+    static func asciiContains(_ s: String, _ needle: String) -> Bool {
+        asciiLowercased(s).range(of: needle, options: .literal) != nil
+    }
+
+    static func isHTMLSpace(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D }
+
+    /// Every start tag, found as the HTML tokenizer finds them: `<` and an
+    /// ASCII letter opens one, its name runs to whitespace, `/` or `>`
+    /// (ASCII-lowercased here), and it ends after its `>`, read by
+    /// `startTag` (a quote opens a value only right after `=`), or at the
+    /// end of the text. Text between tags (`<` not followed by a letter,
+    /// end tags, comments) is skipped; a `<` inside a tag's value is part
+    /// of that tag.
+    static func startTags(in html: String) -> [(range: NSRange, name: String)] {
+        let u = Array(html.utf16)
+        var out: [(range: NSRange, name: String)] = []
+        var i = 0
+        while i + 1 < u.count {
+            let c = u[i + 1] | 0x20
+            guard u[i] == 0x3C, c >= 0x61, c <= 0x7A else { i += 1; continue }
+            var j = i + 2
+            while j < u.count, case let c = u[j], !isHTMLSpace(c), c != 0x2F, c != 0x3E { j += 1 }
+            let name = asciiLowercased(String(decoding: u[(i + 1)..<j], as: UTF16.self))
+            let end = startTag(u, attributesFrom: j, named: nil).end
+            out.append((NSRange(location: i, length: end - i), name))
+            i = end
+        }
+        return out
+    }
+
+    /// Reads a start tag's attributes from `start` (just after the tag
+    /// name, in UTF-16 code units) as the HTML tokenizer does: where the
+    /// tag ends (after its `>`, or the end of the text) and the raw value
+    /// of the first attribute called `name` (ASCII-lowercased; empty when
+    /// it has no value, nil when absent).
+    static func startTag(_ u: [UInt16], attributesFrom start: Int, named name: String?) -> (end: Int, value: String?) {
+        let n = u.count
+        let gt: UInt16 = 0x3E, slash: UInt16 = 0x2F, eq: UInt16 = 0x3D, dq: UInt16 = 0x22, sq: UInt16 = 0x27
+        func text(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
+        var i = start
+        var found: String?
+        while i < n {
+            while i < n, isHTMLSpace(u[i]) || u[i] == slash { i += 1 }
+            guard i < n else { break }
+            if u[i] == gt { return (i + 1, found) }
+            // The name: a leading `=` belongs to it.
+            let nameStart = i
+            i += 1
+            while i < n, case let c = u[i], !isHTMLSpace(c), c != slash, c != gt, c != eq { i += 1 }
+            let nameEnd = i
+            var j = i
+            while j < n, isHTMLSpace(u[j]) { j += 1 }
+            var value = ""
+            if j < n, u[j] == eq {
+                i = j + 1
+                while i < n, isHTMLSpace(u[i]) { i += 1 }
+                if i < n, case let q = u[i], q == dq || q == sq {
+                    let from = i + 1
+                    i = from
+                    while i < n, u[i] != q { i += 1 }
+                    value = text(from, i)
+                    if i < n { i += 1 }
+                } else {
+                    let from = i
+                    while i < n, case let c = u[i], !isHTMLSpace(c), c != gt { i += 1 }
+                    value = text(from, i)
+                }
+            }
+            if let name, found == nil, asciiLowercased(text(nameStart, nameEnd)) == name { found = value }
+        }
+        return (n, found)
+    }
+
+    /// Every start tag without its event-handler and `ping` attributes, and
+    /// with any script URL replaced by `"#"` (text between tags is left alone).
+    /// The tags are those `startTags` finds; inside one, the attribute
+    /// regexes look at every name after a separator, values included
+    /// (removing too much there is safe, too little is not).
     static func noHandlers(_ html: String) -> String {
         let ns = html as NSString
         var out = ""
         var last = 0
-        for m in tags.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
-            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            out += noScriptURLs(replace(handlers, in: ns.substring(with: m.range), with: ""))
-            last = m.range.location + m.range.length
+        for (range, _) in startTags(in: html) {
+            out += ns.substring(with: NSRange(location: last, length: range.location - last))
+            out += noScriptURLs(replace(ping, in: replace(handlers, in: ns.substring(with: range), with: ""), with: ""))
+            last = NSMaxRange(range)
         }
         out += ns.substring(from: last)
         return out
@@ -1812,5 +1963,68 @@ public enum HTMLScrub {
         s = replace(remoteAttr, in: s, with: "")
         s = replace(remoteCSS, in: s, with: "none")
         return s
+    }
+
+    /// `noScriptNoRemote`, except that a link's own `href` (`<a>`,
+    /// `<area>`) to the web stays. A link loads nothing by itself: a tap
+    /// is decided by the page's owner (the iOS preview opens it in its
+    /// isolated browser, or asks first). Images, frames, `xlink:href`,
+    /// `srcset`, stylesheets and CSS `url()` still go, and so do `rel`
+    /// keywords that fetch ahead (`prefetch`, `preconnect`, …).
+    ///
+    /// The link tags are read as the tokenizer reads them (`startTags`).
+    /// A link's span can still hold another element's start where a
+    /// browser would not see that link at all (inside a comment or raw
+    /// text), so an href is kept only when no `<` lies between the link's
+    /// start and the attribute (a real `<a title="<b>" href=…>` just loses
+    /// its href: safe).
+    public static func noScriptNoRemoteKeepingLinks(_ html: String) -> String {
+        var s = noScript(html)
+        s = replace(links, in: s, with: "")
+        let ns = s as NSString
+        let linkTags = startTags(in: s).filter { $0.name == "a" || $0.name == "area" }.map(\.range)
+        var out = "", last = 0
+        for m in remoteAttr.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            let name = asciiLowercased(String(ns.substring(with: m.range).drop(while: \.isWhitespace).prefix { $0 != "=" && !$0.isWhitespace }))
+            let inLink = linkTags.contains { tag in
+                NSLocationInRange(m.range.location, tag) && NSMaxRange(m.range) <= NSMaxRange(tag)
+                    && !ns.substring(with: NSRange(location: tag.location + 1, length: m.range.location - tag.location - 1)).contains("<")
+            }
+            if name == "href", inLink { continue }
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            last = NSMaxRange(m.range)
+        }
+        out += ns.substring(from: last)
+        return replace(remoteCSS, in: noFetchingRel(out), with: "none")
+    }
+
+    /// Every start tag with the `fetchingRel` keywords taken out of its
+    /// `rel` (the attribute goes when nothing else is left). The value is
+    /// read decoded, as a browser reads it (`pre&#102;etch`).
+    static func noFetchingRel(_ html: String) -> String {
+        let ns = html as NSString
+        var out = "", last = 0
+        for (range, _) in startTags(in: html) {
+            let tag = ns.substring(with: range)
+            guard asciiContains(tag, "rel") else { continue }
+            let tns = tag as NSString
+            var clean = "", tlast = 0
+            for r in relAttr.matches(in: tag, range: NSRange(location: 0, length: tns.length)) {
+                var value = r.range(at: 1).location == NSNotFound ? "" : tns.substring(with: r.range(at: 1))
+                if let q = value.first, q == "\"" || q == "'" { value = String(value.dropFirst().dropLast()) }
+                let words = decodeCharacterReferences(value).split(whereSeparator: \.isWhitespace).map(String.init)
+                let keep = words.filter { !fetchingRel.contains(asciiLowercased($0)) }
+                guard keep.count < words.count else { continue }
+                clean += tns.substring(with: NSRange(location: tlast, length: r.range.location - tlast))
+                if !keep.isEmpty { clean += "rel=\"" + Markdown.escape(keep.joined(separator: " ")) + "\"" }
+                tlast = NSMaxRange(r.range)
+            }
+            guard tlast > 0 else { continue }
+            clean += tns.substring(from: tlast)
+            out += ns.substring(with: NSRange(location: last, length: range.location - last)) + clean
+            last = NSMaxRange(range)
+        }
+        out += ns.substring(from: last)
+        return out
     }
 }

@@ -53,11 +53,14 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         /// hanging.
         var dropWhen: (@Sendable () -> Bool)?
         /// Stop sending after this many bytes until the test sets it to nil
-        /// (`update`) or the task stops (pause, cancel); at most 60 s. A
-        /// test that pauses or cancels mid-download needs the download not
-        /// to finish first: unheld, the whole body arrives in well under a
-        /// second, and a runner that stalls the test that long finds the
-        /// partial already installed and gone (macos-26 CI).
+        /// (`update`) or the task stops (pause, cancel); at most 180 s
+        /// (CI-runner budget: URLSession can sit on already-sent chunks
+        /// for tens of seconds under load, and the pause/cancel tests'
+        /// `eventually` window matches). A test that pauses or cancels
+        /// mid-download needs the download not to finish first: unheld,
+        /// the whole body arrives in well under a second, and a runner
+        /// that stalls the test that long finds the partial already
+        /// installed and gone (macos-26 CI).
         var holdAfter: Int?
     }
     private static let lock = NSLock()
@@ -119,7 +122,10 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
             while sent < body.count {
                 if stopped.value { return }
                 if let hold = blob.holdAfter, sent >= hold {
-                    let deadline = Date().addingTimeInterval(60)
+                    // 180 s: same CI-runner budget as the pause/cancel
+                    // `eventually` windows below (no clock seam on
+                    // URLSession delivering protocol bytes to the store).
+                    let deadline = Date().addingTimeInterval(180)
                     while !stopped.value, Date() < deadline,
                           Self.lock.withLock({ Self.blobs[url.path]?.holdAfter }) != nil { Thread.sleep(forTimeInterval: 0.001) }
                     if stopped.value { return }
@@ -242,7 +248,7 @@ func randomBlob(_ n: Int) -> Data {
         let old = try #require(catalog.model(id: "qwen2.5-coder-3b-instruct-q4_k_m"))
         #expect(!old.isDefault)
         #expect(old.license.contains("non-commercial"))
-        #expect(old.summary.hasPrefix("Non-commercial licence"))
+        #expect(old.summary.hasPrefix("Non-commercial license"))
         for m in catalog.models where m.license.lowercased().contains("non-commercial") { #expect(!m.isDefault) }
     }
 
@@ -263,6 +269,17 @@ func randomBlob(_ n: Int) -> Data {
             } else {
                 #expect(!confirmation.isNonCommercial)
                 #expect(text.localizedCaseInsensitiveContains("Apache License"))
+            }
+        }
+    }
+
+    @Test func everyCatalogModelHasLicenseConfirmation() throws {
+        let catalog = try #require(ModelCatalog.bundled(bundle: .main))
+        for model in catalog.models {
+            let confirmation = try #require(model.licenseConfirmation(bundle: .main))
+            if model.license.localizedCaseInsensitiveContains("non-commercial") {
+                #expect(confirmation.isNonCommercial)
+                #expect(confirmation.body.hasPrefix("NON-COMMERCIAL LICENSE\n\n"))
             }
         }
     }
@@ -347,8 +364,11 @@ func randomBlob(_ n: Int) -> Data {
         let store = ModelStore(directory: dir)
         let dl = downloader(dir)
         try await dl.start(model)
-        // Can't overrun now, so a generous window: it returns once the held bytes are written.
-        #expect(await eventually(seconds: 30) { store.partialBytes(model) >= 40_960 })
+        // Can't overrun now (holdAfter): returns once the held bytes are
+        // written. 180 s is the CI-runner budget — URLSession has no
+        // injectable clock, and under a busy ios-test simulator 30 s ran
+        // out before the partial landed (run 46566398574).
+        #expect(await eventually(seconds: 180) { store.partialBytes(model) >= 40_960 })
         await dl.pause(model)
         let paused = await dl.waitUntilSettled(model)
         guard case .paused(let got, let total) = paused else { Issue.record("not paused: \(paused)"); return }
@@ -412,7 +432,9 @@ func randomBlob(_ n: Int) -> Data {
         let store = ModelStore(directory: dir)
         let dl = downloader(dir)
         try await dl.start(model)
-        #expect(await eventually(seconds: 30) { store.partialBytes(model) >= 20_480 })
+        // 180 s CI-runner budget: same as pauseKeepsThePartial (no clock
+        // seam on URLSession → store); 30 s failed on run 46566398574.
+        #expect(await eventually(seconds: 180) { store.partialBytes(model) >= 20_480 })
         await dl.cancel(model)
         #expect(await dl.waitUntilSettled(model) == .notDownloaded)
         #expect(!FileManager.default.fileExists(atPath: store.partialURL(for: model).path))
@@ -690,7 +712,7 @@ final class FakeRuntime: BuiltInRuntime, @unchecked Sendable {
 
     #if canImport(FoundationModels) && arch(arm64)
     @Test func appleSchemaBuilds() throws {
-        if #available(macOS 26.0, *) { _ = try AppleFoundationModelsProvider.schema() }
+        if #available(macOS 26.0, iOS 26.0, *) { _ = try AppleFoundationModelsProvider.schema() }
     }
     #endif
 }
@@ -756,6 +778,16 @@ struct LiveAppleTests {
     /// the settings sheet shows, no status line, nothing registered and no
     /// provider asked for.
     @MainActor @Test func bridgeWithoutAppleIntelligence() async {
+        #if os(iOS)
+        let expected: [(AppleIntelligenceStatus, String)] = [
+            (.unsupported, "Needs iOS 26 or later on a device that supports Apple Intelligence."),
+            (.osTooOld, "Needs iOS 26 or later on a device that supports Apple Intelligence."),
+            (.deviceNotEligible, "This device can’t run Apple Intelligence."),
+            (.notEnabled, "Turn on Apple Intelligence in Settings to use it."),
+            (.modelNotReady, "Apple Intelligence is still getting its model ready. Try again later."),
+            (.unknown, "Apple Intelligence isn’t available right now."),
+        ]
+        #else
         let expected: [(AppleIntelligenceStatus, String)] = [
             (.unsupported, "Needs macOS 26 or later on Apple silicon."),
             (.osTooOld, "Needs macOS 26 or later on Apple silicon."),
@@ -764,6 +796,7 @@ struct LiveAppleTests {
             (.modelNotReady, "Apple Intelligence is still getting its model ready. Try again later."),
             (.unknown, "Apple Intelligence isn’t available right now."),
         ]
+        #endif
         for (status, message) in expected {
             let engine = AppleIntelligenceEngine(status: status)
             #expect(!engine.isAvailable && engine.unavailableReason == message)

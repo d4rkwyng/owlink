@@ -1,3 +1,5 @@
+// macOS only: runs Scripts/make-dmg.sh with Process (not on iOS).
+#if os(macOS)
 import Foundation
 import Testing
 
@@ -35,3 +37,4 @@ import Testing
         #expect(left.isEmpty, "temp folders left behind: \(left)")
     }
 }
+#endif

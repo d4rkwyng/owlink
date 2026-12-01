@@ -81,7 +81,7 @@ func ob(_ s: String, vault: WikiVault? = nil) -> String {
         #expect(html.components(separatedBy: #"src="\#(name)""#).count == 3)
         #expect(html.contains("/Images/\(name)"))
         #expect(html.contains(#"alt="Sierra Vault" width="200" style="float: right; margin: 0 0 10px 10px;""#))
-        #expect(PreviewImageAccess.readable(name, folder: vault.documentFolder, openedRoot: nil))
+        #expect(PreviewImageAccess.readable(name, folder: vault.documentFolder, openedRoot: nil, vault: vault))
         let page = try #require(PreviewFolder.pageURL(for: vault.documentFolder))
         let src = try #require(URL(string: name, relativeTo: page)?.absoluteURL)
         #expect(PreviewFolder.file(for: src, in: vault.documentFolder, openedRoot: nil, vaultRoot: vault.root, scriptOn: true, vault: vault)?.path == t.appendingPathComponent("v/Images/\(name)").path)
@@ -90,6 +90,106 @@ func ob(_ s: String, vault: WikiVault? = nil) -> String {
             #expect(PreviewFolder.file(for: url, in: vault.documentFolder, openedRoot: nil, vaultRoot: vault.root, scriptOn: true, vault: vault)?.path == t.appendingPathComponent("v/Images/\(name)").path)
         }
         #expect(ob("![missing](missing.webp)", vault: vault).contains(#"src="missing.webp""#))
+    }
+
+    @Test func previewUsesTheSuppliedVaultIndex() throws {
+        let t = try makeTree(["v/notes/doc.md", "v/images/pic.webp"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let root = t.appendingPathComponent("v"), folder = root.appendingPathComponent("notes")
+        let vault = WikiVault(documentFolder: folder, openedRoot: root)
+        let page = try #require(PreviewFolder.pageURL(for: folder))
+        let src = try #require(URL(string: "pic.webp", relativeTo: page)?.absoluteURL)
+        #expect(!vault.indexIsFresh)
+        #expect(PreviewFolder.file(for: src, in: folder, openedRoot: root, scriptOn: false, vault: vault)?.path ==
+                root.appendingPathComponent("images/pic.webp").path)
+        #expect(vault.indexIsFresh)
+        let other = WikiVault(documentFolder: folder, openedRoot: root)
+        #expect(PreviewImageAccess.readable("pic.webp", folder: folder, openedRoot: root, vault: other))
+        #expect(other.indexIsFresh)
+        #expect(!PreviewImageAccess.readable("pic.webp", folder: folder, openedRoot: root))
+    }
+
+    /// The preview warms the index on its render queue and the scheme
+    /// handler resolves on a global queue: both off the main thread.
+    @Test func bareImageResolvesOffTheMainThread() async throws {
+        let t = try makeTree(["v/.obsidian/app.json", "v/notes/doc.md", "v/images/pic.webp"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let root = t.appendingPathComponent("v"), folder = root.appendingPathComponent("notes")
+        let vault = WikiVault(documentFolder: folder)
+        let page = try #require(PreviewFolder.pageURL(for: folder))
+        let src = try #require(URL(string: "pic.webp", relativeTo: page)?.absoluteURL)
+        let expected = root.appendingPathComponent("images/pic.webp").path
+        #expect(!vault.indexIsFresh)
+        let (warm, direct, served, data): (Bool, String?, String?, Data?) = await withCheckedContinuation { done in
+            DispatchQueue(label: "owlink.preview.test", qos: .userInitiated).async {
+                precondition(!Thread.isMainThread)
+                vault.prepareIndex()
+                let warm = vault.indexIsFresh
+                let direct = vault.resolveImage("pic.webp")?.path
+                DispatchQueue.global(qos: .userInitiated).async {
+                    precondition(!Thread.isMainThread)
+                    let file = PreviewFolder.file(for: src, in: folder, openedRoot: nil, vaultRoot: vault.root,
+                                                  scriptOn: false, vault: vault)
+                    done.resume(returning: (warm, direct, file?.path, file.flatMap { try? Data(contentsOf: $0) }))
+                }
+            }
+        }
+        #expect(warm)
+        #expect(direct == expected)
+        #expect(served == expected)
+        #expect(data != nil)
+        #expect(vault.resolveImage("../pic.webp") == nil)
+    }
+
+    /// A grant (iOS) holding several vaults: the document's own vault is the
+    /// root, so its attachmentFolderPath is read and another vault's image
+    /// (shallower) doesn't win; a grant inside the vault, or no vault, keeps
+    /// the grant.
+    @Test func vaultRootInsideAGrantIsTheObsidianVault() throws {
+        let t = try makeTree(["Obsidian/A/.obsidian/app.json", "Obsidian/A/notes/doc.md", "Obsidian/A/a/pic.webp",
+                              "Obsidian/A/Attach/deep/pic.webp", "Obsidian/B/.obsidian/app.json", "Obsidian/B/pic.webp",
+                              "Plain/notes/doc.md"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        try #"{"attachmentFolderPath":"Attach"}"#.write(to: t.appendingPathComponent("Obsidian/A/.obsidian/app.json"), atomically: true, encoding: .utf8)
+        let grant = t.appendingPathComponent("Obsidian"), a = grant.appendingPathComponent("A")
+        let folder = a.appendingPathComponent("notes")
+        #expect(WikiVault.vaultRoot(for: folder, granted: grant)?.path == a.path)
+        let vault = WikiVault(documentFolder: folder, openedRoot: WikiVault.vaultRoot(for: folder, granted: grant))
+        #expect(vault.root.path == a.path)
+        #expect(vault.resolveImage("pic.webp")?.path == a.appendingPathComponent("Attach/deep/pic.webp").path)
+        // Before: the grant was the root, app.json unread, the other vault's shallower image won.
+        let broad = WikiVault(documentFolder: folder, openedRoot: grant)
+        #expect(broad.resolveImage("pic.webp")?.path == grant.appendingPathComponent("B/pic.webp").path)
+        #expect(WikiVault.vaultRoot(for: folder, granted: folder)?.path == folder.path, "a grant inside the vault stays")
+        let plain = t.appendingPathComponent("Plain")
+        #expect(WikiVault.vaultRoot(for: plain.appendingPathComponent("notes"), granted: plain)?.path == plain.path, "no vault: the grant")
+        #expect(WikiVault.vaultRoot(for: folder, granted: nil) == nil)
+        #expect(WikiVault.vaultRoot(for: plain, granted: grant)?.path == grant.path, "a folder outside the grant: unchanged")
+    }
+
+    /// iOS reads Obsidian's "/" (vault root) and "./sub" (under the note's
+    /// folder) and refuses ':' and NUL; the Mac keeps 0.5.2's (2c8664a) rule:
+    /// a relative path with no "..", "\\" or leading "/", under the vault root.
+    @Test func attachmentFolderRootAndNoteRelative() throws {
+        let t = try makeTree(["v/.obsidian/app.json", "v/notes/doc.md", "v/a/pic.webp",
+                              "v/notes/sub/deep/pic.webp", "v/sub/pic.webp", "v/x:y/deep/pic.webp"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let root = t.appendingPathComponent("v"), folder = root.appendingPathComponent("notes")
+        let config = root.appendingPathComponent(".obsidian/app.json")
+        #if os(iOS)
+        let cases = [("/", "a/pic.webp"), ("./sub", "notes/sub/deep/pic.webp"), ("x:y", "a/pic.webp"),
+                     ("x:y\0", "a/pic.webp")]
+        #else
+        // "/" is refused (no preference: the shallowest wins); "./sub" is the
+        // vault's "sub"; ':' is an ordinary character.
+        let cases = [("/", "a/pic.webp"), ("./sub", "sub/pic.webp"), ("x:y", "x:y/deep/pic.webp")]
+        #endif
+        for (path, expected) in cases {
+            let data = try JSONSerialization.data(withJSONObject: ["attachmentFolderPath": path])
+            try data.write(to: config)
+            let vault = WikiVault(documentFolder: folder)
+            #expect(vault.resolveImage("pic.webp")?.path == root.appendingPathComponent(expected).path, "\(path)")
+        }
     }
 
     @Test func bareImagePreferenceAndConfinement() throws {
@@ -113,6 +213,32 @@ func ob(_ s: String, vault: WikiVault? = nil) -> String {
         #expect(!PreviewImageAccess.readable(t.appendingPathComponent("outside.webp").absoluteString, folder: folder, openedRoot: root))
         let escape = try #require(PreviewFolder.pageURL(forFile: folder.appendingPathComponent("escape.webp")))
         #expect(PreviewFolder.file(for: escape, in: folder, openedRoot: root, vaultRoot: root, scriptOn: false, vault: vault) == nil)
+        #expect(!PreviewImageAccess.readable("escape.webp", folder: folder, openedRoot: root, vault: vault))
+        let hidden = PreviewImageAccess.hideUnreadable(#"<img src="pic.webp"><img src="escape.webp">"#, folder: folder,
+                                                       openedRoot: root, folderReadable: false, hint: "H", vault: vault)
+        #expect(hidden.hidden == 1 && hidden.html.contains("pic.webp") && !hidden.html.contains("escape.webp"))
+    }
+
+    @Test func vaultIndexAndAttachmentConfigurationStayConfined() throws {
+        let t = try makeTree(["v/.obsidian/app.json", "v/notes/doc.md", "v/a/pic.webp",
+                              "v/preferred/deep/pic.webp", "outside/pic.webp", "outside/secret.webp"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let root = t.appendingPathComponent("v"), folder = root.appendingPathComponent("notes")
+        let config = root.appendingPathComponent(".obsidian/app.json")
+        let fm = FileManager.default
+        try fm.createSymbolicLink(at: root.appendingPathComponent("linked"), withDestinationURL: t.appendingPathComponent("outside"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("secret.webp"), withDestinationURL: t.appendingPathComponent("outside/secret.webp"))
+        for path in ["../outside", t.appendingPathComponent("outside").path, "linked"] {
+            let data = try JSONSerialization.data(withJSONObject: ["attachmentFolderPath": path])
+            try data.write(to: config)
+            let vault = WikiVault(documentFolder: folder, openedRoot: t.appendingPathComponent("outside"))
+            #expect(vault.root == root)
+            #expect(vault.resolveImage("pic.webp")?.path == root.appendingPathComponent("a/pic.webp").path)
+            #expect(vault.resolveImage("secret.webp") == nil)
+            #expect(vault.resolve("secret.webp") == nil)
+            #expect(vault.resolveImage("../pic.webp") == nil)
+            #expect(vault.resolveImage("linked/secret.webp") == nil)
+        }
     }
 
     @Test func noteEmbedsAreOneLevelDeep() throws {
