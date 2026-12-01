@@ -685,7 +685,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         guard webView === web, let navigation, navigation === pageNavigation else { return }
         pageLoadEnded(navigation)
         loaded = true
-        retriedAfterTermination = false
+        terminationRetryEntry = nil
         if let anchor = pendingAnchor, Self.renderGeneration(of: webView.url) == anchor.generation {
             pendingAnchor = nil
             // The heading wins over the place (top, for a new page): that
@@ -707,10 +707,12 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
     }
 
-    /// Whether the preview already rendered its page again once after its
-    /// WebContent process died. Cleared only when a page load finishes, so a
-    /// page that kills the process every time is retried once, not forever.
-    private var retriedAfterTermination = false
+    /// The history entry (and its index) the preview rendered again itself
+    /// after a WebContent process death. Another death on that same entry
+    /// before a load finishes is not retried (a page that kills the process
+    /// every time is retried once, not forever); a different entry, such as
+    /// the user moving to another page, is eligible. Cleared when a load finishes.
+    private var terminationRetryEntry: (index: Int, entry: Entry)?
 
     /// The WebContent process died (memory pressure, a crash in a page).
     /// Render the shown entry once more, through the normal render path (its
@@ -719,8 +721,10 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === web else { return }
         pageNavigation = nil
-        guard shownPage != nil, !retriedAfterTermination else { loaded = false; return }
-        retriedAfterTermination = true
+        let current = (index: historyIndex, entry: history[historyIndex])
+        let alreadyRetried = terminationRetryEntry.map { $0.index == current.index && $0.entry == current.entry } ?? false
+        guard shownPage != nil, !alreadyRetried else { loaded = false; return }
+        terminationRetryEntry = current
         displayEntry(keepPlace: true)
     }
 
