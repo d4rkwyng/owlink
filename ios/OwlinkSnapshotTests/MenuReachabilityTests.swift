@@ -302,12 +302,16 @@ final class MenuReachabilityTests: XCTestCase {
                 let pinned = try XCTUnwrap(editor.navigationItem.pinnedTrailingGroup, "\(name): nothing pinned")
                 let rep = try XCTUnwrap(pinned.representativeItem, "\(name): no representative")
                 XCTAssertEqual(rep.accessibilityIdentifier, "editor.history", name)
+                // The group in the bar now (a bar rebuild replaces it).
+                func group() throws -> UIBarButtonItemGroup {
+                    try XCTUnwrap(editor.navigationItem.pinnedTrailingGroup, "\(name): nothing pinned")
+                }
                 func bar(_ id: String) throws -> UIBarButtonItem {
-                    try XCTUnwrap(pinned.barButtonItems.first { $0.accessibilityIdentifier == id }, "\(name): no \(id) pinned")
+                    try XCTUnwrap(group().barButtonItems.first { $0.accessibilityIdentifier == id }, "\(name): no \(id) pinned")
                 }
                 // The representative's menu as it is now (rebuilt on each change).
                 func item(_ id: String, line: UInt = #line) throws -> UIAction {
-                    let menu = try XCTUnwrap(pinned.representativeItem?.menu, "\(name): the representative has no menu", line: line)
+                    let menu = try XCTUnwrap(group().representativeItem?.menu, "\(name): the representative has no menu", line: line)
                     func find(_ e: UIMenuElement) -> UIAction? {
                         if let a = e as? UIAction { return a.accessibilityIdentifier == id ? a : nil }
                         return (e as? UIMenu)?.children.lazy.compactMap(find).first
@@ -317,11 +321,39 @@ final class MenuReachabilityTests: XCTestCase {
                 func enabled(_ id: String, line: UInt = #line) throws -> Bool {
                     try !item(id, line: line).attributes.contains(.disabled)
                 }
+                // The editor refreshes enablement both during a change
+                // (textViewDidChange, which can come partway through an undo
+                // or redo) and, once the undo manager is done, in a block it
+                // queues on the main queue. A timed turn of the run loop
+                // doesn't promise that block has run. So each sample follows
+                // a block of our own through the same queue, and they repeat
+                // until two in a row are as expected, or time runs out.
                 func states(_ undo: Bool, _ redo: Bool, _ when: String, line: UInt = #line) throws {
-                    XCTAssertEqual(try enabled("editor.menu.undo", line: line), undo, "\(name): the representative's Undo \(when)", line: line)
-                    XCTAssertEqual(try enabled("editor.menu.redo", line: line), redo, "\(name): the representative's Redo \(when)", line: line)
-                    XCTAssertEqual(try bar("editor.undo").isEnabled, undo, "\(name): the pinned Undo \(when)", line: line)
-                    XCTAssertEqual(try bar("editor.redo").isEnabled, redo, "\(name): the pinned Redo \(when)", line: line)
+                    let want = [undo, redo, undo, redo]
+                    let timeout: TimeInterval = 10
+                    let deadline = Date().addingTimeInterval(timeout)
+                    var got: [Bool] = []
+                    var matches = 0
+                    var drained = true
+                    repeat {
+                        let queued = XCTestExpectation(description: "\(name): the main queue \(when)")
+                        DispatchQueue.main.async { queued.fulfill() }
+                        drained = XCTWaiter().wait(for: [queued], timeout: timeout) == .completed
+                        got = try [enabled("editor.menu.undo", line: line), enabled("editor.menu.redo", line: line),
+                                   bar("editor.undo").isEnabled, bar("editor.redo").isEnabled]
+                        matches = drained && got == want ? matches + 1 : 0
+                        if matches < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                    } while matches < 2 && Date() < deadline
+                    let um = editor.textView.undoManager
+                    let detail = "after waiting up to \(Int(timeout)) s (main queue drained: \(drained); undo manager canUndo "
+                        + "\(um?.canUndo ?? false), canRedo \(um?.canRedo ?? false), grouping level \(um?.groupingLevel ?? -1))"
+                    let what = ["the representative's Undo", "the representative's Redo", "the pinned Undo", "the pinned Redo"]
+                    for i in want.indices {
+                        XCTAssertEqual(got[i], want[i], "\(name): \(what[i]) \(when), \(detail)", line: line)
+                    }
+                    if got == want {
+                        XCTAssertEqual(matches, 2, "\(name): enablement \(when) didn't hold, \(detail)", line: line)
+                    }
                 }
                 let original = editor.textView.text ?? ""
                 // Poll the run loop until the undo group / menu state the next
