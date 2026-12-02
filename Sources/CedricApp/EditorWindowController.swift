@@ -838,6 +838,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// the ones that were deferred.
     private(set) var appearanceApplies = 0
     private(set) var appearanceDeferrals = 0
+    private var gitSettingHandledWhileStale = false
     private(set) var appearanceWholePassesSkipped = 0
 
     /// Whether this tab is on screen: the selected tab of its group, or a
@@ -878,6 +879,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             appearanceStale = true
             appearanceDeferrals += 1
             watchTabSelection()
+            // Not a look: "Show git changes" arrives by this same notification and a hidden tab
+            // drops (or starts) its git work at once, as before; the apply later skips it.
+            gitState?.settingChanged()
+            gitSettingHandledWhileStale = true
             return
         }
         appearanceStale = false
@@ -930,7 +935,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         wiki.tags?.applyPalette(p)
         owl?.layoutViews()
         spelling.apply()
-        gitState?.settingChanged()
+        if gitSettingHandledWhileStale { gitSettingHandledWhileStale = false } else { gitState?.settingChanged() }
         // Grammar waits for the first frame (a pass is scheduled, never run, here).
         AfterFirstFrame.run { [weak self] in self?.grammar.apply() }
         didApplyAppearance = true
