@@ -220,8 +220,12 @@ import PDFKit
         let outcome = await task.value
         let took = clock.now - start
         #expect(outcome == .cancelled)
-        #expect(started.value <= 2, "stops at the next page boundary")
-        #expect(took < .seconds(5), "took \(took)")
+        // Promptness is structural: only the page in flight finishes. Wall
+        // time per page varies widely (a CI simulator's Vision took ~15 s for
+        // one page under parallel tests), so the clock bound only guards
+        // against reading the other 28+ pages.
+        #expect(started.value <= 2, "stops at the next page boundary, started \(started.value)")
+        #expect(took < .seconds(60), "took \(took)")
     }
 
     @Test func alreadyCancelledTaskReadsNoPages() async throws {

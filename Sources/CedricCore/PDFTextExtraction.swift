@@ -104,12 +104,15 @@ public enum PDFTextExtraction {
     }
 
     static func recognise(_ doc: PDFDocument, maxPages: Int, progress: @Sendable (Int, Int) -> Void) async -> PDFTextOutcome {
+        // One serial queue per scan: its pages run one at a time, and a
+        // second file's scan (or a cancelled one) never waits behind it.
+        let queue = DispatchQueue(label: "owlink.pdf-recognition", qos: .userInitiated)
         let total = min(doc.pageCount, max(maxPages, 1))
         var pages: [String] = []
         for i in 0..<total {
             if Task.isCancelled { return .cancelled }
             progress(i, total)
-            pages.append(await recognisePage(doc, at: i))
+            pages.append(await recognisePage(doc, at: i, on: queue))
             await Task.yield()
         }
         if Task.isCancelled { return .cancelled }
@@ -123,10 +126,10 @@ public enum PDFTextExtraction {
     /// block their thread for up to seconds; doing that on Swift's
     /// cooperative pool (a handful of threads, three on a CI runner) starved
     /// every other task, and several scans at once deadlocked the process.
-    static func recognisePage(_ doc: PDFDocument, at index: Int) async -> String {
+    static func recognisePage(_ doc: PDFDocument, at index: Int, on queue: DispatchQueue) async -> String {
         let box = UncheckedSendableBox(doc)
         return await withCheckedContinuation { continuation in
-            recognitionQueue.async {
+            queue.async {
                 // Each page's bitmap (up to 64 MB) and Vision's buffers are
                 // autoreleased; drain them per page so a long scan stays flat.
                 let text: String = autoreleasepool {
@@ -137,9 +140,6 @@ public enum PDFTextExtraction {
             }
         }
     }
-
-    /// Serial, so two scans never render and recognise at once.
-    static let recognitionQueue = DispatchQueue(label: "owlink.pdf-recognition", qos: .userInitiated)
 
     /// The page on white at about 2x, scaled down to stay within the pixel caps.
     static func render(_ page: PDFPage) -> CGImage? {
