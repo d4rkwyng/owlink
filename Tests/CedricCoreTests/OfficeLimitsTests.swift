@@ -436,3 +436,28 @@ enum Fixtures {
         #expect(throws: OfficeLimitError.tooLarge(.entries)) { try DocxText.text(zip) }
     }
 }
+
+@Suite(.offPool) struct OfficeLimitsReasonAndSheetTests {
+    typealias F = Fixtures
+
+    @Test func inlineStringHeaderWithNumericRowsParses() throws {
+        let head = "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\" s=\"1\"><is><t>#</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>Item</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>Qty</t></is></c><c r=\"D1\" t=\"inlineStr\"><is><t>Price</t></is></c></row>"
+        let rows = (2...6).map { "<row r=\"\($0)\"><c r=\"A\($0)\"><v>\($0 - 1)</v></c><c r=\"B\($0)\" t=\"inlineStr\"><is><t>Item \($0)</t></is></c><c r=\"C\($0)\"><v>\($0 * 3)</v></c><c r=\"D\($0)\"><v>\($0).5</v></c></row>" }.joined()
+        let csv = try F.csv(F.xlsx(sheet: F.sheet(rows: head + rows)))
+        #expect(csv == "#,Item,Qty,Price\n1,Item 2,6,2.5\n2,Item 3,9,3.5\n3,Item 4,12,4.5\n4,Item 5,15,5.5\n5,Item 6,18,6.5\n")
+    }
+
+    @Test func everyLimitHasAPlainReason() {
+        let all: [OfficeLimit] = [.fileSize, .entries, .declaredTotalSize, .partSize, .inflatedSize, .xmlDepth, .rows, .columns, .cells, .sharedStrings, .text]
+        for limit in all {
+            let r = OfficeLimitError.tooLarge(limit).reason()
+            #expect(!r.isEmpty && !r.contains("tooLarge") && !r.contains("OfficeLimit"), "\(r)")
+            #expect(r.first?.isLowercase == true, "\(r)")
+        }
+        #expect(OfficeLimitError.tooLarge(.entries).reason() == "more than 5,000 parts")
+        #expect(OfficeLimitError.tooLarge(.fileSize).reason() == "the file is larger than 1 GiB")
+        #expect(OfficeLimitError.tooLarge(.rows).reason() == "more than 100,000 rows")
+        #expect(OfficeLimitError.tooLarge(.partSize).reason() == "one part is larger than 32 MiB")
+        #expect(OfficeLimitError.unsafeXML.reason().contains("document type declaration"))
+    }
+}

@@ -72,6 +72,36 @@ public enum OfficeLimitError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+extension OfficeLimitError {
+    /// Why, in words for a person and without enum names: "more than 5,000
+    /// parts". For `.unsafeXML`, what was found instead.
+    public func reason(limits l: OfficeLimits = .standard) -> String {
+        func n(_ v: Int) -> String {
+            var s = String(v), out = ""
+            while s.count > 3 { out = "," + s.suffix(3) + out; s = String(s.dropLast(3)) }
+            return s + out
+        }
+        func size(_ bytes: Int) -> String { bytes >= 1 << 30 ? "\(bytes >> 30) GiB" : "\(bytes >> 20) MiB" }
+        switch self {
+        case .unsafeXML: return "it has a document type declaration or an encoding Owlink doesn’t read"
+        case .tooLarge(let limit):
+            switch limit {
+            case .fileSize: return "the file is larger than \(size(l.maxFileBytes))"
+            case .entries: return "more than \(n(l.maxEntries)) parts"
+            case .declaredTotalSize: return "its parts add up to more than \(size(l.maxDeclaredTotalBytes))"
+            case .partSize: return "one part is larger than \(size(l.maxPartBytes))"
+            case .inflatedSize: return "it expands to more than \(size(l.maxInflatedBytes))"
+            case .xmlDepth: return "its XML is nested more than \(l.maxXMLDepth) levels deep"
+            case .rows: return "more than \(n(l.maxRows)) rows"
+            case .columns: return "more than \(n(l.maxColumns)) columns"
+            case .cells: return "more than \(n(l.maxCells)) cells, or a sheet area over \(n(l.maxGridCells)) cells"
+            case .sharedStrings: return "more than \(n(l.maxSharedStrings)) shared strings"
+            case .text: return "more than \(n(l.maxTextCharacters >> 20)) million characters of text"
+            }
+        }
+    }
+}
+
 /// The XMLParser entry point for untrusted parts: refuses a DTD before
 /// parsing, never resolves external entities, and lets the delegate's
 /// depth and size checks abort the parse.

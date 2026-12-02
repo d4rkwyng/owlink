@@ -74,11 +74,11 @@ final class FileViewerTests: XCTestCase {
         return url
     }
 
-    private func show(_ url: URL) -> FileViewerController {
+    private func show(_ url: URL, size: CGSize = CGSize(width: 820, height: 1180)) -> FileViewerController {
         let plan = ViewerPlan.plan(url: url)
         let viewer = FileViewerController(url: url, plan: plan, scope: SecurityScope(url))
         let nav = UINavigationController(rootViewController: viewer)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = nav
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
@@ -249,5 +249,47 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(viewer.tooLarge, .tooLarge(.entries))
         XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
         XCTAssertTrue(viewer.presentedViewController is UIAlertController)
+    }
+
+    // MARK: Layout and menu
+
+    /// The grid sits under the banner and fills the rest, on a phone and on an iPad.
+    func testSheetGridFillsTheScreenUnderTheBanner() async throws {
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 820, height: 1180)] {
+            let viewer = show(try xlsx(), size: size)
+            for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+            viewer.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(viewer.grid, "\(size)")
+            let bounds = viewer.view.bounds
+            XCTAssertGreaterThan(grid.data.rows.count, 1, "\(size) more than the header row")
+            XCTAssertGreaterThanOrEqual(grid.view.frame.minY, viewer.banner.frame.maxY - 0.5, "\(size) grid starts below the banner")
+            XCTAssertLessThan(viewer.banner.frame.minY, bounds.height * 0.25, "\(size) banner at the top")
+            XCTAssertGreaterThan(grid.view.frame.height, bounds.height * 0.5, "\(size) grid height \(grid.view.frame.height) of \(bounds.height)")
+            XCTAssertEqual(grid.view.frame.maxY, bounds.maxY, accuracy: 1, "\(size) grid reaches the bottom")
+        }
+    }
+
+    /// Every viewer's "…" menu has Share and Open in Quick Look; Open as Text where there is text.
+    func testEveryViewerHasTheSameMenu() throws {
+        let deck = try write("deck.pptx", Data([0x50, 0x4B, 3, 4, 0, 0, 0, 0]))
+        for url in [try xlsx(), try docx(), try pdf(), try png(), deck] {
+            let viewer = show(url)
+            let titles = (viewer.navigationItem.rightBarButtonItem?.menu?.children ?? []).map(\.title)
+            XCTAssertTrue(titles.contains("Share"), "\(url.lastPathComponent) \(titles)")
+            XCTAssertTrue(titles.contains("Open in Quick Look"), "\(url.lastPathComponent) \(titles)")
+            XCTAssertEqual(titles.contains("Open as Text"), viewer.plan.canOpenAsText, "\(url.lastPathComponent) \(titles)")
+        }
+    }
+
+    func testTooLargeMessageIsOneCleanSentenceAndTheGridIsHidden() async throws {
+        let url = try writeOld("huge.xlsx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["xl/workbook.xml"]))
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let text = try XCTUnwrap(viewer.failure)
+        XCTAssertTrue(text.hasPrefix("This workbook is too large to preview here (more than 5,000 parts)."), text)
+        XCTAssertFalse(text.contains("entries"), text)
+        XCTAssertEqual(text.components(separatedBy: "too large to preview").count, 2, "said once: \(text)")
+        XCTAssertEqual(viewer.banner.text, text)
+        XCTAssertTrue(viewer.grid?.view.isHidden ?? false)
     }
 }

@@ -137,22 +137,33 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     // MARK: Menu
 
+    /// The same menu for every viewer: Open as Text where there is text,
+    /// Open in Quick Look (its own full-screen viewer) and Share.
     private func updateMenu() {
         var items: [UIMenuElement] = []
-        if plan.primary == .sheetGrid {
-            items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
-                self?.presentQuickLook()
-            })
-        }
         if plan.canOpenAsText {
             items.append(UIAction(title: String(localized: "Open as Text"), image: UIImage(systemName: "text.alignleft"),
                                   attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.openAsText() })
         }
-        guard !items.isEmpty else { navigationItem.rightBarButtonItem = nil; return }
+        items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
+            self?.presentQuickLook()
+        })
+        items.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            self?.share()
+        })
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: items))
         more.accessibilityLabel = String(localized: "More")
         more.accessibilityIdentifier = "viewer.more"
         navigationItem.rightBarButtonItem = more
+    }
+
+    /// The share sheet, with the file itself (never a changed copy).
+    func share() {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController { top = next }
+        top.present(sheet, animated: true)
     }
 
     // MARK: Quick Look
@@ -203,6 +214,11 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         banner.text = String(localized: "Reading the sheet…")
         banner.accessibilityIdentifier = "viewer.sheet.note"
         banner.translatesAutoresizingMaskIntoConstraints = false
+        // The banner is as tall as its text and no taller: without these the
+        // grid below it (no height of its own) and the banner shared the
+        // spare height, and the banner won.
+        banner.setContentHuggingPriority(.required, for: .vertical)
+        banner.setContentCompressionResistancePriority(.required, for: .vertical)
         view.addSubview(banner)
         NSLayoutConstraint.activate([
             banner.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
@@ -245,19 +261,25 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     }
 
     /// "Too large to preview", with Open in Quick Look; returns the message.
+    /// The grid (blank) is hidden, so the banner carries the message.
     @discardableResult
     private func showTooLarge(_ error: OfficeLimitError) -> String {
         tooLarge = error
-        let name = url.lastPathComponent
+        let noun = plan.office == .word ? String(localized: "document") : String(localized: "workbook")
+        let reason = error.reason()
         let message: String
+        let title: String
         switch error {
         case .tooLarge:
-            message = String(localized: "“\(name)” is too large to preview here (\(String(describing: error))). Open in Quick Look instead.")
+            title = String(localized: "Too large to preview")
+            message = String(localized: "This \(noun) is too large to preview here (\(reason)). Open in Quick Look instead.")
         case .unsafeXML:
-            message = String(localized: "“\(name)” can’t be previewed here: \(String(describing: error)). Open in Quick Look instead.")
+            title = String(localized: "Can’t preview here")
+            message = String(localized: "This \(noun) can’t be previewed here (\(reason)). Open in Quick Look instead.")
         }
         failure = message
-        let a = UIAlertController(title: String(localized: "Too large to preview"), message: message, preferredStyle: .alert)
+        grid?.view.isHidden = true
+        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Open in Quick Look"), style: .default) { [weak self] _ in self?.presentQuickLook() })
         a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel))
         if viewIfLoaded?.window != nil { present(a, animated: true) }
