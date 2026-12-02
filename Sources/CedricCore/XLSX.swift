@@ -122,7 +122,18 @@ public enum XLSXSheet {
     /// Rows as CSV: commas, LF line endings, fields with a comma, quote
     /// or line break quoted (quotes doubled).
     public static func csv(_ rows: [[String]]) -> String {
-        rows.map { $0.map(quote).joined(separator: ",") }.joined(separator: "\n") + (rows.isEmpty ? "" : "\n")
+        var out = ""
+        out.reserveCapacity(rows.count * (rows.first?.count ?? 0) * 2)
+        for row in rows {
+            var first = true
+            for f in row {
+                if !first { out += "," }
+                first = false
+                out += quote(f)
+            }
+            out += "\n"
+        }
+        return out
     }
 
     static func quote(_ f: String) -> String {
@@ -178,7 +189,14 @@ private final class SheetParser: GuardedXMLDelegate {
     override func start(_ name: String, _ a: [String: String]) {
         switch local(name) {
         case "row":
-            row = a["r"].flatMap(Int.init).map { $0 - 1 } ?? row + 1
+            // `r` is untrusted: any Int, so no arithmetic before the range check.
+            // A value below 1 (0, negative) is as good as none: the next row.
+            if let r = a["r"].flatMap(Int.init), r >= 1 {
+                if r > limits.maxRows { fail(.rows); return }
+                row = r - 1
+            } else {
+                row += 1
+            }
             nextCol = 0
             if row >= limits.maxRows { fail(.rows) }
         case "c":

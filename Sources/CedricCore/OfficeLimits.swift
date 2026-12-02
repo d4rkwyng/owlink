@@ -6,40 +6,46 @@ import Foundation
 ///
 /// The numbers are generous for real documents and safe on an iPhone:
 ///
+/// - `maxFileBytes` 1 GiB: the file itself, checked from its size before
+///   a byte is read (a file this big is not an Office document, and on a
+///   volume that can't be memory-mapped it would be read whole).
 /// - `maxEntries` 5,000: a real workbook or letter has tens of parts; a
 ///   zip with thousands is a stress file.
 /// - `maxDeclaredTotalBytes` 512 MiB: the sum of the sizes the zip's
 ///   directory declares for all its parts. A zip bomb says so here; a real
 ///   document with big embedded images (which we never inflate) fits.
-/// - `maxPartBytes` 64 MiB: one part, inflated (a sheet of 100,000 rows
-///   is about 20 MiB of XML).
-/// - `maxInflatedBytes` 128 MiB: everything actually inflated for one
-///   preview, summed. The inflater enforces this while it runs, so a part
+/// - `maxPartBytes` 32 MiB: one part, inflated (a sheet of 500,000 cells
+///   is about 15 MiB of XML).
+/// - `maxInflatedBytes` 64 MiB: everything actually inflated for one
+///   read (`checkLimits()` starts a read), summed. The inflater enforces this while it runs, so a part
 ///   that lies about its size (declares 1 KB, inflates to 1 GB) is stopped
 ///   at the declared size, not trusted.
 /// - `maxXMLDepth` 64: OOXML nests under 20 deep; deep nesting is how an
 ///   XML parser's stack is attacked.
-/// - `maxRows` 100,000, `maxColumns` 2,000, `maxGridCells` 4,000,000: a
+/// - `maxRows` 100,000, `maxColumns` 2,000, `maxGridCells` 1,000,000: a
 ///   sheet's bounding grid is held in memory (rows × columns of strings,
-///   about 64 MB at the limit) and then rendered as CSV.
-/// - `maxCells` 2,000,000: cells with a value.
+///   about 16 MB at the limit) and then rendered as CSV. At the limits the
+///   process holds the part (up to 32 MiB), its cells and the grid, which
+///   stays well inside an iPhone's budget.
+/// - `maxCells` 500,000: cells with a value.
 /// - `maxSharedStrings` 500,000: the workbook's string table.
-/// - `maxTextCharacters` 32 Mi: the plain text taken from a `.docx`.
+/// - `maxTextCharacters` 16 Mi: the plain text taken from a `.docx`.
 ///
 /// External entities and DTDs are always refused (`SafeXML`): OOXML parts
 /// never have a DOCTYPE.
 public struct OfficeLimits: Sendable, Equatable {
+    public var maxFileBytes = 1 << 30
     public var maxEntries = 5_000
     public var maxDeclaredTotalBytes = 512 << 20
-    public var maxPartBytes = 64 << 20
-    public var maxInflatedBytes = 128 << 20
+    public var maxPartBytes = 32 << 20
+    public var maxInflatedBytes = 64 << 20
     public var maxXMLDepth = 64
     public var maxRows = 100_000
     public var maxColumns = 2_000
-    public var maxGridCells = 4_000_000
-    public var maxCells = 2_000_000
+    public var maxGridCells = 1_000_000
+    public var maxCells = 500_000
     public var maxSharedStrings = 500_000
-    public var maxTextCharacters = 32 << 20
+    public var maxTextCharacters = 16 << 20
 
     public static let standard = OfficeLimits()
     public init() {}
@@ -47,7 +53,7 @@ public struct OfficeLimits: Sendable, Equatable {
 
 /// Which limit a file went past.
 public enum OfficeLimit: String, Sendable, Equatable {
-    case entries, declaredTotalSize, partSize, inflatedSize, xmlDepth, rows, columns, cells, sharedStrings, text
+    case fileSize, entries, declaredTotalSize, partSize, inflatedSize, xmlDepth, rows, columns, cells, sharedStrings, text
 }
 
 /// A file that is too large (or too deeply nested) to preview safely, or
@@ -100,6 +106,18 @@ enum SafeXML {
             guard i < bytes.count else { if truncated { throw OfficeLimitError.unsafeXML }; return } // empty: the parser reports it
             guard bytes[i] == 0x3C, i + 1 < bytes.count, bytes[i + 1] != 0 else { throw OfficeLimitError.unsafeXML }
             if has("<?", at: i) {
+                if has("<?xml", at: i), let end = skip(past: "?>", from: i + 2) {
+                    // Only UTF-8 is screened above: another declared encoding would
+                    // make the parser switch decoders after the screen.
+                    let decl = String(decoding: bytes[i..<end], as: UTF8.self).lowercased()
+                    if let r = decl.range(of: "encoding") {
+                        let rest = decl[r.upperBound...]
+                        if let q = rest.firstIndex(where: { $0 == "\"" || $0 == "'" }) {
+                            let after = rest[rest.index(after: q)...]
+                            if let close = after.firstIndex(of: rest[q]), after[..<close] != "utf-8" { throw OfficeLimitError.unsafeXML }
+                        } else { throw OfficeLimitError.unsafeXML }
+                    }
+                }
                 guard let end = skip(past: "?>", from: i + 2) else { if truncated { throw OfficeLimitError.unsafeXML }; return }
                 i = end
             } else if has("<!--", at: i) {

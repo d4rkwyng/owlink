@@ -226,7 +226,12 @@ enum Fixtures {
         small.maxCells = 10
         let rows = (1...20).map { "<row r=\"\($0)\"><c r=\"A\($0)\"><v>1</v></c></row>" }.joined()
         #expect(throws: OfficeLimitError.tooLarge(.cells)) { try XLSXSheet.cells(Data(F.sheet(rows: rows).utf8), shared: [], limits: small) }
-        #expect(OfficeLimits.standard.maxCells == 2_000_000)
+        // And at the default (500,000), with real cells: 501 rows of 1,000 cells, one over.
+        let row = "<row>" + String(repeating: "<c><v>1</v></c>", count: 1_000) + "</row>"
+        let max = OfficeLimits.standard.maxCells
+        #expect(max == 500_000)
+        #expect(throws: OfficeLimitError.tooLarge(.cells)) { try F.csv(F.xlsx(sheet: F.sheet(rows: String(repeating: row, count: 500) + "<row><c><v>1</v></c></row>"))) }
+        #expect(try F.csv(F.xlsx(sheet: F.sheet(rows: String(repeating: row, count: 500)))).split(separator: "\n").count == 500)
     }
 
     @Test func sharedStringCountIsCapped() throws {
@@ -313,5 +318,121 @@ enum Fixtures {
             let url = try write(data, name, in: dir)
             try unchanged(url, name) { _ = ViewerPlan.plan(url: url) }
         }
+    }
+}
+
+/// The second review's findings (hostile attribute values, big files, the
+/// stored-size lie, encodings, the budget per read, and test gaps).
+@Suite(.offPool) struct OfficeLimitsReviewTests {
+    typealias F = Fixtures
+
+    private func oneRow(_ r: String) -> Data {
+        F.xlsx(sheet: F.sheet(rows: "<row r=\"\(r)\"><c><v>1</v></c></row>"))
+    }
+
+    @Test func hostileRowNumbersNeverTrap() throws {
+        // Int.min and 0 and negatives are "no row number": the row follows the last.
+        #expect(try F.csv(oneRow("-9223372036854775808")) == "1\n")
+        #expect(try F.csv(oneRow("0")) == "1\n")
+        #expect(try F.csv(oneRow("-1")) == "1\n")
+        // Int.max and anything past the cap are too large; a number that isn't an Int is no number.
+        #expect(throws: OfficeLimitError.tooLarge(.rows)) { try F.csv(oneRow("9223372036854775807")) }
+        #expect(throws: OfficeLimitError.tooLarge(.rows)) { try F.csv(oneRow("100001")) }
+        #expect(try F.csv(oneRow("99999999999999999999")) == "1\n")
+        #expect(try F.csv(oneRow("abc")) == "1\n")
+        // Cell references and shared-string indexes with huge numbers.
+        let cells = "<row r=\"1\"><c r=\"A99999999999999999999\"><v>1</v></c><c r=\"ZZZZ1\"><v>2</v></c><c t=\"s\"><v>9223372036854775807</v></c><c t=\"s\"><v>-9223372036854775808</v></c></row>"
+        #expect(try F.csv(F.xlsx(sheet: F.sheet(rows: cells), shared: "<sst \(F.ns)><si><t>a</t></si></sst>")) == "1,2\n")
+    }
+
+    @Test func aHugeFileIsRefusedBeforeItIsRead() throws {
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A sparse file one byte over 1 GiB that starts like a zip: no disk used, nothing may read it.
+        let big = dir.appendingPathComponent("huge.xlsx")
+        FileManager.default.createFile(atPath: big.path, contents: Data([0x50, 0x4B, 3, 4]))
+        let h = try FileHandle(forWritingTo: big)
+        try h.truncate(atOffset: UInt64(OfficeLimits.standard.maxFileBytes + 1))
+        try h.close()
+        #expect(throws: OfficeLimitError.tooLarge(.fileSize)) { try ZipArchive(url: big) }
+        #expect(throws: OfficeLimitError.tooLarge(.fileSize)) { try XLSXSheet.firstSheetCSV(url: big) }
+        #expect(throws: OfficeLimitError.tooLarge(.fileSize)) { try DocxText.text(url: big) }
+        // The sniffers use ZipArchive(url:) with try?, so a huge zip with no telling name is simply not Office.
+        let bare = dir.appendingPathComponent("download")
+        try FileManager.default.moveItem(at: big, to: bare)
+        #expect(DocumentKind.detect(url: bare) == .text)
+        #expect(OfficeFormat.detect(url: bare) == nil)
+        // A file at the limit (here a small custom one) is not refused.
+        var small = OfficeLimits()
+        small.maxFileBytes = 10
+        let ok = dir.appendingPathComponent("ok.xlsx")
+        try F.xlsx().write(to: ok)
+        #expect(throws: OfficeLimitError.tooLarge(.fileSize)) { try ZipArchive(url: ok, limits: small) }
+        #expect(try ZipArchive(url: ok).entries.count == 4)
+    }
+
+    @Test func aStoredEntryMustBeItsDeclaredSize() throws {
+        let liar = MiniZip.Part(name: "word/document.xml", data: Data(F.smallDocx.utf8), declaredSize: 5)
+        let zip = try ZipArchive(data: MiniZip.build([MiniZip.part("[Content_Types].xml", "<Types/>"), liar]))
+        #expect(throws: ZipArchive.ZipError.damaged) { try zip.contents(of: "word/document.xml") }
+        #expect(throws: ZipArchive.ZipError.damaged) { try DocxText.text(zip) }
+        // The compressed size counts toward the declared total even when the size says 0.
+        let hidden = (0..<2).map { MiniZip.Part(name: "m\($0)", data: Data(), declaredSize: 0) }
+        #expect(try ZipArchive(data: MiniZip.build(hidden)).entries.count == 2)
+    }
+
+    @Test func onlyUTF8DeclarationsAreRead() throws {
+        for enc in ["UTF-16", "utf-16le", "ISO-8859-1", "IBM037", "US-ASCII", ""] {
+            let body = "<?xml version=\"1.0\" encoding=\"\(enc)\"?>" + F.smallDocx.replacingOccurrences(of: "<?xml version=\"1.0\"?>", with: "")
+            #expect(throws: OfficeLimitError.unsafeXML) { try F.text(F.docx(body: body)) }
+        }
+        for enc in ["UTF-8", "utf-8", "Utf-8"] {
+            let body = "<?xml version=\"1.0\" encoding='\(enc)'?>" + F.smallDocx.replacingOccurrences(of: "<?xml version=\"1.0\"?>", with: "")
+            #expect(try F.text(F.docx(body: body)) == "Hello\n")
+        }
+        // No encoding declared is UTF-8 by definition.
+        #expect(try F.text(F.docx()) == "Hello\n")
+    }
+
+    @Test func theBudgetStartsAgainForEachRead() throws {
+        // A budget that holds one read of this workbook, not two.
+        let data = F.xlsx(shared: "<sst \(F.ns)><si><t>a</t></si></sst>")
+        var small = OfficeLimits()
+        small.maxInflatedBytes = F.workbook.utf8.count + F.rels.utf8.count + F.smallSheet.utf8.count + 80 + 70
+        let zip = try ZipArchive(data: data, limits: small)
+        for _ in 0..<3 { #expect(try XLSXSheet.firstSheetCSV(zip).csv == "1\n") }
+        let docx = try ZipArchive(data: F.docx(), limits: small)
+        for _ in 0..<3 { #expect(try DocxText.text(docx) == "Hello\n") }
+        // Within one read the budget still binds.
+        small.maxInflatedBytes = 10
+        let tight = try ZipArchive(data: data, limits: small)
+        #expect(throws: OfficeLimitError.self) { try XLSXSheet.firstSheetCSV(tight) }
+    }
+
+    @Test func prologTricksDoNotHideADoctype() throws {
+        let doctype = "<!DOCTYPE d [<!ENTITY x \"y\">]>"
+        let doc = F.smallDocx.replacingOccurrences(of: "<?xml version=\"1.0\"?>", with: "")
+        #expect(throws: OfficeLimitError.unsafeXML) { try F.text(F.docx(body: "\u{FEFF}" + doctype + doc)) }
+        #expect(throws: OfficeLimitError.unsafeXML) { try F.text(F.docx(body: "<?pi some data?>" + doctype + doc)) }
+        #expect(throws: OfficeLimitError.unsafeXML) { try F.text(F.docx(body: "\u{FEFF}<?xml version=\"1.0\"?><?pi x?><!-- c -->" + doctype + doc)) }
+        #expect(throws: OfficeLimitError.unsafeXML) { try SafeXML.screen(Data([0xEF, 0xBB, 0xBF]) + Data((doctype + doc).utf8)) }
+        // A BOM and a PI with no DOCTYPE are fine.
+        #expect(try F.text(F.docx(body: "\u{FEFF}<?pi x?>" + doc)) == "Hello\n")
+    }
+
+    @Test func duplicateEntryNames() throws {
+        // The first of two same-named parts is the one read; both count toward the totals.
+        let first = MiniZip.part("word/document.xml", F.smallDocx, deflate: true)
+        let second = MiniZip.part("word/document.xml", F.docxBody("<w:p><w:r><w:t>Second</w:t></w:r></w:p>"), deflate: true)
+        let both = MiniZip.build([MiniZip.part("[Content_Types].xml", "<Types/>"), first, second])
+        #expect(try ZipArchive(data: both).entries.count == 3)
+        #expect(try F.text(both) == "Hello\n")
+        let lies = (0..<2).map { _ in MiniZip.Part(name: "same.bin", data: Data("x".utf8), declaredSize: 300 << 20) }
+        #expect(throws: OfficeLimitError.tooLarge(.declaredTotalSize)) { try F.text(F.docx(extra: lies)) }
+        var tight = OfficeLimits()
+        tight.maxEntries = 2
+        let zip = try ZipArchive(data: both, limits: tight)
+        #expect(throws: OfficeLimitError.tooLarge(.entries)) { try DocxText.text(zip) }
     }
 }

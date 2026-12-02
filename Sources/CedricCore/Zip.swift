@@ -32,9 +32,20 @@ public struct ZipArchive: Sendable {
         init(_ n: Int) { left = n }
         var remaining: Int { lock.lock(); defer { lock.unlock() }; return left }
         func spend(_ n: Int) { lock.lock(); left -= n; lock.unlock() }
+        func reset(_ n: Int) { lock.lock(); left = n; lock.unlock() }
     }
 
+    /// Refuses a file over `limits.maxFileBytes` from its size alone, before
+    /// reading anything (the sniffing callers get the same check). The
+    /// whole file is then mapped, not read: only the parts asked for are
+    /// touched. Reading just the central directory through a FileHandle
+    /// would avoid mapping, but every entry read is a random access into
+    /// the file, and a mapped file of at most 1 GiB costs address space,
+    /// not memory.
     public init(url: URL, limits: OfficeLimits = .standard) throws {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limits.maxFileBytes {
+            throw OfficeLimitError.tooLarge(.fileSize)
+        }
         try self.init(data: Data(contentsOf: url, options: .mappedIfSafe), limits: limits)
     }
 
@@ -79,11 +90,14 @@ public struct ZipArchive: Sendable {
     /// The screen a reader runs before it inflates anything: the number of
     /// entries and the total of their declared sizes (a zip bomb says so
     /// in its directory; one that lies is stopped while inflating).
+    /// It also starts a new read: the inflate budget is whole again, so a
+    /// reader can be called twice on one archive.
     public func checkLimits() throws {
+        budget.reset(limits.maxInflatedBytes)
         guard entries.count <= limits.maxEntries else { throw OfficeLimitError.tooLarge(.entries) }
         var total = 0
         for e in entries {
-            total += e.size
+            total += max(e.size, e.compressedSize)
             guard total <= limits.maxDeclaredTotalBytes else { throw OfficeLimitError.tooLarge(.declaredTotalSize) }
         }
     }
@@ -103,12 +117,14 @@ public struct ZipArchive: Sendable {
         guard start + e.compressedSize <= n else { throw ZipError.damaged }
         guard e.size <= limits.maxPartBytes, e.compressedSize <= limits.maxPartBytes else { throw OfficeLimitError.tooLarge(.partSize) }
         guard e.size <= budget.remaining else { throw OfficeLimitError.tooLarge(.inflatedSize) }
-        let raw = data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + e.compressedSize))
+        let raw = data[(data.startIndex + start)..<(data.startIndex + start + e.compressedSize)] // a slice, not a copy
         switch e.method {
         case 0:
+            // A stored entry is its own size: a lie is a damaged file.
+            guard raw.count == e.size else { throw ZipError.damaged }
             guard raw.count <= budget.remaining else { throw OfficeLimitError.tooLarge(.inflatedSize) }
             budget.spend(raw.count)
-            return raw
+            return Data(raw)
         case 8:
             if e.size == 0 { return Data() }
             guard !raw.isEmpty else { throw ZipError.damaged }
@@ -123,7 +139,7 @@ public struct ZipArchive: Sendable {
     /// passes the entry's declared size (so a part that lies about its
     /// size can't grow past what was checked against the limits), and the
     /// output must be exactly that size.
-    private static func inflate(_ raw: Data, size: Int) throws -> Data {
+    private static func inflate(_ raw: Data.SubSequence, size: Int) throws -> Data {
         let chunk = 64 * 1024
         let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
         let placeholder = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
