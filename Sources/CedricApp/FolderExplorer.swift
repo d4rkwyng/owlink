@@ -9,8 +9,78 @@ import UniformTypeIdentifiers
 extension FolderSidebar {
     // MARK: Filter
 
+    /// ⌘F with the sidebar focused: the box shows and takes the focus.
     func focusFilter() {
+        filterVisibility.show()
+        updateFilterVisibility()
         window?.makeFirstResponder(filterField)
+    }
+
+    /// The header's magnifier button.
+    @objc func toggleFilter(_ sender: Any?) {
+        let shown = filterVisibility.toggle(hasText: !filterField.stringValue.isEmpty)
+        updateFilterVisibility()
+        if shown { window?.makeFirstResponder(filterField) } else if window?.firstResponder === filterField.currentEditor() || window?.firstResponder === filterField {
+            window?.makeFirstResponder(outline)
+        }
+    }
+
+    /// Shows or hides the box to match the state (and the text in it).
+    func updateFilterVisibility() {
+        let visible = filterVisibility.isVisible(hasText: !filterField.stringValue.isEmpty)
+        if filterField.isHidden == visible {
+            filterField.isHidden = !visible
+            needsLayout = true
+        }
+        filterToggle.state = visible ? .on : .off
+        filterToggle.setAccessibilityLabel(visible ? String(localized: "Hide Filter") : String(localized: "Show Filter"))
+    }
+
+    /// Esc in the box: the text goes, the box hides, the tree has the focus.
+    func escapeFilter() {
+        filterVisibility.escape()
+        clearFilter()
+        window?.makeFirstResponder(outline)
+    }
+
+    /// The row's item (a chain's head) of the selected row.
+    var selectedRowItem: FolderNode? {
+        let row = outline.selectedRow
+        return row >= 0 ? outline.item(atRow: row) as? FolderNode : nil
+    }
+
+    /// The row context menu's items as they stand for the selected row.
+    func contextMenuItems() -> [NSMenuItem] {
+        guard let m = outline.menu else { return [] }
+        menuNeedsUpdate(m)
+        return m.items
+    }
+
+    @objc func unfoldRow(_ sender: Any?) {
+        guard let head = ((sender as? NSMenuItem)?.representedObject as? FolderNode) ?? selectedRowItem, head.compactAction == .unfold else { return }
+        let wasExpanded = outline.isItemExpanded(head)
+        let chain = head.unfoldChain()
+        refreshRows(below: head)
+        if wasExpanded { bulkExpand { for n in chain { outline.expandItem(n) } } }
+        onChange?()
+    }
+
+    @objc func foldRow(_ sender: Any?) {
+        guard let node = ((sender as? NSMenuItem)?.representedObject as? FolderNode) ?? selectedRowItem, node.compactAction == .fold else { return }
+        let wasExpanded = outline.isItemExpanded(node)
+        _ = node.refoldChain()
+        refreshRows(below: node)
+        if wasExpanded { outline.expandItem(node) }
+        onChange?()
+    }
+
+    /// The rows from `node`'s parent row down, listed again from the model.
+    private func refreshRows(below node: FolderNode) {
+        let parent = node.parent
+        let item: Any? = (parent == nil || parent === shownRoot) ? nil : parent?.compactHead
+        if item == nil { outline.reloadData() } else { outline.reloadItem(item, reloadChildren: true) }
+        let row = outline.row(forItem: node)
+        if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false) }
     }
 
     /// Each keystroke in the filter field. The first one reads every name
@@ -21,6 +91,7 @@ extension FolderSidebar {
         let q = filterField.stringValue.trimmingCharacters(in: .whitespaces)
         filterStarted = ProcessInfo.processInfo.systemUptime
         filterGeneration += 1
+        updateFilterVisibility()
         if q.isEmpty { endFilter(); return }
         if let idx = filterIndex, !indexRefresh.isStale { runFilter(q, idx) } else { buildIndex() }
     }
@@ -148,6 +219,7 @@ extension FolderSidebar {
         filterField.stringValue = ""
         filterGeneration += 1
         endFilter()
+        updateFilterVisibility()
     }
 
     private func setFilterStatus(_ text: String?) {
@@ -179,6 +251,9 @@ extension FolderSidebar {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard control === filterField else { return false }
         switch selector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            escapeFilter()
+            return true
         case #selector(NSResponder.moveDown(_:)):
             window?.makeFirstResponder(outline)
             if outline.selectedRow < 0, outline.numberOfRows > 0 { outline.selectRowIndexes([firstFileRow() ?? 0], byExtendingSelection: false) }

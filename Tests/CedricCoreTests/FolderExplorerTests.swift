@@ -379,3 +379,98 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(FolderTrashPrompt.defaultsKey == "confirmMoveToTrash")
     }
 }
+
+@Suite struct FolderUnfoldTests {
+    @Test func unfoldIsOfferedOnFoldedRowsOnly() throws {
+        let root = model(["src/main/java/App.java", "docs/readme.md", "a/b/one.txt", "a/b/c/two.txt"])
+        let src = try #require(root.child(named: "src"))
+        #expect(src.compactAction == .unfold, "src/main/java is a folded row")
+        #expect(try #require(root.child(named: "docs")).compactAction == nil, "docs holds a file: not folded")
+        let a = try #require(root.child(named: "a"))
+        #expect(a.compactName == "a/b" && a.compactAction == .unfold)
+        #expect(try #require(root.descendant("a/b/c")).compactAction == nil, "c is a plain row")
+    }
+
+    @Test func unfoldSplitsTheChainIntoNestedRowsForThatRowOnly() throws {
+        let root = model(["src/main/java/App.java", "a/b/c/x.txt", "z.txt"])
+        let src = try #require(root.child(named: "src"))
+        let a = try #require(root.child(named: "a"))
+        let rows = src.unfoldChain()
+        #expect(rows.map(\.name) == ["src", "main", "java"])
+        #expect(src.compactName == "src" && src.compactTail === src)
+        let main = try #require(root.descendant("src/main"))
+        let java = try #require(root.descendant("src/main/java"))
+        #expect(!main.isCompactedAway && !java.isCompactedAway)
+        #expect(main.compactName == "main" && java.compactName == "java")
+        #expect(src.children?.map(\.name) == ["main"] && java.children?.map(\.name) == ["App.java"])
+        #expect(src.compactAction == .fold, "an unfolded row offers Fold, not Unfold")
+        #expect(a.compactName == "a/b/c", "the other folded rows stay folded")
+        #expect(a.compactAction == .unfold)
+    }
+
+    @Test func unfoldSurvivesARelisting() throws {
+        let root = model(["src/main/java/App.java"])
+        let src = try #require(root.child(named: "src"))
+        src.unfoldChain()
+        // The same listings again (FSEvents): nodes are kept, so is the state.
+        for n in [root, src, try #require(root.descendant("src/main"))] {
+            n.apply(FolderTree.sorted((n.children ?? []).map(\.entry)))
+        }
+        #expect(src.compactName == "src")
+    }
+
+    @Test func foldMergesTheChainBack() throws {
+        let root = model(["src/main/java/App.java"])
+        let src = try #require(root.child(named: "src"))
+        src.unfoldChain()
+        let merged = src.refoldChain()
+        #expect(merged.map(\.name) == ["main", "java"])
+        #expect(src.compactName == "src/main/java")
+        #expect(src.compactAction == .unfold)
+    }
+
+    @Test func aRowThatWasNeverFoldedOffersNeitherAction() throws {
+        let root = model(["docs/readme.md"])
+        let docs = try #require(root.child(named: "docs"))
+        #expect(docs.compactAction == nil)
+        let merged = docs.refoldChain()
+        #expect(merged.isEmpty && docs.compactAction == nil)
+    }
+}
+
+@Suite struct FolderFilterVisibilityTests {
+    @Test func theBoxIsHiddenByDefault() {
+        let v = FolderFilterVisibility()
+        #expect(!v.isVisible(hasText: false))
+    }
+
+    @Test func commandFShowsIt() {
+        var v = FolderFilterVisibility()
+        v.show()
+        #expect(v.isVisible(hasText: false))
+    }
+
+    @Test func theButtonTogglesIt() {
+        var v = FolderFilterVisibility()
+        let first = v.toggle(hasText: false)
+        #expect(first && v.isVisible(hasText: false))
+        let second = v.toggle(hasText: false)
+        #expect(!second && !v.isVisible(hasText: false))
+    }
+
+    @Test func textKeepsTheBoxVisibleEvenIfNotRequested() {
+        var v = FolderFilterVisibility()
+        #expect(v.isVisible(hasText: true))
+        let shown = v.toggle(hasText: true)
+        #expect(shown, "the button cannot hide a live filter")
+        #expect(v.isVisible(hasText: true))
+    }
+
+    @Test func escapeHidesIt() {
+        var v = FolderFilterVisibility()
+        v.show()
+        v.escape()
+        #expect(!v.isVisible(hasText: false), "Esc clears the text (the caller) and hides the box")
+        #expect(v == FolderFilterVisibility())
+    }
+}

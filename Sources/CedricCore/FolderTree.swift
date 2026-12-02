@@ -373,6 +373,11 @@ public final class FolderNode {
     public var isLoading = false
     /// The folder couldn't be read (permissions); shown empty.
     public var loadError: String?
+    /// The user unfolded this folder's chain (0.6.4): its single child
+    /// folder keeps its own row instead of folding into this one. Kept on
+    /// the node, so it lasts as long as the tree does (a relisting keeps
+    /// nodes); a new session folds again.
+    public var keepsChildSeparate = false
 
     public init(url: URL, entry: FolderEntry, parent: FolderNode? = nil) {
         self.url = url

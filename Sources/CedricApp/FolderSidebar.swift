@@ -420,6 +420,9 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     var onMove: (([FolderMove.Step]) -> Void)?
     /// The filter field (0.6.4) and what it shows.
     let filterField = NSSearchField()
+    /// Hidden until ⌘F (sidebar focused) or the header's magnifier button.
+    var filterVisibility = FolderFilterVisibility()
+    let filterToggle = NSButton()
     let filterStatus = NSTextField(labelWithString: "")
     /// The filter's tree while the field has text; nil shows the folder.
     var filterResult: FolderFilterResult?
@@ -547,6 +550,17 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         filterField.action = #selector(filterChanged(_:))
         filterField.delegate = self
         filterField.identifier = .init("folder-filter")
+        filterField.isHidden = true
+        let filterLabel = String(localized: "Filter Files")
+        filterToggle.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: filterLabel)
+        filterToggle.imagePosition = .imageOnly
+        filterToggle.setButtonType(.pushOnPushOff)
+        filterToggle.isBordered = false
+        filterToggle.target = self
+        filterToggle.action = #selector(toggleFilter(_:))
+        filterToggle.identifier = .init("folder-filter-toggle")
+        filterToggle.toolTip = String(localized: "Show or hide the filter (⌘F)")
+        filterToggle.setAccessibilityLabel(String(localized: "Show Filter"))
         filterStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         filterStatus.textColor = .secondaryLabelColor
         filterStatus.lineBreakMode = .byTruncatingTail
@@ -554,6 +568,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         addSubview(title)
         addSubview(actions)
         addSubview(close)
+        addSubview(filterToggle)
         addSubview(scroll)
         addSubview(filterStatus)
         addSubview(filterField)
@@ -565,10 +580,11 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         close?.frame = NSRect(x: bounds.width - 26, y: 5, width: 20, height: 20)
         let actions = subviews.first { $0.identifier?.rawValue == "folder-actions" }
         actions?.frame = NSRect(x: bounds.width - 50, y: 5, width: 20, height: 20)
-        title.frame = NSRect(x: 10, y: 7, width: max(0, bounds.width - 64), height: 16)
+        filterToggle.frame = NSRect(x: bounds.width - 74, y: 5, width: 20, height: 20)
+        title.frame = NSRect(x: 10, y: 7, width: max(0, bounds.width - 88), height: 16)
         // The filter field at the bottom, as in Xcode's navigators; a status
         // line above it only while filtering.
-        let fieldH: CGFloat = 22, bottom: CGFloat = fieldH + 12
+        let fieldH: CGFloat = filterField.isHidden ? 0 : 22, bottom: CGFloat = filterField.isHidden ? 6 : fieldH + 12
         let statusH: CGFloat = filterStatus.isHidden ? 0 : 18
         filterField.frame = NSRect(x: 8, y: bounds.height - fieldH - 6, width: max(0, bounds.width - 16), height: fieldH)
         filterStatus.frame = NSRect(x: 10, y: bounds.height - bottom - statusH, width: max(0, bounds.width - 20), height: statusH)
@@ -992,6 +1008,14 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         }
         add(String(localized: "New File…"), #selector(newFile(_:)))
         add(String(localized: "New Folder…"), #selector(newFolder(_:)))
+        if let head = selectedRowItem, let action = head.compactAction {
+            switch action {
+            case .unfold: add(String(localized: "Unfold"), #selector(unfoldRow(_:)))
+            case .fold: add(String(localized: "Fold"), #selector(foldRow(_:)))
+            }
+            menu.items.last?.representedObject = head
+            menu.addItem(.separator())
+        }
         if let n {
             add(String(localized: "Rename"), #selector(renameItem(_:)))
             add(FolderTrashPrompt.menuTitle(confirms: Settings.shared.confirmMoveToTrash), #selector(trashItem(_:)))

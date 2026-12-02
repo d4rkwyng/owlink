@@ -20,7 +20,7 @@ extension FolderNode {
     /// link stays its own row so the loop guard keeps its message).
     public var isCompactedAway: Bool {
         guard let p = parent, p.parent != nil, isDirectory, !entry.isSymlink, loadError == nil,
-              !p.entry.isSymlink, p.loadError == nil,
+              !p.entry.isSymlink, p.loadError == nil, !p.keepsChildSeparate,
               let siblings = p.children, siblings.count == 1, siblings[0] === self else { return false }
         return true
     }
@@ -61,5 +61,50 @@ extension FolderNode {
     public var foldsChild: Bool {
         guard let c = children, c.count == 1 else { return false }
         return c[0].isCompactedAway
+    }
+}
+
+/// Per-row Unfold / Fold (0.6.4). There is no global compact-folders
+/// switch: every chain folds by default and the user unfolds single rows.
+extension FolderNode {
+    /// What the row's context menu offers for this row (the row's item,
+    /// a chain head): Unfold on a folded row, Fold on a row the user
+    /// unfolded whose child would fold again, nothing otherwise.
+    public enum CompactAction: Equatable, Sendable { case unfold, fold }
+
+    public var compactAction: CompactAction? {
+        if foldsChild { return .unfold }
+        if keepsChildSeparate, let c = children, c.count == 1, c[0].isDirectory, !c[0].entry.isSymlink,
+           c[0].loadError == nil, !entry.isSymlink, loadError == nil, parent != nil {
+            return .fold
+        }
+        return nil
+    }
+
+    /// Splits this row's chain into one row per folder (the chain's
+    /// folders but the deepest keep their child separate). Returns the
+    /// folders that now have a row, this one first. Other rows are not
+    /// touched.
+    @discardableResult
+    public func unfoldChain() -> [FolderNode] {
+        let chain = compactChain
+        for n in chain.dropLast() { n.keepsChildSeparate = true }
+        return chain
+    }
+
+    /// Folds this row back: the unfolded run below it (folders that keep
+    /// their one child separate) merges into this row again. Returns the
+    /// folders that lost their own row.
+    @discardableResult
+    public func refoldChain() -> [FolderNode] {
+        var out: [FolderNode] = []
+        var n = self
+        while n.keepsChildSeparate {
+            n.keepsChildSeparate = false
+            guard let c = n.children, c.count == 1 else { break }
+            n = c[0]
+            out.append(n)
+        }
+        return out
     }
 }
