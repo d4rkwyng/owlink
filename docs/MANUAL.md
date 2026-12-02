@@ -155,12 +155,15 @@ Terminal window at the file's folder. All three are off for an untitled tab.
 - Rows show Finder's icons. A folder that holds only another folder is
   one row, `src/main/java`; its menu commands (New File, Rename, Move to
   Trash…) act on the last folder of the row, the one whose files are
-  listed under it.
-- **Filter**: type in the field at the bottom of the sidebar (or press
-  ⌘F in the tree) to show only the files and folders whose names contain
-  the text, with the folders above them; case and accents don't matter,
-  and text with a `/` matches the path below the folder. Return opens the
-  first file, ↓ moves into the tree, Esc clears it.
+  listed under it. Its menu's **Unfold** splits it into separate rows
+  for the session, and **Fold** joins them again.
+- **Filter**: press ⌘F in the tree, or click the magnifier in the
+  sidebar header, to show the filter box. Type to show only the files and
+  folders whose names contain the text, with the folders above them; case
+  and accents don't matter, and text with a `/` matches the path below
+  the folder. Return opens the first file, ↓ moves into the tree, and Esc
+  clears the box, hides it and returns to the tree. The box stays while it
+  holds text.
 - **Drag** rows onto a folder to move them (⌥ copies), drop files from
   Finder to copy them in (⌘ moves), or drag a row out to another app.
   Tabs follow moved files, unsaved edits and all.
