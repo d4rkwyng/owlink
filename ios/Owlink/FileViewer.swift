@@ -132,7 +132,17 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     /// Stops the file access once the viewer is gone.
     func close() {
+        recognition.cancel()
         dismiss(animated: true) { [scope] in scope.stop() }
+    }
+
+    /// Leaving the viewer (popped, or its sheet dismissed) stops a running
+    /// scan recognition; it would otherwise run on for up to 200 pages.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            recognition.cancel()
+        }
     }
 
     // MARK: Menu
@@ -325,8 +335,14 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         }
     }
 
-    private var recognitionTask: Task<Void, Never>?
-    private var recognitionAlert: UIAlertController?
+    /// The running scan recognition. Cancelled on Cancel, on leaving the
+    /// viewer, and when the viewer is freed (the handle's own deinit).
+    let recognition = RecognitionHandle()
+    /// The in-view "Recognising text, page N of M" strip with its Cancel.
+    /// Not a modal alert: an alert still animating in when a short scan
+    /// finished swallowed the dismiss, and the result never appeared.
+    private(set) var recognitionStrip: UIView?
+    private let recognitionLabel = UILabel()
 
     private func openPDFAsText(url: URL) {
         let task = Task.detached(priority: .userInitiated) { [weak self] in
@@ -335,54 +351,66 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
             }
             await MainActor.run { self?.finishPDF(outcome, url: url) }
         }
-        recognitionTask = task
+        recognition.set(task)
     }
 
-    /// "Recognising text, page N of M" with a Cancel, shown once recognition starts
-    /// (a PDF with a text layer never gets here).
+    /// Shown once recognition starts (a PDF with a text layer never gets here).
     private func showRecognitionProgress(done: Int, total: Int) {
-        guard isExtracting, done < total else { return }
-        let message = String(localized: "Recognising text, page \(done + 1) of \(total)")
-        if let alert = recognitionAlert {
-            alert.message = message
-            return
-        }
-        let alert = UIAlertController(title: String(localized: "Scanned PDF"), message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
-            self?.recognitionTask?.cancel()
+        guard isExtracting, recognition.isRunning, done < total else { return }
+        recognitionLabel.text = String(localized: "Recognising text, page \(done + 1) of \(total)")
+        guard recognitionStrip == nil else { return }
+
+        recognitionLabel.font = .preferredFont(forTextStyle: .subheadline)
+        recognitionLabel.adjustsFontForContentSizeCategory = true
+        recognitionLabel.numberOfLines = 0
+        recognitionLabel.accessibilityIdentifier = "viewer.ocr.progress"
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.startAnimating()
+        let cancel = UIButton(type: .system, primaryAction: UIAction(title: String(localized: "Cancel")) { [weak self] _ in
+            self?.recognition.cancel()
         })
-        recognitionAlert = alert
-        if viewIfLoaded?.window != nil { present(alert, animated: true) }
+        cancel.accessibilityIdentifier = "viewer.ocr.cancel"
+        cancel.setContentHuggingPriority(.required, for: .horizontal)
+        cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = UIStackView(arrangedSubviews: [spinner, recognitionLabel, cancel])
+        row.axis = .horizontal
+        row.spacing = 10
+        row.alignment = .center
+        row.isLayoutMarginsRelativeArrangement = true
+        row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+        row.backgroundColor = .secondarySystemBackground
+        row.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            row.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        recognitionStrip = row
     }
 
     private func finishPDF(_ outcome: PDFTextOutcome, url: URL) {
-        recognitionTask = nil
-        let finish = { [weak self] in
-            guard let self else { return }
-            self.recognitionAlert = nil
-            self.isExtracting = false
-            self.updateMenu()
-            let name = url.lastPathComponent
-            switch outcome {
-            case .text(let t): self.pushText(t, url: url, note: nil)
-            case .recognised(let r):
-                var note = String(localized: "Text recognised from scanned pages, may contain errors.")
-                if r.truncated {
-                    note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
-                }
-                self.pushText(r.text, url: url, note: note)
-            case .cancelled: break
-            case .unreadable: self.showTextProblem(String(localized: "“\(name)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
-            case .locked: self.showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
-            case .noPages: self.showTextProblem(String(localized: "“\(name)” has no pages."))
-            case .noTextLayer: self.showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
-            case .nothingRecognised: self.showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognised on its pages."))
+        recognition.set(nil)
+        recognitionStrip?.removeFromSuperview()
+        recognitionStrip = nil
+        isExtracting = false
+        updateMenu()
+        let name = url.lastPathComponent
+        switch outcome {
+        case .text(let t): pushText(t, url: url, note: nil)
+        case .recognised(let r):
+            var note = String(localized: "Text recognised from scanned pages, may contain errors.")
+            if r.truncated {
+                note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
             }
-        }
-        if let alert = recognitionAlert, alert.presentingViewController != nil {
-            alert.dismiss(animated: false, completion: finish)
-        } else {
-            finish()
+            pushText(r.text, url: url, note: note)
+        case .cancelled: break
+        case .unreadable: showTextProblem(String(localized: "“\(name)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
+        case .locked: showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
+        case .noPages: showTextProblem(String(localized: "“\(name)” has no pages."))
+        case .noTextLayer: showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
+        case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognised on its pages."))
         }
     }
 
@@ -452,4 +480,33 @@ final class ReadOnlyTextController: UIViewController {
             textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
+}
+
+/// Holds the scan-recognition task so it can be cancelled from anywhere,
+/// including after its viewer is gone: dropping the handle cancels the task.
+final class RecognitionHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+
+    func set(_ new: Task<Void, Never>?) {
+        lock.lock(); task = new; lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock(); let t = task; task = nil; lock.unlock()
+        t?.cancel()
+    }
+
+    var isRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return task != nil
+    }
+
+    /// The `task` it holds, for tests.
+    var current: Task<Void, Never>? {
+        lock.lock(); defer { lock.unlock() }
+        return task
+    }
+
+    deinit { task?.cancel() }
 }

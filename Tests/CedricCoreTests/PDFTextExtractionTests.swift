@@ -206,6 +206,24 @@ import PDFKit
         #expect(started.value < 4)
     }
 
+    @Test func cancellingALongScanReturnsPromptly() async throws {
+        let url = try write(scannedPDF(pages: (1...30).map { ["Page \($0)"] }), "thirty.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let started = Locked<Int>(0)
+        let task = Task.detached {
+            await PDFTextExtraction.extractRecognising(url: url) { done, _ in started.set(done + 1) }
+        }
+        while started.value == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        task.cancel()
+        let outcome = await task.value
+        let took = clock.now - start
+        #expect(outcome == .cancelled)
+        #expect(started.value <= 2, "stops at the next page boundary")
+        #expect(took < .seconds(5), "took \(took)")
+    }
+
     @Test func alreadyCancelledTaskReadsNoPages() async throws {
         let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "two.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

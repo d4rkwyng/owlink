@@ -175,9 +175,86 @@ final class FileViewerTests: XCTestCase {
         }
         let viewer = show(try write("scan.pdf", data))
         viewer.openAsText()
-        for _ in 0..<100 where viewer.failure == nil { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertTrue(viewer.failure?.contains("no text layer") == true, "got \(viewer.failure ?? "nil")")
+        // No text layer, so recognition runs; a plain picture has no words.
+        for _ in 0..<400 where viewer.failure == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(viewer.failure?.contains("no text could be recognised") == true,
+                      "got \(viewer.failure ?? "nil"), extracting \(viewer.isExtracting), presented \(String(describing: viewer.presentedViewController))")
         XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
+    }
+
+    /// A scan of `pages` pages, each a picture of large text (no text layer).
+    private func scannedPDF(pages: Int) throws -> URL {
+        let page = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            for n in 1...pages {
+                let picture = UIGraphicsImageRenderer(size: page.size).image { _ in
+                    UIColor.white.setFill(); UIRectFill(CGRect(origin: .zero, size: page.size))
+                    "Owl page \(n)".draw(at: CGPoint(x: 40, y: 300), withAttributes: [.font: UIFont.systemFont(ofSize: 64)])
+                }
+                ctx.beginPage()
+                picture.draw(in: page)
+            }
+        }
+        return try write("long-scan.pdf", data)
+    }
+
+    /// Popping the viewer stops a running recognition promptly, rather than
+    /// letting it read the rest of a long scan in the background.
+    func testLeavingTheViewerCancelsRecognition() async throws {
+        let url = try scannedPDF(pages: 40)
+        let plan = ViewerPlan.plan(url: url)
+        let viewer = FileViewerController(url: url, plan: plan, scope: SecurityScope(url))
+        let nav = UINavigationController(rootViewController: UIViewController())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        windows.append(window)
+        nav.pushViewController(viewer, animated: false)
+        window.layoutIfNeeded()
+        viewer.openAsText()
+        let task = try XCTUnwrap(viewer.recognition.current, "recognition should be running")
+        for _ in 0..<100 where viewer.recognitionStrip == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNotNil(viewer.recognitionStrip?.superview, "the progress strip shows while pages are read")
+        nav.popViewController(animated: false)
+        window.layoutIfNeeded()
+        let start = ContinuousClock.now
+        await task.value
+        let took = ContinuousClock.now - start
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertFalse(viewer.recognition.isRunning)
+        XCTAssertLessThan(took, .seconds(5), "40 pages were left unread, so the task must stop within about a page")
+    }
+
+    /// A short scan: the progress strip goes away and the recognised text
+    /// opens with the "may contain errors" note above it.
+    func testScannedPDFOpensRecognisedTextWithANote() async throws {
+        let viewer = show(try scannedPDF(pages: 2))
+        viewer.openAsText()
+        var text: ReadOnlyTextController?
+        for _ in 0..<400 {
+            text = viewer.navigationController?.topViewController as? ReadOnlyTextController
+            if text != nil || viewer.failure != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let shown = try XCTUnwrap(text, "got \(viewer.failure ?? "nothing")")
+        shown.loadViewIfNeeded()
+        XCTAssertTrue(shown.textView.text.contains("Owl page 1"), shown.textView.text)
+        XCTAssertTrue(shown.textView.text.contains("Owl page 2"), shown.textView.text)
+        XCTAssertTrue(shown.noteLabel.text?.contains("may contain errors") == true)
+        XCTAssertNil(viewer.recognitionStrip)
+        XCTAssertFalse(viewer.isExtracting)
+    }
+
+    /// Dropping the handle (the viewer being freed) cancels its task.
+    func testDroppingTheRecognitionHandleCancelsItsTask() async throws {
+        var handle: RecognitionHandle? = RecognitionHandle()
+        let task = Task.detached {
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        handle?.set(task)
+        handle = nil
+        await task.value
+        XCTAssertTrue(task.isCancelled)
     }
 
     // MARK: Read-only proof
