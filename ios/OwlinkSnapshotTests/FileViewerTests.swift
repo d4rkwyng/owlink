@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import QuickLook
 import CedricCore
 
 /// The read-only file viewers (PDF, image, Office, .xlsx): what opens
@@ -45,6 +46,32 @@ final class FileViewerTests: XCTestCase {
             ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
         }
         return try write("photo.png", data)
+    }
+
+    /// A zip of `count` tiny stored parts (named like the Office parts first): over the viewers' entry cap.
+    private func zipWithManyEntries(_ count: Int, first: [String]) -> Data {
+        func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+        func u32(_ v: Int) -> [UInt8] { u16(v & 0xFFFF) + u16((v >> 16) & 0xFFFF) }
+        var out = Data(), central = Data()
+        let names = first + (0..<count).map { "media/f\($0).bin" }
+        for name in names {
+            let n = Array(name.utf8), body: [UInt8] = [0x78]
+            let offset = out.count
+            out.append(contentsOf: u32(0x0403_4B50) + u16(20) + u16(0) + u16(0) + u16(0) + u16(0x21) + u32(0) + u32(1) + u32(1) + u16(n.count) + u16(0) + n + body)
+            central.append(contentsOf: u32(0x0201_4B50) + u16(20) + u16(20) + u16(0) + u16(0) + u16(0) + u16(0x21) + u32(0) + u32(1) + u32(1)
+                           + u16(n.count) + u16(0) + u16(0) + u16(0) + u16(0) + u32(0) + u32(offset) + n)
+        }
+        let cd = out.count
+        out.append(central)
+        out.append(contentsOf: u32(0x0605_4B50) + u16(0) + u16(0) + u16(names.count) + u16(names.count) + u32(central.count) + u32(cd) + u16(0))
+        return out
+    }
+
+    /// Writes with a modification date long ago, so any rewrite shows.
+    private func writeOld(_ name: String, _ data: Data) throws -> URL {
+        let url = try write(name, data)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: url.path)
+        return url
     }
 
     private func show(_ url: URL) -> FileViewerController {
@@ -126,5 +153,96 @@ final class FileViewerTests: XCTestCase {
         let viewer = show(try pdf())
         XCTAssertTrue(viewer.plan.canOpenAsText)
         XCTAssertNotNil(viewer.navigationItem.rightBarButtonItem)
+    }
+
+    // MARK: Read-only proof
+
+    /// Every way into a viewer, for every viewer type: the grid, "Open as
+    /// Text" (docx, pdf) and Quick Look. Afterwards the source has the
+    /// same bytes and the same modification date, and nothing sits beside it.
+    func testEveryViewerPathLeavesBytesAndModificationDateAlone() async throws {
+        let want = Date(timeIntervalSince1970: 1_000_000_000)
+        let files: [URL] = [
+            try writeOld("budget.xlsx", XCTUnwrap(Data(base64Encoded: Self.xlsxBase64))),
+            try writeOld("letter.docx", XCTUnwrap(Data(base64Encoded: Self.docxBase64))),
+            try writeOld("paper.pdf", Data(contentsOf: try pdf())),
+            try writeOld("photo.png", Data(contentsOf: try png())),
+        ]
+        let listing = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        for url in files {
+            let before = try stamp(url)
+            XCTAssertEqual(before.1, want, "\(url.lastPathComponent) fixture date")
+            let viewer = show(url)
+            try await Task.sleep(for: .milliseconds(600))
+            if viewer.plan.primary == .sheetGrid {
+                for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertGreaterThan(viewer.grid?.renders ?? 0, 0, "\(url.lastPathComponent) grid rendered")
+            }
+            if viewer.plan.canOpenAsText {
+                viewer.openAsText()
+                for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                XCTAssertTrue(viewer.navigationController?.topViewController is ReadOnlyTextController, "\(url.lastPathComponent) text view")
+                viewer.navigationController?.popViewController(animated: false)
+            }
+            viewer.presentQuickLook()
+            try await Task.sleep(for: .milliseconds(600))
+            viewer.close()
+            try await Task.sleep(for: .milliseconds(300))
+            let after = try stamp(url)
+            XCTAssertEqual(after.0, before.0, "\(url.lastPathComponent) bytes")
+            XCTAssertEqual(after.1, want, "\(url.lastPathComponent) modification date")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), listing, "no sidecar files")
+    }
+
+    /// Quick Look is the viewer's own delegate, and the delegate turns
+    /// editing and markup off, for the embedded and the presented controller.
+    func testQuickLookEditingIsDisabled() async throws {
+        for url in [try docx(), try pdf(), try png(), try xlsx()] {
+            let viewer = show(url)
+            try await Task.sleep(for: .milliseconds(300))
+            viewer.presentQuickLook()
+            try await Task.sleep(for: .milliseconds(300))
+            var controllers: [QLPreviewController] = []
+            if let embedded = viewer.quickLook { controllers.append(embedded) }
+            if let presented = viewer.presentedViewController as? QLPreviewController { controllers.append(presented) }
+            XCTAssertFalse(controllers.isEmpty, url.lastPathComponent)
+            for ql in controllers {
+                let delegate = try XCTUnwrap(ql.delegate, url.lastPathComponent)
+                XCTAssertTrue(delegate === viewer, url.lastPathComponent)
+                XCTAssertEqual(delegate.previewController?(ql, editingModeFor: url as NSURL), .disabled, url.lastPathComponent)
+            }
+            XCTAssertEqual(viewer.previewController(QLPreviewController(), editingModeFor: url as NSURL), .disabled)
+        }
+    }
+
+    // MARK: Limits
+
+    func testOversizedWorkbookSaysTooLargeAndOffersQuickLook() async throws {
+        let url = try writeOld("huge.xlsx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["xl/workbook.xml"]))
+        let before = try stamp(url)
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.tooLarge, .tooLarge(.entries))
+        XCTAssertTrue(viewer.banner.text?.contains("too large to preview") ?? false, viewer.banner.text ?? "nil")
+        XCTAssertTrue(viewer.banner.text?.contains("Quick Look") ?? false)
+        XCTAssertNotNil(viewer.navigationItem.rightBarButtonItem, "the Open in Quick Look menu is still there")
+        let alert = try XCTUnwrap(viewer.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Open in Quick Look", "Not Now"])
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
+    }
+
+    func testOversizedDocxOpenAsTextSaysTooLarge() async throws {
+        let url = try writeOld("huge.docx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["word/document.xml"]))
+        let viewer = show(url)
+        viewer.openAsText()
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.tooLarge, .tooLarge(.entries))
+        XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
+        XCTAssertTrue(viewer.presentedViewController is UIAlertController)
     }
 }

@@ -68,11 +68,14 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     let url: URL
     let plan: ViewerPlan
     private let scope: SecurityScope
-    private var quickLook: QLPreviewController?
+    private(set) var quickLook: QLPreviewController?
     private(set) var grid: CSVPreviewController?
     let banner = UILabel()
     /// Why the sheet or the text couldn't be read (tests, VoiceOver).
     private(set) var failure: String?
+    /// Set when the file went past `OfficeLimits` (or has a DTD): the
+    /// viewer said "too large to preview" and offered Quick Look.
+    private(set) var tooLarge: OfficeLimitError?
     private(set) var isExtracting = false
 
     init(url: URL, plan: ViewerPlan, scope: SecurityScope) {
@@ -165,7 +168,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     }
 
     /// The sheet's "Open in Quick Look": over the grid, with its own Done.
-    private func presentQuickLook() {
+    func presentQuickLook() {
         let ql = QLPreviewController()
         ql.dataSource = self
         ql.delegate = self
@@ -219,6 +222,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 case .success(let sheet):
                     self.banner.text = String(localized: "Converted from Excel, read-only: the first sheet, “\(sheet.name)”. The original file isn’t changed.")
                     self.grid?.render(text: sheet.csv as NSString, fileName: "sheet.csv", large: false, sourceGeneration: 0, scrollFraction: 0)
+                case .failure(let error as OfficeLimitError):
+                    self.banner.text = self.showTooLarge(error)
                 case .failure(let error):
                     let text = String(localized: "“\(url.lastPathComponent)”’s first sheet couldn’t be read (\(String(describing: error))). Open in Quick Look instead.")
                     self.failure = text
@@ -226,6 +231,26 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 }
             }
         }
+    }
+
+    /// "Too large to preview", with Open in Quick Look; returns the message.
+    @discardableResult
+    private func showTooLarge(_ error: OfficeLimitError) -> String {
+        tooLarge = error
+        let name = url.lastPathComponent
+        let message: String
+        switch error {
+        case .tooLarge:
+            message = String(localized: "“\(name)” is too large to preview here (\(String(describing: error))). Open in Quick Look instead.")
+        case .unsafeXML:
+            message = String(localized: "“\(name)” can’t be previewed here: \(String(describing: error)). Open in Quick Look instead.")
+        }
+        failure = message
+        let a = UIAlertController(title: String(localized: "Too large to preview"), message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Open in Quick Look"), style: .default) { [weak self] _ in self?.presentQuickLook() })
+        a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel))
+        if viewIfLoaded?.window != nil { present(a, animated: true) }
+        return message
     }
 
     private func applyTheme() {
@@ -244,13 +269,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         let url = url, isPDF = plan.isPDF
         DispatchQueue.global(qos: .userInitiated).async {
-            let text: String? = isPDF
-                ? PDFDocument(url: url)?.string.map(PDFText.normalize)
-                : try? DocxText.text(url: url)
+            let (text, limit): (String?, OfficeLimitError?) = {
+                if isPDF { return (PDFDocument(url: url)?.string.map(PDFText.normalize), nil) }
+                do { return (try DocxText.text(url: url), nil) } catch let e as OfficeLimitError { return (nil, e) } catch { return (nil, nil) }
+            }()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.isExtracting = false
                 self.updateMenu()
+                if let limit {
+                    self.showTooLarge(limit)
+                    return
+                }
                 guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     let message = String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out.")
                     self.failure = message

@@ -57,16 +57,16 @@ import Testing
             #expect(kind == row.kind, "\(row.name) kind \(kind)")
             let office = kind == .office ? OfficeFormat.detect(prefix: row.bytes, fileName: row.name) : nil
             let plan = ViewerPlan.plan(kind: kind, office: office, prefix: row.bytes)
-            #expect(plan.kind == DocumentKind.detect(prefix: row.bytes, fileName: row.name), row.name)
+            #expect(plan.kind == DocumentKind.detect(prefix: row.bytes, fileName: row.name), "\(row.name)")
             #expect(plan.primary == row.primary, "\(row.name) primary \(plan.primary)")
             #expect(plan.canOpenAsText == row.asText, "\(row.name) as text")
             // The Mac's rule for "Open Sheet as CSV".
-            #expect((plan.primary == .sheetGrid) == (office == .spreadsheet && OfficeFormat.isZip(row.bytes)), row.name)
+            #expect((plan.primary == .sheetGrid) == (office == .spreadsheet && OfficeFormat.isZip(row.bytes)), "\(row.name)")
         }
     }
 
     @Test func onlyTextKindsReachTheEditor() {
-        for row in Self.table where row.primary == .editor { #expect(row.kind == .text, row.name) }
-        for row in Self.table where row.kind != .text { #expect(row.primary != .editor, row.name) }
+        for row in Self.table where row.primary == .editor { #expect(row.kind == .text, "\(row.name)") }
+        for row in Self.table where row.kind != .text { #expect(row.primary != .editor, "\(row.name)") }
     }
 }

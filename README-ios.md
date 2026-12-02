@@ -17,6 +17,18 @@ in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
 
+## On the viewers branch (not yet in a build)
+
+- Files the editor can't edit open in read-only viewers: PDFs, images,
+  Office and iWork documents and certificates in Quick Look (editing and
+  markup off); an `.xlsx` as its first sheet in the CSV grid; "Open as
+  Text" for a `.docx` and a PDF. The source file is never written (bytes
+  and modification date are tested). `.xlsx` and `.docx` are read under
+  `OfficeLimits` (entries, sizes, XML depth, sheet rows and columns, no
+  DTDs); past a limit the viewer says "Too large to preview" and offers
+  Quick Look. Code: `ViewerPlan.swift`, `OfficeLimits.swift`,
+  `ios/Owlink/FileViewer.swift`.
+
 ## New in 0.6.3 (19)
 
 Build 19 is the 0.6.0 parity work below, shared code up to Mac Owlink

@@ -76,7 +76,7 @@ public struct ViewerPlan: Equatable, Sendable {
 
 /// Plain text out of a `.docx`: the paragraphs of `word/document.xml`, one
 /// per line (tabs and line breaks kept), read with ZipArchive and
-/// XMLParser. This is "Open as Text" on iOS, where NSAttributedString
+/// XMLParser, under `OfficeLimits` (untrusted input). This is "Open as Text" on iOS, where NSAttributedString
 /// cannot read Office documents.
 public enum DocxText {
     public enum DocxError: Error, Equatable { case noDocument }
@@ -86,28 +86,32 @@ public enum DocxText {
     }
 
     public static func text(_ zip: ZipArchive) throws -> String {
+        try zip.checkLimits()
         guard zip.entry("word/document.xml") != nil else { throw DocxError.noDocument }
-        return PDFText.normalize(paragraphs(try zip.contents(of: "word/document.xml")))
+        return PDFText.normalize(try paragraphs(try zip.contents(of: "word/document.xml"), limits: zip.limits))
     }
 
-    /// The text of a WordprocessingML body.
+    /// The text of a WordprocessingML body (empty when past the limits;
+    /// `paragraphs(_:limits:)` throws `OfficeLimitError` instead).
     public static func paragraphs(_ xml: Data) -> String {
-        let d = Parser()
-        let p = XMLParser(data: xml)
-        p.delegate = d
-        p.parse()
+        (try? paragraphs(xml, limits: .standard)) ?? ""
+    }
+
+    public static func paragraphs(_ xml: Data, limits: OfficeLimits) throws -> String {
+        let d = Parser(limits: limits)
+        try SafeXML.parse(xml, with: d)
         var out = d.text
         while out.hasSuffix("\n\n") { out.removeLast() }
         return out
     }
 
-    private final class Parser: NSObject, XMLParserDelegate {
-        var text = ""
+    private final class Parser: GuardedXMLDelegate {
+        var text = "" { didSet { if text.utf8.count > limits.maxTextCharacters { fail(.text) } } }
         private var inT = false
 
         private func local(_ name: String) -> String { name.split(separator: ":").last.map(String.init) ?? name }
 
-        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+        override func start(_ name: String, _ attributes: [String: String]) {
             switch local(name) {
             case "t": inT = true
             case "tab": text += "\t"
@@ -116,7 +120,7 @@ public enum DocxText {
             }
         }
 
-        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        override func end(_ name: String) {
             switch local(name) {
             case "t": inT = false
             case "p": text += "\n"
@@ -124,6 +128,6 @@ public enum DocxText {
             }
         }
 
-        func parser(_ parser: XMLParser, foundCharacters string: String) { if inT { text += string } }
+        override func characters(_ string: String) { if inT { text += string } }
     }
 }

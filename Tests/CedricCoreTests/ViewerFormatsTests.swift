@@ -360,6 +360,7 @@ enum XLSXFixture {
     @Test(.offPool) func textFilesAndPackagesStayWhereTheMacPutsThem() throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let note = dir.appendingPathComponent("a.md")
         try "# hi".write(to: note, atomically: true, encoding: .utf8)
         #expect(ViewerPlan.plan(url: note).primary == .editor)
