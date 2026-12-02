@@ -109,11 +109,13 @@ public enum PDFTextExtraction {
         for i in 0..<total {
             if Task.isCancelled { return .cancelled }
             progress(i, total)
-            if let page = doc.page(at: i), let image = render(page) {
-                pages.append(recognise(image))
-            } else {
-                pages.append("")
+            // Each page's bitmap (up to 64 MB) and Vision's buffers are
+            // autoreleased; drain them per page so a long scan stays flat.
+            let text: String = autoreleasepool {
+                guard let page = doc.page(at: i), let image = render(page) else { return "" }
+                return recognise(image)
             }
+            pages.append(text)
             await Task.yield()
         }
         if Task.isCancelled { return .cancelled }

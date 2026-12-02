@@ -52,6 +52,30 @@ import PDFKit
         }
     }
 
+    /// A text PDF encrypted with a user password, so it opens locked.
+    private func lockedPDF() -> Data {
+        let data = NSMutableData()
+        let consumer = CGDataConsumer(data: data)!
+        var box = CGRect(x: 0, y: 0, width: 300, height: 300)
+        let info: [CFString: Any] = [kCGPDFContextUserPassword: "owl", kCGPDFContextOwnerPassword: "owl-owner"]
+        let ctx = CGContext(consumer: consumer, mediaBox: &box, info as CFDictionary)!
+        ctx.beginPDFPage(nil)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Secret owl PDF"))
+        ctx.textPosition = CGPoint(x: 20, y: 150)
+        CTLineDraw(line, ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return data as Data
+    }
+
+    @Test func passwordProtectedPDFIsLocked() async throws {
+        let url = try write(lockedPDF(), "locked.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(PDFDocument(url: url)?.isLocked == true, "fixture must really be encrypted")
+        #expect(PDFTextExtraction.extract(url: url) == .locked)
+        #expect(await PDFTextExtraction.extractRecognising(url: url) == .locked)
+    }
+
     private func write(_ data: Data, _ name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pdftext-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
