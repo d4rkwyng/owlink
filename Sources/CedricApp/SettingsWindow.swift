@@ -83,6 +83,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let fontStepper = NSStepper()
     let quitOnLastClose = NSButton(checkboxWithTitle: String(localized: "Quit when the last window closes"), target: nil, action: nil)
     let reopenLastSession = NSButton(checkboxWithTitle: String(localized: "Reopen files from last session"), target: nil, action: nil)
+    let confirmTrash = NSButton(checkboxWithTitle: String(localized: "Ask before moving files to the Trash"), target: nil, action: nil)
     /// Sparkle's automatic checks (Updater.swift): on by default in a
     /// release build; off and disabled in a check build.
     let autoUpdates = NSButton(checkboxWithTitle: String(localized: "Automatically check for updates"), target: nil, action: nil)
@@ -182,7 +183,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 MainActor.assumeIsolated { self?.refresh() }
             })
         }
-        for b in [gitChanges, owlChat, showOwl, styleTips, styleCheck, quitOnLastClose, reopenLastSession, autoUpdates, useProseFont, readableWidthDefault] + Array(toggles.values) {
+        for b in [gitChanges, owlChat, showOwl, styleTips, styleCheck, quitOnLastClose, reopenLastSession, confirmTrash, autoUpdates, useProseFont, readableWidthDefault] + Array(toggles.values) {
             b.target = self; b.action = #selector(changed(_:))
         }
     }
@@ -318,7 +319,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let fontRow = NSStackView(views: [fontPopup, fontSize, fontStepper, NSTextField(labelWithString: String(localized: "pt"))])
         fontRow.spacing = 6
         fontPopup.setAccessibilityLabel(String(localized: "Font"))
-        let appRow = NSStackView(views: [quitOnLastClose, reopenLastSession, autoUpdates])
+        let appRow = NSStackView(views: [quitOnLastClose, reopenLastSession, confirmTrash, autoUpdates])
         appRow.orientation = .vertical
         appRow.alignment = .leading
         appRow.spacing = 4
@@ -465,6 +466,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         gitChanges.state = s.showGitChanges ? .on : .off
         quitOnLastClose.state = s.quitWhenLastWindowCloses ? .on : .off
         reopenLastSession.state = s.reopenFilesFromLastSession ? .on : .off
+        confirmTrash.state = s.confirmMoveToTrash ? .on : .off
         let updater = Updater.shared
         autoUpdates.state = updater.automaticallyChecks ? .on : .off
         autoUpdates.isEnabled = updater.config.isEnabled
@@ -575,6 +577,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case gitChanges: s.showGitChanges = gitChanges.state == .on
         case quitOnLastClose: s.quitWhenLastWindowCloses = quitOnLastClose.state == .on
         case reopenLastSession: s.reopenFilesFromLastSession = reopenLastSession.state == .on
+        case confirmTrash: s.confirmMoveToTrash = confirmTrash.state == .on
         case autoUpdates: Updater.shared.automaticallyChecks = autoUpdates.state == .on
         case showOwl: s.showOwl = showOwl.state == .on
         case owlChat: s.owlChat = owlChat.state == .on

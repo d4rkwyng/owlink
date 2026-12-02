@@ -152,18 +152,36 @@ Terminal window at the file's folder. All three are off for an untitled tab.
 - Click a file to open it in a tab, or to go to its tab if it is open
   (Return does the same). Click a folder's triangle, or select it and
   press → / ←, to expand and collapse it.
+- Rows show Finder's icons. A folder that holds only another folder is
+  one row, `src/main/java`; its menu commands (New File, Rename, Move to
+  Trash…) act on the last folder of the row, the one whose files are
+  listed under it.
+- **Filter**: type in the field at the bottom of the sidebar (or press
+  ⌘F in the tree) to show only the files and folders whose names contain
+  the text, with the folders above them; case and accents don't matter,
+  and text with a `/` matches the path below the folder. Return opens the
+  first file, ↓ moves into the tree, Esc clears it.
+- **Drag** rows onto a folder to move them (⌥ copies), drop files from
+  Finder to copy them in (⌘ moves), or drag a row out to another app.
+  Tabs follow moved files, unsaved edits and all.
+- **Keys** with the tree focused: ⌘⌫ moves the selection to the Trash,
+  Space opens Quick Look, typing a name's first letters selects it, and
+  ⌘Z / ⇧⌘Z undo and redo Move to Trash, Rename and moves.
 - Folders come first, then files in Finder's order. `.git`, `.DS_Store`
   and hidden files don't show; what the folder's `.gitignore` files
   ignore is shown dimmed.
 - The tree follows files created, deleted and renamed on disk.
 - A newly created or renamed hidden file is shown so you can see it, without turning on Show Hidden Files.
 - Right-click a folder or file for New File, New Folder, Rename, Move to
-  Trash, Reveal in Finder, Open in Terminal Here (Terminal at that folder,
+  Trash, Open With (files), Quick Look, Reveal in Finder, Open in Terminal Here (Terminal at that folder,
   or at a file's folder), Copy Path and Find in Folder… (Find in Files
   on that folder). New items go inside the folder, or beside the file;
   a new file opens in a tab. Rename edits the name in the tree (the extension is left unselected) and open
   tabs follow a renamed file or folder without losing edits. Move to Trash
-  asks first and puts the item in the Trash, not permanently deleting it.
+  asks first ("Move “name” to the Trash?", or how many items) and puts the
+  items in the Trash, never permanently deleting them; ⌘Z in the tree puts
+  them back. Check "Don’t ask again" to skip the question; Settings ›
+  General › "Ask before moving files to the Trash" brings it back.
   An open text tab for a trashed file keeps its text unsaved and shows
   the deleted-or-moved bar below; viewer tabs show a notice. Names already
   in use aren't overwritten. `.git` and `.DS_Store` remain hidden and

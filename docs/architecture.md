@@ -1261,12 +1261,49 @@ only records the folder (`CEDRIC_CHECK=terminalhere`, in tools-check).
   selected tab's file is selected in the tree when its folder is
   already expanded (nothing is expanded for it). Context menu: Reveal in
   Finder, Copy Path, Find in Folder… (Find in Files on that folder), Show
-  Hidden Files, Close Folder.
+  Hidden Files, Close Folder; 0.6.4 adds Open With, Quick Look and
+  multiple selection (⌘/⇧-click only selects).
 - **Session.** `Session.folder` (`SessionFolder`: path, visible, width,
   expanded folders as relative paths, parents first, at most 200, show
   hidden) is optional, so 0.1.x sessions decode. A visible sidebar is
   rebuilt through `AfterFirstFrame`, a frame after the window, and its
   expanded folders are expanded top-down as their parents are listed.
+
+- **Explorer (0.6.4).** Model parts in CedricCore, for the iPad port:
+  `FolderCompact.swift` (auto-folded chains: a folder whose listing is
+  exactly one folder is shown with it as one row; the outline's item is
+  the chain's `compactHead`, its children those of its `compactTail`;
+  a chain grows as its folders are listed, so a row reads `src` until
+  expanded; links and unreadable folders never fold; `apply` reloads the
+  head row when a listing changes which rows exist), `FolderFilter.swift`
+  (`FolderIndex`: every name below the root, read with a
+  `FileManager` enumerator on the first keystroke, the sidebar's rules,
+  links not followed, capped at 200,000; names folded once and matched
+  as bytes; `FolderFilterResult` builds a `FolderNode` tree of the first
+  300 matches and their folders, off the main thread, newest
+  keystroke wins; FSEvents mark the index stale and, while filtering,
+  read it again 0.4 s after a burst), `FolderMove.swift` (drop plans:
+  never into itself, never over a name in use; `renamex_np` with
+  `RENAME_EXCL`; the tab bookkeeping reuses `FolderActions.movedURL`,
+  the rename path) and `FolderEvents.swift` (`coalesce`: the watcher now
+  gathers the batches that arrive while the main thread is busy and
+  hands them over once, each folder once, a subtree covering what is
+  below it). App side: `FolderExplorer.swift` (filter, drag and drop,
+  undo, Quick Look, Open With, `FolderIcons`). Icons are
+  `NSWorkspace.icon(for:)` by extension (by path for packages and
+  links), drawn to 16 pt bitmaps off the main thread inside the listing
+  that needs them. Quick Look loads QuickLookUI with `dlopen` on first
+  use, so launch doesn't link it. The tree's file operations have their
+  own `UndoManager` (`FolderOutlineView.undoManager`), apart from the
+  text's: ⌘Z in the tree undoes Trash (put back), Rename and moves.
+  Move to Trash asks first (`FolderTrashPrompt`: the name or the count,
+  "Don't ask again" stored as `confirmMoveToTrash`, a Settings › General
+  checkbox; the menu title has its ellipsis only while it asks).
+  Checks: `CEDRIC_CHECK=explorer` (`ExplorerCheck.swift`) drives all of
+  it in the app, including the drop path with an `NSDraggingInfo` of its
+  own and a tab with unsaved edits following its moved file;
+  `CEDRIC_CHECK=explorerperf` (`ExplorerPerf.swift`) times opening,
+  expanding and filtering a big folder and reads the memory footprint.
 
 Checks: `CEDRIC_CHECK=folder` (`FolderCheck.swift`) opens a temp tree the
 way a dropped folder arrives and drives it with a click on a disclosure
