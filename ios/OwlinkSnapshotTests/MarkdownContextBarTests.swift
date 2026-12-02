@@ -47,7 +47,7 @@ final class MarkdownContextBarTests: XCTestCase {
             if let button = view as? UIButton, let id = button.accessibilityIdentifier, id.hasPrefix("contextbar.") { return [id] }
             return view.subviews.flatMap(buttonIDs)
         }
-        XCTAssertEqual(buttonIDs(bar), ContextBarSet.items(for: .markdown).map { "contextbar.\($0.id)" })
+        XCTAssertEqual(buttonIDs(bar), ContextBarSet.items(for: .markdown).map(\.id).filter { $0 != "preview" }.map { "contextbar.\($0)" })
         let swift = editor(.swift)
         XCTAssertNil(swift.textView.inputAccessoryView)
         swift.setLanguage(.markdown)
@@ -55,6 +55,25 @@ final class MarkdownContextBarTests: XCTestCase {
         AppSettings.showContextBar = false
         XCTAssertNil(markdown.textView.inputAccessoryView)
         XCTAssertNil(swift.textView.inputAccessoryView)
+    }
+
+    /// Derek, iOS 0.6.3 (19): two Markdown preview toggles at once. The
+    /// nav-bar eye is the one; the bottom bar has none, and the ••• menu
+    /// keeps its Preview submenu for when the nav bar collapses.
+    func testExactlyOnePreviewToggleOnScreen() throws {
+        let editor = editor(.markdown)
+        let bar = try XCTUnwrap(editor.contextBar)
+        XCTAssertNil(bar.buttons["preview"], "the context bar must not carry a second preview toggle")
+        XCTAssertFalse(bar.items.contains { $0.id == "preview" || $0.command == "togglePreview:" })
+        func previewButtons(_ view: UIView) -> [UIView] {
+            let own: [UIView] = (view.accessibilityIdentifier == "contextbar.preview") ? [view] : []
+            return own + view.subviews.flatMap(previewButtons)
+        }
+        XCTAssertEqual(previewButtons(bar).count, 0)
+        let eyes = (editor.navigationItem.rightBarButtonItems ?? []).filter { $0.accessibilityIdentifier == "editor.preview" }
+        XCTAssertEqual(eyes.count, 1, "exactly one nav-bar eye")
+        XCTAssertNotNil(editor.previewSubmenu(), "the ••• menu keeps its Preview submenu")
+        XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.togglePreview), withSender: nil), "the shortcut and menu command stay")
     }
 
     func testCommandsUndoAndFence() {
