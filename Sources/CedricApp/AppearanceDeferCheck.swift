@@ -39,8 +39,9 @@ extension DevChecks {
         let bigTab = app.open(write("big.log", log))!
         let swiftHidden = app.open(write("hidden.swift", swiftBody))!
         let md = app.open(write("focus.md", "First paragraph, one line.\n\nSecond paragraph here.\n\nThird paragraph.\n"))!
+        let findTab = app.open(write("find.txt", "match one\nplain line\nmatch two\nmatch three\n"))!
         let others = (0..<6).map { app.open(write("small\($0).txt", "small tab \($0)\n"))! }
-        for t in [visible, bigTab, swiftHidden, md] + others { sized(t) }
+        for t in [visible, bigTab, swiftHidden, md, findTab] + others { sized(t) }
         let bigCounter = FullAttributeEditCounter(bigTab.textView.textStorage!)
         let swiftCounter = FullAttributeEditCounter(swiftHidden.textView.textStorage!)
         let visibleCounter = FullAttributeEditCounter(visible.textView.textStorage!)
@@ -57,12 +58,27 @@ extension DevChecks {
         func fg(_ tab: EditorWindowController, at i: Int = 0) -> NSColor? {
             tab.textView.textStorage?.attribute(.foregroundColor, at: i, effectiveRange: nil) as? NSColor
         }
+        /// Whether any pixel of the view's drawing inside the characters' rect is `color` (a mark).
+        func paints(_ tv: EditorTextView, range: NSRange, color: NSColor) -> Bool {
+            guard let w = tv.window, let want = color.usingColorSpace(.sRGB) else { return false }
+            let local = tv.convert(w.convertFromScreen(tv.firstRect(forCharacterRange: range, actualRange: nil)), from: nil).intersection(tv.bounds)
+            guard !local.isEmpty, let rep = tv.bitmapImageRepForCachingDisplay(in: local) else { return false }
+            tv.cacheDisplay(in: local, to: rep)
+            for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let d = abs(c.redComponent - want.redComponent) + abs(c.greenComponent - want.greenComponent) + abs(c.blueComponent - want.blueComponent)
+                if d < 0.12 { return true }  // the drawn mark sits ~0.08 off the palette value (compositing); the two themes' are 1.2 apart
+            } }
+            return false
+        }
         func samePaint(_ a: NSColor?, _ b: NSColor) -> Bool {
             guard let a = a?.usingColorSpace(.sRGB), let b = b.usingColorSpace(.sRGB) else { return false }
             return abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) < 0.02
         }
         let darkP = EditorTheme.dark.palette(systemIsDark: true)
         let lightP = EditorTheme.light.palette(systemIsDark: false)
+        var twin: EditorWindowController! = nil, twinCounter: FullAttributeEditCounter! = nil, twinFull0 = 0, twinApplies0 = 0
+        var marks0: [NSRange] = []
         var visibleApplies0 = 0, visibleFull0 = 0, applies0 = 0, hiddenSwiftApplies0 = 0, bigFull0 = 0
         let steps: [Step] = [
             sync {
@@ -164,6 +180,86 @@ extension DevChecks {
                        && swiftHidden.panes.allSatisfy { samePaint($0.textView.backgroundColor, NSColor(hex: darkP.background)) },
                        "split + stale: shown, both panes dark")
                 swiftHidden.unsplit()
+            },
+            // Two windows on one document: a second controller for the same EditorDocument (the
+            // app reuses a tab per file, so this is the only way to get one), each with its own
+            // storage and panes; one in front, one behind. (A split's two panes share one storage
+            // and one controller: covered above, they are applied together.)
+            sync {
+                show(visible)
+                theme(.light)
+                twin = app.makeTab(swiftHidden.doc, text: swiftHidden.text, in: visible.window, show: false)
+                sized(twin)
+                twinCounter = FullAttributeEditCounter(twin.textView.textStorage!)
+                show(swiftHidden)
+            },
+            sync {
+                expect(twin.window?.tabGroup === swiftHidden.window?.tabGroup && !twin.isShownTab && swiftHidden.isShownTab,
+                       "two windows, one document: the twin is a hidden tab, the first one is shown")
+                twinFull0 = twinCounter.count
+                twinApplies0 = twin.appearanceApplies
+                theme(.dark)
+            },
+            sync {
+                expect(samePaint(swiftHidden.textView.backgroundColor, NSColor(hex: darkP.background)) && !swiftHidden.appearanceStale
+                       && samePaint(swiftHidden.textView.typingAttributes[.foregroundColor] as? NSColor, NSColor(hex: darkP.foreground)),
+                       "two windows: the shown one is dark at once, typing colour too")
+                expect(twin.appearanceStale && twin.appearanceApplies == twinApplies0 && twinCounter.count == twinFull0,
+                       "two windows: the hidden one is deferred, 0 whole-text rewrites", "\(twinCounter.count - twinFull0)")
+                show(twin)
+            },
+            sync {
+                expect(!twin.appearanceStale && samePaint(twin.textView.backgroundColor, NSColor(hex: darkP.background))
+                       && samePaint(twin.textView.typingAttributes[.foregroundColor] as? NSColor, NSColor(hex: darkP.foreground))
+                       && samePaint(fg(twin, at: 0), NSColor(hex: darkP.color(for: .keyword))),
+                       "two windows: the hidden one is right when shown (colours, typing colour, syntax)")
+                show(swiftHidden)
+                twinFull0 = twinCounter.count
+                twinApplies0 = twin.appearanceApplies
+                Settings.shared.fontSizeOverride = 21
+            },
+            sync {
+                let f = swiftHidden.textView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+                expect(f?.pointSize == 21 && (swiftHidden.textView.typingAttributes[.font] as? NSFont)?.pointSize == 21, "two windows, font size: the shown one is 21 at once")
+                expect(twin.appearanceStale && twin.appearanceApplies == twinApplies0 && twinCounter.count == twinFull0,
+                       "two windows, font size: the hidden one is deferred, 0 whole-text rewrites", "\(twinCounter.count - twinFull0)")
+                show(twin)
+            },
+            sync {
+                let f = twin.textView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+                expect(!twin.appearanceStale && f?.pointSize == 21 && (twin.textView.typingAttributes[.font] as? NSFont)?.pointSize == 21,
+                       "two windows, font size: the hidden one is 21 and types 21 when shown")
+                Settings.shared.fontSizeOverride = nil
+                twin.close()
+            },
+            // Find: matches marked in a tab, the tab hidden, a flip, the tab shown.
+            sync {
+                theme(.light)
+                show(findTab)
+                findTab.showFindBar(replace: false)
+                findTab.findBar.findField.stringValue = "match"
+                findTab.find(backwards: false)
+                findTab.markAll()
+                findTab.window?.displayIfNeeded()
+                marks0 = findTab.textView.markRanges
+                expect(marks0.count == 3 && findTab.textView.selectedRange().length == 5, "find: 'match' is selected and Mark All marks three", "\(marks0) \(findTab.textView.selectedRange())")
+                expect(paints(findTab.textView, range: marks0[2], color: NSColor(hex: lightP.findMatch)) && !paints(findTab.textView, range: marks0[2], color: NSColor(hex: darkP.findMatch)),
+                       "find: a mark is painted in the light find colour, not the dark one")
+                show(visible)
+                theme(.dark)
+            },
+            sync {
+                expect(findTab.appearanceStale && findTab.textView.markRanges == marks0, "find: hidden, flipped: deferred, the marks are kept")
+                show(findTab)
+            },
+            sync {
+                findTab.window?.displayIfNeeded()
+                expect(!findTab.appearanceStale && findTab.textView.markRanges == marks0 && findTab.textView.selectedRange().length == 5, "find: shown: marks and selection kept")
+                expect(samePaint(NSColor(hex: findTab.textView.palette.findMatch), NSColor(hex: darkP.findMatch)) && darkP.findMatch != lightP.findMatch,
+                       "find: the view's find colour is the dark palette's")
+                expect(paints(findTab.textView, range: marks0[2], color: NSColor(hex: darkP.findMatch)) && !paints(findTab.textView, range: marks0[2], color: NSColor(hex: lightP.findMatch)),
+                       "find: a mark is painted in the dark find colour, not the light one")
+                expect(samePaint(findTab.textView.selectedTextAttributes[.backgroundColor] as? NSColor, NSColor(hex: darkP.selection)), "find: the selection colour is the dark one")
                 theme(saved)
             },
         ]
