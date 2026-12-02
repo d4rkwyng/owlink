@@ -371,6 +371,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         scrollView.borderType = .noBorder
         textView.delegate = self
         textView.onFocus = { [weak self] tv in self?.paneFocused(tv) }
+        // A hidden tab's window is ordered in and still lays out and draws when the
+        // system appearance flips: only the tab on screen applies from here.
+        textView.onWillShow = { [weak self] in if self?.isShownTab == true { self?.applyStaleAppearance() } }
         textView.onCutLine = { [weak self] in self?.cutLine() }
         textView.indentation = { [weak self] in self?.indentation ?? Settings.shared.defaultIndentation }
         textView.onShiftLines = { [weak self] right in self?.shiftLines(right: right) }
@@ -824,9 +827,61 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     var palette: EditorPalette { Settings.shared.palette(for: window?.effectiveAppearance) }
 
-    func applyAppearance() {
+    /// A theme, font or size change reached this tab while it was not the
+    /// one on screen (a background tab, a minimized window): its colours,
+    /// font and the rewrite of the whole text storage wait until it is
+    /// shown (`applyStaleAppearance`). A 50 MB log in a hidden tab
+    /// otherwise had every character's attributes rewritten, and TextKit's
+    /// element index rebuilt, on each Light/Dark flip (0.6.5).
+    private(set) var appearanceStale = false
+    /// For the checks: `applyAppearance` runs that did the full work, and
+    /// the ones that were deferred.
+    private(set) var appearanceApplies = 0
+    private(set) var appearanceDeferrals = 0
+    private(set) var appearanceWholePassesSkipped = 0
+
+    /// Whether this tab is on screen: the selected tab of its group, or a
+    /// lone window that is visible.
+    var isShownTab: Bool {
+        guard let w = window else { return false }
+        if let g = w.tabGroup, g.windows.count > 1 { return g.selectedWindow === w && !w.isMiniaturized }
+        return w.isVisible && !w.isMiniaturized
+    }
+
+    /// Selecting this tab (a click, ⌃Tab, ⇧⌘], the app's own code) changes
+    /// its group's `selectedWindow` before anything is drawn, and needs no
+    /// key window or event: the one place that catches every way in.
+    private var tabSelectionWatch: (group: NSWindowTabGroup, token: NSKeyValueObservation)?
+
+    private func watchTabSelection() {
+        guard let group = window?.tabGroup else { tabSelectionWatch = nil; return }
+        if tabSelectionWatch?.group === group { return }
+        let token = group.observe(\.selectedWindow, options: []) { [weak self] _, _ in
+            MainActor.assumeIsolated { if self?.isShownTab == true { self?.applyStaleAppearance() } }
+        }
+        tabSelectionWatch = (group, token)
+    }
+
+    /// Runs the deferred `applyAppearance`, synchronously, as the tab is
+    /// shown: from the text view just before it lays out or draws, and from
+    /// becoming key (before the first frame, so no wrong-colour flash).
+    func applyStaleAppearance() {
+        guard appearanceStale else { return }
+        applyAppearance(force: true)
+    }
+
+    func applyAppearance(force: Bool = false) {
         let s = Settings.shared
+        // Cheap, and the tab bar follows the selected window's appearance.
         window?.appearance = s.windowAppearance
+        if !force, didApplyAppearance, !isShownTab {
+            appearanceStale = true
+            appearanceDeferrals += 1
+            watchTabSelection()
+            return
+        }
+        appearanceStale = false
+        appearanceApplies += 1
         let p = palette
         for pane in panes { applyPaneAppearance(pane, palette: p) }
         statusBar.background = NSColor(hex: p.statusBar)
@@ -838,15 +893,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if let storage = textView.textStorage, storage.length > 0,
            (storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont) != font
             || (storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor) != NSColor(hex: p.foreground) {
+            // Only the colour changed (a theme flip) and the colorizer is about to paint the
+            // whole text in it (`colorizer.setPalette` below: `recolorAll`): one whole-text
+            // pass instead of two, each of which makes TextKit rebuild its element index.
+            let fontKept = (storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont) == font
+            let colorizerPaintsAll = !colorizer.paused && !primaryTextView.hasMarkedText() && !textView.hasMarkedText()
+            if fontKept, colorizerPaintsAll {
+                appearanceWholePassesSkipped += 1
+            } else {
             loading = true
             storage.beginEditing()
             storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
             storage.endEditing()
             loading = false
+            }
         }
         for tv in panes.map(\.textView) {
-            tv.font = font
-            tv.textColor = NSColor(hex: p.foreground)
+            // On a plain-text view `font` and `textColor` write over the whole text storage (and
+            // read it back): after the pass above the text has both already. Setting them again
+            // was two more whole-text attribute edits, each one a TextKit element-index rebuild
+            // (0.6.5). An empty text takes them for what the next typing gets.
+            if tv.font != font { tv.font = font }
+            if tv.textStorage?.length == 0 { tv.textColor = NSColor(hex: p.foreground) }
             tv.typingAttributes = attrs
         }
         tabWidthChanged()
@@ -1600,7 +1668,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if textView.delegate === self { textView.delegate = nil }
     }
 
+    /// A tab selected (or a window brought back) from behind another: its
+    /// views may have no reason to redraw, so a deferred appearance is
+    /// applied here, before the system shows the cached frame.
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if window?.occlusionState.contains(.visible) == true, isShownTab { applyStaleAppearance() }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
+        applyStaleAppearance()
         // Changed on disk while another tab or app was in front (owl or
         // not). Not before the first frame: nothing new on the launch path.
         if AfterFirstFrame.passed { reloadIfChangedOnDisk() }

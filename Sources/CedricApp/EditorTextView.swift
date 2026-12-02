@@ -204,7 +204,17 @@ final class EditorTextView: NSTextView {
     private(set) var viewportLayoutsReported = 0
     private(set) var viewportLayoutsReportedByTextKit = 0
 
+    /// Set by the tab: runs a deferred appearance change (a hidden tab's)
+    /// just before this view lays out or draws.
+    var onWillShow: (() -> Void)?
+
+    override func viewWillDraw() {
+        onWillShow?()
+        super.viewWillDraw()
+    }
+
     override func layout() {
+        onWillShow?()
         super.layout()
         installViewportProxy()
         viewportLaidOut()
