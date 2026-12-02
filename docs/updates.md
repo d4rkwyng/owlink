@@ -39,8 +39,7 @@ offers nothing.
   (and not empty) to override them, for a test build or a future key
   rotation. `SURequireSignedFeed` = true (the appcast itself must carry an
   EdDSA signature), `SUVerifyUpdateBeforeExtraction` = true,
-  `SUEnableAutomaticChecks` = true (about once a day, until the user turns
-  it off in Settings), `SUAutomaticallyUpdate` = false (never installs
+  `SUAutomaticallyUpdate` = false (never installs
   without asking). bundle-app.sh refuses a feed or key with whitespace or
   `< > & " '`, and a feed that isn't `https://` (but see the loopback
   exception below).
@@ -220,10 +219,19 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
   `SPARKLE_ED_PRIVATE_KEY` (`generate_keys -x` output: base64 of the 32-byte
   seed); only release.yml and the dispatch-only `verify-sparkle-key.yml` get
   it, never `tests.yml` or anything run on a pull request.
-- **Automatic checks: on by default** (`SUEnableAutomaticChecks` = true).
+- **Automatic checks: asked on first launch** (0.6.5). Info.plist has no
+  `SUEnableAutomaticChecks`; the answer is stored in that Sparkle user
+  default. Sparkle 2.10.1 prompts on the *second* launch when the key is
+  absent (SPUUpdater.h), so Owlink asks itself on the first, before it
+  starts Sparkle (`UpdateCheckPolicy`, `Updater.swift`): default button
+  Check Automatically, no check before the answer. A stored choice is kept;
+  an existing user with no stored choice but an earlier Sparkle launch or
+  check (`SUHasLaunchedBefore` / `SULastCheckTime`) was already being
+  checked daily, so keeps checking without a prompt (stored as true).
   Sparkle checks about once a day and **still asks before installing**
-  (`SUAutomaticallyUpdate` = false). The user can turn the daily check off
-  in Settings › General.
+  (`SUAutomaticallyUpdate` = false). Settings › General shows and changes
+  the same default; Check for Updates… works either way. Check and debug
+  builds never start the updater, so tests and UI runs never see the prompt.
 
 ## Waiting for the release (not done here)
 

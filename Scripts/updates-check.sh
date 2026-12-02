@@ -511,7 +511,7 @@ if [ -n "$APP" ]; then
         && ok "$APP: SUPublicEDKey is the committed public key" || bad "$APP: SUPublicEDKey is '$(v SUPublicEDKey)'"
     [ "$(v SURequireSignedFeed)" = true ] && ok "$APP: SURequireSignedFeed" || bad "$APP: SURequireSignedFeed is '$(v SURequireSignedFeed)'"
     [ "$(v SUVerifyUpdateBeforeExtraction)" = true ] && ok "$APP: SUVerifyUpdateBeforeExtraction" || bad "$APP: SUVerifyUpdateBeforeExtraction"
-    [ "$(v SUEnableAutomaticChecks)" = true ] && ok "$APP: automatic checks on by default" || bad "$APP: SUEnableAutomaticChecks is '$(v SUEnableAutomaticChecks)'"
+    [ -z "$(v SUEnableAutomaticChecks)" ] && ok "$APP: no SUEnableAutomaticChecks in Info.plist (asked on first launch)" || bad "$APP: SUEnableAutomaticChecks is '$(v SUEnableAutomaticChecks)', Owlink asks on first launch instead"
     [ "$(v SUAutomaticallyUpdate)" = false ] && ok "$APP: no silent installs" || bad "$APP: SUAutomaticallyUpdate"
     # Nothing of Sparkle's is linked: a release build loads it after the first frame.
     otool -L "$APP/Contents/MacOS/Cedric" | grep -q Sparkle && bad "$APP links Sparkle at launch" || ok "$APP doesn't link Sparkle (a release build dlopens it after the first frame)"

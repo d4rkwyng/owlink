@@ -6,6 +6,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Changed
+- **Owlink now asks on first launch whether to check for updates automatically, instead of checking by default.** The alert's default button is Check Automatically; no check runs before you answer, the answer is kept (Settings › General › Automatically check for updates shows and changes it), and Owlink never installs an update without asking. Owlink › Check for Updates… works whatever you choose. If you already had a choice stored, or an earlier version was already checking for you, nothing is asked and it stays as it was.
+
 ### Fixed
 - **Markdown after an inline `<img>` is no longer shown as raw text in the preview.** A line starting with `<img>`, `<picture>` or `<video>` was treated as an HTML block that swallowed everything up to the next blank line, so `~~***text***~~` on the next line showed its markers instead of strikethrough, bold and italic. Those tags now stay inline in the paragraph, as on GitHub. HTML blocks follow CommonMark otherwise: only a lone complete tag on its own line starts a raw block (and cannot interrupt a paragraph), and `<pre>`, `<script>`, `<style>` and comments run to their closing tag instead of the first blank line.
 - **An unclosed `<script>` in Markdown no longer shows its body as text in the preview or an export.** A `<script>` with no closing tag lost only its opening tag, and the code after it stayed on the page as plain text (it never ran). It is now removed to the end of the document, the way a browser reads an unclosed script.

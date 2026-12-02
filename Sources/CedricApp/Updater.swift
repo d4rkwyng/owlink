@@ -9,8 +9,8 @@ import CedricCore
 /// (Scripts/bundle-app.sh --release) and, like llama.framework, is loaded
 /// with dlopen after the first frame, never linked. A release build carries
 /// Owlink's feed and public key (`UpdateConfig`), so it loads Sparkle and,
-/// with automatic checks on (Info.plist's SUEnableAutomaticChecks, until the
-/// user turns them off), checks about once a day; it always asks before
+/// with automatic checks on (asked once on first launch, UpdateCheckPolicy;
+/// the answer is Sparkle's SUEnableAutomaticChecks default), checks about once a day; it always asks before
 /// installing (SUAutomaticallyUpdate false). A check build never loads it
 /// and sends nothing. Sparkle itself checks the EdDSA signatures
 /// (SUPublicEDKey) on the feed (SURequireSignedFeed) and on every update
@@ -33,14 +33,35 @@ final class Updater: NSObject {
     /// After the first frame: loads Sparkle and creates the controller,
     /// which starts the updater, only when the build is set up for updates.
     /// Sparkle then schedules its automatic check (about once a day) unless
-    /// the user turned automatic checks off.
+    /// the user said no or turned automatic checks off.
     func startIfConfigured() {
         guard config.isEnabled, controller == nil else { return }
+        // First launch with no stored choice: ask before Sparkle starts, so
+        // no check runs before the answer. Sparkle's own prompt (second
+        // launch) never shows: the answer is stored in its default first.
+        let defaults = UserDefaults.standard
+        switch UpdateCheckPolicy.decide(defaults: defaults) {
+        case .use: break
+        case .keepChecking: defaults.set(true, forKey: UpdateConfig.automaticChecksKey)
+        case .ask: defaults.set(Self.askAboutChecks(), forKey: UpdateConfig.automaticChecksKey)
+        }
         guard let c = Self.makeController() else {
             config = .disabled(.frameworkMissing)
             return
         }
         controller = c
+    }
+
+    /// "Check for updates automatically?" The default button checks. Only
+    /// reached in a release build (a check or debug build never starts the updater).
+    private static func askAboutChecks() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Check for updates automatically?")
+        alert.informativeText = String(localized: "Owlink can look for a new version about once a day. It never installs one without asking. You can change this in Settings, and Owlink › Check for Updates… always works.")
+        alert.addButton(withTitle: String(localized: "Check Automatically"))
+        alert.addButton(withTitle: String(localized: "Don’t Check"))
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     var canCheck: Bool {
@@ -54,8 +75,8 @@ final class Updater: NSObject {
     }
 
     /// Automatically check for updates: Sparkle's own setting (its user
-    /// default, SUEnableAutomaticChecks, which falls back to Info.plist's
-    /// true). Shown off and unchangeable while the updater is off (a check
+    /// default, SUEnableAutomaticChecks, set by the
+    /// first-launch question). Shown off and unchangeable while the updater is off (a check
     /// build), and nothing is written to the user's defaults then.
     var automaticallyChecks: Bool {
         get {
@@ -64,7 +85,7 @@ final class Updater: NSObject {
                 return updater.value(forKey: "automaticallyChecksForUpdates") as? Bool ?? false
             }
             if let chosen = UserDefaults.standard.object(forKey: UpdateConfig.automaticChecksKey) as? Bool { return chosen }
-            return Bundle.main.object(forInfoDictionaryKey: UpdateConfig.automaticChecksKey) as? Bool ?? false
+            return false
         }
         set {
             guard config.isEnabled, let updater = controller?.value(forKey: "updater") as? NSObject else { return }
