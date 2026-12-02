@@ -12,8 +12,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJ = os.path.join(HERE, '..', 'Owlink.xcodeproj')
 TEAM = 'V868MD2SHX'
 BUNDLE_ID = 'app.owlink.ios'
-VERSION = '0.6.3'
-BUILD = '19'
+VERSION = '0.6.4'
+BUILD = '20'
 IOS = '17.0'
 
 def oid(name):
