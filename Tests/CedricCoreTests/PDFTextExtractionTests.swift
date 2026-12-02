@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import CoreGraphics
 import CoreText
+import PDFKit
 @testable import CedricCore
 
 @Suite struct PDFTextExtractionTests {
@@ -80,5 +81,141 @@ import CoreText
         #expect(PDFTextExtraction.extract(url: url) == .unreadable)
         #expect(PDFTextExtraction.extract(url: url.deletingLastPathComponent().appendingPathComponent("gone.pdf")) == .unreadable)
     }
+
+    // MARK: recognition (scans)
+
+    /// A page that is one bitmap of `lines` drawn in large black type on white:
+    /// no text layer, so only recognition can read it.
+    private func scannedPDF(pages: [[String]]) -> Data {
+        let data = NSMutableData()
+        let consumer = CGDataConsumer(data: data)!
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let ctx = CGContext(consumer: consumer, mediaBox: &box, nil)!
+        for lines in pages {
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let bmp = CGContext(data: nil, width: 1224, height: 1584, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            bmp.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            bmp.fill(CGRect(x: 0, y: 0, width: 1224, height: 1584))
+            bmp.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            let font = CTFontCreateWithName("Helvetica" as CFString, 72, nil)
+            for (n, text) in lines.enumerated() {
+                let attr = NSAttributedString(string: text, attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String): font,
+                    NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+                ])
+                bmp.textPosition = CGPoint(x: 80, y: 1300 - CGFloat(n) * 160)
+                CTLineDraw(CTLineCreateWithAttributedString(attr), bmp)
+            }
+            ctx.beginPDFPage(nil)
+            ctx.draw(bmp.makeImage()!, in: box)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return data as Data
+    }
+
+    @Test func scannedPDFHasNoTextLayerButIsRecognised() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl scanner", "Quick brown fox"]]), "scan.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(PDFTextExtraction.extract(url: url) == .noTextLayer)
+        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url) else {
+            Issue.record("expected recognised text"); return
+        }
+        let lower = r.text.lowercased()
+        #expect(lower.contains("hello"))
+        #expect(lower.contains("owl"))
+        #expect(lower.contains("scanner"))
+        #expect(lower.contains("fox"))
+        #expect(r.pagesRead == 1 && r.pageCount == 1 && !r.truncated)
+    }
+
+    @Test func recognisedPagesAreJoinedWithABlankLineAndReportProgress() async throws {
+        let url = try write(scannedPDF(pages: [["First page apple"], ["Second page banana"]]), "two.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let seen = Locked<[[Int]]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url) { done, total in seen.append([done, total]) }
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised text"); return }
+        let lower = r.text.lowercased()
+        #expect(lower.contains("apple") && lower.contains("banana"))
+        #expect(r.text.contains("\n\n"))
+        #expect(seen.value == [[0, 2], [1, 2], [2, 2]])
+    }
+
+    @Test func pageCapTruncatesAndSaysSo() async throws {
+        let url = try write(scannedPDF(pages: [["Alpha one"], ["Bravo two"], ["Charlie three"]]), "three.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2) else {
+            Issue.record("expected recognised text"); return
+        }
+        #expect(r.pagesRead == 2 && r.pageCount == 3 && r.truncated)
+        #expect(!r.text.lowercased().contains("charlie"))
+    }
+
+    @Test func blankScanIsNothingRecognised() async throws {
+        let url = try write(scannedPDF(pages: [[]]), "blank.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(await PDFTextExtraction.extractRecognising(url: url) == .nothingRecognised)
+    }
+
+    @Test func textLockedAndUnreadableSkipRecognition() async throws {
+        let t = try write(textPDF(), "t.pdf")
+        defer { try? FileManager.default.removeItem(at: t.deletingLastPathComponent()) }
+        guard case .text(let s) = await PDFTextExtraction.extractRecognising(url: t) else { Issue.record("expected text"); return }
+        #expect(s.contains("Hello owl PDF"))
+        let bad = try write(Data("not a pdf".utf8), "x.pdf")
+        defer { try? FileManager.default.removeItem(at: bad.deletingLastPathComponent()) }
+        #expect(await PDFTextExtraction.extractRecognising(url: bad) == .unreadable)
+    }
+
+    @Test func cancellingStopsBetweenPages() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"], ["Three"], ["Four"]]), "four.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let started = Locked<Int>(0)
+        let task = Task.detached {
+            await PDFTextExtraction.extractRecognising(url: url) { done, _ in started.set(done + 1) }
+        }
+        // Cancel as soon as the first page has begun.
+        while started.value == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        task.cancel()
+        #expect(await task.value == .cancelled)
+        #expect(started.value < 4)
+    }
+
+    @Test func alreadyCancelledTaskReadsNoPages() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "two.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let calls = Locked<Int>(0)
+        let task = Task.detached {
+            while !Task.isCancelled { await Task.yield() }
+            return await PDFTextExtraction.extractRecognising(url: url) { _, _ in calls.set(calls.value + 1) }
+        }
+        task.cancel()
+        #expect(await task.value == .cancelled)
+        #expect(calls.value == 0)
+    }
+
+    @Test func hugePageIsRenderedWithinThePixelCap() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 14_400, height: 14_400)
+        let ctx = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+        ctx.beginPDFPage(nil); ctx.endPDFPage(); ctx.closePDF()
+        let page = try #require(PDFDocument(data: data as Data)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        #expect(CGFloat(image.width * image.height) <= PDFTextExtraction.maxRenderPixels + 1)
+        #expect(CGFloat(max(image.width, image.height)) <= PDFTextExtraction.maxRenderSide)
+    }
+}
+
+/// A tiny lock-guarded box for values a progress callback writes.
+private final class Locked<T>: @unchecked Sendable {
+    fileprivate let lock = NSLock()
+    fileprivate var v: T
+    init(_ v: T) { self.v = v }
+    var value: T { lock.lock(); defer { lock.unlock() }; return v }
+    func set(_ n: T) { lock.lock(); v = n; lock.unlock() }
+}
+extension Locked where T == [[Int]] {
+    func append(_ x: [Int]) { lock.lock(); v.append(x); lock.unlock() }
 }
 #endif

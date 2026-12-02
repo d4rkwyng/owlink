@@ -295,25 +295,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     // MARK: Open as Text
 
     /// A `.docx`'s paragraphs or a PDF's text, read off the main thread
-    /// and shown in a read-only view; nothing is written anywhere.
+    /// and shown in a read-only view; nothing is written anywhere. A PDF
+    /// with no text layer is read by on-device text recognition.
     func openAsText() {
         guard plan.canOpenAsText, !isExtracting else { return }
         isExtracting = true
         updateMenu()
-        let url = url, isPDF = plan.isPDF
+        let url = url
+        if plan.isPDF { openPDFAsText(url: url); return }
         DispatchQueue.global(qos: .userInitiated).async {
             // The viewer holds the file's security scope for as long as it is up.
-            let (text, limit, pdfProblem): (String?, OfficeLimitError?, String?) = {
-                if isPDF {
-                    switch PDFTextExtraction.extract(url: url) {
-                    case .text(let t): return (t, nil, nil)
-                    case .unreadable: return (nil, nil, String(localized: "“\(url.lastPathComponent)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
-                    case .locked: return (nil, nil, String(localized: "“\(url.lastPathComponent)” is password protected, so Owlink can’t take its text out."))
-                    case .noPages: return (nil, nil, String(localized: "“\(url.lastPathComponent)” has no pages."))
-                    case .noTextLayer: return (nil, nil, String(localized: "“\(url.lastPathComponent)” has no text layer (it may be a scan), so there is no text to take out."))
-                    }
-                }
-                do { return (try DocxText.text(url: url), nil, nil) } catch let e as OfficeLimitError { return (nil, e, nil) } catch { return (nil, nil, nil) }
+            let (text, limit): (String?, OfficeLimitError?) = {
+                do { return (try DocxText.text(url: url), nil) } catch let e as OfficeLimitError { return (nil, e) } catch { return (nil, nil) }
             }()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -324,17 +317,85 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                     return
                 }
                 guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    let message = pdfProblem ?? String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out.")
-                    self.failure = message
-                    let a = UIAlertController(title: message, message: nil, preferredStyle: .alert)
-                    a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                    self.present(a, animated: true)
+                    self.showTextProblem(String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out."))
                     return
                 }
-                let base = (url.lastPathComponent as NSString).deletingPathExtension
-                self.navigationController?.pushViewController(ReadOnlyTextController(text: text, title: String(localized: "\(base) (text)")), animated: true)
+                self.pushText(text, url: url, note: nil)
             }
         }
+    }
+
+    private var recognitionTask: Task<Void, Never>?
+    private var recognitionAlert: UIAlertController?
+
+    private func openPDFAsText(url: URL) {
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome = await PDFTextExtraction.extractRecognising(url: url) { done, total in
+                DispatchQueue.main.async { self?.showRecognitionProgress(done: done, total: total) }
+            }
+            await MainActor.run { self?.finishPDF(outcome, url: url) }
+        }
+        recognitionTask = task
+    }
+
+    /// "Recognising text, page N of M" with a Cancel, shown once recognition starts
+    /// (a PDF with a text layer never gets here).
+    private func showRecognitionProgress(done: Int, total: Int) {
+        guard isExtracting, done < total else { return }
+        let message = String(localized: "Recognising text, page \(done + 1) of \(total)")
+        if let alert = recognitionAlert {
+            alert.message = message
+            return
+        }
+        let alert = UIAlertController(title: String(localized: "Scanned PDF"), message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
+            self?.recognitionTask?.cancel()
+        })
+        recognitionAlert = alert
+        if viewIfLoaded?.window != nil { present(alert, animated: true) }
+    }
+
+    private func finishPDF(_ outcome: PDFTextOutcome, url: URL) {
+        recognitionTask = nil
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.recognitionAlert = nil
+            self.isExtracting = false
+            self.updateMenu()
+            let name = url.lastPathComponent
+            switch outcome {
+            case .text(let t): self.pushText(t, url: url, note: nil)
+            case .recognised(let r):
+                var note = String(localized: "Text recognised from scanned pages, may contain errors.")
+                if r.truncated {
+                    note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
+                }
+                self.pushText(r.text, url: url, note: note)
+            case .cancelled: break
+            case .unreadable: self.showTextProblem(String(localized: "“\(name)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
+            case .locked: self.showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
+            case .noPages: self.showTextProblem(String(localized: "“\(name)” has no pages."))
+            case .noTextLayer: self.showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
+            case .nothingRecognised: self.showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognised on its pages."))
+            }
+        }
+        if let alert = recognitionAlert, alert.presentingViewController != nil {
+            alert.dismiss(animated: false, completion: finish)
+        } else {
+            finish()
+        }
+    }
+
+    private func showTextProblem(_ message: String) {
+        failure = message
+        let a = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(a, animated: true)
+    }
+
+    private func pushText(_ text: String, url: URL, note: String?) {
+        let base = (url.lastPathComponent as NSString).deletingPathExtension
+        navigationController?.pushViewController(ReadOnlyTextController(text: text, title: String(localized: "\(base) (text)"), note: note), animated: true)
     }
 }
 
@@ -342,9 +403,13 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 final class ReadOnlyTextController: UIViewController {
     let textView = UITextView()
     private let text: String
+    /// Shown above the text, e.g. that it was recognised and may contain errors.
+    private let note: String?
+    let noteLabel = UILabel()
 
-    init(text: String, title: String) {
+    init(text: String, title: String, note: String? = nil) {
         self.text = text
+        self.note = note
         super.init(nibName: nil, bundle: nil)
         self.title = title
     }
@@ -361,8 +426,30 @@ final class ReadOnlyTextController: UIViewController {
         textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         textView.text = text
         textView.accessibilityIdentifier = "viewer.text"
-        textView.frame = view.bounds
-        textView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
+        var top = view.safeAreaLayoutGuide.topAnchor
+        if let note {
+            noteLabel.text = note
+            noteLabel.numberOfLines = 0
+            noteLabel.font = .preferredFont(forTextStyle: .footnote)
+            noteLabel.adjustsFontForContentSizeCategory = true
+            noteLabel.textColor = .secondaryLabel
+            noteLabel.accessibilityIdentifier = "viewer.textNote"
+            noteLabel.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(noteLabel)
+            NSLayoutConstraint.activate([
+                noteLabel.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+                noteLabel.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+                noteLabel.topAnchor.constraint(equalTo: top, constant: 8),
+            ])
+            top = noteLabel.bottomAnchor
+        }
+        NSLayoutConstraint.activate([
+            textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            textView.topAnchor.constraint(equalTo: top),
+            textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
     }
 }
