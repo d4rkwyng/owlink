@@ -250,6 +250,7 @@ enum DevChecks {
         case "spellopen": spellOpenCheck(app)
         case "appearancedefer": appearanceDeferCheck(app)
         case "appearancetime": appearanceTimeCheck(app)
+        case "appearancecolour": appearanceColourCheck(app)
         default:
             if !editingCheck(name, app), !pdfCheck(name, app), !imageCheck(name, app), !binaryCheck(name, app), !readOnlyCheck(name, app), !fileNoticesCheck(name, app), !bigFileCheck(name, app), !bigOpenCheck(name, app), !sidebarClickCheck(name, app), !explorerCheck(name, app), !explorerPerfCheck(name, app) { print("check: unknown check \(name)"); exit(2) }
         }
