@@ -202,12 +202,17 @@ final class FileViewerTests: XCTestCase {
     func testQuickLookEditingIsDisabled() async throws {
         for url in [try docx(), try pdf(), try png(), try xlsx()] {
             let viewer = show(url)
-            try await Task.sleep(for: .milliseconds(300))
+            // The grid is read off the main thread: wait for it, then present, then wait for the presentation.
+            if viewer.plan.primary == .sheetGrid {
+                for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertGreaterThan(viewer.grid?.renders ?? 0, 0, "\(url.lastPathComponent) grid rendered")
+            }
             viewer.presentQuickLook()
-            try await Task.sleep(for: .milliseconds(300))
+            for _ in 0..<100 where viewer.presentedQuickLook?.presentingViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertNotNil(viewer.presentedQuickLook?.presentingViewController, "\(url.lastPathComponent) Quick Look presented")
             var controllers: [QLPreviewController] = []
             if let embedded = viewer.quickLook { controllers.append(embedded) }
-            if let presented = viewer.presentedViewController as? QLPreviewController { controllers.append(presented) }
+            if let presented = viewer.presentedQuickLook { controllers.append(presented) }
             XCTAssertFalse(controllers.isEmpty, url.lastPathComponent)
             for ql in controllers {
                 let delegate = try XCTUnwrap(ql.delegate, url.lastPathComponent)

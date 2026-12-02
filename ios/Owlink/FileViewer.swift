@@ -69,6 +69,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     let plan: ViewerPlan
     private let scope: SecurityScope
     private(set) var quickLook: QLPreviewController?
+    /// The Quick Look "Open in Quick Look" put over the sheet grid.
+    private(set) var presentedQuickLook: QLPreviewController?
     private(set) var grid: CSVPreviewController?
     let banner = UILabel()
     /// Why the sheet or the text couldn't be read (tests, VoiceOver).
@@ -169,10 +171,19 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     /// The sheet's "Open in Quick Look": over the grid, with its own Done.
     func presentQuickLook() {
+        // One at a time.
+        guard presentedQuickLook?.presentingViewController == nil else { return }
         let ql = QLPreviewController()
         ql.dataSource = self
         ql.delegate = self
-        present(ql, animated: true)
+        presentedQuickLook = ql
+        // From the front-most controller of the stack (the navigation
+        // controller, or an alert that is up), not from this child of it:
+        // UIKit presents from an ancestor anyway, and a presentation over
+        // something already presented from here is refused.
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController { top = next }
+        top.present(ql, animated: true)
     }
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
