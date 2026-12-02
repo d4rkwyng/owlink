@@ -7,6 +7,7 @@ are its section below (`Scripts/changelog-section.sh`).
 ## [Unreleased]
 
 ### Fixed
+- **On iPhone and iPad, Open as Text on a PDF now says why it can't.** A scanned PDF (pages are pictures) says it has no text layer, a password-protected one says so, and a file that couldn't be read (including one still in iCloud) says that instead of a generic "no text" message. Reading goes through file coordination, so an iCloud file that isn't downloaded yet is fetched first. OCR isn't included.
 - **A file moved to the Trash from the folder sidebar and put back with ⌘Z no longer leaves its tab marked unsaved.** The tab was made unsaved while the file was gone, so its text would survive, and stayed that way when the file returned with the same bytes. It is clean again now; a tab with a real edit stays unsaved.
 
 ### Added
