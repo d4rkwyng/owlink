@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// 0.6.5: the per-document file watch and its event coalescing.
+@Suite struct ChangeCoalescerTests {
+    let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+
+    @Test func singleEventFiresAfterTheQuietPeriod() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        #expect(!c.isPending)
+        #expect(c.event(at: t0) == t0.addingTimeInterval(0.25))
+        #expect(c.isPending)
+    }
+
+    @Test func aBurstKeepsPushingTheFireTimeBack() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        _ = c.event(at: t0)
+        #expect(c.event(at: t0.addingTimeInterval(0.2)) == t0.addingTimeInterval(0.45))
+        #expect(c.event(at: t0.addingTimeInterval(0.4)) == t0.addingTimeInterval(0.65))
+    }
+
+    @Test func aNeverQuietFileIsStillCheckedAtMaxWait() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        var last = t0
+        var at = t0
+        for i in 0..<20 { at = t0.addingTimeInterval(Double(i) * 0.1); last = c.event(at: at) }
+        #expect(last == t0.addingTimeInterval(1.0))
+        // Past the cap: act now, never in the past of the burst's start + maxWait.
+        #expect(c.event(at: t0.addingTimeInterval(1.5)) == t0.addingTimeInterval(1.0))
+    }
+
+    @Test func afterFiringTheNextBurstStartsFresh() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        _ = c.event(at: t0)
+        c.fired()
+        #expect(!c.isPending)
+        let later = t0.addingTimeInterval(5)
+        #expect(c.event(at: later) == later.addingTimeInterval(0.25))
+    }
+
+    @Test func maxWaitNeverBelowDebounce() {
+        var c = ChangeCoalescer(debounce: 0.5, maxWait: 0.1)
+        #expect(c.event(at: t0) == t0.addingTimeInterval(0.5))
+    }
+}
+
+@MainActor
+@Suite(.serialized) struct FileChangeWatchTests {
+    func tempFile(_ text: String = "a\n") throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fcw-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let u = dir.appendingPathComponent("f.txt")
+        try text.write(to: u, atomically: false, encoding: .utf8)
+        return u
+    }
+
+    func wait(_ seconds: TimeInterval) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    func append(_ u: URL, _ s: String) throws {
+        let h = try FileHandle(forWritingTo: u)
+        defer { try? h.close() }
+        try h.seekToEnd()
+        try h.write(contentsOf: Data(s.utf8))
+    }
+
+    @Test func anAppendFiresOnceDebounced() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        for _ in 0..<5 { try append(u, "x\n") }
+        await wait(0.6)
+        #expect(fired == 1)
+    }
+
+    @Test func anAtomicReplaceFiresAndKeepsWatchingThePath() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        let tmp = u.deletingLastPathComponent().appendingPathComponent("f.tmp")
+        try "new\n".write(to: tmp, atomically: false, encoding: .utf8)
+        _ = rename(tmp.path, u.path)
+        await wait(0.7)
+        #expect(fired >= 1)
+        #expect(w.isArmed)
+        // The new inode is watched: a plain append afterwards fires again.
+        let before = fired
+        try append(u, "more\n")
+        await wait(0.5)
+        #expect(fired > before)
+    }
+
+    @Test func aDeletedFileFiresThenFiresAgainWhenItComesBack() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        try FileManager.default.removeItem(at: u)
+        await wait(0.5)
+        #expect(fired == 1)
+        #expect(!w.isArmed)
+        try "back\n".write(to: u, atomically: false, encoding: .utf8)
+        await wait(1.0)
+        #expect(fired >= 2)
+        #expect(w.isArmed)
+    }
+
+    @Test func retargetWatchesTheNewPathOnly() async throws {
+        let a = try tempFile(), b = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        w.retarget(b)
+        try append(a, "x\n")
+        await wait(0.4)
+        #expect(fired == 0)
+        try append(b, "x\n")
+        await wait(0.4)
+        #expect(fired == 1)
+    }
+
+    @Test func stopClosesTheDescriptorAndSilencesTheWatch() async throws {
+        let u = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors, liveBefore = FileChangeWatch.liveWatches
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
+        try append(u, "x\n")
+        w.stop()
+        await wait(0.4)
+        #expect(fired == 0)
+        #expect(FileChangeWatch.openDescriptors == openBefore && FileChangeWatch.liveWatches == liveBefore)
+        w.stop()   // twice is harmless
+        #expect(FileChangeWatch.liveWatches == liveBefore)
+    }
+
+    @Test func twentyWatchesOpenedAndStoppedLeaveNoDescriptors() async throws {
+        let u = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors
+        var ws: [FileChangeWatch] = []
+        for _ in 0..<20 { ws.append(FileChangeWatch(url: u) {}) }
+        #expect(FileChangeWatch.openDescriptors == openBefore + 20)
+        ws.forEach { $0.stop() }
+        await wait(0.2)
+        #expect(FileChangeWatch.openDescriptors == openBefore)
+    }
+}

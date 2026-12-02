@@ -12,7 +12,9 @@ import CedricCore
 @MainActor
 final class EditorDocument {
     let id: UUID
-    var fileURL: URL?
+    var fileURL: URL? { didSet { if fileURL != oldValue { onFileURLChange?() } } }
+    /// The tab re-arms its file watch when the document's file changes (save as, move).
+    var onFileURLChange: (() -> Void)?
     var untitledName: String
     var encoding: TextEncoding = .utf8
     var lineEnding: LineEnding = .lf
