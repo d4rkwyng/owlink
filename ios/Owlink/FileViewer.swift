@@ -302,9 +302,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         let url = url, isPDF = plan.isPDF
         DispatchQueue.global(qos: .userInitiated).async {
-            let (text, limit): (String?, OfficeLimitError?) = {
-                if isPDF { return (PDFDocument(url: url)?.string.map(PDFText.normalize), nil) }
-                do { return (try DocxText.text(url: url), nil) } catch let e as OfficeLimitError { return (nil, e) } catch { return (nil, nil) }
+            // The viewer holds the file's security scope for as long as it is up.
+            let (text, limit, pdfProblem): (String?, OfficeLimitError?, String?) = {
+                if isPDF {
+                    switch PDFTextExtraction.extract(url: url) {
+                    case .text(let t): return (t, nil, nil)
+                    case .unreadable: return (nil, nil, String(localized: "“\(url.lastPathComponent)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
+                    case .locked: return (nil, nil, String(localized: "“\(url.lastPathComponent)” is password protected, so Owlink can’t take its text out."))
+                    case .noPages: return (nil, nil, String(localized: "“\(url.lastPathComponent)” has no pages."))
+                    case .noTextLayer: return (nil, nil, String(localized: "“\(url.lastPathComponent)” has no text layer (it may be a scan), so there is no text to take out."))
+                    }
+                }
+                do { return (try DocxText.text(url: url), nil, nil) } catch let e as OfficeLimitError { return (nil, e, nil) } catch { return (nil, nil, nil) }
             }()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -315,7 +324,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                     return
                 }
                 guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    let message = String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out.")
+                    let message = pdfProblem ?? String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out.")
                     self.failure = message
                     let a = UIAlertController(title: message, message: nil, preferredStyle: .alert)
                     a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
