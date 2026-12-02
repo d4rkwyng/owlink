@@ -140,7 +140,7 @@ enum SelfCheck {
     static func markdownBar(_ editor: EditorViewController) {
         AppSettings.showContextBar = true
         let bar = editor.contextBar
-        let ids = ContextBarSet.items(for: .markdown).map(\.id)
+        let ids = ContextBarSet.items(for: .markdown).map(\.id).filter { !MarkdownContextBar.itemIDsLeftToNavBar.contains($0) }
         check(bar != nil && bar?.items.map(\.id) == ids && Set(bar?.buttons.keys.map { $0 } ?? []) == Set(ids),
               "Markdown context bar has the shared items")
         let original = editor.textView.text ?? ""
