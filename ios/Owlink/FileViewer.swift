@@ -58,8 +58,8 @@ enum FileViewer {
     }
 }
 
-/// A read-only viewer for what the editor can't edit: Quick Look for PDFs,
-/// images and Office / iWork documents, and for an `.xlsx` the first sheet
+/// A read-only viewer for what the editor can't edit: Owlink's PDFKit viewer
+/// for PDFs, Quick Look for images and Office / iWork documents, and for an `.xlsx` the first sheet
 /// as the CSV grid, converted by `XLSXSheet` and marked as such. Nothing
 /// here writes to the file: Quick Look's editing is off, the grid and the
 /// text are in memory, and "Open as Text" shows text in a read-only view.
@@ -72,6 +72,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// The Quick Look "Open in Quick Look" put over the sheet grid.
     private(set) var presentedQuickLook: QLPreviewController?
     private(set) var grid: CSVPreviewController?
+    /// Owlink's own PDFKit viewer, for a PDF (never Quick Look's full screen).
+    private(set) var pdfViewer: PDFViewerController?
     let banner = UILabel()
     /// Why the sheet or the text couldn't be read (tests, VoiceOver).
     private(set) var failure: String?
@@ -121,7 +123,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         switch plan.primary {
         case .sheetGrid: showSheet()
-        default: showQuickLook()
+        default:
+            if plan.isPDF { showPDF() } else { showQuickLook() }
         }
     }
 
@@ -138,23 +141,58 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     // MARK: Menu
 
     /// The same menu for every viewer: Open as Text where there is text,
-    /// Open in Quick Look (its own full-screen viewer) and Share.
+    /// Open in Quick Look (its own full-screen viewer) and Share. A PDF shown
+    /// in the PDFKit viewer has no Open in Quick Look (it only comes back if
+    /// the PDF couldn't be shown), and a locked one offers Unlock.
     private func updateMenu() {
         var items: [UIMenuElement] = []
         if plan.canOpenAsText {
             items.append(UIAction(title: String(localized: "Open as Text"), image: UIImage(systemName: "text.alignleft"),
                                   attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.openAsText() })
         }
-        items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
-            self?.presentQuickLook()
-        })
+        if let pdf = pdfViewer, pdf.isLocked {
+            items.append(UIAction(title: String(localized: "Unlock…"), image: UIImage(systemName: "lock.open")) { [weak self] _ in
+                self?.pdfViewer?.unlockAgain()
+            })
+        }
+        if pdfViewer == nil || (pdfViewer?.problem != nil && pdfViewer?.isLocked == false) {
+            items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
+                self?.presentQuickLook()
+            })
+        }
         items.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             self?.share()
         })
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: items))
         more.accessibilityLabel = String(localized: "More")
         more.accessibilityIdentifier = "viewer.more"
-        navigationItem.rightBarButtonItem = more
+        var right = [more]
+        if let pdf = pdfViewer, pdf.document != nil {
+            let search = UIBarButtonItem(image: UIImage(systemName: "magnifyingglass"), primaryAction: UIAction { [weak self] _ in self?.pdfViewer?.toggleFindBar() })
+            search.accessibilityLabel = String(localized: "Find in document")
+            search.accessibilityIdentifier = "viewer.pdf.search.toggle"
+            search.isSelected = pdf.isFindBarVisible
+            let thumbs = UIBarButtonItem(image: UIImage(systemName: "rectangle.grid.1x2"), primaryAction: UIAction { [weak self] _ in self?.pdfViewer?.toggleThumbnails() })
+            thumbs.accessibilityLabel = pdf.isThumbnailsVisible ? String(localized: "Hide page thumbnails") : String(localized: "Show page thumbnails")
+            thumbs.accessibilityIdentifier = "viewer.pdf.thumbnails.toggle"
+            thumbs.isSelected = pdf.isThumbnailsVisible
+            right += [thumbs, search]
+        }
+        navigationItem.rightBarButtonItems = right
+    }
+
+    // MARK: PDF
+
+    private func showPDF() {
+        let pdf = PDFViewerController(url: url)
+        pdf.onChange = { [weak self] in self?.updateMenu() }
+        addChild(pdf)
+        pdf.view.frame = view.bounds
+        pdf.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(pdf.view)
+        pdf.didMove(toParent: self)
+        pdfViewer = pdf
+        updateMenu()
     }
 
     /// The share sheet, with the file itself (never a changed copy).
