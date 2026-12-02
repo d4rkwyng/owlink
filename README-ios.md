@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.6.3 (19), set in `ios/Scripts/gen-xcodeproj.py` |
+| Version | 0.6.4 (20), set in `ios/Scripts/gen-xcodeproj.py` |
 | Devices | iPhone and iPad (universal), iOS 17 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -17,17 +17,23 @@ in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
 
-## On the viewers branch (not yet in a build)
+## New in 0.6.4 (20)
+
+Build 20 has the shared code up to Mac Owlink 0.6.4, plus these iOS
+changes since build 19:
 
 - Files the editor can't edit open in read-only viewers: PDFs, images,
   Office and iWork documents and certificates in Quick Look (editing and
   markup off); an `.xlsx` as its first sheet in the CSV grid; "Open as
-  Text" for a `.docx` and a PDF. The source file is never written (bytes
-  and modification date are tested). `.xlsx` and `.docx` are read under
-  `OfficeLimits` (entries, sizes, XML depth, sheet rows and columns, no
-  DTDs); past a limit the viewer says "Too large to preview" and offers
-  Quick Look. Code: `ViewerPlan.swift`, `OfficeLimits.swift`,
+  Text" for a `.docx` and a PDF. Every viewer has the same ••• menu (Open
+  in Quick Look, Share). The source file is never written (bytes and
+  modification date are tested). `.xlsx` and `.docx` are read under
+  `OfficeLimits` (file size, entries, sizes, XML depth, sheet rows and
+  columns, no DTDs); past a limit the viewer says why in one sentence and
+  offers Quick Look. Code: `ViewerPlan.swift`, `OfficeLimits.swift`,
   `ios/Owlink/FileViewer.swift`.
+- The Markdown context bar no longer has its own preview toggle: the
+  nav-bar eye is the one toggle (the ••• menu's Preview submenu stays).
 
 ## New in 0.6.3 (19)
 
