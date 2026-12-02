@@ -70,4 +70,30 @@ import Testing
         let mid = HTMLScrub.noScript(Markdown.render("para\n<script>alert(2)</script>\n"))
         #expect(!mid.lowercased().contains("alert(2)"), "got \(mid)")
     }
+
+    /// A type-1 `<script>` block can now run past blank lines to its closing
+    /// tag; through the whole render path, nothing of it may survive the
+    /// scrub, neither the tag nor its body as visible text.
+    @Test func scriptBlockWithBlankLinesIsStrippedOnTheBlockPath() {
+        let src = "Before\n\n<script>\nvar a = 'leak-one';\n\nalert('leak-two');\n</script>\n\n**after**\n"
+        let rendered = Markdown.render(src)
+        #expect(rendered.contains("var a = 'leak-one';\n\nalert('leak-two');"), "the block is one raw block: \(rendered)")
+        for scrubbed in [HTMLScrub.noScript(rendered), HTMLScrub.noScriptNoRemoteKeepingLinks(rendered)] {
+            let low = scrubbed.lowercased()
+            #expect(!low.contains("<script"), "got \(scrubbed)")
+            #expect(!low.contains("leak-one") && !low.contains("leak-two"), "got \(scrubbed)")
+            #expect(scrubbed.contains(">Before</p>") && scrubbed.contains("<strong>after</strong>"), "got \(scrubbed)")
+        }
+    }
+
+    @Test func unterminatedScriptAtTheEndIsStrippedWithItsBody() {
+        let src = "Intro\n\n<script>\nalert('leak-three');\n\nmore('leak-four')\n"
+        let rendered = Markdown.render(src)
+        for scrubbed in [HTMLScrub.noScript(rendered), HTMLScrub.noScriptNoRemoteKeepingLinks(rendered)] {
+            let low = scrubbed.lowercased()
+            #expect(!low.contains("<script"), "got \(scrubbed)")
+            #expect(!low.contains("leak-three") && !low.contains("leak-four"), "got \(scrubbed)")
+            #expect(scrubbed.contains(">Intro</p>"), "got \(scrubbed)")
+        }
+    }
 }

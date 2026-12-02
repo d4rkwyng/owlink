@@ -1793,8 +1793,14 @@ public enum HTMLScrub {
     }
 
     /// No script, frames, handlers, `ping` or script URLs.
+    /// A raw-text element (`script`, `noscript`) whose closing tag never
+    /// comes: a browser reads to the end of the document as its body.
+    /// Run after `pairs`, so only an unterminated one is left to match.
+    nonisolated(unsafe) static let unterminated = regex(#"<(script|noscript)\b[^>]*>.*\z"#)
+
     public static func noScript(_ html: String) -> String {
         var s = replace(pairs, in: html, with: "")
+        s = replace(unterminated, in: s, with: "")
         s = replace(singles, in: s, with: "")
         s = replace(refresh, in: s, with: "")
         s = noHTTPEquivMeta(s)
