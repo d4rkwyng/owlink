@@ -1,0 +1,359 @@
+import UIKit
+import QuickLook
+import PDFKit
+import CedricCore
+
+/// A security-scoped URL's access, started once and stopped once: when the
+/// viewer that needs it goes away (or at `stop()`), whichever comes first.
+final class SecurityScope {
+    private let url: URL
+    private var started: Bool
+
+    init(_ url: URL) {
+        self.url = url
+        started = url.startAccessingSecurityScopedResource()
+    }
+
+    func stop() {
+        guard started else { return }
+        started = false
+        url.stopAccessingSecurityScopedResource()
+    }
+
+    deinit { if started { url.stopAccessingSecurityScopedResource() } }
+}
+
+/// Routes a picked file the way the Mac does (`ViewerPlan`, built on
+/// `DocumentKind` and `OfficeFormat`): a PDF, an image, an Office or iWork
+/// document or a certificate to the read-only viewer, an `.xlsx` to the
+/// sheet grid; anything else is `false` and goes to the editor, whose
+/// binary-file check then applies to genuinely unknown binaries only.
+@MainActor
+enum FileViewer {
+    /// Tests: each plan, as it was decided.
+    static var planForTests: ((URL, ViewerPlan) -> Void)?
+
+    /// Reads the file's first bytes (never writes), then presents the
+    /// viewer over `presenter` and calls `done(true)`, or calls `done(false)`
+    /// for the editor. The file's security scope is held for the viewer's
+    /// life, and released here when the editor takes over.
+    static func present(_ url: URL, over presenter: UIViewController, done: @escaping (Bool) -> Void) {
+        let scope = SecurityScope(url)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let plan = ViewerPlan.plan(url: url)
+            DispatchQueue.main.async {
+                planForTests?(url, plan)
+                guard plan.primary != .editor else {
+                    scope.stop()
+                    done(false)
+                    return
+                }
+                let viewer = FileViewerController(url: url, plan: plan, scope: scope)
+                let nav = UINavigationController(rootViewController: viewer)
+                nav.modalPresentationStyle = .fullScreen
+                presenter.present(nav, animated: true)
+                done(true)
+            }
+        }
+    }
+}
+
+/// A read-only viewer for what the editor can't edit: Quick Look for PDFs,
+/// images and Office / iWork documents, and for an `.xlsx` the first sheet
+/// as the CSV grid, converted by `XLSXSheet` and marked as such. Nothing
+/// here writes to the file: Quick Look's editing is off, the grid and the
+/// text are in memory, and "Open as Text" shows text in a read-only view.
+@MainActor
+final class FileViewerController: UIViewController, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+    let url: URL
+    let plan: ViewerPlan
+    private let scope: SecurityScope
+    private(set) var quickLook: QLPreviewController?
+    /// The Quick Look "Open in Quick Look" put over the sheet grid.
+    private(set) var presentedQuickLook: QLPreviewController?
+    private(set) var grid: CSVPreviewController?
+    let banner = UILabel()
+    /// Why the sheet or the text couldn't be read (tests, VoiceOver).
+    private(set) var failure: String?
+    /// Set when the file went past `OfficeLimits` (or has a DTD): the
+    /// viewer said "too large to preview" and offered Quick Look.
+    private(set) var tooLarge: OfficeLimitError?
+    private(set) var isExtracting = false
+
+    init(url: URL, plan: ViewerPlan, scope: SecurityScope) {
+        self.url = url
+        self.plan = plan
+        self.scope = scope
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// "Excel spreadsheet", "PDF document", "Image"…
+    var kindName: String {
+        switch plan.kind {
+        case .pdf: return String(localized: "PDF document")
+        case .image: return String(localized: "Image")
+        case .certificate: return String(localized: "Certificate")
+        case .text: return String(localized: "Document")
+        case .office:
+            switch plan.office {
+            case .word: return String(localized: "Word document")
+            case .spreadsheet: return String(localized: "Excel spreadsheet")
+            case .presentation: return String(localized: "PowerPoint presentation")
+            case .pages: return String(localized: "Pages document")
+            case .numbers: return String(localized: "Numbers spreadsheet")
+            case .keynote: return String(localized: "Keynote presentation")
+            case .rtfd: return String(localized: "RTFD document")
+            case nil: return String(localized: "Document")
+            }
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = url.lastPathComponent
+        view.backgroundColor = .systemBackground
+        view.accessibilityIdentifier = "viewer.root"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.close() })
+        navigationItem.leftBarButtonItem?.accessibilityIdentifier = "viewer.done"
+        navigationItem.largeTitleDisplayMode = .never
+        updateMenu()
+        switch plan.primary {
+        case .sheetGrid: showSheet()
+        default: showQuickLook()
+        }
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        applyTheme()
+    }
+
+    /// Stops the file access once the viewer is gone.
+    func close() {
+        dismiss(animated: true) { [scope] in scope.stop() }
+    }
+
+    // MARK: Menu
+
+    /// The same menu for every viewer: Open as Text where there is text,
+    /// Open in Quick Look (its own full-screen viewer) and Share.
+    private func updateMenu() {
+        var items: [UIMenuElement] = []
+        if plan.canOpenAsText {
+            items.append(UIAction(title: String(localized: "Open as Text"), image: UIImage(systemName: "text.alignleft"),
+                                  attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.openAsText() })
+        }
+        items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
+            self?.presentQuickLook()
+        })
+        items.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            self?.share()
+        })
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: items))
+        more.accessibilityLabel = String(localized: "More")
+        more.accessibilityIdentifier = "viewer.more"
+        navigationItem.rightBarButtonItem = more
+    }
+
+    /// The share sheet, with the file itself (never a changed copy).
+    func share() {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController { top = next }
+        top.present(sheet, animated: true)
+    }
+
+    // MARK: Quick Look
+
+    private func showQuickLook() {
+        let ql = QLPreviewController()
+        ql.dataSource = self
+        ql.delegate = self
+        addChild(ql)
+        ql.view.frame = view.bounds
+        ql.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(ql.view)
+        ql.didMove(toParent: self)
+        quickLook = ql
+    }
+
+    /// The sheet's "Open in Quick Look": over the grid, with its own Done.
+    func presentQuickLook() {
+        // One at a time.
+        guard presentedQuickLook?.presentingViewController == nil else { return }
+        let ql = QLPreviewController()
+        ql.dataSource = self
+        ql.delegate = self
+        presentedQuickLook = ql
+        // From the front-most controller of the stack (the navigation
+        // controller, or an alert that is up), not from this child of it:
+        // UIKit presents from an ancestor anyway, and a presentation over
+        // something already presented from here is refused.
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController { top = next }
+        top.present(ql, animated: true)
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
+
+    /// Never offer markup or editing: the file stays as it is.
+    func previewController(_ controller: QLPreviewController, editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode { .disabled }
+
+    // MARK: Sheet
+
+    private func showSheet() {
+        banner.font = .preferredFont(forTextStyle: .footnote)
+        banner.adjustsFontForContentSizeCategory = true
+        banner.numberOfLines = 0
+        banner.textColor = .secondaryLabel
+        banner.text = String(localized: "Reading the sheet…")
+        banner.accessibilityIdentifier = "viewer.sheet.note"
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        // The banner is as tall as its text and no taller: without these the
+        // grid below it (no height of its own) and the banner shared the
+        // spare height, and the banner won.
+        banner.setContentHuggingPriority(.required, for: .vertical)
+        banner.setContentCompressionResistancePriority(.required, for: .vertical)
+        view.addSubview(banner)
+        NSLayoutConstraint.activate([
+            banner.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            banner.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            banner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+        ])
+        let grid = CSVPreviewController()
+        addChild(grid)
+        grid.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(grid.view)
+        NSLayoutConstraint.activate([
+            grid.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            grid.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            grid.view.topAnchor.constraint(equalTo: banner.bottomAnchor, constant: 6),
+            grid.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        grid.didMove(toParent: self)
+        self.grid = grid
+        applyTheme()
+        isExtracting = true
+        let url = url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try XLSXSheet.firstSheetCSV(url: url) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isExtracting = false
+                switch result {
+                case .success(let sheet):
+                    self.banner.text = String(localized: "Converted from Excel, read-only: the first sheet, “\(sheet.name)”. The original file isn’t changed.")
+                    self.grid?.render(text: sheet.csv as NSString, fileName: "sheet.csv", large: false, sourceGeneration: 0, scrollFraction: 0)
+                case .failure(let error as OfficeLimitError):
+                    self.banner.text = self.showTooLarge(error)
+                case .failure(let error):
+                    let text = String(localized: "“\(url.lastPathComponent)”’s first sheet couldn’t be read (\(String(describing: error))). Open in Quick Look instead.")
+                    self.failure = text
+                    self.banner.text = text
+                }
+            }
+        }
+    }
+
+    /// "Too large to preview", with Open in Quick Look; returns the message.
+    /// The grid (blank) is hidden, so the banner carries the message.
+    @discardableResult
+    private func showTooLarge(_ error: OfficeLimitError) -> String {
+        tooLarge = error
+        let noun = plan.office == .word ? String(localized: "document") : String(localized: "workbook")
+        let reason = error.reason()
+        let message: String
+        let title: String
+        switch error {
+        case .tooLarge:
+            title = String(localized: "Too large to preview")
+            message = String(localized: "This \(noun) is too large to preview here (\(reason)). Open in Quick Look instead.")
+        case .unsafeXML:
+            title = String(localized: "Can’t preview here")
+            message = String(localized: "This \(noun) can’t be previewed here (\(reason)). Open in Quick Look instead.")
+        }
+        failure = message
+        grid?.view.isHidden = true
+        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Open in Quick Look"), style: .default) { [weak self] _ in self?.presentQuickLook() })
+        a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel))
+        if viewIfLoaded?.window != nil { present(a, animated: true) }
+        return message
+    }
+
+    private func applyTheme() {
+        guard let grid else { return }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        grid.applyTheme(AppSettings.theme.palette(systemIsDark: dark), zoom: 1)
+    }
+
+    // MARK: Open as Text
+
+    /// A `.docx`'s paragraphs or a PDF's text, read off the main thread
+    /// and shown in a read-only view; nothing is written anywhere.
+    func openAsText() {
+        guard plan.canOpenAsText, !isExtracting else { return }
+        isExtracting = true
+        updateMenu()
+        let url = url, isPDF = plan.isPDF
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (text, limit): (String?, OfficeLimitError?) = {
+                if isPDF { return (PDFDocument(url: url)?.string.map(PDFText.normalize), nil) }
+                do { return (try DocxText.text(url: url), nil) } catch let e as OfficeLimitError { return (nil, e) } catch { return (nil, nil) }
+            }()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isExtracting = false
+                self.updateMenu()
+                if let limit {
+                    self.showTooLarge(limit)
+                    return
+                }
+                guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    let message = String(localized: "“\(url.lastPathComponent)” has no text Owlink can take out.")
+                    self.failure = message
+                    let a = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+                    a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+                    self.present(a, animated: true)
+                    return
+                }
+                let base = (url.lastPathComponent as NSString).deletingPathExtension
+                self.navigationController?.pushViewController(ReadOnlyTextController(text: text, title: String(localized: "\(base) (text)")), animated: true)
+            }
+        }
+    }
+}
+
+/// Text taken out of a file, selectable and read-only.
+final class ReadOnlyTextController: UIViewController {
+    let textView = UITextView()
+    private let text: String
+
+    init(text: String, title: String) {
+        self.text = text
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        textView.isEditable = false
+        textView.alwaysBounceVertical = true
+        textView.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: CGFloat(AppSettings.fontSize)))
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        textView.text = text
+        textView.accessibilityIdentifier = "viewer.text"
+        textView.frame = view.bounds
+        textView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(textView)
+    }
+}

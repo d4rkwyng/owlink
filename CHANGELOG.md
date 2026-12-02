@@ -4,6 +4,11 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
+## [Unreleased]
+
+### Added
+- **Open PDFs, images, Office documents and spreadsheets on iPhone and iPad.** Owlink for iOS now opens a PDF, an image, a Word, PowerPoint, Pages, Numbers or Keynote document and a certificate in a read-only viewer (Quick Look), where it used to show a binary-file notice. An `.xlsx` opens as its first sheet in the CSV grid, marked "Converted from Excel, read-only", with Open in Quick Look in the menu. A `.docx` and a PDF also offer Open as Text, which shows their text in a read-only view. The file is only read: Quick Look's markup and editing are off, and the file's bytes and modification date stay as they were. A file that is too large or too deeply nested to read safely, or whose XML declares a DTD, says "Too large to preview" and offers Quick Look: a file over 1 GiB, a zip with more than 5,000 parts or 512 MiB declared, a part over 32 MiB (or 64 MiB inflated in one read), XML nested more than 64 deep, a sheet of more than 100,000 rows, 2,000 columns, 500,000 cells or 1,000,000 grid cells, or a `.docx` with more than 16 Mi characters of text. The Mac's Open Sheet as CSV and Office tabs read through the same limits.
+
 ## [0.6.4] - 2026-12-02
 
 ### Added

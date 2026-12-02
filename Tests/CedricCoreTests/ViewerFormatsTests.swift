@@ -314,3 +314,62 @@ enum XLSXFixture {
         #expect(t.image == nil && t.office == nil && !t.isViewer)
     }
 }
+
+/// The iOS viewers' routing (`ViewerPlan`) and `.docx` text, on files.
+@Suite struct ViewerPlanFileTests {
+    static let docxBody = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:t xml:space="preserve"> owl</w:t></w:r></w:p>
+    <w:p><w:r><w:t>one</w:t><w:tab/><w:t>two</w:t><w:br/><w:t>three</w:t></w:r></w:p>
+    <w:p/><w:p><w:r><w:t>Last &amp; end</w:t></w:r></w:p>
+    </w:body></w:document>
+    """
+
+    static func docx(in dir: URL, name: String = "letter.docx") throws -> URL {
+        try XLSXFixture.zip(in: dir, name: name, files: ["[Content_Types].xml": XLSXFixture.types, "word/document.xml": docxBody])
+    }
+
+    @Test(.offPool) func xlsxGoesToTheGridAndTheOriginalIsUntouched() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let x = try XLSXFixture.make(in: dir)
+        let before = try Data(contentsOf: x)
+        let plan = ViewerPlan.plan(url: x)
+        #expect(plan.primary == .sheetGrid && plan.kind == .office && plan.office == .spreadsheet && !plan.canOpenAsText)
+        // No extension at all: what's inside decides.
+        let bare = try XLSXFixture.make(in: dir, name: "download")
+        #expect(ViewerPlan.plan(url: bare).primary == .sheetGrid)
+        _ = try XLSXSheet.firstSheetCSV(url: x)
+        #expect(try Data(contentsOf: x) == before)
+    }
+
+    @Test(.offPool) func docxTextIsParagraphsAndTheOriginalIsUntouched() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let d = try Self.docx(in: dir)
+        let before = try Data(contentsOf: d)
+        let plan = ViewerPlan.plan(url: d)
+        #expect(plan.primary == .quickLook && plan.office == .word && plan.canOpenAsText)
+        #expect(try DocxText.text(url: d) == "Hello owl\none\ttwo\nthree\n\nLast & end\n")
+        #expect(try Data(contentsOf: d) == before)
+        let nodoc = try XLSXFixture.zip(in: dir, name: "x.docx", files: ["a.txt": "hi"])
+        #expect(throws: DocxText.DocxError.noDocument) { try DocxText.text(url: nodoc) }
+    }
+
+    @Test(.offPool) func textFilesAndPackagesStayWhereTheMacPutsThem() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let note = dir.appendingPathComponent("a.md")
+        try "# hi".write(to: note, atomically: true, encoding: .utf8)
+        #expect(ViewerPlan.plan(url: note).primary == .editor)
+        let pkg = dir.appendingPathComponent("Letter.pages")
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        let p = ViewerPlan.plan(url: pkg)
+        #expect(p.primary == .quickLook && p.office == .pages && !p.canOpenAsText)
+        // A zip that is not Office stays text.
+        let plain = try XLSXFixture.zip(in: dir, name: "plain.zip", files: ["a.txt": "hello"])
+        #expect(ViewerPlan.plan(url: plain).primary == .editor)
+    }
+}

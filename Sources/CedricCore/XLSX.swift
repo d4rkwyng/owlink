@@ -10,15 +10,21 @@ import Foundation
 /// is used; a formula with no cached value is an empty cell. Rows and
 /// columns keep their places (gaps are empty cells), and every row is as
 /// wide as the widest.
+///
+/// The file is untrusted: `OfficeLimits` caps the zip's entries and sizes,
+/// the XML's depth, and the sheet's rows, columns, cells and shared
+/// strings, and a DTD is refused. Past a cap the read throws
+/// `OfficeLimitError` ("too large to preview"), never crashes or hangs.
 public enum XLSXSheet {
     public enum XLSXError: Error, Equatable { case noSheet }
 
     /// The first sheet's name and its CSV.
     public static func firstSheetCSV(_ zip: ZipArchive) throws -> (name: String, csv: String) {
-        let (name, path) = firstSheet(zip)
+        try zip.checkLimits()
+        let (name, path) = try firstSheet(zip)
         guard let path, zip.entry(path) != nil else { throw XLSXError.noSheet }
-        let shared = (try? zip.contents(of: "xl/sharedStrings.xml")).map(sharedStrings) ?? []
-        let rows = try cells(zip.contents(of: path), shared: shared)
+        let shared = try part(zip, "xl/sharedStrings.xml").map { try sharedStrings($0, limits: zip.limits) } ?? []
+        let rows = try cells(zip.contents(of: path), shared: shared, limits: zip.limits)
         return (name ?? "Sheet1", csv(rows))
     }
 
@@ -28,21 +34,28 @@ public enum XLSXSheet {
 
     /// The workbook's first `<sheet>` and its part, through the workbook's
     /// relationships; else `xl/worksheets/sheet1.xml`.
-    static func firstSheet(_ zip: ZipArchive) -> (String?, String?) {
+    static func firstSheet(_ zip: ZipArchive) throws -> (String?, String?) {
         let fallback = zip.entry("xl/worksheets/sheet1.xml") != nil ? "xl/worksheets/sheet1.xml"
             : zip.entries.map(\.name).filter { $0.hasPrefix("xl/worksheets/") && $0.hasSuffix(".xml") }.sorted().first
-        guard let wb = try? zip.contents(of: "xl/workbook.xml") else { return (nil, fallback) }
-        let sheets = XMLScan.elements(wb, named: "sheet")
+        guard let wb = try part(zip, "xl/workbook.xml") else { return (nil, fallback) }
+        let sheets = try XMLScan.elements(wb, named: "sheet", limits: zip.limits)
         guard let first = sheets.first else { return (nil, fallback) }
         let name = first["name"]
         // r:id, whatever the prefix is bound to.
         let rid = first.first { $0.key == "r:id" || $0.key.hasSuffix(":id") }?.value
-        guard let rid, let rels = try? zip.contents(of: "xl/_rels/workbook.xml.rels"),
-              let target = XMLScan.elements(rels, named: "Relationship").first(where: { $0["Id"] == rid })?["Target"] else {
+        guard let rid, let rels = try part(zip, "xl/_rels/workbook.xml.rels"),
+              let target = try XMLScan.elements(rels, named: "Relationship", limits: zip.limits).first(where: { $0["Id"] == rid })?["Target"] else {
             return (name, fallback)
         }
         let path = target.hasPrefix("/") ? String(target.dropFirst()) : "xl/" + target
         return (name, normalize(path))
+    }
+
+    /// A part's bytes; nil when it is missing or damaged (as before), but a
+    /// limit or unsafe-XML error is the caller's.
+    private static func part(_ zip: ZipArchive, _ name: String) throws -> Data? {
+        guard zip.entry(name) != nil else { return nil }
+        do { return try zip.contents(of: name) } catch let e as OfficeLimitError { throw e } catch { return nil }
     }
 
     /// "xl/worksheets/../worksheets/sheet1.xml" → "xl/worksheets/sheet1.xml".
@@ -54,26 +67,37 @@ public enum XLSXSheet {
         return out.joined(separator: "/")
     }
 
-    /// The shared strings, in order (rich text runs joined).
+    /// The shared strings, in order (rich text runs joined). A part past
+    /// the limits gives what was read before them; `sharedStrings(_:limits:)`
+    /// throws instead.
     public static func sharedStrings(_ xml: Data) -> [String] {
-        let d = SharedStringsParser()
-        let p = XMLParser(data: xml)
-        p.delegate = d
-        p.parse()
+        let d = SharedStringsParser(limits: .standard)
+        try? SafeXML.parse(xml, with: d)
         return d.strings
     }
 
-    /// The sheet's cells as rows of strings.
+    public static func sharedStrings(_ xml: Data, limits: OfficeLimits) throws -> [String] {
+        let d = SharedStringsParser(limits: limits)
+        try SafeXML.parse(xml, with: d)
+        return d.strings
+    }
+
+    /// The sheet's cells as rows of strings (empty when past the limits;
+    /// `cells(_:shared:limits:)` throws instead).
     public static func cells(_ xml: Data, shared: [String]) -> [[String]] {
-        let d = SheetParser(shared: shared)
-        let p = XMLParser(data: xml)
-        p.delegate = d
-        p.parse()
-        var rows: [[String]] = []
+        (try? cells(xml, shared: shared, limits: .standard)) ?? []
+    }
+
+    public static func cells(_ xml: Data, shared: [String], limits: OfficeLimits) throws -> [[String]] {
+        let d = SheetParser(shared: shared, limits: limits)
+        try SafeXML.parse(xml, with: d)
         let width = (d.cells.keys.map(\.col).max() ?? -1) + 1
         let height = (d.cells.keys.map(\.row).max() ?? -1) + 1
         guard width > 0 else { return [] }
-        rows = Array(repeating: Array(repeating: "", count: width), count: height)
+        // The grid is rows × columns of strings, so a lone far-away cell
+        // is as costly as a full sheet.
+        guard height * width <= limits.maxGridCells else { throw OfficeLimitError.tooLarge(.cells) }
+        var rows = Array(repeating: Array(repeating: "", count: width), count: height)
         for (k, v) in d.cells { rows[k.row][k.col] = v }
         return rows
     }
@@ -98,7 +122,18 @@ public enum XLSXSheet {
     /// Rows as CSV: commas, LF line endings, fields with a comma, quote
     /// or line break quoted (quotes doubled).
     public static func csv(_ rows: [[String]]) -> String {
-        rows.map { $0.map(quote).joined(separator: ",") }.joined(separator: "\n") + (rows.isEmpty ? "" : "\n")
+        var out = ""
+        out.reserveCapacity(rows.count * (rows.first?.count ?? 0) * 2)
+        for row in rows {
+            var first = true
+            for f in row {
+                if !first { out += "," }
+                first = false
+                out += quote(f)
+            }
+            out += "\n"
+        }
+        return out
     }
 
     static func quote(_ f: String) -> String {
@@ -107,12 +142,12 @@ public enum XLSXSheet {
     }
 }
 
-private final class SharedStringsParser: NSObject, XMLParserDelegate {
+private final class SharedStringsParser: GuardedXMLDelegate {
     var strings: [String] = []
     private var current = ""
     private var inSI = false, inT = false, inRPh = false
 
-    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+    override func start(_ name: String, _ attributes: [String: String]) {
         switch local(name) {
         case "si": inSI = true; current = ""
         case "t" where inSI && !inRPh: inT = true
@@ -121,19 +156,22 @@ private final class SharedStringsParser: NSObject, XMLParserDelegate {
         }
     }
 
-    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+    override func end(_ name: String) {
         switch local(name) {
-        case "si": inSI = false; strings.append(current)
+        case "si":
+            inSI = false
+            strings.append(current)
+            if strings.count > limits.maxSharedStrings { fail(.sharedStrings) }
         case "t": inT = false
         case "rPh": inRPh = false
         default: break
         }
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) { if inT { current += string } }
+    override func characters(_ string: String) { if inT { current += string } }
 }
 
-private final class SheetParser: NSObject, XMLParserDelegate {
+private final class SheetParser: GuardedXMLDelegate {
     struct Key: Hashable { var row: Int; var col: Int }
     let shared: [String]
     var cells: [Key: String] = [:]
@@ -143,13 +181,24 @@ private final class SheetParser: NSObject, XMLParserDelegate {
     private var inV = false, inIS = false, inT = false, inRPh = false
     private var text = ""
 
-    init(shared: [String]) { self.shared = shared }
+    init(shared: [String], limits: OfficeLimits) {
+        self.shared = shared
+        super.init(limits: limits)
+    }
 
-    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String] = [:]) {
+    override func start(_ name: String, _ a: [String: String]) {
         switch local(name) {
         case "row":
-            row = a["r"].flatMap(Int.init).map { $0 - 1 } ?? row + 1
+            // `r` is untrusted: any Int, so no arithmetic before the range check.
+            // A value below 1 (0, negative) is as good as none: the next row.
+            if let r = a["r"].flatMap(Int.init), r >= 1 {
+                if r > limits.maxRows { fail(.rows); return }
+                row = r - 1
+            } else {
+                row += 1
+            }
             nextCol = 0
+            if row >= limits.maxRows { fail(.rows) }
         case "c":
             if let r = a["r"], let ref = XLSXSheet.cellRef(r) {
                 row = ref.row
@@ -158,6 +207,8 @@ private final class SheetParser: NSObject, XMLParserDelegate {
                 col = nextCol
             }
             nextCol = col + 1
+            if col >= limits.maxColumns { fail(.columns); return }
+            if row >= limits.maxRows { fail(.rows); return }
             type = a["t"] ?? "n"
             value = nil
             inline = nil
@@ -169,7 +220,7 @@ private final class SheetParser: NSObject, XMLParserDelegate {
         }
     }
 
-    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+    override func end(_ name: String) {
         switch local(name) {
         case "v": inV = false; value = text
         case "t": inT = false
@@ -184,12 +235,15 @@ private final class SheetParser: NSObject, XMLParserDelegate {
             case "b": out = value.map { $0 == "1" ? "TRUE" : "FALSE" }
             default: out = value // n, str, e: as stored (a formula's cached value)
             }
-            if let out, !out.isEmpty { cells[Key(row: row, col: col)] = out }
+            if let out, !out.isEmpty {
+                cells[Key(row: row, col: col)] = out
+                if cells.count > limits.maxCells { fail(.cells) }
+            }
         default: break
         }
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
+    override func characters(_ string: String) {
         if inV { text += string } else if inT { inline? += string }
     }
 }
@@ -201,18 +255,24 @@ private func local(_ name: String) -> Substring {
 /// The attributes of every element with this (local) name.
 enum XMLScan {
     static func elements(_ xml: Data, named: String) -> [[String: String]] {
-        final class D: NSObject, XMLParserDelegate {
+        (try? elements(xml, named: named, limits: .standard)) ?? []
+    }
+
+    static func elements(_ xml: Data, named: String, limits: OfficeLimits) throws -> [[String: String]] {
+        final class D: GuardedXMLDelegate {
             let want: String
             var found: [[String: String]] = []
-            init(_ w: String) { want = w }
-            func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String] = [:]) {
+            init(_ w: String, limits: OfficeLimits) {
+                want = w
+                super.init(limits: limits)
+            }
+            override func start(_ name: String, _ a: [String: String]) {
                 if local(name) == want { found.append(a) }
+                if found.count > limits.maxSharedStrings { fail(.sharedStrings) }
             }
         }
-        let d = D(named)
-        let p = XMLParser(data: xml)
-        p.delegate = d
-        p.parse()
+        let d = D(named, limits: limits)
+        try SafeXML.parse(xml, with: d)
         return d.found
     }
 }

@@ -16,21 +16,43 @@ public struct ZipArchive: Sendable {
     }
 
     public enum ZipError: Error, Equatable {
-        case notAZip, damaged, unsupported(String), missing(String), tooLarge
+        case notAZip, damaged, unsupported(String), missing(String)
     }
 
     public let entries: [Entry]
+    /// What this archive will inflate (see `OfficeLimits`).
+    public let limits: OfficeLimits
     private let data: Data
+    private let budget: Budget
 
-    /// Entries bigger than this aren't inflated (a hostile "zip bomb").
-    public static let maxEntrySize = 512 * 1024 * 1024
-
-    public init(url: URL) throws {
-        try self.init(data: Data(contentsOf: url, options: .mappedIfSafe))
+    /// What is left of `limits.maxInflatedBytes`, spent by every inflate.
+    private final class Budget: @unchecked Sendable {
+        private let lock = NSLock()
+        private var left: Int
+        init(_ n: Int) { left = n }
+        var remaining: Int { lock.lock(); defer { lock.unlock() }; return left }
+        func spend(_ n: Int) { lock.lock(); left -= n; lock.unlock() }
+        func reset(_ n: Int) { lock.lock(); left = n; lock.unlock() }
     }
 
-    public init(data: Data) throws {
+    /// Refuses a file over `limits.maxFileBytes` from its size alone, before
+    /// reading anything (the sniffing callers get the same check). The
+    /// whole file is then mapped, not read: only the parts asked for are
+    /// touched. Reading just the central directory through a FileHandle
+    /// would avoid mapping, but every entry read is a random access into
+    /// the file, and a mapped file of at most 1 GiB costs address space,
+    /// not memory.
+    public init(url: URL, limits: OfficeLimits = .standard) throws {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limits.maxFileBytes {
+            throw OfficeLimitError.tooLarge(.fileSize)
+        }
+        try self.init(data: Data(contentsOf: url, options: .mappedIfSafe), limits: limits)
+    }
+
+    public init(data: Data, limits: OfficeLimits = .standard) throws {
         self.data = data
+        self.limits = limits
+        self.budget = Budget(limits.maxInflatedBytes)
         let n = data.count
         guard n >= 22 else { throw ZipError.notAZip }
         func u16(_ o: Int) -> Int { Int(data[data.startIndex + o]) | Int(data[data.startIndex + o + 1]) << 8 }
@@ -65,6 +87,21 @@ public struct ZipArchive: Sendable {
 
     public func entry(_ name: String) -> Entry? { entries.first { $0.name == name } }
 
+    /// The screen a reader runs before it inflates anything: the number of
+    /// entries and the total of their declared sizes (a zip bomb says so
+    /// in its directory; one that lies is stopped while inflating).
+    /// It also starts a new read: the inflate budget is whole again, so a
+    /// reader can be called twice on one archive.
+    public func checkLimits() throws {
+        budget.reset(limits.maxInflatedBytes)
+        guard entries.count <= limits.maxEntries else { throw OfficeLimitError.tooLarge(.entries) }
+        var total = 0
+        for e in entries {
+            total += max(e.size, e.compressedSize)
+            guard total <= limits.maxDeclaredTotalBytes else { throw OfficeLimitError.tooLarge(.declaredTotalSize) }
+        }
+    }
+
     /// An entry's bytes, inflated.
     public func contents(of name: String) throws -> Data {
         guard let e = entry(name) else { throw ZipError.missing(name) }
@@ -78,23 +115,58 @@ public struct ZipArchive: Sendable {
         guard h + 30 <= n, u16(h) | u16(h + 2) << 16 == 0x0403_4B50 else { throw ZipError.damaged }
         let start = h + 30 + u16(h + 26) + u16(h + 28)
         guard start + e.compressedSize <= n else { throw ZipError.damaged }
-        guard e.size <= Self.maxEntrySize else { throw ZipError.tooLarge }
-        let raw = data.subdata(in: (data.startIndex + start)..<(data.startIndex + start + e.compressedSize))
+        guard e.size <= limits.maxPartBytes, e.compressedSize <= limits.maxPartBytes else { throw OfficeLimitError.tooLarge(.partSize) }
+        guard e.size <= budget.remaining else { throw OfficeLimitError.tooLarge(.inflatedSize) }
+        let raw = data[(data.startIndex + start)..<(data.startIndex + start + e.compressedSize)] // a slice, not a copy
         switch e.method {
-        case 0: return raw
+        case 0:
+            // A stored entry is its own size: a lie is a damaged file.
+            guard raw.count == e.size else { throw ZipError.damaged }
+            guard raw.count <= budget.remaining else { throw OfficeLimitError.tooLarge(.inflatedSize) }
+            budget.spend(raw.count)
+            return Data(raw)
         case 8:
             if e.size == 0 { return Data() }
             guard !raw.isEmpty else { throw ZipError.damaged }
-            var out = Data(count: e.size)
-            let written = out.withUnsafeMutableBytes { dst in
-                raw.withUnsafeBytes { src in
-                    compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, e.size,
-                                              src.bindMemory(to: UInt8.self).baseAddress!, raw.count, nil, COMPRESSION_ZLIB)
-                }
-            }
-            guard written == e.size else { throw ZipError.damaged }
+            let out = try Self.inflate(raw, size: e.size)
+            budget.spend(out.count)
             return out
         default: throw ZipError.unsupported("compression method \(e.method)")
         }
+    }
+
+    /// Raw DEFLATE, inflated in 64 KiB steps. Stops as soon as the output
+    /// passes the entry's declared size (so a part that lies about its
+    /// size can't grow past what was checked against the limits), and the
+    /// output must be exactly that size.
+    private static func inflate(_ raw: Data.SubSequence, size: Int) throws -> Data {
+        let chunk = 64 * 1024
+        let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
+        let placeholder = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dst.deallocate(); placeholder.deallocate() }
+        var stream = compression_stream(dst_ptr: placeholder, dst_size: 0, src_ptr: UnsafePointer(placeholder), src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else { throw ZipError.damaged }
+        defer { compression_stream_destroy(&stream) }
+        var out = Data()
+        out.reserveCapacity(size)
+        try raw.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+            guard let base = src.bindMemory(to: UInt8.self).baseAddress else { throw ZipError.damaged }
+            stream.src_ptr = base
+            stream.src_size = raw.count
+            while true {
+                stream.dst_ptr = dst
+                stream.dst_size = chunk
+                let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunk - stream.dst_size
+                if produced > 0 {
+                    out.append(dst, count: produced)
+                    guard out.count <= size else { throw OfficeLimitError.tooLarge(.inflatedSize) }
+                }
+                if status == COMPRESSION_STATUS_END { return }
+                guard status == COMPRESSION_STATUS_OK, produced > 0 || stream.src_size > 0 else { throw ZipError.damaged }
+            }
+        }
+        guard out.count == size else { throw ZipError.damaged }
+        return out
     }
 }

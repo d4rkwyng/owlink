@@ -1,0 +1,324 @@
+import XCTest
+import UIKit
+import QuickLook
+import CedricCore
+
+/// The read-only file viewers (PDF, image, Office, .xlsx): what opens
+/// where, the grid for a workbook, and that viewing never changes the file.
+@MainActor
+final class FileViewerTests: XCTestCase {
+    private var dir: URL!
+    private var windows: [UIWindow] = []
+
+    // Hand-zipped minimal parts (the simulator has no /usr/bin/zip to run).
+    private static let xlsxBase64 = "UEsDBBQAAAAIAG1pgV0G8pnQggAAAKEAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbCWOSQ7CMAxFrxJlTx1YsEBJuqDcgAtYkTuITEoMKrcnoUv7/e9nPe7Biw+VuqVo5HlQcrT6+c1URSOxGrky5xtAdSsFrEPKFBuZUwnIbSwLZHQvXAguSl3BpcgU+cT9hrR6ohnfnsVjb+vD0upS3I9cVxmJOfvNITcMnYLV8H/C/gBQSwMEFAAAAAgAbWmBXfozwkVuAAAAigAAAA8AAAB4bC93b3JrYm9vay54bWw1jUEOwjAMBL8S+QG4cOCAkty58QXTGlK1jiM7EjyfqqKn1c6stPGjtjxVl/CVtXqC0nu7IfpYWMhP2rhu5qUm1Ldqb/RmTJMX5i4rXobhikJzhRx35v8MlYQTPGwe2SHs7D4lOAPmiMcUj//8A1BLAwQUAAAACABtaYFdYEiOeWkAAACJAAAAFAAAAHhsL3NoYXJlZFN0cmluZ3MueG1sZc4xDsIwDIXhq1Q9QF0xMCDjIwBXsIJLIsVpFFuix28QQ4eO//eWh2Y+bJqL3cfoXm8AFqIo27RWKX1Z1qbsPdsHrDbht0UR1wyXeb6CciojoSVCpwerIDgh/Ppvr5bCCZ/ffBD0D7QDUEsDBBQAAAAIAG1pgV1qQU0jjgAAAP4AAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sXY9RCgIhEIavIh5gR416CBWKLiJmGa26jLLb8TMJkX2b+b+Zjxm5JXxn71whnzDHrKgvZTkDZOtdMHlKi4uVPBIGU2qLT8gLOnNvS2EGwdgJgnlFqmXLbqYYLTFtBBXlNbW/4sIpKYrm2q+aSVi1BPtn15HxzqA6ukh0kRiGxU4kWnqYjjsJDJdBf1l/AVBLAQIUAxQAAAAIAG1pgV0G8pnQggAAAKEAAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQDFAAAAAgAbWmBXfozwkVuAAAAigAAAA8AAAAAAAAAAAAAAIABswAAAHhsL3dvcmtib29rLnhtbFBLAQIUAxQAAAAIAG1pgV1gSI55aQAAAIkAAAAUAAAAAAAAAAAAAACAAU4BAAB4bC9zaGFyZWRTdHJpbmdzLnhtbFBLAQIUAxQAAAAIAG1pgV1qQU0jjgAAAP4AAAAYAAAAAAAAAAAAAACAAekBAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWxQSwUGAAAAAAQABAAGAQAArQIAAAAA"
+    private static let docxBase64 = "UEsDBBQAAAAIAG1pgV0G8pnQggAAAKEAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbCWOSQ7CMAxFrxJlTx1YsEBJuqDcgAtYkTuITEoMKrcnoUv7/e9nPe7Biw+VuqVo5HlQcrT6+c1URSOxGrky5xtAdSsFrEPKFBuZUwnIbSwLZHQvXAguSl3BpcgU+cT9hrR6ohnfnsVjb+vD0upS3I9cVxmJOfvNITcMnYLV8H/C/gBQSwMEFAAAAAgAbWmBXVKYXIWCAAAAxwAAABEAAAB3b3JkL2RvY3VtZW50LnhtbG2OwQrCMBBEfyX0A9ziwUOIOXv3C2KytoHNbkgiqX9vI4ggXt4wzDCM6TqIfyTkprZEXHU/T2trWQNUv2Jy9SAZec/uUpJruy0LdCkhF/FYa+QlERzn+QTJRZ6s6fom4Tk0D5SBZi9IJEo6GRh2sLyZf5tX9MJBUWT804XPPHyv2xdQSwECFAMUAAAACABtaYFdBvKZ0IIAAAChAAAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUAxQAAAAIAG1pgV1SmFyFggAAAMcAAAARAAAAAAAAAAAAAACAAbMAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAgACAIAAAABkAQAAAAA="
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        for window in windows { window.isHidden = true; window.rootViewController = nil }
+        windows = []
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func write(_ name: String, _ data: Data) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try data.write(to: url)
+        return url
+    }
+
+    private func xlsx() throws -> URL { try write("budget.xlsx", XCTUnwrap(Data(base64Encoded: Self.xlsxBase64))) }
+    private func docx() throws -> URL { try write("letter.docx", XCTUnwrap(Data(base64Encoded: Self.docxBase64))) }
+    private func pdf() throws -> URL {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { ctx in
+            ctx.beginPage()
+            "Hello PDF".draw(at: CGPoint(x: 20, y: 20), withAttributes: nil)
+        }
+        return try write("paper.pdf", data)
+    }
+    private func png() throws -> URL {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).pngData { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        return try write("photo.png", data)
+    }
+
+    /// A zip of `count` tiny stored parts (named like the Office parts first): over the viewers' entry cap.
+    private func zipWithManyEntries(_ count: Int, first: [String]) -> Data {
+        func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+        func u32(_ v: Int) -> [UInt8] { u16(v & 0xFFFF) + u16((v >> 16) & 0xFFFF) }
+        var out = Data(), central = Data()
+        let names = first + (0..<count).map { "media/f\($0).bin" }
+        for name in names {
+            let n = Array(name.utf8), body: [UInt8] = [0x78]
+            let offset = out.count
+            out.append(contentsOf: u32(0x0403_4B50) + u16(20) + u16(0) + u16(0) + u16(0) + u16(0x21) + u32(0) + u32(1) + u32(1) + u16(n.count) + u16(0) + n + body)
+            central.append(contentsOf: u32(0x0201_4B50) + u16(20) + u16(20) + u16(0) + u16(0) + u16(0) + u16(0x21) + u32(0) + u32(1) + u32(1)
+                           + u16(n.count) + u16(0) + u16(0) + u16(0) + u16(0) + u32(0) + u32(offset) + n)
+        }
+        let cd = out.count
+        out.append(central)
+        out.append(contentsOf: u32(0x0605_4B50) + u16(0) + u16(0) + u16(names.count) + u16(names.count) + u32(central.count) + u32(cd) + u16(0))
+        return out
+    }
+
+    /// Writes with a modification date long ago, so any rewrite shows.
+    private func writeOld(_ name: String, _ data: Data) throws -> URL {
+        let url = try write(name, data)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: url.path)
+        return url
+    }
+
+    private func show(_ url: URL, size: CGSize = CGSize(width: 820, height: 1180)) -> FileViewerController {
+        let plan = ViewerPlan.plan(url: url)
+        let viewer = FileViewerController(url: url, plan: plan, scope: SecurityScope(url))
+        let nav = UINavigationController(rootViewController: viewer)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return viewer
+    }
+
+    private func stamp(_ url: URL) throws -> (Data, Date?) {
+        (try Data(contentsOf: url), try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+    }
+
+    func testClassificationMatchesTheMacForEveryViewerKind() throws {
+        let cases: [(URL, ViewerPlan.Primary, DocumentKind)] = [
+            (try xlsx(), .sheetGrid, .office), (try docx(), .quickLook, .office),
+            (try pdf(), .quickLook, .pdf), (try png(), .quickLook, .image),
+        ]
+        for (url, primary, kind) in cases {
+            let plan = ViewerPlan.plan(url: url)
+            XCTAssertEqual(plan.primary, primary, url.lastPathComponent)
+            XCTAssertEqual(plan.kind, kind, url.lastPathComponent)
+            XCTAssertEqual(plan.kind, DocumentKind.detect(url: url), url.lastPathComponent)
+        }
+        let note = try write("a.txt", Data("hello".utf8))
+        XCTAssertEqual(ViewerPlan.plan(url: note).primary, .editor)
+        let unknown = try write("mystery.bin", Data([0, 1, 2, 3, 0, 0, 0xFF, 0xFE, 0, 0, 0, 0]))
+        XCTAssertEqual(ViewerPlan.plan(url: unknown).primary, .editor, "an unknown binary still reaches the binary notice")
+    }
+
+    func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {
+        let url = try xlsx()
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        let grid = try XCTUnwrap(viewer.grid)
+        XCTAssertEqual(grid.data.rows, [["Name", "Price"], ["Owl", "3.5"]])
+        let note = viewer.banner.text ?? ""
+        XCTAssertTrue(note.contains("Converted from Excel, read-only"), note)
+        XCTAssertTrue(note.contains("Prices"), note)
+        XCTAssertNil(viewer.failure)
+    }
+
+    func testViewingNeverChangesTheOriginals() async throws {
+        for url in [try xlsx(), try docx(), try pdf(), try png()] {
+            let before = try stamp(url)
+            let viewer = show(url)
+            try await Task.sleep(for: .milliseconds(800))
+            if viewer.plan.canOpenAsText { viewer.openAsText(); try await Task.sleep(for: .milliseconds(500)) }
+            viewer.close()
+            try await Task.sleep(for: .milliseconds(300))
+            let after = try stamp(url)
+            XCTAssertEqual(after.0, before.0, "\(url.lastPathComponent) bytes")
+            XCTAssertEqual(after.1, before.1, "\(url.lastPathComponent) modification date")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(),
+                           ["budget.xlsx", "letter.docx", "paper.pdf", "photo.png"].filter { name in
+                               FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) }.sorted(),
+                           "no sidecar files")
+        }
+    }
+
+    func testDocxOpensAsReadOnlyText() async throws {
+        let viewer = show(try docx())
+        viewer.openAsText()
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
+        text.loadViewIfNeeded()
+        XCTAssertEqual(text.textView.text, "Hello owl\nSecond line\n")
+        XCTAssertFalse(text.textView.isEditable)
+    }
+
+    func testPDFTextIsOfferedAndReadOnly() async throws {
+        let viewer = show(try pdf())
+        XCTAssertTrue(viewer.plan.canOpenAsText)
+        XCTAssertNotNil(viewer.navigationItem.rightBarButtonItem)
+    }
+
+    // MARK: Read-only proof
+
+    /// Every way into a viewer, for every viewer type: the grid, "Open as
+    /// Text" (docx, pdf) and Quick Look. Afterwards the source has the
+    /// same bytes and the same modification date, and nothing sits beside it.
+    func testEveryViewerPathLeavesBytesAndModificationDateAlone() async throws {
+        let want = Date(timeIntervalSince1970: 1_000_000_000)
+        let files: [URL] = [
+            try writeOld("budget.xlsx", XCTUnwrap(Data(base64Encoded: Self.xlsxBase64))),
+            try writeOld("letter.docx", XCTUnwrap(Data(base64Encoded: Self.docxBase64))),
+            try writeOld("paper.pdf", Data(contentsOf: try pdf())),
+            try writeOld("photo.png", Data(contentsOf: try png())),
+        ]
+        let listing = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        for url in files {
+            let before = try stamp(url)
+            XCTAssertEqual(before.1, want, "\(url.lastPathComponent) fixture date")
+            let viewer = show(url)
+            try await Task.sleep(for: .milliseconds(600))
+            if viewer.plan.primary == .sheetGrid {
+                for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertGreaterThan(viewer.grid?.renders ?? 0, 0, "\(url.lastPathComponent) grid rendered")
+            }
+            if viewer.plan.canOpenAsText {
+                viewer.openAsText()
+                for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                XCTAssertTrue(viewer.navigationController?.topViewController is ReadOnlyTextController, "\(url.lastPathComponent) text view")
+                viewer.navigationController?.popViewController(animated: false)
+            }
+            viewer.presentQuickLook()
+            try await Task.sleep(for: .milliseconds(600))
+            viewer.close()
+            try await Task.sleep(for: .milliseconds(300))
+            let after = try stamp(url)
+            XCTAssertEqual(after.0, before.0, "\(url.lastPathComponent) bytes")
+            XCTAssertEqual(after.1, want, "\(url.lastPathComponent) modification date")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), listing, "no sidecar files")
+    }
+
+    /// Quick Look is the viewer's own delegate, and the delegate turns
+    /// editing and markup off, for the embedded and the presented controller.
+    func testQuickLookEditingIsDisabled() async throws {
+        for url in [try docx(), try pdf(), try png(), try xlsx()] {
+            let viewer = show(url)
+            // The grid is read off the main thread: wait for it, then present, then wait for the presentation.
+            if viewer.plan.primary == .sheetGrid {
+                for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertGreaterThan(viewer.grid?.renders ?? 0, 0, "\(url.lastPathComponent) grid rendered")
+            }
+            viewer.presentQuickLook()
+            for _ in 0..<100 where viewer.presentedQuickLook?.presentingViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertNotNil(viewer.presentedQuickLook?.presentingViewController, "\(url.lastPathComponent) Quick Look presented")
+            var controllers: [QLPreviewController] = []
+            if let embedded = viewer.quickLook { controllers.append(embedded) }
+            if let presented = viewer.presentedQuickLook { controllers.append(presented) }
+            XCTAssertFalse(controllers.isEmpty, url.lastPathComponent)
+            for ql in controllers {
+                let delegate = try XCTUnwrap(ql.delegate, url.lastPathComponent)
+                XCTAssertTrue(delegate === viewer, url.lastPathComponent)
+                XCTAssertEqual(delegate.previewController?(ql, editingModeFor: url as NSURL), .disabled, url.lastPathComponent)
+            }
+            XCTAssertEqual(viewer.previewController(QLPreviewController(), editingModeFor: url as NSURL), .disabled)
+        }
+    }
+
+    // MARK: Limits
+
+    func testOversizedWorkbookSaysTooLargeAndOffersQuickLook() async throws {
+        let url = try writeOld("huge.xlsx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["xl/workbook.xml"]))
+        let before = try stamp(url)
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.tooLarge, .tooLarge(.entries))
+        XCTAssertTrue(viewer.banner.text?.contains("too large to preview") ?? false, viewer.banner.text ?? "nil")
+        XCTAssertTrue(viewer.banner.text?.contains("Quick Look") ?? false)
+        XCTAssertNotNil(viewer.navigationItem.rightBarButtonItem, "the Open in Quick Look menu is still there")
+        let alert = try XCTUnwrap(viewer.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Open in Quick Look", "Not Now"])
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
+    }
+
+    func testOversizedDocxOpenAsTextSaysTooLarge() async throws {
+        let url = try writeOld("huge.docx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["word/document.xml"]))
+        let viewer = show(url)
+        viewer.openAsText()
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.tooLarge, .tooLarge(.entries))
+        XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
+        XCTAssertTrue(viewer.presentedViewController is UIAlertController)
+    }
+
+    // MARK: Layout and menu
+
+    /// The grid sits under the banner and fills the rest, on a phone and on an iPad.
+    func testSheetGridFillsTheScreenUnderTheBanner() async throws {
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 820, height: 1180)] {
+            let viewer = show(try xlsx(), size: size)
+            for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+            viewer.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(viewer.grid, "\(size)")
+            let bounds = viewer.view.bounds
+            XCTAssertGreaterThan(grid.data.rows.count, 1, "\(size) more than the header row")
+            XCTAssertGreaterThanOrEqual(grid.view.frame.minY, viewer.banner.frame.maxY - 0.5, "\(size) grid starts below the banner")
+            XCTAssertLessThan(viewer.banner.frame.minY, bounds.height * 0.25, "\(size) banner at the top")
+            XCTAssertGreaterThan(grid.view.frame.height, bounds.height * 0.5, "\(size) grid height \(grid.view.frame.height) of \(bounds.height)")
+            XCTAssertEqual(grid.view.frame.maxY, bounds.maxY, accuracy: 1, "\(size) grid reaches the bottom")
+        }
+    }
+
+    /// The sheet's grid is placed by constraints inside a grid that a parent
+    /// sizes by constraints (the app's hosting: a navigation controller). A
+    /// subview of the grid left on autoresizing (the default for a view made
+    /// in code) adds required `minY/height/width == 0` constraints, and the
+    /// grid's own `note` label did: it pinned the safe-area guide's bottom to
+    /// the grid's top, so the banner took all the height and the grid shrank
+    /// to a strip with only its header row, on the device and the simulator.
+    /// Which constraint UIKit breaks in such a conflict is not stable, so
+    /// this checks the cause (no autoresizing constraints in the grid) as
+    /// well as the frames, and keeps the table's rows in room.
+    func testSheetGridHasNoAutoresizingConstraintsAndKeepsItsRows() async throws {
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 820, height: 1180)] {
+            let viewer = show(try xlsx(), size: size)
+            for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+            viewer.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(viewer.grid, "\(size)")
+            XCTAssertGreaterThan(grid.data.rows.count, 1, "\(size) more than the header row")
+            XCTAssertFalse(grid.note.translatesAutoresizingMaskIntoConstraints, "\(size) the grid's note is placed by constraints")
+            let stray = grid.view.constraints.filter { NSStringFromClass(type(of: $0)).contains("AutoresizingMask") }
+            XCTAssertTrue(stray.isEmpty, "\(size) autoresizing constraints inside the grid: \(stray)")
+            let safe = viewer.view.safeAreaLayoutGuide.layoutFrame
+            XCTAssertLessThan(viewer.banner.frame.height, 100, "\(size) banner is as tall as its text, not \(viewer.banner.frame.height)")
+            XCTAssertEqual(viewer.banner.frame.minY, safe.minY + 6, accuracy: 1, "\(size) banner at the top of the safe area")
+            XCTAssertEqual(grid.view.frame.minY, viewer.banner.frame.maxY + 6, accuracy: 1, "\(size) grid right under the banner")
+            XCTAssertGreaterThan(grid.view.frame.height, viewer.view.bounds.height * 0.7, "\(size) grid height \(grid.view.frame.height)")
+            XCTAssertGreaterThan(grid.table.frame.height, grid.headerForTesting.frame.height * 3, "\(size) data rows have room: table \(grid.table.frame)")
+        }
+    }
+
+    /// Every viewer's "…" menu has Share and Open in Quick Look; Open as Text where there is text.
+    func testEveryViewerHasTheSameMenu() throws {
+        let deck = try write("deck.pptx", Data([0x50, 0x4B, 3, 4, 0, 0, 0, 0]))
+        for url in [try xlsx(), try docx(), try pdf(), try png(), deck] {
+            let viewer = show(url)
+            let titles = (viewer.navigationItem.rightBarButtonItem?.menu?.children ?? []).map(\.title)
+            XCTAssertTrue(titles.contains("Share"), "\(url.lastPathComponent) \(titles)")
+            XCTAssertTrue(titles.contains("Open in Quick Look"), "\(url.lastPathComponent) \(titles)")
+            XCTAssertEqual(titles.contains("Open as Text"), viewer.plan.canOpenAsText, "\(url.lastPathComponent) \(titles)")
+        }
+    }
+
+    func testTooLargeMessageIsOneCleanSentenceAndTheGridIsHidden() async throws {
+        let url = try writeOld("huge.xlsx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["xl/workbook.xml"]))
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.tooLarge == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let text = try XCTUnwrap(viewer.failure)
+        XCTAssertTrue(text.hasPrefix("This workbook is too large to preview here (more than 5,000 parts)."), text)
+        XCTAssertFalse(text.contains("entries"), text)
+        XCTAssertEqual(text.components(separatedBy: "too large to preview").count, 2, "said once: \(text)")
+        XCTAssertEqual(viewer.banner.text, text)
+        XCTAssertTrue(viewer.grid?.view.isHidden ?? false)
+    }
+}

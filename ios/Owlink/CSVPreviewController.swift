@@ -85,6 +85,13 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         note.adjustsFontForContentSizeCategory = true
         note.textColor = UIColor(hex: palette.gutterForeground)
         note.numberOfLines = 0
+        // Positioned by the constraints below. Left on autoresizing (the
+        // default for a label made in code), the label also carried
+        // required `minY == 0, height == 0, width == 0` constraints, which
+        // pinned its bottom (the safe-area guide's bottom) to the top of
+        // this view and so forced the whole grid down to the safe inset's
+        // height whenever a parent sized it by constraints (the .xlsx viewer).
+        note.translatesAutoresizingMaskIntoConstraints = false
         note.accessibilityIdentifier = "preview.csv.note"
         view.addSubview(note)
         NSLayoutConstraint.activate([
