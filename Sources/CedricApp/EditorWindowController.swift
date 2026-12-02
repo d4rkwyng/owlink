@@ -1340,10 +1340,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             return
         case .same:
             // Moved back untouched: nothing was lost, drop the bar.
-            if doc.missingOnDisk { doc.missingOnDisk = false; hideDiskBar() }
+            if doc.missingOnDisk { fileCameBack() }
             return
         case .changed:
-            doc.missingOnDisk = false
+            if doc.missingOnDisk { fileCameBack(refresh: false) }
         }
         if doc.isDirty {
             changedUnderEdits()

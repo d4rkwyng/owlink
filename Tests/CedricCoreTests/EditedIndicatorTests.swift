@@ -100,6 +100,46 @@ import Testing
         #expect(!s.isDirty && !s.forced)
     }
 
+    /// A file that comes back (Undo of Move to Trash): letting go of the
+    /// forced flag leaves a clean buffer clean and an edited one unsaved.
+    /// Missing file, then an edit, then back to exactly the saved text: the
+    /// flag from the missing file is all that is left, and the file coming
+    /// back (identical bytes) releases it: clean.
+    @Test func editedThenRevertedWhileMissingIsCleanWhenTheFileReturns() {
+        var s = EditedState()
+        s.saved("saved text\n")
+        s.forceDirty()                        // showFileMissing
+        s.textChanged(to: "saved text\nmore")
+        s.textChanged(to: "saved text\n")     // reverted
+        #expect(s.isDirty && !s.textDiffers)  // still held by the missing-file flag
+        s.releaseForced()                     // the file is back, same bytes
+        #expect(!s.isDirty)
+    }
+
+    @Test func releasingTheForcedFlagKeepsRealEdits() {
+        var clean = EditedState()
+        clean.saved("same bytes")
+        clean.forceDirty()
+        clean.releaseForced()
+        #expect(!clean.isDirty && !clean.forced)
+
+        var edited = EditedState()
+        edited.saved("same bytes")
+        edited.forceDirty()
+        edited.textChanged(to: "same bytes!")
+        edited.releaseForced()
+        #expect(edited.isDirty && !edited.forced)
+        edited.textChanged(to: "same bytes")
+        #expect(!edited.isDirty)
+
+        var format = EditedState()
+        format.saved("x")
+        format.forceDirty()
+        format.noteFormatChange()
+        format.releaseForced()
+        #expect(format.isDirty)
+    }
+
     @Test func anUnknownBaselineIsUnsavedAfterAnyChange() {
         var s = EditedState(savedText: nil)
         #expect(!s.isDirty)

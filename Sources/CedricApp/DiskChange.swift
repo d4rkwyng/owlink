@@ -184,7 +184,7 @@ extension EditorWindowController {
         guard !doc.missingOnDisk else { return }
         doc.missingOnDisk = true
         if !doc.isDirty {
-            doc.markDirtyFromSession()
+            doc.markDirtyForMissing()
             updateTitle()
             updateStatus()
             onChange?(self)
@@ -209,6 +209,17 @@ extension EditorWindowController {
         bar.setAccessibilityLabel(bar.label.stringValue)
         NSAccessibility.post(element: bar, notification: .announcementRequested,
                              userInfo: [.announcement: bar.label.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    /// The missing file is back (moved back, or Undo of Move to Trash): the
+    /// bar goes, and a tab that was made unsaved only because the file was
+    /// gone is clean again. With `refresh`, the title and status follow.
+    func fileCameBack(refresh: Bool = true) {
+        let wasDirty = doc.isDirty
+        doc.fileCameBack()
+        hideDiskBar()
+        guard refresh else { return }
+        if wasDirty != doc.isDirty { updateTitle(); updateStatus(); onChange?(self) }
     }
 
     func hideDiskBar() {

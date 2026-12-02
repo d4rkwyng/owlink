@@ -523,19 +523,52 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(FolderTree.relativePath(of: file, in: dir) == "todo.md")
     }
 
-    @Test(.offPool) func twentyThousandEntriesListQuickly() throws {
+    /// Lists a folder of `count` empty files; the seconds `FolderTree.list` took.
+    private func timeListing(_ count: Int) throws -> (seconds: Double, list: [FolderEntry]) {
         let root = tempDir()
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        for i in 0..<20_000 { fm.createFile(atPath: root.appendingPathComponent("f\(i).txt").path, contents: nil) }
-        let start = Date()
-        let list = try FolderTree.list(root)
-        let elapsed = Date().timeIntervalSince(start)
-        #expect(list.count == 20_000)
-        #expect(list[1].name == "f1.txt" && list[2].name == "f2.txt")
-        // Listed off the main thread in the app; generous for a CI runner.
-        #expect(elapsed < 5, "20,000 entries took \(elapsed) s")
+        for i in 0..<count { fm.createFile(atPath: root.appendingPathComponent("f\(i).txt").path, contents: nil) }
+        // The best of three: one scheduling hiccup on a shared CI runner
+        // is not the listing's cost.
+        var best = Double.infinity
+        var list: [FolderEntry] = []
+        for _ in 0..<3 {
+            let start = Date()
+            list = try FolderTree.list(root)
+            best = min(best, Date().timeIntervalSince(start))
+        }
+        return (best, list)
+    }
+
+    /// CI: how listing scales, not how fast the runner is. 20,000 entries
+    /// are 10x the work of 2,000, so a linear listing takes about 10x as
+    /// long; the bound is 40x (4x of headroom for cache and allocator
+    /// effects on a noisy runner), which a quadratic listing (100x) still
+    /// fails. The 2,000 time is floored at 1 ms so a very fast small run
+    /// doesn't turn timer noise into a ratio. Both times come from the same
+    /// run on the same machine, so a slow runner moves both.
+    @Test(.offPool) func listingScalesLinearlyTo20kEntries() throws {
+        let small = try timeListing(2_000)
+        let large = try timeListing(20_000)
+        #expect(small.list.count == 2_000)
+        #expect(large.list.count == 20_000)
+        #expect(large.list[1].name == "f1.txt" && large.list[2].name == "f2.txt")
+        let base = max(small.seconds, 0.001)
+        #expect(large.seconds <= base * 40,
+                "2,000 entries took \(small.seconds) s, 20,000 took \(large.seconds) s (\(large.seconds / base)x, limit 40x)")
+    }
+
+    /// Local perf only (OWLINK_PERF=1): the absolute time for 20,000 entries.
+    /// Not run on CI, where the runner's speed would make it flaky.
+    @Test(.offPool, .enabled(if: ProcessInfo.processInfo.environment["OWLINK_PERF"] == "1"))
+    func twentyThousandEntriesListQuickly() throws {
+        let r = try timeListing(20_000)
+        #expect(r.list.count == 20_000)
+        #expect(r.list[1].name == "f1.txt" && r.list[2].name == "f2.txt")
+        // Listed off the main thread in the app.
+        #expect(r.seconds < 1, "20,000 entries took \(r.seconds) s")
     }
 }
 

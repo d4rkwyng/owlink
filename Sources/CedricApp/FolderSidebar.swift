@@ -264,11 +264,10 @@ extension AppDelegate {
             guard let url = tab.doc.fileURL,
                   let moved = FolderActions.movedURL(url, from: old, to: new, directory: directory) else { continue }
             tab.doc.fileURL = moved
-            if tab.doc.missingOnDisk {
-                tab.doc.missingOnDisk = false
-                tab.hideDiskBar()
-            }
+            // Undo of Move to Trash lands here (source == destination).
+            if tab.doc.missingOnDisk { tab.fileCameBack(refresh: false); tab.reloadIfChangedOnDisk() }
             tab.updateTitle()
+            tab.updateStatus()
             tab.gitSaved()
         }
         for viewer in viewerTabs {
