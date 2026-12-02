@@ -117,6 +117,27 @@ extension DevChecks {
             },
             // Filter: typed into the field with key events.
             sync {
+                // ⌘F with the EDITOR focused is the editor's Find; the filter box stays hidden.
+                guard let t = app.currentTab else { expect(false, "an editor tab is current"); return }
+                t.hideFindBar()
+                s.window?.makeFirstResponder(t.textView)
+                expect(s.window?.firstResponder === t.textView, "the editor has the focus")
+                keyTo(s.window, "f", code: 3, mods: .command)
+                // The non-stealing proof: the real key event, editor focused, left the filter box hidden.
+                expect(s.filterField.isHidden, "⌘F with the editor focused does not show the explorer's filter box")
+                let fromKey = !t.findBar.isHidden
+                if fromKey {
+                    expect(true, "the find bar opened from that same ⌘F key event")
+                } else {
+                    // A synthetic key may not reach the menu item (see FolderCheck): say so, then the action.
+                    print("check: FALLBACK used: the synthetic ⌘F did not reach the Find… menu item; sending its action")
+                    app.showFind(nil)
+                    expect(!t.findBar.isHidden, "FALLBACK: Find…'s action opens the editor's find bar")
+                    expect(s.filterField.isHidden, "FALLBACK: and the filter box is still hidden")
+                }
+                t.hideFindBar()
+            },
+            sync {
                 // ⌘F with the tree focused shows and focuses the box.
                 s.window?.makeFirstResponder(s.outline)
                 keyTo(s.window, "f", code: 3, mods: .command)
@@ -150,6 +171,7 @@ extension DevChecks {
             },
             sync {
                 expect(s.filterField.stringValue.isEmpty && s.filterField.isHidden, "Esc clears the text and hides the box")
+                expect(s.window?.firstResponder === s.outline, "after Esc the folder outline is the first responder")
                 s.toggleFilter(nil)
                 expect(!s.filterField.isHidden, "the header button shows the box")
                 s.toggleFilter(nil)
