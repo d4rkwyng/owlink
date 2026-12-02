@@ -53,6 +53,20 @@ import Testing
         #expect(DiskStamp.status(known: known, current: DiskStamp(modified: t.addingTimeInterval(5), size: 10), exists: true) == .changed)
     }
 
+    /// A missing file that returns with other bytes is `.changed`, which
+    /// sends the tab down the changed-on-disk path (reload when clean, the
+    /// bar when it has edits), never the "moved back untouched" `.same`.
+    @Test func missingFileReturningWithOtherBytesIsChanged() throws {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("stamp-back-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: u) }
+        try "original".write(to: u, atomically: true, encoding: .utf8)
+        let known = try #require(DiskStamp.of(u))
+        try FileManager.default.removeItem(at: u)
+        #expect(DiskStamp.status(known: known, at: u) == .missing)
+        try "different bytes!".write(to: u, atomically: true, encoding: .utf8)
+        #expect(DiskStamp.status(known: known, at: u) == .changed)
+    }
+
     @Test func deletedOrMovedFileOnDisk() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("diskstamp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

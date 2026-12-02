@@ -102,6 +102,20 @@ import Testing
 
     /// A file that comes back (Undo of Move to Trash): letting go of the
     /// forced flag leaves a clean buffer clean and an edited one unsaved.
+    /// Missing file, then an edit, then back to exactly the saved text: the
+    /// flag from the missing file is all that is left, and the file coming
+    /// back (identical bytes) releases it: clean.
+    @Test func editedThenRevertedWhileMissingIsCleanWhenTheFileReturns() {
+        var s = EditedState()
+        s.saved("saved text\n")
+        s.forceDirty()                        // showFileMissing
+        s.textChanged(to: "saved text\nmore")
+        s.textChanged(to: "saved text\n")     // reverted
+        #expect(s.isDirty && !s.textDiffers)  // still held by the missing-file flag
+        s.releaseForced()                     // the file is back, same bytes
+        #expect(!s.isDirty)
+    }
+
     @Test func releasingTheForcedFlagKeepsRealEdits() {
         var clean = EditedState()
         clean.saved("same bytes")
