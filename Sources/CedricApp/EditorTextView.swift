@@ -205,7 +205,7 @@ final class EditorTextView: NSTextView {
     private(set) var viewportLayoutsReportedByTextKit = 0
 
     /// Set by the tab: runs a deferred appearance change (a hidden tab's)
-    /// just before this view lays out or draws.
+    /// just before this view draws (not from `layout()`).
     var onWillShow: (() -> Void)?
 
     override func viewWillDraw() {
@@ -214,7 +214,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func layout() {
-        onWillShow?()
+        // No apply from here: a whole-text edit inside a layout pass is re-entrant.
         super.layout()
         installViewportProxy()
         viewportLaidOut()

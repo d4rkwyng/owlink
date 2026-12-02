@@ -371,9 +371,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         scrollView.borderType = .noBorder
         textView.delegate = self
         textView.onFocus = { [weak self] tv in self?.paneFocused(tv) }
-        // A hidden tab's window is ordered in and still lays out and draws when the
-        // system appearance flips: only the tab on screen applies from here.
-        textView.onWillShow = { [weak self] in if self?.isShownTab == true { self?.applyStaleAppearance() } }
+        // A hidden tab's window is ordered in and still draws when the system appearance
+        // flips: only the tab on screen applies from here. `appearanceStale` first: this runs
+        // on every draw (typing, scrolling, live resize) and `isShownTab` builds an array.
+        textView.onWillShow = { [weak self] in
+            guard let self, self.appearanceStale else { return }
+            if self.isShownTab { self.applyStaleAppearance() } else { self.watchTabSelection() }
+        }
         textView.onCutLine = { [weak self] in self?.cutLine() }
         textView.indentation = { [weak self] in self?.indentation ?? Settings.shared.defaultIndentation }
         textView.onShiftLines = { [weak self] right in self?.shiftLines(right: right) }
@@ -854,7 +858,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// key window or event: the one place that catches every way in.
     private var tabSelectionWatch: (group: NSWindowTabGroup, token: NSKeyValueObservation)?
 
-    private func watchTabSelection() {
+    fileprivate func watchTabSelection() {
         guard let group = window?.tabGroup else { tabSelectionWatch = nil; return }
         if tabSelectionWatch?.group === group { return }
         let token = group.observe(\.selectedWindow, options: []) { [weak self] _, _ in
@@ -881,11 +885,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             watchTabSelection()
             // Not a look: "Show git changes" arrives by this same notification and a hidden tab
             // drops (or starts) its git work at once, as before; the apply later skips it.
-            gitState?.settingChanged()
-            gitSettingHandledWhileStale = true
+            if let git = gitState {
+                git.settingChanged()
+                gitSettingHandledWhileStale = true
+            }
             return
         }
         appearanceStale = false
+        tabSelectionWatch = nil   // nothing left to wait for; the next deferral watches again
         appearanceApplies += 1
         let p = palette
         for pane in panes { applyPaneAppearance(pane, palette: p) }
@@ -903,6 +910,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // pass instead of two, each of which makes TextKit rebuild its element index.
             let fontKept = (storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont) == font
             let colorizerPaintsAll = !colorizer.paused && !primaryTextView.hasMarkedText() && !textView.hasMarkedText()
+            // The skipped setAttributes also carried the paragraph style (tab interval): that stays
+            // right only because `tabWidthChanged()` below rewrites it when it differs, so keep
+            // that call after this block. The marked-text test covers both panes: a split's
+            // second pane shares this storage (EditorTextView.make(sharing:)), `textView` is the
+            // active pane and `primaryTextView` the first.
             if fontKept, colorizerPaintsAll {
                 appearanceWholePassesSkipped += 1
             } else {
@@ -1677,7 +1689,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// views may have no reason to redraw, so a deferred appearance is
     /// applied here, before the system shows the cached frame.
     func windowDidChangeOcclusionState(_ notification: Notification) {
-        if window?.occlusionState.contains(.visible) == true, isShownTab { applyStaleAppearance() }
+        guard appearanceStale else { return }
+        if window?.occlusionState.contains(.visible) == true, isShownTab { applyStaleAppearance() } else { watchTabSelection() }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
