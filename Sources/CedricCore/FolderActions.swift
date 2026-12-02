@@ -140,3 +140,26 @@ public final class FolderRoot: @unchecked Sendable {
         ])
     }
 }
+
+/// Move to Trash in the folder sidebar (0.6.4, Derek): asks first, as VS
+/// Code does, unless "Don't ask again" was checked (Settings › General
+/// turns the question back on). Undo works either way.
+public enum FolderTrashPrompt {
+    /// UserDefaults key: ask before moving to the Trash. On by default.
+    public static let defaultsKey = "confirmMoveToTrash"
+    public static let defaultValue = true
+
+    /// The question: the item's name for one, the count for several.
+    public static func message(names: [String]) -> String {
+        if names.count == 1 { return String(localized: "Move “\(names[0])” to the Trash?") }
+        return String(localized: "Move \(names.count) items to the Trash?")
+    }
+
+    /// The menu item's title: an ellipsis while it asks first.
+    public static func menuTitle(confirms: Bool) -> String {
+        confirms ? String(localized: "Move to Trash…") : String(localized: "Move to Trash")
+    }
+
+    /// Whether to ask, from the stored setting (nil: never set).
+    public static func confirms(_ stored: Bool?) -> Bool { stored ?? defaultValue }
+}

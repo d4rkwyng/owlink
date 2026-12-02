@@ -234,6 +234,13 @@ final class Settings {
         set { defaults.set(newValue, forKey: SessionReopenPolicy.key); changed() }
     }
 
+    /// Settings › "Ask before moving files to the Trash" (folder sidebar,
+    /// 0.6.4): its prompt's "Don't ask again" turns this off. On by default.
+    var confirmMoveToTrash: Bool {
+        get { FolderTrashPrompt.confirms(defaults.object(forKey: FolderTrashPrompt.defaultsKey) as? Bool) }
+        set { defaults.set(newValue, forKey: FolderTrashPrompt.defaultsKey); changed() }
+    }
+
     /// Settings › "Show git changes in the gutter": change bars against
     /// the last commit for files in a git repository. On by default.
     var showGitChanges: Bool {
