@@ -148,4 +148,20 @@ import Testing
         await wait(0.2)
         #expect(FileChangeWatch.openDescriptors == openBefore)
     }
+
+    @Test func aPipeInTheFilesPlaceIsNotOpenedOrWatched() async throws {
+        let u = try tempFile()
+        try FileManager.default.removeItem(at: u)
+        #expect(mkfifo(u.path, 0o644) == 0)
+        var fired = 0
+        // Would block forever on an open that waits for a writer.
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        #expect(!w.isArmed)
+        // Replaced by a regular file: watched from then on.
+        try FileManager.default.removeItem(at: u)
+        try "file\n".write(to: u, atomically: false, encoding: .utf8)
+        await wait(2.5)
+        #expect(w.isArmed)
+    }
 }

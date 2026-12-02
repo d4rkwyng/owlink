@@ -95,8 +95,13 @@ public final class FileChangeWatch {
 
     private func arm() {
         guard !stopped, source == nil else { return }
-        let fd = open(url.path, O_EVTONLY)
+        // O_NONBLOCK: a pipe put in the file's place must not block the open.
+        let fd = open(url.path, O_EVTONLY | O_NONBLOCK)
         guard fd >= 0 else { scheduleRearm(); return }
+        // Only a regular file is watched (a pipe, a device or a socket there is
+        // left alone; a folder is not a document). Looked at again soon.
+        var st = Darwin.stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(fd); scheduleRearm(); return }
         Self.openDescriptors += 1
         let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .revoke, .attrib],
                                                           queue: .main)
