@@ -12,7 +12,7 @@ import CedricCore
 /// the tab is shown: no read or decode for a tab nobody is looking at.
 extension EditorWindowController {
     func syncFileWatch() {
-        guard let url = doc.fileURL, window != nil else {
+        guard !fileWatchClosed, tail == nil, let url = doc.fileURL, window != nil else {
             fileWatch?.stop(); fileWatch = nil
             return
         }

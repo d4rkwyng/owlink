@@ -208,7 +208,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }()
     var grammarStep: GrammarStepController?
     /// File › Follow File (EditorTools.swift).
-    var tail: FileTail?
+    /// Follow File watches the file itself: no second watch beside it (FileWatch.swift).
+    var tail: FileTail? { didSet { if (tail == nil) != (oldValue == nil) { syncFileWatch() } } }
     /// Large mode (LargeDocumentMode.swift): why, and "Turn On Anyway".
     var largeReason: LargeDocument.Reason?
     var largeOverride = false
@@ -263,6 +264,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var catchUpReads = 0
     /// Watches this tab's file for changes by other processes (FileWatch.swift).
     var fileWatch: FileChangeWatch?
+    var fileWatchClosed = false
     /// The file changed while this tab was hidden: checked when it is shown.
     var diskCheckPending = false
     /// For the checks: watch events acted on at once, and deferred to show.
@@ -1648,10 +1650,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         OwlHub.shared.closed(self)
         owlChat?.close()
         OwlChatStore.shared.closed(doc.id)
-        tail?.stop()
-        tail = nil
+        fileWatchClosed = true
         fileWatch?.stop()
         fileWatch = nil
+        tail?.stop()
+        tail = nil
         doc.onFileURLChange = nil
         gitState?.stop()
         onClose?(self)
