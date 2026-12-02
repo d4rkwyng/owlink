@@ -88,6 +88,26 @@ extension DevChecks {
                        "\(s.sessionState.expanded ?? [])")
             },
             snapshot("explorer-tree.png"),
+            // 0.6.4: the filter box is hidden by default; Unfold / Fold on a folded row.
+            sync {
+                expect(s.filterField.isHidden, "the filter box is hidden by default")
+                s.outline.selectRowIndexes([row("src")], byExtendingSelection: false)
+                @MainActor func titles() -> [String] { s.contextMenuItems().map(\.title) }
+                expect(titles().contains("Unfold") && !titles().contains("Fold"), "a folded row offers Unfold", "\(titles())")
+                s.outline.selectRowIndexes([row("docs")], byExtendingSelection: false)
+                expect(!titles().contains("Unfold") && !titles().contains("Fold"), "a plain row offers neither", "\(titles())")
+                s.outline.selectRowIndexes([row("src")], byExtendingSelection: false)
+                if let i = s.contextMenuItems().first(where: { $0.title == "Unfold" }) { s.unfoldRow(i) }
+            },
+            sync {
+                expect(rows().contains("src") && rows().contains("main") && rows().contains("java"), "Unfold splits the chain into rows", "\(rows())")
+                expect(s.outline.level(forRow: row("src/main/java")) == 2, "nested one level per folder")
+                expect(rows().filter { $0.contains("/") }.isEmpty, "no other row is folded here", "\(rows())")
+                if let i = s.contextMenuItems().first(where: { $0.title == "Fold" }) { s.foldRow(i) } else { expect(false, "an unfolded row offers Fold") }
+            },
+            sync {
+                expect(label(row("src")) == "src/main/java", "Fold merges the chain back", label(row("src")) ?? "-")
+            },
             // FSEvents: a file in src breaks the chain into src + main/java.
             sync { _ = write("explore/src/Package.swift", "// package\n") },
             waitFor("a new file in src breaks the chain (FSEvents)", 5) { label(row("src")) == "src" && row("src/main") >= 0 },
@@ -97,7 +117,11 @@ extension DevChecks {
             },
             // Filter: typed into the field with key events.
             sync {
-                s.focusFilter()
+                // ⌘F with the tree focused shows and focuses the box.
+                s.window?.makeFirstResponder(s.outline)
+                keyTo(s.window, "f", code: 3, mods: .command)
+                expect(!s.filterField.isHidden, "⌘F shows the filter box")
+                expect(s.window?.firstResponder === s.filterField.currentEditor(), "⌘F focuses it")
                 for ch in "util" { keyTo(s.window, String(ch), code: 0) }
             },
             waitFor("the filter shows the match", 5) { s.filterResult != nil && rows().contains("Util.java") && s.filterQuery != nil },
@@ -120,8 +144,16 @@ extension DevChecks {
                 s.filterChanged(nil)
             },
             waitFor("no matches says so") { s.filterStatus.stringValue == "No matches" && !s.filterStatus.isHidden },
-            sync { s.clearFilter() },
             sync {
+                expect(!s.filterField.isHidden, "text keeps the box visible")
+                keyTo(s.window, "\u{1b}", code: 53)
+            },
+            sync {
+                expect(s.filterField.stringValue.isEmpty && s.filterField.isHidden, "Esc clears the text and hides the box")
+                s.toggleFilter(nil)
+                expect(!s.filterField.isHidden, "the header button shows the box")
+                s.toggleFilter(nil)
+                expect(s.filterField.isHidden, "the header button hides it again")
                 expect(s.filterResult == nil && rows().contains("readme.md"), "clearing the filter brings the tree back", "\(rows())")
                 expect(node("src").map { s.outline.isItemExpanded($0) } == true, "with the folders that were open")
             },
