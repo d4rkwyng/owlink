@@ -83,6 +83,10 @@ final class EditorDocument {
     /// The file was deleted or moved away while open (the "deleted" bar
     /// was shown; the tab was made unsaved so its text survives).
     var missingOnDisk = false
+    /// The "deleted" bar made a clean tab unsaved (not the user, not the
+    /// session): when the file comes back, the tab is clean again unless
+    /// its text really differs.
+    var dirtyOnlyForMissing = false
     /// Text › Indentation, picked for this tab (nil: the file's own, else Settings').
     var indentation: Indentation?
     /// What the text's first lines use (Indentation.detect), read the first
@@ -184,11 +188,30 @@ final class EditorDocument {
     /// The saved text is kept as chunk hashes, not a copy (checks).
     var keepsSavedFingerprint: Bool { edited.keepsFingerprint }
 
-    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; missingOnDisk = false }
+    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; missingOnDisk = false; dirtyOnlyForMissing = false }
     /// Restored from a session buffer: unsaved by definition.
     func markDirtyFromSession() {
         changeCount += 1
         updateEdited { $0.forceDirty() }
+    }
+
+    /// The file is gone from its path: unsaved so the text survives; a
+    /// tab that was already unsaved is left as it was.
+    func markDirtyForMissing() {
+        guard !isDirty else { return }
+        dirtyOnlyForMissing = true
+        markDirtyFromSession()
+    }
+
+    /// The missing file is back at its path: a tab that was made unsaved
+    /// only for its absence is clean again (whatever else differs from
+    /// the saved text still keeps it unsaved).
+    func fileCameBack() {
+        missingOnDisk = false
+        guard dirtyOnlyForMissing else { return }
+        dirtyOnlyForMissing = false
+        changeCount += 1
+        updateEdited { $0.releaseForced() }
     }
 
     /// Applies `change` and keeps `unsavedSince` in step with the flag.

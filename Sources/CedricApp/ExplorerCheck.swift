@@ -319,6 +319,42 @@ extension DevChecks {
                 s.outline.undo(nil)
             },
             waitFor("and undo still puts it back") { fm.fileExists(atPath: proj.appendingPathComponent("data.json").path) && row("data.json") >= 0 },
+            // 0.6.5: a file open in a tab, trashed from the tree and put back with
+            // ⌘Z: the tab is clean again (its bytes are the file's), never left
+            // with the unsaved dot. An edited buffer stays unsaved.
+            sync {
+                _ = write("explore/undo-clean.txt", "clean on disk\n")
+                _ = write("explore/undo-edited.txt", "edited on disk\n")
+            },
+            waitFor("the two undo files are listed") { row("undo-clean.txt") >= 0 && row("undo-edited.txt") >= 0 },
+            sync {
+                let cleanURL = proj.appendingPathComponent("undo-clean.txt"), editedURL = proj.appendingPathComponent("undo-edited.txt")
+                guard let clean = app.open(cleanURL), let edited = app.open(editedURL) else { expect(false, "undo fixtures open"); return }
+                edited.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+                expect(!clean.doc.isDirty && edited.doc.isDirty, "before: one clean tab, one with an edit")
+                s.outline.selectRowIndexes(IndexSet([row("undo-clean.txt"), row("undo-edited.txt")]), byExtendingSelection: false)
+                s.window?.makeFirstResponder(s.outline)
+                keyTo(s.window, "\u{8}", code: 51, mods: .command)
+            },
+            waitFor("both files are trashed, the tabs show the deleted bar") {
+                !fm.fileExists(atPath: proj.appendingPathComponent("undo-clean.txt").path) && row("undo-clean.txt") < 0
+                    && tab(proj.appendingPathComponent("undo-clean.txt"))?.doc.missingOnDisk == true
+            },
+            sync {
+                s.outline.undo(nil)
+            },
+            waitFor("⌘Z puts both back") {
+                fm.fileExists(atPath: proj.appendingPathComponent("undo-clean.txt").path) && row("undo-clean.txt") >= 0
+                    && tab(proj.appendingPathComponent("undo-clean.txt"))?.doc.missingOnDisk == false
+            },
+            sync {
+                let c = tab(proj.appendingPathComponent("undo-clean.txt")), e = tab(proj.appendingPathComponent("undo-edited.txt"))
+                expect(c?.doc.isDirty == false && c?.window?.title == "undo-clean.txt" && c?.diskBar?.isHidden != false,
+                       "undo: the restored file's tab is clean, no dot, no bar", "dirty \(String(describing: c?.doc.isDirty)) title \(c?.window?.title ?? "-")")
+                expect(c?.text == "clean on disk\n", "…and its text is the file's", c?.text.debugDescription ?? "-")
+                expect(e?.doc.isDirty == true && e?.text == "typed edited on disk\n", "undo: the tab with a real edit stays unsaved", e?.text.debugDescription ?? "-")
+                c?.window?.close(); e?.doc.markSaved(); e?.window?.close()
+            },
             sync {
                 // Settings › General turns the question back on.
                 Settings.shared.confirmMoveToTrash = true

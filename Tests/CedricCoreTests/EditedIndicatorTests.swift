@@ -100,6 +100,32 @@ import Testing
         #expect(!s.isDirty && !s.forced)
     }
 
+    /// A file that comes back (Undo of Move to Trash): letting go of the
+    /// forced flag leaves a clean buffer clean and an edited one unsaved.
+    @Test func releasingTheForcedFlagKeepsRealEdits() {
+        var clean = EditedState()
+        clean.saved("same bytes")
+        clean.forceDirty()
+        clean.releaseForced()
+        #expect(!clean.isDirty && !clean.forced)
+
+        var edited = EditedState()
+        edited.saved("same bytes")
+        edited.forceDirty()
+        edited.textChanged(to: "same bytes!")
+        edited.releaseForced()
+        #expect(edited.isDirty && !edited.forced)
+        edited.textChanged(to: "same bytes")
+        #expect(!edited.isDirty)
+
+        var format = EditedState()
+        format.saved("x")
+        format.forceDirty()
+        format.noteFormatChange()
+        format.releaseForced()
+        #expect(format.isDirty)
+    }
+
     @Test func anUnknownBaselineIsUnsavedAfterAnyChange() {
         var s = EditedState(savedText: nil)
         #expect(!s.isDirty)
