@@ -269,6 +269,35 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
+    /// The sheet's grid is placed by constraints inside a grid that a parent
+    /// sizes by constraints (the app's hosting: a navigation controller). A
+    /// subview of the grid left on autoresizing (the default for a view made
+    /// in code) adds required `minY/height/width == 0` constraints, and the
+    /// grid's own `note` label did: it pinned the safe-area guide's bottom to
+    /// the grid's top, so the banner took all the height and the grid shrank
+    /// to a strip with only its header row, on the device and the simulator.
+    /// Which constraint UIKit breaks in such a conflict is not stable, so
+    /// this checks the cause (no autoresizing constraints in the grid) as
+    /// well as the frames, and keeps the table's rows in room.
+    func testSheetGridHasNoAutoresizingConstraintsAndKeepsItsRows() async throws {
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 820, height: 1180)] {
+            let viewer = show(try xlsx(), size: size)
+            for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+            viewer.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(viewer.grid, "\(size)")
+            XCTAssertGreaterThan(grid.data.rows.count, 1, "\(size) more than the header row")
+            XCTAssertFalse(grid.note.translatesAutoresizingMaskIntoConstraints, "\(size) the grid's note is placed by constraints")
+            let stray = grid.view.constraints.filter { NSStringFromClass(type(of: $0)).contains("AutoresizingMask") }
+            XCTAssertTrue(stray.isEmpty, "\(size) autoresizing constraints inside the grid: \(stray)")
+            let safe = viewer.view.safeAreaLayoutGuide.layoutFrame
+            XCTAssertLessThan(viewer.banner.frame.height, 100, "\(size) banner is as tall as its text, not \(viewer.banner.frame.height)")
+            XCTAssertEqual(viewer.banner.frame.minY, safe.minY + 6, accuracy: 1, "\(size) banner at the top of the safe area")
+            XCTAssertEqual(grid.view.frame.minY, viewer.banner.frame.maxY + 6, accuracy: 1, "\(size) grid right under the banner")
+            XCTAssertGreaterThan(grid.view.frame.height, viewer.view.bounds.height * 0.7, "\(size) grid height \(grid.view.frame.height)")
+            XCTAssertGreaterThan(grid.table.frame.height, grid.headerForTesting.frame.height * 3, "\(size) data rows have room: table \(grid.table.frame)")
+        }
+    }
+
     /// Every viewer's "…" menu has Share and Open in Quick Look; Open as Text where there is text.
     func testEveryViewerHasTheSameMenu() throws {
         let deck = try write("deck.pptx", Data([0x50, 0x4B, 3, 4, 0, 0, 0, 0]))
