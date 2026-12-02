@@ -155,6 +155,31 @@ final class FileViewerTests: XCTestCase {
         XCTAssertNotNil(viewer.navigationItem.rightBarButtonItem)
     }
 
+    func testTextPDFOpensAsText() async throws {
+        let viewer = show(try pdf())
+        viewer.openAsText()
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
+        text.loadViewIfNeeded()
+        XCTAssertTrue(text.textView.text.contains("Hello PDF"))
+    }
+
+    func testImageOnlyPDFSaysNoTextLayer() async throws {
+        let png = try Data(contentsOf: png())
+        let image = try XCTUnwrap(UIImage(data: png))
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { ctx in
+            ctx.beginPage()
+            image.draw(in: CGRect(x: 10, y: 10, width: 280, height: 280))
+        }
+        let viewer = show(try write("scan.pdf", data))
+        viewer.openAsText()
+        for _ in 0..<100 where viewer.failure == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(viewer.failure?.contains("no text layer") == true, "got \(viewer.failure ?? "nil")")
+        XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
+    }
+
     // MARK: Read-only proof
 
     /// Every way into a viewer, for every viewer type: the grid, "Open as

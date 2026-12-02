@@ -586,10 +586,16 @@ final class MarkdownRenderer {
                 continue
             }
 
-            // HTML block: passed through until a blank line.
-            if indent <= 3, isHTMLBlockStart(trimmed) {
+            // HTML block (CommonMark 4.6): conditions 1-5 run to their end
+            // marker, 6 and 7 to a blank line.
+            if indent <= 3, let kind = htmlBlockKind(trimmed) {
                 var j = i
-                while j < end, !lines[j].trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+                if kind <= 5 {
+                    while j < end, !htmlBlockEnds(kind, lines[j]) { j += 1 }
+                    j = min(j + 1, end)
+                } else {
+                    while j < end, !lines[j].trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+                }
                 out += lines[i..<j].joined(separator: "\n") + "\n"
                 i = j
                 continue
@@ -851,15 +857,59 @@ final class MarkdownRenderer {
         return chars.count >= 3 && chars.allSatisfy { $0 == f }
     }
 
-    static let htmlBlockTags: Set<String> = ["address", "article", "aside", "blockquote", "details", "dialog", "div",
-        "dl", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr",
-        "main", "nav", "ol", "p", "pre", "section", "summary", "table", "ul", "script", "style", "iframe", "center", "img", "picture", "video"]
+    /// CommonMark 0.31 section 4.6, condition 6: the block-level tag names.
+    /// (`img`, `picture` and `video` are inline and are not in the list;
+    /// `script`, `style` and `pre` are condition 1.)
+    static let htmlBlockTags: Set<String> = ["address", "article", "aside", "base", "basefont", "blockquote", "body",
+        "caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset",
+        "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head",
+        "header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
+        "optgroup", "option", "p", "param", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th",
+        "thead", "title", "tr", "track", "ul"]
 
+    /// Condition 7: a complete open or closing tag alone on its line.
+    nonisolated(unsafe) static let completeTagLine = try! NSRegularExpression(pattern:
+        #"^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>)\s*$"#)
+
+    /// Which CommonMark HTML block (1...7) a line starts, if any.
+    func htmlBlockKind(_ trimmed: String) -> Int? {
+        guard trimmed.hasPrefix("<") else { return nil }
+        let lower = trimmed.lowercased()
+        for tag in ["script", "pre", "style", "textarea"] where lower.hasPrefix("<" + tag) {
+            let rest = lower.dropFirst(tag.count + 1)
+            if rest.isEmpty || rest.first == ">" || rest.first == " " || rest.first == "\t" { return 1 }
+        }
+        if lower.hasPrefix("<!--") { return 2 }
+        if lower.hasPrefix("<?") { return 3 }
+        if lower.hasPrefix("<![cdata[") { return 5 }
+        if lower.hasPrefix("<!"), let c = lower.dropFirst(2).first, c.isASCII, c.isLetter { return 4 }
+        let name = lower.dropFirst().drop { $0 == "/" }.prefix { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        if Self.htmlBlockTags.contains(String(name)) {
+            let slash = lower.dropFirst().first == "/" ? 1 : 0
+            let rest = lower.dropFirst(1 + slash + name.count)
+            if rest.isEmpty || rest.first == ">" || rest.first == " " || rest.first == "\t" || rest.hasPrefix("/>") { return 6 }
+        }
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        if Self.completeTagLine.firstMatch(in: trimmed, range: range) != nil { return 7 }
+        return nil
+    }
+
+    /// Whether `line` ends an HTML block of condition 1...5.
+    func htmlBlockEnds(_ kind: Int, _ line: String) -> Bool {
+        let l = line.lowercased()
+        switch kind {
+        case 1: return l.contains("</script>") || l.contains("</pre>") || l.contains("</style>") || l.contains("</textarea>")
+        case 2: return l.contains("-->")
+        case 3: return l.contains("?>")
+        case 4: return l.contains(">")
+        default: return l.contains("]]>")
+        }
+    }
+
+    /// An HTML block that may interrupt a paragraph (not condition 7).
     func isHTMLBlockStart(_ trimmed: String) -> Bool {
-        guard trimmed.hasPrefix("<") else { return false }
-        if trimmed.hasPrefix("<!--") { return true }
-        let name = trimmed.dropFirst().drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber }.lowercased()
-        return Self.htmlBlockTags.contains(name)
+        if let k = htmlBlockKind(trimmed) { return k <= 6 }
+        return false
     }
 
     func leadingSpaces(_ line: String) -> Int {
@@ -1743,8 +1793,14 @@ public enum HTMLScrub {
     }
 
     /// No script, frames, handlers, `ping` or script URLs.
+    /// A raw-text element (`script`, `noscript`) whose closing tag never
+    /// comes: a browser reads to the end of the document as its body.
+    /// Run after `pairs`, so only an unterminated one is left to match.
+    nonisolated(unsafe) static let unterminated = regex(#"<(script|noscript)\b[^>]*>.*\z"#)
+
     public static func noScript(_ html: String) -> String {
         var s = replace(pairs, in: html, with: "")
+        s = replace(unterminated, in: s, with: "")
         s = replace(singles, in: s, with: "")
         s = replace(refresh, in: s, with: "")
         s = noHTTPEquivMeta(s)
