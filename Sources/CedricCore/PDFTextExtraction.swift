@@ -109,13 +109,7 @@ public enum PDFTextExtraction {
         for i in 0..<total {
             if Task.isCancelled { return .cancelled }
             progress(i, total)
-            // Each page's bitmap (up to 64 MB) and Vision's buffers are
-            // autoreleased; drain them per page so a long scan stays flat.
-            let text: String = autoreleasepool {
-                guard let page = doc.page(at: i), let image = render(page) else { return "" }
-                return recognise(image)
-            }
-            pages.append(text)
+            pages.append(await recognisePage(doc, at: i))
             await Task.yield()
         }
         if Task.isCancelled { return .cancelled }
@@ -124,6 +118,28 @@ public enum PDFTextExtraction {
         guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .nothingRecognised }
         return .recognised(RecognisedPDFText(text: PDFText.normalize(joined), pagesRead: total, pageCount: doc.pageCount))
     }
+
+    /// One page rendered and recognised on a GCD queue. Rendering and Vision
+    /// block their thread for up to seconds; doing that on Swift's
+    /// cooperative pool (a handful of threads, three on a CI runner) starved
+    /// every other task, and several scans at once deadlocked the process.
+    static func recognisePage(_ doc: PDFDocument, at index: Int) async -> String {
+        let box = UncheckedSendableBox(doc)
+        return await withCheckedContinuation { continuation in
+            recognitionQueue.async {
+                // Each page's bitmap (up to 64 MB) and Vision's buffers are
+                // autoreleased; drain them per page so a long scan stays flat.
+                let text: String = autoreleasepool {
+                    guard let page = box.value.page(at: index), let image = render(page) else { return "" }
+                    return recognise(image)
+                }
+                continuation.resume(returning: text)
+            }
+        }
+    }
+
+    /// Serial, so two scans never render and recognise at once.
+    static let recognitionQueue = DispatchQueue(label: "owlink.pdf-recognition", qos: .userInitiated)
 
     /// The page on white at about 2x, scaled down to stay within the pixel caps.
     static func render(_ page: PDFPage) -> CGImage? {
@@ -156,4 +172,11 @@ public enum PDFTextExtraction {
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 #endif
+}
+
+/// PDFDocument isn't Sendable; one document is only read from one page
+/// job at a time (the loop awaits each page before the next).
+private final class UncheckedSendableBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }
