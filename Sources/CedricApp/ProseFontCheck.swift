@@ -20,6 +20,14 @@ extension DevChecks {
         let code = app.open(write("prose.swift", "func f() {\n    let x = 1\n}\n"))!
         let plain = app.open(write("prose.txt", "Plain words here.\n"))!
         for t in [prose, code, plain] { sized(t) }
+        // Their own windows, all on screen: the checks below read every one right after a
+        // setting changes, and a tab behind another applies a change when it is shown (0.6.5).
+        for t in [prose, code, plain] { t.window?.moveTabToNewWindow(nil) }
+        for t in [prose, code, plain] {
+            expect(t.window?.isVisible == true && (t.window?.tabGroup?.windows.count ?? 1) == 1,
+                   "\(t.doc.displayName) is a visible window of its own (not a hidden tab)",
+                   "visible \(t.window?.isVisible ?? false) tabs \(t.window?.tabGroup?.windows.count ?? -1)")
+        }
         func isMono(_ t: EditorWindowController) -> Bool { t.textView.font?.isFixedPitch == true }
         func storageFont(_ t: EditorWindowController) -> NSFont? { t.textView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont }
         var steps: [Step] = []
