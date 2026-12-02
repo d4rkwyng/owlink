@@ -357,7 +357,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// Shown once recognition starts (a PDF with a text layer never gets here).
     private func showRecognitionProgress(done: Int, total: Int) {
         guard isExtracting, recognition.isRunning, done < total else { return }
-        recognitionLabel.text = String(localized: "Recognising text, page \(done + 1) of \(total)")
+        recognitionLabel.text = String(localized: "Recognizing text, page \(done + 1) of \(total)")
         guard recognitionStrip == nil else { return }
 
         recognitionLabel.font = .preferredFont(forTextStyle: .subheadline)
@@ -400,7 +400,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         switch outcome {
         case .text(let t): pushText(t, url: url, note: nil)
         case .recognised(let r):
-            var note = String(localized: "Text recognised from scanned pages, may contain errors.")
+            var note = String(localized: "Text recognized from scanned pages, may contain errors.")
             if r.truncated {
                 note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
             }
@@ -410,7 +410,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .locked: showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
         case .noPages: showTextProblem(String(localized: "“\(name)” has no pages."))
         case .noTextLayer: showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
-        case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognised on its pages."))
+        case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognized on its pages."))
         }
     }
 

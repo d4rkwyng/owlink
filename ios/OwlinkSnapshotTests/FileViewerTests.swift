@@ -177,7 +177,7 @@ final class FileViewerTests: XCTestCase {
         viewer.openAsText()
         // No text layer, so recognition runs; a plain picture has no words.
         for _ in 0..<400 where viewer.failure == nil { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertTrue(viewer.failure?.contains("no text could be recognised") == true,
+        XCTAssertTrue(viewer.failure?.contains("no text could be recognized") == true,
                       "got \(viewer.failure ?? "nil"), extracting \(viewer.isExtracting), presented \(String(describing: viewer.presentedViewController))")
         XCTAssertFalse(viewer.navigationController?.topViewController is ReadOnlyTextController)
     }
