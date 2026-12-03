@@ -33,7 +33,8 @@ public struct ChangeCoalescer: Sendable, Equatable {
 /// save most editors do) or deleted ends the watch on the old inode; the
 /// path is looked at again after a short delay, backing off to 2 s while it
 /// is missing, and the callback runs again once it is back. One descriptor
-/// per watch, closed by `stop()`.
+/// per watch, closed by `stop()`. The open and `fstat` run off the main
+/// thread (see `openQueue`).
 @MainActor
 public final class FileChangeWatch {
     public private(set) var url: URL
@@ -59,7 +60,8 @@ public final class FileChangeWatch {
         arm()
     }
 
-    /// Whether a descriptor is open on the file now.
+    /// Whether a descriptor is open on the file now (the open itself finishes
+    /// a moment after `init`, off the main thread).
     public var isArmed: Bool { source != nil }
     public var isStopped: Bool { stopped }
 
@@ -68,6 +70,8 @@ public final class FileChangeWatch {
         guard !stopped, new != url else { return }
         url = new
         dropSource()
+        opening = false
+        openGeneration += 1   // an open in flight on the old path is closed when it returns
         rearmItem?.cancel(); rearmItem = nil
         rearmDelay = 0.1
         arm()
@@ -82,6 +86,7 @@ public final class FileChangeWatch {
     public func stop() {
         guard !stopped else { return }
         stopped = true
+        openGeneration += 1
         Self.liveWatches -= 1
         dropSource()
         fireItem?.cancel(); fireItem = nil
@@ -93,15 +98,51 @@ public final class FileChangeWatch {
         source = nil
     }
 
-    private func arm() {
-        guard !stopped, source == nil else { return }
-        // O_NONBLOCK: a pipe put in the file's place must not block the open.
-        let fd = open(url.path, O_EVTONLY | O_NONBLOCK)
-        guard fd >= 0 else { scheduleRearm(); return }
-        // Only a regular file is watched (a pipe, a device or a socket there is
-        // left alone; a folder is not a document). Looked at again soon.
-        var st = Darwin.stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(fd); scheduleRearm(); return }
+    /// `open` and `fstat` can block (a file on iCloud, a network volume or a
+    /// hung mount), so they run on this watch's own serial queue, never on the
+    /// main thread and never on the cooperative pool; the result comes back on
+    /// main. A watch whose open hangs ties up only its own queue's thread.
+    private let openQueue = DispatchQueue(label: "owlink.filewatch.open", qos: .utility)
+    /// An open is in flight; bumped by `retarget` so a stale result is closed.
+    private var opening = false
+    private var openGeneration = 0
+
+    private func arm(fromRearm: Bool = false) {
+        guard !stopped, source == nil, !opening else { return }
+        opening = true
+        openGeneration += 1
+        let generation = openGeneration
+        let path = url.path
+        openQueue.async { [weak self] in
+            // O_NONBLOCK: a pipe put in the file's place must not block the open.
+            var fd = open(path, O_EVTONLY | O_NONBLOCK)
+            if fd >= 0 {
+                // Only a regular file is watched (a pipe, a device or a socket there is
+                // left alone; a folder is not a document). Looked at again soon.
+                var st = Darwin.stat()
+                if fstat(fd, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG { close(fd); fd = -1 }
+            }
+            let result = fd
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.stopped, generation == self.openGeneration else {
+                        if result >= 0 { close(result) }   // stopped or retargeted meanwhile
+                        return
+                    }
+                    self.opening = false
+                    self.armed(fd: result, fromRearm: fromRearm)
+                }
+            }
+        }
+    }
+
+    /// Main thread: the open finished (`fd` < 0: nothing watchable there).
+    private func armed(fd: Int32, fromRearm: Bool) {
+        guard fd >= 0 else {
+            if fromRearm { rearmDelay = min(rearmDelay * 2, 2.0) }
+            scheduleRearm()
+            return
+        }
         Self.openDescriptors += 1
         let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .revoke, .attrib],
                                                           queue: .main)
@@ -125,6 +166,7 @@ public final class FileChangeWatch {
         source = s
         s.resume()
         rearmDelay = 0.1
+        if fromRearm { schedule() }   // it is back: check it
     }
 
     /// Looks at the path again soon (the new file is usually there within ms).
@@ -134,13 +176,7 @@ public final class FileChangeWatch {
             MainActor.assumeIsolated {
                 guard let self, !self.stopped else { return }
                 self.rearmItem = nil
-                self.arm()
-                if self.source != nil {
-                    self.schedule()   // it is back: check it
-                } else {
-                    self.rearmDelay = min(self.rearmDelay * 2, 2.0)
-                    self.scheduleRearm()
-                }
+                self.arm(fromRearm: true)
             }
         }
         rearmItem = w
