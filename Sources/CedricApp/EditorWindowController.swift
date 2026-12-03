@@ -2247,7 +2247,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     private func previewScrolled(toLine line: Double) {
         guard previewVisible, previewSyncsScroll, doc.language == .markdown, lineIndex.lineCount > 0 else { return }
         followingPreviewUntil = Date().addingTimeInterval(0.3)
-        let target = max(0, min(Int(line.rounded()), lineIndex.lineCount - 1))
+        guard let target = PreviewScroll.targetLine(line, lineCount: lineIndex.lineCount) else { return }
         if target != topLine { scrollToLine(target) }
     }
 

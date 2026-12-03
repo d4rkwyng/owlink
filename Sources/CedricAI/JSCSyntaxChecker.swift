@@ -30,7 +30,7 @@ public struct JSCSyntaxChecker: OwlScriptSyntaxChecker {
             let value = JSObjectGetProperty(ctx, object, name, nil)
             if let value, JSValueIsNumber(ctx, value) {
                 let n = JSValueToNumber(ctx, value, nil)
-                if n.isFinite, n >= 1 { line = Int(n) }
+                if n.isFinite, n >= 1, n < 1e9 { line = Int(n) }
             }
         }
         if message.hasPrefix("SyntaxError: ") { message.removeFirst("SyntaxError: ".count) }
