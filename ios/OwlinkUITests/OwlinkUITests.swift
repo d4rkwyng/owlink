@@ -11,7 +11,7 @@ final class OwlinkUITests: XCTestCase {
 
     func launch(_ name: String, fresh: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-OwlinkOpen", name, "-OwlinkResetSettings"] + (fresh ? ["-OwlinkFreshSample"] : []) + extra
+        app.launchArguments = ["-OwlinkOpen", name, "-OwlinkResetSettings", "-OwlinkGateMenuReady"] + (fresh ? ["-OwlinkFreshSample"] : []) + extra
         app.launch()
         return app
     }
@@ -834,9 +834,23 @@ final class OwlinkUITests: XCTestCase {
     /// and on all four gate devices in the 3b9e5a9 gate run after the •••
     /// menu closed and after Ask Cedric closed (/tmp/ios-gate-run-20261124-065834).
     /// A real keyboard sends ⌘'s own key-down first, as AXe does.
+    ///
+    /// The menu bar is built when the launch's first hardware key arrives
+    /// (os_log Settings-key, "menu build"), and a ⌘, that comes before
+    /// that build goes to the system (its Settings app): in a 3 s sweep of
+    /// 20 launches, 8 did. So the prime is followed by a wait for the
+    /// gate's `menu.built` marker (MenuBar.menuReadyArgument, which
+    /// `launch` passes); a prime that didn't build the menu is sent again
+    /// (up to 3 times, each logged) before the test goes on.
     func primeHardwareKeyboard(_ app: XCUIApplication) {
-        app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
-        sleep(1)
+        let marker = app.descendants(matching: .any)["menu.built"].firstMatch
+        for attempt in 1...3 {
+            app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
+            sleep(1)
+            if marker.waitForExistence(timeout: 3) { return }
+            print("PRIME: attempt \(attempt): the menu bar wasn't built after the warm-up key")
+        }
+        XCTFail("the menu bar wasn't built after three warm-up keys (no menu.built): a ⌘, now could go to the system")
     }
 
     func settingsShown(_ app: XCUIApplication) -> Bool {

@@ -13,6 +13,21 @@ enum MenuBar {
     /// the backstop below should not be needed; if it ever fires, this shows it.)
     static let log = Logger(subsystem: "app.owlink.ios", category: "Settings-key")
     static func stamp() -> String { String(format: "%.3f", ProcessInfo.processInfo.systemUptime) }
+    /// The gate only (a debug build, TestLaunch, and `-OwlinkGateMenuReady`
+    /// in the launch): a 6-point view named `menu.built` appears in the
+    /// window once `apply` has run. The menu bar is built only when the
+    /// first hardware key of a launch arrives (os_log category
+    /// Settings-key; nothing app-side builds it earlier: setNeedsRebuild,
+    /// setNeedsRevalidate and UIMainMenuSystem.setBuildConfiguration were
+    /// tried), and a ⌘, that beats that build goes to the system (its
+    /// Settings app). The tests send one plain key first, then wait for
+    /// this marker, then press ⌘,. Never in a production code path.
+    static let menuReadyArgument = "-OwlinkGateMenuReady"
+    static let menuDidBuild = Notification.Name("net.cyduck.owlink.menuDidBuild")
+    @MainActor static func menuReadyMarkerWanted(arguments: [String] = ProcessInfo.processInfo.arguments,
+                                                 enabled: Bool = TestLaunch.enabled) -> Bool {
+        enabled && arguments.contains(menuReadyArgument)
+    }
     /// Where a menu goes in the system's main menu.
     enum Place: Equatable {
         case startOf(UIMenu.Identifier), endOf(UIMenu.Identifier), after(UIMenu.Identifier)
@@ -220,6 +235,7 @@ enum MenuBar {
         // perhaps, after an earlier build replaced it), in which case the
         // retries go on (one pending at most, within the cap).
         appSettingsReplaced = hasAppSettings
+        if menuReadyMarkerWanted() { NotificationCenter.default.post(name: menuDidBuild, object: nil) }
         if !hasAppSettings {
             rebuildForAppSettingsIfNeeded()
         }
