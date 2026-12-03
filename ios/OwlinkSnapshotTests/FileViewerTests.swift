@@ -406,6 +406,39 @@ final class FileViewerTests: XCTestCase {
         XCTAssertFalse(pdf.isFindBarVisible)
     }
 
+    /// Popping the viewer mid-search cancels PDFKit's find, so no match
+    /// callback lands after the viewer is gone.
+    func testLeavingThePDFViewerMidSearchCancelsTheFind() async throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { ctx in
+            for i in 0..<400 {
+                ctx.beginPage()
+                "needle \(i) on a long page".draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
+        }
+        let url = try write("long.pdf", data)
+        let viewer = FileViewerController(url: url, plan: ViewerPlan.plan(url: url), scope: SecurityScope(url))
+        let nav = UINavigationController(rootViewController: UIViewController())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        windows.append(window)
+        nav.pushViewController(viewer, animated: false)
+        window.layoutIfNeeded()
+        let pdf = try XCTUnwrap(viewer.pdfViewer)
+        for _ in 0..<100 where pdf.document == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let doc = try XCTUnwrap(pdf.document)
+        pdf.search("needle")
+        XCTAssertTrue(doc.isFinding, "the find is still running when the viewer is left")
+        nav.popViewController(animated: false)
+        window.layoutIfNeeded()
+        XCTAssertFalse(doc.isFinding)
+        XCTAssertFalse(pdf.isSearching)
+        let count = pdf.matches.count
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(pdf.matches.count, count, "no matches arrive after leaving")
+        XCTAssertLessThan(count, 400)
+    }
+
     func testPDFMenuHasNoQuickLookButKeepsShareAndOpenAsText() async throws {
         let (viewer, pdf) = try await pdfViewer(try twoPagePDF())
         XCTAssertNotNil(pdf.document)

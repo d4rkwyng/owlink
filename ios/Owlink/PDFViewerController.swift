@@ -304,21 +304,48 @@ final class PDFViewerController: UIViewController, PDFDocumentDelegate, UISearch
         nextButton.isEnabled = enabled
     }
 
-    // PDFDocumentDelegate: called on the main thread while a find runs.
+    /// Stops a running find. Called when the viewer is left, so no match
+    /// or end-of-find callback arrives for a viewer that is going away.
+    func cancelSearch() {
+        document?.cancelFindString()
+        isSearching = false
+    }
+
+    private final class SelectionBox: @unchecked Sendable {
+        let selection: PDFSelection
+        init(_ selection: PDFSelection) { self.selection = selection }
+    }
+
+    /// PDFKit doesn't document which thread delivers its find callbacks.
+    /// On main (what iOS does today) they run in place, keeping match order;
+    /// from any other thread they hop to the main queue (serial, so order
+    /// holds there too) instead of trapping in `assumeIsolated`.
+    nonisolated private func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(body)
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+        }
+    }
+
+    // PDFDocumentDelegate, while a find runs.
     nonisolated func didMatchString(_ instance: PDFSelection) {
-        MainActor.assumeIsolated {
-            instance.color = .systemYellow
-            matches.append(instance)
-            pdfView.highlightedSelections = matches
-            if currentMatch == nil { select(0) } else { updateCount() }
+        let box = SelectionBox(instance)
+        onMain { [weak self] in
+            guard let self, self.isSearching else { return }
+            box.selection.color = .systemYellow
+            self.matches.append(box.selection)
+            self.pdfView.highlightedSelections = self.matches
+            if self.currentMatch == nil { self.select(0) } else { self.updateCount() }
         }
     }
 
     nonisolated func documentDidEndDocumentFind(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            isSearching = false
-            updateCount()
-            onChange?()
+        onMain { [weak self] in
+            guard let self else { return }
+            self.isSearching = false
+            self.updateCount()
+            self.onChange?()
         }
     }
 

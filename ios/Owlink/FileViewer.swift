@@ -136,15 +136,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// Stops the file access once the viewer is gone.
     func close() {
         recognition.cancel()
+        pdfViewer?.cancelSearch()
         dismiss(animated: true) { [scope] in scope.stop() }
     }
 
     /// Leaving the viewer (popped, or its sheet dismissed) stops a running
-    /// scan recognition; it would otherwise run on for up to 200 pages.
+    /// scan recognition (it would otherwise run on for up to 200 pages) and
+    /// a running PDF find.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             recognition.cancel()
+            pdfViewer?.cancelSearch()
         }
     }
 
