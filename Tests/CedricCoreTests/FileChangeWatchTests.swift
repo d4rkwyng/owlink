@@ -1,0 +1,265 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// 0.6.5: the per-document file watch and its event coalescing.
+@Suite struct ChangeCoalescerTests {
+    let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+
+    @Test func singleEventFiresAfterTheQuietPeriod() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        #expect(!c.isPending)
+        #expect(c.event(at: t0) == t0.addingTimeInterval(0.25))
+        #expect(c.isPending)
+    }
+
+    @Test func aBurstKeepsPushingTheFireTimeBack() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        _ = c.event(at: t0)
+        #expect(c.event(at: t0.addingTimeInterval(0.2)) == t0.addingTimeInterval(0.45))
+        #expect(c.event(at: t0.addingTimeInterval(0.4)) == t0.addingTimeInterval(0.65))
+    }
+
+    @Test func aNeverQuietFileIsStillCheckedAtMaxWait() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        var last = t0
+        var at = t0
+        for i in 0..<20 { at = t0.addingTimeInterval(Double(i) * 0.1); last = c.event(at: at) }
+        #expect(last == t0.addingTimeInterval(1.0))
+        // Past the cap: act now, never in the past of the burst's start + maxWait.
+        #expect(c.event(at: t0.addingTimeInterval(1.5)) == t0.addingTimeInterval(1.0))
+    }
+
+    @Test func afterFiringTheNextBurstStartsFresh() {
+        var c = ChangeCoalescer(debounce: 0.25, maxWait: 1.0)
+        _ = c.event(at: t0)
+        c.fired()
+        #expect(!c.isPending)
+        let later = t0.addingTimeInterval(5)
+        #expect(c.event(at: later) == later.addingTimeInterval(0.25))
+    }
+
+    @Test func maxWaitNeverBelowDebounce() {
+        var c = ChangeCoalescer(debounce: 0.5, maxWait: 0.1)
+        #expect(c.event(at: t0) == t0.addingTimeInterval(0.5))
+    }
+}
+
+@MainActor
+@Suite(.serialized) struct FileChangeWatchTests {
+    func tempFile(_ text: String = "a\n") throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fcw-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let u = dir.appendingPathComponent("f.txt")
+        try text.write(to: u, atomically: false, encoding: .utf8)
+        return u
+    }
+
+    func wait(_ seconds: TimeInterval) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    /// The open finishes off the main thread a moment after `init`.
+    func untilArmed(_ w: FileChangeWatch, timeout: TimeInterval = 3) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !w.isArmed && Date() < end { await wait(0.01) }
+    }
+
+    func append(_ u: URL, _ s: String) throws {
+        let h = try FileHandle(forWritingTo: u)
+        defer { try? h.close() }
+        try h.seekToEnd()
+        try h.write(contentsOf: Data(s.utf8))
+    }
+
+    @Test func anAppendFiresOnceDebounced() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        for _ in 0..<5 { try append(u, "x\n") }
+        await wait(0.6)
+        #expect(fired == 1)
+    }
+
+    @Test func anAtomicReplaceFiresAndKeepsWatchingThePath() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        let tmp = u.deletingLastPathComponent().appendingPathComponent("f.tmp")
+        try "new\n".write(to: tmp, atomically: false, encoding: .utf8)
+        _ = rename(tmp.path, u.path)
+        await wait(0.7)
+        #expect(fired >= 1)
+        #expect(w.isArmed)
+        // The new inode is watched: a plain append afterwards fires again.
+        let before = fired
+        try append(u, "more\n")
+        await wait(0.5)
+        #expect(fired > before)
+    }
+
+    @Test func aDeletedFileFiresThenFiresAgainWhenItComesBack() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        try FileManager.default.removeItem(at: u)
+        await wait(0.5)
+        #expect(fired == 1)
+        #expect(!w.isArmed)
+        try "back\n".write(to: u, atomically: false, encoding: .utf8)
+        await wait(1.0)
+        #expect(fired >= 2)
+        #expect(w.isArmed)
+    }
+
+    @Test func retargetWatchesTheNewPathOnly() async throws {
+        let a = try tempFile(), b = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        w.retarget(b)
+        await untilArmed(w)
+        try append(a, "x\n")
+        await wait(0.4)
+        #expect(fired == 0)
+        try append(b, "x\n")
+        await wait(0.4)
+        #expect(fired == 1)
+    }
+
+    @Test func stopClosesTheDescriptorAndSilencesTheWatch() async throws {
+        let u = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors, liveBefore = FileChangeWatch.liveWatches
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        await untilArmed(w)
+        #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
+        try append(u, "x\n")
+        w.stop()
+        await wait(0.4)
+        #expect(fired == 0)
+        #expect(FileChangeWatch.openDescriptors == openBefore && FileChangeWatch.liveWatches == liveBefore)
+        w.stop()   // twice is harmless
+        #expect(FileChangeWatch.liveWatches == liveBefore)
+    }
+
+    @Test func twentyWatchesOpenedAndStoppedLeaveNoDescriptors() async throws {
+        let u = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors
+        var ws: [FileChangeWatch] = []
+        for _ in 0..<20 { ws.append(FileChangeWatch(url: u) {}) }
+        for w in ws { await untilArmed(w) }
+        #expect(FileChangeWatch.openDescriptors == openBefore + 20)
+        ws.forEach { $0.stop() }
+        await wait(0.2)
+        #expect(FileChangeWatch.openDescriptors == openBefore)
+    }
+
+    @Test func aPipeInTheFilesPlaceIsNotOpenedOrWatched() async throws {
+        let u = try tempFile()
+        try FileManager.default.removeItem(at: u)
+        #expect(mkfifo(u.path, 0o644) == 0)
+        var fired = 0
+        // Would block forever on an open that waits for a writer.
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await wait(0.3)   // long enough for the off-main open to have returned
+        #expect(!w.isArmed)
+        // Replaced by a regular file: watched from then on.
+        try FileManager.default.removeItem(at: u)
+        try "file\n".write(to: u, atomically: false, encoding: .utf8)
+        await wait(2.5)
+        #expect(w.isArmed)
+    }
+
+    /// The open runs off the main thread: `init` returns before it is armed.
+    @Test func theOpenHappensOffTheMainThreadAndArmsAfterInit() async throws {
+        let u = try tempFile()
+        let w = FileChangeWatch(url: u) {}
+        defer { w.stop() }
+        #expect(!w.isArmed)   // nothing has run on main since init: the open is not done inline
+        await untilArmed(w)
+        #expect(w.isArmed)
+    }
+
+    @Test func stoppedBeforeTheOpenReturnsLeavesNoDescriptor() async throws {
+        let u = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors
+        for _ in 0..<20 { FileChangeWatch(url: u) {}.stop() }
+        await wait(0.5)
+        #expect(FileChangeWatch.openDescriptors == openBefore)
+    }
+
+    @Test func retargetedBeforeTheOpenReturnsWatchesOnlyTheNewPath() async throws {
+        let a = try tempFile(), b = try tempFile()
+        let openBefore = FileChangeWatch.openDescriptors
+        var fired = 0
+        let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        w.retarget(b)   // the open of `a` is still in flight
+        await untilArmed(w)
+        await wait(0.2)
+        #expect(FileChangeWatch.openDescriptors == openBefore + 1)   // `a`'s descriptor was closed
+        try append(a, "x\n")
+        await wait(0.4)
+        #expect(fired == 0)
+        try append(b, "x\n")
+        await wait(0.4)
+        #expect(fired == 1)
+    }
+
+    /// A write that lands after init but before the off-main open completes
+    /// is reported once arming finishes (the open is held on a suspended queue).
+    @Test func aWriteBeforeArmingCompletesIsReportedOnceArmed() async throws {
+        let u = try tempFile()
+        let known = DiskStamp.of(u)
+        let q = DispatchQueue(label: "test.hold")
+        q.suspend()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5, openQueue: q, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        try append(u, "while the open was held\n")
+        #expect(!w.isArmed)
+        q.resume()
+        await untilArmed(w)
+        await wait(0.5)
+        #expect(fired == 1)
+    }
+
+    @Test func aRetargetWithAWriteBeforeArmingIsReportedOnceArmed() async throws {
+        let a = try tempFile(), b = try tempFile()
+        let known = DiskStamp.of(b)
+        let q = DispatchQueue(label: "test.hold2")
+        var fired = 0
+        let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5, openQueue: q, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        await wait(0.2)
+        fired = 0
+        q.suspend()
+        w.retarget(b)
+        try append(b, "x\n")
+        q.resume()
+        await untilArmed(w)
+        await wait(0.5)
+        #expect(fired == 1)
+    }
+
+    @Test func anUntouchedFileReportsNoChangeWhenArmed() async throws {
+        let u = try tempFile()
+        let known = DiskStamp.of(u)
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        await wait(0.6)
+        #expect(fired == 0)
+    }
+}
