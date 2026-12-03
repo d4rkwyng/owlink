@@ -67,8 +67,13 @@ public enum OwlCitations {
     /// 9223372036854775807" means the same as one line fewer.
     static func lineNumber(_ n: Int) -> Int { min(n, Int.max - 1) }
 
-    /// Every citation in `text`, in order.
-    public static func find(_ text: String) -> [Cite] {
+    /// Every citation in `text`, in order. `documentLines`: how many lines
+    /// the document has, if known. A listed finding ("- 31: text") is a
+    /// citation only when its number can be a line of the document: "- 1981:
+    /// the year it shipped" and "- 443: HTTPS" are ordinary bullets, and the
+    /// filter must not delete them. Unknown (nil): every such marker counts,
+    /// as before.
+    public static func find(_ text: String, documentLines: Int? = nil) -> [Cite] {
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         var out: [Cite] = []
@@ -89,7 +94,10 @@ public enum OwlCitations {
         for m in item.matches(in: text, range: all) {
             let whole = NSRange(location: m.range(at: 1).location,
                                 length: NSMaxRange(m.range(at: m.range(at: 2).location == NSNotFound ? 1 : 2)) - m.range(at: 1).location)
-            if let c = make(m.range(at: 1), m.range(at: 2), whole: whole) { out.append(c) }
+            if let c = make(m.range(at: 1), m.range(at: 2), whole: whole) {
+                if let documentLines, c.lines.upperBound > documentLines { continue }
+                out.append(c)
+            }
         }
         return out.sorted { $0.range.location < $1.range.location }
     }
@@ -204,9 +212,9 @@ public enum OwlCitations {
     /// that would be left empty) keeps its words and gets `flag` after
     /// each citation that isn't wholly inside `allowed`. Nothing else in
     /// the text changes.
-    public static func filter(_ text: String, allowed: IndexSet) -> Filtered {
+    public static func filter(_ text: String, allowed: IndexSet, documentLines: Int? = nil) -> Filtered {
         var result = Filtered(text: text, dropped: [], flagged: [])
-        let all = find(text)
+        let all = find(text, documentLines: documentLines)
         guard !all.isEmpty else { return result }
         let marked = flaggedAlready(text)
         // A citation already flagged (an answer filtered twice) still
@@ -292,7 +300,7 @@ public enum OwlCitations {
             let joined = kept.joined(separator: "\n")
             if joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // Everything was about unseen lines: say so, rather than nothing.
-                return flagOnly(text, allowed: allowed)
+                return flagOnly(text, allowed: allowed, documentLines: documentLines)
             }
             // A row break where an item was taken out must not fall inside
             // a citation (`uncuttable`): if it does, that item stays, flagged.
@@ -334,7 +342,7 @@ public enum OwlCitations {
         public init() {}
 
         /// What of `text` can be shown now. `allowed` nil: no filter.
-        public mutating func feed(_ text: String, allowed: IndexSet?) -> String {
+        public mutating func feed(_ text: String, allowed: IndexSet?, documentLines: Int? = nil) -> String {
             guard let allowed else {
                 let out = held + text
                 held = ""
@@ -346,7 +354,7 @@ public enum OwlCitations {
             for ch in text {
                 // A list item's number held past its row ("- 4" / "–31:
                 // setup") goes on only with a dash: anything else ends it.
-                if !held.isEmpty, awaitingDash(), !ch.isWhitespace, !Self.dashes.contains(ch) { out += release(allowed) }
+                if !held.isEmpty, awaitingDash(), !ch.isWhitespace, !Self.dashes.contains(ch) { out += release(allowed, documentLines) }
                 if held.isEmpty {
                     if ch.isASCII, ch.isNumber, Self.mayCite(raw) { held.append(ch); continue }
                     out.append(ch)
@@ -358,17 +366,17 @@ public enum OwlCitations {
                 }
                 held.append(ch)
                 if ch.isNewline ? !(continuesOnNextRow() || itemRunsOn()) : (!ch.isLetter && !flagComing() && listEnded()) {
-                    out += release(allowed)
+                    out += release(allowed, documentLines)
                 }
             }
             return out
         }
 
         /// The held end, checked, once the text is complete.
-        public mutating func finish(allowed: IndexSet?) -> String {
+        public mutating func finish(allowed: IndexSet?, documentLines: Int? = nil) -> String {
             guard !held.isEmpty else { return "" }
             guard let allowed else { defer { held = "" }; return held }
-            return release(allowed)
+            return release(allowed, documentLines)
         }
 
         /// Whether what follows the last number in `held` is the start of
@@ -434,14 +442,14 @@ public enum OwlCitations {
             rows(raw).last { !$0.allSatisfy(\.isWhitespace) }.map(isMarker) ?? false
         }
 
-        private mutating func release(_ allowed: IndexSet) -> String {
+        private mutating func release(_ allowed: IndexSet, _ documentLines: Int?) -> String {
             // Flagged, never cut: a list item about unread lines is dropped
             // from the finished answer (`filter`), but what was shown of it
             // can't be taken back, and the rows held may be several.
-            let checked = OwlCitations.flagOnly(raw + held, allowed: allowed).text
+            let checked = OwlCitations.flagOnly(raw + held, allowed: allowed, documentLines: documentLines).text
             // Flags go after a citation's number: what was shown stays a prefix.
             let out = checked.hasPrefix(shown) ? String(checked.dropFirst(shown.count))
-                : OwlCitations.flagOnly(held, allowed: allowed).text
+                : OwlCitations.flagOnly(held, allowed: allowed, documentLines: documentLines).text
             // A row ended outside a citation starts afresh. Rows a citation
             // ran across stay, so the next check still reads it whole and
             // what was shown of them stays a prefix of what it gives. So
@@ -465,9 +473,9 @@ public enum OwlCitations {
         }
     }
 
-    private static func flagOnly(_ text: String, allowed: IndexSet) -> Filtered {
+    private static func flagOnly(_ text: String, allowed: IndexSet, documentLines: Int? = nil) -> Filtered {
         let marked = flaggedAlready(text)
-        let bad = find(text).filter { !allowed.contains(integersIn: $0.lines) && !marked.contains($0.range.location) }
+        let bad = find(text, documentLines: documentLines).filter { !allowed.contains(integersIn: $0.lines) && !marked.contains($0.range.location) }
         let ns = NSMutableString(string: text)
         for c in bad.reversed() { ns.insert(flag, at: NSMaxRange(c.range)) }
         return Filtered(text: ns as String, dropped: [], flagged: bad.map(\.lines))

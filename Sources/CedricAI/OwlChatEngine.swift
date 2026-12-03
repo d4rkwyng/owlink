@@ -562,7 +562,7 @@ public enum OwlChatRunner {
                 }
             }
             streamed.append(t)
-            let shown = gate.feed(t, allowed: citable())
+            let shown = gate.feed(t, allowed: citable(), documentLines: req.snapshot.countedLines)
             if !shown.isEmpty { onEvent(.text(shown)) }
         }
         var rounds = 0
@@ -603,7 +603,7 @@ public enum OwlChatRunner {
             }
             break
         }
-        let rest = gate.finish(allowed: citable())
+        let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
         if !rest.isEmpty { onEvent(.text(rest)) }
         var proposals = toolbox.proposals
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let block = fencedBlock(answer),
@@ -628,7 +628,7 @@ public enum OwlChatRunner {
         // shown 1–18 is dropped or marked (`OwlCitations`).
         if let allowed = req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
-            shown = OwlCitations.filter(shown, allowed: allowed).text
+            shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
         }
         // The coverage note shown while it streamed stays with the answer;
         // an engine that wrote nothing through onText still gets it.
@@ -685,8 +685,12 @@ final class TextBuffer: @unchecked Sendable {
 final class CitationGate: @unchecked Sendable {
     private let lock = NSLock()
     private var stream = OwlCitations.Stream()
-    func feed(_ t: String, allowed: IndexSet?) -> String { lock.withLock { stream.feed(t, allowed: allowed) } }
-    func finish(allowed: IndexSet?) -> String { lock.withLock { stream.finish(allowed: allowed) } }
+    func feed(_ t: String, allowed: IndexSet?, documentLines: Int?) -> String {
+        lock.withLock { stream.feed(t, allowed: allowed, documentLines: documentLines) }
+    }
+    func finish(allowed: IndexSet?, documentLines: Int?) -> String {
+        lock.withLock { stream.finish(allowed: allowed, documentLines: documentLines) }
+    }
 }
 
 final class Flag: @unchecked Sendable {
