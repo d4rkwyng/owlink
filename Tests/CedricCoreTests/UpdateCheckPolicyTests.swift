@@ -31,7 +31,9 @@ struct UpdateCheckPolicyTests {
 
     @Test func anExistingUserWithoutAChoiceKeepsCheckingWithoutAPrompt() {
         #expect(UpdateCheckPolicy.decide(stored: nil, hadUpdaterBefore: true) == .keepChecking)
-        for key in UpdateCheckPolicy.priorUseKeys {
+        // Literal names, not UpdateCheckPolicy.priorUseKeys: these are Sparkle's
+        // own keys, so dropping one from the list must fail here.
+        for key in ["SUHasLaunchedBefore", "SULastCheckTime"] {
             let d = suite()
             d.set(true, forKey: key)
             #expect(UpdateCheckPolicy.decide(defaults: d) == .keepChecking, "\(key)")

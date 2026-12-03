@@ -286,8 +286,11 @@ echo "llama ok: llama.framework loads from Contents/Frameworks; dev hooks: $hook
 # again" (argument domain, this launch only, nothing written). The zip's temp
 # folder and the DMG are outside Applications, so the build would open the
 # Move to Applications prompt, which a Quit event doesn't end (see launch-check.sh).
+# -SUEnableAutomaticChecks '<false/>': likewise a stored answer to the first-launch
+# "Check for updates automatically?" alert (argument domain, nothing written),
+# which would also outlive the Quit event; Sparkle then never checks.
 # isolation-lint: real-launch the shipped zip's build; ENV_CLEAN sets the session and undo folders
-"${ENV_CLEAN[@]}" "$EXE" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES >"$TMP/stdout" 2>"$TMP/stderr" &
+"${ENV_CLEAN[@]}" "$EXE" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES -SUEnableAutomaticChecks '<false/>' >"$TMP/stdout" 2>"$TMP/stderr" &
 PID=$!
 echo "launched pid $PID; watching for ${SECONDS_UP}s"
 for _ in $(seq 1 $((SECONDS_UP * 4))); do

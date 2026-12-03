@@ -232,6 +232,13 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
   (`SUAutomaticallyUpdate` = false). Settings › General shows and changes
   the same default; Check for Updates… works either way. Check and debug
   builds never start the updater, so tests and UI runs never see the prompt.
+  Quitting while the alert is up stores nothing, so it asks again next launch.
+  A script or VM that launches a **release** build with fresh defaults must
+  answer it first (`defaults write net.mindtricks.cedric SUEnableAutomaticChecks -bool false`
+  in the VM or throwaway account, never the real one) or pass
+  `-SUEnableAutomaticChecks '<false/>'` (the argument domain: that launch only,
+  nothing written); `launch-check.sh --release`, `smoke-launch.sh` and the
+  release-config CI launches pass it.
 
 ## Waiting for the release (not done here)
 
