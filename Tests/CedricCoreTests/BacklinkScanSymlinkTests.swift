@@ -66,23 +66,70 @@ import Testing
         #expect(!s.isPartial)
     }
 
-    /// A FIFO named like a note never blocks the scan; it is skipped.
+    /// Runs `work` on a thread of its own and returns how long it took, measured in the thread
+    /// (so a slow start on a busy runner does not count), or nil if it had not finished after
+    /// `cap` seconds. Not DispatchQueue.global(): on a 3-core CI runner its blocks starve behind
+    /// other tests' CPU work (the macOS 15 job lost 45 s of one run that way, PR 82; see also
+    /// ReadOnlyFileTests.aFIFOInTheCheckedFilesPlaceDoesntHangTheSave).
+    func timed(cap: TimeInterval = 20, unblock: () -> Void, _ work: @escaping @Sendable () -> Void) -> TimeInterval? {
+        final class Box: @unchecked Sendable { var seconds: TimeInterval? }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let t0 = ProcessInfo.processInfo.systemUptime
+            work()
+            box.seconds = ProcessInfo.processInfo.systemUptime - t0
+            done.signal()
+        }
+        if done.wait(timeout: .now() + cap) != .success {
+            unblock() // let a stuck open finish so the test process can exit
+            return nil
+        }
+        return box.seconds
+    }
+
+    /// A FIFO named like a note never blocks the scan; it is skipped. The real check is how long
+    /// the scan itself takes (about 2 s at most; it takes milliseconds); the 20 s cap only
+    /// keeps a regression from hanging the run.
     @Test func fifoNoteIsSkippedWithoutBlocking() throws {
         let root = try tree(["Alpha.md": "a\n"])
         defer { try? FileManager.default.removeItem(at: root) }
         let fifo = root.appendingPathComponent("Pipe.md").path
         #expect(mkfifo(fifo, 0o600) == 0)
-        let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result: BacklinkScan?
-        DispatchQueue.global().async {
+        final class Holder: @unchecked Sendable { var scan: BacklinkScan? }
+        let result = Holder()
+        let took = timed(unblock: { let fd = open(fifo, O_WRONLY | O_NONBLOCK); if fd >= 0 { close(fd) } }) {
             var s = BacklinkScan(root: root)
             s.update(notes: ["Alpha.md", "Pipe.md"], dirty: nil)
-            result = s
-            done.signal()
+            result.scan = s
         }
-        let finished = done.wait(timeout: .now() + 20) == .success
-        if !finished { let fd = open(fifo, O_WRONLY | O_NONBLOCK); if fd >= 0 { close(fd) } }
-        #expect(finished)
-        if finished { #expect(result?.files["Pipe.md"] == nil && result?.isPartial == true) }
+        let seconds = try #require(took, "the scan did not finish within 20 s")
+        #expect(seconds < 2, "the scan took \(seconds) s")
+        #expect(result.scan?.files["Pipe.md"] == nil && result.scan?.isPartial == true)
+        #expect(result.scan?.files["Alpha.md"] != nil)
+    }
+
+    /// `readBeneath` itself (what the iOS scan calls): a FIFO with no writer is skipped at once,
+    /// whether it is opened first or its type is looked at first; a link to one is skipped too.
+    @Test func readBeneathSkipsAFIFOWithoutOpeningItBlocking() throws {
+        let root = try tree(["Alpha.md": "a\n"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fifo = root.appendingPathComponent("Pipe.md").path
+        #expect(mkfifo(fifo, 0o600) == 0)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("ToPipe.md"),
+                                                   withDestinationURL: URL(fileURLWithPath: fifo))
+        let dir = open(root.path, O_RDONLY | O_DIRECTORY)
+        defer { close(dir) }
+        for name in ["Pipe.md", "ToPipe.md"] {
+            final class Holder: @unchecked Sendable { var read: BacklinkScan.NoteRead? }
+            let result = Holder()
+            let took = timed(unblock: { let fd = open(fifo, O_WRONLY | O_NONBLOCK); if fd >= 0 { close(fd) } }) {
+                result.read = BacklinkScan.readBeneath(name, root: dir)
+            }
+            let seconds = try #require(took, "readBeneath(\(name)) did not return within 20 s")
+            #expect(seconds < 2, "readBeneath(\(name)) took \(seconds) s")
+            if case .skipped? = result.read {} else { Issue.record("\(name): expected skipped, got \(String(describing: result.read))") }
+        }
+        if case .read = BacklinkScan.readBeneath("Alpha.md", root: dir) {} else { Issue.record("a regular note was not read") }
     }
 }
