@@ -15,7 +15,7 @@ The short version is the [README](../README.md).
 - [Tabs, files and sessions](#tabs-files-and-sessions)
 - [Editing](#editing)
 - [Spelling and grammar](#spelling-and-grammar)
-- [Syntax colouring, themes and settings](#syntax-colouring-themes-and-settings)
+- [Syntax coloring, themes and settings](#syntax-coloring-themes-and-settings)
 - [Markdown and HTML](#markdown-and-html)
 - [CSV and TSV as a spreadsheet](#csv-and-tsv-as-a-spreadsheet)
 - [PDFs, images, Office files and certificates](#pdfs-images-office-files-and-certificates)
@@ -29,7 +29,7 @@ The short version is the [README](../README.md).
 - [Design notes](#design-notes)
 - [Not built yet](#not-built-yet)
 - [Built with Claude](#built-with-claude)
-- [Licences](#licences)
+- [Licenses](#licenses)
 
 ## Install
 
@@ -107,7 +107,7 @@ off (the app stays open with no document window).
 ### Fast to open
 
 TextKit 2 lays out only what is on screen; a 10 MB JSON
-file opens and is coloured in under 0.1 s, a 50 MB log in about 0.2 s on an
+file opens and is colored in under 0.1 s, a 50 MB log in about 0.2 s on an
 M-series Mac.
 
 ### Mac file basics
@@ -265,7 +265,7 @@ again when you save and when the window comes to the front, so after a
 ### Print
 
 **Print** (File › Print…, ⌘P; Page Setup…, no shortcut): the text in the
-editor's font, dark on white (not the theme's colours), wrapped to the
+editor's font, dark on white (not the theme's colors), wrapped to the
 page, with the file name, date and page numbers; line numbers are an
 option in the print panel.
 
@@ -349,7 +349,7 @@ Heading 2, Heading 3), Bold, Italic, Strikethrough, Inline Code, Link,
 Bulleted List, Numbered List, Checkbox, Quote, Code Block, Insert Table
 and Insert Image… (see [Markdown editing](#markdown-editing)), and at the far
 end a preview toggle (an eye) that lights up while the preview shows. The
-icons take their colour from the theme and stand out from the bar at
+icons take their color from the theme and stand out from the bar at
 least 3:1 in every theme.
 
 Every button runs the Format › Markdown or View command with the same
@@ -641,7 +641,7 @@ too.
   is for every tab. Focus changes only how the text is drawn: nothing in
   the file, undo or Find changes.
 
-Typing is as fast with either on as with both off. Like syntax colouring,
+Typing is as fast with either on as with both off. Like syntax coloring,
 both pause in large-document mode (a line over 20,000 characters, or a
 file over about 25 MB): the bar above the text says "…the owl and Writing
 Mode are paused for speed", the menu items stay ticked, and they work again
@@ -649,7 +649,7 @@ after **Turn On Anyway** or once the document isn't large.
 
 ### Readable width
 
-**View › Readable Width** keeps the text in a centred column about 72
+**View › Readable Width** keeps the text in a centered column about 72
 characters wide, as in iA Writer, however wide the window is; a window
 narrower than that wraps as usual. It is off until you turn it on, for
 every kind of file. The menu item switches it for the current tab and
@@ -733,26 +733,26 @@ catches only what macOS's catches ("a elephant", doubled words, some
 agreement errors); it misses many others, such as "Their going too the
 store".
 With Ask Cedric on and an AI engine ready, **Check Grammar with
-AI** (Edit › Spelling and Grammar, or the owl's popover) asks the model
+Cedric** (Cedric menu, or the button in the owl's popover) asks the model
 about the prose in view; what it finds (only exact words from the text,
 a few words at a time) gets the same underline, **Fix it** and **Fix
 Grammar…**. It runs on its own only where automatic AI checks are on
 (never on Intel Macs by default); the macOS checker stays on as well.
 
-## Syntax colouring, themes and settings
+## Syntax coloring, themes and settings
 
-### Syntax colouring
+### Syntax coloring
 
-**Syntax colouring** for Swift, Python, JavaScript, TypeScript, JSON, YAML,
+**Syntax coloring** for Swift, Python, JavaScript, TypeScript, JSON, YAML,
 Markdown, HTML (with embedded `<script>` and `<style>`), XML (with CDATA;
-`.xml`, `.plist` and friends, no longer coloured as HTML), CSS, shell,
+`.xml`, `.plist` and friends, no longer colored as HTML), CSS, shell,
 C/C++/Objective-C, Ruby, SQL, diff/patch, INI/TOML/.env/.properties,
 PowerShell (`.ps1` `.psm1` `.psd1`: comments and comment-based help,
 literal, expandable and here-strings with `$var` and nested `$( … )`
-coloured inside, variables, Verb-Noun cmdlets, `-Parameters`, `-eq`-style
+colored inside, variables, Verb-Noun cmdlets, `-Parameters`, `-eq`-style
 operators, `[types]` and `[Attributes()]`, `1KB` numbers), Windows batch
 files (`.bat` `.cmd`: `REM`/`::`, labels, `%var%`, `!var!`, `%%i`) and
-registry exports (`.reg`) (CSV and TSV open as plain text with a grid preview). Only the visible lines plus a margin are coloured, so
+registry exports (`.reg`) (CSV and TSV open as plain text with a grid preview). Only the visible lines plus a margin are colored, so
 big files stay fast. The language comes from the file extension, a `#!` line,
 or, for pasted text in an untitled tab, from the content; the status bar
 menu overrides it.
@@ -762,7 +762,7 @@ menu overrides it.
 System (light or dark with macOS), Light, Dark, Tankard (deep
 purple and amber), Dracula, and Owlink's own **Cedric** (peach paper, navy
 text) and **Cedric Night** (navy page, sepia text). Every theme's text
-colours meet WCAG AA contrast (4.5:1), checked by a test. SF Mono by
+colors meet WCAG AA contrast (4.5:1), checked by a test. SF Mono by
 default, or any installed fixed-pitch font (Markdown and plain text can
 have their own *prose font*, below); ⌘+ / ⌘− / ⌘0 zoom. The zoom
 in the status bar ("110%") is a menu too: Zoom In, Zoom Out, Actual Size
@@ -844,7 +844,7 @@ Changes you make in Get Info show in Settings the next time its window
 comes to the front.
 
 **Document icons.** Files whose default app you set to Owlink show in
-Finder as type-coloured pages with white symbols and, in larger views, short
+Finder as type-colored pages with white symbols and, in larger views, short
 type labels (TXT, MD, JSON, YAML, SWFT, PY, JS, TS, SH, LOG, CSV, XML,
 HTML, CSS, TOML, INI, SQL, PS1). Finder shows them:
 
@@ -910,7 +910,7 @@ emphasis rules (`**bold *mix***` nests properly) and knows reference
 links, footnotes (`[^1]`), GitHub alerts (`> [!NOTE]`, `[!TIP]`,
 `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), task lists (disabled
 checkboxes) and YAML frontmatter, which shows as a small metadata table
-(and is coloured as YAML in the editor). It also reads Obsidian's syntax:
+(and is colored as YAML in the editor). It also reads Obsidian's syntax:
 `[[note]]`, `[[note|alias]]` and `[[note#Heading]]` link to notes in the
 vault (the sidebar folder, else the nearest folder holding `.obsidian/`,
 but never your home folder, a folder above it, or a disk's root folder —
@@ -920,9 +920,9 @@ quotes that part of the note, and callouts (`> [!info]-`), `==highlight==`,
 `%%comments%%` and `#tags` show as in Obsidian. Site-root images
 (`/images/logo.webp`, as Hugo, Jekyll or Quartz write them) load from the site's
 folder on disk (`static/`, `public/`, `quartz/static/` and `content/`), never the network. Fenced code blocks are
-coloured by their language (```` ```swift ````, `py`, `js`, `bash`, …)
+colored by their language (```` ```swift ````, `py`, `js`, `bash`, …)
 both in the editor and in the preview, by Owlink's own tokenizers and
-the theme's colours (no JavaScript highlighter).
+the theme's colors (no JavaScript highlighter).
 
 **Diagrams and math** (with Allow JavaScript on): a ```` ```mermaid ````
 block is drawn as a [Mermaid](https://mermaid.js.org) diagram, and TeX
@@ -1070,7 +1070,7 @@ Quoted fields with commas, quotes and line breaks are read as RFC 4180
 says; the separator (comma, tab, semicolon or pipe) is detected from
 the first lines (quotes, blank lines and decimal commas such as
 `1,5;2,3` taken into account), `.tsv` means tab, and an Excel `sep=;`
-first line is honoured. Spaces after the separator (`name, age, city`,
+first line is honored. Spaces after the separator (`name, age, city`,
 `x, "a, b"`) are padding, not data, as Python's `skipinitialspace`
 reads them; spaces inside quotes and in TSV are kept. Pipe tables
 (`| a | b |`, with a `|---|` rule) show without their empty edge columns. It updates as you type, parses
@@ -1087,7 +1087,7 @@ the other previews.
 **PDFs open in a viewer tab** (read-only, PDFKit), from File › Open, a
 drop on a window or the Dock icon, `cedric file.pdf` (`file.pdf:3` for
 page 3), Open Recent or Finder's Open With (Owlink is registered as an
-alternate PDF viewer; Preview stays the default). A PDF is recognised by
+alternate PDF viewer; Preview stays the default). A PDF is recognized by
 its `%PDF-` header, so one without the extension opens too. Continuous
 scroll; ⌘+ / ⌘− zoom, ⌘0 actual size, ⌘9 fit to the window; View › Show
 Page Thumbnails (⌥⌘B); ⌘F finds in the PDF with the find bar (⌘G / ⇧⌘G,
@@ -1116,12 +1116,12 @@ out of them.
 AVIF, WebP, TIFF, BMP, ICO, ICNS, JPEG 2000, PSD, TGA (whatever ImageIO
 decodes), from every route a PDF takes (Open, drops, the Dock,
 `cedric photo.jpg`, Open Recent, Reopen Closed Tab, the session).
-Recognised by their first bytes, so one without its extension opens
+Recognized by their first bytes, so one without its extension opens
 too; SVG stays a text file with its preview. Fitted to the window (never
 enlarged); ⌘+ / ⌘− zoom, ⌘0 actual size, ⌘9 fit, pinch to zoom, scroll
 to pan; a checkerboard behind transparency; animated GIFs play (Pause /
 Play button, or Space). The status bar shows pixel size, file size,
-format, colour space and zoom. ⌘C copies the image; File › Open in
+format, color space and zoom. ⌘C copies the image; File › Open in
 Preview (the file's default app); Print fits it to the page. A
 right-click on the image has Zoom In, Zoom Out, Actual Size, Zoom to
 Fit, Rotate Left / Right (the view only), Copy Image, Copy Path, Reveal
@@ -1223,7 +1223,7 @@ fits in that window:
   trailing comma is named where it is: "Extra comma at the end of line
   5");
   an unmatched or unclosed bracket in Swift, JavaScript, TypeScript, C,
-  CSS or Python (strings, comments and regexes skipped; "never closed"
+  CSS, Python or PowerShell (strings, comments and regexes skipped; "never closed"
   only in a saved file, and not in C with `#if`/`#else`); a file changed on disk under your edits;
 - fixes: format one-line JSON; curly quotes pasted into code; tabs
   indenting YAML; tabs and spaces mixed (to whichever the file mostly
@@ -1233,7 +1233,7 @@ fits in that window:
   PEM text, nor inside a PowerShell here-string; in Markdown, two before another
   line of the paragraph are a line break and stay); "It looks like
   you're writing a to-do list" → Markdown checkboxes (one ⌘Z undoes the
-  colouring too); a word typed twice ("the the", "the the the", also
+  coloring too); a word typed twice ("the the", "the the the", also
   "por la la tarde"; **Show Me** selects it); two spaces
   after some full stops but not others; no newline at the end of a saved
   code file. Formatting JSON always does the whole file (checked
@@ -1241,7 +1241,7 @@ fits in that window:
   file longer than his 8 KB view, the other fixes change only the part
   around what's on screen, and say so;
 - offers and notes: plain text that is really Markdown, HTML or JSON
-  (colour it that way); unsaved for two hours (save a copy); CRLF or
+  (color it that way); unsaved for two hours (save a copy); CRLF or
   mixed line endings; and, once ever, a letter (a greeting and a
   sign-off or address lines, not "Dear diary");
 - typos: in prose only (writing that reads as sentences, never logs,
@@ -1461,12 +1461,12 @@ otherwise Whole document; Visible text remains a choice. If the file is
 larger than the engine's context, whole-document questions that don't request edits, **Explain**
 and **Find Problems** review consecutive overlapping parts, up to eight
 requests, and show progress. If eight parts cannot cover the file, the
-parts are centred on the caret or selection and the chip and answer say
+parts are centered on the caret or selection and the chip and answer say
 which lines were reviewed and that the rest was not. Other actions keep
-the single caret-centred window; Selection and Visible text are not split.
+the single caret-centered window; Selection and Visible text are not split.
 Quick actions **Explain** (**What Does It
 Do?** for scripts), **Explain Line** (the selection or the caret's
-line), **Find Problems**, **Summarise** / **Rewrite** (prose),
+line), **Find Problems**, **Summarize** / **Rewrite** (prose),
 **Simplify** and **Add Comments** (code), or type a question. Answers
 stream in (built-in, Apple Intelligence, or LM Studio / Ollama on this
 Mac or the local network, never the cloud; a slow model gets 2 minutes
@@ -1513,7 +1513,7 @@ can look at the picture the preview shows: the **describe_image** tool
 renders the file as it is in the editor (unsaved changes included) with
 the preview's own renderer, page scripts and network off, then Apple's
 Vision framework reads it on this Mac: what it looks like (with how
-sure it is), any text in it, faces, its size and main colours. Vision's
+sure it is), any text in it, faces, its size and main colors. Vision's
 labels are a photo classifier's guesses and are often wrong for icons
 and line art; Cedric is told so and weighs them against the file's
 code. On macOS 27 with Apple Intelligence, the model also gets the
@@ -1578,9 +1578,9 @@ the offline scan was complete, it does not claim the review was partial.
 release opens the manual at its own tag on GitHub), **Keyboard
 Shortcuts** (every menu shortcut in one window), **Owlink on GitHub**,
 **Report an Issue…** and the system's menu search. Owlink › About
-Owlink shows the version, the author, the licence (BSD-2-Clause) and
+Owlink shows the version, the author, the license (BSD-2-Clause) and
 the credits: llama.cpp (MIT) for the built-in AI, and each AI model,
-downloaded only on request, under its own licence.
+downloaded only on request, under its own license.
 
 ## The cedric command
 
@@ -1724,10 +1724,10 @@ version has, including its known gaps, and *Signing a release* in
   tokenizer: a pure function of (line, state at line start) → tokens + state
   at line end, scanning UTF-16 directly. The engine caches the state at each
   line start, so an edit only invalidates from the edited line down, and
-  colouring the viewport only scans from the last known state. Languages
+  coloring the viewport only scans from the last known state. Languages
   without cross-line state (JSON, YAML, plain) never scan above the viewport.
-  Colours are applied as foreground-colour attributes on the visible lines
-  (not registered with undo); new text starts in the theme's text colour.
+  Colors are applied as foreground-color attributes on the visible lines
+  (not registered with undo); new text starts in the theme's text color.
   Tree-sitter would parse more
   correctly (real grammars, nesting, embedded languages) but brings a C
   runtime plus one generated parser per language (several MB of C each),
@@ -1735,12 +1735,14 @@ version has, including its known gaps, and *Signing a release* in
   dependency; see `docs/architecture.md`. The `Tokenizer` protocol leaves room
   to plug one in later for specific languages.
 - **Own Markdown renderer, not swift-markdown.** `Markdown.render` covers
-  what notes and READMEs use (headings, emphasis, code spans and fences,
-  lists with nesting and task items, block quotes, tables, links, images,
-  autolinks, raw HTML blocks) in about 500 lines with no dependencies.
-  swift-markdown would mean swift-markdown plus swift-cmark (C). Known
-  differences from CommonMark: no reference-style links, simplified emphasis
-  rules and lazy continuation. `data-line` attributes drive scroll sync.
+  what notes and READMEs use (headings, emphasis by CommonMark's
+  delimiter-run rules, code spans and fences, lists with nesting and task
+  items, block quotes, tables, links and reference links, images, autolinks,
+  footnotes, alerts, raw HTML blocks) in a few thousand lines of Swift
+  (`CedricCore/Markdown*.swift`) with no dependencies. swift-markdown would
+  mean swift-markdown plus swift-cmark (C). Known difference from
+  CommonMark: no lazy continuation in block quotes. `data-line` attributes
+  drive scroll sync.
 
 More in [docs/architecture.md](architecture.md).
 
@@ -1754,26 +1756,26 @@ Macros; folding HTML and XML tags; per-pane folds in split view. See
 Owlink is built with Claude: Claude Code agents under d4rkwyng's direction, with
 review and tests before release.
 
-## Licences
+## Licenses
 
-BSD-2-Clause. See [LICENSE](../LICENSE). The Dracula theme's colours are by
+BSD-2-Clause. See [LICENSE](../LICENSE). The Dracula theme's colors are by
 [Dracula Theme](https://draculatheme.com), used under the MIT license.
 
 The built-in AI engine uses [llama.cpp](https://github.com/ggml-org/llama.cpp)
 (MIT, © the ggml authors), bundled as `llama.framework`. Release builds
 include [Sparkle](https://sparkle-project.org) (MIT, © Andy Matuschak and
 the Sparkle Project contributors) as `Sparkle.framework` for Check for
-Updates…, with its licence in `Owlink.app/Contents/Resources/Sparkle-LICENSE.txt`.
+Updates…, with its license in `Owlink.app/Contents/Resources/Sparkle-LICENSE.txt`.
 The Markdown
 preview draws diagrams with [Mermaid](https://github.com/mermaid-js/mermaid)
 (MIT) and math with [KaTeX](https://github.com/KaTeX/KaTeX) (MIT), both
 bundled in the app (versions, sources and checksums in
 [THIRD_PARTY.md](THIRD_PARTY.md)). Models are not
 bundled: the ones Owlink offers to download are Qwen models by Alibaba
-Cloud, each under its own licence. Download first opens a confirmation
-with the model name, licence name and full bundled licence text; no
+Cloud, each under its own license. Download first opens a confirmation
+with the model name, license name and full bundled license text; no
 network fetch is made just to show it. Non-commercial terms are flagged
-clearly. The default, Qwen3 4B Instruct (2507, the Q4_K_M GGUF quantised
+clearly. The default, Qwen3 4B Instruct (2507, the Q4_K_M GGUF quantized
 by Unsloth), is Apache-2.0, as are Qwen2.5-Coder 1.5B and 7B and Qwen3
 4B. Qwen2.5-Coder 3B, the default before, stays an optional download
 labeled "Non-commercial license" (Qwen Research License).

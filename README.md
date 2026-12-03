@@ -35,9 +35,9 @@ Needs macOS 14 or later, on Apple silicon or Intel.
 
 - **Tabs that come back.** Quit without being asked to save; every tab,
   saved or not, is there on the next launch. ⇧⌘T reopens closed tabs.
-- **Fast with big files.** A 10 MB JSON file opens and is coloured in under
+- **Fast with big files.** A 10 MB JSON file opens and is colored in under
   0.1 s.
-- **Syntax colouring** for Swift, Python, JavaScript, HTML, shell,
+- **Syntax coloring** for Swift, Python, JavaScript, HTML, shell,
   PowerShell, C and more.
 - **Live preview** for Markdown and HTML, side by side or in its own window.
 - **CSV and TSV as a spreadsheet**: a sortable grid next to the text.
@@ -95,4 +95,4 @@ review and tests before release.
 
 BSD-2-Clause. See [LICENSE](LICENSE). Third-party credits (llama.cpp, the
 Dracula theme, the downloadable models) are in the
-[manual](docs/MANUAL.md#licences).
+[manual](docs/MANUAL.md#licenses).
