@@ -127,8 +127,38 @@ public final class WikiVault: @unchecked Sendable {
         return missing ? .missing : .unreadable
     }
 
+    /// Whether a folder's symbolic links can be followed to the real path.
+    enum Resolution: Equatable {
+        case resolved
+        /// The path (or its target) doesn't exist: nothing to follow.
+        case missing
+        /// Following it failed some other way (EACCES, EPERM, ELOOP, …): where
+        /// it leads is unknown. `resolvingSymlinksInPath` then quietly returns
+        /// the link itself, and `isVolume` of a link is false (it describes
+        /// the link, not its target), so a link to an unreadable mount would
+        /// pass every volume test as an ordinary folder.
+        case unreadable
+    }
+
+    static func readResolution(_ url: URL) -> Resolution {
+        guard let real = realpath(url.path, nil) else {
+            return errno == ENOENT || errno == ENOTDIR ? .missing : .unreadable
+        }
+        free(real)
+        return .resolved
+    }
+
     static func mayBeVaultRoot(_ dir: URL, home: URL, volume: (URL) -> VolumeRead) -> Bool {
+        mayBeVaultRoot(dir, home: home, volume: volume, resolution: readResolution)
+    }
+
+    /// `resolution`: how following a folder's symbolic links is read (tests
+    /// give a fake one). A folder whose links can't be followed is refused,
+    /// exactly as one whose `isVolume` can't be read: a link gets the same
+    /// answer as the mount it points to.
+    static func mayBeVaultRoot(_ dir: URL, home: URL, volume: (URL) -> VolumeRead, resolution: (URL) -> Resolution) -> Bool {
         let d = dir.standardizedFileURL
+        if resolution(d) == .unreadable { return false }
         let candidates = [d, d.resolvingSymlinksInPath()]
         let homes = [home.standardizedFileURL, home.standardizedFileURL.resolvingSymlinksInPath()]
         for c in candidates {
