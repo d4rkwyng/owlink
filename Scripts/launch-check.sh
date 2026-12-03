@@ -128,8 +128,15 @@ for run in $(seq 1 "$RUNS"); do
     # modal AppKit won't end on a Quit event (⌘Q beeps), and the run fails
     # "did not quit". The prompt itself is covered by AppLocationTests and
     # the release-config CI job's launch without this argument.
+    # -SUEnableAutomaticChecks '<false/>' (argument domain too, nothing written;
+    # the XML makes it a Bool: a bare NO is a string, and the policy would ask):
+    # a release build asks "Check for updates automatically?" on a first
+    # launch with no stored answer (Updater.startIfConfigured), another
+    # modal a Quit event doesn't end. NO is a stored answer, so the alert
+    # is skipped and Sparkle never checks (no network in the gate).
+    # The alert itself is covered by UpdateCheckPolicyTests.
     "${ENV_CLEAN[@]}" CEDRIC_SESSION_DIR="$LW/session" CEDRIC_REPLACE_UNDO_DIR="$LW/replace-undo" ${GATE_ENV[@]+"${GATE_ENV[@]}"} \
-        "$BIN_ABS" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES >/dev/null 2>&1 &
+        "$BIN_ABS" -ApplePersistenceIgnoreState YES -OwlinkMoveToApplicationsSuppressed YES -SUEnableAutomaticChecks '<false/>' >/dev/null 2>&1 &
     pid=$!
     alive=1
     for _ in $(seq 1 "$SECONDS_UP"); do

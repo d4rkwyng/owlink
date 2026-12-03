@@ -31,7 +31,7 @@ import Testing
     @Test func theCommittedDefaultsTurnAReleaseBuildOn() throws {
         // Scripts/bundle-app.sh's default plist (Scripts/sparkle-defaults.sh).
         let info = Self.plist(feed: Self.owlinkFeed, key: Self.owlinkKey).merging(
-            ["SUEnableAutomaticChecks": true, "SUAutomaticallyUpdate": false]) { a, _ in a }
+            ["SUAutomaticallyUpdate": false]) { a, _ in a }
         let c = UpdateConfig.from(info: info, checksEnabled: false)
         #expect(c == .enabled(feed: try #require(URL(string: Self.owlinkFeed)), publicKey: Self.owlinkKey))
         #expect(c.tooltip == nil)

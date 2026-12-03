@@ -394,6 +394,9 @@ jobs:
           diff ci-launch/defaults-before.txt ci-launch/defaults-after.txt || true
           echo "the suppress key is absent before and after: the argument domain wrote nothing"
 
+      # (This launch passes -SUEnableAutomaticChecks '<false/>', so the first-launch
+      # update question, also a modal, doesn't sit in front of the prompt
+      # being probed.)
       # The same app without the argument must still ask: the gate above
       # would pass if the prompt had silently vanished. One launch, no
       # argument: the prompt's window has to be on screen (its Not Now
@@ -402,7 +405,7 @@ jobs:
       - name: Without the argument the prompt appears
         run: |
           mkdir -p ci-prompt
-          env CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 dist/Owlink.app/Contents/MacOS/Cedric -ApplePersistenceIgnoreState YES >ci-prompt/stdout.txt 2>&1 &
+          env CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 dist/Owlink.app/Contents/MacOS/Cedric -ApplePersistenceIgnoreState YES -SUEnableAutomaticChecks '<false/>' >ci-prompt/stdout.txt 2>&1 &
           pid=$!
           found=no
           for i in $(seq 1 30); do
