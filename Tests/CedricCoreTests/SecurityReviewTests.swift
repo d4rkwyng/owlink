@@ -112,9 +112,23 @@ import Testing
         return (box.html, box.seconds, box.cpu, box.slowdown, box.slowdownAfter)
     }
 
-    /// Generous: a debug build on a loaded CI runner. Before the fix these
-    /// took 2–45 s in a release build.
+    /// Before the fix these renders took 2–45 s in a release build; fixed,
+    /// each is under 2 s in a debug build. The bound is on the render
+    /// thread's CPU time scaled by `Timing.slowdown()`, not the wall clock:
+    /// on a loaded CI runner the wall clock passed 5 s (run 47023083894)
+    /// while other suites ran beside it.
     static let bound = 5.0
+    /// The wall clock only guards against a blow-up.
+    static let wallGuard = 60.0
+
+    /// Scaled CPU seconds under `bound`, and wall seconds under `wallGuard`.
+    static func expectQuick(_ r: (html: String, seconds: Double, cpu: Double, slowdown: Double, slowdownAfter: Double),
+                            _ what: String, sourceLocation: SourceLocation = #_sourceLocation) {
+        let scaled = r.cpu / r.slowdown
+        #expect(scaled < bound, "\(what): \(scaled) s scaled (\(r.cpu) s CPU, slowdown \(r.slowdown)× before, \(r.slowdownAfter)× after, wall \(r.seconds) s)",
+                sourceLocation: sourceLocation)
+        #expect(r.seconds < wallGuard, "\(what): \(r.seconds) s wall", sourceLocation: sourceLocation)
+    }
 
     @Test func bracketsAndLinkScansAreLinear() {
         let n = 20_000
@@ -128,7 +142,7 @@ import Testing
                           ("<a", String(repeating: "<a", count: n) + ">"),
                           ("url)", "http://a" + String(repeating: ")", count: 2 * n))] {
             let r = Self.timedRender(s)
-            #expect(r.seconds < Self.bound, "\(name) × \(n): \(r.seconds) s")
+            Self.expectQuick(r, "\(name) × \(n)")
         }
     }
 
@@ -136,7 +150,7 @@ import Testing
         for (name, s) in [("*a", String(repeating: "*a", count: 40_000)), ("**a", String(repeating: "**a", count: 40_000)),
                           ("~~a", String(repeating: "~~a", count: 40_000)), ("_a", String(repeating: "_a", count: 40_000))] {
             let r = Self.timedRender(s)
-            #expect(r.seconds < Self.bound, "\(name): \(r.seconds) s")
+            Self.expectQuick(r, name)
         }
         // Still CommonMark: nesting and the rule of three as before.
         #expect(Markdown.render("**bold *mix***") == "<p data-line=\"0\"><strong>bold <em>mix</em></strong></p>\n")
@@ -160,10 +174,12 @@ import Testing
         #expect(uls == MarkdownRenderer.maxNesting + 1, "lists nest \(MarkdownRenderer.maxNesting) deep, then text: \(uls)")
         #expect(r.html.contains("item1999"), "the deeper items are still shown, as text")
         let quotes = Self.timedRender(String(repeating: ">", count: 10_000) + " deep")
-        #expect(quotes.seconds < Self.bound && quotes.html.contains("deep"))
+        Self.expectQuick(quotes, "10 000 nested quotes")
+        #expect(quotes.html.contains("deep"))
         #expect(quotes.html.components(separatedBy: "<blockquote").count - 1 == MarkdownRenderer.maxNesting + 1)
         let images = Self.timedRender(String(repeating: "![", count: 5000) + "x" + String(repeating: "](u)", count: 5000))
-        #expect(images.seconds < Self.bound && images.html.contains("<img"), "5 000 nested images")
+        Self.expectQuick(images, "5 000 nested images")
+        #expect(images.html.contains("<img"))
     }
 
     // MARK: 5. The owl's search_document
