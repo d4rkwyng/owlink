@@ -711,7 +711,20 @@ final class OwlinkUITests: XCTestCase {
         // against the part of it in the window.
         let window = app.windows.firstMatch.frame
         let shown = window.isEmpty ? shot.frame : shot.frame.intersection(window)
-        return top < shown.minY - 1 || bottom > shown.maxY + 1 ? list : nil
+        if top < shown.minY - 1 || bottom > shown.maxY + 1 { return list }
+        // An iPad's More › is a popover clipped to its own, shorter frame:
+        // the list's frame is inside the window and holds every row, yet
+        // the rows past the popover (Text Tools ›, Encoding and Line
+        // Endings › ...) are in the tree and not on screen (iOS 27.2,
+        // gate-ipad-mini 2026-12-03: AXe describe-ui lists them below the
+        // popover's bottom edge; a swipe in the popover scrolls them in).
+        // So a row that can't be hit means the list scrolls too.
+        // Only the first and last rows are asked (two queries, not one per
+        // cell): a clipped list has an unhittable row at one end.
+        let cells = list.cells
+        let n = cells.count
+        if n > 0, !cells.element(boundBy: 0).isHittable || !cells.element(boundBy: n - 1).isHittable { return list }
+        return nil
     }
 
     /// The open menu's own list: of the app's collection views, the menu's
