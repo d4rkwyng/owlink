@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import QuickLook
+import PDFKit
 import CedricCore
 
 /// The read-only file viewers (PDF, image, Office, .xlsx): what opens
@@ -39,6 +40,17 @@ final class FileViewerTests: XCTestCase {
             "Hello PDF".draw(at: CGPoint(x: 20, y: 20), withAttributes: nil)
         }
         return try write("paper.pdf", data)
+    }
+    /// Page 1 says "alpha", page 2 says "needle" twice (once more, upper case).
+    private func twoPagePDF(name: String = "two.pdf") throws -> URL {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { ctx in
+            ctx.beginPage()
+            "alpha page one".draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            ctx.beginPage()
+            "needle on page two".draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            "NEEDLE again".draw(at: CGPoint(x: 20, y: 60), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+        }
+        return try write(name, data)
     }
     private func png() throws -> URL {
         let data = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).pngData { ctx in
@@ -198,6 +210,20 @@ final class FileViewerTests: XCTestCase {
         return try write("long-scan.pdf", data)
     }
 
+    /// In the PDFKit viewer the progress strip sits over the PDF view (in
+    /// front of it, inside the viewer's own view), not behind it.
+    func testRecognitionStripSitsOverThePDFView() async throws {
+        let viewer = show(try scannedPDF(pages: 30))
+        let pdfView = try XCTUnwrap(viewer.pdfViewer?.view, "a PDF opens in the PDFKit viewer")
+        viewer.openAsText()
+        for _ in 0..<200 where viewer.recognitionStrip == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let strip = try XCTUnwrap(viewer.recognitionStrip, "the strip shows while pages are read")
+        XCTAssertTrue(strip.superview === viewer.view)
+        let order = viewer.view.subviews
+        XCTAssertGreaterThan(try XCTUnwrap(order.firstIndex(of: strip)), try XCTUnwrap(order.firstIndex(of: pdfView)))
+        viewer.recognition.cancel()
+    }
+
     /// Popping the viewer stops a running recognition promptly, rather than
     /// letting it read the rest of a long scan in the background.
     func testLeavingTheViewerCancelsRecognition() async throws {
@@ -325,6 +351,183 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
+    // MARK: PDFKit viewer
+
+    private func pdfViewer(_ url: URL) async throws -> (FileViewerController, PDFViewerController) {
+        let viewer = show(url)
+        let pdf = try XCTUnwrap(viewer.pdfViewer, "a PDF opens in the PDFKit viewer")
+        for _ in 0..<100 where pdf.document == nil && pdf.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
+        viewer.view.layoutIfNeeded()
+        return (viewer, pdf)
+    }
+
+    func testPDFOpensInThePDFKitViewerNotQuickLook() async throws {
+        let (viewer, pdf) = try await pdfViewer(try twoPagePDF())
+        XCTAssertNil(viewer.quickLook, "no embedded Quick Look")
+        XCTAssertNil(viewer.presentedQuickLook)
+        XCTAssertEqual(pdf.document?.pageCount, 2)
+        XCTAssertTrue(pdf.pdfView.document === pdf.document)
+        XCTAssertEqual(pdf.pdfView.displayMode, .singlePageContinuous)
+        XCTAssertEqual(pdf.pdfView.displayDirection, .vertical)
+        XCTAssertTrue(pdf.pdfView.autoScales)
+        XCTAssertEqual(pdf.pdfView.accessibilityIdentifier, "viewer.pdf.view")
+        XCTAssertFalse(pdf.pdfView.isHidden)
+        XCTAssertGreaterThan(pdf.pdfView.frame.height, viewer.view.bounds.height * 0.5)
+        // Other kinds still use Quick Look.
+        XCTAssertNotNil(show(try png()).quickLook)
+        XCTAssertNil(show(try png()).pdfViewer)
+    }
+
+    func testPDFSearchFindsAWordOnPageTwoAndStepsThroughMatches() async throws {
+        let (_, pdf) = try await pdfViewer(try twoPagePDF())
+        pdf.toggleFindBar()
+        XCTAssertTrue(pdf.isFindBarVisible)
+        XCTAssertEqual(pdf.searchBar.searchTextField.accessibilityIdentifier, "viewer.pdf.search")
+        pdf.search("needle")
+        for _ in 0..<100 where pdf.isSearching || pdf.matches.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(pdf.matches.count, 2, "case-insensitive: needle and NEEDLE")
+        let page = try XCTUnwrap(pdf.matches.first?.pages.first)
+        XCTAssertEqual(pdf.document?.index(for: page), 1, "on page 2")
+        XCTAssertEqual(pdf.pdfView.highlightedSelections?.count, 2)
+        XCTAssertEqual(pdf.countLabel.text, "1 of 2")
+        pdf.goToNextMatch()
+        XCTAssertEqual(pdf.countLabel.text, "2 of 2")
+        pdf.goToNextMatch()
+        XCTAssertEqual(pdf.countLabel.text, "1 of 2", "wraps")
+        pdf.goToPreviousMatch()
+        XCTAssertEqual(pdf.currentMatch, 1)
+        pdf.search("zzzz")
+        for _ in 0..<100 where pdf.isSearching { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(pdf.matches.isEmpty)
+        XCTAssertEqual(pdf.countLabel.text, "No matches")
+        pdf.search("")
+        XCTAssertNil(pdf.pdfView.highlightedSelections)
+        pdf.toggleFindBar()
+        XCTAssertFalse(pdf.isFindBarVisible)
+    }
+
+    /// Popping the viewer mid-search cancels PDFKit's find, so no match
+    /// callback lands after the viewer is gone.
+    func testLeavingThePDFViewerMidSearchCancelsTheFind() async throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { ctx in
+            for i in 0..<400 {
+                ctx.beginPage()
+                "needle \(i) on a long page".draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
+        }
+        let url = try write("long.pdf", data)
+        let viewer = FileViewerController(url: url, plan: ViewerPlan.plan(url: url), scope: SecurityScope(url))
+        let nav = UINavigationController(rootViewController: UIViewController())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        windows.append(window)
+        nav.pushViewController(viewer, animated: false)
+        window.layoutIfNeeded()
+        let pdf = try XCTUnwrap(viewer.pdfViewer)
+        for _ in 0..<100 where pdf.document == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let doc = try XCTUnwrap(pdf.document)
+        pdf.search("needle")
+        XCTAssertTrue(doc.isFinding, "the find is still running when the viewer is left")
+        nav.popViewController(animated: false)
+        window.layoutIfNeeded()
+        XCTAssertFalse(doc.isFinding)
+        XCTAssertFalse(pdf.isSearching)
+        let count = pdf.matches.count
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(pdf.matches.count, count, "no matches arrive after leaving")
+        XCTAssertLessThan(count, 400)
+    }
+
+    func testPDFMenuHasNoQuickLookButKeepsShareAndOpenAsText() async throws {
+        let (viewer, pdf) = try await pdfViewer(try twoPagePDF())
+        XCTAssertNotNil(pdf.document)
+        let titles = (viewer.navigationItem.rightBarButtonItem?.menu?.children ?? []).map(\.title)
+        XCTAssertFalse(titles.contains("Open in Quick Look"), "\(titles)")
+        XCTAssertTrue(titles.contains("Share"), "\(titles)")
+        XCTAssertTrue(titles.contains("Open as Text"), "\(titles)")
+        let ids = (viewer.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier)
+        XCTAssertEqual(ids, ["viewer.more", "viewer.pdf.thumbnails.toggle", "viewer.pdf.search.toggle"])
+        XCTAssertTrue((viewer.navigationItem.rightBarButtonItems ?? []).allSatisfy { $0.accessibilityLabel?.isEmpty == false })
+    }
+
+    func testPDFThumbnailStripTogglesAndBarsStayReachable() async throws {
+        let (viewer, pdf) = try await pdfViewer(try twoPagePDF())
+        XCTAssertFalse(pdf.isThumbnailsVisible)
+        XCTAssertTrue(pdf.thumbnailView.pdfView === pdf.pdfView)
+        XCTAssertEqual(pdf.thumbnailView.accessibilityIdentifier, "viewer.pdf.thumbnails")
+        let toggle = try XCTUnwrap(viewer.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "viewer.pdf.thumbnails.toggle" })
+        let action = try XCTUnwrap(toggle.primaryAction)
+        action.performWithSender(toggle, target: nil)
+        XCTAssertTrue(pdf.isThumbnailsVisible)
+        viewer.view.layoutIfNeeded()
+        XCTAssertGreaterThan(pdf.thumbnailView.frame.width, 50)
+        XCTAssertTrue(viewer.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "viewer.pdf.thumbnails.toggle" }?.isSelected == true)
+        pdf.toggleThumbnails()
+        XCTAssertFalse(pdf.isThumbnailsVisible)
+        // No full-screen mode: Done and the navigation bar stay.
+        let nav = try XCTUnwrap(viewer.navigationController)
+        XCTAssertFalse(nav.isNavigationBarHidden)
+        XCTAssertFalse(nav.hidesBarsOnTap)
+        XCTAssertEqual(viewer.navigationItem.leftBarButtonItem?.accessibilityIdentifier, "viewer.done")
+        XCTAssertNil(viewer.presentedViewController)
+    }
+
+    func testPDFViewerIsReadOnly() async throws {
+        let want = Date(timeIntervalSince1970: 1_000_000_000)
+        let url = try writeOld("ro.pdf", Data(contentsOf: try twoPagePDF()))
+        let before = try stamp(url)
+        let listing = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        let (viewer, pdf) = try await pdfViewer(url)
+        XCTAssertFalse(pdf.pdfView.isInMarkupMode)
+        pdf.toggleFindBar()
+        pdf.search("needle")
+        for _ in 0..<100 where pdf.isSearching || pdf.matches.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        pdf.toggleThumbnails()
+        viewer.openAsText()
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) { try await Task.sleep(for: .milliseconds(50)) }
+        viewer.close()
+        try await Task.sleep(for: .milliseconds(300))
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0, "bytes")
+        XCTAssertEqual(after.1, want, "modification date")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), listing, "no sidecar files")
+    }
+
+    func testLockedPDFAsksForAPasswordAndUnlocks() async throws {
+        let plain = try twoPagePDF(name: "plain.pdf")
+        let doc = try XCTUnwrap(PDFDocument(url: plain))
+        let lockedURL = dir.appendingPathComponent("locked.pdf")
+        XCTAssertTrue(doc.write(to: lockedURL, withOptions: [.userPasswordOption: "owl", .ownerPasswordOption: "owl"]))
+        let viewer = show(lockedURL)
+        let pdf = try XCTUnwrap(viewer.pdfViewer)
+        for _ in 0..<100 where !pdf.isLocked { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(pdf.isLocked)
+        XCTAssertNil(pdf.document, "nothing shown while locked")
+        XCTAssertTrue(pdf.problem?.contains("password protected") == true, pdf.problem ?? "nil")
+        let root = try XCTUnwrap(viewer.navigationController)
+        func top() -> UIViewController { var t: UIViewController = root; while let n = t.presentedViewController { t = n }; return t }
+        let alert = try XCTUnwrap(top() as? UIAlertController)
+        XCTAssertEqual(alert.actions.map(\.title), ["Cancel", "Unlock"])
+        XCTAssertTrue(alert.textFields?.first?.isSecureTextEntry == true)
+        // (Presentation animations don't finish in the test window, so the re-prompt isn't inspected.)
+        pdf.attemptUnlock("wrong")
+        XCTAssertNil(pdf.document, "a wrong password doesn't unlock")
+        XCTAssertTrue(pdf.isLocked)
+        XCTAssertEqual(pdf.problem?.contains("password protected"), true)
+        pdf.attemptUnlock("owl")
+        XCTAssertEqual(pdf.document?.pageCount, 2)
+        XCTAssertNil(pdf.problem)
+    }
+
+    func testUnreadablePDFSaysSoWithoutCrashing() async throws {
+        let (viewer, pdf) = try await pdfViewer(try write("broken.pdf", Data("%PDF-1.4 not really".utf8)))
+        XCTAssertNil(pdf.document)
+        XCTAssertNotNil(pdf.problem)
+        let titles = (viewer.navigationItem.rightBarButtonItem?.menu?.children ?? []).map(\.title)
+        XCTAssertTrue(titles.contains("Open in Quick Look"), "Quick Look is the fallback when the PDF can't be shown: \(titles)")
+    }
+
     // MARK: Limits
 
     func testOversizedWorkbookSaysTooLargeAndOffersQuickLook() async throws {
@@ -400,14 +603,15 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
-    /// Every viewer's "…" menu has Share and Open in Quick Look; Open as Text where there is text.
+    /// Every viewer's "…" menu has Share and Open in Quick Look (not a PDF); Open as Text where there is text.
     func testEveryViewerHasTheSameMenu() throws {
         let deck = try write("deck.pptx", Data([0x50, 0x4B, 3, 4, 0, 0, 0, 0]))
         for url in [try xlsx(), try docx(), try pdf(), try png(), deck] {
             let viewer = show(url)
             let titles = (viewer.navigationItem.rightBarButtonItem?.menu?.children ?? []).map(\.title)
             XCTAssertTrue(titles.contains("Share"), "\(url.lastPathComponent) \(titles)")
-            XCTAssertTrue(titles.contains("Open in Quick Look"), "\(url.lastPathComponent) \(titles)")
+            // A PDF is shown by Owlink's own PDFKit viewer (deliberate change): no Open in Quick Look there.
+            XCTAssertEqual(titles.contains("Open in Quick Look"), !viewer.plan.isPDF, "\(url.lastPathComponent) \(titles)")
             XCTAssertEqual(titles.contains("Open as Text"), viewer.plan.canOpenAsText, "\(url.lastPathComponent) \(titles)")
         }
     }
