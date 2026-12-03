@@ -113,6 +113,18 @@ public enum OwlGrounding {
         "css", "json", "yaml", "xml", "sql", "csv", "c", "ruby", "shell", "diff", "ini", "pdf", "url", "api", "id",
     ]
 
+    // The Summarize rules are deliberately loose (HK-47's condition, with the six `summary`
+    // eval cases and OwlGroundingTests' paraphrase bank as the evidence):
+    //  - skipped, because the model rounded or derived them rather than copied them: a figure
+    //    with an approximator ("about", "roughly", "over", "~") or a magnitude word
+    //    ("thousand", "million"), a figure with "%", and a figure with three trailing zeros;
+    //  - accepted as the same thing: other thousands separators (1.187, 1 187, 1'187),
+    //    possessives and plurals (Smith's, the Smiths), a stem of four letters (Norwegian for
+    //    Norway), honorifics and title-case headings.
+    // A false "Not found in the document" note on a correct summary does more harm than a
+    // missed invented round figure. Nobody should tighten these rules without re-running the
+    // summary eval (OwlToolEvalLiveTests) and checking it still shows 0 false notes.
+
     /// `answer` with a note after it listing the quoted spans (and, when
     /// `facts`, the numbers and names) that `source` doesn't hold. `ignoring`
     /// are strings that are not claims (the file name, the language).
