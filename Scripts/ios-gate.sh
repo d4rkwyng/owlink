@@ -172,7 +172,7 @@ KEYTARGET=OwlinkUITests-keys
 #   pairs  after the 4-way phase, two devices at a time on the gate devices.
 #   serial after the 4-way phase, one device at a time.
 KEY_LAYOUT=${GATE_KEY_LAYOUT:-lane}
-# GATE_KEY_LANES (default 1): how many lanes; devices are dealt out to them in turn.
+# GATE_KEY_LANES (default 2): how many lanes; devices are dealt out to them in turn.
 # Each lane is serial inside, and each device has its own gate-key-* simulator.
 run_key_lane() {
     local lane=$1 i=0 d kname kudid n
@@ -185,7 +185,7 @@ run_key_lane() {
     done
     for d in $DEVICES; do
         i=$((i + 1))
-        [ $(( (i - 1) % ${GATE_KEY_LANES:-1} )) = "$lane" ] || continue
+        [ $(( (i - 1) % ${GATE_KEY_LANES:-2} )) = "$lane" ] || continue
         kname=gate-key-${d#gate-}
         kudid=$(gate_udid "$kname") || { echo "couldn't find or create $kname" > "$RUN/$d-$KEYTARGET.log"; echo 1 > "$RUN/$d-$KEYTARGET.exit"; continue; }
         echo "== key lane: $kname ($kudid) for $d"
@@ -208,8 +208,8 @@ for d in $DEVICES; do
     if [ -n "${GATE_SERIAL:-}" ]; then run_device "$d" "$udid"; else run_device "$d" "$udid" & fi
 done
 if [ "$KEY_LAYOUT" = lane ]; then
-    echo "== key-event UI tests: ${GATE_KEY_LANES:-1} lane(s) of their own (gate-key-* simulators), alongside"
-    for lane in $(seq 0 $(( ${GATE_KEY_LANES:-1} - 1 ))); do run_key_lane "$lane" & done
+    echo "== key-event UI tests: ${GATE_KEY_LANES:-2} lane(s) of their own (gate-key-* simulators), alongside"
+    for lane in $(seq 0 $(( ${GATE_KEY_LANES:-2} - 1 ))); do run_key_lane "$lane" & done
 fi
 wait
 # 2b. The key-event UI tests (see KEY_TESTS and GATE_KEY_LAYOUT).

@@ -846,22 +846,18 @@ final class OwlinkUITests: XCTestCase {
     func closeSettings(_ app: XCUIApplication) {
         // Settings' Done is the one the sheet's bar shows. While the
         // document is being edited the editor's own bar has a Done too
-        // (editor.edit, "Edit / Done" on an iPhone), first in the query
-        // and behind the sheet: tapping it hit nothing (hit point -1,-1),
-        // and Settings stayed (iPhone, iOS 27.2, 2026-12-03, in
-        // testKeyboardShortcutsOverTheEditorsSheetAndAlert). So take the
-        // Done that can be hit.
+        // (editor.edit, "Edit / Done" on an iPhone), behind the sheet:
+        // tapping it hit nothing (hit point -1,-1), and Settings stayed
+        // (iPhone, iOS 27.2, 2026-12-03, in
+        // testKeyboardShortcutsOverTheEditorsSheetAndAlert). The sheet is
+        // in front, so its Done is the last one in the query. isHittable is
+        // not asked: on an iPad it recorded a failure itself ("Failed to
+        // determine hittability ... Activation point invalid", mini,
+        // testCommandCommaOverAskSheetInRepeatedLaunches, gate run
+        // 2026-12-03 05:02) while the sheet was still coming up.
         let dones = app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-        var done = dones.firstMatch
-        let found = NSPredicate { _, _ in
-            for i in 0..<dones.count where dones.element(boundBy: i).isHittable {
-                done = dones.element(boundBy: i)
-                return true
-            }
-            return false
-        }
-        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: found, object: nil)], timeout: 5)
-        XCTAssertEqual(result, .completed, "no Done in Settings")
+        XCTAssertTrue(dones.firstMatch.waitForExistence(timeout: 5), "no Done in Settings")
+        let done = dones.element(boundBy: dones.count - 1)
         done.tap()
         let gone = NSPredicate { _, _ in !app.descendants(matching: .any)["settings.font"].exists }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 8)
