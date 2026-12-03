@@ -18,7 +18,7 @@
 #   GATE_DIFF_STRICT=1            a screenshot change above the threshold fails the gate too
 #   GATE_FRESH_BOOT=0             don't shut down and boot each gate device first (AXe's ⌘, then
 #                                 meets whatever an earlier XCUITest run left; see run_device)
-#   GATE_AXE=0                    skip the AXe touch driver (default: run it; AXe 2.1.x at
+#   GATE_AXE=0                    skip the AXe touch driver (default: run it; AXe 2.1.x/2.2.x at
 #                                 /opt/homebrew/bin/axe or on PATH)
 #   GATE_SHOTS=~/Orchestrator/scratch/owlink-ios-gate/shots   where build folders go
 # Exit status: 0 when every test passed (or failed only as a named known
@@ -101,11 +101,17 @@ APP=$DD/Build/Products/Debug-iphonesimulator/Owlink.app
 mkdir -p "$OUT/axe"
 run_axe() {
     local name=$1 udid=$2
-    if [[ $AXE_VERSION == v2.1.* || $AXE_VERSION == 2.1.* ]]; then
+    # AXe 2.2.0's release notes add only `axe remote` (and mirror renames; the
+    # 2.1 `axe mirror` commands still run), and on 2026-12-03 the commands
+    # used here (describe-ui --minimal-keys, tap -x/-y, swipe, screenshot,
+    # key-combo --modifiers 227 --key 54) gave a full 7-step PASS on
+    # gate-ipad-mini with 2.2.0. 2.1.x worked before that. Anything else is
+    # unverified, so it fails loudly rather than guessing.
+    if [[ $AXE_VERSION =~ ^v?2\.[12]\. ]]; then
         AXE=$AXE python3 -I "$REPO/Scripts/ios-gate-axe.py" "$udid" "$name" "$APP" "$OUT/axe" > "$RUN/$name-axe.log" 2>&1
         echo $? > "$RUN/$name-axe.exit"
     else
-        echo "AXE $name FAIL: AXe 2.1.x needed ($AXE_VERSION)" > "$RUN/$name-axe.log"
+        echo "AXE $name FAIL: AXe 2.1.x or 2.2.x needed ($AXE_VERSION)" > "$RUN/$name-axe.log"
         echo 1 > "$RUN/$name-axe.exit"
     fi
 }
