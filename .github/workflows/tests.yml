@@ -11,8 +11,9 @@ on:
   push:
     branches: [main, "release-*", "release/**", "ios/**"]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  # No paths-ignore here: `test` is a required check on main, and a skipped workflow never reports it,
+  # so a docs-only PR could not merge. Pushes still skip docs-only changes.
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
