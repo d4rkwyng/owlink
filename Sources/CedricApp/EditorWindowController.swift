@@ -208,7 +208,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }()
     var grammarStep: GrammarStepController?
     /// File › Follow File (EditorTools.swift).
-    var tail: FileTail?
+    /// Follow File watches the file itself: no second watch beside it (FileWatch.swift).
+    var tail: FileTail? { didSet { if (tail == nil) != (oldValue == nil) { syncFileWatch() } } }
     /// Large mode (LargeDocumentMode.swift): why, and "Turn On Anyway".
     var largeReason: LargeDocument.Reason?
     var largeOverride = false
@@ -261,6 +262,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
+    /// Watches this tab's file for changes by other processes (FileWatch.swift).
+    var fileWatch: FileChangeWatch?
+    var fileWatchClosed = false
+    /// The file changed while this tab was hidden: checked when it is shown.
+    var diskCheckPending = false
+    /// For the checks: watch events acted on at once, and deferred to show.
+    var fileWatchChecks = 0
+    var fileWatchDeferrals = 0
     /// A one-off notice in this tab (the closed-tab "not saved" notice).
     var noticeBar: NoticeBar?
     /// View › Context Bar (ContextBar.swift): nil while it is off or the
@@ -351,6 +360,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         PerfTrace.mark("owl")
         OpenSignpost.interval("write access") { recheckWriteAccess() }
         AfterFirstFrame.run { [weak self] in OpenSignpost.interval("git tab shown") { self?.gitTabShown() } }
+        // Not on the launch path: one descriptor per open file (FileWatch.swift).
+        doc.onFileURLChange = { [weak self] in self?.syncFileWatch() }
+        AfterFirstFrame.run { [weak self] in self?.syncFileWatch() }
         // The visible text's misspellings as soon as the first frame is up
         // (AppKit's own first pass comes about 1 s after layout).
         AfterFirstFrame.run { [weak self] in OpenSignpost.interval("spelling visible") { self?.spelling.checkVisibleNow() } }
@@ -1638,8 +1650,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         OwlHub.shared.closed(self)
         owlChat?.close()
         OwlChatStore.shared.closed(doc.id)
+        fileWatchClosed = true
+        fileWatch?.stop()
+        fileWatch = nil
         tail?.stop()
         tail = nil
+        doc.onFileURLChange = nil
         gitState?.stop()
         onClose?(self)
         // Last: rememberClosed (onClose) still reads the selection and scroll place.
@@ -1697,7 +1713,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         applyStaleAppearance()
         // Changed on disk while another tab or app was in front (owl or
         // not). Not before the first frame: nothing new on the launch path.
-        if AfterFirstFrame.passed { reloadIfChangedOnDisk() }
+        if AfterFirstFrame.passed { diskCheckPending = false; reloadIfChangedOnDisk() }
         // chmod, a Finder lock or a remount while another app was in front.
         recheckWriteAccess()
         gitTabShown()
