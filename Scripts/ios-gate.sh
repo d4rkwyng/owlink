@@ -43,6 +43,17 @@ SHOTS=${GATE_SHOTS:-$HOME/Orchestrator/scratch/owlink-ios-gate/shots}
 THRESHOLD=${GATE_DIFF_THRESHOLD:-2.0}
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 TARGETS="OwlinkSnapshotTests OwlinkUITests"
+# The UI tests that send hardware-key events (typeKey, directly or through a
+# helper): ⌘ chords, the ⌃⌥⇧⌘K shortcuts key, the Shift prime. They are not
+# run while other gate devices are running tests: in the 4-device parallel
+# run on 6610238c (load ~500) the key tests were the only flaky ones
+# (testMenuBarCommandsReachTheEditor, the two testCommandComma...OverAskSheet
+# tests, testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus: each
+# failed in the parallel run and passed alone, ⌘, even opening the system
+# Settings app). So the gate runs every other test on the four devices in
+# parallel, then these on one device at a time. The list is the 11 tests whose
+# bodies reach typeKey (checked 2026-12-03); a new test that sends keys belongs here.
+KEY_TESTS="testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus testMenuBarCommandsReachTheEditor testCommandCommaOpensSettingsOnIPad testCommandCommaFirstInALaunchAfterAskSheetClosed testCommandCommaFirstInALaunchOverAskSheet testCommandCommaOverAskSheetInRepeatedLaunches testPresentShortcutsOverARoot testKeyboardShortcutsOverTheEditorsSheetAndAlert testBookmarkAllMatchesStaysEnabledWhileFindHasFocus testClearBookmarksDisabledWhileFindWithAQueryHasFocus testClearBookmarksDisabledWhileEmptyOrClearedFindHasFocus"
 # Tests allowed to fail, named in the summary (none: the four UI tests that
 # failed at b60886f pass now).
 KNOWN_FAILURES=""
@@ -133,12 +144,26 @@ run_device() {
         --wifiBars 3 --cellularBars 4 > /dev/null 2>&1
     [ "$RUN_AXE" != 0 ] && run_axe "$name" "$udid"
     for t in $TARGETS; do
+        local extra=()
+        if [ "$t" = OwlinkUITests ]; then
+            for k in $KEY_TESTS; do extra+=(-skip-testing:"OwlinkUITests/OwlinkUITests/$k"); done
+        fi
         xcodebuild -project "$PROJECT" -scheme Owlink -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath "$DD" -resultBundlePath "$RUN/$name-$t.xcresult" \
-            test-without-building -only-testing:"$t" > "$RUN/$name-$t.log" 2>&1
+            test-without-building -only-testing:"$t" ${extra[@]+"${extra[@]}"} > "$RUN/$name-$t.log" 2>&1
         echo $? > "$RUN/$name-$t.exit"
     done
 }
+# The key-event UI tests, on this device only (the caller runs devices one at a time).
+run_key_tests() {
+    local name=$1 udid=$2 k only=()
+    for k in $KEY_TESTS; do only+=(-only-testing:"OwlinkUITests/OwlinkUITests/$k"); done
+    xcodebuild -project "$PROJECT" -scheme Owlink -destination "platform=iOS Simulator,id=$udid" \
+        -derivedDataPath "$DD" -resultBundlePath "$RUN/$name-$KEYTARGET.xcresult" \
+        test-without-building "${only[@]}" > "$RUN/$name-$KEYTARGET.log" 2>&1
+    echo $? > "$RUN/$name-$KEYTARGET.exit"
+}
+KEYTARGET=OwlinkUITests-keys
 
 declare_udid() { eval "UDID_$(echo "$1" | tr -- '-' '_')=$2"; }
 udid_of() { eval "echo \$UDID_$(echo "$1" | tr -- '-' '_')"; }
@@ -149,6 +174,11 @@ for d in $DEVICES; do
     if [ -n "${GATE_SERIAL:-}" ]; then run_device "$d" "$udid"; else run_device "$d" "$udid" & fi
 done
 wait
+# 2b. The key-event UI tests, one device at a time (see KEY_TESTS).
+for d in $DEVICES; do
+    echo "== $d: key-event UI tests, alone"
+    run_key_tests "$d" "$(udid_of "$d")"
+done
 
 # 3. Screenshots of the main screens (testGateScreenshots' attachments).
 
@@ -197,7 +227,7 @@ echo
 echo "== summary: Owlink $VERSION ($BUILD) at $SHA"
 UNEXPECTED=0
 for d in $DEVICES; do
-    for t in $TARGETS; do
+    for t in $TARGETS $KEYTARGET; do
         log=$RUN/$d-$t.log
         line=$(grep -E "^[[:space:]]*Executed [0-9]+ tests?, with" "$log" 2>/dev/null | tail -1 | sed 's/^[[:space:]]*//')
         code=$(cat "$RUN/$d-$t.exit" 2>/dev/null || echo "?")
