@@ -3086,6 +3086,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// Cedric sheet stays open under it, its conversation kept, and reads
     /// its engine again when Settings closes). Already showing: nothing.
     @objc func showSettings() {
+        MenuBar.log.notice("Settings… (editor) at \(MenuBar.stamp())")
         let presenter = sheetPresenter()
         guard !(presenter is SettingsHost) else { return }
         let host = SettingsHost(rootView: SettingsView())
