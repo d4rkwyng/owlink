@@ -166,8 +166,11 @@ import Testing
         #expect(WikiVault.mayBeVaultRoot(link, home: home, volume: plain, resolution: { _ in .missing }))
     }
 
-    /// Runs `hdiutil`, true when it exits 0; false when it is missing or fails.
+    /// Runs `hdiutil`, true when it exits 0; false when it is missing or fails
+    /// (always false on iOS, which has no Process: the test then uses the
+    /// injected volume reads).
     static func hdiutil(_ args: [String]) -> Bool {
+        #if os(macOS)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         p.arguments = args
@@ -176,6 +179,9 @@ import Testing
         do { try p.run() } catch { return false }
         p.waitUntilExit()
         return p.terminationStatus == 0
+        #else
+        return false
+        #endif
     }
 
     // MARK: A failed metadata read (0.6.1: Sol's nit on f550641)
