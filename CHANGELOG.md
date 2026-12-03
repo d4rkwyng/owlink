@@ -6,6 +6,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Changed
+- **Owlink now asks on first launch whether to check for updates automatically, instead of checking by default.** The alert's default button is Check Automatically; no check runs before you answer, the answer is kept (Settings › General › Automatically check for updates shows and changes it), and Owlink never installs an update without asking. Owlink › Check for Updates… works whatever you choose. If you already had a choice stored, or an earlier version was already checking for you, nothing is asked and it stays as it was.
+
 ### Fixed
 - **A file changed by another program now shows its “Changed on disk” bar (or reloads) at once, without switching away and back.** A tab with unsaved edits only noticed a change when you came back to Owlink; now every open file is watched (one watch per open tab, closed with it, following the file if it is moved or saved elsewhere). About a quarter of a second after the other program is done, a tab without edits reloads and one with unsaved edits shows the bar, never dropping your text. Editors that save by writing a temporary file and renaming it over the original are seen too, Owlink's own saves are not flagged, and a tab in the background only notes the change and checks when you show it.
 - **Markdown after an inline `<img>` is no longer shown as raw text in the preview.** A line starting with `<img>`, `<picture>` or `<video>` was treated as an HTML block that swallowed everything up to the next blank line, so `~~***text***~~` on the next line showed its markers instead of strikethrough, bold and italic. Those tags now stay inline in the paragraph, as on GitHub. HTML blocks follow CommonMark otherwise: only a lone complete tag on its own line starts a raw block (and cannot interrupt a paragraph), and `<pre>`, `<script>`, `<style>` and comments run to their closing tag instead of the first blank line.
