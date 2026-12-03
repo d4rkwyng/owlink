@@ -294,7 +294,9 @@ class Driver:
         sim = ["xcrun", "simctl"]
         subprocess.run(sim + ["install", self.udid, self.app], check=True, capture_output=True)
         subprocess.run(sim + ["launch", "--terminate-running-process", self.udid, BUNDLE,
-                              "-OwlinkOpen", "README.md", "-OwlinkResetSettings", "-OwlinkFreshSample"],
+                              "-OwlinkOpen", "README.md", "-OwlinkResetSettings", "-OwlinkFreshSample",
+                              # Ask Cedric as with Apple Intelligence ready, whatever the simulator has
+                              "-OwlinkGateFakeAI"],
                        check=True, capture_output=True)
 
         # 1. The document is open.

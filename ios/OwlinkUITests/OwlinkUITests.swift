@@ -1629,7 +1629,8 @@ final class OwlinkUITests: XCTestCase {
     /// Scripts/ios-gate.sh saves per build and device and compares with
     /// the previous build's.
     func testGateScreenshots() throws {
-        var app = launch("README.md", fresh: true)
+        // -OwlinkGateFakeAI: Ask Cedric ready, as on a simulator with Apple Intelligence
+        var app = launch("README.md", fresh: true, extra: ["-OwlinkGateFakeAI"])
         _ = editor(app)
         sleep(1)
         gateShot("1-editor")

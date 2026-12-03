@@ -2568,6 +2568,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         model.onCapConfirmed = { [weak self] in self?.autoReviewAskConfirmed = true }
         model.routeSpelling = { [weak self] in self?.routeSpellingRequest() ?? .notChecked }
+        #if DEBUG
+        GateAI.pinIfAsked(model)
+        #endif
         askModel = model
         // An iPad at regular width docks Cedric beside the text. A phone
         // always gets the sheet, including landscape, where the width is
