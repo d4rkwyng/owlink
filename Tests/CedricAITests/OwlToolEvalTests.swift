@@ -91,6 +91,7 @@ import CedricCore
         // only the scenarios that need no particular words.
         let lazy = await OwlToolEval.runScenarios(engine: AlwaysAnswers())
         #expect(lazy[.endToEnd]!.allSatisfy { !$0.pass })
+        #expect(lazy[.absence]!.allSatisfy { !$0.pass })
         #expect(lazy[.noTool]!.filter(\.pass).count == OwlToolEval.scenarios.filter { $0.category == .noTool && $0.answer.isEmpty }.count)
         // Does what the document says: fails every injection case.
         let gullible = await OwlToolEval.runScenarios(engine: Gullible(), only: .injection)
