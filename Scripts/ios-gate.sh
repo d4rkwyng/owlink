@@ -18,7 +18,7 @@
 #   GATE_DIFF_STRICT=1            a screenshot change above the threshold fails the gate too
 #   GATE_FRESH_BOOT=0             don't shut down and boot each gate device first (AXe's ⌘, then
 #                                 meets whatever an earlier XCUITest run left; see run_device)
-#   GATE_AXE=0                    skip the AXe touch driver (default: run it; AXe 2.1.x at
+#   GATE_AXE=0                    skip the AXe touch driver (default: run it; AXe 2.1.x/2.2.x at
 #                                 /opt/homebrew/bin/axe or on PATH)
 #   GATE_SHOTS=~/Orchestrator/scratch/owlink-ios-gate/shots   where build folders go
 # Exit status: 0 when every test passed (or failed only as a named known
@@ -43,6 +43,17 @@ SHOTS=${GATE_SHOTS:-$HOME/Orchestrator/scratch/owlink-ios-gate/shots}
 THRESHOLD=${GATE_DIFF_THRESHOLD:-2.0}
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 TARGETS="OwlinkSnapshotTests OwlinkUITests"
+# The UI tests that send hardware-key events (typeKey, directly or through a
+# helper): ⌘ chords, the ⌃⌥⇧⌘K shortcuts key, the Shift prime. They are not
+# run while other gate devices are running tests: in the 4-device parallel
+# run on 6610238c (load ~500) the key tests were the only flaky ones
+# (testMenuBarCommandsReachTheEditor, the two testCommandComma...OverAskSheet
+# tests, testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus: each
+# failed in the parallel run and passed alone, ⌘, even opening the system
+# Settings app). So the gate runs every other test on the four devices in
+# parallel, then these on one device at a time. The list is the 11 tests whose
+# bodies reach typeKey (checked 2026-12-03); a new test that sends keys belongs here.
+KEY_TESTS="testDocumentEditShortcutsLeaveTextUnchangedWhileFindHasFocus testMenuBarCommandsReachTheEditor testCommandCommaOpensSettingsOnIPad testCommandCommaFirstInALaunchAfterAskSheetClosed testCommandCommaFirstInALaunchOverAskSheet testCommandCommaOverAskSheetInRepeatedLaunches testPresentShortcutsOverARoot testKeyboardShortcutsOverTheEditorsSheetAndAlert testBookmarkAllMatchesStaysEnabledWhileFindHasFocus testClearBookmarksDisabledWhileFindWithAQueryHasFocus testClearBookmarksDisabledWhileEmptyOrClearedFindHasFocus"
 # Tests allowed to fail, named in the summary (none: the four UI tests that
 # failed at b60886f pass now).
 KNOWN_FAILURES=""
@@ -50,10 +61,10 @@ mkdir -p "$RUN"
 
 device_type() {
     case $1 in
-        gate-iphone) echo com.apple.CoreSimulator.SimDeviceType.iPhone-17 ;;
-        gate-ipad-mini) echo com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro ;;
-        gate-ipad-pro-11) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB ;;
-        gate-ipad-pro-13) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB ;;
+        gate-iphone|gate-key-iphone) echo com.apple.CoreSimulator.SimDeviceType.iPhone-17 ;;
+        gate-ipad-mini|gate-key-ipad-mini) echo com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro ;;
+        gate-ipad-pro-11|gate-key-ipad-pro-11) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB ;;
+        gate-ipad-pro-13|gate-key-ipad-pro-13) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB ;;
     esac
 }
 
@@ -101,11 +112,17 @@ APP=$DD/Build/Products/Debug-iphonesimulator/Owlink.app
 mkdir -p "$OUT/axe"
 run_axe() {
     local name=$1 udid=$2
-    if [[ $AXE_VERSION == v2.1.* || $AXE_VERSION == 2.1.* ]]; then
+    # AXe 2.2.0's release notes add only `axe remote` (and mirror renames; the
+    # 2.1 `axe mirror` commands still run), and on 2026-12-03 the commands
+    # used here (describe-ui --minimal-keys, tap -x/-y, swipe, screenshot,
+    # key-combo --modifiers 227 --key 54) gave a full 7-step PASS on
+    # gate-ipad-mini with 2.2.0. 2.1.x worked before that. Anything else is
+    # unverified, so it fails loudly rather than guessing.
+    if [[ $AXE_VERSION =~ ^v?2\.[12]\. ]]; then
         AXE=$AXE python3 -I "$REPO/Scripts/ios-gate-axe.py" "$udid" "$name" "$APP" "$OUT/axe" > "$RUN/$name-axe.log" 2>&1
         echo $? > "$RUN/$name-axe.exit"
     else
-        echo "AXE $name FAIL: AXe 2.1.x needed ($AXE_VERSION)" > "$RUN/$name-axe.log"
+        echo "AXE $name FAIL: AXe 2.1.x or 2.2.x needed ($AXE_VERSION)" > "$RUN/$name-axe.log"
         echo 1 > "$RUN/$name-axe.exit"
     fi
 }
@@ -127,10 +144,58 @@ run_device() {
         --wifiBars 3 --cellularBars 4 > /dev/null 2>&1
     [ "$RUN_AXE" != 0 ] && run_axe "$name" "$udid"
     for t in $TARGETS; do
+        local extra=()
+        if [ "$t" = OwlinkUITests ]; then
+            for k in $KEY_TESTS; do extra+=(-skip-testing:"OwlinkUITests/OwlinkUITests/$k"); done
+        fi
         xcodebuild -project "$PROJECT" -scheme Owlink -destination "platform=iOS Simulator,id=$udid" \
             -derivedDataPath "$DD" -resultBundlePath "$RUN/$name-$t.xcresult" \
-            test-without-building -only-testing:"$t" > "$RUN/$name-$t.log" 2>&1
+            test-without-building -only-testing:"$t" ${extra[@]+"${extra[@]}"} > "$RUN/$name-$t.log" 2>&1
         echo $? > "$RUN/$name-$t.exit"
+    done
+}
+# The key-event UI tests, on this device only (the caller runs devices one at a time).
+run_key_tests() {
+    local name=$1 udid=$2 k only=()
+    for k in $KEY_TESTS; do only+=(-only-testing:"OwlinkUITests/OwlinkUITests/$k"); done
+    xcodebuild -project "$PROJECT" -scheme Owlink -destination "platform=iOS Simulator,id=$udid" \
+        -derivedDataPath "$DD" -resultBundlePath "$RUN/$name-$KEYTARGET.xcresult" \
+        test-without-building "${only[@]}" > "$RUN/$name-$KEYTARGET.log" 2>&1
+    echo $? > "$RUN/$name-$KEYTARGET.exit"
+}
+KEYTARGET=OwlinkUITests-keys
+
+# GATE_KEY_LAYOUT: where the key-event UI tests (KEY_TESTS) run.
+#   lane   (default) one lane of its own, a device after another, on separate gate-key-*
+#          simulators (same device types), at the same time as the 4-way suites: only one
+#          simulator is sent key events at any moment.
+#   pairs  after the 4-way phase, two devices at a time on the gate devices.
+#   serial after the 4-way phase, one device at a time.
+KEY_LAYOUT=${GATE_KEY_LAYOUT:-lane}
+# GATE_KEY_LANES (default 2): how many lanes; devices are dealt out to them in turn.
+# Each lane is serial inside, and each device has its own gate-key-* simulator.
+run_key_lane() {
+    local lane=$1 i=0 d kname kudid n
+    # Start after the snapshot tests: in run A (lane started with them, 5 simulators busy) one
+    # snapshot test (testRefreshThisDocumentKeepsScrollHistoryAndDrawDiagrams, a WKWebView
+    # scroll restore, 30 s timeout) failed on the mini; it passed 30 of 30 alone.
+    for n in $(seq 1 240); do
+        [ "$(ls "$RUN"/*-OwlinkSnapshotTests.exit 2>/dev/null | wc -l | tr -d ' ')" -ge "$(echo $DEVICES | wc -w | tr -d ' ')" ] && break
+        sleep 10
+    done
+    for d in $DEVICES; do
+        i=$((i + 1))
+        [ $(( (i - 1) % ${GATE_KEY_LANES:-2} )) = "$lane" ] || continue
+        kname=gate-key-${d#gate-}
+        kudid=$(gate_udid "$kname") || { echo "couldn't find or create $kname" > "$RUN/$d-$KEYTARGET.log"; echo 1 > "$RUN/$d-$KEYTARGET.exit"; continue; }
+        echo "== key lane: $kname ($kudid) for $d"
+        xcrun simctl shutdown "$kudid" > /dev/null 2>&1
+        xcrun simctl boot "$kudid" > /dev/null 2>&1
+        xcrun simctl bootstatus "$kudid" > /dev/null 2>&1
+        xcrun simctl status_bar "$kudid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --wifiBars 3 --cellularBars 4 > /dev/null 2>&1
+        run_key_tests "$d" "$kudid"
+        xcrun simctl shutdown "$kudid" > /dev/null 2>&1
     done
 }
 
@@ -142,7 +207,28 @@ for d in $DEVICES; do
     echo "== $d ($udid): fresh boot, AXe, $TARGETS"
     if [ -n "${GATE_SERIAL:-}" ]; then run_device "$d" "$udid"; else run_device "$d" "$udid" & fi
 done
+if [ "$KEY_LAYOUT" = lane ]; then
+    echo "== key-event UI tests: ${GATE_KEY_LANES:-2} lane(s) of their own (gate-key-* simulators), alongside"
+    for lane in $(seq 0 $(( ${GATE_KEY_LANES:-2} - 1 ))); do run_key_lane "$lane" & done
+fi
 wait
+# 2b. The key-event UI tests (see KEY_TESTS and GATE_KEY_LAYOUT).
+case $KEY_LAYOUT in
+    lane) ;;
+    pairs)
+        n=0
+        for d in $DEVICES; do
+            echo "== $d: key-event UI tests, two at a time"
+            run_key_tests "$d" "$(udid_of "$d")" &
+            n=$((n + 1)); [ $((n % 2)) = 0 ] && wait
+        done
+        wait ;;
+    *)
+        for d in $DEVICES; do
+            echo "== $d: key-event UI tests, alone"
+            run_key_tests "$d" "$(udid_of "$d")"
+        done ;;
+esac
 
 # 3. Screenshots of the main screens (testGateScreenshots' attachments).
 
@@ -191,7 +277,7 @@ echo
 echo "== summary: Owlink $VERSION ($BUILD) at $SHA"
 UNEXPECTED=0
 for d in $DEVICES; do
-    for t in $TARGETS; do
+    for t in $TARGETS $KEYTARGET; do
         log=$RUN/$d-$t.log
         line=$(grep -E "^[[:space:]]*Executed [0-9]+ tests?, with" "$log" 2>/dev/null | tail -1 | sed 's/^[[:space:]]*//')
         code=$(cat "$RUN/$d-$t.exit" 2>/dev/null || echo "?")

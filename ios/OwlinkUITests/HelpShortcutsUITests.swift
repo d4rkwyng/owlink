@@ -225,7 +225,38 @@ extension OwlinkUITests {
                 return (e, "\(name), an element (type \(e.elementType.rawValue)) labelled \(title) at the top edge")
             }
         }
+        if let overflow = menuBarOverflow(app) { return (overflow, "SpringBoard, the menu bar's overflow button (\(title) is in it)") }
         return nil
+    }
+
+    /// The menu bar's overflow button (the "»" after the last menu that
+    /// fits), if the bar is showing and has one. On a narrow iPad (the
+    /// mini, 756 points) the bar shows Owlink, File, Edit, Text, View,
+    /// Format and Window, and the menus after them, Help included, are in
+    /// the overflow's menu, which lists Help's rows directly (Keyboard
+    /// Shortcuts, Owlink on GitHub, ...): no "Help" title anywhere
+    /// (iOS 27.2, gate-ipad-mini, 2026-12-03; AXe screenshot and the
+    /// SpringBoard tree: a button with no label and no identifier, right
+    /// after Window, the same height as the titles). The system's layout,
+    /// not a missing menu: on the 11- and 13-inch iPads Help is in the bar.
+    func menuBarOverflow(_ app: XCUIApplication) -> XCUIElement? {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        guard let root = try? springboard.snapshot() else { return nil }
+        var strip: [XCUIElementSnapshot] = []
+        func walk(_ e: XCUIElementSnapshot) {
+            let f = e.frame
+            if e.elementType == .button, !f.isEmpty, f.minY >= 0, f.minY < 8, f.height >= 28, f.height <= 40 { strip.append(e) }
+            e.children.forEach(walk)
+        }
+        walk(root)
+        // Menu titles in the bar (labelled), left to right; "File" says it is the bar.
+        let titles = strip.filter { !$0.label.isEmpty }.sorted { $0.frame.minX < $1.frame.minX }
+        guard titles.contains(where: { $0.label == "File" }), let last = titles.last else { return nil }
+        let after = strip.filter { $0.label.isEmpty && $0.frame.minX >= last.frame.maxX - 2 }.sorted { $0.frame.minX < $1.frame.minX }
+        guard let button = after.first else { return nil }
+        // The same element, as a query: the unlabelled button at that spot.
+        let candidates = springboard.descendants(matching: .button).matching(NSPredicate(format: "label == ''"))
+        return candidates.allElementsBoundByIndex.first { $0.exists && abs($0.frame.minX - button.frame.minX) < 2 && abs($0.frame.minY - button.frame.minY) < 2 }
     }
 
     func waitForMenuBarTitle(_ app: XCUIApplication, _ title: String, timeout: TimeInterval) -> (element: XCUIElement, how: String)? {

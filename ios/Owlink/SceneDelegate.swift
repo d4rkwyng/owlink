@@ -17,6 +17,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        MenuBar.log.notice("scene connecting at \(MenuBar.stamp())")
         guard let ws = scene as? UIWindowScene else { return }
         let browser = DocumentBrowserViewController()
         let w = UIWindow(windowScene: ws)
@@ -576,6 +577,28 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             return editor
         }
         return super.target(forAction: action, withSender: sender)
+    }
+
+    /// ⌘, Settings… with no editor up (the window's first moments, before the
+    /// document the launch opens is on screen, or a browser with nothing
+    /// open): Owlink's Settings, from the first frame, not the system's
+    /// ⌘, (which opens the system Settings app). With an editor up,
+    /// `target(forAction:)` hands it to the editor's own. The key is claimed
+    /// here too (`MenuBar.settingsKey`): a hardware keyboard's first ⌘, can
+    /// arrive before the menu bar has been built at all (the iOS 27.2
+    /// simulator builds it with the first key event).
+    @objc func showSettings() {
+        MenuBar.log.notice("Settings… (browser) at \(MenuBar.stamp())")
+        var top: UIViewController = self
+        while let next = top.presentedViewController, !next.isBeingDismissed, !(next is UIAlertController) { top = next }
+        guard !(top is SettingsHost) else { return }
+        let host = SettingsHost(rootView: SettingsView())
+        host.modalPresentationStyle = .formSheet
+        top.present(host, animated: true)
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        (super.keyCommands ?? []) + [MenuBar.settingsKey()]
     }
 
     /// The menu bar's Help › Keyboard Shortcuts in a window showing the
