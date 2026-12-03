@@ -1324,10 +1324,24 @@ final class OwlinkUITests: XCTestCase {
         _ = editor(app)
         sleep(2) // the simulator hands synthesized keys to the app once it has settled
         primeHardwareKeyboard(app)
-        func expectSettings(_ state: String, askStays: Bool = false) {
+        // `retryOnce`, this test only (iPad Pro 11, gate run 2026-12-03: 1 of 10
+        // runs, no idle stall): the first ⌘, of the launch was dropped, with
+        // Owlink in front and nothing opened (the simulator drops a key now
+        // and then; the system Settings app is a different failure and is
+        // never retried). The chord is sent once more, and the retry is
+        // logged ("RETRY:" in the log and an activity in the result bundle).
+        func expectSettings(_ state: String, askStays: Bool = false, retryOnce: Bool = false) {
             commandComma(app)
             XCTAssertEqual(app.state, .runningForeground, "\(state): ⌘, left Owlink (the system Settings app)")
-            XCTAssertTrue(settingsShown(app), "\(state): ⌘, didn't open Owlink's Settings")
+            var shown = settingsShown(app)
+            if !shown, retryOnce, app.state == .runningForeground {
+                print("RETRY: \(state): ⌘, was dropped (Owlink in front, no Settings); sending it once more")
+                XCTContext.runActivity(named: "RETRY: ⌘, dropped \(state)") { _ in }
+                commandComma(app)
+                XCTAssertEqual(app.state, .runningForeground, "\(state): the retried ⌘, left Owlink (the system Settings app)")
+                shown = settingsShown(app)
+            }
+            XCTAssertTrue(shown, "\(state): ⌘, didn't open Owlink's Settings")
             closeSettings(app)
             if askStays {
                 XCTAssertTrue(app.buttons["ask.done"].firstMatch.waitForExistence(timeout: 5), "\(state): Ask Cedric went with Settings")
@@ -1335,7 +1349,7 @@ final class OwlinkUITests: XCTestCase {
         }
         openMore(app)
         closeMenu(app)
-        expectSettings("right after the ••• menu closed")
+        expectSettings("right after the ••• menu closed", retryOnce: true)
         expectSettings("right after Settings closed")
         openAsk(app, sheet: false)
         expectSettings("Ask Cedric open (docked)", askStays: true)
