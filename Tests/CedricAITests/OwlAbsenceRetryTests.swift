@@ -138,4 +138,37 @@ import CedricCore
         #expect(!OwlTools.run(call, on: snap, searchBudget: -1).ok)
         #expect(!OwlTools.run(call, on: snap, isCancelled: { true }).ok)
     }
+
+    /// Answers "not mentioned", then holds the turn open until released (a slow model).
+    final class Held: OwlChatEngine, @unchecked Sendable {
+        var title: String { "held" }; var scoreKey: String { "held" }; var contextBudget: Int { 5_000 }
+        let turns = Locked(0), answered = Locked(false), release = Locked(false)
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            turns.mutate { $0 += 1 }
+            let a = "The document doesn't mention copper tape."
+            onText(a)
+            answered.mutate { $0 = true }
+            while !release.mutate({ $0 }) { try? await Task.sleep(nanoseconds: 2_000_000); await Task.yield() }
+            return .answer(a)
+        }
+    }
+
+    /// Through the panel's own entry point (OwlAskLifecycle.start, which the panel calls for every
+    /// question, quick action and Stop): a new question cancels the first, whose retry never fires.
+    @MainActor @Test func aNewQuestionThroughThePanelCancelsTheFirstRunsRetry() async throws {
+        let panel = OwlAskCancelTests.Panel()
+        let first = Held()
+        panel.ask(Self.request("Do these notes mention copper tape?"), engine: first)
+        while !first.answered.mutate({ $0 }) { try await Task.sleep(nanoseconds: 2_000_000) }
+        let second = Scripted(first: "Beds are watered weekly.")
+        panel.ask(Self.request("What about the beds?"), engine: second)
+        first.release.mutate { $0 = true }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        #expect(first.turns.mutate { $0 } == 1)           // no retry turn
+        #expect(second.turns.count == 1)                   // the new question's own answer, not a retry
+        #expect(panel.answers.count == 1 && panel.answers[0].contains("Beds are watered weekly."))
+        #expect(panel.errors.isEmpty)                      // the first run's cancellation never reaches the thread
+        #expect(panel.life.cancelledCount >= 1)
+    }
 }

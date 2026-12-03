@@ -1501,8 +1501,8 @@ check it yourself. Separately, when a typed question's answer says the
 document does not mention something and the model could search, Owlink
 searches the file for the question's words once (half a second at most)
 and, if a line the model was not shown matches, asks again with that line.
-It asks only once, never for a quick action, and stops at once if you edit
-the document or ask something else.
+It asks only once and never for a quick action, and it stops when the
+answer is cancelled (Stop, a new question or closing the panel).
 Cedric can also use read-only tools on a frozen copy of the
 document (get the selection or lines, search, outline, counts, the
 offline checks' findings with check_document, one Markdown section by
