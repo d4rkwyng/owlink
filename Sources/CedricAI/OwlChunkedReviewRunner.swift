@@ -165,7 +165,8 @@ public enum OwlChunkedReviewRunner {
                 let outcome = try await OwlChatRunner.run(r, engine: engine, model: model) { _ in }
                 // A part's answer is about its own lines only. A part that
                 // finished is kept, even if Stop came as it did.
-                let kept = OwlCitations.filter(outcome.modelAnswer, allowed: IndexSet(integersIn: part.first...part.last))
+                let kept = OwlCitations.filter(outcome.modelAnswer, allowed: IndexSet(integersIn: part.first...part.last),
+                                              documentLines: request.snapshot.countedLines)
                 notes.append(OwlChatSection(first: part.first, last: part.last, text: kept.text))
                 completed.append(part)
                 try Task.checkCancellation()
@@ -586,7 +587,7 @@ public enum OwlChunkedReviewRunner {
                 }
                 let merged = try await call(merge(group), history: [])
                 // Only lines this call was shown may be cited: those its notes cite.
-                let text = OwlCitations.filter(merged, allowed: evidence(group)).text
+                let text = OwlCitations.filter(merged, allowed: evidence(group), documentLines: request.snapshot.countedLines).text
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     next += group
                 } else {
@@ -607,6 +608,6 @@ public enum OwlChunkedReviewRunner {
         var allowed = evidence(notes)
         allowed.formUnion(OwlPrompts.historyCitations(history))
         if request.action == nil { allowed.formUnion(OwlCitations.lines(in: request.question)) }
-        return OwlCitations.filter(answer, allowed: allowed).text
+        return OwlCitations.filter(answer, allowed: allowed, documentLines: request.snapshot.countedLines).text
     }
 }
