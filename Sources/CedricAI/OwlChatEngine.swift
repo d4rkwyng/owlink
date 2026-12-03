@@ -651,6 +651,10 @@ public enum OwlChatRunner {
         if let allowed = req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
             shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
+            // Quotes, and in a summary numbers and names, must be in what the
+            // model was given; a miss is listed after the answer (`OwlGrounding`).
+            shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,
+                                       ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""]).text
         }
         // The coverage note shown while it streamed stays with the answer;
         // an engine that wrote nothing through onText still gets it.
@@ -664,6 +668,21 @@ public enum OwlChatRunner {
         }
         return OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said,
                                absenceRetried: retried)
+    }
+
+    /// What an answer may quote or take numbers from: the document, and
+    /// everything the model was sent (prompt, history, tool results).
+    static func groundingSource(_ req: OwlChatRequest, messages: [OwlChatMessage], proposals: [OwlEditProposal] = []) -> OwlGrounding.Source {
+        // An edit's new text is the model's own, and an answer may quote it.
+        var texts: [String?] = [req.snapshot.text] + proposals.map(\.replacement)
+        for m in messages {
+            switch m {
+            case .system(let t), .user(let t), .assistant(let t): texts.append(t)
+            case .toolResult(_, _, let c): texts.append(c)
+            case .toolCalls: break
+            }
+        }
+        return OwlGrounding.Source(texts)
     }
 
     /// C029: the retried answer, or nil (no absence claim, no hit outside the
