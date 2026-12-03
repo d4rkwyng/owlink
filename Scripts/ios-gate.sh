@@ -61,10 +61,10 @@ mkdir -p "$RUN"
 
 device_type() {
     case $1 in
-        gate-iphone) echo com.apple.CoreSimulator.SimDeviceType.iPhone-17 ;;
-        gate-ipad-mini) echo com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro ;;
-        gate-ipad-pro-11) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB ;;
-        gate-ipad-pro-13) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB ;;
+        gate-iphone|gate-key-iphone) echo com.apple.CoreSimulator.SimDeviceType.iPhone-17 ;;
+        gate-ipad-mini|gate-key-ipad-mini) echo com.apple.CoreSimulator.SimDeviceType.iPad-mini-A20-Pro ;;
+        gate-ipad-pro-11|gate-key-ipad-pro-11) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB ;;
+        gate-ipad-pro-13|gate-key-ipad-pro-13) echo com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB ;;
     esac
 }
 
@@ -165,6 +165,29 @@ run_key_tests() {
 }
 KEYTARGET=OwlinkUITests-keys
 
+# GATE_KEY_LAYOUT: where the key-event UI tests (KEY_TESTS) run.
+#   lane   (default) one lane of its own, a device after another, on separate gate-key-*
+#          simulators (same device types), at the same time as the 4-way suites: only one
+#          simulator is sent key events at any moment.
+#   pairs  after the 4-way phase, two devices at a time on the gate devices.
+#   serial after the 4-way phase, one device at a time.
+KEY_LAYOUT=${GATE_KEY_LAYOUT:-lane}
+run_key_lane() {
+    local d kname kudid
+    for d in $DEVICES; do
+        kname=gate-key-${d#gate-}
+        kudid=$(gate_udid "$kname") || { echo "couldn't find or create $kname" > "$RUN/$d-$KEYTARGET.log"; echo 1 > "$RUN/$d-$KEYTARGET.exit"; continue; }
+        echo "== key lane: $kname ($kudid) for $d"
+        xcrun simctl shutdown "$kudid" > /dev/null 2>&1
+        xcrun simctl boot "$kudid" > /dev/null 2>&1
+        xcrun simctl bootstatus "$kudid" > /dev/null 2>&1
+        xcrun simctl status_bar "$kudid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --wifiBars 3 --cellularBars 4 > /dev/null 2>&1
+        run_key_tests "$d" "$kudid"
+        xcrun simctl shutdown "$kudid" > /dev/null 2>&1
+    done
+}
+
 declare_udid() { eval "UDID_$(echo "$1" | tr -- '-' '_')=$2"; }
 udid_of() { eval "echo \$UDID_$(echo "$1" | tr -- '-' '_')"; }
 for d in $DEVICES; do
@@ -173,12 +196,25 @@ for d in $DEVICES; do
     echo "== $d ($udid): fresh boot, AXe, $TARGETS"
     if [ -n "${GATE_SERIAL:-}" ]; then run_device "$d" "$udid"; else run_device "$d" "$udid" & fi
 done
+[ "$KEY_LAYOUT" = lane ] && { echo "== key-event UI tests: own lane (gate-key-* simulators), alongside"; run_key_lane & }
 wait
-# 2b. The key-event UI tests, one device at a time (see KEY_TESTS).
-for d in $DEVICES; do
-    echo "== $d: key-event UI tests, alone"
-    run_key_tests "$d" "$(udid_of "$d")"
-done
+# 2b. The key-event UI tests (see KEY_TESTS and GATE_KEY_LAYOUT).
+case $KEY_LAYOUT in
+    lane) ;;
+    pairs)
+        n=0
+        for d in $DEVICES; do
+            echo "== $d: key-event UI tests, two at a time"
+            run_key_tests "$d" "$(udid_of "$d")" &
+            n=$((n + 1)); [ $((n % 2)) = 0 ] && wait
+        done
+        wait ;;
+    *)
+        for d in $DEVICES; do
+            echo "== $d: key-event UI tests, alone"
+            run_key_tests "$d" "$(udid_of "$d")"
+        done ;;
+esac
 
 # 3. Screenshots of the main screens (testGateScreenshots' attachments).
 
