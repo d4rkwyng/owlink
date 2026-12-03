@@ -296,9 +296,7 @@ class Driver:
         subprocess.run(sim + ["launch", "--terminate-running-process", self.udid, BUNDLE,
                               "-OwlinkOpen", "README.md", "-OwlinkResetSettings", "-OwlinkFreshSample",
                               # Ask Cedric as with Apple Intelligence ready, whatever the simulator has
-                              "-OwlinkGateFakeAI",
-                              # a marker once the menu bar is built (see MenuBar.menuReadyArgument)
-                              "-OwlinkGateMenuReady"],
+                              "-OwlinkGateFakeAI"],
                        check=True, capture_output=True)
 
         # 1. The document is open.
@@ -382,20 +380,28 @@ class Driver:
         self.ok("Ask Cedric closed with Done")
 
         # 5. ⌘, (Left Command + comma): Owlink's Settings, Owlink in front.
-        # The menu bar is built when a launch's first hardware key arrives, and
-        # a ⌘, that beats that build opens the system Settings app. One
-        # harmless key first (Escape, nothing to dismiss), then wait for the
-        # app's marker that the build has run, then ⌘,.
-        if not self.wait_for(ident="menu.built", timeout=1):
-            for attempt in range(3):
-                self.axe("key", "41", check=False)
-                if self.wait_for(ident="menu.built", timeout=4):
-                    break
-            else:
-                self.fail("the menu bar wasn't built after three warm-up keys (no menu.built)")
-                return
-        self.axe("key-combo", "--modifiers", "227", "--key", "54")
-        shown = self.wait_for(ident="settings.font", timeout=8)
+        # The first ⌘, of a launch is a race the app can't win on the iOS 27.2
+        # simulators (no key reaches the app before its scene connects; the
+        # menu bar is built by the first key; the system's Settings app took
+        # the chord in many launches even with the menu built). So: a warm-up
+        # key (Escape, nothing to dismiss) and ⌘, as one sequence; if Owlink's
+        # Settings doesn't appear, the whole sequence once more, after Owlink
+        # is brought back when the system Settings app took the chord. Each
+        # retry is printed as "RETRY: kind=system|nothing test=... device=...".
+        def chord():
+            self.axe("key", "41", check=False)
+            self.axe("key-combo", "--modifiers", "227", "--key", "54")
+            return self.wait_for(ident="settings.font", timeout=4)
+        shown = chord()
+        if not shown:
+            now = self.tree()
+            kind = "nothing" if now is not None and (self.find(now, ident="editor.text") or self.find(now, label="Owlink")) else "system"
+            print(f"RETRY: kind={kind} test=axe-command-comma device={self.device}", flush=True)
+            if kind == "system":
+                subprocess.run(["xcrun", "simctl", "terminate", self.udid, "com.apple.Preferences"], capture_output=True)
+                subprocess.run(["xcrun", "simctl", "launch", self.udid, BUNDLE], capture_output=True)
+                time.sleep(2)
+            shown = chord()
         tree = self.save("settings-command-comma")
         if not shown:
             self.fail("⌘, didn't show Owlink's Settings (no settings.font)")

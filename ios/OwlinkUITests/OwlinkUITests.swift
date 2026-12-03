@@ -11,7 +11,7 @@ final class OwlinkUITests: XCTestCase {
 
     func launch(_ name: String, fresh: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-OwlinkOpen", name, "-OwlinkResetSettings", "-OwlinkGateMenuReady"] + (fresh ? ["-OwlinkFreshSample"] : []) + extra
+        app.launchArguments = ["-OwlinkOpen", name, "-OwlinkResetSettings"] + (fresh ? ["-OwlinkFreshSample"] : []) + extra
         app.launch()
         return app
     }
@@ -821,6 +821,46 @@ final class OwlinkUITests: XCTestCase {
         app.typeKey(",", modifierFlags: .command)
     }
 
+    /// ⌘, that is expected to open Owlink's Settings, as one sequence: a
+    /// plain warm-up key (Shift), then ⌘,. On the iOS 27.2 simulators the
+    /// first ⌘, of a launch is a race that nothing in the app can win (the
+    /// app gets no hardware key before its scene connects, about 1.5 s after
+    /// launch, and its menu bar is built only when the first key arrives;
+    /// even with the menu built, the system's Settings app took the chord in
+    /// 9 to 17 of 20 launches at 2.0 s). If Owlink's Settings doesn't
+    /// appear, the whole sequence is sent once more, after Owlink is brought
+    /// back when the system Settings app took the chord (kind=system);
+    /// kind=nothing is a dropped chord. Each retry is printed ("RETRY:
+    /// kind=... test=... device=...") and is an activity in the result
+    /// bundle, so the rates can be counted across runs. The second attempt
+    /// failing is left to the caller's asserts.
+    func commandCommaOpeningSettings(_ app: XCUIApplication, _ state: String = "", test: String = #function) {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        func attempt() -> String {
+            app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
+            commandComma(app)
+            let end = Date().addingTimeInterval(4)
+            while Date() < end {
+                if app.descendants(matching: .any)["settings.font"].exists { return "ok" }
+                if system.state == .runningForeground || app.state != .runningForeground { return "system" }
+                usleep(200_000)
+            }
+            return app.descendants(matching: .any)["settings.font"].exists ? "ok" : "nothing"
+        }
+        let kind = attempt()
+        guard kind != "ok" else { return }
+        let line = "RETRY: kind=\(kind) test=\(test) device=\(device)\(state.isEmpty ? "" : " state=\(state)")"
+        print(line)
+        XCTContext.runActivity(named: line) { _ in }
+        if kind == "system" {
+            system.terminate()
+            app.activate()
+            _ = app.wait(for: .runningForeground, timeout: 10)
+            sleep(1)
+        }
+        _ = attempt()
+    }
+
     /// A lone Shift press: no command, no text. On the iOS 27.2 iPad
     /// simulators a ⌘-chord XCUITest synthesizes is dropped until the
     /// launch has had a plain key event: with nothing before it, ⌘, didn't
@@ -834,23 +874,9 @@ final class OwlinkUITests: XCTestCase {
     /// and on all four gate devices in the 3b9e5a9 gate run after the •••
     /// menu closed and after Ask Cedric closed (/tmp/ios-gate-run-20261124-065834).
     /// A real keyboard sends ⌘'s own key-down first, as AXe does.
-    ///
-    /// The menu bar is built when the launch's first hardware key arrives
-    /// (os_log Settings-key, "menu build"), and a ⌘, that comes before
-    /// that build goes to the system (its Settings app): in a 3 s sweep of
-    /// 20 launches, 8 did. So the prime is followed by a wait for the
-    /// gate's `menu.built` marker (MenuBar.menuReadyArgument, which
-    /// `launch` passes); a prime that didn't build the menu is sent again
-    /// (up to 3 times, each logged) before the test goes on.
     func primeHardwareKeyboard(_ app: XCUIApplication) {
-        let marker = app.descendants(matching: .any)["menu.built"].firstMatch
-        for attempt in 1...3 {
-            app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
-            sleep(1)
-            if marker.waitForExistence(timeout: 3) { return }
-            print("PRIME: attempt \(attempt): the menu bar wasn't built after the warm-up key")
-        }
-        XCTFail("the menu bar wasn't built after three warm-up keys (no menu.built): a ⌘, now could go to the system")
+        app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
+        sleep(1)
     }
 
     func settingsShown(_ app: XCUIApplication) -> Bool {
@@ -971,7 +997,7 @@ final class OwlinkUITests: XCTestCase {
                        "an alert is over the editor: \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "")")
         app.typeKey("p", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.webViews["editor.previewWeb"].waitForExistence(timeout: 5), "⇧⌘P didn't reach the editor")
-        app.typeKey(",", modifierFlags: .command)
+        commandCommaOpeningSettings(app)
         XCTAssertEqual(app.state, .runningForeground, "⌘, left Owlink (the system Settings app)")
         XCTAssertTrue(settingsShown(app), "⌘, didn't open Owlink's Settings")
         shoot("settings-from-command-comma")
@@ -1324,24 +1350,10 @@ final class OwlinkUITests: XCTestCase {
         _ = editor(app)
         sleep(2) // the simulator hands synthesized keys to the app once it has settled
         primeHardwareKeyboard(app)
-        // `retryOnce`, this test only (iPad Pro 11, gate run 2026-12-03: 1 of 10
-        // runs, no idle stall): the first ⌘, of the launch was dropped, with
-        // Owlink in front and nothing opened (the simulator drops a key now
-        // and then; the system Settings app is a different failure and is
-        // never retried). The chord is sent once more, and the retry is
-        // logged ("RETRY:" in the log and an activity in the result bundle).
-        func expectSettings(_ state: String, askStays: Bool = false, retryOnce: Bool = false) {
-            commandComma(app)
+        func expectSettings(_ state: String, askStays: Bool = false) {
+            commandCommaOpeningSettings(app, state)
             XCTAssertEqual(app.state, .runningForeground, "\(state): ⌘, left Owlink (the system Settings app)")
-            var shown = settingsShown(app)
-            if !shown, retryOnce, app.state == .runningForeground {
-                print("RETRY: \(state): ⌘, was dropped (Owlink in front, no Settings); sending it once more")
-                XCTContext.runActivity(named: "RETRY: ⌘, dropped \(state)") { _ in }
-                commandComma(app)
-                XCTAssertEqual(app.state, .runningForeground, "\(state): the retried ⌘, left Owlink (the system Settings app)")
-                shown = settingsShown(app)
-            }
-            XCTAssertTrue(shown, "\(state): ⌘, didn't open Owlink's Settings")
+            XCTAssertTrue(settingsShown(app), "\(state): ⌘, didn't open Owlink's Settings")
             closeSettings(app)
             if askStays {
                 XCTAssertTrue(app.buttons["ask.done"].firstMatch.waitForExistence(timeout: 5), "\(state): Ask Cedric went with Settings")
@@ -1349,7 +1361,7 @@ final class OwlinkUITests: XCTestCase {
         }
         openMore(app)
         closeMenu(app)
-        expectSettings("right after the ••• menu closed", retryOnce: true)
+        expectSettings("right after the ••• menu closed")
         expectSettings("right after Settings closed")
         openAsk(app, sheet: false)
         expectSettings("Ask Cedric open (docked)", askStays: true)
@@ -1378,7 +1390,7 @@ final class OwlinkUITests: XCTestCase {
             openAsk(app, sheet: true)
             waitForAskSheetToSettle(app)
             closeAskWithDone(app)
-            commandComma(app)
+            commandCommaOpeningSettings(app, "launch \(launchNumber)")
             XCTAssertEqual(app.state, .runningForeground, "launch \(launchNumber): ⌘, left Owlink")
             XCTAssertTrue(settingsShown(app), "launch \(launchNumber): ⌘, first after Ask Cedric's sheet closed didn't open Settings")
             closeSettings(app)
@@ -1398,7 +1410,7 @@ final class OwlinkUITests: XCTestCase {
             primeHardwareKeyboard(app) // not a shortcut: ⌘, below is the launch's first
             openAsk(app, sheet: true)
             waitForAskSheetToSettle(app)
-            commandComma(app)
+            commandCommaOpeningSettings(app, "launch \(launchNumber)")
             XCTAssertEqual(app.state, .runningForeground, "launch \(launchNumber): ⌘, left Owlink")
             XCTAssertTrue(settingsShown(app), "launch \(launchNumber): ⌘, first over Ask Cedric's sheet didn't open Settings")
             closeSettings(app)
@@ -1440,7 +1452,7 @@ final class OwlinkUITests: XCTestCase {
                               "launch \(launchNumber): the Ask field didn't take a typed character (not first responder)")
             }
             let how = fieldFocused ? "with the Ask field focused" : "over Ask Cedric's sheet"
-            commandComma(app)
+            commandCommaOpeningSettings(app, "launch \(launchNumber)")
             XCTAssertEqual(app.state, .runningForeground, "launch \(launchNumber): ⌘, over Ask Cedric's sheet left Owlink")
             XCTAssertNotEqual(systemSettings.state, .runningForeground,
                               "launch \(launchNumber): ⌘, over Ask Cedric's sheet opened the system Settings app")

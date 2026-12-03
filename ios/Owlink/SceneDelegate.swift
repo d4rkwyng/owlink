@@ -8,19 +8,6 @@ import CedricCore
 /// its own browser and editor.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private var menuReadyObserver: NSObjectProtocol?
-
-    /// See `MenuBar.menuReadyArgument`.
-    private func showMenuReadyMarker() {
-        guard let window, window.viewWithTag(0x6D656E75) == nil else { return }
-        let marker = UIView(frame: CGRect(x: 0, y: 0, width: 6, height: 6))
-        marker.tag = 0x6D656E75
-        marker.alpha = 0.02
-        marker.isAccessibilityElement = true
-        marker.accessibilityIdentifier = "menu.built"
-        marker.isUserInteractionEnabled = false
-        window.addSubview(marker)
-    }
 
     /// Set up a scene's window before anything is put in it. Its background
     /// is the system background, not a window's default black, behind the
@@ -31,12 +18,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         MenuBar.log.notice("scene connecting at \(MenuBar.stamp())")
-        if MenuBar.menuReadyMarkerWanted() {
-            menuReadyObserver = NotificationCenter.default.addObserver(forName: MenuBar.menuDidBuild, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.showMenuReadyMarker() }
-            }
-            if MenuBar.lastRoot != nil { showMenuReadyMarker() }
-        }
         guard let ws = scene as? UIWindowScene else { return }
         let browser = DocumentBrowserViewController()
         let w = UIWindow(windowScene: ws)
