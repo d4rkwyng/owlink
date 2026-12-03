@@ -1657,6 +1657,16 @@ final class OwlinkUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Front matter'")).firstMatch.waitForExistence(timeout: 10),
                       "no front matter in the preview")
         gateShot("5-preview-front-matter")
+        // 6: the PDF viewer (Samples/sample.pdf, two fixed text pages), so
+        // the pixel diff covers it too. A new name: the first run with it
+        // saves it as its own baseline.
+        app.terminate()
+        app = launch("sample.pdf", fresh: true)
+        XCTAssertTrue(app.descendants(matching: .any)["viewer.pdf.view"].waitForExistence(timeout: 15), "the PDF viewer didn't open")
+        XCTAssertTrue(app.descendants(matching: .any)["viewer.done"].waitForExistence(timeout: 5), "no Done in the PDF viewer")
+        // Let PDFKit draw the first page (no text to wait on in its view).
+        sleep(2)
+        gateShot("6-pdf-viewer")
     }
 
 }
