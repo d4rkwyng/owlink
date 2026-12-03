@@ -7,7 +7,7 @@ import CedricCore
 /// normal runs). Skipped unless CEDRIC_EVAL=1.
 ///
 ///   CEDRIC_EVAL=1
-///   CEDRIC_EVAL_DIR=/Users/droid/scratch-active/cedric-eval   (docs/, out/)
+///   CEDRIC_EVAL_DIR=<scratch dir, outside the repo>   (docs/, out/)
 ///   CEDRIC_EVAL_ENGINE=builtIn:<catalog id> | apple
 ///   CEDRIC_EVAL_DOCS=pilot | all | a.md,b.swift             (default pilot; pilot = docs/pilot.txt)
 ///   CEDRIC_EVAL_RUN=1                                       (run label; out/<engine>/run<label>/)
