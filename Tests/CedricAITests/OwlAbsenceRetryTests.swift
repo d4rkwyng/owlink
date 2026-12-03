@@ -30,12 +30,15 @@ import CedricCore
         let first: String, second: String
         private(set) var turns: [[OwlChatMessage]] = []
         private(set) var offered: [[String]] = []
+        /// Runs after the first answer (a test cancels its own task here).
+        var afterFirst: (@Sendable () -> Void)?
         init(first: String, second: String = "Yes: line 33 says copper tape helped.") { self.first = first; self.second = second }
         func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                   onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
             turns.append(m); offered.append(tools.map(\.name.rawValue))
             let a = turns.count == 1 ? first : second
             onText(a)
+            if turns.count == 1 { afterFirst?() }
             return .answer(a)
         }
     }
@@ -104,5 +107,35 @@ import CedricCore
         let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { _ in }
         #expect(engine.turns.count == 2)
         #expect(out.modelAnswer == "It still doesn't mention copper tape.")
+    }
+
+    @Test func aCancelledRunDoesNotRetry() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        engine.afterFirst = { withUnsafeCurrentTask { $0?.cancel() } }
+        let task = Task { try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { _ in } }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(engine.turns.count == 1)
+    }
+
+    @Test func aSearchOverTheBudgetSkipsTheRetryAndKeepsTheAnswer() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let events = Locked<[OwlChatEvent]>([])
+        // A budget already spent: the search stops at its first match.
+        let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine, absenceBudget: -1) { e in
+            events.mutate { $0.append(e) }
+        }
+        #expect(engine.turns.count == 1)
+        #expect(out.modelAnswer == "The document doesn't mention copper tape.")
+        #expect(!out.absenceRetried)
+        // Silent: no "refused" line for a check the user didn't ask for.
+        #expect(!events.mutate { $0 }.contains { if case .tool = $0 { return true } else { return false } })
+    }
+
+    @Test func theSearchToolHonoursItsBudgetAndCancellation() {
+        let snap = OwlDocumentSnapshot(text: Self.doc, generation: 1)
+        let call = OwlToolCall(name: "search_document", arguments: .object(["query": .string("Bed"), "regex": .bool(true)]))
+        #expect(OwlTools.run(call, on: snap).ok)
+        #expect(!OwlTools.run(call, on: snap, searchBudget: -1).ok)
+        #expect(!OwlTools.run(call, on: snap, isCancelled: { true }).ok)
     }
 }

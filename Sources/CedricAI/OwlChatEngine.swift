@@ -131,7 +131,9 @@ public final class OwlToolbox: @unchecked Sendable {
         return runAdmitted(call)
     }
 
-    private func runAdmitted(_ call: OwlToolCall) -> OwlToolResult {
+    /// `recheck`: the C029 search: bounded by `budget` and by the task's cancellation,
+    /// and silent when it fails (the user never sees a refusal for a check he didn't ask for).
+    private func runAdmitted(_ call: OwlToolCall, recheck budget: TimeInterval? = nil) -> OwlToolResult {
         let name = OwlToolName(rawValue: call.name)
         if name == .searchDocument { onEvent(.phase(.searching)) }
         if name == .proposeEdit, proposals.count >= OwlTools.maxProposals {
@@ -140,7 +142,9 @@ public final class OwlToolbox: @unchecked Sendable {
             onEvent(.tool(name, String(localized: "A tool call was refused: \(r.summary)")))
             return r
         }
-        var r = OwlTools.run(call, on: snapshot, allowed: allowed)
+        var r = budget.map { OwlTools.run(call, on: snapshot, allowed: allowed, searchBudget: $0, isCancelled: { Task.isCancelled }) }
+            ?? OwlTools.run(call, on: snapshot, allowed: allowed)
+        if budget != nil, !r.ok { return r }
         if let p = r.proposal, let inlineSelection,
            p.original != inlineSelection || p.range != snapshot.selection {
             r = OwlToolResult(text: "error: find must be exactly the selected text",
@@ -172,9 +176,9 @@ public final class OwlToolbox: @unchecked Sendable {
     /// One whole-document search, outside the model's call budget and not
     /// in `log` (C029): the check on an answer that says the document
     /// doesn't mention something. Its lines count as shown, so the retry may cite them.
-    func lookAgain(pattern: String) -> OwlToolResult {
+    func lookAgain(pattern: String, budget: TimeInterval = OwlTools.searchTimeLimit) -> OwlToolResult {
         runAdmitted(OwlToolCall(id: "recheck", name: OwlToolName.searchDocument.rawValue,
-                                arguments: .object(["query": .string(pattern), "regex": .bool(true)])))
+                                arguments: .object(["query": .string(pattern), "regex": .bool(true)])), recheck: budget)
     }
 
     /// Any tool, describe_image included (it renders and reads the picture
@@ -525,6 +529,9 @@ public struct OwlChatOutcome: Sendable, Equatable {
 }
 
 public enum OwlChatRunner {
+    /// Must stay off the main actor: the absence retry search and the grounding check
+    /// run synchronously in here. If NonisolatedNonsendingByDefault is ever enabled,
+    /// mark this @concurrent. Cancelled (the user edits or asks again): no retry, no grounding.
     /// Asks `engine`, running tools until it answers (≤ `OwlTools.maxRounds`
     /// rounds; then it must answer without tools). When an edit in the last
     /// round is refused for its one retry, one more round offers only
@@ -532,6 +539,7 @@ public enum OwlChatRunner {
     /// edits and got no `propose_edit` (no tools, or the model pasted the
     /// text instead) gets its proposal from the answer's ``` block.
     public static func run(_ req: OwlChatRequest, engine: any OwlChatEngine, model: String = "",
+                           absenceBudget: TimeInterval = OwlTools.searchTimeLimit,
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
@@ -618,7 +626,7 @@ public enum OwlChatRunner {
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
-        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages,
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
                                               seen: citable() ?? IndexSet()) {
             answer = again
@@ -648,6 +656,8 @@ public enum OwlChatRunner {
         shown = OwlProposalWording.guardClaims(shown, proposals: proposals.count)
         // Only lines it was given may be cited: "lines 19–20" from a model
         // shown 1–18 is dropped or marked (`OwlCitations`).
+        // Not for a part of a whole-file review: a part that finished is kept even if Stop came as it did.
+        if req.reviewPartHeader == nil { try Task.checkCancellation() }
         if let allowed = req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
             shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
@@ -689,13 +699,16 @@ public enum OwlChatRunner {
     /// lines shown, or the retry said nothing). Only for a typed question with
     /// search_document on; never changes the first sample.
     static func absenceRetry(_ req: OwlChatRequest, engine: any OwlChatEngine, toolbox: OwlToolbox,
-                             messages: [OwlChatMessage], said: String, seen: IndexSet) async throws -> String? {
+                             messages: [OwlChatMessage], budget: TimeInterval, said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
               toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()
-        let r = toolbox.lookAgain(pattern: pattern)
+        let r = toolbox.lookAgain(pattern: pattern, budget: budget)
+        // Cancelled during the search (the user edited or asked again): stop, no retry.
+        try Task.checkCancellation()
+        // Over the budget (the search failed): the original answer, unchanged.
         guard r.ok, !OwlCitations.quotedLines(in: r.text).intersection(r.rows).subtracting(seen).isEmpty else { return nil }
         var retry = messages
         retry.append(.assistant(said))
