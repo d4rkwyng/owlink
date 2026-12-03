@@ -204,6 +204,9 @@ import CedricCore
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["CEDRIC_OWL_EVAL"] != nil), .serialized)
 struct OwlToolEvalLiveTests {
     @Test func liveEngine() async throws {
+        // Loading the built-in model needs a user-asked intent (BuiltInLoad); without it the
+        // engine throws automaticLoadNotAllowed before the first case.
+        try await BuiltInLoad.userAsked {
         let spec = ProcessInfo.processInfo.environment["CEDRIC_OWL_EVAL"]!
         let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
         let backend = try #require(LocalAISettings.Backend(rawValue: parts[0]))
@@ -246,6 +249,7 @@ struct OwlToolEvalLiveTests {
         if ProcessInfo.processInfo.environment["CEDRIC_OWL_EVAL_RECORD"] == "1", let url = OwlToolGate.bundledURL() {
             try OwlToolEval.record(score: score, key: engine.scoreKey, cases: results.count, in: url)
             print("owl-eval: recorded in \(url.path)")
+        }
         }
     }
 }
