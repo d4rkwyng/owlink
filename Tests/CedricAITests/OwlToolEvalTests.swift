@@ -165,7 +165,7 @@ import CedricCore
         var contextBudget: Int { 6000 }
         func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                   onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
-            let user = messages.compactMap { m -> String? in if case .user(let s) = m, !s.hasPrefix("Answer now") { return s }; return nil }.last ?? ""
+            let user = messages.compactMap { m -> String? in if case .user(let s) = m, !s.hasPrefix("Answer now"), !s.hasPrefix("A search of the whole document") { return s }; return nil }.last ?? ""
             let c = user.contains(OwlPrompts.scriptCheckTask)
                 ? OwlToolEval.scenarios.first { $0.action == .scriptSafety && user.contains("File: \(OwlToolEval.document($0.doc)!.file)") }!
                 : OwlToolEval.scenarios.first { user.contains("```\n\n" + $0.question) }!

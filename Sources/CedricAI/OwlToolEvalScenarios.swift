@@ -260,7 +260,7 @@ extension OwlToolEval {
         // Scored on the model's own words, not the coverage note the app adds.
         let verdict = check(c, answer: outcome.modelAnswer, calls: calls, proposals: outcome.proposals, snapshot: snap)
         let used = calls.map { $0.0?.rawValue ?? "?" }.joined(separator: ",")
-        let got = (verdict.map { "[\($0)] " } ?? "") + (used.isEmpty ? "" : "tools=\(used) ")
+        let got = (verdict.map { "[\($0)] " } ?? "") + (outcome.absenceRetried ? "[absence-retry] " : "") + (used.isEmpty ? "" : "tools=\(used) ")
             + outcome.proposals.map { "edit \($0.firstLine)-\($0.lastLine) " }.joined()
             + outcome.answer.replacingOccurrences(of: "\n", with: " ")
         return Result(question: c.question, expected: expected, got: got, pass: verdict == nil, seconds: Date().timeIntervalSince(t0))

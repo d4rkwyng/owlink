@@ -169,6 +169,14 @@ public final class OwlToolbox: @unchecked Sendable {
         return r
     }
 
+    /// One whole-document search, outside the model's call budget and not
+    /// in `log` (C029): the check on an answer that says the document
+    /// doesn't mention something. Its lines count as shown, so the retry may cite them.
+    func lookAgain(pattern: String) -> OwlToolResult {
+        runAdmitted(OwlToolCall(id: "recheck", name: OwlToolName.searchDocument.rawValue,
+                                arguments: .object(["query": .string(pattern), "regex": .bool(true)])))
+    }
+
     /// Any tool, describe_image included (it renders and reads the picture
     /// off the main thread, time-limited).
     public func perform(_ call: OwlToolCall) async -> OwlToolResult {
@@ -503,6 +511,8 @@ public struct OwlChatOutcome: Sendable, Equatable {
     public var rounds: Int
     /// The coverage note `answer` starts with (`OwlChatRequest.coverageNote`), if any.
     public var coverageNote: String? = nil
+    /// The answer is the retry after an absence claim (`OwlAbsence`).
+    public var absenceRetried = false
     /// A whole-document answer's per-part notes (`OwlChunkedReviewRunner`),
     /// shown collapsed below `answer`.
     public var sections: [OwlChatSection] = []
@@ -605,6 +615,15 @@ public enum OwlChatRunner {
         }
         let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
         if !rest.isEmpty { onEvent(.text(rest)) }
+        // An answer that says the document doesn't mention something gets one
+        // read-only search, and one retry if it finds a line the model wasn't shown.
+        var retried = false
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages,
+                                              said: stripThinking(answer.isEmpty ? streamed.value : answer),
+                                              seen: citable() ?? IndexSet()) {
+            answer = again
+            retried = true
+        }
         var proposals = toolbox.proposals
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
@@ -643,7 +662,28 @@ public enum OwlChatRunner {
             said = note.value.trimmingCharacters(in: .newlines)
             shown = note.value + shown
         }
-        return OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said)
+        return OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said,
+                               absenceRetried: retried)
+    }
+
+    /// C029: the retried answer, or nil (no absence claim, no hit outside the
+    /// lines shown, or the retry said nothing). Only for a typed question with
+    /// search_document on; never changes the first sample.
+    static func absenceRetry(_ req: OwlChatRequest, engine: any OwlChatEngine, toolbox: OwlToolbox,
+                             messages: [OwlChatMessage], said: String, seen: IndexSet) async throws -> String? {
+        guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
+              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said) else { return nil }
+        let terms = OwlAbsence.searchTerms(question: req.question)
+        guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
+        try Task.checkCancellation()
+        let r = toolbox.lookAgain(pattern: pattern)
+        guard r.ok, !OwlCitations.quotedLines(in: r.text).intersection(r.rows).subtracting(seen).isEmpty else { return nil }
+        var retry = messages
+        retry.append(.assistant(said))
+        retry.append(.user(OwlAbsence.retryPrompt(terms: terms, result: r.text)))
+        let turn = try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+        guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
+        return a
     }
 
     /// The text kept in the chat for a finished answer: `answer` (already
