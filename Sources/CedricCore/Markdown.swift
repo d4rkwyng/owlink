@@ -1792,6 +1792,111 @@ public enum HTMLScrub {
         r.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: t)
     }
 
+    // MARK: Linear replacement
+    //
+    // The patterns below that need a closing part (`</script>`, a `>`, a
+    // `)`) were quadratic on text that never closes them: tried at every `<script`
+    // in turn, each failed attempt read to the end of the text. `replaceLinear`
+    // finds each possible start with a cheap pattern, asks `feasible` (answered
+    // from the text's positions of the closing parts, so exactly: the full
+    // pattern matches there if and only if it says yes), and only then runs the
+    // full pattern anchored at that start. A match is consumed, an infeasible
+    // start costs nothing, so the whole pass is linear. The output is the same
+    // as `replace(full, in:, with:)`, which the tests compare.
+
+    /// Where each UTF-16 code unit `unit` is in `s`, ascending.
+    static func positions(of unit: UInt16, in u: [UInt16]) -> [Int] {
+        var out: [Int] = []
+        for (i, c) in u.enumerated() where c == unit { out.append(i) }
+        return out
+    }
+
+    /// The first element of the ascending `list` that is at least `x`.
+    static func first(atLeast x: Int, in list: [Int]) -> Int? {
+        var lo = 0, hi = list.count
+        while lo < hi { let m = (lo + hi) / 2; if list[m] < x { lo = m + 1 } else { hi = m } }
+        return lo < list.count ? list[lo] : nil
+    }
+
+    static func matchStarts(_ r: NSRegularExpression, in ns: NSString) -> [Int] {
+        r.matches(in: ns as String, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
+    }
+
+    static func replaceLinear(_ full: NSRegularExpression, starts: NSRegularExpression, in s: String, with t: String,
+                              feasible: (NSTextCheckingResult) -> Bool) -> String {
+        let ns = NSString(string: s)
+        let text = ns as String
+        let n = ns.length
+        var out = "", last = 0, pos = 0
+        while pos < n, let c = starts.firstMatch(in: text, range: NSRange(location: pos, length: n - pos)) {
+            let at = c.range.location
+            if feasible(c), let m = full.firstMatch(in: text, options: [.anchored], range: NSRange(location: at, length: n - at)),
+               m.range.length > 0 {
+                out += ns.substring(with: NSRange(location: last, length: at - last)) + t
+                last = NSMaxRange(m.range)
+                pos = last
+            } else {
+                pos = at + 1
+            }
+        }
+        guard last > 0 else { return s }
+        return out + ns.substring(from: last)
+    }
+
+    nonisolated(unsafe) static let rawStarts = regex(#"<(script|iframe|object|embed|noscript)\b"#)
+    nonisolated(unsafe) static let singleStarts = regex(#"<(script|iframe|object|embed|frame|frameset|base)\b"#)
+    nonisolated(unsafe) static let unterminatedStarts = regex(#"<(script|noscript)\b"#)
+    nonisolated(unsafe) static let metaTagStarts = regex(#"<meta\b"#)
+    nonisolated(unsafe) static let refreshAttr = regex(#"http-equiv\s*=\s*["']?refresh"#)
+    nonisolated(unsafe) static let linkStarts = regex(#"<link\b"#)
+    nonisolated(unsafe) static let remoteCSSStarts = regex(#"((?:@import\s+)?url\(\s*["']?\s*(?:https?:|ftp:|//))|(@import\s+["']\s*(?:https?:|ftp:|//))"#)
+
+    /// `replace(r, in: s, with: t)` for a pattern of the form "<tag name>`[^>]*>`":
+    /// it matches at a start if and only if a `>` follows the name.
+    static func replaceTags(_ r: NSRegularExpression, starts: NSRegularExpression, in s: String, with t: String) -> String {
+        let lastGT = s.utf16.lastIndex(of: 0x3E).map { s.utf16.distance(from: s.utf16.startIndex, to: $0) } ?? -1
+        return replaceLinear(r, starts: starts, in: s, with: t) { NSMaxRange($0.range) <= lastGT }
+    }
+
+    /// `pairs`: an element with its closing tag.
+    static func removePairs(_ s: String) -> String {
+        let ns = NSString(string: s)
+        let u = Array(s.utf16)
+        let gts = positions(of: 0x3E, in: u)
+        var closes: [String: [Int]] = [:]
+        return replaceLinear(pairs, starts: rawStarts, in: s, with: "") { c in
+            guard let gt = first(atLeast: NSMaxRange(c.range), in: gts) else { return false }
+            let name = asciiLowercased(ns.substring(with: c.range(at: 1)))
+            guard ["script", "iframe", "object", "embed", "noscript"].contains(name) else { return true } // a case-folded spelling: let the pattern decide
+            if closes[name] == nil { closes[name] = matchStarts(regex(#"</"# + name + #"\s*>"#), in: ns) }
+            return first(atLeast: gt + 1, in: closes[name]!) != nil
+        }
+    }
+
+    /// `refresh`: a `<meta>` whose `http-equiv` is a refresh.
+    static func removeRefresh(_ s: String) -> String {
+        let ns = NSString(string: s)
+        let u = Array(s.utf16)
+        let gts = positions(of: 0x3E, in: u)
+        let attrs = matchStarts(refreshAttr, in: ns)
+        return replaceLinear(refresh, starts: metaTagStarts, in: s, with: "") { c in
+            let e = NSMaxRange(c.range)
+            guard let gt = first(atLeast: e, in: gts), let h = first(atLeast: e, in: attrs) else { return false }
+            return h < gt
+        }
+    }
+
+    /// `remoteCSS`: a remote `url(…)` or `@import`.
+    static func removeRemoteCSS(_ s: String, with t: String) -> String {
+        let u = Array(s.utf16)
+        let lastParen = u.lastIndex(of: 0x29) ?? -1
+        let lastQuote = u.lastIndex { $0 == 0x22 || $0 == 0x27 } ?? -1
+        return replaceLinear(remoteCSS, starts: remoteCSSStarts, in: s, with: t) { c in
+            // `url(` form: a `)` after the scheme; `@import "` form: a closing quote after it.
+            c.range(at: 1).location != NSNotFound ? NSMaxRange(c.range) <= lastParen : NSMaxRange(c.range) <= lastQuote
+        }
+    }
+
     /// No script, frames, handlers, `ping` or script URLs.
     /// A raw-text element (`script`, `noscript`) whose closing tag never
     /// comes: a browser reads to the end of the document as its body.
@@ -1799,10 +1904,10 @@ public enum HTMLScrub {
     nonisolated(unsafe) static let unterminated = regex(#"<(script|noscript)\b[^>]*>.*\z"#)
 
     public static func noScript(_ html: String) -> String {
-        var s = replace(pairs, in: html, with: "")
-        s = replace(unterminated, in: s, with: "")
-        s = replace(singles, in: s, with: "")
-        s = replace(refresh, in: s, with: "")
+        var s = removePairs(html)
+        s = replaceTags(unterminated, starts: unterminatedStarts, in: s, with: "")
+        s = replaceTags(singles, starts: singleStarts, in: s, with: "")
+        s = removeRefresh(s)
         s = noHTTPEquivMeta(s)
         s = noHandlers(s)
         return s
@@ -1826,7 +1931,10 @@ public enum HTMLScrub {
         let ns = html as NSString
         let u = Array(html.utf16)
         var out = "", last = 0
+        // A `<meta` after the last "http-equiv" cannot have that attribute: nothing left to read.
+        let lastEquiv = (asciiLowercased(html) as NSString).range(of: "http-equiv", options: .backwards).location
         for m in metaStart.matches(in: html, range: NSRange(location: 0, length: ns.length)) where m.range.location >= last {
+            if m.range.location > lastEquiv { break }
             let (end, equiv) = startTag(u, attributesFrom: NSMaxRange(m.range), named: "http-equiv")
             guard let equiv else { continue }
             // Trimmed of ASCII whitespace only, and ASCII-lowercased: anything
@@ -2015,9 +2123,9 @@ public enum HTMLScrub {
     /// `noScript`, and nothing that loads from the network.
     public static func noScriptNoRemote(_ html: String) -> String {
         var s = noScript(html)
-        s = replace(links, in: s, with: "")
+        s = replaceTags(links, starts: linkStarts, in: s, with: "")
         s = replace(remoteAttr, in: s, with: "")
-        s = replace(remoteCSS, in: s, with: "none")
+        s = removeRemoteCSS(s, with: "none")
         return s
     }
 
@@ -2036,7 +2144,7 @@ public enum HTMLScrub {
     /// its href: safe).
     public static func noScriptNoRemoteKeepingLinks(_ html: String) -> String {
         var s = noScript(html)
-        s = replace(links, in: s, with: "")
+        s = replaceTags(links, starts: linkStarts, in: s, with: "")
         let ns = s as NSString
         let linkTags = startTags(in: s).filter { $0.name == "a" || $0.name == "area" }.map(\.range)
         var out = "", last = 0
@@ -2051,7 +2159,7 @@ public enum HTMLScrub {
             last = NSMaxRange(m.range)
         }
         out += ns.substring(from: last)
-        return replace(remoteCSS, in: noFetchingRel(out), with: "none")
+        return removeRemoteCSS(noFetchingRel(out), with: "none")
     }
 
     /// Every start tag with the `fetchingRel` keywords taken out of its
