@@ -109,6 +109,7 @@ public enum OwlGrounding {
         "it", "its", "they", "there", "here", "also", "however", "overall", "in", "on", "at", "for", "and", "but", "or", "if",
         "while", "although", "because", "since", "after", "before", "then", "next", "first", "second", "third", "finally",
         "lines", "line", "yes", "no", "not", "sure", "okay", "ok", "english", "swift", "python", "javascript", "typescript", "html",
+        "professor", "doctor", "mister", "mrs", "miss", "madam", "president", "chairman", "director", "captain", "king", "queen", "saint",
         "css", "json", "yaml", "xml", "sql", "csv", "c", "ruby", "shell", "diff", "ini", "pdf", "url", "api", "id",
     ]
 
@@ -148,15 +149,31 @@ public enum OwlGrounding {
                 let raw = ns.substring(with: m.range)
                 let digits = raw.filter { $0.isNumber }
                 guard digits.count >= 2 else { continue }
-                // 4,200 ~ 4200 ~ 4.200; a decimal as written.
-                let forms = Set([raw, raw.replacingOccurrences(of: ",", with: ""), grouped(raw.replacingOccurrences(of: ",", with: ""))])
+                // A paraphrase, not a claim: "about 1,200", "1.2 million", "40%", a round figure.
+                if isApproximate(ns, m.range, digits: digits) { continue }
+                // 4,200 ~ 4200 ~ 4.200 ~ 4 200; a decimal as written.
+                let plain = raw.replacingOccurrences(of: ",", with: "")
+                var forms: Set<String> = [raw, plain, grouped(plain)]
+                if !plain.contains(".") {
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "."))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: " "))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "\u{202F}"))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "'"))
+                }
                 if !forms.contains(where: { source.containsNumber($0) }) { report(raw) }
             }
             let skipNames = Set(common.union(ignoring.flatMap { $0.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init) }))
             for m in name.matches(in: answer, range: all) where !skip(m.range) {
-                let word = ns.substring(with: m.range)
-                guard word.count >= 3, !skipNames.contains(word.lowercased()), !startsSentence(ns, m.range.location) else { continue }
-                if !source.contains(word), !source.containsIgnoringCase(word) { report(word) }
+                var word = ns.substring(with: m.range)
+                if word.hasSuffix("'s") || word.hasSuffix("’s") { word = String(word.dropLast(2)) }
+                guard word.count >= 3, !skipNames.contains(word.lowercased()), !startsSentence(ns, m.range.location),
+                      !inTitleRun(ns, m.range.location) else { continue }
+                if source.contains(word) || source.containsIgnoringCase(word) { continue }
+                // Smiths, Norwegian for Norway: a stem of the word is there.
+                let stem = String(word.prefix(4))
+                if word.count >= 5, source.containsIgnoringCase(stem) { continue }
+                if word.hasSuffix("s"), source.containsIgnoringCase(String(word.dropLast())) { continue }
+                report(word)
             }
         }
         guard !missing.isEmpty else { return Checked(text: answer, missing: []) }
@@ -165,6 +182,34 @@ public enum OwlGrounding {
         }
         let list = missing.prefix(5).map(shownForm).joined(separator: ", ") + (missing.count > 5 ? ", …" : "")
         return Checked(text: answer.trimmingCharacters(in: .newlines) + "\n\n(\(notePrefix) \(list).)", missing: missing)
+    }
+
+    private static let approximators = ["about", "around", "roughly", "approximately", "approx", "nearly", "almost", "over", "under",
+                                        "some", "circa", "close to", "more than", "less than", "up to", "just over", "just under", "~"]
+    private static let magnitudes = ["%", "percent", "thousand", "million", "billion", "k ", "m "]
+
+    /// A figure the model rounded or derived rather than copied.
+    private static func isApproximate(_ ns: NSString, _ r: NSRange, digits: String) -> Bool {
+        // Three or more trailing zeros: a round figure (5,000; 20,000). "about 1,200" is caught below.
+        if digits.hasSuffix("000") { return true }
+        let after = ns.substring(with: NSRange(location: NSMaxRange(r), length: min(12, ns.length - NSMaxRange(r)))).lowercased()
+        if magnitudes.contains(where: { after.hasPrefix($0) || after.hasPrefix(" " + $0) }) { return true }
+        let before = ns.substring(with: NSRange(location: max(0, r.location - 16), length: min(16, r.location))).lowercased()
+        return approximators.contains { before.hasSuffix($0 + " ") || before.hasSuffix($0) }
+    }
+
+    /// A capitalized word inside a title-case run ("Key Points", "Main Themes") that starts a sentence or heading.
+    private static func inTitleRun(_ ns: NSString, _ at: Int) -> Bool {
+        var i = at
+        while true {
+            // Back over one space to the word before.
+            guard i >= 2, ns.character(at: i - 1) == 0x20 else { return false }
+            var j = i - 1
+            while j > 0, let u = UnicodeScalar(ns.character(at: j - 1)), CharacterSet.letters.contains(u) || u == "'" { j -= 1 }
+            guard j < i - 1, let first = UnicodeScalar(ns.character(at: j)), CharacterSet.uppercaseLetters.contains(first) else { return false }
+            if startsSentence(ns, j) { return true }
+            i = j
+        }
     }
 
     /// Whether the word at `at` begins a sentence, a line or a list item.

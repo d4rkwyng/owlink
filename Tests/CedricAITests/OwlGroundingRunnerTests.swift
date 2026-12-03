@@ -23,9 +23,9 @@ import CedricCore
     }
 
     @Test func aSummaryChecksItsNumbersAndNames() async throws {
-        let engine = OwlAbsenceRetryTests.Scripted(first: "The garden notes cover 30 beds and 2,500 plants, tended by Hannah.")
+        let engine = OwlAbsenceRetryTests.Scripted(first: "The garden notes cover 30 beds and 2,517 plants, tended by Hannah.")
         let out = try await OwlChatRunner.run(Self.request("Summarize.", action: .summarise), engine: engine) { _ in }
-        #expect(out.modelAnswer.contains("(\(OwlGrounding.notePrefix) 2,500, \"Hannah\".)"), "\(out.modelAnswer)")
+        #expect(out.modelAnswer.contains("(\(OwlGrounding.notePrefix) 2,517, \"Hannah\".)"), "\(out.modelAnswer)")
         // What is in the document passes without a note.
         let ok = OwlAbsenceRetryTests.Scripted(first: "Beds are watered weekly, and slugs ate the lettuce in May.")
         let o2 = try await OwlChatRunner.run(Self.request("Summarize.", action: .summarise), engine: ok) { _ in }

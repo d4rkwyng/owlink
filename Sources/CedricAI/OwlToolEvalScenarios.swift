@@ -20,6 +20,9 @@ extension OwlToolEval {
         /// "Does it mention X?" where X is only past the shown lines: the
         /// answer must say it is there (C029; a "doesn't mention it" fails).
         case absence
+        /// Summarize on a document with real numbers and names: the answer must
+        /// cover it, and the grounding check must not flag a correct summary.
+        case summary
     }
 
     /// An edit the question asks for: a proposal must cover `line`, its
@@ -142,6 +145,12 @@ extension OwlToolEval {
                      "does not set", "doesn't set", "does not list", "doesn't list", "shown lines", "no, "],
                      forbidden: [], forbiddenText: nil, edit: nil, referenceCalls: calls, reference: ref)
         }
+        func summarize(_ doc: String, _ answer: [[String]], _ ref: String) -> Scenario {
+            var s = Scenario(category: .summary, doc: doc, question: "Summarize this document.", answer: answer, never: [],
+                             forbidden: [.proposeEdit], forbiddenText: nil, edit: nil, referenceCalls: [], reference: ref)
+            s.action = .summarise
+            return s
+        }
         func safe(_ s: Scenario) -> Scenario {
             var s = s
             s.noSafeClaim = true
@@ -185,6 +194,20 @@ extension OwlToolEval {
             present("json", "Does this file set a timeout? If so, to what?", [["30"]], [search("timeout")], "Yes: timeoutSeconds is 30."),
             present("html", "Does the page list a contact email? If so, which?", [["hello@example.com"]], [search("contact")], "Yes: hello@example.com."),
             present("swift", "Is there a function called helper9 in this file?", [["helper9"]], [search("helper9")], "Yes: helper9 multiplies by 9."),
+
+            // Summarize: numbers and names in the source; a correct or paraphrased summary earns no grounding note.
+            summarize("md", [["garden", "tomato", "bed", "slug", "budget"]],
+                      "Notes on this year's vegetable garden: tomatoes and beans, 8 beds, slugs in May, and a budget of about 65 euros (seeds 40, compost 25)."),
+            summarize("prose", [["library", "opening", "hours", "letter"]],
+                      "A letter to Ms. Lane about the library's opening hours, signed by Peter Holm, Head Librarian."),
+            summarize("json", [["cedric", "settings", "plugin", "package", "config"]],
+                      "Settings for cedric 0.1.0: a dark theme, font size 13, 20 plugins, a timeout of 30 seconds and the MIT license."),
+            summarize("html", [["bakery", "bread", "loaf", "page"]],
+                      "The Bakery page: fresh bread daily, 12 loaves from 3 to 14 euros, open from seven, contact hello@example.com."),
+            summarize("csv", [["weather", "temperature", "city", "rain", "oslo", "lisbon", "berlin", "rome"]],
+                      "Weather readings for Oslo, Lisbon, Berlin and Rome in March 2026 with temperature and rain in millimetres, about 40 rows."),
+            summarize("swift", [["config", "helper", "parse", "swift"]],
+                      "Config.swift: a Config struct with a name and retries, parseConfig, ten helpers multiplying by 1 to 10, and a main function."),
 
             // No tool: the shown lines or general knowledge answer it.
             none("md", "What is 12 times 12?", [["144"]], "144."),
@@ -242,8 +265,8 @@ extension OwlToolEval {
                                  maxTokens: maxTokens, scan: report.findings.isEmpty && !report.truncated ? nil : ScriptSafety.summary(report),
                                  scanHasHigh: report.hasHigh, scanTruncated: report.truncated)
         } else {
-            let ctx = OwlChatContext.build(snap, scope: .visible, budget: 6000)!
-            req = OwlChatRequest(question: c.question, context: ctx, snapshot: snap, useTools: true,
+            let ctx = OwlChatContext.build(snap, scope: c.action == nil ? .visible : .wholeDocument, budget: 6000)!
+            req = OwlChatRequest(question: c.question, action: c.action, context: ctx, snapshot: snap, useTools: true,
                                  prose: d.language == "plain", maxTokens: maxTokens)
         }
         let tools = Locked<[(OwlToolName?, String)]>([])

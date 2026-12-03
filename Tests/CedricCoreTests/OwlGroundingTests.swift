@@ -50,8 +50,8 @@ import Testing
     @Test func summaryNumbersMustBeInTheSource() {
         let ok = OwlGrounding.check("Acme sold 4200 units in 2025 for 12.5 million euros.", source: Self.source, facts: true)
         #expect(!ok.changed, "\(ok.missing)")
-        let bad = OwlGrounding.check("Acme sold 5,100 units in 2025, and 4,2000 more.", source: Self.source, facts: true)
-        #expect(bad.missing == ["5,100", "4,2000"])
+        let bad = OwlGrounding.check("Acme sold 5,100 units in 2025, and 4,2001 more.", source: Self.source, facts: true)
+        #expect(bad.missing == ["5,100", "4,2001"])
         // Not for a typed question: numbers there may be computed.
         #expect(!OwlGrounding.check("Acme sold 5,100 units.", source: Self.source, facts: false).changed)
         // Single digits, list markers and cited lines are not facts.
@@ -76,5 +76,35 @@ import Testing
         let r = OwlGrounding.check(a, source: Self.source, facts: true)
         #expect(r.missing.count == 6)
         #expect(r.text.hasSuffix(", ….)"))
+    }
+
+    // Summaries that paraphrase must not earn a note (HK-47's condition): every answer here is right.
+    static let report = OwlGrounding.Source(["""
+        # Case report
+        Dr. Smith reported 1,187 cases in Norway during March.
+        St. Olaf Hospital treated 62 patients; the Smith team also met Anne-Marie Dupont.
+        Revenue was 1 187 euros.
+        """, "Summarize this document."])
+    static let faithful = [
+        "Dr. Smith reported 1,187 cases in Norway.",
+        "About 1,200 cases were reported by Smith in Norway.",
+        "Roughly 1,200 cases, around 1.2 thousand, were reported; nearly 40% were treated at St. Olaf Hospital.",
+        "The Norwegian report by Professor Smith lists 62 patients.",
+        "Smith's team and the Smiths' report: St. Olaf Hospital's 62 patients met Anne-Marie Dupont.",
+        "## Key Findings\n**Main Themes**: cases in Norway.\n- Over 1,000 cases\n- 62 patients",
+        "Revenue was 1,187 euros, as the report says.",
+        "Mr. Smith, Ms. Dupont and the doctor met in March, in Norway.",
+    ]
+
+    @Test func paraphrasedSummariesGetNoNote() {
+        for a in Self.faithful {
+            let r = OwlGrounding.check(a, source: Self.report, facts: true)
+            #expect(!r.changed, "\(a) -> \(r.missing)")
+        }
+    }
+
+    @Test func aMadeUpFigureOrNameInTheSameSummariesIsStillFlagged() {
+        #expect(OwlGrounding.check("Dr. Smith reported 1,417 cases in Norway.", source: Self.report, facts: true).missing == ["1,417"])
+        #expect(OwlGrounding.check("Dr. Smith met Hannah Brandt in Norway.", source: Self.report, facts: true).missing == ["Hannah", "Brandt"])
     }
 }
