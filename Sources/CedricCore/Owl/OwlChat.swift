@@ -33,7 +33,10 @@ public enum OwlJSON: Sendable, Equatable {
     public var any: Any {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n.rounded() == n && abs(n) < 1e15 ? Int(n) as Any : n as Any
+        case .number(let n):
+            // JSON has no NaN or infinity, and JSONSerialization raises on them: null instead.
+            guard n.isFinite else { return NSNull() }
+            return n.rounded() == n && abs(n) < 1e15 ? Int(n) as Any : n as Any
         case .bool(let b): return b
         case .null: return NSNull()
         case .array(let a): return a.map(\.any)
@@ -64,10 +67,15 @@ public enum OwlJSON: Sendable, Equatable {
         return nil
     }
 
+    /// Below this a whole `Double` converts to `Int` (Int.max is 9.22e18).
+    private static let largestExactInt = 9.0e18
+
     public var string: String? {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n.rounded() == n ? String(Int(n)) : String(n)
+        case .number(let n):
+            // `Int(n)` traps outside Int's range (1e300 from a model or server), and for NaN and infinity.
+            return n.isFinite && n.rounded() == n && abs(n) < Self.largestExactInt ? String(Int(n)) : String(n)
         case .bool(let b): return b ? "true" : "false"
         default: return nil
         }

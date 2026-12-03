@@ -888,7 +888,9 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.webView(webView, didFail: navigation, withError: error)
     }
 
-    fileprivate func scrolledByUser(_ line: Double) { if isHome { onScrolledToLine?(line) } }
+    /// A line the page reports (from a block's `data-line`, which the
+    /// document's own text can set to anything): a number or nothing.
+    fileprivate func scrolledByUser(_ line: Double) { if isHome, line.isFinite { onScrolledToLine?(line) } }
 
     // The first load is ours; a link within the page scrolls it; any other
     // click goes to `onLink` as a PreviewLinkAction (nothing is ever
