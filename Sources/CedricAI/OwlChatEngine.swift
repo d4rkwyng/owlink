@@ -606,7 +606,10 @@ public enum OwlChatRunner {
         let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
         if !rest.isEmpty { onEvent(.text(rest)) }
         var proposals = toolbox.proposals
-        if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let block = fencedBlock(answer),
+        if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
+           // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
+           // no card (Apply would delete the rest).
+           OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
            var p = OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
                                          reason: "", in: req.snapshot) {
             // No tool loop to retry in: validated and marked directly.
@@ -654,14 +657,18 @@ public enum OwlChatRunner {
     }
 
     /// The first ``` block's body.
-    public static func fencedBlock(_ text: String) -> String? {
+    public static func fencedBlock(_ text: String) -> String? { fencedBlockInfo(text)?.body }
+
+    /// The first fenced block: its info string ("swift") and body.
+    public static func fencedBlockInfo(_ text: String) -> (tag: String, body: String)? {
         guard let open = text.range(of: "```") else { return nil }
         guard let nl = text[open.upperBound...].firstIndex(of: "\n") else { return nil }
+        let tag = String(text[open.upperBound..<nl]).trimmingCharacters(in: .whitespaces)
         let body = text[text.index(after: nl)...]
         guard let close = body.range(of: "```") else { return nil }
         var s = String(body[..<close.lowerBound])
         if s.hasSuffix("\n") { s.removeLast() }
-        return s
+        return (tag, s)
     }
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
