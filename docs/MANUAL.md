@@ -63,10 +63,10 @@ go to the Trash too, when it is somewhere Owlink can write to: this is a
 tidy-up, so if it can't, the copy just stays where it is. A disk image is
 left alone. **Not Now** asks again next time; tick **Don't ask again** with Not Now to stop asking.
 
-Owlink checks for a new version
-about once a day and asks before installing it (Owlink › Check for
-Updates… checks now; Settings › General › Automatically check for updates
-turns the daily check off). Only updates signed with Owlink's key are
+On first launch Owlink asks whether to
+check for a new version automatically. If you say yes, it checks about once
+a day and asks before installing it (Owlink › Check for Updates… checks now;
+Settings › General › Automatically check for updates changes your answer). Only updates signed with Owlink's key are
 accepted. `brew upgrade` (or a new download) works too.
 
 ## Tabs, files and sessions
@@ -1620,9 +1620,10 @@ folder and passes it along; Owlink deletes it when that file's tab closes
 ## Privacy and what stays on this Mac
 
 The AI engines run on this Mac or a server on your own network, never
-the cloud. Owlink has no accounts or analytics. About once a day it asks
-`https://owlink.app/appcast.xml` whether there is a new version (turn that
-off in Settings › General › Automatically check for updates); it accepts
+the cloud. Owlink has no accounts or analytics. If you said yes to
+automatic update checks (it asks on first launch), about once a day it asks
+`https://owlink.app/appcast.xml` whether there is a new version (change that
+in Settings › General › Automatically check for updates); it accepts
 only an update signed with Owlink's key, and asks before installing it.
 What Owlink keeps on this Mac, all under
 `~/Library/Application Support/Cedric/` (owner-only, 0700; files 0600):

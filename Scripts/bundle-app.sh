@@ -42,7 +42,8 @@
 # https://owlink.app/appcast.xml and the EdDSA PUBLIC key, base64; never
 # the private one), unless CEDRIC_SPARKLE_FEED_URL / CEDRIC_SPARKLE_PUBLIC_KEY
 # are set to something else (a test build, a key rotation). Automatic checks
-# are on (SUEnableAutomaticChecks, about once a day); installing always
+# are asked about on first launch (SUEnableAutomaticChecks is deliberately not
+# in Info.plist: UpdateCheckPolicy); installing always
 # asks (SUAutomaticallyUpdate false). A --release build embeds
 # Sparkle.framework (signed inside out, below) and its updater is on; a
 # check build doesn't embed it, and its app never loads Sparkle or updates
@@ -287,8 +288,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <false/>
     <!-- Updates (Sparkle 2, docs/updates.md). Feed and EdDSA public key:
          Owlink's committed ones (Scripts/sparkle-defaults.sh) unless overridden
-         at build time. Signed feed and signed updates only; automatic checks on
-         (about once a day), never installs without asking. -->
+         at build time. Signed feed and signed updates only; automatic checks asked
+         on first launch (UpdateCheckPolicy), never installs without asking. -->
     <key>SUFeedURL</key>
     <string>$SPARKLE_FEED</string>
     <key>SUPublicEDKey</key>
@@ -296,8 +297,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>SURequireSignedFeed</key>
     <true/>
     <key>SUVerifyUpdateBeforeExtraction</key>
-    <true/>
-    <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUAutomaticallyUpdate</key>
     <false/>
