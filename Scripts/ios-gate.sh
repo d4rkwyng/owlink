@@ -172,9 +172,20 @@ KEYTARGET=OwlinkUITests-keys
 #   pairs  after the 4-way phase, two devices at a time on the gate devices.
 #   serial after the 4-way phase, one device at a time.
 KEY_LAYOUT=${GATE_KEY_LAYOUT:-lane}
+# GATE_KEY_LANES (default 1): how many lanes; devices are dealt out to them in turn.
+# Each lane is serial inside, and each device has its own gate-key-* simulator.
 run_key_lane() {
-    local d kname kudid
+    local lane=$1 i=0 d kname kudid n
+    # Start after the snapshot tests: in run A (lane started with them, 5 simulators busy) one
+    # snapshot test (testRefreshThisDocumentKeepsScrollHistoryAndDrawDiagrams, a WKWebView
+    # scroll restore, 30 s timeout) failed on the mini; it passed 30 of 30 alone.
+    for n in $(seq 1 240); do
+        [ "$(ls "$RUN"/*-OwlinkSnapshotTests.exit 2>/dev/null | wc -l | tr -d ' ')" -ge "$(echo $DEVICES | wc -w | tr -d ' ')" ] && break
+        sleep 10
+    done
     for d in $DEVICES; do
+        i=$((i + 1))
+        [ $(( (i - 1) % ${GATE_KEY_LANES:-1} )) = "$lane" ] || continue
         kname=gate-key-${d#gate-}
         kudid=$(gate_udid "$kname") || { echo "couldn't find or create $kname" > "$RUN/$d-$KEYTARGET.log"; echo 1 > "$RUN/$d-$KEYTARGET.exit"; continue; }
         echo "== key lane: $kname ($kudid) for $d"
@@ -196,7 +207,10 @@ for d in $DEVICES; do
     echo "== $d ($udid): fresh boot, AXe, $TARGETS"
     if [ -n "${GATE_SERIAL:-}" ]; then run_device "$d" "$udid"; else run_device "$d" "$udid" & fi
 done
-[ "$KEY_LAYOUT" = lane ] && { echo "== key-event UI tests: own lane (gate-key-* simulators), alongside"; run_key_lane & }
+if [ "$KEY_LAYOUT" = lane ]; then
+    echo "== key-event UI tests: ${GATE_KEY_LANES:-1} lane(s) of their own (gate-key-* simulators), alongside"
+    for lane in $(seq 0 $(( ${GATE_KEY_LANES:-1} - 1 ))); do run_key_lane "$lane" & done
+fi
 wait
 # 2b. The key-event UI tests (see KEY_TESTS and GATE_KEY_LAYOUT).
 case $KEY_LAYOUT in
