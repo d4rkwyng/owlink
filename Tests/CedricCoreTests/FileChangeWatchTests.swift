@@ -214,4 +214,52 @@ import Testing
         await wait(0.4)
         #expect(fired == 1)
     }
+
+    /// A write that lands after init but before the off-main open completes
+    /// is reported once arming finishes (the open is held on a suspended queue).
+    @Test func aWriteBeforeArmingCompletesIsReportedOnceArmed() async throws {
+        let u = try tempFile()
+        let known = DiskStamp.of(u)
+        let q = DispatchQueue(label: "test.hold")
+        q.suspend()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5, openQueue: q, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        try append(u, "while the open was held\n")
+        #expect(!w.isArmed)
+        q.resume()
+        await untilArmed(w)
+        await wait(0.5)
+        #expect(fired == 1)
+    }
+
+    @Test func aRetargetWithAWriteBeforeArmingIsReportedOnceArmed() async throws {
+        let a = try tempFile(), b = try tempFile()
+        let known = DiskStamp.of(b)
+        let q = DispatchQueue(label: "test.hold2")
+        var fired = 0
+        let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5, openQueue: q, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        await wait(0.2)
+        fired = 0
+        q.suspend()
+        w.retarget(b)
+        try append(b, "x\n")
+        q.resume()
+        await untilArmed(w)
+        await wait(0.5)
+        #expect(fired == 1)
+    }
+
+    @Test func anUntouchedFileReportsNoChangeWhenArmed() async throws {
+        let u = try tempFile()
+        let known = DiskStamp.of(u)
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5, knownStamp: { known }) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        await wait(0.6)
+        #expect(fired == 0)
+    }
 }

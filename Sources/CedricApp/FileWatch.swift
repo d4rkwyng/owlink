@@ -17,7 +17,7 @@ extension EditorWindowController {
             return
         }
         if let w = fileWatch { w.retarget(url); return }
-        fileWatch = FileChangeWatch(url: url) { [weak self] in self?.fileWatchFired() }
+        fileWatch = FileChangeWatch(url: url, knownStamp: { [weak self] in self?.doc.diskStamp }) { [weak self] in self?.fileWatchFired() }
     }
 
     private func fileWatchFired() {

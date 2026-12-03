@@ -40,6 +40,12 @@ public final class FileChangeWatch {
     public private(set) var url: URL
     private var coalescer: ChangeCoalescer
     private let onChange: @MainActor () -> Void
+    /// The document's last-known disk state. When an open completes, the
+    /// file's state (`fstat` of the new descriptor, once its source runs) is compared with this by
+    /// `DiskStamp.changed`, the comparison the window-key check uses; a
+    /// difference means a write landed before the watch was armed (the
+    /// off-main open leaves that window), and the callback runs once.
+    private let knownStamp: (@MainActor () -> DiskStamp?)?
     private var source: DispatchSourceFileSystemObject?
     private var fireItem: DispatchWorkItem?
     private var rearmItem: DispatchWorkItem?
@@ -52,8 +58,11 @@ public final class FileChangeWatch {
     public private(set) static var openDescriptors = 0
     public private(set) static var liveWatches = 0
 
-    public init(url: URL, debounce: TimeInterval = 0.25, maxWait: TimeInterval = 1.0, onChange: @escaping @MainActor () -> Void) {
+    public init(url: URL, debounce: TimeInterval = 0.25, maxWait: TimeInterval = 1.0, openQueue: DispatchQueue? = nil,
+                knownStamp: (@MainActor () -> DiskStamp?)? = nil, onChange: @escaping @MainActor () -> Void) {
         self.url = url
+        self.knownStamp = knownStamp
+        self.openQueue = openQueue ?? DispatchQueue(label: "owlink.filewatch.open", qos: .utility)
         self.coalescer = ChangeCoalescer(debounce: debounce, maxWait: maxWait)
         self.onChange = onChange
         Self.liveWatches += 1
@@ -102,7 +111,8 @@ public final class FileChangeWatch {
     /// hung mount), so they run on this watch's own serial queue, never on the
     /// main thread and never on the cooperative pool; the result comes back on
     /// main. A watch whose open hangs ties up only its own queue's thread.
-    private let openQueue = DispatchQueue(label: "owlink.filewatch.open", qos: .utility)
+    /// (A test can pass its own queue to hold the open.)
+    private let openQueue: DispatchQueue
     /// An open is in flight; bumped by `retarget` so a stale result is closed.
     private var opening = false
     private var openGeneration = 0
@@ -166,7 +176,18 @@ public final class FileChangeWatch {
         source = s
         s.resume()
         rearmDelay = 0.1
-        if fromRearm { schedule() }   // it is back: check it
+        if fromRearm { schedule(); return }   // it is back: check it
+        // First arm or after a retarget: was it written while the open was in
+        // flight? The state is read from the descriptor AFTER the source is
+        // resumed, so a write before this line is seen here and one after it
+        // is an event (a stamp taken at open time would leave a gap between
+        // the open and the resume). fstat on a descriptor that is already
+        // open is a local metadata read, not a path lookup: the open is what
+        // can block.
+        if let known = knownStamp?() {
+            var st = Darwin.stat()
+            if fstat(fd, &st) == 0, DiskStamp.changed(known: known, current: DiskStamp(st)) { schedule() }
+        }
     }
 
     /// Looks at the path again soon (the new file is usually there within ms).

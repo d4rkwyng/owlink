@@ -157,11 +157,6 @@ extension DevChecks {
             try? FileManager.default.moveItem(at: movedURL, to: new)
             moved.doc.fileURL = new   // what folderItemRenamed does
             expect(moved.fileWatch?.url == new, "moved: the watch is on the new path", moved.fileWatch?.url.path ?? "none")
-        })
-        // The open of the new path runs off the main thread: the watch is armed a moment after the retarget.
-        steps.append(waitFor("moved: the watch is armed on the new path", 3) { moved.fileWatch?.isArmed == true })
-        steps.append(sync {
-            let new = movedURL.deletingLastPathComponent().appendingPathComponent("moved-renamed.txt")
             otherProcess("printf 'after\\n' >> \"$1\"", new.path)
         })
         steps.append(waitFor("moved: a change at the new path reloads the tab", 3) { moved.text == "before\nafter\n" })
