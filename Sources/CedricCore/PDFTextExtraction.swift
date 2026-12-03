@@ -2,6 +2,9 @@ import Foundation
 #if canImport(PDFKit)
 import PDFKit
 #endif
+#if canImport(Vision)
+import Vision
+#endif
 
 /// Why "Open as Text" on a PDF produced what it did. Kept apart so the
 /// message can say "scanned" for a PDF that read fine but has no text layer,
@@ -17,6 +20,23 @@ public enum PDFTextOutcome: Equatable, Sendable {
     case noPages
     /// Pages, but nothing to select: typically a scan (pages are images).
     case noTextLayer
+    /// A scan whose pages were read by on-device text recognition.
+    case recognised(RecognisedPDFText)
+    /// A scan that recognition found no text on.
+    case nothingRecognised
+    /// The task was cancelled before recognition finished.
+    case cancelled
+}
+
+/// Text recognised (not read from a text layer) on the pages of a scanned PDF.
+public struct RecognisedPDFText: Equatable, Sendable {
+    public let text: String
+    /// Pages that were recognised: the first `pagesRead` pages of the file.
+    public let pagesRead: Int
+    /// Pages in the file.
+    public let pageCount: Int
+    /// True when the page cap stopped recognition before the last page.
+    public var truncated: Bool { pagesRead < pageCount }
 }
 
 public enum PDFTextExtraction {
@@ -49,4 +69,114 @@ public enum PDFTextExtraction {
         return classify(loaded: doc != nil, isLocked: doc?.isLocked ?? false, pageCount: doc?.pageCount ?? 0, string: doc?.string)
     }
 #endif
+
+#if canImport(PDFKit) && canImport(Vision)
+    /// Pages recognised at most, so a huge scan can't run for ever.
+    public static let maxRecognisedPages = 200
+    /// Longest side, and total pixels, of a rendered page, so a poster-sized
+    /// page can't use unbounded memory.
+    static let maxRenderSide: CGFloat = 4096
+    static let maxRenderPixels: CGFloat = 16_000_000
+
+    /// Like `extract`, but a PDF with no text layer is recognised on device
+    /// with Vision instead of being reported as a scan. A file with a text
+    /// layer, a locked or an unreadable one gives the same outcome as `extract`.
+    ///
+    /// `progress(done, total)` is called before each page starts (`done`
+    /// pages are finished of `total` to read, the cap applied). Cancelling
+    /// the task stops between pages and returns `.cancelled`. Recognition
+    /// blocks its thread, so call this from a background task.
+    public static func extractRecognising(
+        url: URL,
+        maxPages: Int = maxRecognisedPages,
+        progress: @Sendable (Int, Int) -> Void = { _, _ in }
+    ) async -> PDFTextOutcome {
+        var data: Data?
+        var coordError: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            data = try? Data(contentsOf: readURL, options: .mappedIfSafe)
+        }
+        if coordError != nil { data = try? Data(contentsOf: url, options: .mappedIfSafe) }
+        let doc = data.flatMap { PDFDocument(data: $0) }
+        let first = classify(loaded: doc != nil, isLocked: doc?.isLocked ?? false, pageCount: doc?.pageCount ?? 0, string: doc?.string)
+        guard first == .noTextLayer, let doc else { return first }
+        return await recognise(doc, maxPages: maxPages, progress: progress)
+    }
+
+    static func recognise(_ doc: PDFDocument, maxPages: Int, progress: @Sendable (Int, Int) -> Void) async -> PDFTextOutcome {
+        // One serial queue per scan: its pages run one at a time, and a
+        // second file's scan (or a cancelled one) never waits behind it.
+        let queue = DispatchQueue(label: "owlink.pdf-recognition", qos: .userInitiated)
+        let total = min(doc.pageCount, max(maxPages, 1))
+        var pages: [String] = []
+        for i in 0..<total {
+            if Task.isCancelled { return .cancelled }
+            progress(i, total)
+            pages.append(await recognisePage(doc, at: i, on: queue))
+            await Task.yield()
+        }
+        if Task.isCancelled { return .cancelled }
+        progress(total, total)
+        let joined = pages.joined(separator: "\n\n")
+        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .nothingRecognised }
+        return .recognised(RecognisedPDFText(text: PDFText.normalize(joined), pagesRead: total, pageCount: doc.pageCount))
+    }
+
+    /// One page rendered and recognised on a GCD queue. Rendering and Vision
+    /// block their thread for up to seconds; doing that on Swift's
+    /// cooperative pool (a handful of threads, three on a CI runner) starved
+    /// every other task, and several scans at once deadlocked the process.
+    static func recognisePage(_ doc: PDFDocument, at index: Int, on queue: DispatchQueue) async -> String {
+        let box = UncheckedSendableBox(doc)
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                // Each page's bitmap (up to 64 MB) and Vision's buffers are
+                // autoreleased; drain them per page so a long scan stays flat.
+                let text: String = autoreleasepool {
+                    guard let page = box.value.page(at: index), let image = render(page) else { return "" }
+                    return recognise(image)
+                }
+                continuation.resume(returning: text)
+            }
+        }
+    }
+
+    /// The page on white at about 2x, scaled down to stay within the pixel caps.
+    static func render(_ page: PDFPage) -> CGImage? {
+        guard let ref = page.pageRef else { return nil }
+        var box = ref.getBoxRect(.cropBox)
+        if ref.rotationAngle % 180 != 0 { box = CGRect(x: 0, y: 0, width: box.height, height: box.width) }
+        guard box.width > 0, box.height > 0 else { return nil }
+        var scale: CGFloat = 2
+        scale = min(scale, maxRenderSide / max(box.width, box.height))
+        scale = min(scale, (maxRenderPixels / (box.width * box.height)).squareRoot())
+        let w = max(Int((box.width * scale).rounded()), 1), h = max(Int((box.height * scale).rounded()), 1)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let target = CGRect(x: 0, y: 0, width: w, height: h)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(target)
+        ctx.concatenate(ref.getDrawingTransform(.cropBox, rect: target, rotate: 0, preserveAspectRatio: true))
+        ctx.drawPDFPage(ref)
+        return ctx.makeImage()
+    }
+
+    /// One page's lines, top to bottom as Vision reports them.
+    static func recognise(_ image: CGImage) -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch { return "" }
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+#endif
+}
+
+/// PDFDocument isn't Sendable; one document is only read from one page
+/// job at a time (the loop awaits each page before the next).
+private final class UncheckedSendableBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }
