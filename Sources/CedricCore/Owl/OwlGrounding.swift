@@ -148,7 +148,7 @@ public enum OwlGrounding {
     /// `facts`, the numbers and names) that `source` doesn't hold. `ignoring`
     /// are strings that are not claims (the file name, the language).
     public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = [], codeDocument: Bool = false) -> Checked {
-        guard !answer.isEmpty, !answer.contains(notePrefix) else { return Checked(text: answer, missing: []) }
+        guard !answer.isEmpty, !answer.contains(notePrefix), !answer.contains(suggestedPrefix) else { return Checked(text: answer, missing: []) }
         let ns = answer as NSString
         let all = NSRange(location: 0, length: ns.length)
         // Code blocks the model writes are its own, not quotes of the document.
@@ -157,6 +157,7 @@ public enum OwlGrounding {
         var missing: [String] = []
         var seen = Set<String>()
         func report(_ s: String) { if seen.insert(s.lowercased()).inserted { missing.append(s) } }
+        var suggested: [String] = []
         var claimed: [(NSRange, String)] = []
         for m in quoted.matches(in: answer, range: all) where !inFence(m.range) {
             let g = (1...3).map { m.range(at: $0) }.first { $0.location != NSNotFound }!
@@ -166,9 +167,14 @@ public enum OwlGrounding {
             span = span.trimmingCharacters(in: .whitespaces)
             guard span.count >= 12 else { continue }
             claimed.append((m.range, span))
-            // `…` holding code is something the model suggests, not a quote of the document.
-            if m.range(at: 1).location != NSNotFound, codeLike.firstMatch(in: span, range: NSRange(location: 0, length: (span as NSString).length)) != nil { continue }
-            if !source.contains(span), !source.contains(Source.straight(span)), !source.containsLoosely(span) { report(span) }
+            // A code-like backtick span is code the model wrote. In a prose document it is its own suggestion
+            // and is not checked. In a code document it is checked: no flag when the document holds it; "Not found"
+            // when its sentence says it is the document's (`attributed`); else a softer "suggested" label.
+            let code = m.range(at: 1).location != NSNotFound
+                && codeLike.firstMatch(in: span, range: NSRange(location: 0, length: (span as NSString).length)) != nil
+            if code, !codeDocument { continue }
+            if source.contains(span) || source.contains(Source.straight(span)) || source.containsLoosely(span) { continue }
+            if code, !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
         }
         if facts {
             let cited = OwlCitations.find(answer).map(\.range)
@@ -209,12 +215,39 @@ public enum OwlGrounding {
                 report(word)
             }
         }
-        guard !missing.isEmpty else { return Checked(text: answer, missing: []) }
+        guard !missing.isEmpty || !suggested.isEmpty else { return Checked(text: answer, missing: []) }
         func shownForm(_ m: String) -> String {
             m.count > 60 ? "\"\(m.prefix(57))…\"" : m.allSatisfy({ $0.isNumber || ",.".contains($0) }) ? m : "\"\(m)\""
         }
-        let list = missing.prefix(5).map(shownForm).joined(separator: ", ") + (missing.count > 5 ? ", …" : "")
-        return Checked(text: answer.trimmingCharacters(in: .newlines) + "\n\n(\(notePrefix) \(list).)", missing: missing)
+        func listed(_ items: [String]) -> String { items.prefix(5).map(shownForm).joined(separator: ", ") + (items.count > 5 ? ", …" : "") }
+        var out = answer.trimmingCharacters(in: .newlines)
+        if !missing.isEmpty { out += "\n\n(\(notePrefix) \(listed(missing)).)" }
+        if !suggested.isEmpty { out += "\n\n(\(suggestedPrefix) \(listed(suggested)).)" }
+        return Checked(text: out, missing: missing, suggested: suggested)
+    }
+
+    // Phrases that make a sentence a claim about the document ("the code says", "is defined as"). Kept
+    // short on purpose: anything else about a span that is not in the document is only a suggestion.
+    private static let attribution = try! NSRegularExpression(
+        pattern: #"\bthe (?:code|document|file|script|text|source) (?:says|does|sets|defines|declares|reads|has)\b|\b(?:is|are) (?:defined|declared|set) (?:as|to)\b"#,
+        options: [.caseInsensitive])
+
+    /// The sentence holding `r` cites a line ("line 40", "lines 3–5": whatever `OwlCitations` reads) or uses
+    /// an attribution phrase. A sentence ends at a newline or at . ! ? followed by white space.
+    private static func attributed(_ ns: NSString, _ r: NSRange) -> Bool {
+        func ends(_ i: Int) -> Bool {
+            let c = ns.character(at: i)
+            if c == 0x0A || c == 0x0D { return true }
+            guard c == 0x2E || c == 0x21 || c == 0x3F else { return false }
+            return i + 1 >= ns.length || [0x20, 0x09, 0x0A, 0x0D].contains(ns.character(at: i + 1))
+        }
+        var a = r.location
+        while a > 0, !ends(a - 1) { a -= 1 }
+        var b = NSMaxRange(r)
+        while b < ns.length, !ends(b) { b += 1 }
+        let sentence = ns.substring(with: NSRange(location: a, length: b - a))
+        return !OwlCitations.find(sentence).isEmpty
+            || attribution.firstMatch(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length)) != nil
     }
 
     private static let approximators = ["about", "around", "roughly", "approximately", "approx", "nearly", "almost", "over", "under",

@@ -671,7 +671,8 @@ public enum OwlChatRunner {
             // Quotes, and in a summary numbers and names, must be in what the
             // model was given; a miss is listed after the answer (`OwlGrounding`).
             shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,
-                                       ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""]).text
+                                       ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""],
+                                       codeDocument: !req.prose).text
         }
         // The coverage note shown while it streamed stays with the answer;
         // an engine that wrote nothing through onText still gets it.
