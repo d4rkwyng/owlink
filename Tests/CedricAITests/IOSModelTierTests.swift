@@ -5,7 +5,7 @@ import Testing
 /// The three small models added for iOS, with literal values from the
 /// Hugging Face API (size and LFS sha256) and the files hashed locally.
 @Suite struct IOSModelTierCatalogTests {
-    let catalog = ModelCatalog.bundled()!
+    let catalog = ModelCatalog.bundled(includingIOSOnly: true)!
     let gib: Int64 = 1_073_741_824
 
     @Test func qwen25Half() throws {
@@ -133,5 +133,89 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
         // Given physical memory, the share-of-RAM rule applies on every platform (16 GB: the 16K step; 2 GB: the floor).
         #expect(m.contextTokens(physicalMemory: 16 << 30) == 16_384)
         #expect(m.contextTokens(physicalMemory: 2 << 30) == 4_096)
+    }
+}
+
+@Suite struct IOSOnlyAndUnknownMemoryTests {
+    let full = ModelCatalog.bundled(includingIOSOnly: true)!
+    static let allEight = ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-3b-instruct-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
+                           "qwen2.5-coder-7b-instruct-q4_k_m", "qwen3-4b-q4_k_m",
+                           "qwen2.5-0.5b-instruct-q4_k_m", "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m"]
+    static let mac = Array(allEight.prefix(5))
+
+    @Test func theMacCatalogAndOfferHaveFiveModelsNoneIOSOnly() {
+        #expect(ModelCatalog.bundled(includingIOSOnly: false)!.models.map(\.id) == Self.mac)
+        #expect(full.offered(on: .mac).map(\.id) == Self.mac)
+        #expect(full.offers(on: .mac, budget: DeviceMemoryBudget(availableBytes: 0)).map(\.id) == Self.mac)
+    }
+
+    @Test func theFileHasEightAndExactlyTheThreeNewOnesAreIOSOnly() {
+        #expect(full.models.map(\.id) == Self.allEight)
+        #expect(full.models.filter { $0.iOSOnly == true }.map(\.id) == Array(Self.allEight.suffix(3)))
+        #expect(full.defaultModel?.id == "qwen3-4b-instruct-2507-q4_k_m")
+    }
+
+    @Test func bundledFollowsThePlatform() {
+        #if os(iOS)
+        #expect(ModelCatalog.bundled()!.models.map(\.id) == Self.allEight)
+        #else
+        #expect(ModelCatalog.bundled()!.models.map(\.id) == Self.mac)
+        #endif
+    }
+
+    @Test func kvGuessIsFortyKOnMacAndSeventyKOnIOS() throws {
+        #expect(ContextWindow.kvGuessBytesPerBillion(ios: false) == 40_960)
+        #expect(ContextWindow.kvGuessBytesPerBillion(ios: true) == 70_000)
+        var m = try #require(full.model(id: "qwen3-1.7b-q4_k_m"))
+        m.kvBytesPerToken = nil; m.parametersB = 2.0
+        #if os(iOS)
+        #expect(m.kvCacheBytesPerToken == 140_000)
+        #else
+        #expect(m.kvCacheBytesPerToken == 81_920)
+        #endif
+    }
+
+    @Test func aZeroReadingOnADeviceIsUnknownAndOnTheSimulatorIs45PercentOfPhysical() {
+        let device = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: false)
+        #expect(device == .unknown && device.isUnknown && device.availableLabel == "unknown")
+        let sim = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: true)
+        #expect(sim.availableBytes == 3_865_470_566 && !sim.isUnknown)
+        // A Mac's 64 GB is treated as a 6 GB phone.
+        #expect(DeviceMemoryBudget.budget(reading: 0, physicalMemory: 64 << 30, isSimulator: true).availableBytes == 2_899_102_924)
+        // A real reading always wins.
+        #expect(DeviceMemoryBudget.budget(reading: 5_000_000_000, physicalMemory: 8 << 30, isSimulator: false).availableBytes == 5_000_000_000)
+        #expect(DeviceMemoryBudget.budget(reading: 5_000_000_000, physicalMemory: 8 << 30, isSimulator: true).availableBytes == 5_000_000_000)
+    }
+
+    @Test func unknownOffersOnlyTheSmallestAndGreysOrHidesTheRest() {
+        let offers = full.offers(on: .iPhone, budget: .unknown)
+        #expect(offers.map(\.id) == ["qwen2.5-0.5b-instruct-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
+                                     "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m"])
+        #expect(offers.map(\.isGreyed) == [false, true, true, true])
+        #expect(offers[0].windowLabel == "4K window")
+        #expect(offers[1].reason == "Needs about 1.7 GB; this device did not report its memory limit, so only the smallest model is offered.")
+        #expect(full.recommended(on: .iPhone, budget: .unknown)?.id == "qwen2.5-0.5b-instruct-q4_k_m")
+    }
+
+    @Test func unknownLoadDecisionAllowsTheSmallestAndRefusesLargerWithAMessage() throws {
+        let small = try #require(full.model(id: "qwen2.5-0.5b-instruct-q4_k_m"))
+        let big = try #require(full.model(id: "qwen2.5-coder-1.5b-instruct-q4_k_m"))
+        #expect(DeviceMemoryBudget.loadDecision(for: small, current: .unknown) == .load(contextTokens: 4096))
+        #expect(DeviceMemoryBudget.loadDecision(for: big, current: .unknown)
+                == .refuse("This device did not report how much memory Owlink may use, so only the smallest model can load. Qwen2.5 Coder 1.5B needs about 1.7 GB. Pick Qwen2.5 0.5B."))
+    }
+
+    @Test func theGateWithAnUnknownReadingLoadsTheSmallestAndNeverLoadsALargerOne() async {
+        func run(_ file: String) async -> (GateSpyRuntime, BuiltInError?) {
+            let spy = GateSpyRuntime()
+            let gate = MemoryGatedRuntime(spy, measure: { .unknown })
+            do { _ = try await gate.load(modelAt: URL(fileURLWithPath: "/tmp/" + file)); return (spy, nil) }
+            catch { return (spy, error as? BuiltInError) }
+        }
+        let small = await run("qwen2.5-0.5b-instruct-q4_k_m.gguf")
+        #expect(small.0.loads == 1 && small.0.limit == 4096)
+        let big = await run("Qwen3-4B-Q4_K_M.gguf")
+        #expect(big.0.loads == 0)
+        #expect(big.1 == .loadFailed("This device did not report how much memory Owlink may use, so only the smallest model can load. Qwen3 4B needs about 3.4 GB. Pick Qwen2.5 0.5B."))
     }
 }

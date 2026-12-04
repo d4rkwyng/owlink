@@ -7,7 +7,7 @@ import Testing
 /// KV bytes per token; Qwen3 4B 2_497_281_120 with 147_456; Coder 7B
 /// 4_683_073_536 with 57_344; overhead 536_870_912.
 @Suite struct DeviceMemoryBudgetTests {
-    let catalog = ModelCatalog.bundled()!
+    let catalog = ModelCatalog.bundled(includingIOSOnly: true)!
     func model(_ id: String) -> BuiltInModel { catalog.model(id: id)! }
     var coder15: BuiltInModel { model("qwen2.5-coder-1.5b-instruct-q4_k_m") }
     var coder7: BuiltInModel { model("qwen2.5-coder-7b-instruct-q4_k_m") }
@@ -87,7 +87,8 @@ import Testing
 
     @Test func macListsEverythingNeverGreyed() {
         let offers = catalog.offers(on: .mac, budget: DeviceMemoryBudget(availableBytes: 0))
-        #expect(offers.count == 8)
+        #expect(offers.map(\.id) == ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-3b-instruct-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
+                                     "qwen2.5-coder-7b-instruct-q4_k_m", "qwen3-4b-q4_k_m"])
         #expect(offers.allSatisfy { !$0.isGreyed && $0.windowLabel == nil && $0.reason == nil })
     }
 }

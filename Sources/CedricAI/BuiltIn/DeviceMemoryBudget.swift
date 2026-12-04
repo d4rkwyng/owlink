@@ -18,8 +18,18 @@ import os
 public struct DeviceMemoryBudget: Equatable, Sendable {
     /// Bytes the app may still allocate, measured with no model resident.
     public let availableBytes: Int64
+    /// True when the device did not report a limit (`os_proc_available_memory()`
+    /// returned 0 on a real device). `availableBytes` is then only the
+    /// assumption that lets the smallest model, and nothing larger, run.
+    public let isUnknown: Bool
 
-    public init(availableBytes: Int64) { self.availableBytes = max(0, availableBytes) }
+    public init(availableBytes: Int64, isUnknown: Bool = false) {
+        self.availableBytes = max(0, availableBytes); self.isUnknown = isUnknown
+    }
+
+    /// What an unknown limit is treated as: enough for Qwen2.5 0.5B at a
+    /// 4K window (needs 1_438_136_792 bytes available), not for anything larger.
+    public static let unknown = DeviceMemoryBudget(availableBytes: 1_500_000_000, isUnknown: true)
 
     /// 75% of `availableBytes`: what weights, KV and overhead may take.
     public var usableBytes: Int64 { availableBytes / 4 * 3 }
@@ -70,21 +80,46 @@ public struct DeviceMemoryBudget: Equatable, Sendable {
     public static func loadDecision(for model: BuiltInModel, current: DeviceMemoryBudget) -> LoadDecision {
         if case .fits(let n?) = current.fit(for: model) { return .load(contextTokens: n) }
         let need = bytesNeeded(for: model, contextTokens: contextSteps.last!)
+        if current.isUnknown {
+            return .refuse("This device did not report how much memory Owlink may use, so only the smallest model can load. \(model.name) needs about \(gbUp(need)) GB. Pick Qwen2.5 0.5B.")
+        }
         return .refuse("Not enough memory for \(model.name): it needs about \(gbUp(need)) GB and Owlink can use about \(gbDown(current.usableBytes)) GB right now. Close other apps or pick a smaller model.")
     }
 
     /// The greyed row's reason.
     public func reason(needBytes: Int64) -> String {
-        "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
+        if isUnknown {
+            return "Needs about \(Self.gbUp(needBytes)) GB; this device did not report its memory limit, so only the smallest model is offered."
+        }
+        return "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
     }
 
     /// "Memory available to Owlink right now" for the Settings footer.
-    public var availableLabel: String { "\(Self.gbDown(availableBytes)) GB" }
+    public var availableLabel: String { isUnknown ? "unknown" : "\(Self.gbDown(availableBytes)) GB" }
 
-    /// Without a measurement (the Simulator reports 0): a conservative
-    /// share of physical memory. 4 GB gives 1.8 GB, 6 GB 2.7 GB, 8 GB 3.6 GB.
-    public static func fallback(physicalMemory: UInt64) -> DeviceMemoryBudget {
+    /// A conservative share of physical memory, for the Simulator only (it
+    /// reports 0). 4 GB gives 1.8 GB, 6 GB 2.7 GB, 8 GB 3.6 GB.
+    static func fallback(physicalMemory: UInt64) -> DeviceMemoryBudget {
         DeviceMemoryBudget(availableBytes: Int64(Double(physicalMemory) * 0.45))
+    }
+
+    /// True when compiled for the iOS Simulator.
+    public static var runningInSimulator: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// The budget for one `os_proc_available_memory()` reading. A reading
+    /// above 0 is the budget. A 0 on a device means unknown: the smallest
+    /// model only. A 0 on the Simulator (it always reports 0) uses 45% of
+    /// physical memory, treating the Simulator as a phone of at most 6 GB.
+    public static func budget(reading: Int64, physicalMemory: UInt64, isSimulator: Bool) -> DeviceMemoryBudget {
+        if reading > 0 { return DeviceMemoryBudget(availableBytes: reading) }
+        if isSimulator { return fallback(physicalMemory: min(physicalMemory, 6 << 30)) }
+        return .unknown
     }
 
     /// Measured now, so a resident model is already subtracted.
@@ -95,16 +130,9 @@ public struct DeviceMemoryBudget: Equatable, Sendable {
         let override = UserDefaults.standard.integer(forKey: "OwlinkAvailableMemoryMB")
         if override > 0 { return DeviceMemoryBudget(availableBytes: Int64(override) * 1_048_576) }
         #endif
-        let measured = Int64(os_proc_available_memory())
-        if measured > 0 { return DeviceMemoryBudget(availableBytes: measured) }
-        #if targetEnvironment(simulator)
-        // The Simulator reports the Mac's memory: treat it as a 6 GB phone.
-        return fallback(physicalMemory: min(physicalMemory, 6 << 30))
+        return budget(reading: Int64(os_proc_available_memory()), physicalMemory: physicalMemory, isSimulator: runningInSimulator)
         #else
-        return fallback(physicalMemory: physicalMemory)
-        #endif
-        #else
-        return fallback(physicalMemory: physicalMemory)
+        return .unknown   // a Mac does not use this budget
         #endif
     }
 
@@ -132,7 +160,7 @@ extension ModelCatalog {
     /// that is not hopeless on this device, the ones that run first, then
     /// the greyed ones. A Mac gets everything, none greyed.
     public func offers(on device: Device, budget: DeviceMemoryBudget) -> [ModelOffer] {
-        if device == .mac { return models.map { ModelOffer(model: $0, fit: .fits(contextTokens: nil), reason: nil) } }
+        if device == .mac { return models.filter { $0.iOSOnly != true }.map { ModelOffer(model: $0, fit: .fits(contextTokens: nil), reason: nil) } }
         var runs: [ModelOffer] = [], greyed: [ModelOffer] = []
         for m in models where !m.isNonCommercial {
             switch budget.fit(for: m) {
@@ -183,7 +211,7 @@ public struct MemoryGatedRuntime: BuiltInRuntime {
 
     public func load(modelAt url: URL) async throws -> any LoadedModel {
         // A file that is not a catalog model is the inner runtime's to refuse.
-        guard let model = (catalog ?? ModelCatalog.bundled())?.models.first(where: { $0.fileName == url.lastPathComponent }) else {
+        guard let model = (catalog ?? ModelCatalog.bundled(includingIOSOnly: true))?.models.first(where: { $0.fileName == url.lastPathComponent }) else {
             return try await inner.load(modelAt: url)
         }
         switch DeviceMemoryBudget.loadDecision(for: model, current: measure()) {

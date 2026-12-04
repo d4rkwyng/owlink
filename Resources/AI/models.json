@@ -108,7 +108,8 @@
       "licenseURL": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/9217f5db79a29953eb74d5343926648285ec7e67/LICENSE",
       "minRAMGB": 4,
       "kvBytesPerToken": 12288,
-      "isDefault": false
+      "isDefault": false,
+      "iOSOnly": true
     },
     {
       "id": "qwen2.5-1.5b-instruct-q4_k_m",
@@ -126,7 +127,8 @@
       "licenseURL": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE",
       "minRAMGB": 4,
       "kvBytesPerToken": 28672,
-      "isDefault": false
+      "isDefault": false,
+      "iOSOnly": true
     },
     {
       "id": "qwen3-1.7b-q4_k_m",
@@ -144,7 +146,8 @@
       "licenseURL": "https://huggingface.co/Qwen/Qwen3-1.7B/blob/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/LICENSE",
       "minRAMGB": 8,
       "kvBytesPerToken": 114688,
-      "isDefault": false
+      "isDefault": false,
+      "iOSOnly": true
     }
   ]
 }
