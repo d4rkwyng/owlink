@@ -6,8 +6,9 @@ import CedricCore
 /// Mac Roman noise, and saving it would rewrite its line endings and
 /// encoding, so:
 ///
-/// - `held`: opened, nothing shown yet; the bar says "This looks like a
-///   binary file" with Open Anyway. The text view is empty and read-only.
+/// - `held`: opened, nothing decoded; the file is shown as hex (HexView.swift,
+///   read-only, read a page at a time) and the bar offers Open as Text.
+///   The text view is empty and read-only behind it.
 /// - `readOnly`: Open Anyway: the decoded text, read-only; Save, Save As
 ///   and Save a Copy are off. The bar offers Allow Editing.
 /// - `editable`: the user chose Allow Editing; the tab is a text tab from
@@ -59,9 +60,9 @@ final class BinaryFileBar: NSView {
     func show(_ state: BinaryFileState) {
         switch state {
         case .held:
-            label.stringValue = String(localized: "This looks like a binary file, not text. Showing it as text won’t make sense, and saving it from Owlink could damage it.")
-            button.title = String(localized: "Open Anyway")
-            button.toolTip = String(localized: "Show the bytes as text, read-only.")
+            label.stringValue = String(localized: "This looks like a binary file, not text. Shown as hex, read-only.")
+            button.title = String(localized: "Open as Text")
+            button.toolTip = String(localized: "Show the bytes as text, read-only. Text won’t make sense for most binary files.")
         case .readOnly:
             label.stringValue = String(localized: "Binary file, shown as text and read-only. Saving is off so it can’t be damaged.")
             button.title = String(localized: "Allow Editing")
@@ -95,6 +96,36 @@ extension EditorWindowController {
         binary = .held(text)
         setEditable(false)
         showBinaryBar()
+        showHex()
+    }
+
+    /// The hex view in place of the editor. A file that can't be opened
+    /// for it (gone, no permission) keeps the bar and the empty editor.
+    private func showHex() {
+        guard hexPane == nil, let url = doc.fileURL, let source = try? HexSource(url: url) else { return }
+        let pane = HexPane(source: source, palette: palette)
+        pane.setContentHuggingPriority(.init(1), for: .vertical)
+        pane.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        if let i = stack.arrangedSubviews.firstIndex(of: split) {
+            stack.insertArrangedSubview(pane, at: i + 1)
+        } else {
+            stack.addArrangedSubview(pane)
+        }
+        split.isHidden = true
+        hexPane = pane
+        DispatchQueue.main.async { [weak self, weak pane] in
+            guard let self, let pane, let w = self.window, w.firstResponder === self.textView || w.firstResponder === w else { return }
+            w.makeFirstResponder(pane.hex)
+        }
+    }
+
+    private func hideHex() {
+        guard let pane = hexPane else { return }
+        stack.removeArrangedSubview(pane)
+        pane.removeFromSuperview()
+        hexPane = nil
+        split.isHidden = false
+        window?.makeFirstResponder(textView)
     }
 
     /// Open Anyway: the decoded text, read-only. If the open path skipped
@@ -122,6 +153,7 @@ extension EditorWindowController {
             }
         }
         binary = .readOnly
+        hideHex()
         setText(shown)
         doc.markSaved()
         setEditable(false)

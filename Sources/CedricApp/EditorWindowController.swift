@@ -229,6 +229,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var binary: BinaryFileState?
     /// Its bar, built only for such a file.
     var binaryBar: BinaryFileBar?
+    /// The hex view that stands in for the editor while a binary file is
+    /// held (HexView.swift); nil otherwise.
+    var hexPane: HexPane?
     /// The file can't be written (ReadOnlyFile.swift): permissions, locked,
     /// or a read-only volume; nil when it can (or the tab has no file).
     var fileReadOnly: FileWriteAccess.Blocked?
@@ -1497,6 +1500,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if case .held = binary {
             // Not shown yet (Open Anyway): only what it will show changes.
             binary = .held(d.text)
+            hexPane?.reload()
             // With its own format (encoding, BOM, line breaks), never the
             // version before's: Open Anyway shows this text, and a save
             // after Allow Editing wrote it in the old file's format.
@@ -1815,6 +1819,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     @objc func goToLinePrompt(_ sender: Any?) {
+        // A file shown as hex has no lines: Go to Offset.
+        if let hexPane, let window { hexPane.promptGoToOffset(in: window); return }
         let a = NSAlert()
         a.messageText = String(localized: "Go to Line")
         a.informativeText = String(localized: "Line (1–\(lineIndex.lineCount)), optionally followed by :column.")

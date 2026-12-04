@@ -4,6 +4,11 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
+## [Unreleased]
+
+### Added
+- **A binary file opens in a hex view.** Offset, hex bytes and ASCII, read-only, drawn a screenful at a time from the file itself, so a 500 MB file opens at once instead of being read into memory first. Select bytes with the mouse or Shift-arrows, copy them as hex with ⌘C (or as ASCII from the right-click menu), and jump with Go to Offset… (⌘L; decimal or `0x` hex). Open as Text on the bar still shows the bytes as text.
+
 ## [0.6.5] - 2026-12-03
 
 The Mac update is out now. The iPhone and iPad items below (marked iOS) come with the next TestFlight build.

@@ -364,6 +364,16 @@ public enum TextCodec {
     /// from the path could be another file's (a link retargeted, an
     /// atomic replace) than the bytes read.
     public static func snapshotStamped(of url: URL, maxBytes: Int? = nil) throws -> (data: Data, stamp: DiskStamp) {
+        let r = try snapshotStamped(of: url, maxBytes: maxBytes, stopAtBinary: false)
+        return (r.data ?? Data(), r.stamp)
+    }
+
+    /// `snapshotStamped`, optionally stopping early: with `stopAtBinary`, a
+    /// file whose first 8 KB look binary (`looksBinary`) is not read any
+    /// further and comes back with nil `data` (and its stamp), so opening a
+    /// multi-hundred-megabyte binary into the hex view reads 8 KB, not the
+    /// file. (For `maxBytes: nil`: a limit is checked first, as ever.)
+    static func snapshotStamped(of url: URL, maxBytes: Int?, stopAtBinary: Bool) throws -> (data: Data?, stamp: DiskStamp) {
         let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw readError(url, errno) }
         defer { close(fd) }
@@ -371,16 +381,25 @@ public enum TextCodec {
         guard fstat(fd, &st) == 0 else { throw readError(url, errno) }
         guard st.st_mode & S_IFMT == S_IFREG else { throw notRegularFile(url) }
         let limit = maxBytes.map { max($0, 0) }
-        if let limit, Int(st.st_size) > limit { throw tooLarge(url) }
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else { throw readError(url, errno) }
-        return (try readAll(fd, url: url, sizeHint: Int(st.st_size), limit: limit), DiskStamp(st))
+        if let limit, Int(st.st_size) > limit { throw tooLarge(url) }
+        let data = try readAll(fd, url: url, sizeHint: Int(st.st_size), limit: limit, stopAtBinary: stopAtBinary)
+        return (data, DiskStamp(st))
     }
 
     /// Everything left to read from `fd`, into memory of its own: room for
     /// `sizeHint` bytes, more if the file grows while read, but never more
     /// than `limit + 1` (enough to see it is too large: `tooLarge`).
+    ///
+    /// `stopAtBinary`: once the first 8 KB are in (or the whole file, if
+    /// smaller), a file that looks binary (`looksBinary`) is not read any
+    /// further: nil. The buffer is mapped, so what is not read is not paid for.
     static func readAll(_ fd: Int32, url: URL, sizeHint: Int, limit: Int?) throws -> Data {
+        try readAll(fd, url: url, sizeHint: sizeHint, limit: limit, stopAtBinary: false) ?? Data()
+    }
+
+    static func readAll(_ fd: Int32, url: URL, sizeHint: Int, limit: Int?, stopAtBinary: Bool) throws -> Data? {
         // Saturating: `maxBytes: Int.max` (no real limit) must not trap.
         let ceiling = limit.map { $0 == Int.max ? $0 : $0 + 1 } ?? Int.max
         let hint = max(sizeHint, 0)
@@ -389,7 +408,18 @@ public enum TextCodec {
         var capacity = max(1, min(hint == Int.max ? hint : hint + 1, ceiling))
         guard var buffer = BigBuffer.allocate(capacity) else { throw CocoaError(.fileReadTooLarge, userInfo: [NSFilePathErrorKey: url.path]) }
         var count = 0
+        var probed = !stopAtBinary
+        // Whether the first bytes read say binary (false once probed).
+        func looksBinaryNow() -> Bool {
+            probed = true
+            let head = Data(bytesNoCopy: buffer, count: min(count, binarySample), deallocator: .none)
+            return looksBinary(head)
+        }
         while true {
+            if !probed, count >= min(binarySample, hint) , looksBinaryNow() {
+                BigBuffer.free(buffer, count: capacity)
+                return nil
+            }
             if count == capacity {
                 if capacity >= ceiling {
                     BigBuffer.free(buffer, count: capacity)
@@ -403,8 +433,13 @@ public enum TextCodec {
                 buffer = grown
                 capacity = wanted
             }
-            let n = read(fd, buffer + count, min(capacity - count, Int(Int32.max)))
-            if n == 0 { break }
+            // Until probed, the first read is only as big as the probe.
+            let want = probed ? Int(Int32.max) : max(1, binarySample - count)
+            let n = read(fd, buffer + count, min(capacity - count, want))
+            if n == 0 {
+                if !probed, looksBinaryNow() { BigBuffer.free(buffer, count: capacity); return nil }
+                break
+            }
             if n < 0 {
                 if errno == EINTR { continue }
                 let e = errno
@@ -454,10 +489,15 @@ public enum TextCodec {
     public static func readTextStamped(at url: URL, as encoding: TextEncoding? = nil, shareBytes: Bool = false,
                                        hooks: ReadHooks? = nil, forOpen: Bool = false) throws -> (text: DecodedText?, stamp: DiskStamp) {
         hooks?.before?(url)
-        let (data, stamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url) }
+        // forOpen: a binary file is not decoded until Open Anyway (0.6.1),
+        // and (0.6.5) not read past its first 8 KB: the hex view reads the
+        // file itself, a page at a time.
+        let probe = forOpen && encoding == nil
+        let (read, stamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: probe) }
         hooks?.after?(url)
-        // forOpen: a binary file is not decoded until Open Anyway (0.6.1).
-        let text = forOpen ? decodeForOpen(data, as: encoding, shareBytes: shareBytes)
+        guard let data = read else { return (heldBinary, stamp) }
+        // Probed (forOpen without an encoding): `data` passed `looksBinary` already.
+        let text = forOpen && !probe ? decodeForOpen(data, as: encoding, shareBytes: shareBytes)
             : decode(data, as: encoding, shareBytes: shareBytes)
         return (text, stamp)
     }
@@ -487,6 +527,11 @@ public enum TextCodec {
                                            NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)])
     }
 
+    /// What a file held as binary decodes to: no text, UTF-8, LF.
+    static var heldBinary: DecodedText {
+        DecodedText(text: "", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false, looksBinary: true)
+    }
+
     /// Decodes `data` (as `encoding`, or the detected one) and normalises
     /// its line endings. Nil if the bytes aren't valid in that encoding.
     /// UTF-16 with an odd number of bytes after the BOM (a truncated
@@ -508,9 +553,7 @@ public enum TextCodec {
     /// encoding still goes through `decode` (Reload, Revert, an encoding
     /// reopen).
     public static func decodeForOpen(_ data: Data, as encoding: TextEncoding? = nil, shareBytes: Bool = false) -> DecodedText? {
-        if encoding == nil, looksBinary(data) {
-            return DecodedText(text: "", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false, looksBinary: true)
-        }
+        if encoding == nil, looksBinary(data) { return heldBinary }
         return decode(data, as: encoding, shareBytes: shareBytes)
     }
 
