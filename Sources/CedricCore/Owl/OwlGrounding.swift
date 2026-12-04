@@ -9,7 +9,9 @@ import Darwin
 ///
 /// - A quoted span (backticks, straight or curly double quotes) of at least
 ///   12 characters must be in the document, the question or what the model
-///   was shown, verbatim up to whitespace.
+///   was shown, verbatim up to whitespace. A backtick span that is code (it
+///   has operators, brackets or `a.b`) is the model's own suggestion and is
+///   not checked.
 /// - In a summary, every number of two or more digits and every capitalized
 ///   name in running text must be in that text.
 /// - Cited line numbers are `OwlCitations`' job (in range, and among the
@@ -94,6 +96,10 @@ public enum OwlGrounding {
     // never opens the next (the 12-character floor is applied after).
     private static let quoted = try! NSRegularExpression(
         pattern: #"`([^`\n]+)`|"([^"\n]+)"|“([^”\n]+)”"#)
+    // Code punctuation, or `a.b`: a backtick span with any of these is code the model wrote (a fix, a
+    // command), which the document needn't hold. Prose and a lone identifier in backticks are still checked,
+    // and so is anything in double quotes. A made-up code QUOTE in backticks is not caught; that is the price.
+    private static let codeLike = try! NSRegularExpression(pattern: #"[=(){}\[\];<>+*/\\$&^~@|]|->|::|[A-Za-z_]\.[A-Za-z_]"#)
     private static let fence = try! NSRegularExpression(pattern: #"^[ \t]*(?:```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*(?:```|~~~)[^\n]*$|\z)"#,
                                                          options: [.anchorsMatchLines])
     // 1,234  3.5  1234567  (two digits or more, or with a separator).
@@ -147,6 +153,8 @@ public enum OwlGrounding {
             span = span.trimmingCharacters(in: .whitespaces)
             guard span.count >= 12 else { continue }
             claimed.append((m.range, span))
+            // `…` holding code is something the model suggests, not a quote of the document.
+            if m.range(at: 1).location != NSNotFound, codeLike.firstMatch(in: span, range: NSRange(location: 0, length: (span as NSString).length)) != nil { continue }
             if !source.contains(span), !source.contains(Source.straight(span)), !source.containsLoosely(span) { report(span) }
         }
         if facts {
