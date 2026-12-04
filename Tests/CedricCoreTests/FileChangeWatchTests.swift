@@ -79,7 +79,8 @@ import Testing
         defer { w.stop() }
         await untilArmed(w)
         for _ in 0..<5 { try append(u, "x\n") }
-        await wait(0.6)
+        #expect(await until { fired >= 1 })
+        await wait(0.3)   // settle: a second callback for the same burst would land here
         #expect(fired == 1)
     }
 
@@ -92,14 +93,12 @@ import Testing
         let tmp = u.deletingLastPathComponent().appendingPathComponent("f.tmp")
         try "new\n".write(to: tmp, atomically: false, encoding: .utf8)
         _ = rename(tmp.path, u.path)
-        await wait(0.7)
-        #expect(fired >= 1)
-        #expect(w.isArmed)
+        #expect(await until { fired >= 1 })
+        #expect(await until { w.isArmed })
         // The new inode is watched: a plain append afterwards fires again.
         let before = fired
         try append(u, "more\n")
-        await wait(0.5)
-        #expect(fired > before)
+        #expect(await until { fired > before })
     }
 
     /// Polls (on the main actor, so the watch's timers run) until `condition` holds or `timeout` passes.
@@ -154,10 +153,11 @@ import Testing
         w.retarget(b)
         await untilArmed(w)
         try append(a, "x\n")
-        await wait(0.4)
+        await wait(0.8)   // negative: longer than debounce 0.1 + maxWait 0.5, so a stray fire would have landed
         #expect(fired == 0)
         try append(b, "x\n")
-        await wait(0.4)
+        #expect(await until { fired >= 1 })
+        await wait(0.3)   // settle: exactly once
         #expect(fired == 1)
     }
 
@@ -170,9 +170,9 @@ import Testing
         #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
         try append(u, "x\n")
         w.stop()
-        await wait(0.4)
+        await wait(0.8)   // negative: longer than debounce 0.1 + maxWait 0.5, so a stray fire would have landed
         #expect(fired == 0)
-        #expect(FileChangeWatch.openDescriptors == openBefore && FileChangeWatch.liveWatches == liveBefore)
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore && FileChangeWatch.liveWatches == liveBefore })
         w.stop()   // twice is harmless
         #expect(FileChangeWatch.liveWatches == liveBefore)
     }
@@ -185,8 +185,7 @@ import Testing
         for w in ws { await untilArmed(w) }
         #expect(FileChangeWatch.openDescriptors == openBefore + 20)
         ws.forEach { $0.stop() }
-        await wait(0.2)
-        #expect(FileChangeWatch.openDescriptors == openBefore)
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore })
     }
 
     @Test func aPipeInTheFilesPlaceIsNotOpenedOrWatched() async throws {
@@ -197,13 +196,12 @@ import Testing
         // Would block forever on an open that waits for a writer.
         let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
         defer { w.stop() }
-        await wait(0.3)   // long enough for the off-main open to have returned
+        await wait(0.8)   // negative: ample time for the off-main open to have returned (and, wrongly, armed)
         #expect(!w.isArmed)
         // Replaced by a regular file: watched from then on.
         try FileManager.default.removeItem(at: u)
         try "file\n".write(to: u, atomically: false, encoding: .utf8)
-        await wait(2.5)
-        #expect(w.isArmed)
+        #expect(await until { w.isArmed })   // the re-arm retry may be up to 2 s away
     }
 
     /// The open runs off the main thread: `init` returns before it is armed.
@@ -220,8 +218,8 @@ import Testing
         let u = try tempFile()
         let openBefore = FileChangeWatch.openDescriptors
         for _ in 0..<20 { FileChangeWatch(url: u) {}.stop() }
-        await wait(0.5)
-        #expect(FileChangeWatch.openDescriptors == openBefore)
+        await wait(0.5)   // settle: lets any in-flight open return so a leaked descriptor would show
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore })
     }
 
     @Test func retargetedBeforeTheOpenReturnsWatchesOnlyTheNewPath() async throws {
@@ -232,13 +230,13 @@ import Testing
         defer { w.stop() }
         w.retarget(b)   // the open of `a` is still in flight
         await untilArmed(w)
-        await wait(0.2)
-        #expect(FileChangeWatch.openDescriptors == openBefore + 1)   // `a`'s descriptor was closed
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore + 1 })   // `a`'s descriptor was closed
         try append(a, "x\n")
-        await wait(0.4)
+        await wait(0.8)   // negative: longer than debounce 0.1 + maxWait 0.5, so a stray fire would have landed
         #expect(fired == 0)
         try append(b, "x\n")
-        await wait(0.4)
+        #expect(await until { fired >= 1 })
+        await wait(0.3)   // settle: exactly once
         #expect(fired == 1)
     }
 
@@ -256,7 +254,8 @@ import Testing
         #expect(!w.isArmed)
         q.resume()
         await untilArmed(w)
-        await wait(0.5)
+        #expect(await until { fired >= 1 })
+        await wait(0.3)   // settle: exactly once
         #expect(fired == 1)
     }
 
@@ -275,7 +274,8 @@ import Testing
         try append(b, "x\n")
         q.resume()
         await untilArmed(w)
-        await wait(0.5)
+        #expect(await until { fired >= 1 })
+        await wait(0.3)   // settle: exactly once
         #expect(fired == 1)
     }
 
@@ -286,7 +286,7 @@ import Testing
         let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5, knownStamp: { known }) { fired += 1 }
         defer { w.stop() }
         await untilArmed(w)
-        await wait(0.6)
+        await wait(0.8)   // negative: longer than debounce 0.1 + maxWait 0.5
         #expect(fired == 0)
     }
 }
