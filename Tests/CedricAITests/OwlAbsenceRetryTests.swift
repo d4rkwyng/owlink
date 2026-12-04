@@ -42,10 +42,13 @@ import CedricCore
         private(set) var offered: [[String]] = []
         /// Runs after the first answer (a test cancels its own task here).
         var afterFirst: (@Sendable () -> Void)?
+        /// Runs as a later turn (the retry) starts, before it answers.
+        var beforeLater: (@Sendable () -> Void)?
         init(first: String, second: String = "Yes: line 33 says copper tape helped.") { self.first = first; self.second = second }
         func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                   onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
             turns.append(m); offered.append(tools.map(\.name.rawValue))
+            if turns.count > 1 { beforeLater?() }
             let a = turns.count == 1 ? first : second
             onText(a)
             if turns.count == 1 { afterFirst?() }
@@ -131,6 +134,25 @@ import CedricCore
         // The search is shown to the user, and is not one of the model's calls.
         #expect(events.mutate { $0 }.contains { if case .tool(.searchDocument, _) = $0 { return true } else { return false } })
         #expect(out.toolCalls == 0)
+    }
+
+    /// The first answer already streamed; the owl must not look idle for the whole second turn (review95-04).
+    @Test func theRetryAnnouncesThatTheOwlIsThinkingAgain() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let events = Locked<[OwlChatEvent]>([])
+        let atRetry = Locked<[OwlChatEvent]?>(nil)
+        engine.beforeLater = { atRetry.mutate { $0 = events.mutate { $0 } } }
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { e in events.mutate { $0.append(e) } }
+        #expect(engine.turns.count == 2)
+        let seen = try #require(atRetry.mutate { $0 })
+        #expect(seen.last == .phase(.thinking), "the last event before the retry turn: \(String(describing: seen.last))")
+        // The run's own opening phase, and the retry's.
+        #expect(seen.filter { $0 == .phase(.thinking) }.count == 2)
+        // No retry, no second announcement.
+        let quiet = Scripted(first: "Copper tape helped (line 33).")
+        let other = Locked<[OwlChatEvent]>([])
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: quiet) { e in other.mutate { $0.append(e) } }
+        #expect(other.mutate { $0 }.filter { $0 == .phase(.thinking) }.count == 1)
     }
 
     @Test func noRetryWhenTheHitWasShownOrThereIsNone() async throws {
