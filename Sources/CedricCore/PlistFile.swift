@@ -83,15 +83,31 @@ public enum PlistFile {
         return (ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription
     }
 
+    /// Whether the file starts with the `bplist00` magic.
+    public static func hasMagic(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        return isBinaryPlist((try? h.read(upToCount: magic.count)) ?? Data())
+    }
+
+    /// Whether a restored tab saves as a binary plist. The format comes from
+    /// the file as read just now (`fromRead`, DecodedText.binaryPlist != nil),
+    /// never from the session alone: the file may have been converted while
+    /// Owlink was quit. Only unsaved text restored from a buffer (no read
+    /// backed it) takes the saved flag, and only if the file on disk is
+    /// still a binary plist.
+    public static func restoredFormat(fromRead: Bool, savedAsBinary: Bool, hasBuffer: Bool, url: URL?) -> Bool {
+        if fromRead { return true }
+        guard savedAsBinary, hasBuffer, let url else { return false }
+        return hasMagic(url)
+    }
+
     /// A binary plist file, read for opening: its XML text and the stamp
     /// of the file those bytes came from. Nil when the file isn't a
     /// binary plist that converts (it then stays a binary file).
     public static func load(_ url: URL) -> (text: String, data: Data, stamp: DiskStamp)? {
         // The header first: any other file isn't read for this.
-        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
-        let head = (try? h.read(upToCount: magic.count)) ?? Data()
-        try? h.close()
-        guard isBinaryPlist(head),
+        guard hasMagic(url),
               let (data, stamp) = try? TextCodec.snapshotStamped(of: url, maxBytes: maxBytes),
               isBinaryPlist(data), let text = try? xmlText(fromBinary: data) else { return nil }
         return (text, data, stamp)

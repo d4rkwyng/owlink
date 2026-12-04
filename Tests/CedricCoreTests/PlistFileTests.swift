@@ -121,6 +121,53 @@ import Testing
         #expect(d.binaryPlist == nil && d.looksBinary)
     }
 
+    /// A bplist whose first 8 KB look like text (a 10,000-character first
+    /// string; the NUL-heavy trailer is at the end) used to open as text.
+    @Test func aPlistWhoseFirstBytesLookLikeTextStillOpensAsAPlist() throws {
+        let long = String(repeating: "abcdefghij", count: 1000)
+        let original = try Self.binary(["Long": long, "N": 1])
+        #expect(!TextCodec.looksBinary(original), "the fixture's first 8 KB look like text")
+        let url = try Self.file(original)
+        for forOpen in [true, false] {
+            let (d, _) = try DocumentRead.read(url, forOpen: forOpen)
+            #expect(d.binaryPlist == original, "forOpen \(forOpen)")
+            #expect(d.text.contains(long) && !d.looksBinary)
+            // Round trip: an edit saves as binary and parses back.
+            let back = try PlistFile.binaryData(fromXMLText: d.text.replacingOccurrences(of: "<integer>1</integer>", with: "<integer>2</integer>"))
+            #expect(PlistFile.isBinaryPlist(back))
+            #expect((try Self.parse(back) as? NSDictionary)?["N"] as? Int == 2)
+        }
+    }
+
+    @Test func aTextFileThatStartsWithTheMagicIsNotASaveableTextTab() throws {
+        let url = try Self.file(Data(("bplist00" + String(repeating: " just ascii text\n", count: 500)).utf8))
+        for forOpen in [true, false] {
+            let (d, _) = try DocumentRead.read(url, forOpen: forOpen)
+            #expect(d.binaryPlist == nil)
+            #expect(d.looksBinary, "held: no text tab, so no save (forOpen \(forOpen))")
+        }
+        // Without the magic, the same text is an ordinary text file.
+        let plain = try Self.file(Data(String(repeating: "just ascii text\n", count: 500).utf8))
+        #expect(try DocumentRead.read(plain, forOpen: true).0.looksBinary == false)
+    }
+
+    @Test func aRestoredTabTakesItsFormatFromTheFileRead() throws {
+        let bin = try Self.file(Self.binary(Self.sample))
+        let xml = try Self.file(PropertyListSerialization.data(fromPropertyList: Self.sample, format: .xml, options: 0))
+        // Fresh read of a file converted to XML while Owlink was quit: not binary, whatever the session says.
+        #expect(PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: false, url: xml) == false)
+        #expect(PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: xml) == false)
+        // A fresh read of a binary plist is binary.
+        #expect(PlistFile.restoredFormat(fromRead: true, savedAsBinary: false, hasBuffer: false, url: bin))
+        // Unsaved text from a buffer, file still a binary plist: binary.
+        #expect(PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: bin))
+        #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: false, hasBuffer: true, url: bin))
+        #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: nil))
+        // The file as read after the conversion is XML text, which saves as it is.
+        let (d, _) = try DocumentRead.read(xml)
+        #expect(d.binaryPlist == nil && d.text.hasPrefix("<?xml"))
+    }
+
     @Test func sessionRemembersTheFormat() throws {
         var tab = SessionTab()
         tab.binaryPlist = true

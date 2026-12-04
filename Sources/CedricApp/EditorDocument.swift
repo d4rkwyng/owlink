@@ -250,7 +250,9 @@ final class EditorDocument {
     /// changed since.
     /// Returns the buffer's text (LF), or nil when there was no buffer.
     func restoreFormat(_ st: SessionTab, buffer: String?) -> String? {
-        if st.binaryPlist == true { isBinaryPlist = true }
+        // See PlistFile.restoredFormat: the fresh read decides (`apply` set it).
+        isBinaryPlist = PlistFile.restoredFormat(fromRead: isBinaryPlist, savedAsBinary: st.binaryPlist == true,
+                                                 hasBuffer: buffer != nil, url: fileURL)
         if st.encodingGuessed == true, st.encoding == encoding { encodingGuessed = true }
         guard st.mixedLineEndings == true, let written = buffer else { return buffer }
         let (text, breaks) = LineBreaks.read(written, dominant: st.lineEnding)
