@@ -41,6 +41,37 @@ import Testing
         #expect(!OwlGrounding.check("No, it never says \"the quick brown fox\".", source: q, facts: false).changed)
     }
 
+    /// Code the model suggests is its own work, not a quote of the document (review95-02).
+    @Test func aSuggestedCodeSpanIsNotAQuote() {
+        for a in ["Use `let total = items.reduce(0, +)` to sum them.",
+                  "Replace it with `if (count > limit) { return nil }` instead.",
+                  "Call `items.filter { $0.isActive }.count` for that.",
+                  "Try `try await fetchRows(limit: 20)` here.",
+                  "Run `rm -rf build/ && swift build` first.",
+                  "Wrap it as `Array<String>` or `[String: Int]`.",
+                  "The line becomes `total += price * quantity;` in C."] {
+            let r = OwlGrounding.check(a, source: Self.source, facts: false)
+            #expect(!r.changed, "\(a)")
+            #expect(!r.text.contains(OwlGrounding.notePrefix), "\(a)")
+        }
+    }
+
+    /// Only code-like spans are exempt: a made-up quote of the document is still listed, in any quote mark.
+    @Test func aFabricatedQuoteOfTheDocumentIsStillListed() {
+        let backtick = OwlGrounding.check("The report says `Acme Corp closed the Oslo office`.", source: Self.source, facts: false)
+        #expect(backtick.missing == ["Acme Corp closed the Oslo office"])
+        let straight = OwlGrounding.check("The report says \"Acme Corp closed the Oslo office\".", source: Self.source, facts: false)
+        #expect(straight.missing == ["Acme Corp closed the Oslo office"])
+        let curly = OwlGrounding.check("The report says \u{201C}Acme Corp closed the Oslo office\u{201D}.", source: Self.source, facts: false)
+        #expect(curly.missing == ["Acme Corp closed the Oslo office"])
+        // A made-up code line in double quotes is a quote of the document, so it is checked.
+        let code = OwlGrounding.check("The file has \"let total = items.reduce(0, +)\" on line 3.", source: Self.source, facts: false)
+        #expect(code.missing == ["let total = items.reduce(0, +)"])
+        // A code span the document really holds passes, and a made-up prose span in backticks is listed next to a suggestion.
+        let both = OwlGrounding.check("Use `let total = items.reduce(0, +)`; the text has `Revenue was 99 million euros`.", source: Self.source, facts: false)
+        #expect(both.missing == ["Revenue was 99 million euros"])
+    }
+
     @Test func shortCodeSpansDoNotPairWithTheNextOne() {
         // `parseConfig` and `nil` close before the words between them can open a span.
         let a = "The `parseConfig` function returns `nil` when the text has no equals sign, because the `guard` fails."
