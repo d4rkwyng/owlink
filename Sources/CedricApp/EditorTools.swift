@@ -194,26 +194,67 @@ extension AppDelegate: NSMenuDelegate {
     @objc func compareWithMenu(_ sender: Any?) {
         guard let tab = currentTab, let window = tab.window else { return }
         let others = tabs.filter { $0 !== tab }
-        guard !others.isEmpty else { NSSound.beep(); return }
         let a = NSAlert()
         a.messageText = String(localized: "Compare “\(tab.doc.displayName)” With")
-        a.informativeText = String(localized: "Shows the two tabs side by side, line by line. Read-only.")
+        a.informativeText = String(localized: "Shows the two files side by side, line by line. Read-only.")
         let pop = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
         for t in others {
             pop.addItem(withTitle: t.doc.displayName)
             pop.lastItem?.representedObject = t
             pop.lastItem?.toolTip = t.doc.fileURL?.path
         }
+        // Any other file: picked in a panel once Compare is pressed.
+        if !others.isEmpty { pop.menu?.addItem(.separator()) }
+        pop.addItem(withTitle: String(localized: "Choose File…"))
+        let chooseIndex = pop.numberOfItems - 1
         // Default: the tab that was selected before this one.
         let previous = NSApp.orderedWindows.lazy.compactMap { w in others.first { $0.window === w } }.first
-        if let previous, let i = others.firstIndex(where: { $0 === previous }) { pop.selectItem(at: i) }
+        if let previous, let i = others.firstIndex(where: { $0 === previous }) { pop.selectItem(at: i) } else { pop.selectItem(at: chooseIndex) }
         a.accessoryView = pop
         a.addButton(withTitle: String(localized: "Compare"))
         a.addButton(withTitle: String(localized: "Cancel"))
         a.beginSheetModal(for: window) { [weak self] resp in
-            guard resp == .alertFirstButtonReturn, let other = pop.selectedItem?.representedObject as? EditorWindowController else { return }
-            self?.showCompare(tab, other)
+            guard resp == .alertFirstButtonReturn else { return }
+            if let other = pop.selectedItem?.representedObject as? EditorWindowController {
+                self?.showCompare(tab, other)
+            } else {
+                self?.chooseFileToCompare(with: tab)
+            }
         }
+    }
+
+    /// Choose File…: an open panel (after the alert's sheet has gone), then the comparison.
+    private func chooseFileToCompare(with tab: EditorWindowController) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = String(localized: "Choose the file to compare with “\(tab.doc.displayName)”.")
+        panel.directoryURL = tab.doc.fileURL?.deletingLastPathComponent()
+        guard let window = tab.window else { return }
+        panel.beginSheetModal(for: window) { [weak self] resp in
+            guard resp == .OK, let url = panel.url else { return }
+            self?.compare(tab, withFileAt: url)
+        }
+    }
+
+    /// The tab's text against a file on disk, read as the editor would open it.
+    func compare(_ tab: EditorWindowController, withFileAt url: URL) {
+        let decoded: DecodedText
+        do {
+            decoded = try EditorDocument.read(url, forOpen: true).0
+        } catch {
+            tab.showError(error)
+            return
+        }
+        guard !decoded.looksBinary else {
+            let a = NSAlert()
+            a.messageText = String(localized: "“\(url.lastPathComponent)” is a binary file.")
+            a.informativeText = String(localized: "Only text files can be compared.")
+            if let w = tab.window { a.beginSheetModal(for: w) } else { a.runModal() }
+            return
+        }
+        showCompare(host: tab, leftName: tab.doc.displayName, leftText: tab.text,
+                    rightName: url.lastPathComponent, rightText: decoded.text)
     }
 
     func showCompare(_ left: EditorWindowController, _ right: EditorWindowController) {
@@ -229,7 +270,7 @@ extension AppDelegate: NSMenuDelegate {
         let tab = currentTab
         switch item.action {
         case #selector(textToolMenu(_:)): return tab != nil && tab?.tail == nil
-        case #selector(compareWithMenu(_:)): return tab != nil && tabs.count > 1
+        case #selector(compareWithMenu(_:)): return tab != nil && tab?.hexPane == nil
         case #selector(followFileMenu(_:)):
             item.state = tab?.tail != nil ? .on : .off
             return tab?.doc.fileURL != nil
@@ -315,6 +356,14 @@ extension EditorWindowController {
             return
         }
         guard let url = doc.fileURL else { NSSound.beep(); return }
+        // A binary property list is not a log: Follow would show its raw bytes as text.
+        if PlistFile.hasMagic(url) {
+            let a = NSAlert()
+            a.messageText = String(localized: "“\(doc.displayName)” is a binary property list.")
+            a.informativeText = String(localized: "Follow File is for text files that grow, such as logs.")
+            if let w = window { a.beginSheetModal(for: w) } else { a.runModal() }
+            return
+        }
         if doc.isDirty {
             let a = NSAlert()
             a.messageText = String(localized: "Follow “\(doc.displayName)”?")

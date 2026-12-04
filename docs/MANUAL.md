@@ -251,9 +251,21 @@ Endings**, writes them all as that kind from the next save; **Keep
 Mixed** just hides the bar.
 A file that looks binary (a NUL byte, or many control characters, in
 its first 8 KB; never UTF-16) opens with a bar, "This looks like a
-binary file", and nothing shown: **Open Anyway** shows it as text,
-read-only, with Save off so it can't be rewritten by accident; **Allow
-Editing** on the bar makes it an ordinary text tab.
+binary file" over a **hex view**: offset, hex bytes and ASCII, 16 bytes
+a row, read-only. Only the rows on screen are read, so a 500 MB file
+opens and scrolls at once. Click or drag to select bytes (Shift or
+Shift-arrows extend), **⌘C** copies the selection as hex (right-click
+for **Copy as ASCII**; up to 16 MB), and **Go to Line… (⌘L)** becomes
+**Go to Offset…**: decimal, or hex with `0x`. **Open as Text** on the bar
+shows the bytes as text instead, read-only, with Save off so it can't be
+rewritten by accident; **Allow Editing** then makes it an ordinary text
+tab.
+A binary property list (`bplist00`, such as many `.plist` files in
+`~/Library/Preferences`) is the exception: it opens as XML text, and
+⌘S writes it back as a binary plist. Text that isn't a valid XML
+property list is refused with the reason, and the file stays as it was.
+A plist the XML form can't keep exactly (a date with fractions of a
+second, an archive's UIDs) stays a binary file in the hex view.
 A file you can't write (no write permission, such as `chmod 444`; locked
 in the Finder's Get Info; or on a read-only volume) opens read-only, with
 "— Read-Only" in the title and a bar that says why. **Allow Editing** on
@@ -291,7 +303,11 @@ Comment Selection, indent, filter lines), **Bookmarks**, **Text Tools**,
 keeps how the window looks. **File › Compare** holds Compare With… (⌥⌘C),
 Compare with Last Commit and Next / Previous Difference (⌥⌘↓ / ⌥⌘↑), and
 **File › Follow File** (⌥⌘T) reloads a growing log file. Every shortcut is
-the same as before 0.4.1; only the menus moved.
+the same as before 0.4.1; only the menus moved. Compare With… compares
+the tab in front with another open tab, or with any text file on disk
+(**Choose File…**): both sides in one read-only view that scrolls
+together, changed lines highlighted, with the part of a line that
+differs marked stronger.
 
 ### Command palette
 

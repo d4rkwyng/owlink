@@ -1747,7 +1747,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = target.map { windowFloats($0) } == true ? .on : .off
             return target != nil
         case #selector(goToLine(_:)):
-            item.title = String(localized: "Go to Line…") // a PDF tab shows "Go to Page…"
+            // A PDF tab shows "Go to Page…", a file shown as hex "Go to Offset…".
+            item.title = tab?.hexPane != nil ? String(localized: "Go to Offset…") : String(localized: "Go to Line…")
             return tab != nil
         case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
             return tab != nil && tab?.binaryBlocksSave != true

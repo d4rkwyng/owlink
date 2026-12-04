@@ -70,6 +70,9 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// against `lineEnding` (the most common kind), never from the file.
     /// Only `true` is stored.
     public var mixedLineEndings: Bool?
+    /// The tab shows a binary property list as XML and saves it back as
+    /// binary (`PlistFile`). Only `true` is stored.
+    public var binaryPlist: Bool?
 
     /// View › Writing Mode's switches for this tab (nil: both off, and in
     /// sessions saved before 0.4.0).

@@ -229,6 +229,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var binary: BinaryFileState?
     /// Its bar, built only for such a file.
     var binaryBar: BinaryFileBar?
+    /// The hex view that stands in for the editor while a binary file is
+    /// held (HexView.swift); nil otherwise.
+    var hexPane: HexPane?
     /// The file can't be written (ReadOnlyFile.swift): permissions, locked,
     /// or a read-only volume; nil when it can (or the tab has no file).
     var fileReadOnly: FileWriteAccess.Blocked?
@@ -912,6 +915,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         for pane in panes { applyPaneAppearance(pane, palette: p) }
         statusBar.background = NSColor(hex: p.statusBar)
         contextBar?.applyPalette(p)
+        hexPane?.applyPalette(p)
         if editing.writing.focus { applyFocusNow(force: true) }
         // Font and foreground over the whole text: one attribute run.
         let attrs = baseAttributes()
@@ -1361,6 +1365,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             showSaveError(error, saving: url, offer: .saveAs)
             return false
         }
+        // A binary plist keeps no comments or formatting: the tab shows what
+        // the file now says (one undo step), and says so.
+        if doc.isBinaryPlist, let saved = doc.plistOriginal?.data,
+           let r = PlistFile.regenerated(fromSaved: saved, shown: textView.string) {
+            let caret = textView.selectedRange()
+            if replaceAsOneStep(r.range, with: r.replacement, actionName: String(localized: "Save as Binary Property List")) {
+                let loc = min(r.caret(caret.location), (textView.string as NSString).length)
+                textView.setSelectedRange(NSRange(location: loc, length: 0))
+                doc.plistOriginal = (saved, r.text)
+                doc.markSaved()
+                showNotice(PlistFile.formattingNote, buttons: [])
+            }
+        }
         // Typing after a save starts a new undo step, so ⌘Z comes back to
         // the saved text (and the tab is clean again) instead of past it.
         for pane in panes { pane.textView.breakUndoCoalescing() }
@@ -1497,6 +1514,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if case .held = binary {
             // Not shown yet (Open Anyway): only what it will show changes.
             binary = .held(d.text)
+            hexPane?.reload()
             // With its own format (encoding, BOM, line breaks), never the
             // version before's: Open Anyway shows this text, and a save
             // after Allow Editing wrote it in the old file's format.
@@ -1568,11 +1586,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         panel.nameFieldStringValue = String(localized: "\(base) copy") + (ext.isEmpty ? ".txt" : "." + ext)
         panel.directoryURL = doc.fileURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = doc.encoded(textView.string) else {
-            showError(NSError(domain: "Cedric", code: 1, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t encode the copy.")]))
-            return
+        do {
+            try PlistFile.guardSave(to: url, tabIsBinaryPlist: doc.isBinaryPlist)
+            let data = try doc.dataToSave(textView.string)
+            try DocumentWrite.write(data, to: url)
+        } catch {
+            showSaveError(error, saving: url, offer: .saveCopy)
         }
-        do { try DocumentWrite.write(data, to: url) } catch { showSaveError(error, saving: url, offer: .saveCopy) }
     }
 
     // MARK: Owl
@@ -1815,6 +1835,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     @objc func goToLinePrompt(_ sender: Any?) {
+        // A file shown as hex has no lines: Go to Offset.
+        if let hexPane, let window { hexPane.promptGoToOffset(in: window); return }
         let a = NSAlert()
         a.messageText = String(localized: "Go to Line")
         a.informativeText = String(localized: "Line (1–\(lineIndex.lineCount)), optionally followed by :column.")

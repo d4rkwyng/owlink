@@ -44,7 +44,20 @@ public enum DocumentRead {
         } catch {
             throw LoadError.unreadable(url, error)
         }
-        guard let decoded = read.text else { throw LoadError.notText(url) }
+        // A binary property list opens as its XML text (any encoding asked
+        // for: its bytes aren't text in one), and is saved back as binary.
+        // Decided from the file's own first bytes (`bplist00`), never from
+        // the decoded text, whatever encoding was asked for: UTF-16 hides
+        // the magic. Only the cases that can hide or not show it check the
+        // file: binary-looking, undecodable, UTF-16, or text that still
+        // starts with the magic (ASCII-compatible decodes keep it visible).
+        let maybe = read.text.map { $0.looksBinary || $0.encoding.isUTF16 || $0.text.hasPrefix("bplist00") } ?? true
+        if maybe, let plist = PlistFile.load(url) {
+            return (DecodedText(text: plist.text, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false,
+                                binaryPlist: plist.data), plist.stamp)
+        }
+        guard var decoded = read.text else { throw LoadError.notText(url) }
+        if maybe, !decoded.looksBinary, PlistFile.hasMagic(url) { decoded.looksBinary = true }
         return (decoded, read.stamp)
     }
 }

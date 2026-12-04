@@ -1,0 +1,165 @@
+import Foundation
+
+/// Binary property lists (`bplist00`): shown and edited as XML text, saved
+/// back as binary so the file keeps its format. Foundation does the parsing
+/// and writing (PropertyListSerialization); this adds the checks around it.
+///
+/// A file that can't be shown as XML without loss (a date with fractions
+/// of a second, which XML keeps to the whole second) is not converted: it
+/// stays a binary file, in the hex view, so a save can never change what
+/// the file says. (XML spells a keyed archive's UIDs as `CF$UID`
+/// dictionaries, which read back as UIDs.)
+public enum PlistFile {
+    public static let magic: [UInt8] = Array("bplist00".utf8)
+    /// Larger files stay in the hex view.
+    public static let maxBytes = 32 * 1024 * 1024
+
+    public struct Failure: LocalizedError, Equatable {
+        public let message: String
+        public var errorDescription: String? { message }
+        public var failureReason: String? { message }
+    }
+
+    public static func isBinaryPlist<D: Collection>(_ prefix: D) -> Bool where D.Element == UInt8 {
+        prefix.count >= magic.count && zip(prefix, magic).allSatisfy { $0 == $1 }
+    }
+
+    /// The XML property list text (LF line endings) for a binary plist.
+    public static func xmlText(fromBinary data: Data) throws -> String {
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        let object: Any
+        do {
+            object = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
+        } catch {
+            throw Failure(message: String(localized: "This isn’t a valid binary property list."))
+        }
+        guard format == .binary else { throw Failure(message: String(localized: "This isn’t a binary property list.")) }
+        let xml: Data
+        do {
+            xml = try PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0)
+        } catch {
+            throw Failure(message: String(localized: "This property list has a value XML can’t show."))
+        }
+        // The XML must read back as the same property list. A date with
+        // fractions of a second, for one, comes back cut to the whole second.
+        var back = PropertyListSerialization.PropertyListFormat.xml
+        guard let again = try? PropertyListSerialization.propertyList(from: xml, options: [], format: &back),
+              (again as AnyObject).isEqual(object) else {
+            throw Failure(message: String(localized: "This property list can’t be shown as XML without losing part of it."))
+        }
+        return String(decoding: xml, as: UTF8.self)
+    }
+
+    /// The binary property list for XML text, or a failure saying what is
+    /// wrong with the text. Only XML property lists are accepted: the
+    /// older NeXT-style text (`{ a = b; }`) is not what this file was.
+    /// `original`: the file as it was read and the XML text shown for it.
+    /// Text still equal to that is saved as the original bytes (a save that
+    /// changed nothing changes no byte; Foundation orders a dictionary's
+    /// keys differently from run to run).
+    public static func binaryData(fromXMLText text: String, original: (data: Data, text: String)? = nil) throws -> Data {
+        if let original, original.text == text { return original.data }
+        // Foundation's parser stops at </plist> and ignores whatever follows,
+        // so typed-in junk would be dropped on save without a word.
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
+            throw Failure(message: String(localized: "This isn’t a valid XML property list: it must end with </plist>, so nothing was written and the file is unchanged."))
+        }
+        let bytes = Data(text.utf8)
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        let object: Any
+        do {
+            object = try PropertyListSerialization.propertyList(from: bytes, options: [], format: &format)
+        } catch {
+            throw Failure(message: String(localized: "This isn’t a valid XML property list, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
+        }
+        guard format == .xml else {
+            throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
+        }
+        do {
+            return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
+        } catch {
+            throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
+        }
+    }
+
+    /// Foundation's own words for what failed (it names the line).
+    private static func detail(_ error: Error) -> String {
+        let ns = error as NSError
+        let said = ((ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A sentence of its own: the alert goes on with another one.
+        return said.hasSuffix(".") || said.hasSuffix("!") || said.hasSuffix("?") ? said : said + "."
+    }
+
+    /// What a binary plist's text becomes once it is saved: the XML
+    /// regenerated from the bytes just written. A binary plist keeps no
+    /// comments or formatting, so the tab must show what the file now says
+    /// (else the tab differs from the disk and looks saved). Nil when the
+    /// text is already that. `range` is the part of `shown` to replace
+    /// (common prefix and suffix kept, so the caret and undo stay small).
+    public struct Regenerated: Equatable, Sendable {
+        public let range: NSRange
+        public let replacement: String
+        public let text: String
+
+        /// Where a caret at `offset` of the old text goes.
+        public func caret(_ offset: Int) -> Int {
+            if offset <= range.location { return offset }
+            if offset >= NSMaxRange(range) { return offset + (replacement as NSString).length - range.length }
+            return range.location + (replacement as NSString).length
+        }
+    }
+
+    public static func regenerated(fromSaved data: Data, shown: String) -> Regenerated? {
+        guard let text = try? xmlText(fromBinary: data), text != shown else { return nil }
+        let a = Array(shown.utf16), b = Array(text.utf16)
+        var p = 0
+        while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+        var q = 0
+        while q < a.count - p, q < b.count - p, a[a.count - 1 - q] == b[b.count - 1 - q] { q += 1 }
+        let rep = String(decoding: b[p..<(b.count - q)], as: UTF16.self)
+        return Regenerated(range: NSRange(location: p, length: a.count - p - q), replacement: rep, text: text)
+    }
+
+    public static var formattingNote: String {
+        String(localized: "Comments and formatting aren’t kept in a binary property list.")
+    }
+
+    /// Whether the file starts with the `bplist00` magic.
+    public static func hasMagic(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        return isBinaryPlist((try? h.read(upToCount: magic.count)) ?? Data())
+    }
+
+    /// The save-time backstop: a tab that is not a binary-plist tab must
+    /// never replace a file that is a binary plist on disk with text,
+    /// however the tab came to hold its text (an encoding reopen, Follow
+    /// File, a path nobody thought of). Throws before anything is written.
+    public static func guardSave(to url: URL, tabIsBinaryPlist: Bool) throws {
+        guard !tabIsBinaryPlist, hasMagic(url) else { return }
+        throw Failure(message: String(localized: "“\(url.lastPathComponent)” is a binary property list; Owlink won’t overwrite it as text. Nothing was written."))
+    }
+
+    /// Whether a restored tab saves as a binary plist. The format comes from
+    /// the file as read just now (`fromRead`, DecodedText.binaryPlist != nil),
+    /// never from the session alone: the file may have been converted while
+    /// Owlink was quit. Only unsaved text restored from a buffer (no read
+    /// backed it) takes the saved flag, and only if the file on disk is
+    /// still a binary plist.
+    public static func restoredFormat(fromRead: Bool, savedAsBinary: Bool, hasBuffer: Bool, url: URL?) -> Bool {
+        if fromRead { return true }
+        guard savedAsBinary, hasBuffer, let url else { return false }
+        return hasMagic(url)
+    }
+
+    /// A binary plist file, read for opening: its XML text and the stamp
+    /// of the file those bytes came from. Nil when the file isn't a
+    /// binary plist that converts (it then stays a binary file).
+    public static func load(_ url: URL) -> (text: String, data: Data, stamp: DiskStamp)? {
+        // The header first: any other file isn't read for this.
+        guard hasMagic(url),
+              let (data, stamp) = try? TextCodec.snapshotStamped(of: url, maxBytes: maxBytes),
+              isBinaryPlist(data), let text = try? xmlText(fromBinary: data) else { return nil }
+        return (text, data, stamp)
+    }
+}
