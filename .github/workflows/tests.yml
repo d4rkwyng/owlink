@@ -176,7 +176,7 @@ jobs:
     # SDK) lacks. Xcode 27.2 (iOS 27.2 SDK and simulator) matches the fleet
     # Mac Studio (actions/runner-images, xcode-27 readme).
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -235,7 +235,14 @@ jobs:
       # (the CedricAI/CedricCore suites) are not retried, so keep those tests
       # load-tolerant. Never put a comment inside the continued command below:
       # it ends the command there.
+      # The step has its own limit, under the job's: if the run still hangs
+      # past the per-test allowance (PR #96, 2026-12-03: no output for 40 min,
+      # job cancelled, no result bundle), the step fails and the retry list and
+      # result-bundle upload below still run. The raw log is kept as an artifact.
+      # Healthy runs of this step took 18-29 min (2026-12-03); the steps before
+      # it about 9-15 min, so the job limit is 60.
       - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
+        timeout-minutes: 40
         run: |
           set -o pipefail
           xcodebuild test-without-building \
@@ -248,7 +255,7 @@ jobs:
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 300 \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/ios-tests.log
 
       # Retries keep one slow runner from failing the job, but a test that
       # needed one is still a flake. List them as warnings and in the job
@@ -286,7 +293,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: ios-tests-xcresult
-          path: build/ios-tests.xcresult
+          path: |
+            build/ios-tests.xcresult
+            build/ios-tests.log
           retention-days: 7
           if-no-files-found: ignore
 
