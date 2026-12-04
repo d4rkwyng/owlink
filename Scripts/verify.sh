@@ -11,6 +11,10 @@
 #   VERIFY_SKIP_IOS_BUILD=1  skip the iOS build stage. This is an OVERRIDE, the
 #                   same as VERIFY_PUSH_OVERRIDE and --no-verify: it needs HK-47's OK.
 #                   The stamp records ios_build=skipped.
+#   VERIFY_SKIP_APPROVAL  REQUIRED, non-empty, whenever either skip is set, e.g.
+#                   "HK-47 2026-12-04 <reason>". Without it verify.sh exits 1. The
+#                   stamp records it as ios_build_skip_approval= / ios_tests_skip_approval=,
+#                   and the pre-push hook refuses a skipped stamp lacking that line.
 #   VERIFY_SKIP_IOS_TESTS=1  skip the iOS test stage. Same kind of OVERRIDE: it
 #                   needs HK-47's OK. The stamp records ios_tests=skipped.
 #   VERIFY_IOS_SIM  destination for the iOS test stage (default
@@ -35,6 +39,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . Scripts/verify-ios-trigger.sh
+
+# A skip is an override that needs HK-47's OK, recorded in VERIFY_SKIP_APPROVAL.
+for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
+    if [ "${!skip:-}" = "1" ] && [ -z "${VERIFY_SKIP_APPROVAL:-}" ]; then
+        echo "verify.sh: $skip=1 needs HK-47's OK: set VERIFY_SKIP_APPROVAL to a non-empty approval note (e.g. \"HK-47 2026-12-04 <reason>\")." >&2
+        exit 1
+    fi
+done
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "verify.sh: not a git work tree" >&2
@@ -217,5 +229,7 @@ stamp="$stamp_dir/$SHA"
     echo "worktree=$(pwd)"
     echo "ios_build=$IOS_BUILD"
     echo "ios_tests=$IOS_TESTS"
+    if [ "$IOS_BUILD" = "skipped" ]; then echo "ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
+    if [ "$IOS_TESTS" = "skipped" ]; then echo "ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
 } > "$stamp"
 echo "verify.sh: stamped $SHA -> $stamp"
