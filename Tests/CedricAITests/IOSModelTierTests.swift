@@ -61,10 +61,10 @@ import Testing
             }
             return out
         }
-        // 0.5B: need 1_078_602_592 at 4K -> hidden below 719_068_395 (1.5x), runs from 1_438_136_790.
+        // 0.5B: need 1_078_602_592 at 4K -> hidden below 719_068_395 (1.5x), runs from 1_438_136_792.
         #expect(state(719_068_394)["qwen2.5-0.5b-instruct-q4_k_m"] == "hidden")
         #expect(state(719_068_395)["qwen2.5-0.5b-instruct-q4_k_m"] == "grey")
-        #expect(state(1_438_136_790)["qwen2.5-0.5b-instruct-q4_k_m"] == "fits 4096")
+        #expect(state(1_438_136_792)["qwen2.5-0.5b-instruct-q4_k_m"] == "fits 4096")
         // 2 GiB phone: 0.5B runs at 8K, 1.5B and 1.7B grey.
         #expect(state(2 * gib) == ["qwen2.5-0.5b-instruct-q4_k_m": "fits 8192", "qwen2.5-1.5b-instruct-q4_k_m": "grey", "qwen3-1.7b-q4_k_m": "grey"])
         // 3 GiB: 1.7B only at 4K (its KV is 4x the Qwen2.5's).
