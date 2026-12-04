@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 import Testing
 @testable import CedricAI
 import CedricCore
@@ -43,5 +46,46 @@ import CedricCore
         #expect(missing?.missing.count == 1)
         #expect(facts?.missing == ["87654321", "Globex", "Bergen"], "\(String(describing: facts?.missing))")
         #expect(hit < 500 && miss < 2000 && all < 2000)
+    }
+
+    /// The document the panel hands over is `tv.string`: an NSTextStorage's string, bridged to String and not
+    /// contiguous UTF-8. `withUTF8` on a copy of it transcodes the whole text (about 17 ms per MB), so each
+    /// search must not pay for that again (review95-03). A plain NSString copy is NOT enough to reproduce this.
+    static func bridged(_ native: String) -> String {
+        #if canImport(AppKit)
+        return NSTextStorage(string: native).string
+        #else
+        return NSMutableString(string: native) as String
+        #endif
+    }
+
+    /// `n` summary-style checks whose numbers and names all miss, so every form is searched: the worst case.
+    static func worstCase(_ text: String, n: Int) -> Double {
+        var best = Double.infinity
+        for _ in 0..<3 {
+            best = min(best, ms {
+                let src = OwlGrounding.Source([text, "Summarize this file"])
+                for k in 0..<n {
+                    _ = OwlGrounding.check("Acme sold 8765\(k) and 9\(k)4321 units; `a quote that is nowhere in the file \(k)` said Globex.", source: src, facts: true)
+                }
+            })
+        }
+        return best
+    }
+
+    @Test(arguments: [1_000_000, 10_000_000]) func aBridgedDocumentCostsAboutTheSameAsANativeOne(bytes: Int) {
+        var s = ""
+        s.reserveCapacity(bytes + 200)
+        var i = 0
+        while s.utf8.count < bytes { s += "Line \(i): the quick brown fox jumps over the lazy dog near Oslo while Acme sold \(i % 977) units.\n"; i += 1 }
+        let native = String(decoding: Array(s.utf8), as: UTF8.self)
+        let bridged = Self.bridged(s)
+        let n = bytes > 5_000_000 ? 4 : 20
+        let nat = Self.worstCase(native, n: n), bri = Self.worstCase(bridged, n: n)
+        print(String(format: "bridged-grounding-latency: doc=%.1f MB searches=%d native=%.1f ms (%.2f ms each) bridged=%.1f ms (%.2f ms each)",
+                     Double(bytes) / 1e6, n, nat, nat / Double(n), bri, bri / Double(n)))
+        // A ratio, not a wall clock (shared runners are noisy): the bridged text may cost a few times
+        // the native one (one copy), never one copy per search. 1 ms floor.
+        #expect(bri <= max(nat, 1) * 4 + 20, "bridged \(bri) ms vs native \(nat) ms for \(n) searches")
     }
 }
