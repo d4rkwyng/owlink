@@ -5,6 +5,18 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=verify-ios-trigger.sh
 . "$here/verify-ios-trigger.sh"
+# Drift guard: every top-level folder ios/Scripts/gen-xcodeproj.py references
+# as ../X/ must be a trigger prefix or a deliberate exclusion.
+gen="$here/../ios/Scripts/gen-xcodeproj.py"
+drift=0
+if [ ! -f "$gen" ]; then echo "FAIL generator not found: $gen"; drift=1
+else
+    for top in $(grep -oE '\.\./[A-Za-z0-9_.-]+/' "$gen" | sed 's|^\.\./||' | sort -u); do
+        covered=0
+        for p in "${IOS_TEST_PREFIXES[@]}" "${IOS_TEST_GEN_EXCLUDED[@]}"; do [ "$p" = "$top" ] && covered=1; done
+        if [ $covered = 1 ]; then echo "ok   generator path ../$top is covered"; else echo "FAIL generator path ../$top is neither a trigger nor excluded"; drift=1; fi
+    done
+fi
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cd "$tmp" && git init -q -b main && git config user.email t@t && git config user.name t
 mkdir -p docs ios/Owlink Sources/CedricCore Tests/CedricCoreTests Scripts
@@ -25,6 +37,7 @@ case_ "Scripts-only diff -> not-needed" 1 Scripts/a.sh
 case_ "ios/ diff -> ran" 0 ios/Owlink/A.swift
 case_ "Sources/ diff -> ran" 0 Sources/CedricCore/A.swift
 case_ "Package.swift diff -> ran" 0 Package.swift
+case_ "Resources/AI/models.json diff -> ran (bundled into the snapshot target)" 0 Resources/AI/models.json
 case_ "Tests/CedricCoreTests diff -> not-needed (not in snapshot target)" 1 Tests/CedricCoreTests/A.swift
 git checkout -q -B work origin/main
 out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "HEAD == origin/main -> ran"
@@ -36,4 +49,4 @@ out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "HEAD behind 
 out="$(VERIFY_IOS_BASE=origin/nope ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "base unresolved -> ran"
 git checkout -q --orphan lone; git commit -q --allow-empty -m lone
 out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "no merge-base -> ran"
-exit $fails
+exit $(( fails + drift ))
