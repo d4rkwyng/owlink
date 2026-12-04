@@ -74,13 +74,19 @@ import Testing
 
     /// Time grows with the text, not with its square: 4x the text takes far less than 16x the time
     /// (a wide bound, so a busy machine does not fail it; the quadratic code was at 16x).
+    /// Each size takes the minimum of 3 runs: one run next to a heavy neighbour (a 138 s corpus scan
+    /// in the iOS-sim CI job) measured 13.3x (0.0494 s vs 0.6545 s); the minimum drops that noise.
     @Test func timeIsLinearOnUnclosedTags() {
         for fragment in ["<script>\n", "<iframe \n", "<link \n", "<p style=\"background:url(http://x\n", "<meta http-equiv=x \n"] {
             func seconds(_ n: Int) -> Double {
                 let html = String(repeating: fragment, count: n)
-                let t0 = ProcessInfo.processInfo.systemUptime
-                _ = HTMLScrub.noScriptNoRemote(html)
-                return ProcessInfo.processInfo.systemUptime - t0
+                var best = Double.infinity
+                for _ in 0..<3 {
+                    let t0 = ProcessInfo.processInfo.systemUptime
+                    _ = HTMLScrub.noScriptNoRemote(html)
+                    best = min(best, ProcessInfo.processInfo.systemUptime - t0)
+                }
+                return best
             }
             let small = max(seconds(4_000), 0.01)
             let large = seconds(16_000)

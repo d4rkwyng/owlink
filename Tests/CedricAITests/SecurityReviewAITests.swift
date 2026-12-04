@@ -41,7 +41,8 @@ import CedricCore
 
     // No real-time deadline on the client (`withoutRealDeadline`): what is
     // checked is where the request goes, not how fast a busy runner gets it there.
-    @Test(.timeLimit(.minutes(1))) func aRebindAfterTheCheckIsNotFollowed() async throws {
+    // 3 min: this took 95-102 s on loaded CI runners (main run 47250741115, PR #98 run 47294634906).
+    @Test(.timeLimit(.minutes(3))) func aRebindAfterTheCheckIsNotFollowed() async throws {
         // The name's first answer is private (a real server on 127.0.0.1);
         // every later answer is public. The request must go to the address
         // that was checked, with the name in the Host header, and the name
@@ -165,7 +166,8 @@ import CedricCore
     // Neither the client's deadline nor the guard's wait is on the wall
     // clock here (`withoutRealDeadline`, `FrozenClock`): URLSession's report
     // is awaited however late a busy runner delivers it.
-    @Test(.timeLimit(.minutes(1))) func peerCheckSeesARealConnection() async throws {
+    // 3 min: this took 95-102 s on loaded CI runners (main run 47250741115, PR #98 run 47294634906).
+    @Test(.timeLimit(.minutes(3))) func peerCheckSeesARealConnection() async throws {
         let server = try OneShotHTTPServer(body: #"{"data":[{"id":"m"}]}"#)
         let base = URL(string: "http://127.0.0.1:\(server.port)/v1")!
         let client = LocalModelClient(baseURL: base, timeout: 5).withoutRealDeadline()
