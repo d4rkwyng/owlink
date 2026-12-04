@@ -44,6 +44,10 @@ final class AskCedricModel: ObservableObject {
     @Published var unavailable: String?
     @Published private(set) var reviewProgress: String?
     @Published private(set) var reviewScopeLabel: String?
+    /// What the last whole-document question read ("Whole document, read in
+    /// 4 parts"), shown until the next question, a scope pick or an edit.
+    @Published private(set) var readScopeLabel: String?
+    private var readScopeGeneration = 0
     @Published private(set) var scope: OwlChatScope = .wholeDocument
     @Published private(set) var scopes: [OwlChatScope] = [.visible, .wholeDocument]
     @Published private(set) var scopeLabel = OwlChatScope.wholeDocument.title
@@ -103,7 +107,7 @@ final class AskCedricModel: ObservableObject {
     }
 
     var prose: Bool { SpellScope.isProse(language) }
-    var displayedScopeLabel: String { reviewScopeLabel ?? scopeLabel }
+    var displayedScopeLabel: String { reviewScopeLabel ?? readScopeLabel ?? scopeLabel }
 
     var actions: [OwlQuickAction] {
         OwlQuickAction.allCases.filter { $0.isOffered(prose: prose, language: language) }
@@ -180,7 +184,8 @@ final class AskCedricModel: ObservableObject {
         let label = OwlChatRequest.documentContext(snap, scope: selected, engineBudget: contextBudget,
                                                    history: history, question: "", action: nil,
                                                    tools: previewTools, server: previewServer, prose: prose,
-                                                   preview: true)?.label ?? selected.title
+                                                   preview: true).map(OwlChunkedReviewRunner.previewLabel) ?? selected.title
+        if readScopeLabel != nil, snap.generation != readScopeGeneration { readScopeLabel = nil }
         if scopes != offered { scopes = offered }
         if scope != selected { scope = selected }
         if scopeLabel != label { scopeLabel = label }
@@ -189,6 +194,7 @@ final class AskCedricModel: ObservableObject {
     func selectScope(_ scope: OwlChatScope) {
         guard scopes.contains(scope) else { return }
         pickedScope = scope
+        readScopeLabel = nil
         refreshScope()
     }
 
@@ -393,6 +399,7 @@ final class AskCedricModel: ObservableObject {
         self.answerID = answerID
         lastQuestion = q
         lastAction = action
+        readScopeLabel = nil
         lastInlineSelection = inlineSelection.map { _ in (snap.selection, snap.substring(snap.selection)) }
         lastInlineAnswer = inlineSelection == nil ? nil : answer.id
         verdictStream = nil
@@ -537,6 +544,10 @@ final class AskCedricModel: ObservableObject {
             } }
         }
         guard requestID == id else { return true }
+        if !result.stopped, result.error == nil {
+            readScopeLabel = OwlChunkedReview.readLabel(plan)
+            readScopeGeneration = request.snapshot.generation
+        }
         let answer = OwlChatRunner.stripThinking(result.outcome.answer)
         if answer.isEmpty {
             finish(error: result.error ?? String(localized: "Stopped."))

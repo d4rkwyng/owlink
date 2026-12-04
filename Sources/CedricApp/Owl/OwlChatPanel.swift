@@ -183,6 +183,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     private var footerBeforeReview: String?
     private var reviewProgress: String?
     private var reviewScopeLabel: String?
+    /// What the last whole-document question read ("Whole document, read in
+    /// 4 parts"), until the next question, a scope pick or an edit.
+    private var readScopeLabel: String?
+    private var readScopeGeneration = 0
     /// History entries whose section notes are open (collapsed by default).
     private(set) var expandedSections: Set<Int> = []
     static let sectionsLinkScheme = "cedric-sections"
@@ -504,6 +508,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             // A typed question about the whole document is read in parts
             // when it doesn't fit: the chip never says "trimmed to fit" for it.
             let label = (chunkedReviewRunning && sc == .wholeDocument ? reviewScopeLabel : nil)
+                ?? (sc == .wholeDocument && s.generation == readScopeGeneration ? readScopeLabel : nil)
                 ?? OwlChatRequest.documentContext(s, scope: sc, engineBudget: OwlChatStore.shared.contextBudget,
                                                        history: history, question: "", action: nil, tools: tools,
                                                        server: server, prose: isProse, imageSource: picture,
@@ -576,13 +581,13 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     }
 
     func selectScope(_ s: OwlChatScope) {
-        if let i = scopes.firstIndex(of: s) { scopePopup.selectItem(at: i); pickedScope = s }
+        if let i = scopes.firstIndex(of: s) { scopePopup.selectItem(at: i); pickedScope = s; readScopeLabel = nil }
     }
 
     /// The scope the user picked from the menu (nil: the default).
     private var pickedScope: OwlChatScope?
 
-    @objc private func scopeChanged(_ sender: Any?) { pickedScope = selectedScope }
+    @objc private func scopeChanged(_ sender: Any?) { pickedScope = selectedScope; readScopeLabel = nil }
 
     // MARK: Transcript
 
@@ -814,6 +819,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         footerBeforeReview = nil
         reviewProgress = nil
         reviewScopeLabel = nil
+        readScopeLabel = nil
         var snap = snapshot()
         if let selection {
             snap = OwlDocumentSnapshot(text: snap.text, generation: snap.generation, selection: selection, visible: snap.visible,
@@ -944,6 +950,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                         self.footer.stringValue = progress
                     } }
                 }) { _, _ in }
+                if !result.stopped, result.error == nil {
+                    self.readScopeLabel = OwlChunkedReview.readLabel(plan)
+                    self.readScopeGeneration = req.snapshot.generation
+                }
                 // Stop after the run returned but before this resumed: the
                 // combined answer is not published as finished; the notes stay.
                 let shown = result.published(cancelled: Task.isCancelled)

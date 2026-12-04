@@ -209,7 +209,9 @@ public enum OwlChunkedReviewRunner {
             do {
                 let answer = try await reduce(request, notes: reduceNotes, complete: complete, engine: engine,
                                               stage: stage, counter: counter)
-                body = findings.map { keepFindings(answer, $0) } ?? answer
+                // Specific spots only: not a whole part or the whole document, and at most three.
+                body = findings.map { keepFindings(answer, $0) }
+                    ?? OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)])
             } catch {
                 // Never a half-written combined answer: the notes stay, below.
                 body = notCombined
@@ -224,7 +226,8 @@ public enum OwlChunkedReviewRunner {
             reduceCalls = counter.value
         }
         func finished(_ body: String, stopped: Bool, error: String?) -> OwlChatOutcome {
-            var text = body
+            // The marker for unread lines never reaches the user: not in the answer, not in the notes below it.
+            var text = OwlCitations.hidingFlags(body)
             if !skipped.isEmpty {
                 let lines = skipped.map { OwlChunkedReview.tooLongNote(first: $0.first, last: $0.last) }.joined(separator: "\n")
                 text = lines + (text.isEmpty ? "" : "\n\n" + text)
@@ -249,7 +252,7 @@ public enum OwlChunkedReviewRunner {
             if stopped { text += (text.isEmpty ? "" : "\n\n") + String(localized: "Stopped.") }
             if let error { text += (text.isEmpty ? "" : "\n\n") + error }
             var outcome = OwlChatOutcome(answer: text, proposals: [], toolCalls: 0, rounds: 0)
-            outcome.sections = sections
+            outcome.sections = sections.map { OwlChatSection(first: $0.first, last: $0.last, text: OwlCitations.hidingFlags($0.text)) }
             return outcome
         }
         var result = Result(outcome: finished(body, stopped: stopped, error: errorMessage), stopped: stopped,
@@ -477,7 +480,7 @@ public enum OwlChunkedReviewRunner {
         let total = request.snapshot.countedLines
         return task(request) + "\n\n"
             + "Write one answer for the whole document (lines 1-\(total)) from the notes below; they are all you know about it. "
-            + "Cite only the real line numbers the notes give. Don't add details the notes don't contain, don't propose or "
+            + "Cite only the real line numbers the notes give, and only a few specific lines (three at most), never a whole range. Don't add details the notes don't contain, don't propose or "
             + "describe new edits, and don't mention notes, parts, sections or a review.\n\n"
             + OwlPrompts.dataBlock(notesLabel, body)
     }
