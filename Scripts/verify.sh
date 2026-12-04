@@ -11,19 +11,42 @@
 #   VERIFY_SKIP_IOS_BUILD=1  skip the iOS build stage. This is an OVERRIDE, the
 #                   same as VERIFY_PUSH_OVERRIDE and --no-verify: it needs HK-47's OK.
 #                   The stamp records ios_build=skipped.
+#   VERIFY_SKIP_APPROVAL  REQUIRED, non-empty, whenever either skip is set, e.g.
+#                   "HK-47 2026-12-04 <reason>". Without it verify.sh exits 1. The
+#                   stamp records it as ios_build_skip_approval= / ios_tests_skip_approval=,
+#                   and the pre-push hook refuses a skipped stamp lacking that line.
+#   VERIFY_SKIP_IOS_TESTS=1  skip the iOS test stage. Same kind of OVERRIDE: it
+#                   needs HK-47's OK. The stamp records ios_tests=skipped.
+#   VERIFY_IOS_SIM  destination for the iOS test stage (default
+#                   'platform=iOS Simulator,name=iPhone 17,OS=27.2').
+#   VERIFY_IOS_BASE base ref the iOS test trigger diffs against (default origin/main).
 #
-# The iOS stage is a compile check (build-for-testing, generic iOS Simulator
-# destination, no simulator boot). It does NOT replace CI's ios-test job.
+# Stage 5 is a compile check (build-for-testing, generic iOS Simulator
+# destination, no simulator boot). Stage 6 runs OwlinkSnapshotTests on a booted
+# simulator, but only when the diff against origin/main touches what that target
+# compiles (see Scripts/verify-ios-trigger.sh); it also runs when HEAD is on
+# origin/main, or origin/main or the merge-base cannot be computed. The stamp
+# records ios_tests=ran|not-needed|skipped. Neither stage replaces CI's ios-test
+# job (which also runs the Core, AI and UI targets).
 # verify.sh is local-only (CI never runs it; the pre-push hook and Claude Stop hook
 # only check its stamp). The iOS stage needs a full Xcode: DEVELOPER_DIR, else
 # /Applications/Xcode.app.
-# Worktrees share the iOS derived-data dir, so the stage holds a mkdir lock
-# ($VERIFY_IOS_DD.lock) and waits up to 30 minutes for another run to finish.
+# Worktrees share the iOS derived-data dir, so stages 5 and 6 hold one mkdir lock
+# ($VERIFY_IOS_DD.lock) across both, and wait up to 30 minutes for another run.
 #
 # The stamp lives under $(git rev-parse --git-common-dir)/verify-stamps/<sha>,
 # outside the work tree, so it does not dirty the tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. Scripts/verify-ios-trigger.sh
+
+# A skip is an override that needs HK-47's OK, recorded in VERIFY_SKIP_APPROVAL.
+for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
+    if [ "${!skip:-}" = "1" ] && [ -z "${VERIFY_SKIP_APPROVAL:-}" ]; then
+        echo "verify.sh: $skip=1 needs HK-47's OK: set VERIFY_SKIP_APPROVAL to a non-empty approval note (e.g. \"HK-47 2026-12-04 <reason>\")." >&2
+        exit 1
+    fi
+done
 
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "verify.sh: not a git work tree" >&2
@@ -45,13 +68,13 @@ echo "==> verify.sh: HEAD $SHA  jobs=$JOBS  DEVELOPER_DIR=${DEVELOPER_DIR:-<unse
 # Scripts/test.sh is the repo's real compile-and-test entry point: under the
 # Command Line Tools it passes the TestingMacros plugin path that a bare
 # `swift build` misses. It builds, then runs the suite. .build is not wiped.
-echo "==> [1-2/5] clean build and full suite (Scripts/test.sh)"
+echo "==> [1-2/6] clean build and full suite (Scripts/test.sh)"
 Scripts/test.sh --jobs "$JOBS"
 
-echo "==> [3/5] timing-test 5x loop"
+echo "==> [3/6] timing-test 5x loop"
 echo "verify.sh: SKIPPED timing-test 5x loop: this repo has no Scripts/ timing-stress script."
 
-echo "==> [4/5] Swift 6.1 build"
+echo "==> [4/6] Swift 6.1 build"
 SWIFT61_DIR="${SWIFT61_TOOLCHAIN_DIR:-$HOME/Library/Developer/Toolchains/swift-6.1.2-RELEASE.xctoolchain}"
 SWIFT61_ID="${SWIFT61_TOOLCHAIN_ID:-org.swift.612202505261a}"
 SDK16=""
@@ -80,15 +103,16 @@ fi
 # failed there). Generic simulator destination: no simulator is booted. The
 # derived-data dir persists so a repeat run is a warm, incremental build.
 IOS_BUILD="ran"
-echo "==> [5/5] iOS build-for-testing (generic iOS Simulator)"
-if [ "${VERIFY_SKIP_IOS_BUILD:-}" = "1" ]; then
-    IOS_BUILD="skipped"
-    echo "verify.sh: iOS build SKIPPED (override: needs HK-47's OK)"
-else
+IOS_TESTS="not-needed"
+IOS_PREPARED=0
+# Takes the shared derived-data lock and picks a full Xcode. Idempotent; the
+# lock is released by the EXIT trap, or explicitly after stage 6.
+ios_prepare() {
+    [ "$IOS_PREPARED" = 1 ] && return 0
     IOS_DD="${VERIFY_IOS_DD:-$HOME/Library/Caches/owlink-verify-ios-dd}"
     mkdir -p "$(dirname "$IOS_DD")"
     IOS_LOCK="$IOS_DD.lock"
-    waited=0
+    local waited=0 holder
     until mkdir "$IOS_LOCK" 2>/dev/null; do
         holder="$(cat "$IOS_LOCK/pid" 2>/dev/null || true)"
         if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
@@ -113,10 +137,19 @@ else
     # DEVELOPER_DIR wins, else Xcode.app (this script still never runs xcode-select).
     IOS_DEVDIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
     if [ ! -x "$IOS_DEVDIR/usr/bin/xcodebuild" ]; then
-        echo "verify.sh: the iOS build needs a full Xcode; no xcodebuild in $IOS_DEVDIR (set DEVELOPER_DIR)" >&2
+        echo "verify.sh: the iOS stages need a full Xcode; no xcodebuild in $IOS_DEVDIR (set DEVELOPER_DIR)" >&2
         exit 1
     fi
     export DEVELOPER_DIR="$IOS_DEVDIR"
+    IOS_PREPARED=1
+}
+
+echo "==> [5/6] iOS build-for-testing (generic iOS Simulator)"
+if [ "${VERIFY_SKIP_IOS_BUILD:-}" = "1" ]; then
+    IOS_BUILD="skipped"
+    echo "verify.sh: iOS build SKIPPED (override: needs HK-47's OK)"
+else
+    ios_prepare
     IOS_LOG="$(mktemp -t owlink-verify-ios)"
     # Same package-resolve retry as CI: 5 minutes a try, three tries.
     resolved=0
@@ -143,6 +176,43 @@ else
         exit 1
     fi
     rm -f "$IOS_LOG"
+fi
+
+# Stage 6: OwlinkSnapshotTests on a simulator, only when the diff can affect it.
+# The scheme's test action lists four testables (Core, AI, Snapshot, UI), so
+# -only-testing is required; `-parallel-testing-enabled NO -jobs` match the
+# earlier 595-test run.
+echo "==> [6/6] iOS snapshot tests (OwlinkSnapshotTests)"
+if [ "${VERIFY_SKIP_IOS_TESTS:-}" = "1" ]; then
+    IOS_TESTS="skipped"
+    echo "verify.sh: iOS tests SKIPPED (override: needs HK-47's OK)"
+else
+    set +e; why="$(ios_tests_needed)"; need=$?; set -e
+    echo "verify.sh: iOS test trigger: $why"
+    if [ "$need" = 0 ]; then
+        IOS_TESTS="ran"
+        ios_prepare
+        IOS_SIM="${VERIFY_IOS_SIM:-platform=iOS Simulator,name=iPhone 17,OS=27.2}"
+        IOS_TLOG="$(mktemp -t owlink-verify-ios-tests)"
+        t0=$SECONDS
+        if ! xcodebuild test \
+            -project ios/Owlink.xcodeproj -scheme Owlink \
+            -destination "$IOS_SIM" \
+            -derivedDataPath "$IOS_DD" \
+            -only-testing:OwlinkSnapshotTests \
+            -jobs "$JOBS" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO >"$IOS_TLOG" 2>&1; then
+            echo "verify.sh: iOS snapshot tests FAILED (full log: $IOS_TLOG). Failing tests and errors:" >&2
+            { grep -E "^Test Case .* failed|^Test case .* failed|✘|: error:" "$IOS_TLOG" || true; } | awk '!seen[$0]++' | head -n 40 >&2
+            exit 1
+        fi
+        echo "verify.sh: iOS snapshot tests passed in $((SECONDS - t0)) s ($(grep -c "^Test Case .* passed" "$IOS_TLOG" || true) test cases)"
+        rm -f "$IOS_TLOG"
+    else
+        echo "verify.sh: iOS tests not needed"
+    fi
+fi
+if [ "$IOS_PREPARED" = 1 ]; then
     rm -rf "$IOS_LOCK"
     trap - EXIT
 fi
@@ -158,5 +228,8 @@ stamp="$stamp_dir/$SHA"
     echo "host=$(hostname)"
     echo "worktree=$(pwd)"
     echo "ios_build=$IOS_BUILD"
+    echo "ios_tests=$IOS_TESTS"
+    if [ "$IOS_BUILD" = "skipped" ]; then echo "ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
+    if [ "$IOS_TESTS" = "skipped" ]; then echo "ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
 } > "$stamp"
 echo "verify.sh: stamped $SHA -> $stamp"

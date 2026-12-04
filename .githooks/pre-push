@@ -54,6 +54,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
     grep -q "^sha=$local_sha$" "$stamp" || fail "stamp $stamp does not match $local_sha"
     grep -q "^clean=1$" "$stamp" || fail "stamp $stamp is not a clean-tree stamp"
+    # A skipped iOS stage is an override: it must carry HK-47's approval note.
+    for stage in ios_build ios_tests; do
+        if grep -q "^${stage}=skipped$" "$stamp" && ! grep -q "^${stage}_skip_approval=." "$stamp"; then
+            fail "stamp $stamp has ${stage}=skipped without ${stage}_skip_approval= (needs HK-47's OK)"
+        fi
+    done
 done
 
 exit 0
