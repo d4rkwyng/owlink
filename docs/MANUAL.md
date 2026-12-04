@@ -260,6 +260,12 @@ for **Copy as ASCII**; up to 16 MB), and **Go to Line… (⌘L)** becomes
 shows the bytes as text instead, read-only, with Save off so it can't be
 rewritten by accident; **Allow Editing** then makes it an ordinary text
 tab.
+A binary property list (`bplist00`, such as many `.plist` files in
+`~/Library/Preferences`) is the exception: it opens as XML text, and
+⌘S writes it back as a binary plist. Text that isn't a valid XML
+property list is refused with the reason, and the file stays as it was.
+A plist the XML form can't keep exactly (a date with fractions of a
+second, an archive's UIDs) stays a binary file in the hex view.
 A file you can't write (no write permission, such as `chmod 444`; locked
 in the Finder's Get Info; or on a read-only volume) opens read-only, with
 "— Read-Only" in the title and a bar that says why. **Allow Editing** on

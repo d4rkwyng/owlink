@@ -234,6 +234,8 @@ final class EditorDocument {
     }
 
     func apply(_ d: DecodedText) {
+        isBinaryPlist = d.binaryPlist != nil
+        plistOriginal = d.binaryPlist.map { ($0, d.text) }
         lineEnding = d.lineEnding
         lineBreaks = d.mixedLineEndings ? d.lineBreaks : nil
         // Read again in the encoding it guessed (a reload): still a guess.
@@ -248,6 +250,7 @@ final class EditorDocument {
     /// changed since.
     /// Returns the buffer's text (LF), or nil when there was no buffer.
     func restoreFormat(_ st: SessionTab, buffer: String?) -> String? {
+        if st.binaryPlist == true { isBinaryPlist = true }
         if st.encodingGuessed == true, st.encoding == encoding { encodingGuessed = true }
         guard st.mixedLineEndings == true, let written = buffer else { return buffer }
         let (text, breaks) = LineBreaks.read(written, dominant: st.lineEnding)
@@ -260,6 +263,7 @@ final class EditorDocument {
     func noteFormat(in st: inout SessionTab) {
         st.encodingGuessed = encodingGuessed ? true : nil
         st.mixedLineEndings = lineBreaks != nil ? true : nil
+        st.binaryPlist = isBinaryPlist ? true : nil
     }
 
     /// `text` as the session keeps it while unsaved: with a mixed file's
@@ -273,6 +277,24 @@ final class EditorDocument {
     /// Nil if a character can't be represented in the encoding.
     func encoded(_ text: String) -> Data? { format.encoded(text) }
 
+    /// A binary property list shown as XML text (PlistFile): saved as
+    /// binary, whatever the encoding and line ending say.
+    var isBinaryPlist = false
+    /// The file's bytes and the XML shown for them, while the text is as
+    /// opened (or last saved): saving it unchanged writes those bytes.
+    var plistOriginal: (data: Data, text: String)?
+
+    /// The bytes a save writes for `text`: its encoding and line ending, or
+    /// a binary plist (an invalid one throws, so nothing is written).
+    func dataToSave(_ text: String) throws -> Data {
+        if isBinaryPlist { return try PlistFile.binaryData(fromXMLText: text, original: plistOriginal) }
+        guard let data = encoded(text) else {
+            throw NSError(domain: "Cedric", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                String(localized: "Some characters can’t be saved as \(encoding.displayName). Choose UTF-8 from the encoding menu in the status bar and save again.")])
+        }
+        return data
+    }
+
     /// Checks only (DevEnvironment.checksEnabled): a fault for the next
     /// save to hit, once (an in-place save that fails part way).
     static var checkWriteFaults: DocumentWrite.Faults?
@@ -281,10 +303,7 @@ final class EditorDocument {
     /// `expecting`: the stamp ⌘S checked the file against, and `seen` the
     /// file exactly as that check saw it (DocumentWrite).
     func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil) throws {
-        guard let data = encoded(text) else {
-            throw NSError(domain: "Cedric", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                String(localized: "Some characters can’t be saved as \(encoding.displayName). Choose UTF-8 from the encoding menu in the status bar and save again.")])
-        }
+        let data = try dataToSave(text)
         // Through a symbolic link: replace its target (keeping the link and
         // the target's permissions), not the link itself; never a read-only
         // file (FileWriteAccess: permissions, locked, read-only volume).
@@ -296,6 +315,7 @@ final class EditorDocument {
             stamp = try DocumentWrite.write(data, to: url, expecting: expecting, seen: seen)
         }
         fileURL = url
+        if isBinaryPlist { plistOriginal = (data, text) }
         noteDisk(stamp)
         lastSavedStamp = stamp
         failedSaveStamp = nil

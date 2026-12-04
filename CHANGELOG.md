@@ -8,6 +8,7 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ### Added
 - **A binary file opens in a hex view.** Offset, hex bytes and ASCII, read-only, drawn a screenful at a time from the file itself, so a 500 MB file opens at once instead of being read into memory first. Select bytes with the mouse or Shift-arrows, copy them as hex with ⌘C (or as ASCII from the right-click menu), and jump with Go to Offset… (⌘L; decimal or `0x` hex). Open as Text on the bar still shows the bytes as text.
+- **A binary property list (`bplist00`) opens as XML text and is saved back as binary.** Edit it like any XML plist; ⌘S writes the binary form, so the file keeps its format, and a save with the text unchanged writes the file's own bytes. Text that isn't a valid XML property list is refused with the reason, and the file is left untouched. A plist the XML form can't hold without loss (a date with fractions of a second, a keyed archive's UIDs) stays in the hex view instead.
 
 ## [0.6.5] - 2026-12-03
 

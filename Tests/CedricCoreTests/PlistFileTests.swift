@@ -1,0 +1,132 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// Binary property lists open as XML text and save back as binary
+/// (PlistFile, DocumentRead). Real files in a temp folder.
+@Suite struct PlistFileTests {
+    static var sample: [String: Any] { [
+        "Name": "Owlink", "Count": 42, "Big": Int64(1) << 40, "Pi": 3.14159, "On": true,
+        "List": ["a", 1, false, Data([0, 1, 2, 0xFF])], "Nested": ["k": "é😀 <&>", "empty": [String]()],
+        "When": Date(timeIntervalSinceReferenceDate: 600_000_000),
+    ] }
+
+    static func binary(_ object: Any) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
+    }
+
+    static func parse(_ data: Data) throws -> NSObject {
+        var f = PropertyListSerialization.PropertyListFormat.binary
+        return try PropertyListSerialization.propertyList(from: data, options: [], format: &f) as! NSObject
+    }
+
+    static func file(_ data: Data, name: String = "t.plist") throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("plist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try data.write(to: url)
+        return url
+    }
+
+    @Test func detectsTheHeader() {
+        #expect(PlistFile.isBinaryPlist(Array("bplist00xyz".utf8)))
+        #expect(!PlistFile.isBinaryPlist(Array("bplist0".utf8)))
+        #expect(!PlistFile.isBinaryPlist(Array("<?xml version".utf8)))
+    }
+
+    @Test func roundTripBinaryToTextToBinaryKeepsTheData() throws {
+        let original = try Self.binary(Self.sample)
+        let text = try PlistFile.xmlText(fromBinary: original)
+        #expect(text.hasPrefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"))
+        #expect(text.contains("<key>Name</key>") && text.contains("é😀 &lt;&amp;&gt;"))
+        #expect(!text.contains("\r"))
+        // Edited or not, what comes back is the same property list.
+        let back = try PlistFile.binaryData(fromXMLText: text)
+        #expect(PlistFile.isBinaryPlist(back))
+        #expect(try Self.parse(back).isEqual(Self.parse(original)))
+        // Unchanged text: the very bytes of the file.
+        #expect(try PlistFile.binaryData(fromXMLText: text, original: (original, text)) == original)
+    }
+
+    @Test func anEditedTextIsWrittenAsBinary() throws {
+        let original = try Self.binary(Self.sample)
+        let text = try PlistFile.xmlText(fromBinary: original)
+        let edited = text.replacingOccurrences(of: "<integer>42</integer>", with: "<integer>43</integer>")
+        #expect(edited != text)
+        let back = try PlistFile.binaryData(fromXMLText: edited, original: (original, text))
+        #expect(back != original)
+        #expect(PlistFile.isBinaryPlist(back))
+        let dict = try #require(Self.parse(back) as? NSDictionary)
+        #expect(dict["Count"] as? Int == 43)
+        #expect(dict["Name"] as? String == "Owlink")
+    }
+
+    @Test func invalidTextIsRefusedWithAMessage() throws {
+        let text = try PlistFile.xmlText(fromBinary: Self.binary(Self.sample))
+        for bad in [text.replacingOccurrences(of: "</dict>", with: ""), "", "just words",
+                    text.replacingOccurrences(of: "<integer>42</integer>", with: "<integer>forty-two</integer>")] {
+            do {
+                _ = try PlistFile.binaryData(fromXMLText: bad)
+                Issue.record("accepted: \(bad.prefix(40))")
+            } catch let e as PlistFile.Failure {
+                #expect(e.message.contains("unchanged"))
+                #expect(SaveFailure.text(for: e, saving: URL(fileURLWithPath: "/tmp/a.plist"), offer: .saveAs).detail.contains("nothing was written"))
+            }
+        }
+        // The old NeXT text form is a plist too, but not this file's form.
+        #expect(throws: PlistFile.Failure.self) { try PlistFile.binaryData(fromXMLText: "{ a = b; }") }
+    }
+
+    @Test func opensThroughDocumentReadAsXmlAndKeepsTheOriginalBytes() throws {
+        let original = try Self.binary(Self.sample)
+        let url = try Self.file(original)
+        for forOpen in [true, false] {
+            let (d, stamp) = try DocumentRead.read(url, forOpen: forOpen)
+            #expect(d.looksBinary == false)
+            #expect(d.binaryPlist == original)
+            #expect(d.text.contains("<key>Count</key>") && d.encoding == .utf8 && d.lineEnding == .lf)
+            #expect(stamp?.size == original.count)
+        }
+        // Reload passes the tab's encoding: still the plist.
+        let (again, _) = try DocumentRead.read(url, encoding: .utf8)
+        #expect(again.binaryPlist == original)
+    }
+
+    @Test func textAndOtherBinaryFilesAreNotPlists() throws {
+        let xml = try PropertyListSerialization.data(fromPropertyList: Self.sample, format: .xml, options: 0)
+        let (x, _) = try DocumentRead.read(Self.file(xml), forOpen: true)
+        #expect(x.binaryPlist == nil && x.text.hasPrefix("<?xml"))
+        let (b, _) = try DocumentRead.read(Self.file(Data([0x89, 0x50, 0, 0, 1, 2, 3, 0, 0, 9])), forOpen: true)
+        #expect(b.binaryPlist == nil && b.looksBinary)
+        // bplist00 magic with garbage after: stays a binary file.
+        let (g, _) = try DocumentRead.read(Self.file(Data("bplist00".utf8) + Data([0, 0, 0, 1, 2, 3])), forOpen: true)
+        #expect(g.binaryPlist == nil && g.looksBinary)
+    }
+
+    @Test func aPlistXmlCannotShowStaysBinary() throws {
+        // Fractions of a second would be cut by the XML form.
+        let frac = try Self.binary(["d": Date(timeIntervalSinceReferenceDate: 600_000_000.25)])
+        #expect(throws: PlistFile.Failure.self) { try PlistFile.xmlText(fromBinary: frac) }
+        let (d, _) = try DocumentRead.read(Self.file(frac), forOpen: true)
+        #expect(d.binaryPlist == nil && d.looksBinary)
+    }
+
+    @Test func aKeyedArchiveStaysBinaryBecauseXMLCannotKeepItsUIDs() throws {
+        // XML spells a UID as a CF$UID dictionary, which reads back as a
+        // dictionary, so a save would change the archive: not converted.
+        let archive = try NSKeyedArchiver.archivedData(withRootObject: ["a": "b"] as NSDictionary, requiringSecureCoding: true)
+        #expect(PlistFile.isBinaryPlist(archive))
+        #expect(throws: PlistFile.Failure.self) { try PlistFile.xmlText(fromBinary: archive) }
+        let (d, _) = try DocumentRead.read(Self.file(archive, name: "a.archive"), forOpen: true)
+        #expect(d.binaryPlist == nil && d.looksBinary)
+    }
+
+    @Test func sessionRemembersTheFormat() throws {
+        var tab = SessionTab()
+        tab.binaryPlist = true
+        let data = try JSONEncoder().encode(tab)
+        #expect(try JSONDecoder().decode(SessionTab.self, from: data).binaryPlist == true)
+        tab.binaryPlist = nil
+        #expect(try JSONDecoder().decode(SessionTab.self, from: JSONEncoder().encode(tab)).binaryPlist == nil)
+    }
+}

@@ -135,6 +135,10 @@ public struct DecodedText: Sendable {
     /// (LF, CRLF and CR, each now one LF), for LineIndex's reservation.
     /// A hint: bytes that changed while being read can make it wrong.
     public var newlineCount: Int?
+    /// A binary property list shown as XML (`PlistFile`): `text` is its XML
+    /// form and this is the file's own bytes, which a save with the text
+    /// unchanged writes back as they were. Nil for every other file.
+    public var binaryPlist: Data?
 }
 
 public enum TextCodec {

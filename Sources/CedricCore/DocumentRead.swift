@@ -44,6 +44,12 @@ public enum DocumentRead {
         } catch {
             throw LoadError.unreadable(url, error)
         }
+        // A binary property list opens as its XML text (any encoding asked
+        // for: its bytes aren't text in one), and is saved back as binary.
+        if read.text?.looksBinary ?? true, let plist = PlistFile.load(url) {
+            return (DecodedText(text: plist.text, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false,
+                                binaryPlist: plist.data), plist.stamp)
+        }
         guard let decoded = read.text else { throw LoadError.notText(url) }
         return (decoded, read.stamp)
     }

@@ -1572,11 +1572,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         panel.nameFieldStringValue = String(localized: "\(base) copy") + (ext.isEmpty ? ".txt" : "." + ext)
         panel.directoryURL = doc.fileURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = doc.encoded(textView.string) else {
-            showError(NSError(domain: "Cedric", code: 1, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t encode the copy.")]))
-            return
+        do {
+            let data = try doc.dataToSave(textView.string)
+            try DocumentWrite.write(data, to: url)
+        } catch {
+            showSaveError(error, saving: url, offer: .saveCopy)
         }
-        do { try DocumentWrite.write(data, to: url) } catch { showSaveError(error, saving: url, offer: .saveCopy) }
     }
 
     // MARK: Owl

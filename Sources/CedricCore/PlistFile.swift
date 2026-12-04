@@ -1,0 +1,99 @@
+import Foundation
+
+/// Binary property lists (`bplist00`): shown and edited as XML text, saved
+/// back as binary so the file keeps its format. Foundation does the parsing
+/// and writing (PropertyListSerialization); this adds the checks around it.
+///
+/// A file that can't be shown as XML without loss (a date with fractions
+/// of a second, which XML keeps to the whole second) is not converted: it
+/// stays a binary file, in the hex view, so a save can never change what
+/// the file says. (XML spells a keyed archive's UIDs as `CF$UID`
+/// dictionaries, which read back as UIDs.)
+public enum PlistFile {
+    public static let magic: [UInt8] = Array("bplist00".utf8)
+    /// Larger files stay in the hex view.
+    public static let maxBytes = 32 * 1024 * 1024
+
+    public struct Failure: LocalizedError, Equatable {
+        public let message: String
+        public var errorDescription: String? { message }
+        public var failureReason: String? { message }
+    }
+
+    public static func isBinaryPlist<D: Collection>(_ prefix: D) -> Bool where D.Element == UInt8 {
+        prefix.count >= magic.count && zip(prefix, magic).allSatisfy { $0 == $1 }
+    }
+
+    /// The XML property list text (LF line endings) for a binary plist.
+    public static func xmlText(fromBinary data: Data) throws -> String {
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        let object: Any
+        do {
+            object = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
+        } catch {
+            throw Failure(message: String(localized: "This isn’t a valid binary property list."))
+        }
+        guard format == .binary else { throw Failure(message: String(localized: "This isn’t a binary property list.")) }
+        let xml: Data
+        do {
+            xml = try PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0)
+        } catch {
+            throw Failure(message: String(localized: "This property list has a value XML can’t show."))
+        }
+        // The XML must read back as the same property list. A date with
+        // fractions of a second, for one, comes back cut to the whole second.
+        var back = PropertyListSerialization.PropertyListFormat.xml
+        guard let again = try? PropertyListSerialization.propertyList(from: xml, options: [], format: &back),
+              (again as AnyObject).isEqual(object) else {
+            throw Failure(message: String(localized: "This property list can’t be shown as XML without losing part of it."))
+        }
+        return String(decoding: xml, as: UTF8.self)
+    }
+
+    /// The binary property list for XML text, or a failure saying what is
+    /// wrong with the text. Only XML property lists are accepted: the
+    /// older NeXT-style text (`{ a = b; }`) is not what this file was.
+    /// `original`: the file as it was read and the XML text shown for it.
+    /// Text still equal to that is saved as the original bytes (a save that
+    /// changed nothing changes no byte; Foundation orders a dictionary's
+    /// keys differently from run to run).
+    public static func binaryData(fromXMLText text: String, original: (data: Data, text: String)? = nil) throws -> Data {
+        if let original, original.text == text { return original.data }
+        let bytes = Data(text.utf8)
+        var format = PropertyListSerialization.PropertyListFormat.xml
+        let object: Any
+        do {
+            object = try PropertyListSerialization.propertyList(from: bytes, options: [], format: &format)
+        } catch {
+            throw Failure(message: String(localized: "This isn’t a valid XML property list, so nothing was written and the file is unchanged. \(detail(error))"))
+        }
+        guard format == .xml else {
+            throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
+        }
+        do {
+            return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
+        } catch {
+            throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error))"))
+        }
+    }
+
+    /// Foundation's own words for what failed (it names the line).
+    private static func detail(_ error: Error) -> String {
+        let ns = error as NSError
+        return (ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription
+    }
+
+    /// A binary plist file, read for opening: its XML text and the stamp
+    /// of the file those bytes came from. Nil when the file isn't a
+    /// binary plist that converts (it then stays a binary file).
+    public static func load(_ url: URL) -> (text: String, data: Data, stamp: DiskStamp)? {
+        // The header first: any other file isn't read for this.
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        let head = (try? h.read(upToCount: magic.count)) ?? Data()
+        try? h.close()
+        guard isBinaryPlist(head),
+              let (data, stamp) = try? TextCodec.snapshotStamped(of: url, maxBytes: maxBytes),
+              isBinaryPlist(data), let text = try? xmlText(fromBinary: data) else { return nil }
+        return (text, data, stamp)
+    }
+}
