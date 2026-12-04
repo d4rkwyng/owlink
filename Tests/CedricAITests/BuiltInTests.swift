@@ -205,7 +205,7 @@ func randomBlob(_ n: Int) -> Data {
     @Test func bundledCatalogIsValidAndPinned() throws {
         let url = try #require(ModelCatalog.bundledURL())
         let catalog = try ModelCatalog.decode(try Data(contentsOf: url))
-        #expect(catalog.models.count == 5)
+        #expect(catalog.models.count == 8)
         let d = try #require(catalog.defaultModel)
         #expect(d.id == "qwen3-4b-instruct-2507-q4_k_m")
         #expect(d.sizeBytes <= 2_500_000_000)

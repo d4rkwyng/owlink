@@ -28,16 +28,19 @@ public struct BuiltInModel: Codable, Sendable, Equatable, Identifiable {
     /// head size × 2), for choosing n_ctx (`contextTokens`). Optional:
     /// without it a guess from `parametersB` is used.
     public var kvBytesPerToken: Int64?
+    /// True for a model only the iOS app lists. The Mac catalog and the
+    /// Mac's offer never contain it (`ModelCatalog.bundled`, `offered(on:)`).
+    public var iOSOnly: Bool?
 
     public init(id: String, name: String, summary: String = "", family: String, parametersB: Double,
                 quantization: String, fileName: String, sizeBytes: Int64, url: URL, revision: String,
                 sha256: String, license: String, licenseURL: URL, minRAMGB: Int = 8, isDefault: Bool = false,
-                kvBytesPerToken: Int64? = nil) {
+                kvBytesPerToken: Int64? = nil, iOSOnly: Bool? = nil) {
         self.id = id; self.name = name; self.summary = summary; self.family = family
         self.parametersB = parametersB; self.quantization = quantization; self.fileName = fileName
         self.sizeBytes = sizeBytes; self.url = url; self.revision = revision; self.sha256 = sha256
         self.license = license; self.licenseURL = licenseURL; self.minRAMGB = minRAMGB; self.isDefault = isDefault
-        self.kvBytesPerToken = kvBytesPerToken
+        self.kvBytesPerToken = kvBytesPerToken; self.iOSOnly = iOSOnly
     }
 
     /// The id handed to the prompt builder; it contains "qwen3" for Qwen3,
@@ -160,15 +163,13 @@ public struct ModelCatalog: Codable, Sendable, Equatable {
     }
 
     /// The models offered for download on `device`. A Mac gets the whole
-    /// list. iOS's per-app memory limit is far below the device's RAM, so an
-    /// iPhone (and an iPad without an M chip) gets only the small models
-    /// (up to 2B parameters, about 1 GB), and an M-series iPad also the 3–4B
-    /// ones. Never the 7B.
+    /// list. iOS gets every commercially licensed model; which of those
+    /// run, and which are greyed, depends on the measured memory
+    /// (`offers(on:budget:)`), not on a parameter count.
     public func offered(on device: Device) -> [BuiltInModel] {
         switch device {
-        case .mac: return models
-        case .iPhone, .iPad(largeMemory: false): return models.filter { $0.parametersB <= 2.0 }
-        case .iPad(largeMemory: true): return models.filter { $0.parametersB <= 4.0 }
+        case .mac: return models.filter { $0.iOSOnly != true }
+        case .iPhone, .iPad: return models.filter { !$0.isNonCommercial }
         }
     }
 
@@ -240,9 +241,25 @@ public struct ModelCatalog: Codable, Sendable, Equatable {
         return FileManager.default.fileExists(atPath: source.path) ? source : nil
     }
 
-    /// The bundled catalog, or nil if it is missing or invalid.
-    public static func bundled(bundle: Bundle = .main) -> ModelCatalog? {
-        guard let url = bundledURL(bundle: bundle), let data = try? Data(contentsOf: url) else { return nil }
-        return try? decode(data)
+    public static var isIOS: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// The same catalog without the models only iOS lists.
+    public var withoutIOSOnly: ModelCatalog {
+        ModelCatalog(version: version, runtime: runtime, models: models.filter { $0.iOSOnly != true })
+    }
+
+    /// The bundled catalog, or nil if it is missing or invalid. On macOS
+    /// the iOS-only models are left out (pass `includingIOSOnly: true` for the
+    /// whole file); on iOS they are in.
+    public static func bundled(bundle: Bundle = .main, includingIOSOnly: Bool = ModelCatalog.isIOS) -> ModelCatalog? {
+        guard let url = bundledURL(bundle: bundle), let data = try? Data(contentsOf: url),
+              let catalog = try? decode(data) else { return nil }
+        return includingIOSOnly ? catalog : catalog.withoutIOSOnly
     }
 }

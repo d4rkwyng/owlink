@@ -88,8 +88,9 @@ extension AppDelegate: HelpCommands {
 /// device builds only (no simulator slice in the pinned XCFramework).
 enum BuiltInSetup {
     static func install() {
+        _ = DeviceMemoryBudget.coldLaunch   // sampled now, before any model is resident
         #if CEDRIC_BUILTIN
-        BuiltInPlatform.runtime = LlamaRuntime()
+        BuiltInPlatform.runtime = MemoryGatedRuntime(LlamaRuntime())
         #endif
     }
 }

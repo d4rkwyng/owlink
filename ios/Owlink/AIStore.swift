@@ -15,7 +15,7 @@ enum AIStore {
 enum BuiltInPreload {
     /// "Load model at launch" (Settings › Built-in Models, off by default):
     /// the built-in model loads in the background at launch, under the
-    /// watchdog and the iOS memory check (ModelMemoryGate), never on the
+    /// watchdog and the iOS memory check (MemoryGatedRuntime), never on the
     /// main thread. Otherwise only a request the user makes loads it;
     /// opening a file never does. A device only (no simulator runtime).
     static func ifWanted(settings: LocalAISettings = AIStore.load(), engine: BuiltInEngine = BuiltInEngine()) {

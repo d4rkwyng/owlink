@@ -604,10 +604,10 @@ final class EditorSnapshotTests: XCTestCase {
         XCTAssertEqual(BuiltInEngine().unavailableReason, BuiltInPlatform.unavailableReason)
         XCTAssertEqual(BuiltInPlatform.unavailableReason, "Built-in model: needs a real device.")
         #endif
-        // iPhone offers only the small model.
+        // iPhone offers only commercially licensed models.
         let phone = ModelCatalog.bundled()?.offered(on: .iPhone) ?? []
         XCTAssertFalse(phone.isEmpty)
-        XCTAssertTrue(phone.allSatisfy { $0.parametersB <= 2 })
+        XCTAssertTrue(phone.allSatisfy { !$0.isNonCommercial })
     }
 
     // MARK: Screenshots

@@ -69,7 +69,8 @@ public struct LlamaRuntime: BuiltInRuntime {
         }
         let store = ModelStore(directory: url.deletingLastPathComponent())
         // Gated on this Mac's memory and the model's size (16 384, 8192 or 4096).
-        let contextTokens = model.contextTokens()
+        // iOS: never more than the window the memory gate allowed just now.
+        let contextTokens = BuiltInLoad.contextTokensLimit.map { min($0, model.contextTokens()) } ?? model.contextTokens()
         // Off the main thread, on llama.cpp's queue. Cancelling (the
         // host's watchdog, BuiltInWatchdog) sets `stop`: the file read
         // stops at its next progress callback and the warm-up decode at

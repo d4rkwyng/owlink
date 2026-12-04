@@ -981,6 +981,40 @@ final class OwlinkUITests: XCTestCase {
         closeSettings(app)
     }
 
+    /// The built-in model list on a device that allows Owlink about 2 GB
+    /// (`-OwlinkAvailableMemoryMB 2048`, debug builds): a model that needs
+    /// more is greyed with what it needs and what the device allows, and has
+    /// no Download button. The screenshot is attached to the test.
+    func testBuiltInModelListGreysModelsThatDoNotFit() throws {
+        let app = launch("README.md", fresh: true, extra: ["-OwlinkAvailableMemoryMB", "2048"])
+        _ = editor(app)
+        openMore(app)
+        menuItem(app, "Settings").tap()
+        XCTAssertTrue(settingsShown(app), "Settings didn't open")
+        let greyed = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "settings.model.needsMore.")).firstMatch
+        if !greyed.exists {
+            // The Engine picker: choose the built-in model, which shows its list.
+            let engine = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", "settings.engine", "Engine")).firstMatch
+            for _ in 0..<12 where !(engine.exists && engine.isHittable) { app.swipeUp() }
+            XCTAssertTrue(engine.exists, "no Engine picker in Settings: \(app.debugDescription.prefix(3000))")
+            engine.tap()
+            let builtIn = app.buttons["Built-in Model"].firstMatch
+            XCTAssertTrue(builtIn.waitForExistence(timeout: 5), "no Built-in Model choice")
+            builtIn.tap()
+        }
+        for _ in 0..<14 where !(greyed.exists && greyed.isHittable) { app.swipeUp() }
+        XCTAssertTrue(greyed.waitForExistence(timeout: 5), "no greyed model row")
+        XCTAssertTrue(greyed.label.hasPrefix("Needs about "), greyed.label)
+        XCTAssertTrue(greyed.label.contains("this device allows about 1.5 GB for Owlink."), greyed.label)
+        // The footer quotes the same usable figure as the rows (1.5 GB of the 2 GB reading).
+        let footer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Owlink can use about 1.5 GB for a model on this device.")).firstMatch
+        for _ in 0..<6 where !footer.exists { app.swipeUp() }
+        XCTAssertTrue(footer.exists, "no footer line with the usable figure")
+        shoot("model-list-greyed")
+    }
+
     /// The iPad menu bar's commands reach the editor with nothing in it
     /// first responder (a document just opened, nothing tapped): ⇧⌘P shows
     /// the preview, and ⌘, opens Owlink's Settings rather than sending
