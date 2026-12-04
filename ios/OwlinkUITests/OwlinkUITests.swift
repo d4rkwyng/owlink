@@ -995,9 +995,10 @@ final class OwlinkUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "settings.model.needsMore.")).firstMatch
         if !greyed.exists {
             // The Engine picker: choose the built-in model, which shows its list.
-            let engine = app.buttons["Engine"].firstMatch
+            let engine = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", "settings.engine", "Engine")).firstMatch
             for _ in 0..<12 where !(engine.exists && engine.isHittable) { app.swipeUp() }
-            XCTAssertTrue(engine.exists, "no Engine picker in Settings")
+            XCTAssertTrue(engine.exists, "no Engine picker in Settings: \(app.debugDescription.prefix(3000))")
             engine.tap()
             let builtIn = app.buttons["Built-in Model"].firstMatch
             XCTAssertTrue(builtIn.waitForExistence(timeout: 5), "no Built-in Model choice")

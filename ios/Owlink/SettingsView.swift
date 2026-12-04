@@ -265,6 +265,7 @@ struct SettingsView: View {
                             Text(AIStatus.backendTitle(b)).tag(b)
                         }
                     }
+                    .accessibilityIdentifier("settings.engine")
                     Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { ai.enabled = $0; save() }))
                         .accessibilityIdentifier("settings.aiEnabled")
                     Toggle(String(localized: "Check automatically when I pause typing"),
