@@ -119,6 +119,8 @@ import Testing
         await untilArmed(w)
         try FileManager.default.removeItem(at: u)
         #expect(await until { fired >= 1 && !w.isArmed })
+        await wait(0.3)   // settle: a duplicate callback would land here
+        #expect(fired == 1)
         let afterDelete = fired
         try "back\n".write(to: u, atomically: false, encoding: .utf8)
         // Re-armed (the retry may be up to 2 s away) and the callback ran for the new file.
