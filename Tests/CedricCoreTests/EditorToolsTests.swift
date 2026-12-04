@@ -134,12 +134,14 @@ import Testing
     }
 
     @Test func xmlPrettyBillionLaughsStaysSmall() throws {
-        // Unfixed, this input made 1,000,000,634 characters and ~13 GB. The
-        // output is bounded by size; the time is only a blow-up guard.
+        // Measured unfixed with 9 levels: 1,000,000,634 characters, 5.2 s,
+        // ~13 GB RSS. The test uses 6 levels (~10 MB if the fix regresses):
+        // still 1000x over the bound, a clean failure rather than an OOM on
+        // CI. The output is bounded by size; the time is only a blow-up guard.
         let start = Date()
-        let out = try t(.xmlPrettyPrint, Self.laughs(levels: 9))
+        let out = try t(.xmlPrettyPrint, Self.laughs(levels: 6))
         #expect(out.utf8.count < 10_000)
-        #expect(out.contains("&a9;"))
+        #expect(out.contains("&a6;"))
         #expect(Date().timeIntervalSince(start) < 30)
     }
 
