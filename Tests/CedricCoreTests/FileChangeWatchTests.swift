@@ -102,6 +102,15 @@ import Testing
         #expect(fired > before)
     }
 
+    /// Polls (on the main actor, so the watch's timers run) until `condition` holds or `timeout` passes.
+    /// Wall-clock sleeps proved too tight on a loaded runner (flake-02): the re-arm backs off to 2 s
+    /// while the file is missing, so how soon a re-created file is noticed depends on when it came back.
+    func until(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < end { await wait(0.01) }
+        return condition()
+    }
+
     @Test func aDeletedFileFiresThenFiresAgainWhenItComesBack() async throws {
         let u = try tempFile()
         var fired = 0
@@ -109,13 +118,29 @@ import Testing
         defer { w.stop() }
         await untilArmed(w)
         try FileManager.default.removeItem(at: u)
-        await wait(0.5)
-        #expect(fired == 1)
-        #expect(!w.isArmed)
+        #expect(await until { fired >= 1 && !w.isArmed })
+        let afterDelete = fired
         try "back\n".write(to: u, atomically: false, encoding: .utf8)
-        await wait(1.0)
-        #expect(fired >= 2)
-        #expect(w.isArmed)
+        // Re-armed (the retry may be up to 2 s away) and the callback ran for the new file.
+        #expect(await until { w.isArmed && fired > afterDelete })
+    }
+
+    /// The re-arm retry backs off while the file is missing (0.1 s, 0.2 s, ... capped at 2 s); a file that
+    /// comes back late, inside a long gap, is still picked up within the cap (this failed on CI when the
+    /// first wait overshot, because the test only waited 1 s).
+    @Test func aFileThatComesBackLateIsStillRearmed() async throws {
+        let u = try tempFile()
+        var fired = 0
+        let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
+        defer { w.stop() }
+        await untilArmed(w)
+        try FileManager.default.removeItem(at: u)
+        #expect(await until { fired >= 1 })
+        await wait(2.5)   // the backoff is at its longest gaps by now
+        #expect(!w.isArmed)
+        let afterDelete = fired
+        try "back\n".write(to: u, atomically: false, encoding: .utf8)
+        #expect(await until { w.isArmed && fired > afterDelete })
     }
 
     @Test func retargetWatchesTheNewPathOnly() async throws {
