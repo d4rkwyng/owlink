@@ -92,4 +92,41 @@ import Testing
         }
         #expect(visited == 3)
     }
+
+    // Catastrophic backtracking: (a+)+$ on a long run of "a" ending in "b".
+    static let evil = String(repeating: "a", count: 60) + "b\n"
+
+    @Test func pathologicalPatternStopsWithinTheBudget() {
+        let text = ("fine\n" + Self.evil + "fine\n") as NSString
+        let start = ContinuousClock.now
+        #expect(throws: LineFilter.FilterError.timedOut) {
+            try LineFilter.filter(text, pattern: "(a+)+$", regex: true, caseSensitive: true, keepMatching: false, timeout: 0.5)
+        }
+        // Generous bound: the unbudgeted match would run for years.
+        #expect(ContinuousClock.now - start < .seconds(10))
+        // The text is a value: a timed-out filter produced no edit to apply.
+    }
+
+    @Test func budgetedFilterGivesTheSameResultAsUnbudgeted() throws {
+        let t = "error: a\ninfo: b\nERROR: c\ninfo: d\n"
+        for regex in [false, true] {
+            for keep in [false, true] {
+                let a = try LineFilter.filter(t as NSString, pattern: "error", regex: regex, caseSensitive: false, keepMatching: keep)
+                let b = try LineFilter.filter(t as NSString, pattern: "error", regex: regex, caseSensitive: false, keepMatching: keep, timeout: 5)
+                #expect(a?.edit == b?.edit)
+                #expect(a?.removed == b?.removed)
+            }
+        }
+    }
+
+    @Test func cancellationStopsAPathologicalRegex() async {
+        let text = Self.evil as NSString
+        let task = Task.detached { () -> Bool in
+            do { _ = try LineFilter.filter(text, pattern: "(a+)+$", regex: true, caseSensitive: true, keepMatching: false); return false }
+            catch is CancellationError { return true } catch { return false }
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        #expect(await task.value)
+    }
 }

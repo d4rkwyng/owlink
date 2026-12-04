@@ -5,18 +5,38 @@ import Foundation
 /// from the text to one `TextEdit` covering only the span from the first
 /// removed line to the last, plus which lines went.
 public enum LineFilter {
-    public enum FilterError: Error, Equatable { case emptyPattern, invalidPattern }
+    public enum FilterError: Error, Equatable { case emptyPattern, invalidPattern, timedOut }
 
     /// What a line must contain. `regex`: ICU syntax, matched anywhere in
-    /// the line (use ^ and $ to anchor).
-    public static func matcher(_ pattern: String, regex: Bool, caseSensitive: Bool) throws -> (NSString, NSRange) -> Bool {
+    /// the line (use ^ and $ to anchor). `check` runs now and then while a
+    /// regex matches (ICU reports progress inside one match, so a
+    /// catastrophic pattern can be stopped on a single line); what it
+    /// throws is thrown out of the matcher.
+    public static func matcher(_ pattern: String, regex: Bool, caseSensitive: Bool,
+                               check: (() throws -> Void)? = nil) throws -> (NSString, NSRange) throws -> Bool {
         guard !pattern.isEmpty else { throw FilterError.emptyPattern }
         if regex {
             let re: NSRegularExpression
             do {
                 re = try NSRegularExpression(pattern: pattern, options: caseSensitive ? [.anchorsMatchLines] : [.anchorsMatchLines, .caseInsensitive])
             } catch { throw FilterError.invalidPattern }
-            return { text, line in re.firstMatch(in: text as String, options: [], range: line) != nil }
+            guard let check else {
+                return { text, line in re.firstMatch(in: text as String, options: [], range: line) != nil }
+            }
+            return { text, line in
+                var found = false
+                var failure: Error?
+                re.enumerateMatches(in: text as String, options: [.reportProgress], range: line) { match, flags, stop in
+                    if flags.contains(.progress) {
+                        do { try check() } catch { failure = error; stop.pointee = true }
+                    } else if match != nil {
+                        found = true
+                        stop.pointee = true
+                    }
+                }
+                if let failure { throw failure }
+                return found
+            }
         }
         let opts: NSString.CompareOptions = caseSensitive ? [.literal] : [.literal, .caseInsensitive]
         return { text, line in text.range(of: pattern, options: opts, range: line).location != NSNotFound }
@@ -57,16 +77,25 @@ public enum LineFilter {
         return (TextEdit(range: range, replacement: kept as String, selection: NSRange(location: caret, length: 0)), removed)
     }
 
-    /// Keep (or delete) the lines matching.
+    /// Keep (or delete) the lines matching. `timeout`: the most seconds the
+    /// whole filter may take (checked inside a single regex match too);
+    /// past it, `FilterError.timedOut` and nothing is returned. Cancelling
+    /// the surrounding task throws `CancellationError`.
     public static func filter(_ text: NSString, pattern: String, regex: Bool, caseSensitive: Bool,
-                              keepMatching: Bool) throws -> (edit: TextEdit, removed: [Int])? {
-        let matches = try matcher(pattern, regex: regex, caseSensitive: caseSensitive)
-        // Long documents: stop early when the surrounding task is cancelled.
-        let result = try removing(in: text) { line, r in
-            if line & 0xFF == 0 { try Task.checkCancellation() }
-            return matches(text, r) != keepMatching
+                              keepMatching: Bool, timeout: TimeInterval? = nil) throws -> (edit: TextEdit, removed: [Int])? {
+        let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
+        func check() throws {
+            try Task.checkCancellation()
+            if let deadline, ContinuousClock.now >= deadline { throw FilterError.timedOut }
         }
-        try Task.checkCancellation()
+        let matches = try matcher(pattern, regex: regex, caseSensitive: caseSensitive, check: check)
+        // Long documents: stop early when the surrounding task is cancelled
+        // or the time is up.
+        let result = try removing(in: text) { line, r in
+            if line & 0xFF == 0 { try check() }
+            return try matches(text, r) != keepMatching
+        }
+        try check()
         return result
     }
 

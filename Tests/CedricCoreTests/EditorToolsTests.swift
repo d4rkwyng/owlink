@@ -79,6 +79,51 @@ import Testing
         #expect(!out.hasPrefix("<?xml"))
         #expect(throws: TextToolError.self) { try t(.xmlPrettyPrint, "<a><b></a>") }
     }
+
+    @Test func xmlPrettyNeverReadsALocalFile() throws {
+        let secret = FileManager.default.temporaryDirectory.appendingPathComponent("owlink-xxe-\(UUID().uuidString).txt")
+        try "TOP-SECRET-CANARY-4411".write(to: secret, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: secret) }
+        let xml = "<?xml version=\"1.0\"?>\n<!DOCTYPE r [<!ENTITY e SYSTEM \"\(secret.absoluteString)\">]>\n<r>&e;</r>"
+        // Either refused or formatted without the file: never with its contents.
+        if let out = try? t(.xmlPrettyPrint, xml) { #expect(!out.contains("TOP-SECRET-CANARY-4411")) }
+        // A parameter entity and an external DTD are no different.
+        let pe = "<!DOCTYPE r [<!ENTITY % p SYSTEM \"\(secret.absoluteString)\"> %p;]>\n<r>x</r>"
+        if let out = try? t(.xmlPrettyPrint, pe) { #expect(!out.contains("TOP-SECRET-CANARY-4411")) }
+    }
+
+    @Test func xmlPrettyNeverFetchesAURL() throws {
+        // A listener on loopback: any fetch would connect to it.
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = UInt32(0x7f000001).bigEndian
+        addr.sin_port = 0
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        try #require(bound == 0 && listen(fd, 4) == 0)
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        let port = UInt16(bigEndian: addr.sin_port)
+        let xml = "<!DOCTYPE r [<!ENTITY e SYSTEM \"http://127.0.0.1:\(port)/x\">]>\n<r>&e;</r>"
+        _ = try? t(.xmlPrettyPrint, xml)
+        let dtd = "<!DOCTYPE r SYSTEM \"http://127.0.0.1:\(port)/d.dtd\">\n<r>x</r>"
+        _ = try? t(.xmlPrettyPrint, dtd)
+        // Nothing connected: poll the listener, which would be readable.
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        #expect(poll(&p, 1, 200) == 0, "XML Pretty Print connected to a URL")
+    }
+
+    @Test func xmlPrettyStillFormatsADoctypeWithInternalEntities() throws {
+        let out = try t(.xmlPrettyPrint, "<!DOCTYPE r [<!ENTITY n \"Owl\">]><r><a>&n;</a></r>")
+        #expect(out.contains("<a>Owl</a>") || out.contains("<a>&n;</a>"))
+    }
     #endif
 
     @Test func base64() throws {
