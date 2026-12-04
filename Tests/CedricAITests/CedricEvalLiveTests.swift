@@ -180,8 +180,12 @@ struct CedricEvalLiveTests {
                             let r = try await BuiltInHintProvider(model: b.model, path: b.path, host: b.host).requestHints(for: ctx)
                             f["hints"] = r.hints.map(dump); f["raw"] = r.result.text
                         } else if engine is AppleChatEngine {
+                            #if canImport(FoundationModels) && arch(arm64)
                             let r = try await AppleFoundationModelsProvider().requestHints(for: ctx)
                             f["hints"] = r.hints.map(dump); f["raw"] = r.raw
+                            #else
+                            f["skipped"] = "Apple hint provider needs the FoundationModels SDK"
+                            #endif
                         } else { f["skipped"] = "no hint provider for this engine" }
                     } catch { f["error"] = String(describing: error) }
                     f["seconds"] = Date().timeIntervalSince(t)
