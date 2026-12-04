@@ -36,7 +36,16 @@ public enum OwlGrounding {
     /// The text an answer may quote or state numbers from.
     public struct Source: Sendable {
         private let texts: [String]
-        public init(_ texts: [String?]) { self.texts = texts.compactMap { $0 }.filter { !$0.isEmpty } }
+        /// Each text is made contiguous UTF-8 once, here. The panel's document is an NSTextStorage string
+        /// bridged to String, and `withUTF8` on a copy of that transcodes the whole text on every search
+        /// (about 17 ms per MB: seconds for a summary of a 10 MB file with a dozen unmatched figures).
+        public init(_ texts: [String?]) {
+            self.texts = texts.compactMap { $0 }.filter { !$0.isEmpty }.map { text in
+                var t = text
+                t.makeContiguousUTF8()
+                return t
+            }
+        }
 
         /// `needle` as written, byte for byte.
         func contains(_ needle: String) -> Bool {
