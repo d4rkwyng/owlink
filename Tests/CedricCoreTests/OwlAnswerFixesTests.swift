@@ -86,3 +86,31 @@ import Testing
         #expect(Date().timeIntervalSince(start) < 5)
     }
 }
+
+/// Text that goes into the user's file (an edit proposal's replacement) never holds the unread-line marker.
+@Suite struct OwlProposalMarkerTests {
+    static func snap() -> OwlDocumentSnapshot {
+        OwlDocumentSnapshot(text: "alpha\nbeta\ngamma\n", generation: 1, fileName: "a.txt", language: "plain")
+    }
+
+    @Test func aReplacementThatEchoesTheMarkerIsInsertedWithoutIt() throws {
+        let s = Self.snap()
+        let p = try #require(OwlEditProposal.lines(2, 2, with: "beta changed\(OwlCitations.flag)", in: s))
+        #expect(!p.replacement.contains(OwlCitations.flag) && !p.replacement.contains("not among"))
+        let after = (s.text as NSString).replacingCharacters(in: p.range, with: p.replacement)
+        #expect(!after.contains("not among") && after.contains("beta changed"))
+    }
+
+    @Test func aFindReplaceEditAlsoLosesTheEchoedMarker() throws {
+        let s = Self.snap()
+        let p = try OwlEditProposal.anchored(find: "gamma", replace: "delta\(OwlCitations.flag)", in: s).get()
+        #expect(p.replacement == "delta")
+    }
+
+    @Test func aMarkerTheDocumentAlreadyHadIsLeftAlone() throws {
+        let text = "note\(OwlCitations.flag) here\n"
+        let s = OwlDocumentSnapshot(text: text, generation: 1, fileName: "a.txt", language: "plain")
+        let p = try #require(OwlEditProposal.lines(1, 1, with: "note\(OwlCitations.flag) there", in: s))
+        #expect(p.replacement.contains(OwlCitations.flag))
+    }
+}
