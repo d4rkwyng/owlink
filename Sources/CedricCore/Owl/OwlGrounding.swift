@@ -27,11 +27,15 @@ public enum OwlGrounding {
         public var text: String
         /// What wasn't found, in the order the answer states it.
         public var missing: [String]
-        public var changed: Bool { !missing.isEmpty }
+        /// Code the answer suggests that the document doesn't hold (code documents only).
+        public var suggested: [String] = []
+        public var changed: Bool { !missing.isEmpty || !suggested.isEmpty }
     }
 
     /// The note's lead-in.
     public static let notePrefix = String(localized: "Not found in the document:")
+    /// The softer lead-in for code the answer suggests (a code document, no claim about the document).
+    public static let suggestedPrefix = String(localized: "Suggested, not in the document:")
 
     /// The text an answer may quote or state numbers from.
     public struct Source: Sendable {
@@ -143,7 +147,7 @@ public enum OwlGrounding {
     /// `answer` with a note after it listing the quoted spans (and, when
     /// `facts`, the numbers and names) that `source` doesn't hold. `ignoring`
     /// are strings that are not claims (the file name, the language).
-    public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = []) -> Checked {
+    public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = [], codeDocument: Bool = false) -> Checked {
         guard !answer.isEmpty, !answer.contains(notePrefix) else { return Checked(text: answer, missing: []) }
         let ns = answer as NSString
         let all = NSRange(location: 0, length: ns.length)
