@@ -1480,7 +1480,11 @@ fine, but if that text changed or now appears twice, the card says
 "Text changed or isn't unique; ask again" (with **Ask Again**). A
 read-only document never applies. (A Rewrite or Add Comments answer from
 a model without tools comes back as one card for the lines it was shown,
-applicable only while the document is unchanged since you asked.)
+applicable only while the document is unchanged since you asked, when its code
+block can stand for those lines. A snippet that covers only one of several
+functions, or is far shorter than the lines it would replace, gets no card;
+the answer still shows the code. A shorter version of the same kind of text
+(a tightened paragraph or function) still gets its card.)
 History is per document, in memory only, with **Copy as Markdown** and
 **Clear**.
 Cedric can also use read-only tools on a frozen copy of the
