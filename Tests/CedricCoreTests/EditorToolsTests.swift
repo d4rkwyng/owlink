@@ -124,6 +124,34 @@ import Testing
         let out = try t(.xmlPrettyPrint, "<!DOCTYPE r [<!ENTITY n \"Owl\">]><r><a>&n;</a></r>")
         #expect(out.contains("<a>Owl</a>") || out.contains("<a>&n;</a>"))
     }
+
+    /// A "billion laughs" DOCTYPE: a0 is ten x's, each next entity is ten
+    /// references to the one before, so a<levels> expands to 10^(levels+1).
+    static func laughs(levels: Int) -> String {
+        var dtd = "<!DOCTYPE r [<!ENTITY a0 \"xxxxxxxxxx\">"
+        if levels > 0 { for i in 1...levels { dtd += "<!ENTITY a\(i) \"" + String(repeating: "&a\(i - 1);", count: 10) + "\">" } }
+        return dtd + "]><r>&a\(levels);</r>"
+    }
+
+    @Test func xmlPrettyBillionLaughsStaysSmall() throws {
+        // Measured unfixed with 9 levels: 1,000,000,634 characters, 5.2 s,
+        // ~13 GB RSS. The test uses 6 levels (~10 MB if the fix regresses):
+        // still 1000x over the bound, a clean failure rather than an OOM on
+        // CI. The output is bounded by size; the time is only a blow-up guard.
+        let start = Date()
+        let out = try t(.xmlPrettyPrint, Self.laughs(levels: 6))
+        #expect(out.utf8.count < 10_000)
+        #expect(out.contains("&a6;"))
+        #expect(Date().timeIntervalSince(start) < 30)
+    }
+
+    @Test func xmlPrettyKeepsInternalEntityReference() throws {
+        let out = try t(.xmlPrettyPrint, "<!DOCTYPE r [<!ENTITY e \"hello\">]><r><a>&e;</a></r>")
+        // The exact output: the declaration is not added (the input had none),
+        // the DOCTYPE is kept, and the reference stays "&e;".
+        #expect(out == "<!DOCTYPE r [\n    <!ENTITY e \"hello\">\n]>\n\n<r>\n    <a>&e;</a>\n</r>")
+        #expect(!out.contains("hello</a>"))
+    }
     #endif
 
     @Test func base64() throws {
@@ -1334,3 +1362,36 @@ import Testing
         #expect(got.all.last?.1.lineBreaks?.others == [LineBreaks.entry(1, .lf)])
     }
 }
+
+#if os(macOS)
+/// The validation parsers (libxml2 SAX) stop a "billion laughs" DOCTYPE
+/// themselves ("entity reference loop"); measured on the 9-level input they
+/// finish in under a millisecond at the same peak memory as before parsing.
+/// These pin that with a 5-level input (the unchecked expansion would be 1 MB,
+/// not gigabytes) and a size or "refused" check, not a tight time.
+@Suite struct XMLEntityExpansionTests {
+    static let xml = TextToolTests.laughs(levels: 5)
+
+    @Test func owlXMLErrorReturns() {
+        let start = Date()
+        _ = OwlEditValidation.xmlError(Self.xml)
+        #expect(Date().timeIntervalSince(start) < 30)
+    }
+
+    @Test func configXMLProblemReturns() {
+        let start = Date()
+        _ = ConfigRules.xmlProblem(Self.xml)
+        #expect(Date().timeIntervalSince(start) < 30)
+    }
+
+    @Test func safeXMLRefusesTheDoctype() {
+        final class D: GuardedXMLDelegate {
+            var seen = 0
+            override func characters(_ string: String) { seen += string.utf16.count }
+        }
+        let d = D(limits: OfficeLimits())
+        #expect(throws: OfficeLimitError.self) { try SafeXML.parse(Data(Self.xml.utf8), with: d) }
+        #expect(d.seen == 0)
+    }
+}
+#endif
