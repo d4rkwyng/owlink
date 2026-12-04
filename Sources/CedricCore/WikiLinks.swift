@@ -465,7 +465,8 @@ public struct BacklinkScan: Sendable {
     /// miss alone never leaves a changed folder's notes unread.
     ///
     /// `read`: how each note is read (iOS: `readBeneath`, through the
-    /// granted folder's descriptor). Nil reads by path, as the Mac always has.
+    /// granted folder's descriptor). Nil opens the folder here and reads
+    /// the same way: a note that is a symbolic link is skipped, not followed.
     public mutating func update(notes: [String], dirty: Set<FolderTree.PathKey>?, tags: Bool = false, cancelled: () -> Bool = { false },
                                 identity: (String) -> Beneath.FileID? = FolderTree.identity,
                                 read: ((String) -> NoteRead)? = nil) {
@@ -475,7 +476,6 @@ public struct BacklinkScan: Sendable {
         let kept = Array(list.prefix(Self.maxFiles))
         let keep = Set(kept)
         for k in files.keys where !keep.contains(k) { files[k] = nil }
-        let fm = FileManager.default
         // The note's folder, split at its last "/" byte.
         func folder(_ rel: String) -> FolderTree.PathKey {
             let b = Array(rel.utf8)
@@ -499,29 +499,32 @@ public struct BacklinkScan: Sendable {
             }
             changed = c
         }
+        // Every note is read through one descriptor opened beneath the root
+        // (`readBeneath`), as on iOS: a note that is a symbolic link, or
+        // reached through one that leads out of the folder, is skipped (and
+        // counted: the result is partial), never read past `maxFileBytes`.
+        var rootFD: Int32 = -1
+        defer { if rootFD >= 0 { close(rootFD) } }
+        let reader: (String) -> NoteRead
+        if let read {
+            reader = read
+        } else {
+            rootFD = Darwin.open(rootPath, O_RDONLY | O_DIRECTORY)
+            let fd = rootFD
+            reader = { fd >= 0 ? Self.readBeneath($0, root: fd) : .skipped }
+        }
         for rel in kept {
             if cancelled() { return }
             let complete = files[rel].map { !tags || $0.tags != nil } ?? false
             if let changed, complete, !changed.contains(folder(rel)) { continue }
-            if let read {
-                switch read(rel) {
-                case .gone: files[rel] = nil
-                case .skipped: files[rel] = nil; skipped += 1
-                case .read(let size, let date, let data):
-                    if complete, let e = files[rel], e.size == size, e.modified == date { continue }
-                    lastRead += 1
-                    files[rel] = Entry(size: size, modified: date, refs: Self.refs(in: data), tags: tags ? Self.tags(in: data) : nil)
-                }
-                continue
+            switch reader(rel) {
+            case .gone: files[rel] = nil
+            case .skipped: files[rel] = nil; skipped += 1
+            case .read(let size, let date, let data):
+                if complete, let e = files[rel], e.size == size, e.modified == date { continue }
+                lastRead += 1
+                files[rel] = Entry(size: size, modified: date, refs: Self.refs(in: data), tags: tags ? Self.tags(in: data) : nil)
             }
-            let url = root.appendingPathComponent(rel)
-            guard let a = try? fm.attributesOfItem(atPath: url.path), let size = (a[.size] as? NSNumber)?.intValue,
-                  let date = a[.modificationDate] as? Date else { files[rel] = nil; continue }
-            if complete, let e = files[rel], e.size == size, e.modified == date { continue }
-            guard size <= Self.maxFileBytes else { files[rel] = nil; skipped += 1; continue }
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { files[rel] = nil; skipped += 1; continue }
-            lastRead += 1
-            files[rel] = Entry(size: size, modified: date, refs: Self.refs(in: data), tags: tags ? Self.tags(in: data) : nil)
         }
     }
 

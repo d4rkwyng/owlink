@@ -33,7 +33,10 @@ public enum OwlJSON: Sendable, Equatable {
     public var any: Any {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n.rounded() == n && abs(n) < 1e15 ? Int(n) as Any : n as Any
+        case .number(let n):
+            // JSON has no NaN or infinity, and JSONSerialization raises on them: null instead.
+            guard n.isFinite else { return NSNull() }
+            return n.rounded() == n && abs(n) < 1e15 ? Int(n) as Any : n as Any
         case .bool(let b): return b
         case .null: return NSNull()
         case .array(let a): return a.map(\.any)
@@ -64,10 +67,15 @@ public enum OwlJSON: Sendable, Equatable {
         return nil
     }
 
+    /// Below this a whole `Double` converts to `Int` (Int.max is 9.22e18).
+    private static let largestExactInt = 9.0e18
+
     public var string: String? {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n.rounded() == n ? String(Int(n)) : String(n)
+        case .number(let n):
+            // `Int(n)` traps outside Int's range (1e300 from a model or server), and for NaN and infinity.
+            return n.isFinite && n.rounded() == n && abs(n) < Self.largestExactInt ? String(Int(n)) : String(n)
         case .bool(let b): return b ? "true" : "false"
         default: return nil
         }
@@ -476,6 +484,67 @@ public struct OwlEditProposal: Sendable, Equatable {
         guard replacement != original else { return nil }
         return OwlEditProposal(range: r, original: original, replacement: replacement, reason: reason,
                                firstLine: first, lastLine: min(last, s.lineCount), generation: s.generation)
+    }
+
+    /// The least a fenced block must be of the lines it would replace (by
+    /// length, blank space aside) when it is not the same kind of text.
+    public static let minimumFenceShare = 0.5
+
+    /// Whether the code block a quick action answered with (no propose_edit
+    /// call) can stand for lines `first...last` of the snapshot. `tag` is
+    /// the fence's info string ("swift", "").
+    ///
+    /// The rule is about kind, not size, so "make this shorter" keeps its card:
+    /// - A fence of the same kind as the lines (code over code, prose over
+    ///   prose) gets a card. Two guards for code over code, since the bug was
+    ///   one function replacing a whole context of others: refuse when the
+    ///   lines declare two or more functions or types and the fence names
+    ///   fewer than half of them, or when the fence is under a tenth of 20 or
+    ///   more lines.
+    /// - A fence of the other kind (a code block over a prose selection, or
+    ///   prose over code) needs at least `minimumFenceShare` of their length.
+    /// The answer still shows the code when no card is made.
+    public static func fenceCanReplace(_ block: String, tag: String? = nil, lines first: Int, _ last: Int,
+                                       in s: OwlDocumentSnapshot) -> Bool {
+        guard first >= 1, last >= first, let r = s.range(lines: first, min(last, s.lineCount)) else { return false }
+        func size(_ t: String) -> Int { t.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count }
+        let span = s.substring(r)
+        let original = size(span)
+        guard original > 0 else { return true }
+        let new = size(block)
+        guard new > 0 else { return false }
+        let spanIsCode = readsAsCode(span, language: s.language)
+        let fenceIsCode = readsAsCode(block, tag: tag)
+        if spanIsCode != fenceIsCode { return Double(new) >= minimumFenceShare * Double(original) }
+        guard spanIsCode else { return true }
+        let wanted = declaredNames(span)
+        if wanted.count >= 2 {
+            let have = declaredNames(block)
+            return Double(wanted.intersection(have).count) >= 0.5 * Double(wanted.count)
+        }
+        let lineCount = last - first + 1
+        return !(lineCount >= 20 && Double(new) < 0.1 * Double(original))
+    }
+
+    private static let proseTags: Set<String> = ["", "text", "txt", "plain", "plaintext", "markdown", "md"]
+
+    /// Code by the fence's language tag, or by what its lines look like; for
+    /// the lines of a document, by its language (Plain Text and Markdown go
+    /// by what the lines look like).
+    private static func readsAsCode(_ text: String, tag: String? = nil, language: String? = nil) -> Bool {
+        if let tag, !proseTags.contains(tag.trimmingCharacters(in: .whitespaces).lowercased()) { return true }
+        if let language, let l = Language(rawValue: language), l != .plain, l != .markdown { return true }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return false }
+        return Double(lines.filter(ProseDetector.looksLikeCode).count) >= 0.5 * Double(lines.count)
+    }
+
+    /// Names after func, class, struct, enum, protocol, extension, def, function, fn, interface.
+    private static func declaredNames(_ text: String) -> Set<String> {
+        guard let re = try? NSRegularExpression(pattern: #"\b(?:func|class|struct|enum|protocol|extension|actor|def|function|fn|interface)\s+([A-Za-z_]\w*)"#) else { return [] }
+        let ns = text as NSString
+        return Set(re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
     }
 
     /// propose_edit: `find` (exact text, once in the snapshot) replaced by

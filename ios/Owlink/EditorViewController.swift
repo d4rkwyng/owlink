@@ -2568,6 +2568,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         model.onCapConfirmed = { [weak self] in self?.autoReviewAskConfirmed = true }
         model.routeSpelling = { [weak self] in self?.routeSpellingRequest() ?? .notChecked }
+        #if DEBUG
+        GateAI.pinIfAsked(model)
+        #endif
         askModel = model
         // An iPad at regular width docks Cedric beside the text. A phone
         // always gets the sheet, including landscape, where the width is
@@ -3086,6 +3089,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// Cedric sheet stays open under it, its conversation kept, and reads
     /// its engine again when Settings closes). Already showing: nothing.
     @objc func showSettings() {
+        MenuBar.log.notice("Settings… (editor) at \(MenuBar.stamp())")
         let presenter = sheetPresenter()
         guard !(presenter is SettingsHost) else { return }
         let host = SettingsHost(rootView: SettingsView())

@@ -1,11 +1,18 @@
 import UIKit
 import CedricCore
+import os
 
 /// The iPad menu bar (and the ⌘-hold overlay, and hardware-keyboard
 /// shortcuts): what AppDelegate.buildMenu adds to the system's menus,
 /// built here so the snapshot tests can check it (AppDelegate itself is
 /// not in that target).
 enum MenuBar {
+    /// ⌘, and the menu build, for `log stream --predicate 'category == "Settings-key"'`.
+    /// Times are seconds of system uptime, so a build, a scene connecting and a
+    /// ⌘, can be put in order. (A rebuild retry delivered is logged at `.notice`:
+    /// the backstop below should not be needed; if it ever fires, this shows it.)
+    static let log = Logger(subsystem: "app.owlink.ios", category: "Settings-key")
+    static func stamp() -> String { String(format: "%.3f", ProcessInfo.processInfo.systemUptime) }
     /// Where a menu goes in the system's main menu.
     enum Place: Equatable {
         case startOf(UIMenu.Identifier), endOf(UIMenu.Identifier), after(UIMenu.Identifier)
@@ -150,6 +157,7 @@ enum MenuBar {
         pendingRetry = nil
         guard !appSettingsReplaced, appSettingsRebuilds < maxAppSettingsRebuilds else { return }
         appSettingsRebuilds += 1
+        log.notice("backstop: menu rebuild retry \(appSettingsRebuilds) delivered at \(stamp()) (the app menu had no Settings… to replace)")
         rebuildMenus()
     }
 
@@ -185,6 +193,7 @@ enum MenuBar {
                           hasAppSettings: hasAppSettings, hasHelp: builder.menu(for: .help) != nil,
                           hasWindow: builder.menu(for: .window) != nil)
         lastBuild = built
+        log.notice("menu build at \(stamp()): app menu Settings… \(hasAppSettings ? "found, replaced" : "not there")")
         let all = insertions(hasFind: built.hasFind, hasSpelling: built.hasSpelling,
                              hasAppSettings: built.hasAppSettings, hasHelp: built.hasHelp, hasWindow: built.hasWindow)
         // Owlink's own Format menu (Markdown) replaces the system's.
