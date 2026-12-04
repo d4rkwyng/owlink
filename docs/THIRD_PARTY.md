@@ -1,8 +1,8 @@
 # Third-party code bundled in Owlink
 
 Owlink is BSD-2-Clause ([LICENSE](../LICENSE)). The manual's
-[Licences](MANUAL.md#licences) section credits everything else Owlink uses
-(llama.cpp, the Dracula theme's colours, the downloadable models). This note
+[Licenses](MANUAL.md#licenses) section credits everything else Owlink uses
+(llama.cpp, the Dracula theme's colors, the downloadable models). This note
 records the files copied into the repository as they were published, so
 each can be checked against its source.
 
@@ -39,7 +39,7 @@ The npm tarballs, as downloaded on 2026-11-26:
 | katex-0.19.1.tgz | `24da5a599eb2fcede2e270b99a6ff48bca816beecc95feeb84e8cccbd1bb34fd` | `sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==` |
 
 The files taken from them, unchanged (tarball path `package/dist/…` for the
-code, `package/LICENSE` for the licences). Of KaTeX's fonts only the WOFF2
+code, `package/LICENSE` for the licenses). Of KaTeX's fonts only the WOFF2
 files are kept: WebKit loads the first format `katex.min.css` lists, WOFF2,
 so the WOFF and TTF copies would never be read.
 
