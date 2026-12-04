@@ -179,7 +179,11 @@ public enum TextTools {
             // output), and never validate.
             doc = try XMLDocument(xmlString: text, options: [.nodePreserveCDATA, .nodePreserveEmptyElements,
                                                               .nodePreserveAttributeOrder, .nodePreserveNamespaceOrder,
-                                                              .nodeLoadExternalEntitiesNever])
+                                                              .nodeLoadExternalEntitiesNever,
+                                                              // Keep &name; references as written: expanding internal
+                                                              // entities lets a ~600-byte DOCTYPE ("billion laughs")
+                                                              // grow to gigabytes.
+                                                              .nodePreserveEntities])
         } catch {
             let ns = error as NSError
             let msg = (ns.userInfo[NSLocalizedDescriptionKey] as? String) ?? ns.localizedDescription
