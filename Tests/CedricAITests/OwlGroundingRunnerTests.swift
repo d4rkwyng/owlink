@@ -31,4 +31,20 @@ import CedricCore
         let o2 = try await OwlChatRunner.run(Self.request("Summarize.", action: .summarise), engine: ok) { _ in }
         #expect(!o2.modelAnswer.contains(OwlGrounding.notePrefix))
     }
+
+    /// A code document (the request is not prose): the run labels code the model suggests, and a prose one stays silent.
+    @Test func codeDocumentsLabelSuggestedCodeAndProseDocumentsDoNot() async throws {
+        let code = "let timeout = 30\nlet items = loadItems()\n"
+        func request(prose: Bool) -> OwlChatRequest {
+            let s = OwlDocumentSnapshot(text: code, generation: 1, fileName: "a.swift", language: "swift")
+            let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: 50_000)!
+            return OwlChatRequest(question: "How do I retry?", context: ctx, snapshot: s, useTools: true, prose: prose)
+        }
+        let answer = "Add `max_retries = 3` near the top. Line 1 does `let timeout = 60` today."
+        let asCode = try await OwlChatRunner.run(request(prose: false), engine: OwlAbsenceRetryTests.Scripted(first: answer)) { _ in }
+        #expect(asCode.modelAnswer.contains("(\(OwlGrounding.notePrefix) \"let timeout = 60\".)"), "\(asCode.modelAnswer)")
+        #expect(asCode.modelAnswer.contains("(\(OwlGrounding.suggestedPrefix) \"max_retries = 3\".)"), "\(asCode.modelAnswer)")
+        let asProse = try await OwlChatRunner.run(request(prose: true), engine: OwlAbsenceRetryTests.Scripted(first: answer)) { _ in }
+        #expect(!asProse.modelAnswer.contains(OwlGrounding.notePrefix) && !asProse.modelAnswer.contains(OwlGrounding.suggestedPrefix))
+    }
 }
