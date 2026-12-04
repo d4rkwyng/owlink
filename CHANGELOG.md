@@ -11,6 +11,9 @@ are its section below (`Scripts/changelog-section.sh`).
 - **A binary property list (`bplist00`) opens as XML text and is saved back as binary.** Edit it like any XML plist; ⌘S writes the binary form, so the file keeps its format, and a save with the text unchanged writes the file's own bytes. Text that isn't a valid XML property list is refused with the reason, and the file is left untouched. A plist the XML form can't hold without loss (a date with fractions of a second, a keyed archive's UIDs) stays in the hex view instead.
 - **Compare With… can compare with any file on disk.** The picker lists the other open tabs as before and now ends with Choose File…, which opens a panel; it works with a single tab open. Binary files are refused with a message.
 
+### Fixed
+- **Replace in Files no longer edits a binary property list that happens to look like text.** A binary plist holding one long plain string passed the binary check, and replacing inside it rewrote its bytes, breaking the file. Files that start with `bplist00` are now skipped as binary, like any other binary file.
+
 ## [0.6.5] - 2026-12-03
 
 The Mac update is out now. The iPhone and iPad items below (marked iOS) come with the next TestFlight build.
