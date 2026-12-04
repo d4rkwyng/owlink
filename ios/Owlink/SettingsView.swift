@@ -371,7 +371,7 @@ struct SettingsView: View {
                             }
                         }
                         Spacer()
-                        modelButton(m, greyed: offer.isGreyed)
+                        modelButton(offer)
                     }
                     if let f = models.states[m.id]?.fraction { ProgressView(value: f) }
                     if case .failed(let e) = models.states[m.id] { Text(e.message).font(.caption).foregroundStyle(.red) }
@@ -387,17 +387,20 @@ struct SettingsView: View {
             Text(String(localized: "Built-in Models"))
         } footer: {
             Text(String(localized: "Downloaded from Hugging Face only when you tap Download, checked against its SHA-256, and kept out of iCloud backups. Runs on this device only.")
-                 + "\n" + String(localized: "Memory available to Owlink: \(models.budget.availableLabel).")
+                 + "\n" + models.budget.footerLine
                  + " " + String(localized: "Greyed models need more memory than this device allows."))
         }
     }
 
-    @ViewBuilder private func modelButton(_ m: BuiltInModel, greyed: Bool) -> some View {
+    @ViewBuilder private func modelButton(_ offer: ModelOffer) -> some View {
+        let m = offer.model
+        // `BuiltInPlatform.runtime` is nil only where no model runtime is compiled in (the Simulator).
+        let download = offer.downloadButton(runtimeAvailable: BuiltInPlatform.runtime != nil)
         switch models.states[m.id] ?? .notDownloaded {
         case .installed:
             Menu(String(localized: "Installed")) {
                 // A model that no longer fits (an OS update can shrink the limit) stays, flagged; it can be deleted.
-                if !greyed { Button(String(localized: "Use This Model")) { ai.model = m.id; ai.selectBackend(.builtIn); save() } }
+                if !offer.isGreyed { Button(String(localized: "Use This Model")) { ai.model = m.id; ai.selectBackend(.builtIn); save() } }
                 Button(String(localized: "Delete"), role: .destructive) { models.delete(m) }
             }
         case .downloading:
@@ -405,10 +408,10 @@ struct SettingsView: View {
         case .verifying:
             ProgressView()
         case .paused:
-            if !greyed { Button(String(localized: "Download")) { models.resume(m) }.disabled(BuiltInPlatform.runtime == nil) }
+            if download != .none { Button(String(localized: "Download")) { models.resume(m) }.disabled(download == .disabled) }
         case .notDownloaded, .failed:
             // No Download button for a model that can never load here.
-            if !greyed { Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(BuiltInPlatform.runtime == nil) }
+            if download != .none { Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(download == .disabled) }
         }
     }
 

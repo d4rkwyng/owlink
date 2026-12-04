@@ -94,8 +94,12 @@ public struct DeviceMemoryBudget: Equatable, Sendable {
         return "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
     }
 
-    /// "Memory available to Owlink right now" for the Settings footer.
-    public var availableLabel: String { isUnknown ? "unknown" : "\(Self.gbDown(availableBytes)) GB" }
+    /// The Settings footer's sentence: the same usable figure the greyed rows
+    /// quote ("this device allows about 1.5 GB"), not the raw reading.
+    public var footerLine: String {
+        if isUnknown { return "Owlink can't tell how much memory this device allows, so only the smallest model is offered." }
+        return "Owlink can use about \(Self.gbDown(usableBytes)) GB for a model on this device."
+    }
 
     /// A conservative share of physical memory, for the Simulator only (it
     /// reports 0). 4 GB gives 1.8 GB, 6 GB 2.7 GB, 8 GB 3.6 GB.
@@ -148,6 +152,20 @@ public struct ModelOffer: Equatable, Identifiable, Sendable {
     public let reason: String?
     public var id: String { model.id }
     public var isGreyed: Bool { if case .needsMore = fit { return true }; return false }
+
+    public enum DownloadButton: Equatable, Sendable {
+        /// No button: the model can never load here.
+        case none
+        /// Shown but disabled: the model fits, but this build has no model runtime (the Simulator).
+        case disabled
+        case enabled
+    }
+
+    /// The row's Download button. `runtimeAvailable` is `BuiltInPlatform.runtime != nil`.
+    public func downloadButton(runtimeAvailable: Bool) -> DownloadButton {
+        if isGreyed { return .none }
+        return runtimeAvailable ? .enabled : .disabled
+    }
     /// "8K window" / "4K window" for a model that runs.
     public var windowLabel: String? {
         if case .fits(let n?) = fit { return "\(n / 1024)K window" }

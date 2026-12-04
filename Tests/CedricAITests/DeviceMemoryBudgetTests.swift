@@ -43,7 +43,7 @@ import Testing
     @Test func greyedReasonText() {
         let b = DeviceMemoryBudget(availableBytes: 3_636_550_315)
         #expect(b.reason(needBytes: 5_454_825_472) == "Needs about 5.1 GB; this device allows about 2.5 GB for Owlink.")
-        #expect(DeviceMemoryBudget(availableBytes: 3 * gib).availableLabel == "3.0 GB")
+        #expect(DeviceMemoryBudget(availableBytes: 3 * gib).footerLine == "Owlink can use about 2.2 GB for a model on this device.")
     }
 
     @Test func fallbackIsFortyFivePercentOfPhysical() {

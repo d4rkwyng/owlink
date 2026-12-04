@@ -1008,6 +1008,10 @@ final class OwlinkUITests: XCTestCase {
         XCTAssertTrue(greyed.waitForExistence(timeout: 5), "no greyed model row")
         XCTAssertTrue(greyed.label.hasPrefix("Needs about "), greyed.label)
         XCTAssertTrue(greyed.label.contains("this device allows about 1.5 GB for Owlink."), greyed.label)
+        // The footer quotes the same usable figure as the rows (1.5 GB of the 2 GB reading).
+        let footer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Owlink can use about 1.5 GB for a model on this device.")).firstMatch
+        for _ in 0..<6 where !footer.exists { app.swipeUp() }
+        XCTAssertTrue(footer.exists, "no footer line with the usable figure")
         shoot("model-list-greyed")
     }
 

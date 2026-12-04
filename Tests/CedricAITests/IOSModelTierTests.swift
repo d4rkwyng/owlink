@@ -177,7 +177,7 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
 
     @Test func aZeroReadingOnADeviceIsUnknownAndOnTheSimulatorIs45PercentOfPhysical() {
         let device = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: false)
-        #expect(device == .unknown && device.isUnknown && device.availableLabel == "unknown")
+        #expect(device == .unknown && device.isUnknown && device.footerLine == "Owlink can't tell how much memory this device allows, so only the smallest model is offered.")
         let sim = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 4 << 30, isSimulator: true)
         #expect(sim.availableBytes == 1_932_735_283 && !sim.isUnknown)
         // Capped at 6 GB, so a Mac's 8 GB or 64 GB is treated as a 6 GB phone.
@@ -218,5 +218,38 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
         let big = await run("Qwen3-4B-Q4_K_M.gguf")
         #expect(big.0.loads == 0)
         #expect(big.1 == .loadFailed("This device did not report how much memory Owlink may use, so only the smallest model can load. Qwen3 4B needs about 3.4 GB. Pick Qwen2.5 0.5B."))
+    }
+}
+
+@Suite struct FooterAndDownloadTests {
+    let full = ModelCatalog.bundled(includingIOSOnly: true)!
+    let gib: Int64 = 1_073_741_824
+
+    @Test func theFooterQuotesTheUsableFigureTheRowsQuote() {
+        // 2 GiB reading: 1.5 GiB usable, the same "1.5" the greyed rows say.
+        let b = DeviceMemoryBudget(availableBytes: 2 * gib)
+        #expect(b.footerLine == "Owlink can use about 1.5 GB for a model on this device.")
+        let greyed = full.offers(on: .iPhone, budget: b).first { $0.isGreyed }
+        #expect(greyed?.reason?.contains("this device allows about 1.5 GB for Owlink.") == true)
+        #expect(DeviceMemoryBudget(availableBytes: 6 * gib).footerLine == "Owlink can use about 4.5 GB for a model on this device.")
+    }
+
+    @Test func theRecommendedRowsDownloadIsEnabledOnADeviceAndDisabledOnTheSimulator() throws {
+        let b = DeviceMemoryBudget(availableBytes: 2 * gib)
+        let id = try #require(full.recommended(on: .iPhone, budget: b)?.id)
+        #expect(id == "qwen2.5-0.5b-instruct-q4_k_m")
+        let offer = try #require(full.offers(on: .iPhone, budget: b).first { $0.id == id })
+        #expect(offer.downloadButton(runtimeAvailable: true) == .enabled)    // a device: BuiltInPlatform.runtime is set
+        #expect(offer.downloadButton(runtimeAvailable: false) == .disabled)  // the Simulator: no runtime, as in the screenshot
+    }
+
+    @Test func aGreyedRowHasNoDownloadWhateverTheRuntime() {
+        let b = DeviceMemoryBudget(availableBytes: 2 * gib)
+        let greyed = full.offers(on: .iPhone, budget: b).filter(\.isGreyed)
+        #expect(greyed.map(\.id) == ["qwen2.5-coder-1.5b-instruct-q4_k_m", "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m"])
+        for o in greyed {
+            #expect(o.downloadButton(runtimeAvailable: true) == .none)
+            #expect(o.downloadButton(runtimeAvailable: false) == .none)
+        }
     }
 }
