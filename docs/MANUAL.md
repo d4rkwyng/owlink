@@ -303,7 +303,11 @@ Comment Selection, indent, filter lines), **Bookmarks**, **Text Tools**,
 keeps how the window looks. **File › Compare** holds Compare With… (⌥⌘C),
 Compare with Last Commit and Next / Previous Difference (⌥⌘↓ / ⌥⌘↑), and
 **File › Follow File** (⌥⌘T) reloads a growing log file. Every shortcut is
-the same as before 0.4.1; only the menus moved.
+the same as before 0.4.1; only the menus moved. Compare With… compares
+the tab in front with another open tab, or with any text file on disk
+(**Choose File…**): both sides in one read-only view that scrolls
+together, changed lines highlighted, with the part of a line that
+differs marked stronger.
 
 ### Command palette
 
