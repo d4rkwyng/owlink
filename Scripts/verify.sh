@@ -106,6 +106,14 @@ else
     echo "$$" > "$IOS_LOCK/pid"
     trap 'rm -rf "$IOS_LOCK"' EXIT
     mkdir -p "$IOS_DD"
+    # xcodebuild needs a full Xcode, not the Command Line Tools: the caller's
+    # DEVELOPER_DIR wins, else Xcode.app (this script still never runs xcode-select).
+    IOS_DEVDIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    if [ ! -x "$IOS_DEVDIR/usr/bin/xcodebuild" ]; then
+        echo "verify.sh: the iOS build needs a full Xcode; no xcodebuild in $IOS_DEVDIR (set DEVELOPER_DIR)" >&2
+        exit 1
+    fi
+    export DEVELOPER_DIR="$IOS_DEVDIR"
     IOS_LOG="$(mktemp -t owlink-verify-ios)"
     # Same package-resolve retry as CI: 5 minutes a try, three tries.
     resolved=0
