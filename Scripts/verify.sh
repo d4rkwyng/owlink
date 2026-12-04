@@ -12,6 +12,11 @@
 #                   same as VERIFY_PUSH_OVERRIDE and --no-verify: it needs HK-47's OK.
 #                   The stamp records ios_build=skipped.
 #
+# The iOS stage is a compile check (build-for-testing, generic iOS Simulator
+# destination, no simulator boot). It does NOT replace CI's ios-test job.
+# Worktrees share the iOS derived-data dir, so the stage holds a mkdir lock
+# ($VERIFY_IOS_DD.lock) and waits up to 30 minutes for another run to finish.
+#
 # The stamp lives under $(git rev-parse --git-common-dir)/verify-stamps/<sha>,
 # outside the work tree, so it does not dirty the tree.
 set -euo pipefail
@@ -78,6 +83,28 @@ if [ "${VERIFY_SKIP_IOS_BUILD:-}" = "1" ]; then
     echo "verify.sh: iOS build SKIPPED (override: needs HK-47's OK)"
 else
     IOS_DD="${VERIFY_IOS_DD:-$HOME/Library/Caches/owlink-verify-ios-dd}"
+    mkdir -p "$(dirname "$IOS_DD")"
+    IOS_LOCK="$IOS_DD.lock"
+    waited=0
+    until mkdir "$IOS_LOCK" 2>/dev/null; do
+        holder="$(cat "$IOS_LOCK/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+            echo "verify.sh: breaking stale iOS build cache lock (pid $holder is dead)" >&2
+            rm -rf "$IOS_LOCK"
+            continue
+        fi
+        if [ "$waited" -ge 1800 ]; then
+            echo "verify.sh: gave up after 30 minutes waiting for the iOS build cache lock (held by pid ${holder:-unknown}): $IOS_LOCK" >&2
+            exit 1
+        fi
+        if [ $((waited % 60)) -eq 0 ]; then
+            echo "verify.sh: waiting for the iOS build cache lock (held by pid ${holder:-unknown})" >&2
+        fi
+        sleep 10
+        waited=$((waited + 10))
+    done
+    echo "$$" > "$IOS_LOCK/pid"
+    trap 'rm -rf "$IOS_LOCK"' EXIT
     mkdir -p "$IOS_DD"
     IOS_LOG="$(mktemp -t owlink-verify-ios)"
     # Same package-resolve retry as CI: 5 minutes a try, three tries.
@@ -105,6 +132,8 @@ else
         exit 1
     fi
     rm -f "$IOS_LOG"
+    rm -rf "$IOS_LOCK"
+    trap - EXIT
 fi
 
 stamp_dir="$(git rev-parse --git-common-dir)/verify-stamps"
