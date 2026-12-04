@@ -1,0 +1,243 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
+
+/// A deterministic grounding check on an Ask answer (C026, C037): no model
+/// judges the model. What the answer quotes, and for a summary the numbers
+/// and names it states, must be in the text the model was given.
+///
+/// - A quoted span (backticks, straight or curly double quotes) of at least
+///   12 characters must be in the document, the question or what the model
+///   was shown, verbatim up to whitespace.
+/// - In a summary, every number of two or more digits and every capitalized
+///   name in running text must be in that text.
+/// - Cited line numbers are `OwlCitations`' job (in range, and among the
+///   lines shown).
+///
+/// A miss is flagged, never removed: one note after the answer lists what
+/// wasn't found, so a correct answer that paraphrases a number (words for
+/// digits) keeps its words. The check searches bytes with `memmem`, and
+/// only walks the document twice more for a span or name the quick search
+/// missed, so a 10 MB file adds milliseconds.
+public enum OwlGrounding {
+    public struct Checked: Sendable, Equatable {
+        public var text: String
+        /// What wasn't found, in the order the answer states it.
+        public var missing: [String]
+        public var changed: Bool { !missing.isEmpty }
+    }
+
+    /// The note's lead-in.
+    public static let notePrefix = String(localized: "Not found in the document:")
+
+    /// The text an answer may quote or state numbers from.
+    public struct Source: Sendable {
+        private let texts: [String]
+        public init(_ texts: [String?]) { self.texts = texts.compactMap { $0 }.filter { !$0.isEmpty } }
+
+        /// `needle` as written, byte for byte.
+        func contains(_ needle: String) -> Bool {
+            let n = Array(needle.utf8)
+            guard !n.isEmpty else { return true }
+            return texts.contains { Self.find(n, in: $0) }
+        }
+
+        /// `needle` with any run of whitespace matching any other, and a
+        /// straight quote matching a curly one.
+        func containsLoosely(_ needle: String) -> Bool {
+            let words = needle.split(whereSeparator: \.isWhitespace).map { String($0) }
+            guard !words.isEmpty else { return true }
+            let pattern = words.map { NSRegularExpression.escapedPattern(for: Self.straight($0)).replacingOccurrences(of: "'", with: "['’‘]") }
+                .joined(separator: #"\s+"#)
+            guard let re = try? NSRegularExpression(pattern: pattern.replacingOccurrences(of: "\"", with: "[\"“”]")) else { return false }
+            return texts.contains { re.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
+        }
+
+        /// Case-insensitive, for a name the exact search missed.
+        func containsIgnoringCase(_ needle: String) -> Bool {
+            texts.contains { ($0 as NSString).range(of: needle, options: [.caseInsensitive, .literal]).location != NSNotFound }
+        }
+
+        /// `number` as a whole number: not inside a longer run of digits.
+        func containsNumber(_ digits: String) -> Bool {
+            let n = Array(digits.utf8)
+            return texts.contains { Self.find(n, in: $0, wholeNumber: true) }
+        }
+
+        static func straight(_ s: String) -> String {
+            s.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
+                .replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "”", with: "\"")
+        }
+
+        private static func find(_ needle: [UInt8], in text: String, wholeNumber: Bool = false) -> Bool {
+            var t = text
+            return t.withUTF8 { hay in
+                guard let base = hay.baseAddress, hay.count >= needle.count else { return false }
+                var from = 0
+                while from + needle.count <= hay.count {
+                    let rest = hay.count - from
+                    guard let p = needle.withUnsafeBufferPointer({ memmem(base + from, rest, $0.baseAddress!, $0.count) }) else { return false }
+                    let at = base.distance(to: p.assumingMemoryBound(to: UInt8.self))
+                    if !wholeNumber { return true }
+                    let before = at > 0 ? hay[at - 1] : 0, after = at + needle.count < hay.count ? hay[at + needle.count] : 0
+                    func digit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
+                    if !digit(before), !digit(after) { return true }
+                    from = at + 1
+                }
+                return false
+            }
+        }
+    }
+
+    // `x` or "x" or “x”, one row: paired first, so a short span's closing mark
+    // never opens the next (the 12-character floor is applied after).
+    private static let quoted = try! NSRegularExpression(
+        pattern: #"`([^`\n]+)`|"([^"\n]+)"|“([^”\n]+)”"#)
+    private static let fence = try! NSRegularExpression(pattern: #"^[ \t]*(?:```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*(?:```|~~~)[^\n]*$|\z)"#,
+                                                         options: [.anchorsMatchLines])
+    // 1,234  3.5  1234567  (two digits or more, or with a separator).
+    private static let number = try! NSRegularExpression(pattern: #"(?<![\w.,])\d(?:[\d,]*\d)?(?:\.\d+)?(?![\w])"#)
+    private static let name = try! NSRegularExpression(pattern: #"\p{Lu}[\p{L}\p{M}'’-]*\p{L}"#)
+    private static let listMarker = try! NSRegularExpression(pattern: #"^\s*(?:\d+[.)]|[-*•])\s"#, options: [.anchorsMatchLines])
+
+    /// Words a summary may capitalize without the document saying them.
+    private static let common: Set<String> = [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "i", "i'm", "i'll", "i've", "i'd",
+        "markdown", "cedric", "owl", "owlink", "summary", "overview", "note", "notes", "the", "this", "that", "these", "those",
+        "it", "its", "they", "there", "here", "also", "however", "overall", "in", "on", "at", "for", "and", "but", "or", "if",
+        "while", "although", "because", "since", "after", "before", "then", "next", "first", "second", "third", "finally",
+        "lines", "line", "yes", "no", "not", "sure", "okay", "ok", "english", "swift", "python", "javascript", "typescript", "html",
+        "professor", "doctor", "mister", "mrs", "miss", "madam", "president", "chairman", "director", "captain", "king", "queen", "saint",
+        "css", "json", "yaml", "xml", "sql", "csv", "c", "ruby", "shell", "diff", "ini", "pdf", "url", "api", "id",
+    ]
+
+    // The Summarize rules are deliberately loose (HK-47's condition, with the six `summary`
+    // eval cases and OwlGroundingTests' paraphrase bank as the evidence):
+    //  - skipped, because the model rounded or derived them rather than copied them: a figure
+    //    with an approximator ("about", "roughly", "over", "~") or a magnitude word
+    //    ("thousand", "million"), a figure with "%", and a figure with three trailing zeros;
+    //  - accepted as the same thing: other thousands separators (1.187, 1 187, 1'187),
+    //    possessives and plurals (Smith's, the Smiths), a stem of four letters (Norwegian for
+    //    Norway), honorifics and title-case headings.
+    // A false "Not found in the document" note on a correct summary does more harm than a
+    // missed invented round figure. Nobody should tighten these rules without re-running the
+    // summary eval (OwlToolEvalLiveTests) and checking it still shows 0 false notes.
+
+    /// `answer` with a note after it listing the quoted spans (and, when
+    /// `facts`, the numbers and names) that `source` doesn't hold. `ignoring`
+    /// are strings that are not claims (the file name, the language).
+    public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = []) -> Checked {
+        guard !answer.isEmpty, !answer.contains(notePrefix) else { return Checked(text: answer, missing: []) }
+        let ns = answer as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        // Code blocks the model writes are its own, not quotes of the document.
+        let fenced = fence.matches(in: answer, range: all).map(\.range)
+        func inFence(_ r: NSRange) -> Bool { fenced.contains { NSIntersectionRange($0, r).length > 0 } }
+        var missing: [String] = []
+        var seen = Set<String>()
+        func report(_ s: String) { if seen.insert(s.lowercased()).inserted { missing.append(s) } }
+        var claimed: [(NSRange, String)] = []
+        for m in quoted.matches(in: answer, range: all) where !inFence(m.range) {
+            let g = (1...3).map { m.range(at: $0) }.first { $0.location != NSNotFound }!
+            var span = ns.substring(with: g)
+            // "31| text": a quoted numbered row; the text is the claim.
+            if let p = span.range(of: #"^\d+\|\s?"#, options: .regularExpression) { span.removeSubrange(p) }
+            span = span.trimmingCharacters(in: .whitespaces)
+            guard span.count >= 12 else { continue }
+            claimed.append((m.range, span))
+            if !source.contains(span), !source.contains(Source.straight(span)), !source.containsLoosely(span) { report(span) }
+        }
+        if facts {
+            let cited = OwlCitations.find(answer).map(\.range)
+            func inQuote(_ r: NSRange) -> Bool { claimed.contains { NSIntersectionRange($0.0, r).length > 0 } }
+            func skip(_ r: NSRange) -> Bool {
+                inFence(r) || inQuote(r) || cited.contains { NSIntersectionRange($0, r).length > 0 }
+            }
+            let markers = listMarker.matches(in: answer, range: all).map(\.range)
+            for m in number.matches(in: answer, range: all) where !skip(m.range) {
+                if markers.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
+                let raw = ns.substring(with: m.range)
+                let digits = raw.filter { $0.isNumber }
+                guard digits.count >= 2 else { continue }
+                // A paraphrase, not a claim: "about 1,200", "1.2 million", "40%", a round figure.
+                if isApproximate(ns, m.range, digits: digits) { continue }
+                // 4,200 ~ 4200 ~ 4.200 ~ 4 200; a decimal as written.
+                let plain = raw.replacingOccurrences(of: ",", with: "")
+                var forms: Set<String> = [raw, plain, grouped(plain)]
+                if !plain.contains(".") {
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "."))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: " "))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "\u{202F}"))
+                    forms.insert(grouped(plain).replacingOccurrences(of: ",", with: "'"))
+                }
+                if !forms.contains(where: { source.containsNumber($0) }) { report(raw) }
+            }
+            let skipNames = Set(common.union(ignoring.flatMap { $0.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init) }))
+            for m in name.matches(in: answer, range: all) where !skip(m.range) {
+                var word = ns.substring(with: m.range)
+                if word.hasSuffix("'s") || word.hasSuffix("’s") { word = String(word.dropLast(2)) }
+                guard word.count >= 3, !skipNames.contains(word.lowercased()), !startsSentence(ns, m.range.location),
+                      !inTitleRun(ns, m.range.location) else { continue }
+                if source.contains(word) || source.containsIgnoringCase(word) { continue }
+                // Smiths, Norwegian for Norway: a stem of the word is there.
+                let stem = String(word.prefix(4))
+                if word.count >= 5, source.containsIgnoringCase(stem) { continue }
+                if word.hasSuffix("s"), source.containsIgnoringCase(String(word.dropLast())) { continue }
+                report(word)
+            }
+        }
+        guard !missing.isEmpty else { return Checked(text: answer, missing: []) }
+        func shownForm(_ m: String) -> String {
+            m.count > 60 ? "\"\(m.prefix(57))…\"" : m.allSatisfy({ $0.isNumber || ",.".contains($0) }) ? m : "\"\(m)\""
+        }
+        let list = missing.prefix(5).map(shownForm).joined(separator: ", ") + (missing.count > 5 ? ", …" : "")
+        return Checked(text: answer.trimmingCharacters(in: .newlines) + "\n\n(\(notePrefix) \(list).)", missing: missing)
+    }
+
+    private static let approximators = ["about", "around", "roughly", "approximately", "approx", "nearly", "almost", "over", "under",
+                                        "some", "circa", "close to", "more than", "less than", "up to", "just over", "just under", "~"]
+    private static let magnitudes = ["%", "percent", "thousand", "million", "billion", "k ", "m "]
+
+    /// A figure the model rounded or derived rather than copied.
+    private static func isApproximate(_ ns: NSString, _ r: NSRange, digits: String) -> Bool {
+        // Three or more trailing zeros: a round figure (5,000; 20,000). "about 1,200" is caught below.
+        if digits.hasSuffix("000") { return true }
+        let after = ns.substring(with: NSRange(location: NSMaxRange(r), length: min(12, ns.length - NSMaxRange(r)))).lowercased()
+        if magnitudes.contains(where: { after.hasPrefix($0) || after.hasPrefix(" " + $0) }) { return true }
+        let before = ns.substring(with: NSRange(location: max(0, r.location - 16), length: min(16, r.location))).lowercased()
+        return approximators.contains { before.hasSuffix($0 + " ") || before.hasSuffix($0) }
+    }
+
+    /// A capitalized word inside a title-case run ("Key Points", "Main Themes") that starts a sentence or heading.
+    private static func inTitleRun(_ ns: NSString, _ at: Int) -> Bool {
+        var i = at
+        while true {
+            // Back over one space to the word before.
+            guard i >= 2, ns.character(at: i - 1) == 0x20 else { return false }
+            var j = i - 1
+            while j > 0, let u = UnicodeScalar(ns.character(at: j - 1)), CharacterSet.letters.contains(u) || u == "'" { j -= 1 }
+            guard j < i - 1, let first = UnicodeScalar(ns.character(at: j)), CharacterSet.uppercaseLetters.contains(first) else { return false }
+            if startsSentence(ns, j) { return true }
+            i = j
+        }
+    }
+
+    /// Whether the word at `at` begins a sentence, a line or a list item.
+    private static func startsSentence(_ ns: NSString, _ at: Int) -> Bool {
+        var i = at - 1
+        while i >= 0, let u = UnicodeScalar(ns.character(at: i)), u == " " || u == "\t" { i -= 1 }
+        guard i >= 0, let u = UnicodeScalar(ns.character(at: i)) else { return true }
+        return ".!?:\n\r#*-•>(\"“`[".unicodeScalars.contains(u)
+    }
+
+    /// "4200" as "4,200".
+    private static func grouped(_ digits: String) -> String {
+        let whole = digits.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let int = whole.first, int.count > 3, int.allSatisfy(\.isNumber) else { return digits }
+        var out = "", n = 0
+        for ch in int.reversed() { if n > 0, n % 3 == 0 { out.append(",") }; out.append(ch); n += 1 }
+        return String(out.reversed()) + (whole.count > 1 ? "." + whole[1] : "")
+    }
+}

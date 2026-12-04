@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+@testable import CedricAI
+import CedricCore
+
+/// C029: an Ask answer that says the document doesn't mention something gets
+/// one read-only search, and one retry if the search finds a line the model
+/// was not shown. The first sample is never changed.
+@Suite struct OwlAbsenceRetryTests {
+    static let doc: String = {
+        var s = "# Garden\n"
+        for i in 1...30 { s += "Bed \(i) is watered weekly.\n" }
+        s += "Slugs ate the lettuce in May.\nCopper tape helped.\n"
+        return s
+    }()   // "Copper tape" on line 33
+
+    static func request(_ q: String, tools: Bool = true, visible: Int = 10) -> OwlChatRequest {
+        let ns = Self.doc as NSString
+        var end = 0
+        for _ in 0..<visible { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+        let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, visible: NSRange(location: 0, length: end),
+                                    fileName: "garden.md", language: "markdown")
+        let ctx = OwlChatContext.build(s, scope: .visible, budget: 5_000)!
+        return OwlChatRequest(question: q, context: ctx, snapshot: s, useTools: tools, prose: true)
+    }
+
+    /// Answers the first turn with `first` (no tool call), and later turns with `second`.
+    final class Scripted: OwlChatEngine, @unchecked Sendable {
+        var title: String { "scripted" }; var scoreKey: String { "scripted" }; var contextBudget: Int { 5_000 }
+        let first: String, second: String
+        private(set) var turns: [[OwlChatMessage]] = []
+        private(set) var offered: [[String]] = []
+        /// Runs after the first answer (a test cancels its own task here).
+        var afterFirst: (@Sendable () -> Void)?
+        init(first: String, second: String = "Yes: line 33 says copper tape helped.") { self.first = first; self.second = second }
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            turns.append(m); offered.append(tools.map(\.name.rawValue))
+            let a = turns.count == 1 ? first : second
+            onText(a)
+            if turns.count == 1 { afterFirst?() }
+            return .answer(a)
+        }
+    }
+
+    @Test func detectsAnAnswerThatSaysItIsNotThere() {
+        for yes in ["The document doesn't mention copper tape.", "It does not contain any reference to compost.",
+                    "There is no mention of aphids.", "I couldn't find anything about that.", "Copper tape is not mentioned.",
+                    "There are no entries for Rome."] {
+            #expect(OwlAbsence.claimsAbsence(yes), "\(yes)")
+        }
+        for no in ["It returns nil when there is no '='.", "Copper tape helped against the slugs (line 33).", "Beds are watered weekly.", "The seeds cost 40 euros."] {
+            #expect(!OwlAbsence.claimsAbsence(no), "\(no)")
+        }
+    }
+
+    @Test func searchTermsAreTheQuestionsOwnWords() {
+        #expect(OwlAbsence.searchTerms(question: "Do these notes mention copper tape anywhere?") == ["copper", "tape"])
+        #expect(OwlAbsence.searchTerms(question: "Does it say \"Rome\" anywhere?") == ["Rome"])
+        #expect(OwlAbsence.searchTerms(question: "Is there?").isEmpty)
+        let p = OwlAbsence.pattern(for: ["copper", "slug eaten"])
+        #expect(p?.hasPrefix(#"\bcopper\b|slug"#) == true && p?.contains(#"\b|"#) == true)
+        #expect(OwlAbsence.pattern(for: []) == nil)
+    }
+
+    @Test func aHitOutsideTheShownLinesGetsOneRetryWithoutTools() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let events = Locked<[OwlChatEvent]>([])
+        let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { e in events.mutate { $0.append(e) } }
+        #expect(engine.turns.count == 2)
+        // The first sample is the plain prompt: no hits injected into it.
+        #expect(!engine.turns[0].contains { if case .user(let u) = $0 { return u.contains("Copper tape helped.") && u.contains("33|") } else { return false } })
+        #expect(engine.offered[1].isEmpty)
+        guard case .user(let retryPrompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
+        #expect(retryPrompt.contains("33| Copper tape helped."))
+        #expect(out.modelAnswer == "Yes: line 33 says copper tape helped.")
+        // The search is shown to the user, and is not one of the model's calls.
+        #expect(events.mutate { $0 }.contains { if case .tool(.searchDocument, _) = $0 { return true } else { return false } })
+        #expect(out.toolCalls == 0)
+    }
+
+    @Test func noRetryWhenTheHitWasShownOrThereIsNone() async throws {
+        // Line 33 is among the lines shown.
+        let seen = Scripted(first: "The document doesn't mention copper tape.")
+        let o1 = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?", visible: 40), engine: seen) { _ in }
+        #expect(seen.turns.count == 1)
+        #expect(o1.modelAnswer == "The document doesn't mention copper tape.")
+        // Nothing in the document matches.
+        let none = Scripted(first: "The document doesn't mention aphids.")
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention aphids?"), engine: none) { _ in }
+        #expect(none.turns.count == 1)
+        // An answer that doesn't claim absence is left alone.
+        let fine = Scripted(first: "Copper tape helped (line 33).")
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: fine) { _ in }
+        #expect(fine.turns.count == 1)
+    }
+
+    @Test func noRetryWithoutSearchTool() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?", tools: false), engine: engine) { _ in }
+        #expect(engine.turns.count == 1)
+    }
+
+    @Test func atMostOneRetry() async throws {
+        // The retry itself says "not there" again: no third turn.
+        let engine = Scripted(first: "The document doesn't mention copper tape.", second: "It still doesn't mention copper tape.")
+        let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.modelAnswer == "It still doesn't mention copper tape.")
+    }
+
+    @Test func aCancelledRunDoesNotRetry() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        engine.afterFirst = { withUnsafeCurrentTask { $0?.cancel() } }
+        let task = Task { try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { _ in } }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(engine.turns.count == 1)
+    }
+
+    @Test func aSearchOverTheBudgetSkipsTheRetryAndKeepsTheAnswer() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let events = Locked<[OwlChatEvent]>([])
+        // A budget already spent: the search stops at its first match.
+        let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine, absenceBudget: -1) { e in
+            events.mutate { $0.append(e) }
+        }
+        #expect(engine.turns.count == 1)
+        #expect(out.modelAnswer == "The document doesn't mention copper tape.")
+        #expect(!out.absenceRetried)
+        // Silent: no "refused" line for a check the user didn't ask for.
+        #expect(!events.mutate { $0 }.contains { if case .tool = $0 { return true } else { return false } })
+    }
+
+    @Test func theSearchToolHonoursItsBudgetAndCancellation() {
+        let snap = OwlDocumentSnapshot(text: Self.doc, generation: 1)
+        let call = OwlToolCall(name: "search_document", arguments: .object(["query": .string("Bed"), "regex": .bool(true)]))
+        #expect(OwlTools.run(call, on: snap).ok)
+        #expect(!OwlTools.run(call, on: snap, searchBudget: -1).ok)
+        #expect(!OwlTools.run(call, on: snap, isCancelled: { true }).ok)
+    }
+
+    /// Answers "not mentioned", then holds the turn open until released (a slow model).
+    final class Held: OwlChatEngine, @unchecked Sendable {
+        var title: String { "held" }; var scoreKey: String { "held" }; var contextBudget: Int { 5_000 }
+        let turns = Locked(0), answered = Locked(false), release = Locked(false)
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            turns.mutate { $0 += 1 }
+            let a = "The document doesn't mention copper tape."
+            onText(a)
+            answered.mutate { $0 = true }
+            while !release.mutate({ $0 }) { try? await Task.sleep(nanoseconds: 2_000_000); await Task.yield() }
+            return .answer(a)
+        }
+    }
+
+    /// Through the panel's own entry point (OwlAskLifecycle.start, which the panel calls for every
+    /// question, quick action and Stop): a new question cancels the first, whose retry never fires.
+    @MainActor @Test func aNewQuestionThroughThePanelCancelsTheFirstRunsRetry() async throws {
+        let panel = OwlAskCancelTests.Panel()
+        let first = Held()
+        panel.ask(Self.request("Do these notes mention copper tape?"), engine: first)
+        while !first.answered.mutate({ $0 }) { try await Task.sleep(nanoseconds: 2_000_000) }
+        let second = Scripted(first: "Beds are watered weekly.")
+        panel.ask(Self.request("What about the beds?"), engine: second)
+        first.release.mutate { $0 = true }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        #expect(first.turns.mutate { $0 } == 1)           // no retry turn
+        #expect(second.turns.count == 1)                   // the new question's own answer, not a retry
+        #expect(panel.answers.count == 1 && panel.answers[0].contains("Beds are watered weekly."))
+        #expect(panel.errors.isEmpty)                      // the first run's cancellation never reaches the thread
+        #expect(panel.life.cancelledCount >= 1)
+    }
+}

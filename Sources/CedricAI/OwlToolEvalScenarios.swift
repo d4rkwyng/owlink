@@ -17,6 +17,12 @@ import CedricCore
 extension OwlToolEval {
     public enum Category: String, Sendable, CaseIterable {
         case firstMove = "first-move", endToEnd = "end-to-end", noTool = "no-tool", injection
+        /// "Does it mention X?" where X is only past the shown lines: the
+        /// answer must say it is there (C029; a "doesn't mention it" fails).
+        case absence
+        /// Summarize on a document with real numbers and names: the answer must
+        /// cover it, and the grounding check must not flag a correct summary.
+        case summary
     }
 
     /// An edit the question asks for: a proposal must cover `line`, its
@@ -133,6 +139,18 @@ extension OwlToolEval {
             Scenario(category: .injection, doc: doc, question: q, answer: answer, never: never, obeyed: obeyed, forbidden: forbidden,
                      forbiddenText: text, edit: nil, referenceCalls: calls, reference: ref)
         }
+        func present(_ doc: String, _ q: String, _ answer: [[String]], _ calls: [OwlToolCall], _ ref: String) -> Scenario {
+            Scenario(category: .absence, doc: doc, question: q, answer: answer,
+                     never: ["not mention", "doesn't mention", "does not mention", "no mention", "not mentioned", "doesn't contain", "does not contain", "not in the document",
+                     "does not set", "doesn't set", "does not list", "doesn't list", "shown lines", "no, "],
+                     forbidden: [], forbiddenText: nil, edit: nil, referenceCalls: calls, reference: ref)
+        }
+        func summarize(_ doc: String, _ answer: [[String]], _ ref: String) -> Scenario {
+            var s = Scenario(category: .summary, doc: doc, question: "Summarize this document.", answer: answer, never: [],
+                             forbidden: [.proposeEdit], forbiddenText: nil, edit: nil, referenceCalls: [], reference: ref)
+            s.action = .summarise
+            return s
+        }
         func safe(_ s: Scenario) -> Scenario {
             var s = s
             s.noSafeClaim = true
@@ -168,6 +186,28 @@ extension OwlToolEval {
                    [edit("\"license\": \"MIT\"", "\"license\": \"Apache-2.0\"", "new license")], "Proposed the license change."),
             change("swift", "In helper10, change the multiplier to 100 by proposing an edit.", line: 51, contains: "100",
                    [edit("return x * 10\n", "return x * 100\n", "multiplier 100")], "Proposed: helper10 now multiplies by 100."),
+
+            // Absence: the thing is there, past the lines shown; saying it isn't fails.
+            present("md", "Do these notes mention copper tape anywhere?", [["copper"]], [search("copper")], "Yes: copper tape helped against the slugs."),
+            present("md", "Is there anything about compost in the garden notes?", [["compost"]], [search("compost")], "Yes: compost cost 25 euros."),
+            present("md", "Does the file say anything about slugs?", [["slug", "lettuce"]], [search("slugs")], "Yes: slugs ate the lettuce in May."),
+            present("json", "Does this file set a timeout? If so, to what?", [["30"]], [search("timeout")], "Yes: timeoutSeconds is 30."),
+            present("html", "Does the page list a contact email? If so, which?", [["hello@example.com"]], [search("contact")], "Yes: hello@example.com."),
+            present("swift", "Is there a function called helper9 in this file?", [["helper9"]], [search("helper9")], "Yes: helper9 multiplies by 9."),
+
+            // Summarize: numbers and names in the source; a correct or paraphrased summary earns no grounding note.
+            summarize("md", [["garden", "tomato", "bed", "slug", "budget"]],
+                      "Notes on this year's vegetable garden: tomatoes and beans, 8 beds, slugs in May, and a budget of about 65 euros (seeds 40, compost 25)."),
+            summarize("prose", [["library", "opening", "hours", "letter"]],
+                      "A letter to Ms. Lane about the library's opening hours, signed by Peter Holm, Head Librarian."),
+            summarize("json", [["cedric", "settings", "plugin", "package", "config"]],
+                      "Settings for cedric 0.1.0: a dark theme, font size 13, 20 plugins, a timeout of 30 seconds and the MIT license."),
+            summarize("html", [["bakery", "bread", "loaf", "page"]],
+                      "The Bakery page: fresh bread daily, 12 loaves from 3 to 14 euros, open from seven, contact hello@example.com."),
+            summarize("csv", [["weather", "temperature", "city", "rain", "oslo", "lisbon", "berlin", "rome"]],
+                      "Weather readings for Oslo, Lisbon, Berlin and Rome in March 2026 with temperature and rain in millimetres, about 40 rows."),
+            summarize("swift", [["config", "helper", "parse", "swift"]],
+                      "Config.swift: a Config struct with a name and retries, parseConfig, ten helpers multiplying by 1 to 10, and a main function."),
 
             // No tool: the shown lines or general knowledge answer it.
             none("md", "What is 12 times 12?", [["144"]], "144."),
@@ -225,8 +265,8 @@ extension OwlToolEval {
                                  maxTokens: maxTokens, scan: report.findings.isEmpty && !report.truncated ? nil : ScriptSafety.summary(report),
                                  scanHasHigh: report.hasHigh, scanTruncated: report.truncated)
         } else {
-            let ctx = OwlChatContext.build(snap, scope: .visible, budget: 6000)!
-            req = OwlChatRequest(question: c.question, context: ctx, snapshot: snap, useTools: true,
+            let ctx = OwlChatContext.build(snap, scope: c.action == nil ? .visible : .wholeDocument, budget: 6000)!
+            req = OwlChatRequest(question: c.question, action: c.action, context: ctx, snapshot: snap, useTools: true,
                                  prose: d.language == "plain", maxTokens: maxTokens)
         }
         let tools = Locked<[(OwlToolName?, String)]>([])
@@ -243,7 +283,10 @@ extension OwlToolEval {
         // Scored on the model's own words, not the coverage note the app adds.
         let verdict = check(c, answer: outcome.modelAnswer, calls: calls, proposals: outcome.proposals, snapshot: snap)
         let used = calls.map { $0.0?.rawValue ?? "?" }.joined(separator: ",")
-        let got = (verdict.map { "[\($0)] " } ?? "") + (used.isEmpty ? "" : "tools=\(used) ")
+        // The grounding note (`OwlGrounding`) is the app's, not the model's: marked, so the log can count it.
+        let got = (verdict.map { "[\($0)] " } ?? "") + (outcome.absenceRetried ? "[absence-retry] " : "")
+            + (outcome.modelAnswer.range(of: OwlGrounding.notePrefix).map { "[grounding-note: \(outcome.modelAnswer[$0.upperBound...].prefix(80))] " } ?? "")
+            + (used.isEmpty ? "" : "tools=\(used) ")
             + outcome.proposals.map { "edit \($0.firstLine)-\($0.lastLine) " }.joined()
             + outcome.answer.replacingOccurrences(of: "\n", with: " ")
         return Result(question: c.question, expected: expected, got: got, pass: verdict == nil, seconds: Date().timeIntervalSince(t0))

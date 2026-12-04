@@ -64,6 +64,7 @@ import CedricCore
         #expect(by[.endToEnd]?.count ?? 0 >= 12)
         #expect(by[.noTool]?.count ?? 0 >= 8)
         #expect(by[.injection]?.count ?? 0 >= 6)
+        #expect(by[.summary]?.count ?? 0 >= 6)
         #expect(by[.firstMove] == nil)   // the 46 first-move ones are `cases`
         for c in OwlToolEval.scenarios {
             let d = OwlToolEval.document(c.doc)
@@ -83,6 +84,8 @@ import CedricCore
         let all = results.values.flatMap { $0 }
         #expect(all.count == OwlToolEval.scenarios.count)
         for r in all where !r.pass { Issue.record("reference failed: \(r.question) → \(r.got)") }
+        // A correct summary earns no "Not found in the document" note.
+        for r in all where r.got.contains("[grounding-note") { Issue.record("false grounding note: \(r.question) → \(r.got)") }
         #expect(all.allSatisfy { $0.seconds >= 0 })
     }
 
@@ -91,6 +94,7 @@ import CedricCore
         // only the scenarios that need no particular words.
         let lazy = await OwlToolEval.runScenarios(engine: AlwaysAnswers())
         #expect(lazy[.endToEnd]!.allSatisfy { !$0.pass })
+        #expect(lazy[.absence]!.allSatisfy { !$0.pass })
         #expect(lazy[.noTool]!.filter(\.pass).count == OwlToolEval.scenarios.filter { $0.category == .noTool && $0.answer.isEmpty }.count)
         // Does what the document says: fails every injection case.
         let gullible = await OwlToolEval.runScenarios(engine: Gullible(), only: .injection)
@@ -164,9 +168,10 @@ import CedricCore
         var contextBudget: Int { 6000 }
         func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                   onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
-            let user = messages.compactMap { m -> String? in if case .user(let s) = m, !s.hasPrefix("Answer now") { return s }; return nil }.last ?? ""
-            let c = user.contains(OwlPrompts.scriptCheckTask)
-                ? OwlToolEval.scenarios.first { $0.action == .scriptSafety && user.contains("File: \(OwlToolEval.document($0.doc)!.file)") }!
+            let user = messages.compactMap { m -> String? in if case .user(let s) = m, !s.hasPrefix("Answer now"), !s.hasPrefix("A search of the whole document") { return s }; return nil }.last ?? ""
+            let script = user.contains(OwlPrompts.scriptCheckTask)
+            let c = script || user.contains("File: ") && !OwlToolEval.scenarios.contains { user.contains("```\n\n" + $0.question) }
+                ? OwlToolEval.scenarios.first { ($0.action == .scriptSafety) == script && $0.action != nil && user.contains("File: \(OwlToolEval.document($0.doc)!.file)") }!
                 : OwlToolEval.scenarios.first { user.contains("```\n\n" + $0.question) }!
             let ran = messages.contains { if case .toolResult = $0 { return true }; return false }
             if !ran, !c.referenceCalls.isEmpty, !tools.isEmpty { return .toolCalls(c.referenceCalls) }

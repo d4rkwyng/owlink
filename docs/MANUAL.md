@@ -1487,6 +1487,22 @@ the answer still shows the code. A shorter version of the same kind of text
 (a tightened paragraph or function) still gets its card.)
 History is per document, in memory only, with **Copy as Markdown** and
 **Clear**.
+**Checking the answer.** Owlink checks what an answer quotes against what
+Cedric was given, with no model involved. A quotation of 12 characters or
+more (in backticks or double quotes) must appear in your document, your
+question or what was sent to the model, ignoring differences in spacing
+and quote style. In a Summarize answer, every number of two or more digits
+and every capitalized name inside a sentence must appear too; rounded or
+derived figures ("about 1,200", "40%", "1.2 million") and names that differ
+only by an ending (Smith's, Norwegian for Norway) are let through, so a
+paraphrase is not flagged. Nothing is removed. If something is missing, one
+line after the answer says "(Not found in the document: …)", so you can
+check it yourself. Separately, when a typed question's answer says the
+document does not mention something and the model could search, Owlink
+searches the file for the question's words once (half a second at most)
+and, if a line the model was not shown matches, asks again with that line.
+It asks only once and never for a quick action, and it stops when the
+answer is cancelled (Stop, a new question or closing the panel).
 Cedric can also use read-only tools on a frozen copy of the
 document (get the selection or lines, search, outline, counts, the
 offline checks' findings with check_document, one Markdown section by

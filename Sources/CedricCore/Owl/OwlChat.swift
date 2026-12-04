@@ -1026,7 +1026,8 @@ public enum OwlTools {
     /// Runs `call` on the snapshot. Unknown tools, bad arguments and
     /// refusals come back as `ok: false` with a short reason the model
     /// can act on.
-    public static func run(_ call: OwlToolCall, on s: OwlDocumentSnapshot, allowed: Set<OwlToolName> = Set(OwlToolName.allCases)) -> OwlToolResult {
+    public static func run(_ call: OwlToolCall, on s: OwlDocumentSnapshot, allowed: Set<OwlToolName> = Set(OwlToolName.allCases),
+                           searchBudget: TimeInterval = searchTimeLimit, isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
         func fail(_ why: String) -> OwlToolResult { OwlToolResult(text: "error: " + why, proposal: nil, summary: why, ok: false) }
         guard let name = OwlToolName(rawValue: call.name) else { return fail("unknown tool \(call.name.prefix(40))") }
         guard allowed.contains(name) else { return fail("\(name.rawValue) is not available for this question") }
@@ -1069,12 +1070,12 @@ public enum OwlTools {
             var lines: [Int] = []
             var seen = Set<Int>()
             var total = 0
-            let deadline = Date().addingTimeInterval(searchTimeLimit)
+            let deadline = Date().addingTimeInterval(searchBudget)
             var timedOut = false
             // .reportProgress: called now and then during a long match too,
             // so a pattern that backtracks forever can be stopped.
             re.enumerateMatches(in: s.text, options: [.reportProgress], range: NSRange(location: 0, length: ns.length)) { m, _, stop in
-                if Date() > deadline { timedOut = true; stop.pointee = true; return }
+                if Date() > deadline || isCancelled() { timedOut = true; stop.pointee = true; return }
                 guard let m else { return }
                 let line = s.lineNumber(at: m.range.location)
                 if seen.insert(line).inserted {
