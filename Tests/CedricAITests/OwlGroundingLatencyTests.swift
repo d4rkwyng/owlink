@@ -35,7 +35,7 @@ import CedricCore
         let all = Self.ms { facts = OwlGrounding.check("Acme sold 976 units near Oslo; Zed Quux wrote the end; Globex sold 87654321 in Bergen.", source: src, facts: true) }
         let search = Self.ms {
             let box = OwlToolbox(snapshot: snap, allowed: [.searchDocument], onEvent: { _ in })
-            _ = box.lookAgain(pattern: OwlAbsence.pattern(for: ["Quux", "nowhere"])!)
+            _ = box.lookAgain(pattern: OwlAbsence.pattern(for: ["Quux"])!)
         }
         print(String(format: "grounding-latency: doc=%.1f MB check(quote hit at end)=%.1f ms check(quote missing, loose scan)=%.1f ms check(summary facts, 2 names + 1 number missing)=%.1f ms absence-search=%.1f ms",
                      Double(text.utf8.count) / 1e6, hit, miss, all, search))
