@@ -178,9 +178,10 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
     @Test func aZeroReadingOnADeviceIsUnknownAndOnTheSimulatorIs45PercentOfPhysical() {
         let device = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: false)
         #expect(device == .unknown && device.isUnknown && device.availableLabel == "unknown")
-        let sim = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: true)
-        #expect(sim.availableBytes == 3_865_470_566 && !sim.isUnknown)
-        // A Mac's 64 GB is treated as a 6 GB phone.
+        let sim = DeviceMemoryBudget.budget(reading: 0, physicalMemory: 4 << 30, isSimulator: true)
+        #expect(sim.availableBytes == 1_932_735_283 && !sim.isUnknown)
+        // Capped at 6 GB, so a Mac's 8 GB or 64 GB is treated as a 6 GB phone.
+        #expect(DeviceMemoryBudget.budget(reading: 0, physicalMemory: 8 << 30, isSimulator: true).availableBytes == 2_899_102_924)
         #expect(DeviceMemoryBudget.budget(reading: 0, physicalMemory: 64 << 30, isSimulator: true).availableBytes == 2_899_102_924)
         // A real reading always wins.
         #expect(DeviceMemoryBudget.budget(reading: 5_000_000_000, physicalMemory: 8 << 30, isSimulator: false).availableBytes == 5_000_000_000)
