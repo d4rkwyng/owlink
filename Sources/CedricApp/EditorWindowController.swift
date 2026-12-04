@@ -134,6 +134,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         splitEditor?.second.gutter.needsDisplay = true
     }
     private(set) var lineIndex = LineIndex()
+    /// The running Keep / Delete Lines Matching (FilterLines.swift), if any.
+    var filterLinesTask: Task<Void, Never>?
     /// `baseAttributes()`, and what it was made from.
     private var baseAttributesCache: (key: BaseAttributesKey, attributes: [NSAttributedString.Key: Any])?
     /// The status pull-downs' inputs when they were last built, and those
@@ -1628,6 +1630,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     func windowWillClose(_ notification: Notification) {
+        filterLinesTask?.cancel()
         wikiHideCompletion()
         if let o = wiki.observer { NotificationCenter.default.removeObserver(o); wiki.observer = nil }
         if tagsVisible { hideTags() }

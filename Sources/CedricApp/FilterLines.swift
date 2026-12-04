@@ -6,24 +6,69 @@ import CedricCore
 // step; bookmarks on lines that stay follow them.
 
 extension EditorWindowController {
+    /// The most seconds a regex filter may run before it is stopped.
+    static let filterLinesBudget: TimeInterval = 10
+
     /// Keeps (or deletes) the lines matching. Returns how many lines went,
     /// or nil after a beep (nothing matched / nothing to remove) or an alert.
+    /// Runs on the main thread, but under the time budget; the prompt uses
+    /// `startFilterLines`, which runs it off the main thread.
     @discardableResult
     func filterLines(pattern: String, regex: Bool, caseSensitive: Bool, keepMatching: Bool) -> Int? {
         guard textView.isEditable else { NSSound.beep(); return nil }
         let ns = textView.string as NSString
         do {
             guard let r = try LineFilter.filter(ns, pattern: pattern, regex: regex, caseSensitive: caseSensitive,
-                                                keepMatching: keepMatching) else { NSSound.beep(); return nil }
+                                                keepMatching: keepMatching, timeout: Self.filterLinesBudget) else { NSSound.beep(); return nil }
             removeLines(r, actionName: keepMatching ? String(localized: "Keep Lines Matching") : String(localized: "Delete Lines Matching"))
             return r.removed.count
         } catch {
-            let a = NSAlert()
-            a.messageText = String(localized: "That isn’t a valid regular expression.")
-            a.informativeText = pattern
-            if let window { a.beginSheetModal(for: window) } else { a.runModal() }
+            showFilterLinesError(error, pattern: pattern)
             return nil
         }
+    }
+
+    /// `filterLines` with the matching on a background task: the window stays
+    /// responsive, a pattern that takes longer than the budget (catastrophic
+    /// backtracking) stops with a message, and the document is only touched,
+    /// as one undo step, when the filter finished and the text is unchanged.
+    func startFilterLines(pattern: String, regex: Bool, caseSensitive: Bool, keepMatching: Bool) {
+        guard textView.isEditable else { NSSound.beep(); return }
+        filterLinesTask?.cancel()
+        let text = textView.string
+        let budget = Self.filterLinesBudget
+        let work = Task.detached(priority: .userInitiated) {
+            try LineFilter.filter(text as NSString, pattern: pattern, regex: regex, caseSensitive: caseSensitive,
+                                  keepMatching: keepMatching, timeout: budget)
+        }
+        filterLinesTask = Task { [weak self] in
+            let outcome = await withTaskCancellationHandler {
+                await work.result
+            } onCancel: { work.cancel() }
+            guard let self, !Task.isCancelled else { return }
+            self.filterLinesTask = nil
+            switch outcome {
+            case .success(let found):
+                guard self.textView.string == text else { NSSound.beep(); return } // edited meanwhile: leave it
+                guard let r = found else { NSSound.beep(); return }
+                self.removeLines(r, actionName: keepMatching ? String(localized: "Keep Lines Matching") : String(localized: "Delete Lines Matching"))
+            case .failure(let error):
+                if error is CancellationError { return }
+                self.showFilterLinesError(error, pattern: pattern)
+            }
+        }
+    }
+
+    private func showFilterLinesError(_ error: Error, pattern: String) {
+        let a = NSAlert()
+        if error as? LineFilter.FilterError == .timedOut {
+            a.messageText = String(localized: "That pattern took too long to match.")
+            a.informativeText = String(localized: "The document wasn’t changed. Try a simpler pattern.")
+        } else {
+            a.messageText = String(localized: "That isn’t a valid regular expression.")
+            a.informativeText = pattern
+        }
+        if let window { a.beginSheetModal(for: window) } else { a.runModal() }
     }
 
     private func removeLines(_ r: (edit: TextEdit, removed: [Int]), actionName: String) {
@@ -85,7 +130,7 @@ extension EditorWindowController {
             d.set(field.stringValue, forKey: "filterLinesPattern")
             d.set(regex.state == .on, forKey: "filterLinesRegex")
             d.set(matchCase.state == .on, forKey: "filterLinesMatchCase")
-            self.filterLines(pattern: field.stringValue, regex: regex.state == .on, caseSensitive: matchCase.state == .on,
+            self.startFilterLines(pattern: field.stringValue, regex: regex.state == .on, caseSensitive: matchCase.state == .on,
                              keepMatching: keepMatching)
             self.window?.makeFirstResponder(self.textView)
         }

@@ -174,8 +174,12 @@ public enum TextTools {
         #if os(macOS)
         let doc: XMLDocument
         do {
+            // Untrusted text: never load an external entity or DTD (a
+            // SYSTEM entity would read a local file or fetch a URL into the
+            // output), and never validate.
             doc = try XMLDocument(xmlString: text, options: [.nodePreserveCDATA, .nodePreserveEmptyElements,
-                                                              .nodePreserveAttributeOrder, .nodePreserveNamespaceOrder])
+                                                              .nodePreserveAttributeOrder, .nodePreserveNamespaceOrder,
+                                                              .nodeLoadExternalEntitiesNever])
         } catch {
             let ns = error as NSError
             let msg = (ns.userInfo[NSLocalizedDescriptionKey] as? String) ?? ns.localizedDescription
