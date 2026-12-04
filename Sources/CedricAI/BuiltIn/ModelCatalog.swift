@@ -160,15 +160,13 @@ public struct ModelCatalog: Codable, Sendable, Equatable {
     }
 
     /// The models offered for download on `device`. A Mac gets the whole
-    /// list. iOS's per-app memory limit is far below the device's RAM, so an
-    /// iPhone (and an iPad without an M chip) gets only the small models
-    /// (up to 2B parameters, about 1 GB), and an M-series iPad also the 3–4B
-    /// ones. Never the 7B.
+    /// list. iOS gets every commercially licensed model; which of those
+    /// run, and which are greyed, depends on the measured memory
+    /// (`offers(on:budget:)`), not on a parameter count.
     public func offered(on device: Device) -> [BuiltInModel] {
         switch device {
         case .mac: return models
-        case .iPhone, .iPad(largeMemory: false): return models.filter { $0.parametersB <= 2.0 }
-        case .iPad(largeMemory: true): return models.filter { $0.parametersB <= 4.0 }
+        case .iPhone, .iPad: return models.filter { !$0.isNonCommercial }
         }
     }
 

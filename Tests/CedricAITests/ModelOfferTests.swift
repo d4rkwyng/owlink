@@ -11,19 +11,17 @@ import CedricCore
         #expect(catalog.offered(on: .mac) == catalog.models)
     }
 
-    @Test func iPhoneGetsOnlySmallModels() {
-        let list = catalog.offered(on: .iPhone)
-        #expect(!list.isEmpty)
-        #expect(list.allSatisfy { $0.parametersB <= 2.0 && $0.sizeBytes < 1_500_000_000 })
-        #expect(catalog.offered(on: .iPad(largeMemory: false)) == list)
-        #expect(catalog.defaultModel(on: .iPhone).map { list.contains($0) } == true)
+    @Test func iOSOffersEveryCommercialModelAndNeverTheNonCommercialOne() {
+        let ids = catalog.offered(on: .iPhone).map(\.id)
+        #expect(ids == ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
+                        "qwen2.5-coder-7b-instruct-q4_k_m", "qwen3-4b-q4_k_m"])
+        #expect(catalog.offered(on: .iPad(largeMemory: false)) == catalog.offered(on: .iPhone))
+        #expect(catalog.offered(on: .iPad(largeMemory: true)) == catalog.offered(on: .iPhone))
     }
 
-    @Test func mSeriesIPadAlsoGetsTheFourB() {
-        let list = catalog.offered(on: .iPad(largeMemory: true))
-        #expect(list.contains { $0.id == "qwen3-4b-instruct-2507-q4_k_m" })
-        #expect(!list.contains { $0.parametersB > 4.0 })
-        #expect(catalog.defaultModel(on: .iPad(largeMemory: true))?.id == catalog.defaultModel?.id)
+    @Test func macStillGetsTheNonCommercialModelToo() {
+        #expect(catalog.offered(on: .mac).map(\.id).contains("qwen2.5-coder-3b-instruct-q4_k_m"))
+        #expect(catalog.offered(on: .mac).count == 5)
     }
 
     @Test func iPadMemoryThreshold() {

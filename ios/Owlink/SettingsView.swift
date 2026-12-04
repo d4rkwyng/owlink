@@ -353,15 +353,24 @@ struct SettingsView: View {
             if let reason = BuiltInEngine().unavailableReason {
                 Text(reason).foregroundStyle(.secondary).accessibilityIdentifier("settings.builtInStatus")
             }
-            ForEach(models.offered) { m in
+            ForEach(models.offers) { offer in
+                let m = offer.model
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(m.name)
-                            Text(m.shortDescription + " · " + m.license).font(.caption).foregroundStyle(.secondary)
+                            Text(m.name).foregroundStyle(offer.isGreyed ? .secondary : .primary)
+                            Text(m.shortDescription + " · " + m.license + (offer.windowLabel.map { " · " + $0 } ?? ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if m.id == models.recommendedID {
+                                Text(String(localized: "Recommended for this device")).font(.caption).foregroundStyle(.tint)
+                            }
+                            if let why = offer.reason {
+                                Text(why).font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("settings.model.needsMore.\(m.id)")
+                            }
                         }
                         Spacer()
-                        modelButton(m)
+                        modelButton(m, greyed: offer.isGreyed)
                     }
                     if let f = models.states[m.id]?.fraction { ProgressView(value: f) }
                     if case .failed(let e) = models.states[m.id] { Text(e.message).font(.caption).foregroundStyle(.red) }
@@ -376,15 +385,18 @@ struct SettingsView: View {
         } header: {
             Text(String(localized: "Built-in Models"))
         } footer: {
-            Text(String(localized: "Downloaded from Hugging Face only when you tap Download, checked against its SHA-256, and kept out of iCloud backups. Runs on this device only."))
+            Text(String(localized: "Downloaded from Hugging Face only when you tap Download, checked against its SHA-256, and kept out of iCloud backups. Runs on this device only.")
+                 + "\n" + String(localized: "Memory available to Owlink: \(models.budget.availableLabel).")
+                 + " " + String(localized: "Greyed models need more memory than this device allows."))
         }
     }
 
-    @ViewBuilder private func modelButton(_ m: BuiltInModel) -> some View {
+    @ViewBuilder private func modelButton(_ m: BuiltInModel, greyed: Bool) -> some View {
         switch models.states[m.id] ?? .notDownloaded {
         case .installed:
             Menu(String(localized: "Installed")) {
-                Button(String(localized: "Use This Model")) { ai.model = m.id; ai.selectBackend(.builtIn); save() }
+                // A model that no longer fits (an OS update can shrink the limit) stays, flagged; it can be deleted.
+                if !greyed { Button(String(localized: "Use This Model")) { ai.model = m.id; ai.selectBackend(.builtIn); save() } }
                 Button(String(localized: "Delete"), role: .destructive) { models.delete(m) }
             }
         case .downloading:
@@ -392,9 +404,10 @@ struct SettingsView: View {
         case .verifying:
             ProgressView()
         case .paused:
-            Button(String(localized: "Download")) { models.resume(m) }.disabled(BuiltInPlatform.runtime == nil)
+            if !greyed { Button(String(localized: "Download")) { models.resume(m) }.disabled(BuiltInPlatform.runtime == nil) }
         case .notDownloaded, .failed:
-            Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(BuiltInPlatform.runtime == nil)
+            // No Download button for a model that can never load here.
+            if !greyed { Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(BuiltInPlatform.runtime == nil) }
         }
     }
 
@@ -476,16 +489,21 @@ final class ModelsModel: ObservableObject {
     @Published var states: [String: ModelDownloadState] = [:]
     @Published var confirm: ModelLicenceRequest?
     @Published var missingLicence = false
-    let offered: [BuiltInModel]
+    let offers: [ModelOffer]
+    let budget: DeviceMemoryBudget
+    let recommendedID: String?
     private let downloader = ModelDownloader()
 
     init() {
-        offered = ModelCatalog.bundled()?.offered(on: AIStatus.device) ?? []
+        let catalog = ModelCatalog.bundled()
+        budget = DeviceMemoryBudget.coldLaunch
+        offers = catalog?.offers(on: AIStatus.device, budget: budget) ?? []
+        recommendedID = catalog?.recommended(on: AIStatus.device, budget: budget)?.id
         Task {
             await downloader.setObserver { [weak self] id, state in
                 Task { @MainActor in self?.states[id] = state }
             }
-            for m in offered { let s = await downloader.state(of: m); states[m.id] = s }
+            for m in offers.map(\.model) { let s = await downloader.state(of: m); states[m.id] = s }
         }
     }
 

@@ -1,0 +1,139 @@
+import Foundation
+#if os(iOS)
+import os
+#endif
+
+/// What an iPhone or iPad lets Owlink use for a model, and which catalog
+/// models fit. iOS kills an app that passes its per-app limit (jetsam), and
+/// that limit depends on the device, the OS version and the entitlement, so
+/// nothing here is a table of devices: `availableBytes` is measured
+/// (`os_proc_available_memory()`) or injected by a test.
+///
+/// The rule: a model runs when weights + KV cache + overhead fit in 75% of
+/// the available bytes (the other 25% is the editor, Metal driver spikes
+/// and iPadOS 26.4's gap between the reported and the real limit). It runs
+/// with an 8K window if that fits, else 4K. A model that does not fit at 4K
+/// is shown greyed with what it needs; one that needs more than 1.5 times
+/// the available bytes at 4K is left out of the list as noise.
+public struct DeviceMemoryBudget: Equatable, Sendable {
+    /// Bytes the app may still allocate, measured with no model resident.
+    public let availableBytes: Int64
+
+    public init(availableBytes: Int64) { self.availableBytes = max(0, availableBytes) }
+
+    /// 75% of `availableBytes`: what weights, KV and overhead may take.
+    public var usableBytes: Int64 { availableBytes / 4 * 3 }
+
+    /// llama.cpp's compute buffers besides the KV cache (`ContextWindow`).
+    public static let overheadBytes = ContextWindow.builtInOverheadBytes
+
+    /// n_ctx steps tried, largest first; the last is the floor.
+    public static let contextSteps: [Int] = [8_192, 4_096]
+
+    /// weights + f16 KV cache for `contextTokens` + overhead.
+    public static func bytesNeeded(for model: BuiltInModel, contextTokens: Int) -> Int64 {
+        model.sizeBytes + model.kvCacheBytesPerToken * Int64(contextTokens) + overheadBytes
+    }
+
+    public enum Fit: Equatable, Sendable {
+        /// Runs; `contextTokens` is the window it gets (nil on a Mac).
+        case fits(contextTokens: Int?)
+        /// Does not fit at 4K: greyed, with the bytes it needs at 4K.
+        case needsMore(needBytes: Int64)
+        /// Needs more than 1.5 times the available bytes at 4K: not listed.
+        case hidden
+    }
+
+    public func fit(for model: BuiltInModel) -> Fit {
+        for steps in Self.contextSteps where Self.bytesNeeded(for: model, contextTokens: steps) <= usableBytes {
+            return .fits(contextTokens: steps)
+        }
+        let floorNeed = Self.bytesNeeded(for: model, contextTokens: Self.contextSteps.last!)
+        // floorNeed > 1.5 x available, in integers.
+        return floorNeed * 2 > availableBytes * 3 ? .hidden : .needsMore(needBytes: floorNeed)
+    }
+
+    /// "1.8" for 1.8 GiB, rounded up (a need must never read lower than it is).
+    static func gbUp(_ bytes: Int64) -> String { String(format: "%.1f", (Double(bytes) / 1_073_741_824 * 10).rounded(.up) / 10) }
+    /// Rounded down (an allowance must never read higher than it is).
+    static func gbDown(_ bytes: Int64) -> String { String(format: "%.1f", (Double(bytes) / 1_073_741_824 * 10).rounded(.down) / 10) }
+
+    /// The greyed row's reason.
+    public func reason(needBytes: Int64) -> String {
+        "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
+    }
+
+    /// "Memory available to Owlink right now" for the Settings footer.
+    public var availableLabel: String { "\(Self.gbDown(availableBytes)) GB" }
+
+    /// Without a measurement (the Simulator reports 0): a conservative
+    /// share of physical memory. 4 GB gives 1.8 GB, 6 GB 2.7 GB, 8 GB 3.6 GB.
+    public static func fallback(physicalMemory: UInt64) -> DeviceMemoryBudget {
+        DeviceMemoryBudget(availableBytes: Int64(Double(physicalMemory) * 0.45))
+    }
+
+    /// Measured now, so a resident model is already subtracted.
+    public static func measuredNow(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> DeviceMemoryBudget {
+        #if os(iOS)
+        #if DEBUG
+        // Screenshots and tests on the Simulator: -OwlinkAvailableMemoryMB 2048.
+        let override = UserDefaults.standard.integer(forKey: "OwlinkAvailableMemoryMB")
+        if override > 0 { return DeviceMemoryBudget(availableBytes: Int64(override) * 1_048_576) }
+        #endif
+        let measured = Int64(os_proc_available_memory())
+        if measured > 0 { return DeviceMemoryBudget(availableBytes: measured) }
+        #if targetEnvironment(simulator)
+        // The Simulator reports the Mac's memory: treat it as a 6 GB phone.
+        return fallback(physicalMemory: min(physicalMemory, 6 << 30))
+        #else
+        return fallback(physicalMemory: physicalMemory)
+        #endif
+        #else
+        return fallback(physicalMemory: physicalMemory)
+        #endif
+    }
+
+    /// Sampled once, the first time it is read: call it at launch, before
+    /// any model is resident, and it stays the cold figure the picker uses.
+    public static let coldLaunch = measuredNow()
+}
+
+/// One row of the iOS model list.
+public struct ModelOffer: Equatable, Identifiable, Sendable {
+    public let model: BuiltInModel
+    public let fit: DeviceMemoryBudget.Fit
+    public let reason: String?
+    public var id: String { model.id }
+    public var isGreyed: Bool { if case .needsMore = fit { return true }; return false }
+    /// "8K window" / "4K window" for a model that runs.
+    public var windowLabel: String? {
+        if case .fits(let n?) = fit { return "\(n / 1024)K window" }
+        return nil
+    }
+}
+
+extension ModelCatalog {
+    /// What the iOS model list shows: every commercially licensed model
+    /// that is not hopeless on this device, the ones that run first, then
+    /// the greyed ones. A Mac gets everything, none greyed.
+    public func offers(on device: Device, budget: DeviceMemoryBudget) -> [ModelOffer] {
+        if device == .mac { return models.map { ModelOffer(model: $0, fit: .fits(contextTokens: nil), reason: nil) } }
+        var runs: [ModelOffer] = [], greyed: [ModelOffer] = []
+        for m in models where !m.isNonCommercial {
+            switch budget.fit(for: m) {
+            case .fits(let n): runs.append(ModelOffer(model: m, fit: .fits(contextTokens: n), reason: nil))
+            case .needsMore(let need): greyed.append(ModelOffer(model: m, fit: .needsMore(needBytes: need), reason: budget.reason(needBytes: need)))
+            case .hidden: break
+            }
+        }
+        return runs + greyed
+    }
+
+    /// The model to suggest first on iOS: the catalog default if it runs,
+    /// else the largest model that runs.
+    public func recommended(on device: Device, budget: DeviceMemoryBudget) -> BuiltInModel? {
+        let runs = offers(on: device, budget: budget).filter { !$0.isGreyed }.map(\.model)
+        if let d = defaultModel, runs.contains(d) { return d }
+        return runs.enumerated().max { ($0.element.parametersB, -$0.offset) < ($1.element.parametersB, -$1.offset) }?.element
+    }
+}
