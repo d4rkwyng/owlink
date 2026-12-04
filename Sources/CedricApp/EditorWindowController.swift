@@ -1365,6 +1365,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             showSaveError(error, saving: url, offer: .saveAs)
             return false
         }
+        // A binary plist keeps no comments or formatting: the tab shows what
+        // the file now says (one undo step), and says so.
+        if doc.isBinaryPlist, let saved = doc.plistOriginal?.data,
+           let r = PlistFile.regenerated(fromSaved: saved, shown: textView.string) {
+            let caret = textView.selectedRange()
+            if replaceAsOneStep(r.range, with: r.replacement, actionName: String(localized: "Save as Binary Property List")) {
+                let loc = min(r.caret(caret.location), (textView.string as NSString).length)
+                textView.setSelectedRange(NSRange(location: loc, length: 0))
+                doc.plistOriginal = (saved, r.text)
+                doc.markSaved()
+                showNotice(PlistFile.formattingNote, buttons: [])
+            }
+        }
         // Typing after a save starts a new undo step, so ⌘Z comes back to
         // the saved text (and the tab is clean again) instead of past it.
         for pane in panes { pane.textView.breakUndoCoalescing() }

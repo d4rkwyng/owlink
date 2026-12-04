@@ -90,6 +90,40 @@ public enum PlistFile {
         return said.hasSuffix(".") || said.hasSuffix("!") || said.hasSuffix("?") ? said : said + "."
     }
 
+    /// What a binary plist's text becomes once it is saved: the XML
+    /// regenerated from the bytes just written. A binary plist keeps no
+    /// comments or formatting, so the tab must show what the file now says
+    /// (else the tab differs from the disk and looks saved). Nil when the
+    /// text is already that. `range` is the part of `shown` to replace
+    /// (common prefix and suffix kept, so the caret and undo stay small).
+    public struct Regenerated: Equatable, Sendable {
+        public let range: NSRange
+        public let replacement: String
+        public let text: String
+
+        /// Where a caret at `offset` of the old text goes.
+        public func caret(_ offset: Int) -> Int {
+            if offset <= range.location { return offset }
+            if offset >= NSMaxRange(range) { return offset + (replacement as NSString).length - range.length }
+            return range.location + (replacement as NSString).length
+        }
+    }
+
+    public static func regenerated(fromSaved data: Data, shown: String) -> Regenerated? {
+        guard let text = try? xmlText(fromBinary: data), text != shown else { return nil }
+        let a = Array(shown.utf16), b = Array(text.utf16)
+        var p = 0
+        while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+        var q = 0
+        while q < a.count - p, q < b.count - p, a[a.count - 1 - q] == b[b.count - 1 - q] { q += 1 }
+        let rep = String(decoding: b[p..<(b.count - q)], as: UTF16.self)
+        return Regenerated(range: NSRange(location: p, length: a.count - p - q), replacement: rep, text: text)
+    }
+
+    public static var formattingNote: String {
+        String(localized: "Comments and formatting aren’t kept in a binary property list.")
+    }
+
     /// Whether the file starts with the `bplist00` magic.
     public static func hasMagic(_ url: URL) -> Bool {
         guard let h = try? FileHandle(forReadingFrom: url) else { return false }

@@ -248,6 +248,32 @@ import Testing
         }
     }
 
+    /// A comment typed into the XML is not in the binary file: after the save
+    /// the tab must show what the file says (the VM's `<!-- note -->`).
+    @Test func afterASaveTheTabShowsWhatTheBinaryFileSays() throws {
+        let original = try Self.binary(Self.sample)
+        let text = try PlistFile.xmlText(fromBinary: original)
+        let commented = text.replacingOccurrences(of: "<key>Name</key>", with: "<!-- note -->\n\t<key>Name</key>")
+        #expect(commented != text)
+        let saved = try PlistFile.binaryData(fromXMLText: commented, original: (original, text))
+        let r = try #require(PlistFile.regenerated(fromSaved: saved, shown: commented))
+        // Applying the replacement gives the XML of the written bytes, without the comment.
+        let applied = (commented as NSString).replacingCharacters(in: r.range, with: r.replacement)
+        #expect(applied == r.text && !applied.contains("note"))
+        #expect(applied == (try PlistFile.xmlText(fromBinary: saved)))
+        // Only the comment's span is replaced.
+        #expect(r.range.length == ("<!-- note -->\n\t" as NSString).length && r.replacement.isEmpty)
+        // Carets: before stays, after shifts back, inside lands at the edit.
+        #expect(r.caret(3) == 3)
+        #expect(r.caret(NSMaxRange(r.range) + 10) == r.range.location + 10)
+        #expect(r.caret(r.range.location + 2) == r.range.location)
+        // Nothing to change when the text is already what the file says (no note, no edit).
+        #expect(PlistFile.regenerated(fromSaved: saved, shown: r.text) == nil)
+        #expect(PlistFile.regenerated(fromSaved: original, shown: text) == nil)
+        // Bytes that aren't a plist: no change either.
+        #expect(PlistFile.regenerated(fromSaved: Data([1, 2, 3]), shown: text) == nil)
+    }
+
     @Test func sessionRemembersTheFormat() throws {
         var tab = SessionTab()
         tab.binaryPlist = true

@@ -66,6 +66,11 @@ final class HexPane: NSView {
     /// The file changed on disk: the new bytes, the same place.
     func reload() { hex.reload() }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        footer.textColor = NSColor(hex: Settings.shared.palette(for: effectiveAppearance).gutterForeground)
+    }
+
     /// A theme or light/dark change (EditorWindowController.applyAppearance).
     func applyPalette(_ p: EditorPalette) {
         footer.textColor = NSColor(hex: p.gutterForeground)
@@ -104,7 +109,18 @@ final class HexView: NSView, NSUserInterfaceValidations {
     /// A line for the footer in place of the position (a refused copy, a bad offset).
     var notice: String? { didSet { onChange?() } }
 
-    private var colors: HexColors
+    private var cachedColors: (key: String, colors: HexColors)?
+    /// The colors for the theme and light/dark this view is in now, read at
+    /// draw time: a window's appearance can lag the app-wide notification
+    /// that rebuilds a tab, so a palette taken then could be the old one.
+    private var colors: HexColors {
+        let p = Settings.shared.palette(for: effectiveAppearance)
+        let key = "\(p.name)/\(p.isDark)"
+        if let c = cachedColors, c.key == key { return c.colors }
+        let c = HexColors(p)
+        cachedColors = (key, c)
+        return c
+    }
     private let font: NSFont
     private let charWidth: CGFloat
     let lineHeight: CGFloat
@@ -116,7 +132,6 @@ final class HexView: NSView, NSUserInterfaceValidations {
 
     init(source: HexSource, palette: EditorPalette) {
         self.source = source
-        colors = HexColors(palette)
         let size = max(10, Settings.shared.font.pointSize)
         font = .monospacedSystemFont(ofSize: size, weight: .regular)
         charWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
@@ -212,7 +227,11 @@ final class HexView: NSView, NSUserInterfaceValidations {
     }
 
     func applyPalette(_ p: EditorPalette) {
-        colors = HexColors(p)
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
