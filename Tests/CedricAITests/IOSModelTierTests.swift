@@ -130,10 +130,8 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
         #expect(m.contextTokens(budget: DeviceMemoryBudget(availableBytes: 2_518_763_608)) == 8192)
         #expect(m.contextTokens(budget: DeviceMemoryBudget(availableBytes: 2_518_763_607)) == 4096)
         #expect(m.contextTokens(budget: DeviceMemoryBudget(availableBytes: 0)) == 4096)
-        #if !os(iOS)
-        // Mac: unchanged, from half of physical memory (16 GB: the 16K step; 2 GB: the floor).
+        // Given physical memory, the share-of-RAM rule applies on every platform (16 GB: the 16K step; 2 GB: the floor).
         #expect(m.contextTokens(physicalMemory: 16 << 30) == 16_384)
         #expect(m.contextTokens(physicalMemory: 2 << 30) == 4_096)
-        #endif
     }
 }

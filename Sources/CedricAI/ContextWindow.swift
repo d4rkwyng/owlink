@@ -75,20 +75,20 @@ public enum ContextWindow {
 extension BuiltInModel {
     /// f16 KV cache bytes per token: the catalog's figure (2 × layers ×
     /// KV heads × head size × 2 bytes), else a generous guess from the
-    /// parameter count (40 KB per billion; Qwen3 4B is 36 KB per billion).
+    /// parameter count (70 KB per billion; the highest in the catalog is Qwen3 1.7B at 67 KB, Qwen3 4B is 36 KB).
     public var kvCacheBytesPerToken: Int64 {
-        kvBytesPerToken ?? Int64(parametersB * 40_960)
+        kvBytesPerToken ?? Int64(parametersB * 70_000)
     }
 
-    /// The n_ctx the built-in engine uses for this model on this Mac.
-    public func contextTokens(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
+    /// The n_ctx the built-in engine uses for this model. On iOS, with no
+    /// `physicalMemory` given, it comes from the memory the app may use
+    /// (the cold-launch budget), not from half of the device's RAM. With
+    /// `physicalMemory` given, or on a Mac, it is the share-of-RAM rule.
+    public func contextTokens(physicalMemory: UInt64? = nil) -> Int {
         #if os(iOS)
-        // iOS: from the memory the app may use (measured at launch), not
-        // from half the device's RAM.
-        return contextTokens(budget: DeviceMemoryBudget.coldLaunch)
-        #else
-        return ContextWindow.builtInContextTokens(modelBytes: sizeBytes, kvBytesPerToken: kvCacheBytesPerToken,
-                                           physicalMemory: physicalMemory)
+        if physicalMemory == nil { return contextTokens(budget: DeviceMemoryBudget.coldLaunch) }
         #endif
+        return ContextWindow.builtInContextTokens(modelBytes: sizeBytes, kvBytesPerToken: kvCacheBytesPerToken,
+                                                  physicalMemory: physicalMemory ?? ProcessInfo.processInfo.physicalMemory)
     }
 }
