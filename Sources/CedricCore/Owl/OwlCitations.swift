@@ -102,6 +102,10 @@ public enum OwlCitations {
         return out.sorted { $0.range.location < $1.range.location }
     }
 
+    /// STUB (tests first): no hiding or limiting yet.
+    public static func hidingFlags(_ text: String) -> String { text }
+    public static func limit(_ text: String, whole: [ClosedRange<Int>], max: Int = 3) -> String { text }
+
     /// Every line number `text` cites.
     public static func lines(in text: String) -> IndexSet {
         var s = IndexSet()

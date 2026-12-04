@@ -68,6 +68,9 @@ public enum OwlChunkedReview {
             : String(localized: "Whole document (\(plan.totalLines) lines; \(skipped) too long to read)")
     }
 
+    /// STUB (tests first): the old chip.
+    public static func readLabel(_ plan: Plan) -> String { label(plan) }
+
     /// The note put before a whole-document answer for lines too long for
     /// the model: they were not reviewed.
     public static func tooLongNote(first: Int, last: Int) -> String {

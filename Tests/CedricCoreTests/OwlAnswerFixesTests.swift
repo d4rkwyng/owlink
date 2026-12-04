@@ -1,0 +1,73 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// Cedric answers (Derek, iPad, 2026-12-01): verifier text never shown, and
+/// specific citations only.
+@Suite struct OwlAnswerFixesTests {
+    static let visibleNote = "not among"
+
+    // MARK: Bug 1: verifier text stays out of the answer
+
+    @Test func theUnreadMarkerIsNeverInTheShownText() {
+        let r = OwlCitations.filter("See line 31 for the setup.", allowed: IndexSet(integersIn: 1...18))
+        // Kept inside, for the checks: no evidence for line 31.
+        #expect(r.text.contains(OwlCitations.flag) && r.flagged == [31...31])
+        #expect(!OwlCitations.evidence(in: r.text).contains(31))
+        let shown = OwlCitations.limit(r.text, whole: [])
+        #expect(shown == "See line 31 for the setup.")
+        #expect(!shown.contains(Self.visibleNote) && !shown.contains("lines read"))
+        #expect(OwlCitations.hidingFlags(r.text) == shown)
+    }
+
+    @Test func aRangeThatRunsPastTheLinesReadShowsNoNote() {
+        let r = OwlCitations.filter("The setup (lines 1–174) is long.", allowed: IndexSet(integersIn: 1...18))
+        #expect(r.text.contains(Self.visibleNote))
+        #expect(OwlCitations.limit(r.text, whole: []) == "The setup (lines 1–174) is long.")
+    }
+
+    // MARK: Bug 2: specific citations only
+
+    @Test func aWholeChunkRangeInBracketsIsDropped() {
+        let out = OwlCitations.limit("This is the setup (lines 1–174). Line 40 sets the port.", whole: [1...174])
+        #expect(out == "This is the setup. Line 40 sets the port.")
+    }
+
+    @Test func aWholeChunkRangeInASentenceBecomesTheDocument() {
+        #expect(OwlCitations.limit("It is all described in lines 1–174.", whole: [1...174]) == "It is all described in the document.")
+        #expect(OwlCitations.limit("It is all here, see lines 1–174.", whole: [1...174]) == "It is all here.")
+    }
+
+    @Test func aWholeChunkRangeInAListIsLeftOutOfIt() {
+        let out = OwlCitations.limit("It starts at lines 5, 1–174 and 9.", whole: [1...174])
+        #expect(out == "It starts at lines 5 and 9.")
+    }
+
+    @Test func atMostThreeCitationsRemain() {
+        let text = "Opens (line 1). Sets up (line 2). Loops (line 3). Ends (line 4). Closes (lines 5 and 6)."
+        let out = OwlCitations.limit(text, whole: [])
+        #expect(out == "Opens (line 1). Sets up (line 2). Loops (line 3). Ends. Closes.")
+        #expect(OwlCitations.find(out).count == 3)
+    }
+
+    @Test func aSpotInTheMiddleOfASentenceIsNeverWordedAway() {
+        let text = "Line 1 opens. Line 2 sets up. Line 3 loops. Line 4 ends."
+        #expect(OwlCitations.limit(text, whole: []) == text)
+    }
+
+    @Test func aSingleLineThatIsTheWholeChunkStays() {
+        #expect(OwlCitations.limit("Line 7 is the only one.", whole: [7...7]) == "Line 7 is the only one.")
+    }
+
+    @Test func listedFindingsAndQuotedRowsAreNeverLimited() {
+        let findings = "- 31: a\n- 32: b\n- 33: c\n- 34: d\n- 35: e"
+        #expect(OwlCitations.limit(findings, whole: [1...100]) == findings)
+    }
+
+    @Test func limitingIsLinearInTheAnswer() {
+        let text = (1...20_000).map { "Line \($0) says x." }.joined(separator: " ")
+        let start = Date()
+        _ = OwlCitations.limit(text, whole: [1...20_000])
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
+}
