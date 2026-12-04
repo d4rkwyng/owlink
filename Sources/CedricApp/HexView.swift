@@ -66,6 +66,12 @@ final class HexPane: NSView {
     /// The file changed on disk: the new bytes, the same place.
     func reload() { hex.reload() }
 
+    /// A theme or light/dark change (EditorWindowController.applyAppearance).
+    func applyPalette(_ p: EditorPalette) {
+        footer.textColor = NSColor(hex: p.gutterForeground)
+        hex.applyPalette(p)
+    }
+
     func promptGoToOffset(in window: NSWindow) {
         let a = NSAlert()
         a.messageText = String(localized: "Go to Offset")
@@ -98,7 +104,7 @@ final class HexView: NSView, NSUserInterfaceValidations {
     /// A line for the footer in place of the position (a refused copy, a bad offset).
     var notice: String? { didSet { onChange?() } }
 
-    private let colors: HexColors
+    private var colors: HexColors
     private let font: NSFont
     private let charWidth: CGFloat
     let lineHeight: CGFloat
@@ -203,6 +209,11 @@ final class HexView: NSView, NSUserInterfaceValidations {
         notice = nil
         needsDisplay = true
         onChange?()
+    }
+
+    func applyPalette(_ p: EditorPalette) {
+        colors = HexColors(p)
+        needsDisplay = true
     }
 
     func scrollRows(_ n: Int64) { viewport.scroll(byRows: n); changed() }

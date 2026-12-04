@@ -915,6 +915,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         for pane in panes { applyPaneAppearance(pane, palette: p) }
         statusBar.background = NSColor(hex: p.statusBar)
         contextBar?.applyPalette(p)
+        hexPane?.applyPalette(p)
         if editing.writing.focus { applyFocusNow(force: true) }
         // Font and foreground over the whole text: one attribute run.
         let attrs = baseAttributes()

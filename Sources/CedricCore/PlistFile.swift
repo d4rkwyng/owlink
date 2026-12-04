@@ -59,13 +59,18 @@ public enum PlistFile {
     /// keys differently from run to run).
     public static func binaryData(fromXMLText text: String, original: (data: Data, text: String)? = nil) throws -> Data {
         if let original, original.text == text { return original.data }
+        // Foundation's parser stops at </plist> and ignores whatever follows,
+        // so typed-in junk would be dropped on save without a word.
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
+            throw Failure(message: String(localized: "This isn’t a valid XML property list: it must end with </plist>, so nothing was written and the file is unchanged."))
+        }
         let bytes = Data(text.utf8)
         var format = PropertyListSerialization.PropertyListFormat.xml
         let object: Any
         do {
             object = try PropertyListSerialization.propertyList(from: bytes, options: [], format: &format)
         } catch {
-            throw Failure(message: String(localized: "This isn’t a valid XML property list, so nothing was written and the file is unchanged. \(detail(error))"))
+            throw Failure(message: String(localized: "This isn’t a valid XML property list, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
         }
         guard format == .xml else {
             throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
@@ -73,14 +78,16 @@ public enum PlistFile {
         do {
             return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
         } catch {
-            throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error))"))
+            throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
         }
     }
 
     /// Foundation's own words for what failed (it names the line).
     private static func detail(_ error: Error) -> String {
         let ns = error as NSError
-        return (ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription
+        let said = ((ns.userInfo[NSDebugDescriptionErrorKey] as? String) ?? ns.localizedDescription).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A sentence of its own: the alert goes on with another one.
+        return said.hasSuffix(".") || said.hasSuffix("!") || said.hasSuffix("?") ? said : said + "."
     }
 
     /// Whether the file starts with the `bplist00` magic.

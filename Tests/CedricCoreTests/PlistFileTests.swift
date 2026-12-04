@@ -220,6 +220,34 @@ import Testing
         #expect(!PlistFile.hasMagic(URL(fileURLWithPath: "/nonexistent/x")))
     }
 
+    /// Foundation stops at </plist>: text typed after it used to be dropped
+    /// by a "successful" save (the VM's `<oops`).
+    @Test func textAfterTheClosingTagIsRefusedNotDropped() throws {
+        let original = try Self.binary(Self.sample)
+        let text = try PlistFile.xmlText(fromBinary: original)
+        // The save sequence: a valid edit saved, then junk typed at the end.
+        let first = text.replacingOccurrences(of: "<integer>42</integer>", with: "<integer>43</integer>")
+        let saved = try PlistFile.binaryData(fromXMLText: first, original: (original, text))
+        for junk in ["<oops", "oops", "<!-- c -->", "</dict>"] {
+            do {
+                _ = try PlistFile.binaryData(fromXMLText: first + junk, original: (saved, first))
+                Issue.record("accepted trailing \(junk)")
+            } catch let e as PlistFile.Failure {
+                #expect(e.message.contains("</plist>") || e.message.contains("unchanged"))
+            }
+        }
+        // Trailing whitespace is fine.
+        _ = try PlistFile.binaryData(fromXMLText: first + "\n\n  \n", original: (saved, first))
+    }
+
+    @Test func refusalTextIsWholeSentences() throws {
+        let text = try PlistFile.xmlText(fromBinary: Self.binary(Self.sample))
+        do { _ = try PlistFile.binaryData(fromXMLText: text.replacingOccurrences(of: "</dict>", with: "")) } catch let e as PlistFile.Failure {
+            let t = SaveFailure.text(for: e, saving: URL(fileURLWithPath: "/tmp/a.plist"), offer: .saveAs)
+            #expect(t.detail.contains(". Your text"), "\(t.detail)")
+        }
+    }
+
     @Test func sessionRemembersTheFormat() throws {
         var tab = SessionTab()
         tab.binaryPlist = true
