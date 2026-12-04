@@ -28,7 +28,7 @@ The short version is the [README](../README.md).
 - [Releases](#releases)
 - [Design notes](#design-notes)
 - [Not built yet](#not-built-yet)
-- [Built with Claude](#built-with-claude)
+- [How Owlink is built](#how-owlink-is-built)
 - [Licenses](#licenses)
 
 ## Install
@@ -1755,10 +1755,10 @@ More in [docs/architecture.md](architecture.md).
 Macros; folding HTML and XML tags; per-pane folds in split view. See
 `docs/architecture.md` for where they plug in.
 
-## Built with Claude
+## How Owlink is built
 
-Owlink is built with Claude: Claude Code agents under d4rkwyng's direction, with
-review and tests before release.
+Owlink is built with a combination of models (mostly Claude),
+under d4rkwyng's direction, with review and tests before release.
 
 ## Licenses
 

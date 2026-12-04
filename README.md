@@ -86,10 +86,10 @@ network only when you ask it to: downloading a model, letting a preview
 load remote content, using a model server on your network, or opening a
 link such as Open on GitHub.
 
-## Built with Claude
+## How Owlink is built
 
-Owlink is built with Claude: Claude Code agents under d4rkwyng's direction, with
-review and tests before release.
+Owlink is built with a combination of models (mostly Claude),
+under d4rkwyng's direction, with review and tests before release.
 
 ## License
 
