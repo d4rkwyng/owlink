@@ -626,7 +626,7 @@ public enum OwlChatRunner {
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
-        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget,
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
                                               seen: citable() ?? IndexSet()) {
             answer = again
@@ -706,7 +706,8 @@ public enum OwlChatRunner {
     /// lines shown, or the retry said nothing). Only for a typed question with
     /// search_document on; never changes the first sample.
     static func absenceRetry(_ req: OwlChatRequest, engine: any OwlChatEngine, toolbox: OwlToolbox,
-                             messages: [OwlChatMessage], budget: TimeInterval, said: String, seen: IndexSet) async throws -> String? {
+                             messages: [OwlChatMessage], budget: TimeInterval, onEvent: @Sendable (OwlChatEvent) -> Void,
+                             said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
               toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
@@ -720,6 +721,8 @@ public enum OwlChatRunner {
         var retry = messages
         retry.append(.assistant(said))
         retry.append(.user(OwlAbsence.retryPrompt(terms: terms, result: r.text)))
+        // The first answer already streamed and stays on screen: show the owl working again during this turn.
+        onEvent(.phase(.thinking))
         let turn = try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
