@@ -58,6 +58,21 @@ public struct DeviceMemoryBudget: Equatable, Sendable {
     /// Rounded down (an allowance must never read higher than it is).
     static func gbDown(_ bytes: Int64) -> String { String(format: "%.1f", (Double(bytes) / 1_073_741_824 * 10).rounded(.down) / 10) }
 
+    public enum LoadDecision: Equatable, Sendable {
+        /// Load with at most this window.
+        case load(contextTokens: Int)
+        /// Do not load; the message is for the user.
+        case refuse(String)
+    }
+
+    /// Right before a load, with `current` re-measured: the window that
+    /// fits now (8K, else 4K), or a refusal.
+    public static func loadDecision(for model: BuiltInModel, current: DeviceMemoryBudget) -> LoadDecision {
+        if case .fits(let n?) = current.fit(for: model) { return .load(contextTokens: n) }
+        let need = bytesNeeded(for: model, contextTokens: contextSteps.last!)
+        return .refuse("Not enough memory for \(model.name): it needs about \(gbUp(need)) GB and Owlink can use about \(gbDown(current.usableBytes)) GB right now. Close other apps or pick a smaller model.")
+    }
+
     /// The greyed row's reason.
     public func reason(needBytes: Int64) -> String {
         "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
@@ -135,5 +150,45 @@ extension ModelCatalog {
         let runs = offers(on: device, budget: budget).filter { !$0.isGreyed }.map(\.model)
         if let d = defaultModel, runs.contains(d) { return d }
         return runs.enumerated().max { ($0.element.parametersB, -$0.offset) < ($1.element.parametersB, -$1.offset) }?.element
+    }
+}
+
+extension BuiltInLoad {
+    /// The most n_ctx the load in progress may use, set by `MemoryGatedRuntime`.
+    @TaskLocal public static var contextTokensLimit: Int?
+}
+
+extension BuiltInModel {
+    /// The window this model gets given `budget` (iOS): 8K, else 4K. When
+    /// it fits at neither the floor is returned and the load is refused.
+    public func contextTokens(budget: DeviceMemoryBudget) -> Int {
+        if case .fits(let n?) = budget.fit(for: self) { return n }
+        return DeviceMemoryBudget.contextSteps.last!
+    }
+}
+
+/// iOS: re-reads the memory the app may still use right before every load
+/// and checks it with the same `DeviceMemoryBudget` the model list uses. A
+/// model that no longer fits is refused with a message (no crash); one that
+/// fits only at 4K loads with a 4K window (`BuiltInLoad.contextTokensLimit`).
+public struct MemoryGatedRuntime: BuiltInRuntime {
+    private let inner: any BuiltInRuntime
+    private let catalog: ModelCatalog?
+    private let measure: @Sendable () -> DeviceMemoryBudget
+
+    public init(_ inner: any BuiltInRuntime, catalog: ModelCatalog? = nil,
+                measure: @escaping @Sendable () -> DeviceMemoryBudget = { DeviceMemoryBudget.measuredNow() }) {
+        self.inner = inner; self.catalog = catalog; self.measure = measure
+    }
+
+    public func load(modelAt url: URL) async throws -> any LoadedModel {
+        // A file that is not a catalog model is the inner runtime's to refuse.
+        guard let model = (catalog ?? ModelCatalog.bundled())?.models.first(where: { $0.fileName == url.lastPathComponent }) else {
+            return try await inner.load(modelAt: url)
+        }
+        switch DeviceMemoryBudget.loadDecision(for: model, current: measure()) {
+        case .refuse(let message): throw BuiltInError.loadFailed(message)
+        case .load(let n): return try await BuiltInLoad.$contextTokensLimit.withValue(n) { try await inner.load(modelAt: url) }
+        }
     }
 }

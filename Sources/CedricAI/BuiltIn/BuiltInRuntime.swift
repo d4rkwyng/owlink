@@ -150,7 +150,11 @@ public actor BuiltInModelHost {
         if DevEnvironment.values["CEDRIC_BUILTIN_SPY"] == "1" { return BuiltInModelHost(runtime: SpyBuiltInRuntime.shared) }
         #endif
         #if CEDRIC_BUILTIN
+        #if os(iOS)
+        return BuiltInModelHost(runtime: MemoryGatedRuntime(LlamaRuntime()))
+        #else
         return BuiltInModelHost(runtime: LlamaRuntime())
+        #endif
         #else
         return BuiltInModelHost(runtime: BuiltInPlatform.runtime ?? NoBuiltInRuntime())
         #endif

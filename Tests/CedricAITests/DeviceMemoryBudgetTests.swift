@@ -52,34 +52,42 @@ import Testing
     }
 
     @Test func eightGBPhoneRunsFourBAndGreysTheSevenB() {
-        let offers = catalog.offers(on: .iPhone, budget: DeviceMemoryBudget(availableBytes: 6 * gib))
-        #expect(offers.map(\.id) == ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
-                                     "qwen3-4b-q4_k_m", "qwen2.5-coder-7b-instruct-q4_k_m"])
-        #expect(offers.map(\.isGreyed) == [false, false, false, true])
-        #expect(offers.map(\.windowLabel) == ["8K window", "8K window", "8K window", nil])
-        #expect(offers[3].reason == "Needs about 5.1 GB; this device allows about 4.5 GB for Owlink.")
-        #expect(catalog.recommended(on: .iPhone, budget: DeviceMemoryBudget(availableBytes: 6 * gib))?.id == "qwen3-4b-instruct-2507-q4_k_m")
+        let b = DeviceMemoryBudget(availableBytes: 6 * gib)
+        let offers = catalog.offers(on: .iPhone, budget: b)
+        #expect(offers.map(\.id) == ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m", "qwen3-4b-q4_k_m",
+                                     "qwen2.5-0.5b-instruct-q4_k_m", "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m",
+                                     "qwen2.5-coder-7b-instruct-q4_k_m"])
+        #expect(offers.map(\.isGreyed) == [false, false, false, false, false, false, true])
+        #expect(offers.map(\.windowLabel) == ["8K window", "8K window", "8K window", "8K window", "8K window", "8K window", nil])
+        #expect(offers[6].reason == "Needs about 5.1 GB; this device allows about 4.5 GB for Owlink.")
+        #expect(catalog.recommended(on: .iPhone, budget: b)?.id == "qwen3-4b-instruct-2507-q4_k_m")
     }
 
-    @Test func smallPhoneGreysTheOnlyModelThatIsNotHopeless() {
-        let offers = catalog.offers(on: .iPhone, budget: DeviceMemoryBudget(availableBytes: 2 * gib))
-        #expect(offers.map(\.id) == ["qwen2.5-coder-1.5b-instruct-q4_k_m"])
-        #expect(offers[0].isGreyed)
-        #expect(offers[0].reason == "Needs about 1.7 GB; this device allows about 1.5 GB for Owlink.")
-        #expect(catalog.recommended(on: .iPhone, budget: DeviceMemoryBudget(availableBytes: 2 * gib)) == nil)
+    @Test func smallPhoneRunsOnlyTheHalfBillionAndGreysTheSmallOnes() {
+        let b = DeviceMemoryBudget(availableBytes: 2 * gib)
+        let offers = catalog.offers(on: .iPhone, budget: b)
+        #expect(offers.map(\.id) == ["qwen2.5-0.5b-instruct-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
+                                     "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m"])
+        #expect(offers.map(\.isGreyed) == [false, true, true, true])
+        #expect(offers[1].reason == "Needs about 1.7 GB; this device allows about 1.5 GB for Owlink.")
+        #expect(offers[3].reason == "Needs about 2.0 GB; this device allows about 1.5 GB for Owlink.")
+        #expect(catalog.recommended(on: .iPhone, budget: b)?.id == "qwen2.5-0.5b-instruct-q4_k_m")
     }
 
     @Test func midPhoneRecommendsTheLargestModelThatRuns() {
         let b = DeviceMemoryBudget(availableBytes: 3 * gib)
         let offers = catalog.offers(on: .iPhone, budget: b)
-        #expect(offers.map(\.id) == ["qwen2.5-coder-1.5b-instruct-q4_k_m", "qwen3-4b-instruct-2507-q4_k_m", "qwen3-4b-q4_k_m"])
-        #expect(offers.map(\.isGreyed) == [false, true, true])
-        #expect(catalog.recommended(on: .iPhone, budget: b)?.id == "qwen2.5-coder-1.5b-instruct-q4_k_m")
+        #expect(offers.map(\.id) == ["qwen2.5-coder-1.5b-instruct-q4_k_m", "qwen2.5-0.5b-instruct-q4_k_m",
+                                     "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m",
+                                     "qwen3-4b-instruct-2507-q4_k_m", "qwen3-4b-q4_k_m"])
+        #expect(offers.map(\.isGreyed) == [false, false, false, false, true, true])
+        #expect(offers.map(\.windowLabel) == ["8K window", "8K window", "8K window", "4K window", nil, nil])
+        #expect(catalog.recommended(on: .iPhone, budget: b)?.id == "qwen3-1.7b-q4_k_m")
     }
 
     @Test func macListsEverythingNeverGreyed() {
         let offers = catalog.offers(on: .mac, budget: DeviceMemoryBudget(availableBytes: 0))
-        #expect(offers.count == 5)
+        #expect(offers.count == 8)
         #expect(offers.allSatisfy { !$0.isGreyed && $0.windowLabel == nil && $0.reason == nil })
     }
 }

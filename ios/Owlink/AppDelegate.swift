@@ -90,7 +90,7 @@ enum BuiltInSetup {
     static func install() {
         _ = DeviceMemoryBudget.coldLaunch   // sampled now, before any model is resident
         #if CEDRIC_BUILTIN
-        BuiltInPlatform.runtime = LlamaRuntime()
+        BuiltInPlatform.runtime = MemoryGatedRuntime(LlamaRuntime())
         #endif
     }
 }

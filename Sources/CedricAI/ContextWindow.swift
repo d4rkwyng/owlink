@@ -82,7 +82,13 @@ extension BuiltInModel {
 
     /// The n_ctx the built-in engine uses for this model on this Mac.
     public func contextTokens(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
-        ContextWindow.builtInContextTokens(modelBytes: sizeBytes, kvBytesPerToken: kvCacheBytesPerToken,
+        #if os(iOS)
+        // iOS: from the memory the app may use (measured at launch), not
+        // from half the device's RAM.
+        return contextTokens(budget: DeviceMemoryBudget.coldLaunch)
+        #else
+        return ContextWindow.builtInContextTokens(modelBytes: sizeBytes, kvBytesPerToken: kvCacheBytesPerToken,
                                            physicalMemory: physicalMemory)
+        #endif
     }
 }

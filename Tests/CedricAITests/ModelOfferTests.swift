@@ -14,14 +14,15 @@ import CedricCore
     @Test func iOSOffersEveryCommercialModelAndNeverTheNonCommercialOne() {
         let ids = catalog.offered(on: .iPhone).map(\.id)
         #expect(ids == ["qwen3-4b-instruct-2507-q4_k_m", "qwen2.5-coder-1.5b-instruct-q4_k_m",
-                        "qwen2.5-coder-7b-instruct-q4_k_m", "qwen3-4b-q4_k_m"])
+                        "qwen2.5-coder-7b-instruct-q4_k_m", "qwen3-4b-q4_k_m",
+                        "qwen2.5-0.5b-instruct-q4_k_m", "qwen2.5-1.5b-instruct-q4_k_m", "qwen3-1.7b-q4_k_m"])
         #expect(catalog.offered(on: .iPad(largeMemory: false)) == catalog.offered(on: .iPhone))
         #expect(catalog.offered(on: .iPad(largeMemory: true)) == catalog.offered(on: .iPhone))
     }
 
     @Test func macStillGetsTheNonCommercialModelToo() {
         #expect(catalog.offered(on: .mac).map(\.id).contains("qwen2.5-coder-3b-instruct-q4_k_m"))
-        #expect(catalog.offered(on: .mac).count == 5)
+        #expect(catalog.offered(on: .mac).count == 8)
     }
 
     @Test func iPadMemoryThreshold() {
