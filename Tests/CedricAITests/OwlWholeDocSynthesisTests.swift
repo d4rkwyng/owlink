@@ -630,10 +630,14 @@ import CedricCore
         let plan = try #require(OwlChunkedReviewRunner.plan(req, engine: engine))
         let result = await Self.run(req, plan, engine)
         #expect(result.outcome.sections.count >= 2)
+        // What the user is shown holds no marker at all; the combine call got the flagged notes, once each.
         for note in result.outcome.sections {
-            #expect(note.text == "Line 999\(OwlCitations.flag) describes setup.", "\(note.text.debugDescription)")
+            #expect(note.text == "Line 999 describes setup.", "\(note.text.debugDescription)")
         }
-        #expect(!result.outcome.answer.contains(OwlCitations.flag + OwlCitations.flag))
+        #expect(!result.outcome.answer.contains("not among"))
+        let sent = engine.reduceCalls.map(Recorder.user)
+        #expect(!sent.isEmpty && sent.allSatisfy { $0.contains("Line 999\(OwlCitations.flag) describes setup.") })
+        #expect(sent.allSatisfy { !$0.contains(OwlCitations.flag + OwlCitations.flag) })
     }
 
     /// A part's item the chat runner flagged for running past the part
@@ -650,11 +654,11 @@ import CedricCore
         let result = await Self.run(req, plan, engine)
         #expect(result.outcome.sections.count >= 2)
         for note in result.outcome.sections {
-            #expect(note.text.contains("- Line \(note.first) through 999\(OwlCitations.flag) and line 150"), "\(note.text.debugDescription)")
-            #expect(note.text.components(separatedBy: OwlCitations.flag).count == (note.first...note.last ~= 150 ? 2 : 3),
-                    "\(note.text.debugDescription)")
-            #expect(!note.text.contains(OwlCitations.flag + OwlCitations.flag))
+            #expect(note.text.contains("- Line \(note.first) through 999 and line 150"), "\(note.text.debugDescription)")
+            #expect(!note.text.contains("not among"))
         }
+        let sent = engine.reduceCalls.map(Recorder.user)
+        #expect(sent.allSatisfy { !$0.contains(OwlCitations.flag + OwlCitations.flag) })
     }
 
     @Test func theCombinedAnswerMayCiteLinesTheConversationSentWithItNamed() async throws {
@@ -749,12 +753,12 @@ import CedricCore
             if case .text(let t) = e { texts.mutate { $0.append(t) } }
         }
         let shown = texts.value.joined()
-        // What the panel showed (and would keep on Stop): 19–20 and 31 only ever flagged.
+        // What the panel showed (and would keep on Stop) has no marker; the checks still ran on it.
         #expect(shown.contains("- Line 3 sets the title."))
-        #expect(shown.contains("Lines 19–20\(OwlCitations.flag)") && shown.contains("line 31\(OwlCitations.flag)"))
-        #expect(!shown.contains("19–20 talk") && !shown.contains("31 matters"))
-        // The finished answer drops the unread list item entirely.
-        #expect(!outcome.answer.contains("rain") && outcome.answer.contains("line 31\(OwlCitations.flag)"))
+        #expect(!shown.contains(OwlCitations.flag) && !shown.contains("not among"))
+        // The finished answer drops the unread list item entirely, and shows no marker.
+        #expect(!outcome.answer.contains("rain") && outcome.answer.contains("line 31"))
+        #expect(!outcome.answer.contains("not among"))
     }
 
     @Test func aFollowUpMayCiteLinesTheConversationNamed() async throws {

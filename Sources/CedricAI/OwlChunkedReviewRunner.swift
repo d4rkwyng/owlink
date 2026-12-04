@@ -480,7 +480,7 @@ public enum OwlChunkedReviewRunner {
         let total = request.snapshot.countedLines
         return task(request) + "\n\n"
             + "Write one answer for the whole document (lines 1-\(total)) from the notes below; they are all you know about it. "
-            + "Cite only the real line numbers the notes give, and only a few specific lines (three at most), never a whole range. Don't add details the notes don't contain, don't propose or "
+            + "Cite up to 3 specific real lines from the notes. Don't add details the notes don't contain, don't propose or "
             + "describe new edits, and don't mention notes, parts, sections or a review.\n\n"
             + OwlPrompts.dataBlock(notesLabel, body)
     }

@@ -50,6 +50,11 @@ import Testing
         #expect(OwlCitations.find(out).count == 3)
     }
 
+    @Test func aWholeChunkRangeThatStartsASentenceIsLeftAsWritten() {
+        let text = "Lines 1–174 are the setup."
+        #expect(OwlCitations.limit(text, whole: [1...174]) == text)
+    }
+
     @Test func aSpotInTheMiddleOfASentenceIsNeverWordedAway() {
         let text = "Line 1 opens. Line 2 sets up. Line 3 loops. Line 4 ends."
         #expect(OwlCitations.limit(text, whole: []) == text)

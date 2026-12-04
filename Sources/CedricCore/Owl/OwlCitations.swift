@@ -110,7 +110,7 @@ public enum OwlCitations {
         text.contains(flag) ? text.replacingOccurrences(of: flag, with: "") : text
     }
 
-    private static let seeBefore = try! NSRegularExpression(pattern: #"(?i)[^\S\n]+(?:see|cf\.?|compare)[^\S\n]+$"#)
+    private static let seeBefore = try! NSRegularExpression(pattern: #"(?i)(?:[^\S\n]*,)?[^\S\n]+(?:see|cf\.?|compare)[^\S\n]+$"#)
 
     /// `text` as the user is shown it (the unread-line marker taken out, and
     /// kept to a few specific citations): a citation of exactly one of `whole`
@@ -172,8 +172,10 @@ public enum OwlCitations {
                     // Only the whole chunk is worded away; a spot past the cap stays.
                     guard chunk.contains(true) else { continue }
                     let lead = ns.substring(with: before).trimmingCharacters(in: .whitespaces)
-                    let sentenceStart = lead.isEmpty || ".!?:\n".contains(lead.last!)
-                    replacement = sentenceStart ? "The document" : "the document"
+                    // At a sentence's start ("Lines 1–5 look fine") no wording
+                    // takes its place without changing the verb: left as written.
+                    guard !(lead.isEmpty || ".!?:\n".contains(lead.last!)) else { continue }
+                    replacement = "the document"
                 }
             }
             if start < at { continue }
