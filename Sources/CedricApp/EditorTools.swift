@@ -356,6 +356,14 @@ extension EditorWindowController {
             return
         }
         guard let url = doc.fileURL else { NSSound.beep(); return }
+        // A binary property list is not a log: Follow would show its raw bytes as text.
+        if PlistFile.hasMagic(url) {
+            let a = NSAlert()
+            a.messageText = String(localized: "“\(doc.displayName)” is a binary property list.")
+            a.informativeText = String(localized: "Follow File is for text files that grow, such as logs.")
+            if let w = window { a.beginSheetModal(for: w) } else { a.runModal() }
+            return
+        }
         if doc.isDirty {
             let a = NSAlert()
             a.messageText = String(localized: "Follow “\(doc.displayName)”?")

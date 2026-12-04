@@ -168,6 +168,58 @@ import Testing
         #expect(d.binaryPlist == nil && d.text.hasPrefix("<?xml"))
     }
 
+    @Test func aPlistWithUTF16StringsOpensAsAPlist() throws {
+        // A long run of é is stored as UTF-16BE: the file passes for UTF-16 text.
+        let long = String(repeating: "é", count: 6000)
+        let original = try Self.binary(["S": long])
+        let url = try Self.file(original)
+        print("premise: looksBinary=\(TextCodec.looksBinary(original)) guessUTF16 text=\(TextCodec.decode(original)?.encoding as Any)")
+        for forOpen in [true, false] {
+            let (d, _) = try DocumentRead.read(url, forOpen: forOpen)
+            #expect(d.binaryPlist == original, "forOpen \(forOpen)")
+            #expect(d.text.contains(long))
+        }
+        let (d, _) = try DocumentRead.read(url)
+        let edited = d.text.replacingOccurrences(of: "<key>S</key>", with: "<key>T</key>")
+        let back = try PlistFile.binaryData(fromXMLText: edited)
+        #expect((try Self.parse(back) as? NSDictionary)?["T"] as? String == long)
+    }
+
+    @Test func reopeningAPlistWithAnEncodingKeepsItAPlistOrHeld() throws {
+        let long = String(repeating: "abcdefghij", count: 1000)
+        let original = try Self.binary(["Long": long, "N": 1])
+        let url = try Self.file(original)
+        for enc in TextEncoding.allCases {
+            let r = try? DocumentRead.read(url, encoding: enc)
+            if let (d, _) = r {
+                #expect(d.binaryPlist == original || d.looksBinary, "\(enc): a text tab that could save")
+            }
+        }
+    }
+
+    @Test func savingTextOverABinaryPlistIsRefused() throws {
+        let original = try Self.binary(Self.sample)
+        let url = try Self.file(original)
+        #expect(PlistFile.hasMagic(url))
+        // A text tab, whatever way it got its text: refused, file untouched.
+        #expect(throws: PlistFile.Failure.self) { try PlistFile.guardSave(to: url, tabIsBinaryPlist: false) }
+        do { try PlistFile.guardSave(to: url, tabIsBinaryPlist: false) } catch let e as PlistFile.Failure {
+            #expect(e.message.contains("binary property list") && e.message.contains("Nothing was written"))
+        }
+        #expect(try Data(contentsOf: url) == original)
+        // A plist tab, a new path, an ordinary text file, a missing file: allowed.
+        try PlistFile.guardSave(to: url, tabIsBinaryPlist: true)
+        try PlistFile.guardSave(to: url.deletingLastPathComponent().appendingPathComponent("new.txt"), tabIsBinaryPlist: false)
+        try PlistFile.guardSave(to: Self.file(Data("hello".utf8), name: "a.txt"), tabIsBinaryPlist: false)
+    }
+
+    @Test func followIsRefusedForABinaryPlist() throws {
+        // The app refuses Follow File on hasMagic (EditorTools.toggleFollow).
+        #expect(try PlistFile.hasMagic(Self.file(Self.binary(Self.sample))))
+        #expect(try !PlistFile.hasMagic(Self.file(Data("a log line\n".utf8), name: "a.log")))
+        #expect(!PlistFile.hasMagic(URL(fileURLWithPath: "/nonexistent/x")))
+    }
+
     @Test func sessionRemembersTheFormat() throws {
         var tab = SessionTab()
         tab.binaryPlist = true

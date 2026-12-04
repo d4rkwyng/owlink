@@ -90,6 +90,15 @@ public enum PlistFile {
         return isBinaryPlist((try? h.read(upToCount: magic.count)) ?? Data())
     }
 
+    /// The save-time backstop: a tab that is not a binary-plist tab must
+    /// never replace a file that is a binary plist on disk with text,
+    /// however the tab came to hold its text (an encoding reopen, Follow
+    /// File, a path nobody thought of). Throws before anything is written.
+    public static func guardSave(to url: URL, tabIsBinaryPlist: Bool) throws {
+        guard !tabIsBinaryPlist, hasMagic(url) else { return }
+        throw Failure(message: String(localized: "“\(url.lastPathComponent)” is a binary property list; Owlink won’t overwrite it as text. Nothing was written."))
+    }
+
     /// Whether a restored tab saves as a binary plist. The format comes from
     /// the file as read just now (`fromRead`, DecodedText.binaryPlist != nil),
     /// never from the session alone: the file may have been converted while

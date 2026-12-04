@@ -305,6 +305,7 @@ final class EditorDocument {
     /// `expecting`: the stamp ⌘S checked the file against, and `seen` the
     /// file exactly as that check saw it (DocumentWrite).
     func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil) throws {
+        try PlistFile.guardSave(to: url, tabIsBinaryPlist: isBinaryPlist)
         let data = try dataToSave(text)
         // Through a symbolic link: replace its target (keeping the link and
         // the target's permissions), not the link itself; never a read-only

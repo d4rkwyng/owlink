@@ -46,17 +46,18 @@ public enum DocumentRead {
         }
         // A binary property list opens as its XML text (any encoding asked
         // for: its bytes aren't text in one), and is saved back as binary.
-        // Decided by the `bplist00` magic, not by `looksBinary`: a plist
-        // whose first 8 KB are mostly ASCII decodes as text, and saving
-        // that would replace the property list with text. One that doesn't
-        // convert stays a held binary file, never a text tab that can save.
-        let magic = read.text.map { $0.looksBinary || $0.text.hasPrefix("bplist00") } ?? true
-        if magic, let plist = PlistFile.load(url) {
+        // Decided from the file's own first bytes (`bplist00`), never from
+        // the decoded text, whatever encoding was asked for: UTF-16 hides
+        // the magic. Only the cases that can hide or not show it check the
+        // file: binary-looking, undecodable, UTF-16, or text that still
+        // starts with the magic (ASCII-compatible decodes keep it visible).
+        let maybe = read.text.map { $0.looksBinary || $0.encoding.isUTF16 || $0.text.hasPrefix("bplist00") } ?? true
+        if maybe, let plist = PlistFile.load(url) {
             return (DecodedText(text: plist.text, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false,
                                 binaryPlist: plist.data), plist.stamp)
         }
         guard var decoded = read.text else { throw LoadError.notText(url) }
-        if !decoded.looksBinary, decoded.text.hasPrefix("bplist00"), PlistFile.hasMagic(url) { decoded.looksBinary = true }
+        if maybe, !decoded.looksBinary, PlistFile.hasMagic(url) { decoded.looksBinary = true }
         return (decoded, read.stamp)
     }
 }
