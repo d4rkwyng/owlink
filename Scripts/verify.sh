@@ -14,6 +14,9 @@
 #
 # The iOS stage is a compile check (build-for-testing, generic iOS Simulator
 # destination, no simulator boot). It does NOT replace CI's ios-test job.
+# verify.sh is local-only (CI never runs it; the pre-push hook and Claude Stop hook
+# only check its stamp). The iOS stage needs a full Xcode: DEVELOPER_DIR, else
+# /Applications/Xcode.app.
 # Worktrees share the iOS derived-data dir, so the stage holds a mkdir lock
 # ($VERIFY_IOS_DD.lock) and waits up to 30 minutes for another run to finish.
 #
