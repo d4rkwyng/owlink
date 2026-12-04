@@ -14,11 +14,21 @@ import CedricCore
         return s
     }()   // "Copper tape" on line 33
 
-    static func request(_ q: String, tools: Bool = true, visible: Int = 10) -> OwlChatRequest {
-        let ns = Self.doc as NSString
+    /// Like `doc`, plus a stray line (32) that shares one word with a question about refunds.
+    static let strayDoc: String = {
+        var s = "# Garden\n"
+        for i in 1...30 { s += "Bed \(i) is watered weekly.\n" }
+        s += "Our policy is to water early.\nSlugs ate the lettuce in May.\n"
+        return s
+    }()
+    /// Like `strayDoc`, plus a line (34) that answers a question about the refund policy.
+    static let refundDoc = strayDoc + "Refund policy: 30 days with a receipt.\n"
+
+    static func request(_ q: String, tools: Bool = true, visible: Int = 10, doc: String = OwlAbsenceRetryTests.doc) -> OwlChatRequest {
+        let ns = doc as NSString
         var end = 0
         for _ in 0..<visible { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
-        let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, visible: NSRange(location: 0, length: end),
+        let s = OwlDocumentSnapshot(text: doc, generation: 1, visible: NSRange(location: 0, length: end),
                                     fileName: "garden.md", language: "markdown")
         let ctx = OwlChatContext.build(s, scope: .visible, budget: 5_000)!
         return OwlChatRequest(question: q, context: ctx, snapshot: s, useTools: tools, prose: true)
@@ -32,10 +42,13 @@ import CedricCore
         private(set) var offered: [[String]] = []
         /// Runs after the first answer (a test cancels its own task here).
         var afterFirst: (@Sendable () -> Void)?
+        /// Runs as a later turn (the retry) starts, before it answers.
+        var beforeLater: (@Sendable () -> Void)?
         init(first: String, second: String = "Yes: line 33 says copper tape helped.") { self.first = first; self.second = second }
         func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                   onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
             turns.append(m); offered.append(tools.map(\.name.rawValue))
+            if turns.count > 1 { beforeLater?() }
             let a = turns.count == 1 ? first : second
             onText(a)
             if turns.count == 1 { afterFirst?() }
@@ -58,9 +71,53 @@ import CedricCore
         #expect(OwlAbsence.searchTerms(question: "Do these notes mention copper tape anywhere?") == ["copper", "tape"])
         #expect(OwlAbsence.searchTerms(question: "Does it say \"Rome\" anywhere?") == ["Rome"])
         #expect(OwlAbsence.searchTerms(question: "Is there?").isEmpty)
-        let p = OwlAbsence.pattern(for: ["copper", "slug eaten"])
-        #expect(p?.hasPrefix(#"\bcopper\b|slug"#) == true && p?.contains(#"\b|"#) == true)
         #expect(OwlAbsence.pattern(for: []) == nil)
+    }
+
+    /// The pattern marks a line only when EVERY term is on it (whole words, a phrase as written).
+    @Test func thePatternNeedsEveryTermOnOneLine() throws {
+        let p = try #require(OwlAbsence.pattern(for: ["refund", "policy"]))
+        let re = try NSRegularExpression(pattern: p, options: [.caseInsensitive])
+        func hit(_ line: String) -> Bool { re.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil }
+        #expect(hit("Refund policy: 30 days."))
+        #expect(hit("Our POLICY on every refund."))
+        #expect(!hit("Our policy is to water early."))
+        #expect(!hit("A refunded order."))
+        // Several lines: only a line holding both counts, and the line's start is the match.
+        let doc = "policy only\nrefund only\nrefund and policy\n" as NSString
+        let starts = re.matches(in: doc as String, range: NSRange(location: 0, length: doc.length)).map(\.range.location)
+        #expect(starts == [doc.range(of: "refund and policy").location])
+        let phrase = try #require(OwlAbsence.pattern(for: ["copper tape", "slug"]))
+        #expect(phrase.count <= OwlTools.maxRegexLength)
+        // Too many long terms for the tool's regex limit: no check, so no retry.
+        #expect(OwlAbsence.pattern(for: ["extraordinarily", "uncharacteristically", "disproportionately", "internationalization"]) == nil)
+    }
+
+    @Test func theRetryPromptDoesNotCallTheFirstAnswerWrong() {
+        let p = OwlAbsence.retryPrompt(terms: ["refund", "policy"], result: "33| Refund policy: 30 days.")
+        #expect(p.contains("33| Refund policy: 30 days."))
+        #expect(!p.localizedCaseInsensitiveContains("wrong"))
+        #expect(p.contains("keep your answer"))
+    }
+
+    /// One stray line that shares a single word with the question must not undo a correct "not mentioned".
+    @Test func aStrayLineWithOneOfTheWordsKeepsACorrectAbsence() async throws {
+        let engine = Scripted(first: "The document doesn't mention a refund policy.")
+        let out = try await OwlChatRunner.run(Self.request("Does it mention a refund policy?", doc: Self.strayDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 1)
+        #expect(!out.absenceRetried)
+        #expect(out.modelAnswer == "The document doesn't mention a refund policy.")
+    }
+
+    /// A real miss still retries, even with the stray line in the document.
+    @Test func aLineWithEveryWordStillRetriesDespiteAStrayLine() async throws {
+        let engine = Scripted(first: "The document doesn't mention a refund policy.", second: "Yes: line 34 gives a 30 day refund policy.")
+        let out = try await OwlChatRunner.run(Self.request("Does it mention a refund policy?", doc: Self.refundDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.absenceRetried)
+        guard case .user(let prompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
+        #expect(prompt.contains("34| Refund policy: 30 days with a receipt."))
+        #expect(!prompt.contains("32| Our policy"))
     }
 
     @Test func aHitOutsideTheShownLinesGetsOneRetryWithoutTools() async throws {
@@ -77,6 +134,25 @@ import CedricCore
         // The search is shown to the user, and is not one of the model's calls.
         #expect(events.mutate { $0 }.contains { if case .tool(.searchDocument, _) = $0 { return true } else { return false } })
         #expect(out.toolCalls == 0)
+    }
+
+    /// The first answer already streamed; the owl must not look idle for the whole second turn (review95-04).
+    @Test func theRetryAnnouncesThatTheOwlIsThinkingAgain() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let events = Locked<[OwlChatEvent]>([])
+        let atRetry = Locked<[OwlChatEvent]?>(nil)
+        engine.beforeLater = { atRetry.mutate { $0 = events.mutate { $0 } } }
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { e in events.mutate { $0.append(e) } }
+        #expect(engine.turns.count == 2)
+        let seen = try #require(atRetry.mutate { $0 })
+        #expect(seen.last == .phase(.thinking), "the last event before the retry turn: \(String(describing: seen.last))")
+        // The run's own opening phase, and the retry's.
+        #expect(seen.filter { $0 == .phase(.thinking) }.count == 2)
+        // No retry, no second announcement.
+        let quiet = Scripted(first: "Copper tape helped (line 33).")
+        let other = Locked<[OwlChatEvent]>([])
+        _ = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: quiet) { e in other.mutate { $0.append(e) } }
+        #expect(other.mutate { $0 }.filter { $0 == .phase(.thinking) }.count == 1)
     }
 
     @Test func noRetryWhenTheHitWasShownOrThereIsNone() async throws {

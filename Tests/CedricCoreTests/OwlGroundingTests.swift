@@ -41,6 +41,98 @@ import Testing
         #expect(!OwlGrounding.check("No, it never says \"the quick brown fox\".", source: q, facts: false).changed)
     }
 
+    /// Code the model suggests is its own work, not a quote of the document (review95-02).
+    @Test func aSuggestedCodeSpanIsNotAQuote() {
+        for a in ["Use `let total = items.reduce(0, +)` to sum them.",
+                  "Replace it with `if (count > limit) { return nil }` instead.",
+                  "Call `items.filter { $0.isActive }.count` for that.",
+                  "Try `try await fetchRows(limit: 20)` here.",
+                  "Run `rm -rf build/ && swift build` first.",
+                  "Wrap it as `Array<String>` or `[String: Int]`.",
+                  "The line becomes `total += price * quantity;` in C."] {
+            let r = OwlGrounding.check(a, source: Self.source, facts: false)
+            #expect(!r.changed, "\(a)")
+            #expect(!r.text.contains(OwlGrounding.notePrefix), "\(a)")
+        }
+    }
+
+    /// Only code-like spans are exempt: a made-up quote of the document is still listed, in any quote mark.
+    @Test func aFabricatedQuoteOfTheDocumentIsStillListed() {
+        let backtick = OwlGrounding.check("The report says `Acme Corp closed the Oslo office`.", source: Self.source, facts: false)
+        #expect(backtick.missing == ["Acme Corp closed the Oslo office"])
+        let straight = OwlGrounding.check("The report says \"Acme Corp closed the Oslo office\".", source: Self.source, facts: false)
+        #expect(straight.missing == ["Acme Corp closed the Oslo office"])
+        let curly = OwlGrounding.check("The report says \u{201C}Acme Corp closed the Oslo office\u{201D}.", source: Self.source, facts: false)
+        #expect(curly.missing == ["Acme Corp closed the Oslo office"])
+        // A made-up code line in double quotes is a quote of the document, so it is checked.
+        let code = OwlGrounding.check("The file has \"let total = items.reduce(0, +)\" on line 3.", source: Self.source, facts: false)
+        #expect(code.missing == ["let total = items.reduce(0, +)"])
+        // A code span the document really holds passes, and a made-up prose span in backticks is listed next to a suggestion.
+        let both = OwlGrounding.check("Use `let total = items.reduce(0, +)`; the text has `Revenue was 99 million euros`.", source: Self.source, facts: false)
+        #expect(both.missing == ["Revenue was 99 million euros"])
+    }
+
+    // Code documents: a code-like backtick span is checked against the document (review95-02, refinement).
+    static let codeDoc = """
+    import Foundation
+
+    let timeout = 30
+    let items = loadItems()
+    let total = items.reduce(0, +)
+    """
+    static var codeSource: OwlGrounding.Source { OwlGrounding.Source([codeDoc, "How does it work?"]) }
+    static let suggestedLabel = OwlGrounding.suggestedPrefix
+
+    /// (a) A prose document: a code suggestion is not flagged at all, in either mode of the check.
+    @Test func proseDocumentSuggestionIsNotFlagged() {
+        let a = "Try `max_retries = 3` for that."
+        let r = OwlGrounding.check(a, source: Self.source, facts: false, codeDocument: false)
+        #expect(!r.changed && r.text == a)
+    }
+
+    /// (b) A code document, the sentence cites a line and the span is not there: Not found.
+    @Test func citedCodeNotInTheDocumentIsNotFound() {
+        let r = OwlGrounding.check("Line 40 does `max_retries = 3` before it returns.", source: Self.codeSource, facts: false, codeDocument: true)
+        #expect(r.missing == ["max_retries = 3"])
+        #expect(r.suggested.isEmpty)
+        #expect(r.text.hasSuffix("(\(OwlGrounding.notePrefix) \"max_retries = 3\".)"))
+        let range = OwlGrounding.check("Lines 3–5 set `max_retries = 3` first.", source: Self.codeSource, facts: false, codeDocument: true)
+        #expect(range.missing == ["max_retries = 3"])
+    }
+
+    /// (c) No citation and no claim about the document: a softer label.
+    @Test func unattributedCodeNotInTheDocumentIsSuggested() {
+        let r = OwlGrounding.check("You could add `max_retries = 3` near the top.", source: Self.codeSource, facts: false, codeDocument: true)
+        #expect(r.missing.isEmpty)
+        #expect(r.suggested == ["max_retries = 3"])
+        #expect(r.text.hasSuffix("(\(Self.suggestedLabel) \"max_retries = 3\".)"), "\(r.text)")
+        #expect(!r.text.contains(OwlGrounding.notePrefix))
+        // An attribution in ANOTHER sentence does not carry over.
+        let other = OwlGrounding.check("The code says hello. Add `max_retries = 3` near the top.", source: Self.codeSource, facts: false, codeDocument: true)
+        #expect(other.suggested == ["max_retries = 3"] && other.missing.isEmpty)
+        // Checked once: the note is not added twice.
+        #expect(!OwlGrounding.check(r.text, source: Self.codeSource, facts: false, codeDocument: true).changed)
+    }
+
+    /// (d) A span the document really holds (exactly, or up to whitespace) gets no flag, cited or not.
+    @Test func matchingCodeGetsNoFlag() {
+        for a in ["Line 5 does `let total = items.reduce(0, +)` already.", "It has `let total = items.reduce(0,   +)`.",
+                  "The code says `let items = loadItems()` first."] {
+            let r = OwlGrounding.check(a, source: Self.codeSource, facts: false, codeDocument: true)
+            #expect(!r.changed && r.text == a, "\(a)")
+        }
+    }
+
+    /// (e) "is defined as", "the code says" and the like attribute the span to the document.
+    @Test func definedAsAndTheCodeSaysAttributeToTheDocument() {
+        for a in ["The timeout is defined as `let timeout = 60` in this file.", "The code says `let timeout = 60` there.",
+                  "The document says `let timeout = 60`.", "The code sets `let timeout = 60` early."] {
+            let r = OwlGrounding.check(a, source: Self.codeSource, facts: false, codeDocument: true)
+            #expect(r.missing == ["let timeout = 60"], "\(a)")
+            #expect(r.suggested.isEmpty, "\(a)")
+        }
+    }
+
     @Test func shortCodeSpansDoNotPairWithTheNextOne() {
         // `parseConfig` and `nil` close before the words between them can open a span.
         let a = "The `parseConfig` function returns `nil` when the text has no equals sign, because the `guard` fails."

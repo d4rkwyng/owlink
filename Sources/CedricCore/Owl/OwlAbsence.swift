@@ -4,8 +4,8 @@ import Foundation
 /// one read-only search that checks it (C029). A small model shown lines
 /// 1-12 of a long file still says "the document doesn't mention X" without
 /// looking. When the answer says so, the runner searches the question's
-/// own words once; a hit on a line the model was not shown earns one retry
-/// with the hits in front of it. Nothing is added to the first sample.
+/// own words once; a line holding all of them that the model was not shown
+/// earns one retry with those lines in front of it. Nothing is added to the first sample.
 public enum OwlAbsence {
     private static let claim = try! NSRegularExpression(pattern: [
         #"\b(?:does(?:n['’]t| not)|do(?:n['’]t| not)|did(?:n['’]t| not)|is(?:n['’]t| not)|are(?:n['’]t| not)|cannot|can['’]t|could(?:n['’]t| not)|won['’]t)\s+(?:\w+\s+){0,3}?(?:mention|contain|include|list|say|state|cover|discuss|refer(?:ence)?|have|appear|exist|find|see|show|describe|specify|define|feature)"#,
@@ -52,22 +52,32 @@ public enum OwlAbsence {
         return Array(words.sorted { $0.count > $1.count }.prefix(3))
     }
 
-    /// The search_document pattern for `terms`: any of them, whole words
-    /// when a term is a single word (a regex, so the tool's own limits apply).
+    /// The search_document pattern for `terms`: a line counts only when EVERY
+    /// term is on it (whole words when a term is a single word; a regex, so the
+    /// tool's own limits apply).
+    ///
+    /// Why all of them: the terms are the question's own content words, and
+    /// "a refund policy" is one thing, not two. A line with only "policy" is
+    /// no evidence about refunds, and one such stray line used to flip a
+    /// correct "not mentioned" into a wrong yes. The match is the line's
+    /// start (`(?m)^` plus one lookahead per term), so the tool reports each
+    /// qualifying line once. A pattern too long for the tool means no check.
     public static func pattern(for terms: [String]) -> String? {
         guard !terms.isEmpty else { return nil }
-        let body = terms.map { t -> String in
+        let body = "(?m)^" + terms.map { t -> String in
             let e = NSRegularExpression.escapedPattern(for: t)
-            return t.contains(where: { $0.isWhitespace }) ? e : #"\b"# + e + #"\b"#
-        }.joined(separator: "|")
+            return "(?=.*" + (t.contains(where: { $0.isWhitespace }) ? e : #"\b"# + e + #"\b"#) + ")"
+        }.joined()
         return body.count <= OwlTools.maxRegexLength ? body : nil
     }
 
     /// The user message of the retry: the whole-document search result
-    /// shown to the model, then the question again.
+    /// shown to the model, then the question again. It does not say the first
+    /// answer was wrong; the model decides whether the lines answer the question.
     public static func retryPrompt(terms: [String], result: String) -> String {
-        "A search of the whole document for \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines, "
-            + "so your last answer was wrong to say it isn't there:\n\(result)\n"
-            + "Answer the question again using them, citing the line numbers. Don't mention this search."
+        "A search of the whole document for lines containing all of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines, "
+            + "which you may not have been shown:\n\(result)\n"
+            + "If they answer the question, answer it again using them and cite the line numbers. "
+            + "If they don't, keep your answer. Don't mention this search."
     }
 }
