@@ -466,7 +466,11 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     public init(range: NSRange, original: String, replacement: String, reason: String,
                 firstLine: Int, lastLine: Int, generation: Int, anchor: Anchor = .lines) {
-        self.range = range; self.original = original; self.replacement = replacement; self.reason = reason
+        // Text that goes into the user's file never holds the unread-line marker (`OwlCitations.flag`): a model that
+        // echoes it from the history it was sent loses it here, unless the text it replaces already held it.
+        self.range = range; self.original = original; self.reason = reason
+        self.replacement = replacement.contains(OwlCitations.flag) && !original.contains(OwlCitations.flag)
+            ? OwlCitations.hidingFlags(replacement) : replacement
         self.firstLine = firstLine; self.lastLine = lastLine; self.generation = generation; self.anchor = anchor
     }
 
@@ -1309,14 +1313,14 @@ public struct OwlChatEntry: Sendable, Equatable {
             switch e.role {
             case .user: out += "\n**You:** \(e.text)\n"
             case .owl:
-                out += "\n**Cedric:** \(e.text)\n"
+                out += "\n**Cedric:** \(OwlCitations.displayText(e.text))\n"
                 for p in e.proposals {
                     if !p.reason.isEmpty { out += "\n_\(p.reason)_\n" }
                     out += "\n```diff\n\(p.unifiedText)\n```\n"
                 }
                 if !e.sections.isEmpty {
                     out += "\n<details><summary>\(OwlChatSection.disclosureTitle(count: e.sections.count))</summary>\n"
-                    for sec in e.sections { out += "\n**\(sec.title):** \(sec.text)\n" }
+                    for sec in e.sections { out += "\n**\(sec.title):** \(OwlCitations.displayText(sec.text))\n" }
                     out += "\n</details>\n"
                 }
             case .tool: out += "\n> _\(e.text)_\n"

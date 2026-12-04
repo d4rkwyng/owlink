@@ -68,6 +68,16 @@ public enum OwlChunkedReview {
             : String(localized: "Whole document (\(plan.totalLines) lines; \(skipped) too long to read)")
     }
 
+    /// The chip after a whole-document question was read in parts: what was
+    /// read ("Whole document, read in 4 parts"), never the last part's range.
+    public static func readLabel(_ plan: Plan) -> String {
+        let skipped = plan.tooLong.reduce(0) { $0 + $1.last - $1.first + 1 }
+        let read = plan.parts.count - plan.tooLong.count
+        let base = read == 1 ? String(localized: "Whole document, read in 1 part") : String(localized: "Whole document, read in \(read) parts")
+        if skipped == 0 { return base }
+        return base + (skipped == 1 ? String(localized: "; 1 line too long to read") : String(localized: "; \(skipped) lines too long to read"))
+    }
+
     /// The note put before a whole-document answer for lines too long for
     /// the model: they were not reviewed.
     public static func tooLongNote(first: Int, last: Int) -> String {

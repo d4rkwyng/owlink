@@ -581,7 +581,7 @@ public enum OwlChatRunner {
             }
             streamed.append(t)
             let shown = gate.feed(t, allowed: citable(), documentLines: req.snapshot.countedLines)
-            if !shown.isEmpty { onEvent(.text(shown)) }
+            if !shown.isEmpty { onEvent(.text(OwlCitations.hidingFlags(shown))) }
         }
         var rounds = 0
         var answer = ""
@@ -622,7 +622,7 @@ public enum OwlChatRunner {
             break
         }
         let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
-        if !rest.isEmpty { onEvent(.text(rest)) }
+        if !rest.isEmpty { onEvent(.text(OwlCitations.hidingFlags(rest))) }
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
@@ -661,6 +661,13 @@ public enum OwlChatRunner {
         if let allowed = req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
             shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
+            // Specific spots only: not the whole chunk it read, and at most three.
+            // The answer keeps the marker for unread lines (it is stored and sent back as history, and a follow-up's
+            // checks read it); views and copy paths show `OwlCitations.displayText`.
+            if req.reviewPartHeader == nil, !OwlChunkedReviewRunner.mergesFindings(req) {
+                shown = OwlCitations.limit(shown, whole: [req.context.firstLine...max(req.context.firstLine, req.context.lastLine),
+                                                          1...max(1, req.snapshot.countedLines)])
+            }
             // Quotes, and in a summary numbers and names, must be in what the
             // model was given; a miss is listed after the answer (`OwlGrounding`).
             shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,

@@ -120,7 +120,7 @@ public enum OwlPrompts {
     static let chatTask = """
     Task: help the user with the document they are editing. Answer their question about the text \
     shown below, briefly: a few short sentences or a short list, plain text or simple Markdown. \
-    The text is shown with line numbers ("12| ") that are not part of the text; cite lines by number. \
+    The text is shown with line numbers ("12| ") that are not part of the text; cite specific lines by number, three at most, never a whole range. \
     Never make up content you cannot see. If you are not sure, say so. \
     A general question that isn't about the document (a fact, a definition, a translation, a sum) \
     is answered from your own knowledge, briefly; never refuse it because the document doesn't cover it.

@@ -749,12 +749,32 @@ import CedricCore
             if case .text(let t) = e { texts.mutate { $0.append(t) } }
         }
         let shown = texts.value.joined()
-        // What the panel showed (and would keep on Stop): 19–20 and 31 only ever flagged.
+        // What the panel showed (and would keep on Stop) holds no marker.
+        #expect(shown.contains("- Line 3 sets the title."))
+        #expect(!shown.contains(OwlCitations.flag) && !shown.contains("not among"))
+        // The finished answer drops the unread list item entirely; it keeps the marker (stored, sent back as
+        // history), and what is displayed from it has none.
+        #expect(!outcome.answer.contains("rain") && outcome.answer.contains("line 31\(OwlCitations.flag)"))
+        #expect(!OwlCitations.displayText(outcome.answer).contains("not among"))
+    }
+
+    /// The internal stream (what the panel's text is made from before the marker is taken out): 19–20 and 31
+    /// only ever appear flagged, never as written.
+    @Test func theInternalStreamNeverHoldsAnUncheckedCitation() {
+        let reply = "Overview first.\n- Line 3 sets the title.\n- Lines 19–20 talk about rain.\nThe end on line 31 matters."
+        let allowed = IndexSet(integersIn: 1...18)
+        var stream = OwlCitations.Stream()
+        var shown = ""
+        var i = reply.startIndex
+        while i < reply.endIndex {
+            let j = reply.index(i, offsetBy: 4, limitedBy: reply.endIndex) ?? reply.endIndex
+            shown += stream.feed(String(reply[i..<j]), allowed: allowed)
+            i = j
+        }
+        shown += stream.finish(allowed: allowed)
         #expect(shown.contains("- Line 3 sets the title."))
         #expect(shown.contains("Lines 19–20\(OwlCitations.flag)") && shown.contains("line 31\(OwlCitations.flag)"))
         #expect(!shown.contains("19–20 talk") && !shown.contains("31 matters"))
-        // The finished answer drops the unread list item entirely.
-        #expect(!outcome.answer.contains("rain") && outcome.answer.contains("line 31\(OwlCitations.flag)"))
     }
 
     @Test func aFollowUpMayCiteLinesTheConversationNamed() async throws {

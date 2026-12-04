@@ -44,7 +44,7 @@ import Testing
         #expect(r.text == "- 443: HTTPS\n- 5: given line")
         #expect(r.dropped == [31...31])
         let prose = filtered("See line 31 for the setup.")
-        #expect(prose.text == "See line 31 (not among the lines read) for the setup.")
+        #expect(prose.text == "See line 31\(OwlCitations.flag) for the setup.")
     }
 
     /// What cannot be told apart: a number that is also a line of the document

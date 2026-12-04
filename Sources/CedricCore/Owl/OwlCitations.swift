@@ -28,7 +28,9 @@ public enum OwlCitations {
         public var changed: Bool { !dropped.isEmpty || !flagged.isEmpty }
     }
 
-    /// Put after a citation of a line the model was not given.
+    /// Put after a citation of a line the model was not given. It is a
+    /// marker for the checks (`evidence`, `filter`, the streams) and must never
+    /// reach the user: `forUser` and `hidingFlags` take it out of what is shown.
     public static let flag = String(localized: " (not among the lines read)")
 
     // "line 12", "lines 3-5", "lines 3 to 5", "lines 3, 7 and 9-11",
@@ -100,6 +102,103 @@ public enum OwlCitations {
             }
         }
         return out.sorted { $0.range.location < $1.range.location }
+    }
+
+    /// `text` without the verifier marker (`flag`): what is shown while an
+    /// answer streams. The numbers stay.
+    public static func hidingFlags(_ text: String) -> String {
+        text.contains(flag) ? text.replacingOccurrences(of: flag, with: "") : text
+    }
+
+    private static let seeBefore = try! NSRegularExpression(pattern: #"(?i)(?:[^\S\n]*,)?[^\S\n]+(?:see|cf\.?|compare)[^\S\n]+$"#)
+
+    /// The text of an answer or note as the user sees or copies it: without
+    /// the unread-line marker. What is stored and sent back to the model keeps
+    /// it (`evidence` and a follow-up's checks read it); only rendering, copying
+    /// and speaking go through here.
+    public static func displayText(_ text: String) -> String { hidingFlags(text) }
+
+    /// `text` kept to a few specific citations (the marker stays with the
+    /// citations kept): a citation of exactly one of `whole`
+    /// (two lines or more: the whole chunk the model read) is replaced by "the
+    /// document" (or removed from a list, a "(...)" or a "see ..."), and past
+    /// the first `max` a citation is removed where that leaves the sentence
+    /// whole (a list item, a "(...)", a "see ..."), else kept. Only "line(s) N"
+    /// phrases are touched, never a listed finding ("- 31: text") or a quoted
+    /// "31| text". One pass over the matches, each judged from a few
+    /// characters around it.
+    public static func limit(_ text: String, whole: [ClosedRange<Int>], max: Int = 3) -> String {
+        let ns = text as NSString
+        let flagLength = (flag as NSString).length
+        func flagged(at end: Int) -> Bool {
+            end + flagLength <= ns.length && ns.substring(with: NSRange(location: end, length: flagLength)) == flag
+        }
+        let all = NSRange(location: 0, length: ns.length)
+        var out = ""
+        var at = 0
+        var kept = 0
+        func show(_ r: ClosedRange<Int>) -> String { r.lowerBound == r.upperBound ? "\(r.lowerBound)" : "\(r.lowerBound)–\(r.upperBound)" }
+        for m in listed.matches(in: text, range: all) {
+            let group = m.range(at: m.range(at: 1).location == NSNotFound ? 2 : 1)
+            var ranges: [ClosedRange<Int>] = []
+            var marked: [Bool] = []
+            for n in number.matches(in: text, range: group) {
+                guard let x = Int(ns.substring(with: n.range(at: 1))).map(lineNumber) else { continue }
+                let y = n.range(at: 2).location == NSNotFound ? x : (Int(ns.substring(with: n.range(at: 2))).map(lineNumber) ?? x)
+                ranges.append(min(x, y)...Swift.max(x, y))
+                marked.append(flagged(at: NSMaxRange(n.range)))
+            }
+            let chunk = ranges.map { $0.lowerBound < $0.upperBound && whole.contains($0) }
+            var keep: [ClosedRange<Int>] = []
+            var keepMarked: [Bool] = []
+            for (i, r) in ranges.enumerated() where !chunk[i] && kept < max { kept += 1; keep.append(r); keepMarked.append(marked[i]) }
+            let overCap = ranges.count - chunk.filter { $0 }.count - keep.count
+            if chunk.allSatisfy({ !$0 }) && overCap == 0 { continue }
+            // What stands before the phrase, and the ")" after it.
+            let from = Swift.max(at, m.range.location - 24)
+            let before = NSRange(location: from, length: m.range.location - from)
+            var start = m.range.location
+            var end = NSMaxRange(m.range)
+            // The last citation's marker goes with the phrase it follows; kept ones are written again below.
+            while flagged(at: end) { end += flagLength }
+            var cleanGone = false
+            var replacement = ""
+            if !keep.isEmpty {
+                func shown(_ i: Int) -> String { show(keep[i]) + (keepMarked[i] ? flag : "") }
+                let items = keep.indices.map(shown)
+                let list = items.count == 1 ? items[0] : items.dropLast().joined(separator: ", ") + " and " + items.last!
+                let plural = keep.count > 1 || keep[0].lowerBound < keep[0].upperBound
+                let capital = ns.substring(with: NSRange(location: m.range.location, length: 1)).first?.isUppercase ?? false
+                replacement = (capital ? "L" : "l") + (plural ? "ines " : "ine ") + list
+            } else {
+                var open = before.length
+                while open > 0, ns.character(at: before.location + open - 1) == 0x20 { open -= 1 }
+                let paren = open > 0 && ns.character(at: before.location + open - 1) == 0x28
+                    && end < ns.length && ns.character(at: end) == 0x29
+                if paren {
+                    start = before.location + open - 1
+                    while start > at, ns.character(at: start - 1) == 0x20 { start -= 1 }
+                    end += 1
+                    cleanGone = true
+                } else if let p = seeBefore.firstMatch(in: text, range: before) {
+                    start = p.range.location
+                    cleanGone = true
+                }
+                if !cleanGone {
+                    // Only the whole chunk is worded away; a spot past the cap stays.
+                    guard chunk.contains(true) else { continue }
+                    let lead = ns.substring(with: before).trimmingCharacters(in: .whitespaces)
+                    // At a sentence's start ("Lines 1–5 look fine") no wording
+                    // takes its place without changing the verb: left as written.
+                    guard !(lead.isEmpty || ".!?:\n".contains(lead.last!)) else { continue }
+                    replacement = "the document"
+                }
+            }
+            if start < at { continue }
+            out += ns.substring(with: NSRange(location: at, length: start - at)) + replacement
+            at = end
+        }
+        return out + ns.substring(from: at)
     }
 
     /// Every line number `text` cites.

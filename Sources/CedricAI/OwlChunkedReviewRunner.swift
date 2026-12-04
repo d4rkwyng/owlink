@@ -209,7 +209,9 @@ public enum OwlChunkedReviewRunner {
             do {
                 let answer = try await reduce(request, notes: reduceNotes, complete: complete, engine: engine,
                                               stage: stage, counter: counter)
-                body = findings.map { keepFindings(answer, $0) } ?? answer
+                // Specific spots only: not a whole part or the whole document, and at most three.
+                body = findings.map { keepFindings(answer, $0) }
+                    ?? OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)])
             } catch {
                 // Never a half-written combined answer: the notes stay, below.
                 body = notCombined
@@ -477,7 +479,7 @@ public enum OwlChunkedReviewRunner {
         let total = request.snapshot.countedLines
         return task(request) + "\n\n"
             + "Write one answer for the whole document (lines 1-\(total)) from the notes below; they are all you know about it. "
-            + "Cite only the real line numbers the notes give. Don't add details the notes don't contain, don't propose or "
+            + "Cite up to 3 specific real lines from the notes. Don't add details the notes don't contain, don't propose or "
             + "describe new edits, and don't mention notes, parts, sections or a review.\n\n"
             + OwlPrompts.dataBlock(notesLabel, body)
     }

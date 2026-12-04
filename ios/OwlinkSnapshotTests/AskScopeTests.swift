@@ -249,10 +249,15 @@ final class AskScopeTests: XCTestCase {
         let expected = try XCTUnwrap(OwlChatRequest.documentContext(snap, scope: .wholeDocument, engineBudget: model.contextBudget,
                                                                     history: [], question: "", action: nil,
                                                                     tools: false, server: false, prose: true, preview: true))
-        XCTAssertEqual(model.scopeLabel, expected.label)
+        // A whole-document question is read in parts, never trimmed to fit: the chip says so
+        // (OwlChunkedReviewRunner.previewLabel), not the window the preview context holds.
+        XCTAssertTrue(expected.truncated && expected.label.contains("trimmed to fit"))
+        let chip = OwlChunkedReviewRunner.previewLabel(expected)
+        XCTAssertEqual(chip, "Whole document (900 lines)")
+        XCTAssertEqual(model.scopeLabel, chip)
         model.question = String(repeating: "another question ", count: 100)
         model.refreshScope()
-        XCTAssertEqual(model.scopeLabel, expected.label)
+        XCTAssertEqual(model.scopeLabel, chip)
         model.selectScope(.visible)
         let first = model.scopeLabel
         visible = (text as NSString).range(of: "Line 10:")
