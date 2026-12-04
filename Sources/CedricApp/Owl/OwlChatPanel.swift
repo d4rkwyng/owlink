@@ -602,7 +602,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             out.append(NSAttributedString(string: e.text + "\n\n", attributes: body))
         case .owl:
             out.append(NSAttributedString(string: String(localized: "Cedric") + "\n", attributes: label))
-            out.append(NSAttributedString(string: e.text, attributes: body))
+            out.append(NSAttributedString(string: OwlCitations.displayText(e.text), attributes: body))
             if !e.sections.isEmpty, let index {
                 // The combined answer first; the parts' notes below, collapsed.
                 let open = expandedSections.contains(index)
@@ -615,7 +615,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     let note: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
                     for sec in e.sections {
                         out.append(NSAttributedString(string: "\n\n" + sec.title + "\n", attributes: label))
-                        out.append(NSAttributedString(string: sec.text, attributes: note))
+                        out.append(NSAttributedString(string: OwlCitations.displayText(sec.text), attributes: note))
                     }
                 }
             }

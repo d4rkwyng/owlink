@@ -226,8 +226,7 @@ public enum OwlChunkedReviewRunner {
             reduceCalls = counter.value
         }
         func finished(_ body: String, stopped: Bool, error: String?) -> OwlChatOutcome {
-            // The marker for unread lines never reaches the user: not in the answer, not in the notes below it.
-            var text = OwlCitations.hidingFlags(body)
+            var text = body
             if !skipped.isEmpty {
                 let lines = skipped.map { OwlChunkedReview.tooLongNote(first: $0.first, last: $0.last) }.joined(separator: "\n")
                 text = lines + (text.isEmpty ? "" : "\n\n" + text)
@@ -252,7 +251,7 @@ public enum OwlChunkedReviewRunner {
             if stopped { text += (text.isEmpty ? "" : "\n\n") + String(localized: "Stopped.") }
             if let error { text += (text.isEmpty ? "" : "\n\n") + error }
             var outcome = OwlChatOutcome(answer: text, proposals: [], toolCalls: 0, rounds: 0)
-            outcome.sections = sections.map { OwlChatSection(first: $0.first, last: $0.last, text: OwlCitations.hidingFlags($0.text)) }
+            outcome.sections = sections
             return outcome
         }
         var result = Result(outcome: finished(body, stopped: stopped, error: errorMessage), stopped: stopped,

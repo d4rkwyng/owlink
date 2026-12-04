@@ -954,7 +954,7 @@ struct AskCedricView: View {
                         if let started = model.startedAt { AskWaitingLabel(startedAt: started, color: c.secondary) }
                     }
                 } else {
-                    Text(.init(LineCitations.linked(e.text))).font(.body).textSelection(.enabled)
+                    Text(.init(LineCitations.linked(OwlCitations.displayText(e.text)))).font(.body).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .tint(c.accent)
                         .accessibilityIdentifier("ask.answer")

@@ -1309,14 +1309,14 @@ public struct OwlChatEntry: Sendable, Equatable {
             switch e.role {
             case .user: out += "\n**You:** \(e.text)\n"
             case .owl:
-                out += "\n**Cedric:** \(e.text)\n"
+                out += "\n**Cedric:** \(OwlCitations.displayText(e.text))\n"
                 for p in e.proposals {
                     if !p.reason.isEmpty { out += "\n_\(p.reason)_\n" }
                     out += "\n```diff\n\(p.unifiedText)\n```\n"
                 }
                 if !e.sections.isEmpty {
                     out += "\n<details><summary>\(OwlChatSection.disclosureTitle(count: e.sections.count))</summary>\n"
-                    for sec in e.sections { out += "\n**\(sec.title):** \(sec.text)\n" }
+                    for sec in e.sections { out += "\n**\(sec.title):** \(OwlCitations.displayText(sec.text))\n" }
                     out += "\n</details>\n"
                 }
             case .tool: out += "\n> _\(e.text)_\n"

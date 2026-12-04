@@ -42,11 +42,13 @@ extension OwlWholeDocSynthesisTests {
         let result = await Self.run(req, plan, engine)
         let answer = result.outcome.answer
         #expect(result.error == nil)
-        #expect(!answer.contains("not among") && !answer.contains("lines read"))
+        #expect(!OwlCitations.displayText(answer).contains("not among") && !OwlCitations.displayText(answer).contains("lines read"))
         #expect(!answer.contains("1–282"))
         #expect(OwlCitations.find(answer).count == 3)
         // The parts' own notes also show nothing internal.
-        for s in result.outcome.sections { #expect(!s.text.contains("not among")) }
+        for s in result.outcome.sections { #expect(!OwlCitations.displayText(s.text).contains("not among")) }
+        let md = OwlChatEntry.markdown([OwlChatEntry(role: .owl, text: answer, sections: result.outcome.sections)], fileName: nil)
+        #expect(!md.contains("not among"))
     }
 
     // MARK: Bugs 1 and 2 for a typed question read in one go
@@ -57,8 +59,30 @@ extension OwlWholeDocSynthesisTests {
         let engine = Recorder(partReply: { _, _ in "It is all described in lines 1–12. Open (line 3), loop (line 4), exit (line 5), retry (line 6). Odd (line 99)." })
         let req = Self.request(s, action: nil, question: "What is this?", budget: 8_000)
         let outcome = try await OwlChatRunner.run(req, engine: engine, model: engine.scoreKey) { _ in }
-        #expect(!outcome.answer.contains("not among") && !outcome.answer.contains("lines read"))
+        #expect(!OwlCitations.displayText(outcome.answer).contains("not among"))
         #expect(!outcome.answer.contains("1–12"))
         #expect(OwlCitations.find(outcome.answer).count == 3)
+    }
+
+    // MARK: A follow-up still treats an unread line as unverified
+
+    @Test func aFollowUpStillTreatsAnUnreadLineAsUnverifiedAndNoTurnShowsTheMarker() async throws {
+        let s = Self.doc282()
+        let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: (s.numbered(lines: 1, 18) as NSString).length)!
+        let engine = Recorder(partReply: { _, _ in "Line 31 matters most." })
+        let first = try await OwlChatRunner.run(
+            OwlChatRequest(question: "What matters?", context: ctx, snapshot: s, useTools: false, prose: true),
+            engine: engine, model: engine.scoreKey) { _ in }
+        // The stored answer keeps the marker; what is shown does not.
+        #expect(first.answer.contains("line 31\(OwlCitations.flag)") || first.answer.contains("Line 31\(OwlCitations.flag)"))
+        #expect(!OwlCitations.displayText(first.answer).contains("not among"))
+        let history = [OwlChatEntry(role: .user, text: "What matters?"), OwlChatEntry(role: .owl, text: first.answer)]
+        // The next turn's checks: line 31 is not vouched for by the history.
+        #expect(!OwlPrompts.historyCitations(history).contains(31))
+        let second = try await OwlChatRunner.run(
+            OwlChatRequest(question: "Say more about it.", context: ctx, snapshot: s, history: history, useTools: false, prose: true),
+            engine: Recorder(partReply: { _, _ in "Line 31 again, and line 3 too." }), model: "recorder") { _ in }
+        #expect(second.answer.contains("ine 31\(OwlCitations.flag)"))
+        #expect(!OwlCitations.displayText(second.answer).contains("not among"))
     }
 }

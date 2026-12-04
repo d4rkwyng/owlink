@@ -112,8 +112,14 @@ public enum OwlCitations {
 
     private static let seeBefore = try! NSRegularExpression(pattern: #"(?i)(?:[^\S\n]*,)?[^\S\n]+(?:see|cf\.?|compare)[^\S\n]+$"#)
 
-    /// `text` as the user is shown it (the unread-line marker taken out, and
-    /// kept to a few specific citations): a citation of exactly one of `whole`
+    /// The text of an answer or note as the user sees or copies it: without
+    /// the unread-line marker. What is stored and sent back to the model keeps
+    /// it (`evidence` and a follow-up's checks read it); only rendering, copying
+    /// and speaking go through here.
+    public static func displayText(_ text: String) -> String { hidingFlags(text) }
+
+    /// `text` kept to a few specific citations (the marker stays with the
+    /// citations kept): a citation of exactly one of `whole`
     /// (two lines or more: the whole chunk the model read) is replaced by "the
     /// document" (or removed from a list, a "(...)" or a "see ..."), and past
     /// the first `max` a citation is removed where that leaves the sentence
@@ -122,8 +128,11 @@ public enum OwlCitations {
     /// "31| text". One pass over the matches, each judged from a few
     /// characters around it.
     public static func limit(_ text: String, whole: [ClosedRange<Int>], max: Int = 3) -> String {
-        let text = hidingFlags(text)
         let ns = text as NSString
+        let flagLength = (flag as NSString).length
+        func flagged(at end: Int) -> Bool {
+            end + flagLength <= ns.length && ns.substring(with: NSRange(location: end, length: flagLength)) == flag
+        }
         let all = NSRange(location: 0, length: ns.length)
         var out = ""
         var at = 0
@@ -132,14 +141,17 @@ public enum OwlCitations {
         for m in listed.matches(in: text, range: all) {
             let group = m.range(at: m.range(at: 1).location == NSNotFound ? 2 : 1)
             var ranges: [ClosedRange<Int>] = []
+            var marked: [Bool] = []
             for n in number.matches(in: text, range: group) {
                 guard let x = Int(ns.substring(with: n.range(at: 1))).map(lineNumber) else { continue }
                 let y = n.range(at: 2).location == NSNotFound ? x : (Int(ns.substring(with: n.range(at: 2))).map(lineNumber) ?? x)
                 ranges.append(min(x, y)...Swift.max(x, y))
+                marked.append(flagged(at: NSMaxRange(n.range)))
             }
             let chunk = ranges.map { $0.lowerBound < $0.upperBound && whole.contains($0) }
             var keep: [ClosedRange<Int>] = []
-            for (r, isChunk) in zip(ranges, chunk) where !isChunk && kept < max { kept += 1; keep.append(r) }
+            var keepMarked: [Bool] = []
+            for (i, r) in ranges.enumerated() where !chunk[i] && kept < max { kept += 1; keep.append(r); keepMarked.append(marked[i]) }
             let overCap = ranges.count - chunk.filter { $0 }.count - keep.count
             if chunk.allSatisfy({ !$0 }) && overCap == 0 { continue }
             // What stands before the phrase, and the ")" after it.
@@ -147,10 +159,14 @@ public enum OwlCitations {
             let before = NSRange(location: from, length: m.range.location - from)
             var start = m.range.location
             var end = NSMaxRange(m.range)
+            // The last citation's marker goes with the phrase it follows; kept ones are written again below.
+            while flagged(at: end) { end += flagLength }
             var cleanGone = false
             var replacement = ""
             if !keep.isEmpty {
-                let list = keep.count == 1 ? show(keep[0]) : keep.dropLast().map(show).joined(separator: ", ") + " and " + show(keep.last!)
+                func shown(_ i: Int) -> String { show(keep[i]) + (keepMarked[i] ? flag : "") }
+                let items = keep.indices.map(shown)
+                let list = items.count == 1 ? items[0] : items.dropLast().joined(separator: ", ") + " and " + items.last!
                 let plural = keep.count > 1 || keep[0].lowerBound < keep[0].upperBound
                 let capital = ns.substring(with: NSRange(location: m.range.location, length: 1)).first?.isUppercase ?? false
                 replacement = (capital ? "L" : "l") + (plural ? "ines " : "ine ") + list

@@ -662,11 +662,11 @@ public enum OwlChatRunner {
                                           checks: checks) {
             shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
             // Specific spots only: not the whole chunk it read, and at most three.
-            // The marker for unread lines is for the checks, never shown (a part's note keeps it for the combine call).
-            if req.reviewPartHeader == nil {
-                shown = OwlChunkedReviewRunner.mergesFindings(req) ? OwlCitations.hidingFlags(shown)
-                    : OwlCitations.limit(shown, whole: [req.context.firstLine...max(req.context.firstLine, req.context.lastLine),
-                                                        1...max(1, req.snapshot.countedLines)])
+            // The answer keeps the marker for unread lines (it is stored and sent back as history, and a follow-up's
+            // checks read it); views and copy paths show `OwlCitations.displayText`.
+            if req.reviewPartHeader == nil, !OwlChunkedReviewRunner.mergesFindings(req) {
+                shown = OwlCitations.limit(shown, whole: [req.context.firstLine...max(req.context.firstLine, req.context.lastLine),
+                                                          1...max(1, req.snapshot.countedLines)])
             }
             // Quotes, and in a summary numbers and names, must be in what the
             // model was given; a miss is listed after the answer (`OwlGrounding`).

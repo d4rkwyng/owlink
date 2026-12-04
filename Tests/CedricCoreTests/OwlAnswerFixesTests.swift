@@ -14,16 +14,18 @@ import Testing
         // Kept inside, for the checks: no evidence for line 31.
         #expect(r.text.contains(OwlCitations.flag) && r.flagged == [31...31])
         #expect(!OwlCitations.evidence(in: r.text).contains(31))
-        let shown = OwlCitations.limit(r.text, whole: [])
+        let shown = OwlCitations.displayText(r.text)
         #expect(shown == "See line 31 for the setup.")
         #expect(!shown.contains(Self.visibleNote) && !shown.contains("lines read"))
         #expect(OwlCitations.hidingFlags(r.text) == shown)
+        // Limiting keeps the marker on the answer that is stored.
+        #expect(OwlCitations.limit(r.text, whole: []) == r.text)
     }
 
     @Test func aRangeThatRunsPastTheLinesReadShowsNoNote() {
         let r = OwlCitations.filter("The setup (lines 1–174) is long.", allowed: IndexSet(integersIn: 1...18))
         #expect(r.text.contains(Self.visibleNote))
-        #expect(OwlCitations.limit(r.text, whole: []) == "The setup (lines 1–174) is long.")
+        #expect(OwlCitations.displayText(r.text) == "The setup (lines 1–174) is long.")
     }
 
     // MARK: Bug 2: specific citations only
@@ -48,6 +50,14 @@ import Testing
         let out = OwlCitations.limit(text, whole: [])
         #expect(out == "Opens (line 1). Sets up (line 2). Loops (line 3). Ends. Closes.")
         #expect(OwlCitations.find(out).count == 3)
+    }
+
+    @Test func limitingKeepsTheMarkerOfTheCitationsItKeeps() {
+        let flag = OwlCitations.flag
+        #expect(OwlCitations.limit("See line 31\(flag) for setup (lines 1–174\(flag)).", whole: [1...174])
+                == "See line 31\(flag) for setup.")
+        #expect(OwlCitations.limit("At lines 5\(flag) and 1–174.", whole: [1...174]) == "At lines 5\(flag) and 1–174.")
+        #expect(OwlCitations.limit("At lines 5, 1–174 and 9\(flag).", whole: [1...174]) == "At lines 5 and 9\(flag).")
     }
 
     @Test func aWholeChunkRangeThatStartsASentenceIsLeftAsWritten() {
