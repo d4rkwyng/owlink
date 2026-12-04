@@ -64,6 +64,22 @@ import Testing
         #expect(plan.skippedCount(.tooLarge) == 1)
     }
 
+    /// A binary plist whose first 8 KB look like text (one long ASCII
+    /// string) passes looksBinary and decodes as UTF-8; editing its bytes
+    /// would change the string's length and break the plist's offsets.
+    @Test func textLookingBinaryPlistIsSkippedNotRewritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let s = String(repeating: "owl ", count: 2500)
+        let data = try PropertyListSerialization.data(fromPropertyList: s, format: .binary, options: 0)
+        let pl = try put(root, "long.plist", data)
+        let q = ReplaceQuery(query: "owl", template: "OWL!")
+        let plan = try FileReplace.plan(q, root: root, candidates: candidates(root, [pl]))
+        #expect(plan.files.isEmpty)
+        #expect(plan.skippedCount(.binary) == 1)
+        #expect(try Data(contentsOf: pl) == data)
+    }
+
     @Test func regexTemplatesCaseAndZeroLength() throws {
         let q = ReplaceQuery(query: #"(\w+)@(\w+)"#, template: "$2 at $1", regex: true)
         let re = try FindEngine.regex(q.query, q.findOptions)
