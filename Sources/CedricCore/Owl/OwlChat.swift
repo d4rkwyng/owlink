@@ -466,7 +466,11 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     public init(range: NSRange, original: String, replacement: String, reason: String,
                 firstLine: Int, lastLine: Int, generation: Int, anchor: Anchor = .lines) {
-        self.range = range; self.original = original; self.replacement = replacement; self.reason = reason
+        // Text that goes into the user's file never holds the unread-line marker (`OwlCitations.flag`): a model that
+        // echoes it from the history it was sent loses it here, unless the text it replaces already held it.
+        self.range = range; self.original = original; self.reason = reason
+        self.replacement = replacement.contains(OwlCitations.flag) && !original.contains(OwlCitations.flag)
+            ? OwlCitations.hidingFlags(replacement) : replacement
         self.firstLine = firstLine; self.lastLine = lastLine; self.generation = generation; self.anchor = anchor
     }
 
