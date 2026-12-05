@@ -372,12 +372,20 @@ public enum TextCodec {
         return (r.data ?? Data(), r.stamp)
     }
 
+    /// `snapshotStamped` for a big file: `progress` is told how many bytes
+    /// are in and can cancel the read (`userCancelled`, nothing kept).
+    public static func snapshotStamped(of url: URL, progress: LoadProgress) throws -> (data: Data, stamp: DiskStamp) {
+        let r = try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: false, progress: progress)
+        return (r.data ?? Data(), r.stamp)
+    }
+
     /// `snapshotStamped`, optionally stopping early: with `stopAtBinary`, a
     /// file whose first 8 KB look binary (`looksBinary`) is not read any
     /// further and comes back with nil `data` (and its stamp), so opening a
     /// multi-hundred-megabyte binary into the hex view reads 8 KB, not the
     /// file. (For `maxBytes: nil`: a limit is checked first, as ever.)
-    static func snapshotStamped(of url: URL, maxBytes: Int?, stopAtBinary: Bool) throws -> (data: Data?, stamp: DiskStamp) {
+    static func snapshotStamped(of url: URL, maxBytes: Int?, stopAtBinary: Bool,
+                                progress: LoadProgress? = nil) throws -> (data: Data?, stamp: DiskStamp) {
         let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw readError(url, errno) }
         defer { close(fd) }
@@ -388,7 +396,8 @@ public enum TextCodec {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else { throw readError(url, errno) }
         if let limit, Int(st.st_size) > limit { throw tooLarge(url) }
-        let data = try readAll(fd, url: url, sizeHint: Int(st.st_size), limit: limit, stopAtBinary: stopAtBinary)
+        progress?.begin(total: Int(st.st_size))
+        let data = try readAll(fd, url: url, sizeHint: Int(st.st_size), limit: limit, stopAtBinary: stopAtBinary, progress: progress)
         return (data, DiskStamp(st))
     }
 
@@ -403,7 +412,12 @@ public enum TextCodec {
         try readAll(fd, url: url, sizeHint: sizeHint, limit: limit, stopAtBinary: false) ?? Data()
     }
 
-    static func readAll(_ fd: Int32, url: URL, sizeHint: Int, limit: Int?, stopAtBinary: Bool) throws -> Data? {
+    /// `progress`: reports the bytes read after each read (at most
+    /// `LoadProgress.readChunk` at a time) and is looked at before each: once
+    /// cancelled, the buffer is freed and `userCancelled` thrown, so nothing
+    /// is held or written.
+    static func readAll(_ fd: Int32, url: URL, sizeHint: Int, limit: Int?, stopAtBinary: Bool,
+                        progress: LoadProgress? = nil) throws -> Data? {
         // Saturating: `maxBytes: Int.max` (no real limit) must not trap.
         let ceiling = limit.map { $0 == Int.max ? $0 : $0 + 1 } ?? Int.max
         let hint = max(sizeHint, 0)
@@ -420,6 +434,10 @@ public enum TextCodec {
             return looksBinary(head)
         }
         while true {
+            if let progress, progress.isCancelled {
+                BigBuffer.free(buffer, count: capacity)
+                throw CocoaError(.userCancelled)
+            }
             if !probed, count >= min(binarySample, hint) , looksBinaryNow() {
                 BigBuffer.free(buffer, count: capacity)
                 return nil
@@ -438,7 +456,7 @@ public enum TextCodec {
                 capacity = wanted
             }
             // Until probed, the first read is only as big as the probe.
-            let want = probed ? Int(Int32.max) : max(1, binarySample - count)
+            let want = probed ? (progress == nil ? Int(Int32.max) : LoadProgress.readChunk) : max(1, binarySample - count)
             let n = read(fd, buffer + count, min(capacity - count, want))
             if n == 0 {
                 if !probed, looksBinaryNow() { BigBuffer.free(buffer, count: capacity); return nil }
@@ -451,6 +469,7 @@ public enum TextCodec {
                 throw readError(url, e)
             }
             count += n
+            progress?.advance(to: count)
         }
         if let limit, count > limit {
             BigBuffer.free(buffer, count: capacity)
@@ -491,14 +510,19 @@ public enum TextCodec {
     /// `readText` and the stamp of the file the bytes came from (the same
     /// descriptor: `snapshotStamped`).
     public static func readTextStamped(at url: URL, as encoding: TextEncoding? = nil, shareBytes: Bool = false,
-                                       hooks: ReadHooks? = nil, forOpen: Bool = false) throws -> (text: DecodedText?, stamp: DiskStamp) {
+                                       hooks: ReadHooks? = nil, forOpen: Bool = false,
+                                       progress: LoadProgress? = nil) throws -> (text: DecodedText?, stamp: DiskStamp) {
         hooks?.before?(url)
         // forOpen: a binary file is not decoded until Open Anyway (0.6.1),
         // and (0.6.5) not read past its first 8 KB: the hex view reads the
         // file itself, a page at a time.
         let probe = forOpen && encoding == nil
-        let (read, stamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: probe) }
+        let (read, stamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: probe, progress: progress) }
         hooks?.after?(url)
+        // The bytes are in: decoding can't be stopped part way, but a cancel
+        // made meanwhile is honored before it starts.
+        progress?.setPhase(.preparing)
+        try progress?.check()
         guard let data = read else { return (heldBinary, stamp) }
         // Probed (forOpen without an encoding): `data` passed `looksBinary` already.
         let text = forOpen && !probe ? decodeForOpen(data, as: encoding, shareBytes: shareBytes)

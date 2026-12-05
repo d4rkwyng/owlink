@@ -702,7 +702,11 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             }
             return
         }
-        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true) { [weak self] outcome in
+        // A big file: a notice with progress and Cancel while it is read.
+        let sheet = OpenProgressSheet.make(for: url)
+        sheet?.show(over: self)
+        let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
+            if case .cancelled = outcome { finishReopen(false); return }
             guard let self else {
                 if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
                 finishReopen(false)
@@ -758,6 +762,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             self.present(nav, animated: true)
             finishReopen(true)
         }
+        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true, progress: sheet?.progress) { outcome in
+            if let sheet { sheet.close { afterOpen(outcome) } } else { afterOpen(outcome) }
+        }
     }
 
     private func alert(_ title: String, _ message: String?) {
@@ -787,6 +794,8 @@ enum DocumentOpening {
         case binary(plist: Bool)
         /// A linked note that is no longer the file it was checked to be.
         case refused(String)
+        /// Cancel was pressed while a big file was read: no document, nothing said.
+        case cancelled
         case failed
     }
 
@@ -812,11 +821,19 @@ enum DocumentOpening {
     /// file it was checked to be is refused, bytes that look binary are
     /// `.binary` when `offerBinary`. Nothing reads `url` a second time.
     static func open(_ url: URL, binaryOK: Bool, expecting: Beneath.FileID?, offerBinary: Bool = true,
-                     _ handOver: @escaping (Outcome) -> Void) {
+                     progress: LoadProgress? = nil, _ handOver: @escaping (Outcome) -> Void) {
         let done: (Outcome) -> Void = { outcomeForTests?(url, $0); handOver($0) }
         let doc = TextDocument.linkedNote(at: url, expecting: expecting)
         doc.openBinaryAnyway = binaryOK
+        doc.loadProgress = progress
         doc.open { ok in
+            // Cancel pressed: the read stopped, or finished a moment before
+            // it was seen. Either way no editor, and nothing is written.
+            if progress?.isCancelled == true {
+                if ok { doc.close(completionHandler: nil) }
+                done(.cancelled)
+                return
+            }
             if ok { done(.opened(doc)); return }
             // From the read the document made (for a linked note: the one
             // checked descriptor); the path is never read again here.

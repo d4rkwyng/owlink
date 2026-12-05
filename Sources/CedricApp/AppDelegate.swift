@@ -738,7 +738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Text files this big (bytes) open in the background (`open`'s
     /// `background`): a 1 GB log took 2.8 s to decode on the main thread.
-    static let backgroundOpenBytes = 16 * 1024 * 1024
+    static let backgroundOpenBytes = LoadProgress.showBytes
 
     /// A file being read off the main thread (or waiting its turn), and
     /// what waits for its tab: `thens` with the tab, `failures` if none
@@ -746,6 +746,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @MainActor final class BackgroundOpen {
         var thens: [(EditorWindowController) -> Void] = []
         var failures: [() -> Void] = []
+        /// How far the read has got, and Cancel (shared with the reading thread).
+        let progress = LoadProgress()
+        /// The file's size when it was queued (for the notice).
+        var size = 0
+        /// The notice with the progress bar and Cancel, once the read starts.
+        var panel: OpenProgressPanel?
     }
 
     /// Files being read in the background or waiting to be, by standardized URL.
@@ -768,6 +774,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// is passed to `tabMadeForChecks` as it is registered.
     static var backgroundReadGateForChecks: DispatchSemaphore?
     static var tabMadeForChecks: ((EditorWindowController) -> Void)?
+    /// Checks only: given the next background read's progress as the read
+    /// is queued (BigOpenCheck holds it mid-file there to look at the panel
+    /// and press Cancel, with no clock involved).
+    static var progressHookForChecks: ((LoadProgress) -> Void)?
     /// Run (once) when the last background open has finished (launch metrics).
     var whenBackgroundOpensDone: [() -> Void] = []
 
@@ -782,6 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func openInBackground(_ std: URL, then: ((EditorWindowController) -> Void)?, failed: (() -> Void)?) {
         let job = BackgroundOpen()
+        job.size = (try? std.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         if let then { job.thens.append(then) }
         if let failed { job.failures.append(failed) }
         backgroundOpens[std] = job
@@ -799,9 +810,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         mostBackgroundReadsForChecks = max(mostBackgroundReadsForChecks, backgroundReadsInFlight)
         let gate = DevEnvironment.checksEnabled ? Self.backgroundReadGateForChecks : nil
         Self.backgroundReadGateForChecks = nil
+        // The notice (after a short delay, so a quick read shows none) and Cancel.
+        let progress = job.progress
+        if DevEnvironment.checksEnabled, let hook = Self.progressHookForChecks {
+            Self.progressHookForChecks = nil
+            hook(progress)
+        }
+        if DevEnvironment.checksEnabled, let ms = DevEnvironment.values["CEDRIC_OPEN_PACE_MS"].flatMap(Double.init) {
+            progress.pauseAfterChunkForChecks = ms / 1000
+        }
+        let panel = OpenProgressPanel(name: std.lastPathComponent, bytes: job.size, progress: progress) {}
+        job.panel = panel
+        panel.show()
         DispatchQueue.global(qos: .userInitiated).async {
             gate?.wait()
-            let result = Result { try Self.readInBackground(std) }
+            let result = Result { try Self.readInBackground(std, progress: progress) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self.finishBackgroundOpen(std, job, result) }
             }
@@ -823,8 +846,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Off the main thread: read and decode, then (side by side) the line
     /// index, the saved-text fingerprint, the language and the certificate
     /// sniff. The text is immutable until the tab copies it.
-    nonisolated static func readInBackground(_ std: URL) throws -> BackgroundRead {
-        let (d, mod) = try OpenSignpost.interval("EditorDocument.read") { try EditorDocument.read(std, shareBytes: true, forOpen: true) }
+    nonisolated static func readInBackground(_ std: URL, progress: LoadProgress? = nil) throws -> BackgroundRead {
+        let (d, mod) = try OpenSignpost.interval("EditorDocument.read") { try EditorDocument.read(std, shareBytes: true, forOpen: true, progress: progress) }
         let name = std.lastPathComponent
         let text = d.text
         let ns = text as NSString
@@ -841,12 +864,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 certificate = Certificates.isCertificateText(text, fileName: name)
             }
         }
+        // Cancelled while it was decoded and indexed: nothing is shown.
+        try progress?.check()
         return BackgroundRead(decoded: d, stamp: mod, language: language, certificate: certificate,
                               prepared: index.map { EditorWindowController.PreparedText(lineIndex: $0, fingerprint: print) })
     }
 
     private func finishBackgroundOpen(_ std: URL, _ job: BackgroundOpen, _ result: Result<BackgroundRead, Error>) {
         backgroundOpens[std] = nil
+        job.panel?.close()
+        job.panel = nil
+        // Cancelled (the read stopped, or finished a moment before Cancel was
+        // seen): no tab, no alert, no file touched. Whoever waits on it (a
+        // `cedric -w` marker) is let go as for a file that can't be opened.
+        var result = result
+        if job.progress.isCancelled { result = .failure(CocoaError(.userCancelled)) }
         defer {
             // Its tab is made (or it failed): the next file's turn, after
             // any alert, so no text waits on the main thread meanwhile.
@@ -864,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch result {
         case .failure(let error):
             job.failures.forEach { $0() }
-            NSAlert(error: error).runModal()
+            if !LoadProgress.isCancel(error) { NSAlert(error: error).runModal() }
             // Opened at launch with nothing else: the usual new tab.
             if tabs.isEmpty && viewerTabs.isEmpty && backgroundOpens.isEmpty { newTab(nil) }
         case .success(let r):

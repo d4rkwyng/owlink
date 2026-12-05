@@ -123,8 +123,19 @@ final class TextDocument: UIDocument {
         }
     }
 
+    /// Set before `open` for a big file: its read reports how far it has got
+    /// and stops when cancelled (nothing is kept or written).
+    var loadProgress: LoadProgress?
+
     private func readOnce(from url: URL) throws {
-        guard let expected = expectedFile else { return try super.read(from: url) }
+        guard let expected = expectedFile else {
+            if let progress = loadProgress {
+                let (data, _) = try TextCodec.snapshotStamped(of: url, progress: progress)
+                try progress.check()
+                return try load(fromContents: data, ofType: fileType)
+            }
+            return try super.read(from: url)
+        }
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw LinkedNoteError.changed }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

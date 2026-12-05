@@ -110,6 +110,32 @@ TextKit 2 lays out only what is on screen; a 10 MB JSON
 file opens and is colored in under 0.1 s, a 50 MB log in about 0.2 s on an
 M-series Mac.
 
+### Opening a very large file
+
+A text file of 16 MB or more (a big log, a database dump) is read off the
+main thread, so Owlink stays responsive, and its tab appears only when the
+whole text is ready: there is never a half-loaded tab to type in or save.
+If the read takes more than about a third of a second, a small panel says
+what is opening and how far it has got ("Read 120 MB of 212 MB", then
+"Preparing the text…" while it is decoded and indexed). A file over about
+25 MB adds a notice that it will probably open in large-document mode:
+colors, spell check and the owl are paused so typing stays fast (a file
+with a line over 20,000 characters does the same, whatever its size; Owlink
+shows that on the bar above the text once it is open, and **Turn On
+Anyway** turns the extras back on).
+
+**Cancel** (or Esc) stops the read at once while the bytes are
+coming in (within a few megabytes) and a moment later while they are
+decoded. Cancelling opens no tab, shows no error, and writes nothing: the
+file on disk is never touched by opening it, and a `cedric -w` waiting on
+the file returns. Opening the same file again afterwards works as usual.
+Several big files opened at once are read one at a time; the panel shows
+the one being read.
+
+On iPhone and iPad the same happens in the document browser: a sheet with
+the progress and a Cancel button appears for a file of 16 MB or more that
+is slow to open.
+
 ### Mac file basics
 
 Save All (⌥⌘S), Revert to Saved (undoable with ⌘Z),
