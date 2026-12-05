@@ -230,6 +230,7 @@ extension EditorWindowController {
     func keepMineOverDisk() {
         if let url = doc.fileURL { doc.noteDisk(DiskStamp.of(url)) }
         doc.changedOnDisk = false
+        doc.markKeptMineOverDisk()
         hideDiskBar()
         window?.makeFirstResponder(textView)
     }

@@ -199,6 +199,13 @@ final class EditorDocument {
         updateEdited { $0.forceDirty() }
     }
 
+    /// Keep Mine over a file that changed on disk: unsaved until the next save,
+    /// even if edits are undone back to the baseline text (the file differs).
+    func markKeptMineOverDisk() {
+        changeCount += 1
+        updateEdited { $0.keepMine() }
+    }
+
     /// The file is gone from its path: unsaved so the text survives; a
     /// tab that was already unsaved is left as it was.
     func markDirtyForMissing() {
