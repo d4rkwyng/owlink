@@ -40,7 +40,7 @@ extension EditorWindowController {
         }
         let shown = lineEndingShown
         lastLineEndingShown = shown
-        if shown.mixed, doc.lineBreaks != nil, !lineEndingNoticeKept, !quiet {
+        if shown.mixed, doc.lineBreaks != nil, !lineEndingNoticeKept, !quiet, !binaryBlocksSave {
             let bar = noticeBar(\.lineEndingBar, symbol: "arrow.turn.down.left")
             let le = shown.ending
             bar.show(String(localized: "This file has mixed line endings (mostly \(le.displayName))."), buttons: [

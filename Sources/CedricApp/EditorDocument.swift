@@ -85,6 +85,8 @@ final class EditorDocument {
     /// The file was deleted or moved away while open (the "deleted" bar
     /// was shown; the tab was made unsaved so its text survives).
     var missingOnDisk = false
+    /// The tab holds a binary file (`binaryBlocksSave`): its text must never be written (`write`).
+    var saveBlockedAsBinary = false
     /// The "deleted" bar made a clean tab unsaved (not the user, not the
     /// session): when the file comes back, the tab is clean again unless
     /// its text really differs.
@@ -305,6 +307,11 @@ final class EditorDocument {
     /// `expecting`: the stamp ⌘S checked the file against, and `seen` the
     /// file exactly as that check saw it (DocumentWrite).
     func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil) throws {
+        // Backstop for every save path: the text of a tab holding a binary file is not its content.
+        do { try BinaryHeldPolicy.guardSave(binaryBlocksSave: saveBlockedAsBinary) } catch {
+            FileHandle.standardError.write(Data("save: refused to write the text of a binary file over \(url.lastPathComponent)\n".utf8))
+            throw error
+        }
         try PlistFile.guardSave(to: url, tabIsBinaryPlist: isBinaryPlist)
         let data = try dataToSave(text)
         // Through a symbolic link: replace its target (keeping the link and

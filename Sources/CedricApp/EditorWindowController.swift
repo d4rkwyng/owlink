@@ -226,7 +226,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var isLargeDocument: Bool { largeReason != nil }
     let largeBar = LargeDocumentBar()
     /// A file that looks binary (BinaryFile.swift): nil for text.
-    var binary: BinaryFileState?
+    var binary: BinaryFileState? {
+        didSet {
+            // Its text isn't the file's: no save, no line-ending change (BinaryHeldPolicy).
+            doc.saveBlockedAsBinary = binaryBlocksSave
+            statusBar.lineEndingButton.isEnabled = BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave)
+        }
+    }
     /// Its bar, built only for such a file.
     var binaryBar: BinaryFileBar?
     /// The hex view that stands in for the editor while a binary file is
@@ -1268,6 +1274,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Picked (status bar, Format › Line Endings, the mixed bar's
     /// Convert): every break is written as `le` from the next save on.
     func convertLineEndings(to le: LineEnding) {
+        // Every caller: a tab holding a binary file has nothing to convert, and the change would make it unsaved.
+        guard BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave) else { NSSound.beep(); return }
         guard le != doc.lineEnding || doc.mixedLineEndings else {
             // The kind it already is, no odd break left: nothing to write
             // differently, but picked, so the breaks are no longer followed.
@@ -1283,7 +1291,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Convert: the same change as the status bar's, as one undo step.
     func convertLineEndingsWithUndo(to le: LineEnding) {
         let old = (doc.lineEnding, doc.lineBreaks)
-        guard le != old.0 || doc.mixedLineEndings else { return }
+        guard BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave), le != old.0 || doc.mixedLineEndings else { return }
         convertLineEndings(to: le)
         registerLineEndingUndo(back: old.0, breaks: old.1)
     }

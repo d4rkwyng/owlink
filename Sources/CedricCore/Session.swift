@@ -248,15 +248,17 @@ public enum SessionBufferPolicy {
     /// whose file has vanished from disk: its text then exists only in the
     /// tab (a hidden tab learns of a deletion late, so quitting must not
     /// treat it as clean and drop it).
-    public static func needsBuffer(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool) -> Bool {
-        isDirty || (!hasFile && !isEmpty) || (hasFile && fileMissing)
+    public static func needsBuffer(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        // A held binary tab keeps no buffer: its text isn't the file's, so restore must reopen the file.
+        if binaryBlocksSave { return false }
+        return isDirty || (!hasFile && !isEmpty) || (hasFile && fileMissing)
     }
 
     /// Whether closing a tab (File › Reopen Closed Tab) keeps its text in a
     /// buffer: same rule as at quit, so a hidden tab whose file was deleted
     /// is not closed as if it were clean (its text is then the only copy).
-    public static func keepsTextWhenClosing(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool) -> Bool {
-        needsBuffer(isDirty: isDirty, hasFile: hasFile, isEmpty: isEmpty, fileMissing: fileMissing)
+    public static func keepsTextWhenClosing(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        needsBuffer(isDirty: isDirty, hasFile: hasFile, isEmpty: isEmpty, fileMissing: fileMissing, binaryBlocksSave: binaryBlocksSave)
     }
 }
 

@@ -18,7 +18,8 @@ extension AppDelegate {
         var missing = t.doc.missingOnDisk
         if !missing, let url = t.doc.fileURL { missing = !FileManager.default.fileExists(atPath: url.path) }
         return SessionBufferPolicy.keepsTextWhenClosing(isDirty: t.doc.isDirty, hasFile: t.doc.fileURL != nil,
-                                                        isEmpty: (t.textView.textStorage?.length ?? 0) == 0, fileMissing: missing)
+                                                        isEmpty: (t.textView.textStorage?.length ?? 0) == 0, fileMissing: missing,
+                                                        binaryBlocksSave: t.binaryBlocksSave)
     }
 
     /// Writes the tab's unsaved text to its buffer now (closing): false if
