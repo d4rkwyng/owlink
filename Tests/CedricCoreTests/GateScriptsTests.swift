@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+#if os(macOS)
+
 /// Scripts/gate-tests.sh: the shell tests of the release and test gates
 /// (verify-ios-trigger, ios-gate screenshots, perf-check, launch-check,
 /// release.sh's ZIP guard). Each builds temporary inputs, with stub
@@ -23,3 +25,5 @@ import Testing
         #expect(text.contains("gate-tests: all passed"))
     }
 }
+
+#endif
