@@ -143,4 +143,11 @@ import CedricCore
             func unload() {}
         }
     }
+
+    /// astra-01: "} else {" put the first "{" after the last "}" and trapped.
+    @Test func envelopeWithBracesInTheWrongOrderIsNotATurn() {
+        #expect(EnvelopeStreamParser.parse("} else {") == nil)
+        #expect(EnvelopeStreamParser.parse("}{") == nil)
+        #expect(EnvelopeStreamParser.parse("  }\n else {  ") == nil)
+    }
 }
