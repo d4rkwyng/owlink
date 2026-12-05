@@ -102,11 +102,17 @@ final class BinaryPlistSafetyTests: XCTestCase {
             let (doc, _) = try openedAnyway(data)
             let shared = try XCTUnwrap(try doc.shareBytes(doc.text), "length \(length)")
             XCTAssertEqual(shared, data, "length \(length): not the file's own bytes")
-            XCTAssertNotEqual(shared, try doc.serialized(doc.text), "length \(length): this is the decoded text")
             var format = PropertyListSerialization.PropertyListFormat.xml
             _ = try PropertyListSerialization.propertyList(from: shared, options: [], format: &format)
             XCTAssertEqual(format, .binary)
         }
+        // A plist whose bytes do not survive being text (a CR LF pair, bytes that are not UTF-8): the
+        // decoded text re-encoded is not the file, which is what Share used to send under its name.
+        let blob = Data([0x0D, 0x0A, 0x80, 0xFE, 0x0D, 0x41] + Array(repeating: 0x61, count: 9000))
+        let rough = try PropertyListSerialization.data(fromPropertyList: ["k": blob], format: .binary, options: 0)
+        let (roughDoc, _) = try openedAnyway(rough)
+        XCTAssertEqual(try roughDoc.shareBytes(roughDoc.text), rough)
+        XCTAssertNotEqual(try roughDoc.serialized(roughDoc.text), rough, "precondition: the decoded text is not the file")
         // An ordinary text document is unchanged: what Save writes.
         let text = TextDocument(fileURL: try writeTemp(Data("Owls\n".utf8)))
         try text.load(fromContents: Data("Owls\n".utf8), ofType: nil)
@@ -196,8 +202,10 @@ final class BinaryPlistSafetyTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = nav
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
         windows.append(window)
         let before = editor.textView.text
+        XCTAssertFalse(before?.isEmpty ?? true, "precondition: the editor holds the text")
         XCTAssertFalse(editor.reopen(with: .utf8))
         XCTAssertEqual(editor.textView.text, before)
     }
