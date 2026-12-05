@@ -87,7 +87,9 @@ public final class LocalAIOwlBridge {
     /// `apply` wins over an earlier one still waiting on model discovery.
     public func apply(_ new: LocalAISettings) async {
         let previous = settings
-        if new.enabled, previous.enabled, Self.sameEngine(previous, new) {
+        // Only a running provider is kept: with none (no model yet), the same
+        // settings again are a retry, e.g. after the first model download.
+        if new.enabled, previous.enabled, scheduler != nil, Self.sameEngine(previous, new) {
             settings = new
             if let sched = scheduler { await sched.updateConfig(Self.schedulerConfig(new)) }
             if new.loadModelAtLaunch, !previous.loadModelAtLaunch { preloadIfWanted() }
