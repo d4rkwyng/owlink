@@ -40,15 +40,34 @@ ios_tests_needed() {
     if [ "$mb" = "$head" ]; then
         echo "needed: HEAD is on $base (nothing to diff against)"; return 0
     fi
-    if ! files="$(git diff --name-only "$base...HEAD" 2>/dev/null)"; then
-        echo "needed: git diff against $base failed"; return 0
+    # --no-renames: a rename lists BOTH paths (default rename detection lists
+    # only the destination, so moving a file out of ios/ was invisible).
+    # -z with core.quotepath=false: raw NUL-separated paths, never git's
+    # quoted form ("ios/caf\303\251.swift"), which fails every prefix test.
+    # The diff goes through a file, not a pipe, so its status is checked.
+    local tmp n=0 lp
+    tmp="$(mktemp)" || { echo "needed: mktemp failed"; return 0; }
+    if ! git -c core.quotepath=false diff --no-renames --name-only -z "$base...HEAD" > "$tmp" 2>/dev/null; then
+        rm -f "$tmp"; echo "needed: git diff against $base failed"; return 0
     fi
-    while IFS= read -r f; do
-        [ -n "$f" ] || continue
+    while IFS= read -r -d '' f; do
+        n=$((n + 1))
+        # Uncertain: an empty name, or a name still in git's quoted form.
+        case "$f" in
+            ""|\"*) rm -f "$tmp"; echo "needed: unparseable path in the diff ($f)"; return 0;;
+        esac
+        # Lowercased for the prefix test: a case-insensitive volume maps Ios/ to ios/.
+        lp="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
         for p in "${IOS_TEST_PREFIXES[@]}" ${IOS_TEST_TESTS_PREFIXES[@]+"${IOS_TEST_TESTS_PREFIXES[@]}"}; do
-            case "$f" in "$p"*) echo "needed: $f changed"; return 0;; esac
+            p="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
+            case "$lp" in "$p"*) rm -f "$tmp"; echo "needed: $f changed"; return 0;; esac
         done
-    done <<< "$files"
+    done < "$tmp"
+    # Bytes but no complete NUL-terminated name: not parseable.
+    if [ "$n" = 0 ] && [ -s "$tmp" ]; then
+        rm -f "$tmp"; echo "needed: diff output could not be parsed"; return 0
+    fi
+    rm -f "$tmp"
     echo "not-needed: no iOS-compiled path changed against $base"
     return 1
 }
