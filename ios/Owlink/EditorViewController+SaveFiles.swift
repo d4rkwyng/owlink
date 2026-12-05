@@ -590,23 +590,32 @@ extension EditorViewController {
     }
 
     /// The Keep Mine / Use Theirs alert (the editor is locked until one is
-    /// chosen) can't go over another alert: UIKit refuses it and nothing
-    /// retries. Go to Line is dismissed for it (the number can be typed
-    /// again); any other alert is waited for, up to about ten seconds.
+    /// chosen) went to the editor's navigation controller, which was
+    /// already presenting the Go to Line alert: UIKit refused it and
+    /// nothing retried. It now goes on top of whatever is up, Go to Line
+    /// included (that one stays under it, and Cancel closes it). Any other
+    /// alert is waited for, up to about ten seconds. If UIKit still did
+    /// not take it, Go to Line is dismissed and it is tried again.
     func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40) {
-        guard !closing else { return }
-        let host = sheetPresenter()
-        if let up = host.presentedViewController, !up.isBeingDismissed, up is UIAlertController {
-            if up is GoToLineAlertController {
-                up.dismiss(animated: false) { [weak self] in self?.presentWhenFree(alert, triesLeft: triesLeft) }
-            } else if triesLeft > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
-                }
+        guard !closing, alert.presentingViewController == nil else { return }
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        if top is UIAlertController, !(top is GoToLineAlertController) {
+            guard triesLeft > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
             }
             return
         }
-        present(alert, animated: true)
+        top.present(alert, animated: true)
+        guard top is GoToLineAlertController, triesLeft > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak top] in
+            guard let self, !self.closing, alert.presentingViewController == nil else { return }
+            top?.dismiss(animated: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.presentWhenFree(alert, triesLeft: triesLeft - 10)
+            }
+        }
     }
 
     private func endConflict() {

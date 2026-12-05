@@ -19,6 +19,13 @@ final class ExternalChangeOverGoToLineTests: XCTestCase {
         while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
+    /// The topmost alert shown over `nav` (Go to Line may be under it).
+    private func topAlert(_ nav: UIViewController) -> UIAlertController? {
+        var top: UIViewController = nav
+        while let next = top.presentedViewController { top = next }
+        return top as? UIAlertController
+    }
+
     func testTheChangedElsewhereAlertAppearsEvenWithGoToLineOpen() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         try Data("one\ntwo\nthree\n".utf8).write(to: url)
@@ -48,13 +55,34 @@ final class ExternalChangeOverGoToLineTests: XCTestCase {
         spin { reverted != nil }
         XCTAssertTrue(doc.externalChangePending)
 
-        spin { (nav.presentedViewController as? UIAlertController)?.title?.contains("was changed somewhere else") == true }
-        let shown = nav.presentedViewController as? UIAlertController
-        XCTAssertEqual(shown?.title?.contains("was changed somewhere else"), true, "Keep Mine / Use Theirs is shown: \(String(describing: shown?.title))")
+        spin { self.topAlert(nav)?.title?.contains("was changed somewhere else") == true }
+        let shown = topAlert(nav)
+        XCTAssertEqual(shown?.title?.contains("was changed somewhere else"), true,
+                       "Keep Mine / Use Theirs is shown: \(String(describing: shown?.title)); editable=\(editor.textView.isEditable) pending=\(doc.externalChangePending) closing=\(editor.closing)")
         XCTAssertEqual(shown?.actions.map(\.title), ["Keep Mine", "Use Theirs"])
         var closed = false
         shown?.dismiss(animated: false)
         doc.close { _ in closed = true }
         spin { closed }
+    }
+
+    /// The alert-after-alert step alone: presenting over Go to Line shows it on top.
+    func testPresentWhenFreeReplacesGoToLine() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("one\n".utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let nav = UINavigationController(rootViewController: editor)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        editor.goToLine()
+        spin { nav.presentedViewController is UIAlertController }
+        XCTAssertEqual((nav.presentedViewController as? UIAlertController)?.title, "Go to Line")
+        editor.presentWhenFree(UIAlertController(title: "Other alert", message: nil, preferredStyle: .alert))
+        spin { self.topAlert(nav)?.title == "Other alert" }
+        XCTAssertEqual(topAlert(nav)?.title, "Other alert")
     }
 }
