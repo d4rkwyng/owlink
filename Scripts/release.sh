@@ -226,6 +226,18 @@ if [ $APPCAST = 1 ]; then
     done
 fi
 
+# 0b. Without --appcast: this run rewrites $ZIP (the ad-hoc / --skip-notarize
+#     path does `rm -f "$ZIP"` and re-zips the same name), so it must not do
+#     that to a ZIP a prepared dist/appcast.xml already describes: that feed's
+#     enclosure signature and length cover the old bytes, and Sparkle would
+#     reject the pair (or a test build would ship to direct downloaders).
+#     Refused before anything is built; a feed that can't be read refuses too.
+if [ $APPCAST = 0 ] && [ -f dist/appcast.xml ] && [ -e "$ZIP" ]; then
+    have=$(Scripts/appcast-versions.sh dist/appcast.xml "${CEDRIC_VERSION:-$SOURCE_VERSION}") \
+        || fail "dist/appcast.xml can't be checked for version ${CEDRIC_VERSION:-$SOURCE_VERSION}, and $ZIP exists: refusing to overwrite a ZIP a prepared appcast may describe; nothing was built (move dist/appcast.xml aside if it is stale)"
+    [ "$have" = 0 ] || fail "dist/appcast.xml is a prepared appcast with an item for ${CEDRIC_VERSION:-$SOURCE_VERSION} and $ZIP exists: this run would overwrite the ZIP its signature covers; nothing was built and $ZIP and the feed are as they were (move one aside, or bump the version, to build a test copy)"
+fi
+
 # 1. Signing identity.
 ID=${CEDRIC_SIGN_ID:-}
 if [ -z "$ID" ]; then

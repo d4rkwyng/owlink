@@ -1,0 +1,57 @@
+#!/bin/bash
+# Scripts/release-zip-check.sh: checks that Scripts/release.sh will not rewrite
+# the ZIP a prepared signed appcast describes (AJ-02). In a temporary copy of
+# the scripts (so the real dist/ is never touched) it runs
+# `release.sh --dry-run --skip-notarize` with an ad-hoc identity: with a
+# dist/appcast.xml that has an item for the version and dist/Owlink-<v>.zip
+# present, it must refuse (exit 1, ZIP untouched); with no appcast, an appcast
+# for another version, or no ZIP yet, it must go on past that check.
+#
+# OWLINK_SCRIPTS_ROOT=<dir> points the check at another checkout, to show it
+# failing against the unfixed script.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${OWLINK_SCRIPTS_ROOT:-$(cd "$here/.." && pwd)}"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+fails=0
+want() { # name want-rc got-rc
+    if [ "$3" = "$2" ]; then echo "ok   $1 (exit $3)"; else echo "FAIL $1 (exit $3, want $2)"; fails=$((fails+1)); fi
+}
+mkdir -p "$tmp/Sources/CedricCore"; cp -R "$ROOT/Scripts" "$tmp/Scripts"; cp "$ROOT/Sources/CedricCore/Version.swift" "$tmp/Sources/CedricCore/"
+V=$(awk -F'"' '/static let source = "/ { print $2; exit }' "$tmp/Sources/CedricCore/Version.swift")
+[ -n "$V" ] || { echo "FAIL no version in Version.swift"; exit 1; }
+feed() { # file version
+    cat > "$1" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Owlink</title>
+<item><title>$2</title><sparkle:version>$2</sparkle:version><sparkle:shortVersionString>$2</sparkle:shortVersionString>
+<enclosure url="https://example.invalid/Owlink-$2.zip" length="5" type="application/octet-stream" sparkle:edSignature="AAAA"/></item>
+</channel></rss>
+XML
+}
+run() { # name want-rc : release.sh --dry-run --skip-notarize with an ad-hoc identity, in the temp copy
+    local out rc
+    out="$(cd "$tmp" && CEDRIC_SIGN_ID=- CEDRIC_VERSION="$V" Scripts/release.sh --dry-run --skip-notarize --skip-launch-check 2>&1)"; rc=$?
+    echo "$out" | awk '/release.sh:|Version:/ { print "       | " $0 }' | head -3
+    LAST_OUT="$out"
+    [ "$rc" != 0 ] && rc=1
+    want "$1" "$2" "$rc"
+}
+reset() { rm -rf "$tmp/dist"; mkdir -p "$tmp/dist"; }
+zip="$tmp/dist/Owlink-$V.zip"
+
+reset; echo "signed bytes" > "$zip"; feed "$tmp/dist/appcast.xml" "$V"
+run "AJ-02 prepared appcast for $V + its ZIP present -> refused" 1
+grep -q "prepared appcast" <<<"$LAST_OUT" || { echo "FAIL the refusal does not say why"; fails=$((fails+1)); }
+[ "$(cat "$zip")" = "signed bytes" ] || { echo "FAIL the ZIP was touched"; fails=$((fails+1)); }
+
+reset; echo "signed bytes" > "$zip"; echo "<not xml" > "$tmp/dist/appcast.xml"
+run "AJ-02 appcast present but unreadable + ZIP present -> refused (fail closed)" 1
+
+reset; echo "old test zip" > "$zip"
+run "happy: ZIP present, no prepared appcast -> goes on" 0
+reset; echo "signed bytes" > "$zip"; feed "$tmp/dist/appcast.xml" "0.0.1-other"
+run "happy: appcast lists another version only -> goes on" 0
+reset; feed "$tmp/dist/appcast.xml" "$V"
+run "happy: appcast for $V but no ZIP yet -> goes on" 0
+exit $fails
