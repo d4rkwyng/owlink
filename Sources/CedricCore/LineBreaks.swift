@@ -156,6 +156,26 @@ public struct LineBreaks: Sendable, Equatable {
         return true
     }
 
+    /// Whether replacing each of `old` with the same-index `new` (Replace
+    /// All's matches, inside one span edit) keeps every break: each pair
+    /// has as many "\n" as the other, so the nth break of the span before
+    /// is the nth after and keeps its kind (`kinds`, `place`). Text between
+    /// the matches is untouched.
+    public static func keepsBreaks(old: [NSString], new: [NSString]) -> Bool {
+        guard old.count == new.count else { return false }
+        func newlines(_ s: NSString) -> Int {
+            var n = 0, at = 0
+            while at < s.length {
+                let r = s.range(of: "\n", options: .literal, range: NSRange(location: at, length: s.length - at))
+                guard r.location != NSNotFound else { break }
+                n += 1
+                at = NSMaxRange(r)
+            }
+            return n
+        }
+        return zip(old, new).allSatisfy { newlines($0) == newlines($1) }
+    }
+
     /// How each "\n" in `range` of `text` (the text before an edit) is
     /// written, in order.
     public func kinds(in range: NSRange, of text: NSString) -> [LineEnding] {
