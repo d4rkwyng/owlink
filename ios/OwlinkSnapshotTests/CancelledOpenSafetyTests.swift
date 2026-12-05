@@ -56,6 +56,20 @@ final class CancelledOpenSafetyTests: XCTestCase {
         XCTAssertTrue(done(), "timed out: \(what)")
     }
 
+    /// `close` on a document that never opened (a cancelled read) is not
+    /// guaranteed to call its completion handler, so this waits for it up to
+    /// 3 s without requiring it, then lets any save a close might have
+    /// queued run. Returns whether the handler was called.
+    @discardableResult
+    private func closeAndSettle(_ doc: TextDocument) -> Bool {
+        var closed: Bool?
+        doc.close { closed = $0 }
+        let end = Date().addingTimeInterval(3)
+        while closed == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        return closed != nil
+    }
+
     /// Opens `url` with a LoadProgress cancelled once `cancelAtBytes` have been read.
     private func openCancelled(_ url: URL, cancelAtBytes: Int) -> (TextDocument, Bool, LoadProgress) {
         let doc = TextDocument(fileURL: url)
@@ -84,11 +98,7 @@ final class CancelledOpenSafetyTests: XCTestCase {
         let before = try fingerprint(url)
         let (doc, _, _) = openCancelled(url, cancelAtBytes: LoadProgress.readChunk)
         XCTAssertFalse(doc.hasUnsavedChanges)
-        var closed: Bool?
-        doc.close { closed = $0 }
-        wait("close to finish") { closed != nil }
-        // Let any save the close might have queued run.
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        closeAndSettle(doc)
         let after = try fingerprint(url)
         XCTAssertEqual(after.size, before.size, "size changed")
         XCTAssertEqual(after.mtimeSec, before.mtimeSec, "mtime changed")
@@ -119,10 +129,7 @@ final class CancelledOpenSafetyTests: XCTestCase {
         XCTAssertFalse(ok)
         XCTAssertFalse(doc.hasUnsavedChanges)
         XCTAssertEqual(doc.text, "")
-        var closed: Bool?
-        doc.close { closed = $0 }
-        wait("close to finish") { closed != nil }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        closeAndSettle(doc)
         XCTAssertTrue(try fingerprint(url) == before)
     }
 
