@@ -149,7 +149,11 @@ for run in $(seq 1 "$RUNS"); do
         quit=0
         for _ in 1 2 3 4 5 6 7 8; do kill -0 "$pid" 2>/dev/null || { quit=1; break; }; sleep 1; done
         if [ $quit = 0 ]; then status="did not quit on a Quit event (a prompt?)"; kill -9 "$pid" 2>/dev/null || true; alive=0; fi
-        wait "$pid" 2>/dev/null || true
+        # The exit status after the Quit counts: a non-zero exit (a crash on
+        # the way out, a failed shutdown) is a FAIL, not "quit cleanly".
+        qrc=0
+        wait "$pid" 2>/dev/null || qrc=$?
+        if [ $alive = 1 ] && [ "$qrc" != 0 ]; then status="exited $qrc after the Quit event"; alive=0; fi
     else
         wait "$pid" && status="exited 0" || status="exited $?"
     fi
