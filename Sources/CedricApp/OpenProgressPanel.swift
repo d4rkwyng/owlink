@@ -100,7 +100,7 @@ import CedricCore
     func refresh() {
         let phase = progress.phase
         if progress.isCancelled {
-            status.stringValue = String(localized: "Cancelling…")
+            status.stringValue = String(localized: "Canceling…")
             cancelButton.isEnabled = false
         } else {
             status.stringValue = LoadProgress.statusText(phase: phase, done: progress.bytesDone, total: progress.bytesTotal)

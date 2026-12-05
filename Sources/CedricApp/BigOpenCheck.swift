@@ -317,7 +317,7 @@ extension DevChecks {
                 expect(panel.canCancelForChecks, "Cancel is there")
                 expect(!app.tabs.contains { $0.doc.fileURL?.standardizedFileURL == url4.standardizedFileURL }, "…and there is no tab behind it")
                 panel.cancel()
-                expect(!panel.canCancelForChecks && panel.statusForChecks == "Cancelling…" && panel.progress.isCancelled, "Cancel is taken: it says so")
+                expect(!panel.canCancelForChecks && panel.statusForChecks == "Canceling…" && panel.progress.isCancelled, "Cancel is taken: it says so")
                 release.signal()
             },
             { next in waitForAll(next) },
