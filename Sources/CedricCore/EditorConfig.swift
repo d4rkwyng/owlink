@@ -85,6 +85,14 @@ public enum EditorConfig {
         return re.firstMatch(in: path, range: NSRange(location: 0, length: (path as NSString).length)) != nil
     }
 
+    /// Whether `a...b` (a <= b) has fewer than 1000 steps. The subtraction
+    /// is overflow-safe: a file's `{-9223372036854775808..9223372036854775807}`
+    /// trapped the app (Astra round 2, item 23).
+    static func spanBelowLimit(_ a: Int, _ b: Int) -> Bool {
+        let (span, overflow) = b.subtractingReportingOverflow(a)
+        return !overflow && span < 1000
+    }
+
     static func regex(_ g: String) -> String {
         let c = Array(g)
         var out = "", i = 0, braces = 0
@@ -112,7 +120,7 @@ public enum EditorConfig {
                 if let close = c[(i + 1)...].firstIndex(of: "}") {
                     let body = String(c[(i + 1)..<close])
                     let range = body.components(separatedBy: "..")
-                    if range.count == 2, let a = Int(range[0]), let b = Int(range[1]), a <= b, b - a < 1000 {
+                    if range.count == 2, let a = Int(range[0]), let b = Int(range[1]), a <= b, Self.spanBelowLimit(a, b) {
                         out += "(?:" + (a...b).map(String.init).joined(separator: "|") + ")"
                         i = close + 1
                         continue
