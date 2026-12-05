@@ -387,6 +387,9 @@ extension EditorViewController {
         let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                                  mixedLineEndings: decoded.mixedLineEndings))
         if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
+        // The version's own breaks: the flag alone wrote every break as the
+        // most common kind (astra-11).
+        document.adoptLineBreaks(decoded.mixedLineEndings ? decoded.lineBreaks : nil)
         toast(String(localized: "Restored the previous version. Undo brings back the text before it."))
     }
 

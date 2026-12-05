@@ -170,6 +170,13 @@ final class TextDocument: UIDocument {
         return bytesForReopen()
     }
 
+    /// A version put in place of the whole text (Restore Previous Version):
+    /// its own mixed line endings, which the replacement just dropped with
+    /// the old text's. Nil when it has none.
+    func adoptLineBreaks(_ breaks: LineBreaks?) {
+        lineBreaks = breaks
+    }
+
     /// Keep mixed endings lined up with an edit (`LineBreaks.replace`).
     /// Returns the breaks the edit took out of `old` (empty with no mixed
     /// endings), for Undo and Redo to put back (`restoreLineBreaks`).
