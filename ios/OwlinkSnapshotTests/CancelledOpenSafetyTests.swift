@@ -166,6 +166,7 @@ final class CancelledOpenSafetyTests: XCTestCase {
         XCTAssertTrue(try fingerprint(url) == before)
     }
 
+    #if DEBUG
     func testTheOpenPaceFlagIsHonoredOnlyWhenEnabled() {
         XCTAssertEqual(TestLaunch.openPace(arguments: ["-OwlinkOpenPaceMs", "150"], enabled: true), 0.15, accuracy: 1e-9)
         XCTAssertEqual(TestLaunch.openPace(arguments: ["-OwlinkOpenPaceMs", "150"], enabled: false), 0)
@@ -185,4 +186,5 @@ final class CancelledOpenSafetyTests: XCTestCase {
         XCTAssertNil(TestLaunch.bigFileMegabytes(arguments: ["-OwlinkMakeBigFile", "0"]))
         XCTAssertNil(TestLaunch.bigFileMegabytes(arguments: ["-OwlinkMakeBigFile"]))
     }
+    #endif
 }

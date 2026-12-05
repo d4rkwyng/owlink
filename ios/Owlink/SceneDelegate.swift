@@ -213,7 +213,9 @@ enum TestLaunch {
             return document
         }
         let url = docs.appendingPathComponent(name)
+        #if DEBUG
         if let megabytes = bigFileMegabytes(arguments: args) { makeBigFile(at: url, megabytes: megabytes) }
+        #endif
         if !fm.fileExists(atPath: url.path), let sample {
             // Dated as the bundle's sample (as `copyItem` did), so the
             // recovery offer for this document is as it was.
@@ -225,6 +227,7 @@ enum TestLaunch {
         return fm.fileExists(atPath: url.path) ? url : nil
     }
 
+    #if DEBUG
     /// `-OwlinkMakeBigFile <megabytes>` (with `-OwlinkOpen <name>`): Documents/<name>
     /// is made as that many megabytes of text if nothing is there (UI tests of
     /// the big-file notice). Whatever is there already is never touched.
@@ -270,6 +273,7 @@ enum TestLaunch {
               let ms = Double(args[i + 1]), ms > 0 else { return 0 }
         return ms / 1000
     }
+    #endif
 
     /// Whether `-OwlinkFreshSample` has been acted on in this process.
     @MainActor private(set) static var freshSampleConsumed = false
@@ -751,7 +755,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         }
         // A big file: a notice with progress and Cancel while it is read.
         let sheet = OpenProgressSheet.make(for: url)
+        #if DEBUG
         sheet?.progress.pauseAfterChunkForChecks = TestLaunch.openPace()
+        #endif
         sheet?.show(over: self)
         let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
             if case .cancelled = outcome { finishReopen(false); return }
