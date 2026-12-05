@@ -213,6 +213,7 @@ enum TestLaunch {
             return document
         }
         let url = docs.appendingPathComponent(name)
+        if let megabytes = bigFileMegabytes(arguments: args) { makeBigFile(at: url, megabytes: megabytes) }
         if !fm.fileExists(atPath: url.path), let sample {
             // Dated as the bundle's sample (as `copyItem` did), so the
             // recovery offer for this document is as it was.
@@ -222,6 +223,52 @@ enum TestLaunch {
             if place(sample, named: name, in: docs, isolated: false, date: date).outcome == .failed { return nil }
         }
         return fm.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// `-OwlinkMakeBigFile <megabytes>` (with `-OwlinkOpen <name>`): Documents/<name>
+    /// is made as that many megabytes of text if nothing is there (UI tests of
+    /// the big-file notice). Whatever is there already is never touched.
+    static func bigFileMegabytes(arguments args: [String]) -> Int? {
+        guard let i = args.firstIndex(of: "-OwlinkMakeBigFile"), i + 1 < args.count,
+              let n = Int(args[i + 1]), n > 0, n <= 2048 else { return nil }
+        return n
+    }
+
+    /// Text lines to `megabytes` MB (decimal), created with O_EXCL: never over an existing file.
+    @discardableResult
+    static func makeBigFile(at url: URL, megabytes: Int) -> Bool {
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var chunk = Data()
+        var n = 0
+        while chunk.count < 1_000_000 {
+            chunk.append(Data("line \(n): the quick brown owl jumps over the lazy dog, again and again\n".utf8))
+            n += 1
+        }
+        for _ in 0..<megabytes {
+            let ok = chunk.withUnsafeBytes { raw -> Bool in
+                var off = 0
+                while off < raw.count {
+                    let w = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
+                    if w <= 0 { return false }
+                    off += w
+                }
+                return true
+            }
+            if !ok { return false }
+        }
+        return true
+    }
+
+    /// `-OwlinkOpenPaceMs <ms>`: seconds a big file's read waits after each chunk, so a
+    /// UI test can see the notice and press Cancel mid-read. Debug builds only (like the
+    /// Mac's CEDRIC_OPEN_PACE_MS); zero in a release build.
+    static func openPace(arguments args: [String] = ProcessInfo.processInfo.arguments,
+                         enabled: Bool = TestLaunch.enabled) -> TimeInterval {
+        guard enabled, let i = args.firstIndex(of: "-OwlinkOpenPaceMs"), i + 1 < args.count,
+              let ms = Double(args[i + 1]), ms > 0 else { return 0 }
+        return ms / 1000
     }
 
     /// Whether `-OwlinkFreshSample` has been acted on in this process.
@@ -704,6 +751,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         }
         // A big file: a notice with progress and Cancel while it is read.
         let sheet = OpenProgressSheet.make(for: url)
+        sheet?.progress.pauseAfterChunkForChecks = TestLaunch.openPace()
         sheet?.show(over: self)
         let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
             if case .cancelled = outcome { finishReopen(false); return }
