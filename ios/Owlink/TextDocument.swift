@@ -58,6 +58,9 @@ final class TextDocument: UIDocument {
     var language = LanguageChoice()
     /// Allows opening a file that looks binary (asked once).
     var openBinaryAnyway = false
+    /// The last open was refused as binary because the bytes start with `bplist00`
+    /// (a binary property list, or a text file that merely starts that way).
+    private(set) var refusedAsBinaryPlist = false
     /// Called on the main queue after the file was (re)read from disk.
     var onReload: (() -> Void)?
     /// Called on the main queue when the file changed on disk while there
@@ -157,6 +160,16 @@ final class TextDocument: UIDocument {
         return data
     }
 
+    /// What Share… sends. A document opened as text though it looks binary
+    /// (`openBinaryAnyway`, read-only) holds only a lossy decoding of its
+    /// file, so it shares the file's own bytes, never that text: a copy
+    /// named `x.plist` always is the real property list. Nil when the
+    /// file can't be read again. Any other document: what Save writes.
+    func shareBytes(_ text: String) throws -> Data? {
+        guard openBinaryAnyway else { return try serialized(text) }
+        return bytesForReopen()
+    }
+
     /// Keep mixed endings lined up with an edit (`LineBreaks.replace`).
     /// Returns the breaks the edit took out of `old` (empty with no mixed
     /// endings), for Undo and Redo to put back (`restoreLineBreaks`).
@@ -208,7 +221,11 @@ final class TextDocument: UIDocument {
         // it to XML (the Mac does, in DocumentRead), so a plist whose first 8 KB happens to hold no
         // NUL or control byte (one long string) must not pass as text and be saved back over the file.
         let isBinaryPlist = PlistFile.isBinaryPlist(data.prefix(PlistFile.magic.count))
-        if (decoded.looksBinary || isBinaryPlist) && !openBinaryAnyway { throw OpenError.binary }
+        refusedAsBinaryPlist = false
+        if (decoded.looksBinary || isBinaryPlist) && !openBinaryAnyway {
+            refusedAsBinaryPlist = isBinaryPlist
+            throw OpenError.binary
+        }
         // The bytes as first opened (not on a reload after a change elsewhere).
         if openedCopy == nil { openedCopy = SaveSafetyStores.revert.keep(data, id: openedCopyID) }
         bytesOnDisk = data.count <= SafetyCopyStore.maxBytes ? data : nil

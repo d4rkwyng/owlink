@@ -702,20 +702,28 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             }
             return
         }
-        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: !reopening) { [weak self] outcome in
+        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true) { [weak self] outcome in
             guard let self else {
                 if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
                 finishReopen(false)
                 return
             }
             guard case .opened(let doc) = outcome else {
-                if reopening { finishReopen(false); return }
+                // A reopen at launch stays quiet when it just fails, but not
+                // for a file Owlink refuses as binary: say why it didn't come back.
+                if reopening {
+                    finishReopen(false)
+                    guard case .binary = outcome else { return }
+                }
                 switch outcome {
-                case .binary:
-                    let a = UIAlertController(title: String(localized: "This looks like a binary file"),
-                                              message: String(localized: "Open it as text anyway? Saving it may damage it."), preferredStyle: .alert)
+                case .binary(let plist):
+                    let name = url.lastPathComponent
+                    let a = UIAlertController(
+                        title: plist ? String(localized: "“\(name)” is a binary property list")
+                                     : String(localized: "This looks like a binary file"),
+                        message: DocumentOpening.binaryAlertMessage(plist: plist, reopening: reopening), preferredStyle: .alert)
                     a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-                    a.addAction(UIAlertAction(title: String(localized: "Open as Text"), style: .destructive) { _ in
+                    a.addAction(UIAlertAction(title: String(localized: "Open as Text"), style: .default) { _ in
                         self.presentDocument(at: url, binaryOK: true, recovered: recovered, expecting: expecting)
                     })
                     self.present(a, animated: true)
@@ -775,7 +783,8 @@ enum DocumentOpening {
     enum Outcome {
         case opened(TextDocument)
         /// It looks binary: the browser asks before opening it as text.
-        case binary
+        /// `plist`: the bytes start with `bplist00` (a binary property list).
+        case binary(plist: Bool)
         /// A linked note that is no longer the file it was checked to be.
         case refused(String)
         case failed
@@ -783,6 +792,19 @@ enum DocumentOpening {
 
     /// Tests: each outcome, as it is handed to the browser.
     static var outcomeForTests: ((URL, Outcome) -> Void)?
+
+    /// The binary-file alert's body. Opening it shows it as read-only text
+    /// and never saves over it (a save is refused), so the choice is only
+    /// whether to look at it.
+    static func binaryAlertMessage(plist: Bool, reopening: Bool) -> String {
+        var message = plist
+            ? String(localized: "Owlink doesn’t edit binary property lists as text. It can show the raw bytes as read-only text; the file is never saved over, and Share sends the file itself. (A text file that begins with “bplist00” is treated the same way.)")
+            : String(localized: "Owlink can show it as read-only text. The file is never saved over, and Share sends the file itself.")
+        if reopening {
+            message = String(localized: "It was open when you last quit, so it wasn’t reopened automatically.") + " " + message
+        }
+        return message
+    }
 
     /// Opens `url` (`expecting`: see `TextDocument.linkedNote`). A
     /// failure is told apart by what the document's own read found
@@ -802,7 +824,7 @@ enum DocumentOpening {
             case let e as TextDocument.LinkedNoteError:
                 done(.refused(e.localizedDescription))
             case TextDocument.OpenError.binary? where offerBinary && !binaryOK:
-                done(.binary)
+                done(.binary(plist: doc.refusedAsBinaryPlist))
             default:
                 done(.failed)
             }
