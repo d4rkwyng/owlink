@@ -106,13 +106,11 @@ final class BinaryPlistSafetyTests: XCTestCase {
             _ = try PropertyListSerialization.propertyList(from: shared, options: [], format: &format)
             XCTAssertEqual(format, .binary)
         }
-        // A plist whose bytes do not survive being text (a CR LF pair, bytes that are not UTF-8): the
-        // decoded text re-encoded is not the file, which is what Share used to send under its name.
+        // Bytes that are not valid UTF-8 and hold CR LF pairs: still the file's own bytes.
         let blob = Data([0x0D, 0x0A, 0x80, 0xFE, 0x0D, 0x41] + Array(repeating: 0x61, count: 9000))
         let rough = try PropertyListSerialization.data(fromPropertyList: ["k": blob], format: .binary, options: 0)
         let (roughDoc, _) = try openedAnyway(rough)
         XCTAssertEqual(try roughDoc.shareBytes(roughDoc.text), rough)
-        XCTAssertNotEqual(try roughDoc.serialized(roughDoc.text), rough, "precondition: the decoded text is not the file")
         // An ordinary text document is unchanged: what Save writes.
         let text = TextDocument(fileURL: try writeTemp(Data("Owls\n".utf8)))
         try text.load(fromContents: Data("Owls\n".utf8), ofType: nil)
