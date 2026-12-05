@@ -29,13 +29,22 @@ extension EditorViewController {
         case .close:
             finishClose(saveFirst: false)
         case .ask:
+            // While the alert is up nothing autosaves: Save Automatically may be
+            // switched on meanwhile, and Don't Save must not write the edits.
+            document.autosaveSuspended = true
             let a = UIAlertController(title: String(localized: "Save the changes to \(document.displayName)?"),
                                       message: String(localized: "If you don’t save, your changes are lost."), preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in self?.finishClose(saveFirst: true) })
+            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in
+                self?.document.autosaveSuspended = false
+                self?.finishClose(saveFirst: true)
+            })
             a.addAction(UIAlertAction(title: String(localized: "Don’t Save"), style: .destructive) { [weak self] _ in
                 self?.finishClose(saveFirst: false, discarding: true)
             })
-            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
+                self?.document.autosaveSuspended = false
+                self?.afterClose = nil
+            })
             a.preferredAction = a.actions.first
             // Over a sheet the editor shows (Ask Cedric, Settings), if any.
             sheetPresenter().present(a, animated: true)
@@ -49,6 +58,12 @@ extension EditorViewController {
                 if ok { self.finishClose(saveFirst: false) } else { self.saveFailed(nil) }
             }
             return
+        }
+        if discarding {
+            // The edits are thrown away before the close: nothing is left
+            // for UIDocument's close-time autosave to write.
+            document.autosaveSuspended = true
+            document.updateChangeCount(.cleared)
         }
         closing = true
         // Ask Cedric's conversation goes with the document.
