@@ -72,6 +72,11 @@ public final class LocalAIOwlBridge {
 
     public var isActive: Bool { scheduler != nil }
 
+    /// "Quiet for 1 hour" is on: no automatic context goes to the engine
+    /// (a LAN server would otherwise still receive the text). The app wires
+    /// this to the coordinator's quiet state. An asked-for check still runs.
+    public var isQuiet: () -> Bool = { false }
+
     /// Applies new settings. A change of only the schedule (the interval,
     /// automatic checks, the pause or the timeout) updates the running
     /// scheduler and leaves the provider in place, so an in-flight check
@@ -269,6 +274,8 @@ public final class LocalAIOwlBridge {
     public func contextChanged(_ context: OwlContext) {
         guard let s = scheduler, !paused, !largeDocuments.contains(context.documentID) else { return }
         guard wantsContext(for: context.documentID) else { return }
+        // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
+        guard !isQuiet() || asked.contains(context.documentID) else { return }
         Task { await s.contextChanged(context) }
     }
 
