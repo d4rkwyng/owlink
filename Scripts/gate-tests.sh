@@ -9,14 +9,16 @@
 #
 # Exit status: 0 when every test passed.
 set -u
-here="$(cd "$(dirname "$0")" && pwd)"
+here="${GATE_TESTS_DIR:-$(cd "$(dirname "$0")" && pwd)}"   # GATE_TESTS_DIR: only for gate-tests-check.sh
 bad=0
 # The gate tests by name, plus every script test that matches a script-test
 # pattern (prepush-hook-check.sh, verify-stamp-check.sh and verify-*-check.sh
 # arrive or exist on their own branches): a new one is picked up on landing.
 # Not the *-check.sh scripts that launch or measure the app (launch-check.sh,
 # perf-check.sh, ...): those are not script tests.
-tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check "
+# REQUIRED tests are listed explicitly: a missing or renamed one fails (bash cannot open it) instead of
+# silently dropping out of CI. The glob below only ADDS new ones.
+tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check verify-ios-trigger-check prepush-hook-check gate-tests-check "
 for f in "$here"/*-hook-check.sh "$here"/verify-*-check.sh; do
     [ -f "$f" ] || continue
     n="$(basename "$f" .sh)"
