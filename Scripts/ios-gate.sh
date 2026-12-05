@@ -249,29 +249,40 @@ esac
 
 # 3. Screenshots of the main screens (testGateScreenshots' attachments).
 
+# Fail closed: every device must export exactly GATE_SHOTS_PER_DEVICE images
+# (the gateShot calls in testGateScreenshots). A missing result bundle, a
+# failed export, a missing manifest or any other count fails the gate: zero
+# images must never read as "nothing changed".
+GATE_SHOTS_PER_DEVICE=$(grep -c '^[[:space:]]*gateShot("' "$REPO/ios/OwlinkUITests/OwlinkUITests.swift")
+SHOT_FAIL=0
+if [ "${GATE_SHOTS_PER_DEVICE:-0}" -lt 1 ]; then
+    echo "   SHOT FAIL: found no gateShot calls in OwlinkUITests.swift (expected count unknown)"
+    SHOT_FAIL=1
+fi
 for d in $DEVICES; do
     bundle=$RUN/$d-OwlinkUITests.xcresult
-    [ -d "$bundle" ] || continue
+    if [ ! -d "$bundle" ]; then
+        echo "   SHOT FAIL: $d: no result bundle $bundle, no screenshots"
+        SHOT_FAIL=1
+        continue
+    fi
     att=$RUN/$d-attachments
     mkdir -p "$att"
-    xcrun xcresulttool export attachments --path "$bundle" --output-path "$att" \
-        --test-id "OwlinkUITests/testGateScreenshots()" > /dev/null 2>&1
-    python3 -I - "$att" "$OUT" "$d" <<'EOF'
-import json, os, re, shutil, sys
-att, out, device = sys.argv[1:4]
-try:
-    manifest = json.load(open(os.path.join(att, "manifest.json")))
-except OSError:
-    sys.exit(0)
-for test in manifest:
-    for a in test.get("attachments", []):
-        m = re.match(r"gate-([A-Za-z0-9-]+?)(_\d+_[0-9A-F-]+)?\.png$", a.get("suggestedHumanReadableName", ""))
-        if m:
-            shutil.copyfile(os.path.join(att, a["exportedFileName"]), os.path.join(out, f"{device}-{m.group(1)}.png"))
-EOF
+    if ! xcrun xcresulttool export attachments --path "$bundle" --output-path "$att" \
+            --test-id "OwlinkUITests/testGateScreenshots()" > "$RUN/$d-export.log" 2>&1; then
+        echo "   SHOT FAIL: $d: xcresulttool export failed (see $RUN/$d-export.log)"
+        SHOT_FAIL=1
+        continue
+    fi
+    python3 -I "$REPO/Scripts/ios-gate-import.py" "$att" "$OUT" "$d" "$GATE_SHOTS_PER_DEVICE" || SHOT_FAIL=1
 done
 SHOT_COUNT=$(find "$OUT" -name '*.png' | wc -l | tr -d ' ')
 echo "== screenshots: $SHOT_COUNT in $OUT"
+EXPECTED_TOTAL=$(( ${GATE_SHOTS_PER_DEVICE:-0} * $(echo $DEVICES | wc -w | tr -d ' ') ))
+if [ "$(find "$OUT" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" -lt "$EXPECTED_TOTAL" ] || [ "$EXPECTED_TOTAL" -lt 1 ]; then
+    echo "   SHOT FAIL: fewer than the expected $EXPECTED_TOTAL screenshots in $OUT"
+    SHOT_FAIL=1
+fi
 
 # 4. Pixel diff against the previous build's folder (the newest other one).
 DIFF_RESULT="no previous build"
@@ -333,6 +344,10 @@ echo "screenshots: $OUT ($SHOT_COUNT)"
 echo "pixel diff: $DIFF_RESULT"
 if [ "$UNEXPECTED" != 0 ]; then
     echo "GATE FAIL: unexpected test or AXe failures (logs and result bundles in $RUN)"
+    exit 1
+fi
+if [ "$SHOT_FAIL" != 0 ]; then
+    echo "GATE FAIL: the gate screenshots were not all exported (see the SHOT FAIL lines above)"
     exit 1
 fi
 if [ -n "${GATE_DIFF_STRICT:-}" ] && [[ $DIFF_RESULT == FAIL* ]]; then
