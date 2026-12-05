@@ -316,6 +316,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         owl.onChange = { [weak self] in self?.showHint() }
         owl.onNote = { [weak self] note in self?.toast(note) }
+        owl.onReconsentNeeded = { [weak self] in self?.presentReconsent() }
         lastLineNumbersSetting = AppSettings.lineNumbers
         applySettings()
         loadText()
@@ -1774,6 +1775,33 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     var currentFormat: FormatChange.Format {
         .init(encoding: document.encoding, lineEnding: document.lineEnding, mixedLineEndings: document.mixedLineEndings)
+    }
+
+    /// The one-time prompt for automatic checks that were on under the old
+    /// notice (same wording as Settings, plus how to turn them on again).
+    /// Confirm records the notice and lets the check go; Not now leaves them
+    /// off for good (this notice version).
+    private func presentReconsent() {
+        guard view.window != nil, presentedViewController == nil,
+              let server = AIStore.load().consentServerName ?? LocalAISettings.load().consentServerName else {
+            owl.reconsentAnswered()
+            return
+        }
+        let a = UIAlertController(
+            title: LocalAISettings.consentTitle(server: server),
+            message: LocalAISettings.consentMessage(server: server) + "\n\n"
+                + LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric AI"),
+            preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Not now"), style: .cancel) { [weak self] _ in
+            LocalAISettings.declineReconsent(in: .standard)
+            self?.owl.reconsentAnswered()
+        })
+        a.addAction(UIAlertAction(title: String(localized: "Confirm"), style: .default) { [weak self] _ in
+            LocalAISettings.recordServerConsent(in: .standard)
+            self?.owl.reconsentAnswered()
+            self?.scheduleOwl()
+        })
+        present(a, animated: true)
     }
 
     private func confirmFormatChange(_ change: FormatChange, title: String, message: String) {

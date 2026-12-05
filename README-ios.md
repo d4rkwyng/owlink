@@ -493,7 +493,13 @@ what you're looking at (up to 8 KB; a short document is sent whole) goes to
 that server. The approval is stored as a notice version
 (`CedricServerAutomaticChecksConsentVersion`, the Mac's key; the old
 `CedricServerAutomaticChecksAcknowledged` Bool no longer counts); unconfirmed
-or confirmed under older wording, automatic checks stay off (`AIStore`). No AI
+or confirmed under older wording, automatic checks stay off (`AIStore`).
+If they were on under the old wording, the first automatic check that
+would send shows the notice once as an alert on the editor (Confirm lets
+that check go; Not now leaves them off, says to turn them back on in
+Settings › Cedric AI, and is remembered in
+`CedricServerAutomaticChecksConsentPromptShownVersion`, so it is not shown
+again for this wording). A fresh install never sees it. No AI
 hint is asked for an empty or near-empty document (`HintPrompt.hasEnoughText`).
 
 - **Apple Intelligence** (iOS 26 or later on a device that supports it,

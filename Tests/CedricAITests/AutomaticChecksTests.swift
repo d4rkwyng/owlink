@@ -136,6 +136,102 @@ import CedricCore
     @Test func theCurrentVersionIsPastTheFirstNotice() {
         #expect(LocalAISettings.currentServerConsentVersion >= 2)
     }
+
+    // MARK: One-time re-consent prompt
+
+    /// An upgraded install: automatic checks on for a server under the old
+    /// notice (the old Bool true, the setting on).
+    private func upgradedDefaults(backend: LocalAISettings.Backend = .ollama, enabled: Bool = true,
+                                  automatic: Bool = true) -> (UserDefaults, String) {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        d.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+        LocalAISettings(enabled: enabled, backend: backend, model: "m", automaticChecks: automatic).save(to: d)
+        return (d, suite)
+    }
+
+    @Test func oldBoolWithWouldBeSendsGivesExactlyOnePromptThenNoneAfterNotNow() {
+        let (d, suite) = upgradedDefaults()
+        defer { TestDefaults.remove(suite) }
+        var prompts = 0
+        for send in 1...5 {
+            if LocalAISettings.reconsentPromptNeeded(in: d) {
+                prompts += 1
+                #expect(send == 1)
+                LocalAISettings.declineReconsent(in: d)   // Not now
+            }
+        }
+        #expect(prompts == 1)
+        // Not now: automatic checks are off, the notice is not approved, and
+        // the Settings notice still shows on a later explicit toggle.
+        #expect(!LocalAISettings.load(from: d).automaticChecks)
+        #expect(d.integer(forKey: LocalAISettings.reconsentPromptShownVersionKey) == LocalAISettings.currentServerConsentVersion)
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d))
+        #expect(LocalAISettings.shouldShowAutomaticServerNotice(
+            backend: .ollama, automaticChecks: true, acknowledged: LocalAISettings.hasCurrentServerConsent(in: d)))
+    }
+
+    @Test func promptKeepsAskingUntilAnswered() {
+        let (d, suite) = upgradedDefaults()
+        defer { TestDefaults.remove(suite) }
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d))
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d), "no answer recorded yet: still due")
+    }
+
+    @Test func afterConfirmNoPromptAndTheSendProceeds() {
+        let (d, suite) = upgradedDefaults(backend: .lmStudio)
+        defer { TestDefaults.remove(suite) }
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d))
+        LocalAISettings.recordServerConsent(in: d)   // Confirm
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: d))
+        let loaded = LocalAISettings.load(from: d)
+            .applyingServerAutomaticAcknowledgement(LocalAISettings.hasCurrentServerConsent(in: d))
+        #expect(loaded.automaticChecks, "the check is no longer held off")
+    }
+
+    @Test func freshInstallNeverSeesThePrompt() {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        defer { TestDefaults.remove(suite) }
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: d), "nothing saved")
+        // A server picked and enabled: automatic checks default off for servers.
+        LocalAISettings(enabled: true, backend: .ollama, model: "m").save(to: d)
+        #expect(!LocalAISettings.load(from: d).automaticChecks)
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: d))
+    }
+
+    @Test func noPromptWhenVersionTwoIsStoredOrTheSettingsDontQualify() {
+        let (v2, s1) = upgradedDefaults()
+        defer { TestDefaults.remove(s1) }
+        LocalAISettings.recordServerConsent(in: v2)
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: v2))
+        let (autoOff, s2) = upgradedDefaults(automatic: false)
+        defer { TestDefaults.remove(s2) }
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: autoOff), "automatic checks off: nothing would send")
+        let (aiOff, s3) = upgradedDefaults(enabled: false)
+        defer { TestDefaults.remove(s3) }
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: aiOff))
+        for backend in [LocalAISettings.Backend.builtIn, .apple] {
+            let (d, s) = upgradedDefaults(backend: backend)
+            defer { TestDefaults.remove(s) }
+            #expect(!LocalAISettings.reconsentPromptNeeded(in: d), "\(backend): not a server")
+        }
+    }
+
+    @Test func promptShownForAnOlderVersionDoesNotSuppressTheCurrentOne() {
+        let (d, suite) = upgradedDefaults()
+        defer { TestDefaults.remove(suite) }
+        d.set(1, forKey: LocalAISettings.reconsentPromptShownVersionKey)
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d))
+    }
+
+    @Test func theSharedNoticeWordingIsExactAndThePromptNamesTheSettingsPath() {
+        let server = "Ollama at 192.168.1.20"
+        #expect(LocalAISettings.consentTitle(server: server) == "Allow automatic checks to send text to Ollama at 192.168.1.20?")
+        #expect(LocalAISettings.consentMessage(server: server) == "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to Ollama at 192.168.1.20 for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        #expect(LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric").contains("Settings › Cedric"))
+        let s = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://10.0.0.5:1234/v1"))
+        #expect(s.consentServerName == "the server at 10.0.0.5")
+        #expect(LocalAISettings(backend: .builtIn).consentServerName == nil)
+    }
 }
 
 @Suite struct ManualSchedulerTests {

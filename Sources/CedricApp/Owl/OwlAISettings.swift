@@ -483,17 +483,10 @@ final class AISettingsSection: NSObject {
     }
 
     private func showAutomaticServerNotice() {
-        let host = settings.baseURL.host ?? settings.baseURL.absoluteString
-        let server: String
-        switch settings.backend {
-        case .lmStudio: server = "LM Studio at \(host)"
-        case .ollama: server = "Ollama at \(host)"
-        case .custom: server = "the server at \(host)"
-        case .builtIn, .apple: return
-        }
+        guard let server = settings.consentServerName else { return }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Allow automatic checks to send text to \(server)?")
-        alert.informativeText = String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        alert.messageText = LocalAISettings.consentTitle(server: server)
+        alert.informativeText = LocalAISettings.consentMessage(server: server)
         alert.alertStyle = .informational
         alert.addButton(withTitle: String(localized: "Confirm"))
         alert.addButton(withTitle: String(localized: "Cancel"))

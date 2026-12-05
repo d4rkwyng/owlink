@@ -93,6 +93,64 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
     }
 
+    // MARK: One-time re-consent prompt
+
+    /// The notice version the one-time re-consent prompt was last shown for
+    /// (an Int; absent = never). "Not now" stores the current version here
+    /// so the prompt never comes back for it.
+    public static let reconsentPromptShownVersionKey = "CedricServerAutomaticChecksConsentPromptShownVersion"
+
+    /// Whether an automatic check that is about to send to a server must
+    /// first show the one-time re-consent prompt: the saved settings have
+    /// the AI and automatic checks on for a server (so they were on under
+    /// the old notice, whose approval no longer counts), the current notice
+    /// is not approved, and the prompt has not been shown for it. A fresh
+    /// install never has automatic checks on for a server, so it never asks.
+    public static func reconsentPromptNeeded(in defaults: UserDefaults) -> Bool {
+        guard !hasCurrentServerConsent(in: defaults),
+              defaults.integer(forKey: reconsentPromptShownVersionKey) < currentServerConsentVersion else { return false }
+        let saved = load(from: defaults, defaultBackend: .builtIn)
+        return saved.enabled && saved.backend.usesServer && saved.automaticChecks
+    }
+
+    /// "Not now": the prompt is spent for this notice version, and automatic
+    /// checks are saved as off (turning them on again in Settings shows the
+    /// Settings notice, as before).
+    public static func declineReconsent(in defaults: UserDefaults) {
+        var saved = load(from: defaults, defaultBackend: .builtIn)
+        saved.automaticChecks = false
+        saved.save(to: defaults)
+        defaults.set(currentServerConsentVersion, forKey: reconsentPromptShownVersionKey)
+    }
+
+    // MARK: Notice wording (shared by the Settings dialog and the prompt, Mac and iOS)
+
+    /// "LM Studio at host", "Ollama at host" or "the server at host"; nil for
+    /// engines without a server.
+    public var consentServerName: String? {
+        let host = baseURL.host ?? baseURL.absoluteString
+        switch backend {
+        case .lmStudio: return String(localized: "LM Studio at \(host)")
+        case .ollama: return String(localized: "Ollama at \(host)")
+        case .custom: return String(localized: "the server at \(host)")
+        case .builtIn, .apple: return nil
+        }
+    }
+
+    public static func consentTitle(server: String) -> String {
+        String(localized: "Allow automatic checks to send text to \(server)?")
+    }
+
+    public static func consentMessage(server: String) -> String {
+        String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+    }
+
+    /// Added under the notice in the one-time prompt. `settingsPath` is where
+    /// the checkbox is: "Settings › Cedric" on the Mac, "Settings › Cedric AI" on iOS.
+    public static func reconsentNote(settingsPath: String) -> String {
+        String(localized: "You had automatic checks on before this notice was reworded, so they are paused until you confirm. Not now leaves them off; turn them on again in \(settingsPath), under “Check automatically when I pause typing”.")
+    }
+
     /// Leaves unacknowledged automatic server checks off without changing saved settings.
     public func applyingServerAutomaticAcknowledgement(_ acknowledged: Bool) -> LocalAISettings {
         var settings = self

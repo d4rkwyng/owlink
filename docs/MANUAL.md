@@ -1285,7 +1285,11 @@ enable them, Cedric explains that the text around what you're looking at
 (up to 8 KB; a short document is sent whole) goes to the named server
 on your local network, not the cloud. If they were already on for a
 server, they stay off until that notice is confirmed again (the notice
-was reworded, so earlier confirmations no longer count). The existing Intel default remains
+was reworded, so earlier confirmations no longer count). The first time
+such a check would send after you update, Cedric shows the new notice once
+as a sheet on that document's window: **Confirm** lets the check go,
+**Not now** leaves automatic checks off (turn them back on in Settings ›
+Cedric) and the sheet does not return for this wording. The existing Intel default remains
 off for on-device engines so typing stays fast; click the owl and choose
 **Ask AI Now**, or turn on "Check automatically when I pause typing" in
 Settings › Cedric.

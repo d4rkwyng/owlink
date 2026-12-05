@@ -307,7 +307,7 @@ struct SettingsView: View {
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { dismiss() } } }
-            .alert(String(localized: "Allow automatic checks to send text to \(automaticServerName)?"),
+            .alert(LocalAISettings.consentTitle(server: automaticServerName),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
                     LocalAISettings.recordServerConsent(in: .standard)
@@ -316,7 +316,7 @@ struct SettingsView: View {
                 }
                 Button(String(localized: "Cancel"), role: .cancel) {}
             } message: {
-                Text(String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to \(automaticServerName) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network."))
+                Text(LocalAISettings.consentMessage(server: automaticServerName))
             }
             .sheet(item: $models.confirm) { request in
                 ModelLicenceSheet(confirmation: request.confirmation) {
@@ -429,13 +429,7 @@ struct SettingsView: View {
     }
 
     private var automaticServerName: String {
-        let host = ai.baseURL.host ?? ai.baseURL.absoluteString
-        switch ai.backend {
-        case .lmStudio: return String(localized: "LM Studio at \(host)")
-        case .ollama: return String(localized: "Ollama at \(host)")
-        case .custom: return String(localized: "the server at \(host)")
-        case .builtIn, .apple: return ""
-        }
+        ai.consentServerName ?? ""
     }
 
     private func setAutomaticChecks(_ enabled: Bool) {

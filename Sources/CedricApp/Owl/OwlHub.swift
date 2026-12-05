@@ -104,7 +104,48 @@ final class OwlHub {
     /// A context waiting for the feed timer is dropped (over the cap).
     func dropPendingFeed(_ id: UUID) { aiPending[id] = nil }
 
+    /// The one-time re-consent prompt is on screen (one at a time, app-wide).
+    private var reconsentShowing = false
+
+    /// An automatic check on a server that was on under the old notice
+    /// would send now, but the new notice isn't confirmed: ask once, in a
+    /// sheet on this document's window (not app-modal). Nothing is sent
+    /// while it is open (automatic checks are held off until Confirm).
+    /// Confirm records the notice and lets the check go; Not now leaves
+    /// automatic checks off and never asks again for this notice.
+    private func presentReconsentIfNeeded(for tab: EditorWindowController) {
+        guard !reconsentShowing, AIStore.env["CEDRIC_AI_AUTO"] == nil,
+              LocalAISettings.reconsentPromptNeeded(in: AIStore.defaults),
+              let window = tab.window, window.isVisible, window.attachedSheet == nil,
+              let server = AIStore.load().consentServerName ?? LocalAISettings.load(from: AIStore.defaults).consentServerName
+        else { return }
+        reconsentShowing = true
+        let alert = NSAlert()
+        alert.messageText = LocalAISettings.consentTitle(server: server)
+        alert.informativeText = LocalAISettings.consentMessage(server: server) + "\n\n"
+            + LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: String(localized: "Confirm"))
+        alert.addButton(withTitle: String(localized: "Not now"))
+        alert.beginSheetModal(for: window) { [weak self, weak tab] response in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reconsentShowing = false
+                let confirmed = response == .alertFirstButtonReturn
+                if confirmed { LocalAISettings.recordServerConsent(in: AIStore.defaults) }
+                else { LocalAISettings.declineReconsent(in: AIStore.defaults) }
+                Task { @MainActor in
+                    await self.applyAISettings(AIStore.load())
+                    if confirmed, let tab { self.feedAI(tab) }
+                }
+            }
+        }
+    }
+
     private func feedAI(_ tab: EditorWindowController) {
+        if ai.isActive, !ai.isAutomatic, !ai.isPaused, enabled, tab.owl != nil, !tab.owlIdleForSpeed, !tab.autoReviewCapped {
+            presentReconsentIfNeeded(for: tab)
+        }
         // Automatic checks off (Intel's default), or the document over the
         // auto-review cap: nothing is fed, no context is built, except
         // while an asked-for check runs for this tab (an edit cancels it).
