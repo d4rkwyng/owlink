@@ -27,7 +27,7 @@ final class TextTransformTests: XCTestCase {
 
     /// The Mac's order and groups, without XML Pretty Print (macOS only).
     private static let groups: [[TextTool]] = [
-        [.sortAscending, .sortDescending, .sortNumeric, .removeDuplicateLines, .reverseLines, .joinLines, .trimTrailingWhitespace],
+        [.sortAscending, .sortDescending, .sortNumeric, .removeDuplicateLines, .reverseLines, .joinLines, .trimTrailingWhitespace, .reflowParagraph],
         [.uppercase, .lowercase, .titleCase],
         [.jsonPrettyPrint, .jsonMinify],
         [.base64Encode, .base64Decode, .urlEncode, .urlDecode],
@@ -194,7 +194,7 @@ final class TextTransformTests: XCTestCase {
         let want: [(TextTool, String, UIKeyModifierFlags)] = [
             (.sortAscending, "s", cc), (.sortDescending, "s", cc.union(.shift)), (.sortNumeric, "s", cc.union(.alternate)),
             (.removeDuplicateLines, "r", cc), (.reverseLines, "r", cc.union(.shift)), (.joinLines, "j", cc),
-            (.trimTrailingWhitespace, "w", cc), (.uppercase, "u", cc), (.lowercase, "l", cc), (.titleCase, "t", cc),
+            (.trimTrailingWhitespace, "w", cc), (.reflowParagraph, "h", cc), (.uppercase, "u", cc), (.lowercase, "l", cc), (.titleCase, "t", cc),
             (.jsonPrettyPrint, "j", cc.union(.alternate)), (.jsonMinify, "j", cc.union([.alternate, .shift])),
             (.base64Encode, "b", cc), (.base64Decode, "b", cc.union(.shift)),
             (.urlEncode, "e", cc), (.urlDecode, "e", cc.union(.shift)),
@@ -228,7 +228,8 @@ final class TextTransformTests: XCTestCase {
 
     /// Nothing selected: the whole document, the caret at the start after.
     func testNoSelectionAppliesToWholeDocument() throws {
-        for tool in Self.tools {
+        // (Reflow Paragraph takes the caret's paragraph, not the document: testReflowParagraph...)
+        for tool in Self.tools where !tool.isParagraphBased {
             let text = tool == .base64Decode ? "aG9vdA==" : tool == .urlDecode ? "a%20b" : tool == .jsonPrettyPrint || tool == .jsonMinify
                 ? "{ \"b\": [1, 2],\n\"a\": 1 }\n" : "pear  \n10 apple\nPear  \n2 fig\npear  \n"
             let editor = editor(text)
@@ -275,6 +276,38 @@ final class TextTransformTests: XCTestCase {
         editor.applyTextTool(.base64Encode)
         XCTAssertEqual(editor.textView.text, "one VFdP three\n")
         XCTAssertEqual(editor.textView.selectedRange, NSRange(location: range.location, length: 4))
+    }
+
+    // MARK: Reflow Paragraph
+
+    /// The caret's paragraph is filled to Settings › Writing's column, the others
+    /// stay as they are, the caret ends the paragraph, and one undo puts it all back.
+    func testReflowParagraphFillsTheCaretsParagraphAsOneUndoStep() throws {
+        let text = "alpha beta gamma delta epsilon zeta eta theta\niota kappa\n\nnext paragraph stays on\ntwo lines\n"
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "readableColumns")
+        defer { if let saved { defaults.set(saved, forKey: "readableColumns") } else { defaults.removeObject(forKey: "readableColumns") } }
+        AppSettings.readableColumns = 60
+        let editor = editor(text)
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        editor.textView.selectedRange = NSRange(location: 8, length: 0)
+        editor.applyTextTool(.reflowParagraph)
+        XCTAssertEqual(editor.textView.text, "alpha beta gamma delta epsilon zeta eta theta iota kappa\n\nnext paragraph stays on\ntwo lines\n")
+        XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 56, length: 0), "the caret ends the paragraph")
+        XCTAssertEqual(undo.undoActionName, TextTool.reflowParagraph.displayName)
+        undo.undo()
+        XCTAssertEqual(editor.textView.text, text)
+        XCTAssertFalse(undo.canUndo, "one undo step")
+        // A selection across both paragraphs fills both.
+        editor.textView.selectedRange = NSRange(location: 4, length: text.count - 8)
+        editor.applyTextTool(.reflowParagraph)
+        XCTAssertEqual(editor.textView.text, "alpha beta gamma delta epsilon zeta eta theta iota kappa\n\nnext paragraph stays on two lines\n")
+        // On a blank line nothing happens.
+        let blank = self.editor("one\n\ntwo\n")
+        blank.textView.selectedRange = NSRange(location: 4, length: 0)
+        blank.applyTextTool(.reflowParagraph)
+        XCTAssertEqual(blank.textView.text, "one\n\ntwo\n")
+        XCTAssertFalse(blank.textView.undoManager?.canUndo ?? false)
     }
 
     // MARK: Undo
