@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.6.5 (21), set in `ios/Scripts/gen-xcodeproj.py` |
+| Version | 0.6.5 (22), set in `ios/Scripts/gen-xcodeproj.py` |
 | Devices | iPhone and iPad (universal), iOS 17 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -16,6 +16,31 @@ The project file is generated: edit `ios/Scripts/gen-xcodeproj.py` and run
 in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
+
+## New in 0.6.5 (22)
+
+Build 22 has the shared code up to main at 5e10c73a, plus these changes
+since build 21. None of it is verified on a device yet.
+
+- Settings › Engine lists more built-in models for iPhone and iPad: Qwen2.5
+  0.5B, Qwen2.5 1.5B and Qwen3 1.7B, all Apache-2.0. The list works from
+  the memory the system allows the app: a model that doesn't fit is greyed
+  with the reason and has no Use This Model or Download button, the best fit
+  is marked "Recommended for this device", and the footer states the usable
+  figure. A load is checked against the memory available at that moment.
+- Ask Cedric answers are checked after the fact (shared core): a quote the
+  document doesn't contain is flagged and a summary's numbers and names are
+  compared with the text; code-like backtick spans in a code document count
+  as the model's suggestion, not a quote.
+- "The document doesn't mention it" is checked with one search and one
+  retry before it stands; the search ignores question filler, falls back to
+  the lines holding most of the content words, and a bare "no" to a yes/no
+  question counts. A question naming a line ("line 30") reads that line.
+  Answers no longer show verifier text or the unread-line marker, citations
+  are specific, and the scope chip says what was read.
+- XML Pretty Print (Text Tools) loads no external entities and no longer
+  expands internal ones (billion-laughs input is handled).
+- Keep/Delete Lines Matching runs off the main thread under a time budget.
 
 ## New in 0.6.4 (20)
 
