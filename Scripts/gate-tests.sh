@@ -1,7 +1,8 @@
 #!/bin/bash
 # Scripts/gate-tests.sh: runs the shell tests of the release and test GATES
 # (each builds temporary inputs and shows its gate failing on bad input and
-# passing on good). Run by GateScriptsTests in the Swift suite, so
+# passing on good), and the repo's other script tests. Run by CI (tests.yml)
+# and by GateScriptsTests in the Swift suite, so
 # Scripts/test.sh (and so verify.sh and CI) covers them.
 #
 #   Scripts/gate-tests.sh
@@ -10,7 +11,18 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 bad=0
-for t in verify-ios-trigger-check ios-gate-check perf-gate-check launch-gate-check release-zip-check; do
+# The gate tests by name, plus every script test that matches a script-test
+# pattern (prepush-hook-check.sh, verify-stamp-check.sh and verify-*-check.sh
+# arrive or exist on their own branches): a new one is picked up on landing.
+# Not the *-check.sh scripts that launch or measure the app (launch-check.sh,
+# perf-check.sh, ...): those are not script tests.
+tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check "
+for f in "$here"/*-hook-check.sh "$here"/verify-*-check.sh; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .sh)"
+    case "$tests" in *" $n "*) ;; *) tests="$tests$n " ;; esac
+done
+for t in $tests; do
     echo "=== $t"
     if bash "$here/$t.sh"; then echo "=== $t: PASS"; else echo "=== $t: FAIL"; bad=$((bad + 1)); fi
 done
