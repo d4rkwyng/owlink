@@ -22,11 +22,18 @@ enum SaveSafetyStores {
         return RevertStore(directory: base.appendingPathComponent("Owlink/Opened", isDirectory: true))
     }()
 
-    /// A var only so a test can point it at its own folder and size cap.
-    nonisolated(unsafe) static var copies: SafetyCopyStore = {
+    #if DEBUG
+    /// A var only in debug builds, so a test can point it at its own folder
+    /// and size cap. Release builds have no mutable global.
+    nonisolated(unsafe) static var copies: SafetyCopyStore = makeCopies()
+    #else
+    static let copies: SafetyCopyStore = makeCopies()
+    #endif
+
+    private static func makeCopies() -> SafetyCopyStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return SafetyCopyStore(directory: base.appendingPathComponent("Owlink/Copies", isDirectory: true))
-    }()
+    }
 
     /// Serializes recovery writes and pre-save history work.
     static let queue = DispatchQueue(label: "app.owlink.recovery", qos: .utility)
