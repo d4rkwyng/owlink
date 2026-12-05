@@ -2,7 +2,8 @@ import XCTest
 import UIKit
 import CedricCore
 
-/// Codex hunt 2026-12-05, round 1b (iOS): Restore Previous Version brings
+/// Codex hunt 2026-12-05, round 1b (iOS): Use Theirs must not discard text it
+/// could not keep a copy of (astra-05), and Restore Previous Version brings
 /// back the version's mixed line endings (astra-11).
 @MainActor
 final class AstraRound1bTests: XCTestCase {
@@ -63,5 +64,44 @@ final class AstraRound1bTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "a\nb\nc\n")
         XCTAssertTrue(editor.document.mixedLineEndings)
         XCTAssertEqual(try saved(editor), version, "the CRLF the version had is written back")
+    }
+
+    // MARK: astra-05
+
+    private func changeElsewhere(_ editor: EditorViewController, theirs: String, mine: String) throws {
+        editor.replaceAllText(with: mine)
+        let doc = editor.document
+        doc.updateChangeCount(.done)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+        try Data(theirs.utf8).write(to: doc.fileURL)
+        // What UIDocument calls when the file changed under unsaved edits.
+        doc.revert(toContentsOf: doc.fileURL)
+        XCTAssertTrue(doc.externalChangePending)
+    }
+
+    /// A text over the copy cap can't be kept, so Use Theirs (which discards
+    /// it) is not offered, nothing is reloaded, and the text stays.
+    func testUseTheirsIsNotOfferedWhenTheTextCouldNotBeKept() throws {
+        let editor = try editor(file: "big.txt", bytes: "mine\n", onDisk: "mine\n")
+        let mine = String(repeating: "my unsaved line\n", count: 20)   // 320 bytes, cap 64
+        try changeElsewhere(editor, theirs: "theirs\n", mine: mine)
+        let alert = try presentedAlert(editor)
+        XCTAssertNil(alert.actions.first { $0.title == "Use Theirs" }, "Use Theirs would discard text with no copy")
+        XCTAssertNotNil(alert.actions.first { $0.title == "Keep Mine" })
+        XCTAssertFalse(alert.message?.contains("Both are kept") ?? true, alert.message ?? "nil")
+        XCTAssertEqual(editor.textView.text, mine, "the text is still here")
+        XCTAssertTrue(SaveSafetyStores.copies.all().filter { $0.kind == .unsavedText }.isEmpty, "precondition: no copy was made")
+        editor.presentedViewController?.dismiss(animated: false)
+    }
+
+    /// A text the store keeps is offered both ways, as before.
+    func testUseTheirsIsOfferedWhenTheTextWasKept() throws {
+        let editor = try editor(file: "small.txt", bytes: "mine\n")
+        try changeElsewhere(editor, theirs: "theirs\n", mine: "mine, edited\n")
+        let alert = try presentedAlert(editor)
+        XCTAssertNotNil(alert.actions.first { $0.title == "Use Theirs" })
+        XCTAssertNotNil(alert.actions.first { $0.title == "Keep Mine" })
+        XCTAssertEqual(SaveSafetyStores.copies.all().filter { $0.kind == .unsavedText }.count, 1)
+        editor.presentedViewController?.dismiss(animated: false)
     }
 }

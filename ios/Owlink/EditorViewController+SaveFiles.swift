@@ -549,31 +549,37 @@ extension EditorViewController {
         guard !closing, document.externalChangePending else { return }
         setEditLock(.externalChange, true)
         recoveryWriter.writeNow()
-        DocumentCopies.keepUnsaved(textView.text, of: document)
+        // A text over the copy cap is refused: then Use Theirs would discard
+        // it with no copy anywhere (astra-05), so it isn't offered.
+        let kept = DocumentCopies.keepUnsaved(textView.text, of: document)
         DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
-            self?.askExternalChange()
+            self?.askExternalChange(unsavedKept: kept)
         }
     }
 
-    private func askExternalChange() {
+    private func askExternalChange(unsavedKept: Bool) {
         guard !closing else { return }
+        let message = unsavedKept
+            ? String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days.")
+            : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
-                                  message: String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days."),
-                                  preferredStyle: .alert)
+                                  message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.document.keepMineAfterExternalChange()
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })
-        a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.recoveryWriter.clear()
-            self.document.revertAfterChoice { [weak self] _ in
-                self?.setEditLock(.externalChange, false)
-                self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
-            }
-        })
+        if unsavedKept {
+            a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.recoveryWriter.clear()
+                self.document.revertAfterChoice { [weak self] _ in
+                    self?.setEditLock(.externalChange, false)
+                    self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                }
+            })
+        }
         present(a, animated: true)
     }
 
