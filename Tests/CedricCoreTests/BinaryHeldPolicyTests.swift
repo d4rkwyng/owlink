@@ -52,4 +52,69 @@ import Testing
         try save("text", blocked: false)
         #expect(try Data(contentsOf: url) == Data("text".utf8))
     }
+
+    // MARK: Content-based backstop: the tab doesn't know its file is binary
+    // (restored from a session buffer, so `binary == nil`).
+
+    private func makeFile(_ name: String, _ data: Data) throws -> (URL, URL) {
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try data.write(to: url)
+        return (dir, url)
+    }
+
+    /// What EditorDocument.write does for a plain Save: the checks, then the bytes.
+    private func save(_ text: String, over url: URL, tabFile: URL?, confirmedReplace: Bool = false,
+                      editingAllowed: Bool = false, tabIsBinaryPlist: Bool = false) throws {
+        try BinaryHeldPolicy.guardSave(binaryBlocksSave: false)
+        try BinaryHeldPolicy.guardOverwrite(of: url, tabFile: tabFile, confirmedReplace: confirmedReplace,
+                                            editingAllowed: editingAllowed, tabIsBinaryPlist: tabIsBinaryPlist)
+        try DocumentWrite.write(Data(text.utf8), to: url)
+    }
+
+    @Test func anUnflaggedTabSavingOverAnExistingBinaryIsRefusedAndTheBytesStay() throws {
+        let binary = Data([0x7F, 0x45, 0x4C, 0x46, 0x00, 0x01, 0x02, 0x00, 0xFF, 0xFE, 0x00, 0x10])
+        let (dir, url) = try makeFile("blob.dat", binary)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("", over: url, tabFile: url) }
+        #expect(try Data(contentsOf: url) == binary, "the binary must be left as it was")
+    }
+
+    @Test func aBplistWithATextLookingBodyIsRefusedByItsMagic() throws {
+        // The text heuristic passes this one: only the magic says it is a binary plist.
+        let bplist = Data("bplist00".utf8) + Data(String(repeating: "just some plain looking text ", count: 40).utf8)
+        #expect(!TextCodec.looksBinary(bplist), "premise: the text heuristic does not catch it")
+        let (dir, url) = try makeFile("settings.plist", bplist)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("text", over: url, tabFile: url) }
+        #expect(try Data(contentsOf: url) == bplist)
+        // A binary-plist tab saves its own format (PlistFile.guardSave decides there).
+        try BinaryHeldPolicy.guardOverwrite(of: url, tabFile: url, confirmedReplace: false, editingAllowed: false, tabIsBinaryPlist: true)
+    }
+
+    @Test func aConfirmedSaveAsReplaceOverABinaryGoesThrough() throws {
+        let (dir, url) = try makeFile("blob.dat", Data([0x00, 0x01, 0x02, 0x00, 0xFF]))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try save("replaced on purpose", over: url, tabFile: url, confirmedReplace: true)
+        #expect(try Data(contentsOf: url) == Data("replaced on purpose".utf8))
+    }
+
+    @Test func anAllowEditingTabSavesAndOrdinaryFilesAreNotAffected() throws {
+        let (dir, url) = try makeFile("blob.dat", Data([0x00, 0x01, 0x02, 0x00, 0xFF]))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try save("edited as text", over: url, tabFile: url, editingAllowed: true)
+        #expect(try Data(contentsOf: url) == Data("edited as text".utf8))
+        // A text file, an empty file, a different file (a copy) and an untitled tab: all fine.
+        let (d2, text) = try makeFile("notes.txt", Data("plain text\n".utf8))
+        defer { try? FileManager.default.removeItem(at: d2) }
+        try save("more text", over: text, tabFile: text)
+        let (d3, bin) = try makeFile("other.bin", Data([0x00, 0x00, 0x01]))
+        defer { try? FileManager.default.removeItem(at: d3) }
+        try BinaryHeldPolicy.guardOverwrite(of: bin, tabFile: text, confirmedReplace: false, editingAllowed: false, tabIsBinaryPlist: false)
+        try BinaryHeldPolicy.guardOverwrite(of: bin, tabFile: nil, confirmedReplace: false, editingAllowed: false, tabIsBinaryPlist: false)
+        let (d4, empty) = try makeFile("empty.txt", Data())
+        defer { try? FileManager.default.removeItem(at: d4) }
+        try save("first text", over: empty, tabFile: empty)
+    }
 }

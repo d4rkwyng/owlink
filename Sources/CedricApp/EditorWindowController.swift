@@ -1351,18 +1351,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         panel.isExtensionHidden = false
         panel.allowsOtherFileTypes = true
         // Checks only: the place a check "chooses" in the panel.
-        if DevEnvironment.checksEnabled, let url = Self.checkSaveAsURL { Self.checkSaveAsURL = nil; return write(to: url) }
+        if DevEnvironment.checksEnabled, let url = Self.checkSaveAsURL { Self.checkSaveAsURL = nil; return write(to: url, confirmedReplace: true) }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
-        return write(to: url)
+        // The panel asked about replacing an existing file: confirmed.
+        return write(to: url, confirmedReplace: true)
     }
 
     /// Checks only (DevEnvironment.checksEnabled): what the next Save As
     /// panel chooses, without showing it. Only DevChecks sets it.
     static var checkSaveAsURL: URL?
 
-    func write(to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil) -> Bool {
+    func write(to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil, confirmedReplace: Bool = false) -> Bool {
         do {
-            try doc.write(textView.string, to: url, expecting: expecting, seen: seen)
+            try doc.write(textView.string, to: url, expecting: expecting, seen: seen, confirmedReplace: confirmedReplace)
         } catch {
             // This tab's own file, written into by the save that failed
             // (the writer says so): the next ⌘S's sheet says Owlink did it

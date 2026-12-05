@@ -26,4 +26,39 @@ public enum BinaryHeldPolicy {
     public static func guardSave(binaryBlocksSave: Bool) throws {
         if binaryBlocksSave { throw SaveRefused() }
     }
+
+    // MARK: A file that is binary on disk
+
+    /// The first bytes of the file at `url`, as many as `looksBinary` looks at
+    /// when opening (`TextCodec.binarySample`); empty if it can't be read.
+    public static func head(of url: URL) -> Data {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? h.close() }
+        return (try? h.read(upToCount: TextCodec.binarySample)) ?? Data()
+    }
+
+    /// Whether a save of text over a file starting `existingHead` is refused:
+    /// the file on disk is binary (the open rule, `TextCodec.looksBinary`, or the
+    /// `bplist00` magic: a binary plist can pass the text heuristic) and the save
+    /// is a plain Save or autosave to the tab's own file. Not refused: a Save As
+    /// the user confirmed in the panel (`confirmedReplace`), a tab the user put
+    /// into Allow Editing (`editingAllowed`), a binary-plist tab (it saves its own
+    /// format, `PlistFile.guardSave`), and any other file. This catches a tab
+    /// that doesn't know its file is binary (one restored from a session buffer).
+    public static func refusesOverwrite(existingHead: Data, ownFile: Bool, confirmedReplace: Bool,
+                                        editingAllowed: Bool, tabIsBinaryPlist: Bool) -> Bool {
+        guard ownFile, !confirmedReplace, !editingAllowed, !tabIsBinaryPlist, !existingHead.isEmpty else { return false }
+        return TextCodec.looksBinary(existingHead) || PlistFile.isBinaryPlist(existingHead.prefix(PlistFile.magic.count))
+    }
+
+    /// `refusesOverwrite` for the file at `url`, thrown as `SaveRefused`.
+    /// `tabFile`: the file the tab is for (nil for an untitled tab).
+    public static func guardOverwrite(of url: URL, tabFile: URL?, confirmedReplace: Bool,
+                                      editingAllowed: Bool, tabIsBinaryPlist: Bool) throws {
+        let own = tabFile.map { $0.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path } ?? false
+        if refusesOverwrite(existingHead: own ? head(of: url) : Data(), ownFile: own, confirmedReplace: confirmedReplace,
+                            editingAllowed: editingAllowed, tabIsBinaryPlist: tabIsBinaryPlist) {
+            throw SaveRefused()
+        }
+    }
 }
