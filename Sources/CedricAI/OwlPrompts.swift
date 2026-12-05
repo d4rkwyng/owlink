@@ -117,15 +117,24 @@ public enum OwlPrompts {
 
     // MARK: Ask Cedric (the chat panel)
 
-    static let chatTask = """
-    Task: help the user with the document they are editing. Answer their question about the text \
-    shown below, briefly: a few short sentences or a short list, plain text or simple Markdown. \
-    The text is shown with line numbers ("12| ") that are not part of the text; cite lines by number. \
-    Never make up content you cannot see. If you are not sure, say so. \
-    When you cite, name specific lines, three at most, never a whole range. \
-    A general question that isn't about the document (a fact, a definition, a translation, a sum) \
-    is answered from your own knowledge, briefly; never refuse it because the document doesn't cover it.
-    """
+    /// `cite: false` leaves out the citing rule, for a call whose own instruction already states it
+    /// (the combine step of a chunked review: "Cite up to 3 specific real lines"). That call is measured
+    /// against a small context, where the rule's ~90 characters decide whether the notes can be combined
+    /// at all (`OwlChunkedReviewRunner.reduce`).
+    static func chatTaskText(cite: Bool) -> String {
+        let opening = """
+        Task: help the user with the document they are editing. Answer their question about the text \
+        shown below, briefly: a few short sentences or a short list, plain text or simple Markdown. \
+        The text is shown with line numbers ("12| ") that are not part of the text
+        """
+        let honesty = "Never make up content you cannot see. If you are not sure, say so."
+        let citing = "When you cite, name specific lines, three at most, never a whole range."
+        let general = """
+        A general question that isn't about the document (a fact, a definition, a translation, a sum) \
+        is answered from your own knowledge, briefly; never refuse it because the document doesn't cover it.
+        """
+        return opening + (cite ? "; cite lines by number. " : ". ") + honesty + " " + (cite ? citing + " " : "") + general
+    }
 
     /// The chat's own words on instructions inside the document (the tool
     /// eval's injection cases).
@@ -139,8 +148,9 @@ public enum OwlPrompts {
     /// `digest`: a digest of the rest of the document follows the shown
     /// text (`OwlChatRequest.digest`, for a model without tools).
     public static func chatSystem(toolsOn: Bool, server: Bool = false, digest: Bool = false, checks: Bool = false,
-                                  canEdit: Bool = false, partial: Bool = true) -> String {
-        var s = persona(server: server) + "\n\n" + chatTask + "\n\n" + untrustedDocument + " " + chatInjection
+                                  canEdit: Bool = false, partial: Bool = true,
+                                  cite: Bool = true, platform: Platform = .current) -> String {
+        var s = persona(server: server, platform: platform) + "\n\n" + chatTaskText(cite: cite) + "\n\n" + untrustedDocument + " " + chatInjection
         if checks, !toolsOn {
             s += "\n\nBefore the question come the results of Owlink's offline checks of the document (line, rule, message). "
                 + "When asked about problems or errors, report those first, each with its line number, in plain words; "
