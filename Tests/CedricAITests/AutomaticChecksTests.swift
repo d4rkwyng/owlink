@@ -88,6 +88,54 @@ import CedricCore
             }
         }
     }
+
+    // MARK: Notice version (the wording changed: old approvals no longer count)
+
+    @Test func freshInstallHasNoConsent() {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        defer { TestDefaults.remove(suite) }
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d))
+    }
+
+    @Test func approvalUnderTheOldBoolIsNotApproval() {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        defer { TestDefaults.remove(suite) }
+        d.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d))
+        // Gated: automatic checks on a server load as off, other settings kept.
+        let saved = LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: true)
+        let loaded = saved.applyingServerAutomaticAcknowledgement(LocalAISettings.hasCurrentServerConsent(in: d))
+        #expect(!loaded.automaticChecks)
+        #expect(loaded.model == "m" && loaded.enabled)
+        #expect(LocalAISettings.shouldShowAutomaticServerNotice(
+            backend: .ollama, automaticChecks: true,
+            acknowledged: LocalAISettings.hasCurrentServerConsent(in: d)))
+    }
+
+    @Test func anOlderStoredVersionIsNotApproval() {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        defer { TestDefaults.remove(suite) }
+        d.set(LocalAISettings.currentServerConsentVersion - 1, forKey: LocalAISettings.serverConsentVersionKey)
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d))
+        d.set("garbage", forKey: LocalAISettings.serverConsentVersionKey)
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d))
+    }
+
+    @Test func approvalOfTheCurrentVersionCountsAndRoundTrips() {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        defer { TestDefaults.remove(suite) }
+        LocalAISettings.recordServerConsent(in: d)
+        #expect(d.integer(forKey: LocalAISettings.serverConsentVersionKey) == LocalAISettings.currentServerConsentVersion)
+        #expect(LocalAISettings.hasCurrentServerConsent(in: d))
+        // A new launch (the same store again) still sees it.
+        #expect(LocalAISettings.hasCurrentServerConsent(in: TestDefaults.defaults(suite)))
+        let saved = LocalAISettings(enabled: true, backend: .lmStudio, model: "m", automaticChecks: true)
+        #expect(saved.applyingServerAutomaticAcknowledgement(true).automaticChecks)
+    }
+
+    @Test func theCurrentVersionIsPastTheFirstNotice() {
+        #expect(LocalAISettings.currentServerConsentVersion >= 2)
+    }
 }
 
 @Suite struct ManualSchedulerTests {

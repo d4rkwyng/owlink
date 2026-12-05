@@ -488,9 +488,12 @@ Off by default, as on the Mac. The offline hints never use the network.
 
 **Use Cedric AI** turns the engines on; **Check automatically when I
 pause typing** is separate. For a server on your network it is off by
-default, and turning it on first asks to confirm that the visible text
-(up to 8 KB) goes to that server (`CedricServerAutomaticChecksAcknowledged`,
-the Mac's key); unconfirmed, automatic checks stay off (`AIStore`). No AI
+default, and turning it on first asks to confirm that the text around
+what you're looking at (up to 8 KB; a short document is sent whole) goes to
+that server. The approval is stored as a notice version
+(`CedricServerAutomaticChecksConsentVersion`, the Mac's key; the old
+`CedricServerAutomaticChecksAcknowledged` Bool no longer counts); unconfirmed
+or confirmed under older wording, automatic checks stay off (`AIStore`). No AI
 hint is asked for an empty or near-empty document (`HintPrompt.hasEnoughText`).
 
 - **Apple Intelligence** (iOS 26 or later on a device that supports it,

@@ -70,7 +70,28 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         backend.usesServer && automaticChecks && !acknowledged
     }
 
+    /// The first notice's approval (version 1): a Bool saved after the old "visible text"
+    /// notice. It is never read as approval any more (see `serverConsentVersionKey`).
     public static let serverAutomaticChecksAcknowledgedKey = "CedricServerAutomaticChecksAcknowledged"
+
+    /// The version of the automatic-checks notice the user confirmed, an Int
+    /// (absent = never). Version 2 is the wording that says what is really
+    /// sent: the text around the viewport, or a short document whole.
+    public static let serverConsentVersionKey = "CedricServerAutomaticChecksConsentVersion"
+    /// Bump when the notice's meaning changes; every older approval then
+    /// stops counting until it is confirmed again.
+    public static let currentServerConsentVersion = 2
+
+    /// Whether the stored approval is for the current notice. The old Bool
+    /// key (version 1) and an unreadable value both count as not approved.
+    public static func hasCurrentServerConsent(in defaults: UserDefaults) -> Bool {
+        defaults.integer(forKey: serverConsentVersionKey) >= currentServerConsentVersion
+    }
+
+    /// Records approval of the current notice.
+    public static func recordServerConsent(in defaults: UserDefaults) {
+        defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
+    }
 
     /// Leaves unacknowledged automatic server checks off without changing saved settings.
     public func applyingServerAutomaticAcknowledgement(_ acknowledged: Bool) -> LocalAISettings {
@@ -304,9 +325,9 @@ extension LocalAISettings.Backend {
 
 extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
-    public static let privacyNote = "Sends only the visible text (up to 8 KB) to the address above. Never the cloud."
+    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) to the address above. Never the cloud."
     /// The same promise for engines without an address.
-    public static let privacyNoteOnDevice = "Uses only the visible text (up to 8 KB), on this Mac. Never the cloud."
+    public static let privacyNoteOnDevice = "Uses only the text around what you're looking at (up to 8 KB; a short document is used whole), on this Mac. Never the cloud."
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."
     /// The interval menu, in seconds (default 90).

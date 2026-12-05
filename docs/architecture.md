@@ -1924,8 +1924,8 @@ Settings window since 0.4.1; Cedric › Cedric AI Settings… opens it.) "Ask a
 local model for hints" (off by default), "Where the AI runs" (the engines
 above; unavailable ones disabled), the address (Custom only; typed text
 gets `http://` and `/v1` as needed and must pass `LocalEndpointPolicy`),
-the privacy line "Sends only the visible text (up to 8 KB) to the address
-above. Never the cloud.", Test Connection (models with size and
+the privacy line "Sends only the text around what you're looking at (up to
+8 KB; a short document is sent whole) to the address above. Never the cloud.", Test Connection (models with size and
 quantisation, latency, the suggested model), a model picker (Automatic or
 a listed model), the weak-model note, and "Check at most every" (30 s–5
 min, default 90 s). There is no Save: each change that reads as valid

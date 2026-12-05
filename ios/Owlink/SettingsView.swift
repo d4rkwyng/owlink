@@ -310,13 +310,13 @@ struct SettingsView: View {
             .alert(String(localized: "Allow automatic checks to send text to \(automaticServerName)?"),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
-                    UserDefaults.standard.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+                    LocalAISettings.recordServerConsent(in: .standard)
                     ai.automaticChecks = true
                     save()
                 }
                 Button(String(localized: "Cancel"), role: .cancel) {}
             } message: {
-                Text(String(localized: "When you pause typing, Cedric will send the visible text (up to 8 KB) to \(automaticServerName) for automatic checks. It is not sent to the cloud and stays on your local network."))
+                Text(String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to \(automaticServerName) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network."))
             }
             .sheet(item: $models.confirm) { request in
                 ModelLicenceSheet(confirmation: request.confirmation) {
@@ -441,7 +441,7 @@ struct SettingsView: View {
     private func setAutomaticChecks(_ enabled: Bool) {
         if LocalAISettings.shouldShowAutomaticServerNotice(
             backend: ai.backend, automaticChecks: enabled,
-            acknowledged: UserDefaults.standard.bool(forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)) {
+            acknowledged: LocalAISettings.hasCurrentServerConsent(in: .standard)) {
             showAutomaticServerNotice = true
             return
         }
