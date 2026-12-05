@@ -3020,7 +3020,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// Share…: a copy of the document as it is now (unsaved edits too), as
     /// a file named like the document, in the share sheet (as Notes' Send a
     /// Copy), in a popover from the ••• button on an iPad. Byte for byte
-    /// what Save would write (encoding, BOM, each line's ending). The copy
+    /// what Save would write (encoding, BOM, each line's ending); for a
+    /// binary file opened read-only as text, the file's own bytes
+    /// (`TextDocument.shareBytes`). The copy
     /// is removed when the sheet is done, and when the sheet goes without
     /// saying so (UIKit refused it, or it was dismissed without its
     /// handler): its handler holds the copy (ShareCopy), so the copy goes
@@ -3038,7 +3040,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         let directory = caches.appendingPathComponent("ShareCopy-\(UUID().uuidString)", isDirectory: true)
         do {
-            let data = try document.serialized(textView.text ?? "")
+            guard let data = try document.shareBytes(textView.text ?? "") else {
+                throw CocoaError(.fileReadUnknown)
+            }
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             let copy = ShareCopy(directory: directory)
             let url = directory.appendingPathComponent(document.displayName)

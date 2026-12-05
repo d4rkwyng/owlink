@@ -174,7 +174,16 @@ extension EditorViewController {
     /// changes when the file can't be read or isn't valid in `e`.
     @discardableResult
     func reopen(with e: TextEncoding) -> Bool {
-        guard let data = document.bytesForReopen(), let decoded = TextCodec.decode(data, as: e) else {
+        guard let data = document.bytesForReopen() else {
+            toast(String(localized: "\(document.displayName) can’t be read as \(e.displayName)."))
+            return false
+        }
+        // A binary property list is never text here (as on open); nothing changes.
+        if PlistFile.isBinaryPlist(data.prefix(PlistFile.magic.count)) {
+            toast(String(localized: "\(document.displayName) is a binary property list; it can’t be reopened as text."))
+            return false
+        }
+        guard let decoded = TextCodec.decode(data, as: e) else {
             toast(String(localized: "\(document.displayName) can’t be read as \(e.displayName)."))
             return false
         }
