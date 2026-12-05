@@ -11,6 +11,12 @@ public struct LineIndex: Sendable {
     public private(set) var starts: LineStarts = [0]
     public private(set) var length: Int = 0
 
+    #if DEBUG
+    /// Characters this index has scanned for newlines: the whole text in `init(_:)`, the inserted
+    /// text in `replace`. Per instance, so parallel tests cannot disturb each other. Debug builds only.
+    internal(set) public var scannedCharacters = 0
+    #endif
+
     public init() {}
 
     /// `expectedLineCount`: how many lines the text has, when the caller
@@ -21,6 +27,9 @@ public struct LineIndex: Sendable {
     /// wrong index.
     public init(_ text: NSString, expectedLineCount: Int? = nil) {
         length = text.length
+        #if DEBUG
+        scannedCharacters = length
+        #endif
         starts = [0]
         starts.reserveCapacity(expectedLineCount.map { max(1, $0) } ?? max(16, length / 40))
         // 8-bit ASCII text: memchr over its bytes; the rest (all of
@@ -155,6 +164,9 @@ public struct LineIndex: Sendable {
     @discardableResult
     public mutating func replace(_ oldRange: NSRange, newLength: Int, in text: NSString) -> Int {
         let delta = newLength - oldRange.length
+        #if DEBUG
+        scannedCharacters += newLength
+        #endif
         let firstLine = line(containing: oldRange.location)
         // Lines whose starts fall inside the replaced range are gone.
         var removeEnd = firstLine + 1
