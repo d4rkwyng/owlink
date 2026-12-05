@@ -300,7 +300,7 @@ struct SettingsView: View {
 
                 Section(String(localized: "About")) {
                     LabeledContent(String(localized: "Version"), value: Self.version)
-                    Text(String(localized: "Owlink doesn’t collect anything and uses the network only when you ask: downloading a model, or a server on your network you set up."))
+                    Text(String(localized: "Owlink doesn’t collect anything. It uses the network to download a model you ask for, and to reach a server on your network you set up; automatic checks send text to that server only after you confirm."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

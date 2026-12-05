@@ -29,7 +29,52 @@ import Testing
     }
 
     @Test func everyCombinationIsDistinct() {
-        let all = [AIPrivacyWording.Engine.local, .server(host: "h")].flatMap { e in [false, true].map { AIPrivacyWording(engine: e, autoGrammar: $0).settingsSentence } }
-        #expect(Set(all).count == 4)
+        let all = [AIPrivacyWording.Engine.local, .server(host: "h")].flatMap { e in
+            [false, true].flatMap { checks in
+                [false, true].map { AIPrivacyWording(engine: e, autoChecks: checks, autoGrammar: $0).settingsSentence }
+            }
+        }
+        #expect(Set(all).count == 8)
+    }
+
+    // Automatic CHECKS send text whether or not automatic grammar is on.
+    private let around = "the text around what you're looking at (up to 8 KB; a short document is sent whole)"
+
+    @Test func serverChecksOnGrammarOffSaysSoAndNotOnlyWhenYouAsk() {
+        let w = AIPrivacyWording(engine: .server(host: "studio.local"), autoChecks: true, autoGrammar: false)
+        let s = w.settingsSentence
+        #expect(!s.contains("only when you ask"), "\(s)")
+        #expect(s.contains(around) && s.contains("When you pause typing") && s.contains("for automatic checks"), "\(s)")
+        #expect(!s.contains("automatic AI grammar"), "grammar is off: \(s)")
+        #expect(s.contains("the AI server you set up (studio.local)"))
+    }
+
+    @Test func serverChecksOnGrammarOnSaysBoth() {
+        let s = AIPrivacyWording(engine: .server(host: "h"), autoChecks: true, autoGrammar: true).settingsSentence
+        #expect(!s.contains("only when you ask"), "\(s)")
+        #expect(s.contains(around) && s.contains("for automatic checks and automatic AI grammar"), "\(s)")
+    }
+
+    @Test func serverChecksOffKeepsOnlyWhenYouAskExactlyWhenNothingIsAutomatic() {
+        #expect(AIPrivacyWording(engine: .server(host: "h"), autoChecks: false, autoGrammar: false)
+            .settingsSentence == "Text is sent to the AI server you set up (h) only when you ask.")
+        let grammarOnly = AIPrivacyWording(engine: .server(host: "h"), autoChecks: false, autoGrammar: true).settingsSentence
+        #expect(!grammarOnly.contains("only when you ask") && grammarOnly.contains("automatic AI grammar"))
+    }
+
+    @Test func localChecksOnGrammarOffIsNotReadOnlyWhenYouAsk() {
+        let s = AIPrivacyWording(engine: .local, autoChecks: true, autoGrammar: false).settingsSentence
+        #expect(s.contains("nothing leaves it") && s.contains("When you pause typing") && s.contains("for automatic checks"), "\(s)")
+        #expect(!s.contains("until you ask"), "\(s)")
+        #expect(!s.contains("automatic AI grammar"), "\(s)")
+        let both = AIPrivacyWording(engine: .local, autoChecks: true, autoGrammar: true).settingsSentence
+        #expect(both.contains("for automatic checks and automatic AI grammar"), "\(both)")
+    }
+
+    @Test func noEngineIgnoresAutomaticFlags() {
+        for c in [false, true] { for g in [false, true] {
+            #expect(AIPrivacyWording(engine: .none, autoChecks: c, autoGrammar: g).settingsSentence
+                    == "Nothing is sent until an engine is set up and you ask.")
+        } }
     }
 }

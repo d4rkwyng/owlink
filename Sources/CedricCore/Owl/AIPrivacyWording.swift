@@ -15,11 +15,14 @@ public struct AIPrivacyWording: Sendable, Equatable {
     }
 
     public var engine: Engine
+    /// Automatic checks are on: after a pause in typing the text around the
+    /// viewport (up to 8 KB, a short document whole) goes to the engine.
+    public var autoChecks: Bool
     /// Automatic AI grammar is on: prose is checked after typing pauses.
     public var autoGrammar: Bool
 
-    public init(engine: Engine, autoGrammar: Bool) {
-        self.engine = engine; self.autoGrammar = autoGrammar
+    public init(engine: Engine, autoChecks: Bool = false, autoGrammar: Bool) {
+        self.engine = engine; self.autoChecks = autoChecks; self.autoGrammar = autoGrammar
     }
 
     /// "the AI server you set up (192.168.1.20)".
@@ -36,8 +39,24 @@ public struct AIPrivacyWording: Sendable, Equatable {
         }
     }
 
+    /// What is sent automatically, in the consent notice's words.
+    private var automaticScope: String {
+        autoGrammar ? String(localized: "for automatic checks and automatic AI grammar")
+                    : String(localized: "for automatic checks")
+    }
+
     /// The last sentences of the Ask Cedric setting's tooltip.
     public var settingsSentence: String {
+        if autoChecks {
+            switch engine {
+            case .none:
+                break
+            case .local:
+                return String(localized: "The engine runs on this Mac and nothing leaves it. When you pause typing, the text around what you're looking at (up to 8 KB; a short document is used whole) is also checked by it \(automaticScope), without asking.")
+            case .server:
+                return String(localized: "Text is sent to \(serverName) when you ask. When you pause typing, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) to it \(automaticScope), without asking.")
+            }
+        }
         switch (engine, autoGrammar) {
         case (.none, _):
             return String(localized: "Nothing is sent until an engine is set up and you ask.")
