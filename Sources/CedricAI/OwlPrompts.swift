@@ -120,8 +120,9 @@ public enum OwlPrompts {
     static let chatTask = """
     Task: help the user with the document they are editing. Answer their question about the text \
     shown below, briefly: a few short sentences or a short list, plain text or simple Markdown. \
-    The text is shown with line numbers ("12| ") that are not part of the text; cite specific lines by number, three at most, never a whole range. \
+    The text is shown with line numbers ("12| ") that are not part of the text; cite lines by number. \
     Never make up content you cannot see. If you are not sure, say so. \
+    When you cite, name specific lines, three at most, never a whole range. \
     A general question that isn't about the document (a fact, a definition, a translation, a sum) \
     is answered from your own knowledge, briefly; never refuse it because the document doesn't cover it.
     """
@@ -253,12 +254,28 @@ public enum OwlPrompts {
         if let digest { user += digest + "\n\n" }
         if let checks { user += checks + "\n\n" }
         user += question
-        if partial, toolsOn, let total = totalLines {
+        if partial, toolsOn, let total = totalLines, let n = namedLine(in: question, outside: context.firstLine...max(context.firstLine, context.lastLine), of: total) {
+            // A question that names a line (cedric-use-04): the one move that is right, said outright. A small model
+            // otherwise searches for the words ("line 30", "price") instead of reading the line.
+            user += "\n(The question names line \(n), which you don't see: call get_lines for it.)"
+        } else if partial, toolsOn, let total = totalLines {
             user += "\n(You see lines \(context.firstLine)-\(context.lastLine) of \(total). If the answer isn't in them, look with a tool before saying it isn't there.)"
         }
         if model.lowercased().contains("qwen3") { user += "\n/no_think" }
         out.append(.user(user))
         return out
+    }
+
+    private static let namedLineRegex = try! NSRegularExpression(pattern: #"\blines?\s+#?(\d{1,9})\b"#, options: [.caseInsensitive])
+
+    /// The first line number the question names ("line 30", "lines 40 to 44") when it is a real line of the document
+    /// (at most `total`) outside the lines shown; else nil.
+    static func namedLine(in question: String, outside shown: ClosedRange<Int>, of total: Int) -> Int? {
+        let ns = question as NSString
+        for m in namedLineRegex.matches(in: question, range: NSRange(location: 0, length: ns.length)) {
+            if let n = Int(ns.substring(with: m.range(at: 1))), n >= 1, n <= total, !shown.contains(n) { return n }
+        }
+        return nil
     }
 
     /// The history exactly as `chatMessages` keeps it.

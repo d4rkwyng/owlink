@@ -93,6 +93,74 @@ import CedricCore
         #expect(OwlAbsence.pattern(for: ["extraordinarily", "uncharacteristically", "disproportionately", "internationalization"]) == nil)
     }
 
+    /// A server log: INFO lines, one ERROR (line 200) that lacks the question's filler word "happened".
+    static let logDoc: String = {
+        var s = ""
+        for i in 1...400 {
+            s += i == 200 ? "2026-03-14 09:03:20 ERROR payment-gateway: timeout after 30s while charging order 88231 (retry 3 of 3)\n"
+                          : "2026-03-14 09:\(i / 60):\(i % 60) INFO api: request \(1000 + i) handled in \(10 + i % 90) ms\n"
+        }
+        return s
+    }()
+
+    /// cedric-use-01: a question word that is not on the line ("happened") must not decide "not there".
+    @Test func fillerWordsAreNotSearchTerms() {
+        let q = "What error happened in this log, and for which order?"
+        #expect(Set(OwlAbsence.searchTerms(question: q)) == ["error", "order"])
+        #expect(OwlAbsence.rankingTerms(question: q) == ["error", "order"])
+        #expect(OwlAbsence.rankingTerms(question: "Does it say \"Rome\" anywhere?").isEmpty)
+        #expect(OwlAbsence.neededTerms(1) == 1 && OwlAbsence.neededTerms(2) == 2 && OwlAbsence.neededTerms(3) == 2 && OwlAbsence.neededTerms(5) == 3)
+    }
+
+    @Test func theLogQuestionFindsTheErrorLineDespiteTheWordHappened() async throws {
+        let engine = Scripted(first: "No error happened in the log. There is no mention of an error.",
+                              second: "Line 200: the payment-gateway timed out while charging order 88231.")
+        let out = try await OwlChatRunner.run(Self.request("What error happened in this log, and for which order?", doc: Self.logDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.absenceRetried)
+        guard case .user(let prompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
+        #expect(prompt.contains("200| 2026-03-14 09:03:20 ERROR payment-gateway: timeout after 30s while charging order 88231"))
+        #expect(out.modelAnswer.contains("88231"))
+    }
+
+    /// A word that is nowhere near the line (here "customer") falls back to the lines holding most of the other words.
+    @Test func aQuestionWordMissingFromTheLineFallsBackToTheRankedLines() async throws {
+        let engine = Scripted(first: "The log doesn't mention any error or customer.", second: "Line 200: a timeout charging order 88231.")
+        let out = try await OwlChatRunner.run(Self.request("What error hit which order and which customer?", doc: Self.logDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.absenceRetried)
+        guard case .user(let prompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
+        #expect(prompt.contains("200| 2026-03-14 09:03:20 ERROR"))
+        #expect(prompt.contains("several of"))
+        #expect(prompt.contains("keep your answer"))
+        // The ranked search is shown to the user and is not one of the model's calls.
+        #expect(out.toolCalls == 0)
+    }
+
+    /// A fact that is truly not there stays "not in the document", fallback and all.
+    @Test func aTrulyAbsentFactStillGivesNotInTheDocument() async throws {
+        for (q, said) in [("Does this log mention a disk failure?", "The log doesn't mention a disk failure."),
+                          ("What was the temperature in Madrid?", "The document doesn't mention the temperature in Madrid."),
+                          ("What is the customer refund policy?", "There is no mention of a refund policy."),
+                          ("Which database server crashed during the backup?", "The log does not mention a database crash.")] {
+            let engine = Scripted(first: said)
+            let out = try await OwlChatRunner.run(Self.request(q, doc: Self.logDoc), engine: engine) { _ in }
+            #expect(engine.turns.count == 1, "\(q)")
+            #expect(!out.absenceRetried, "\(q)")
+            #expect(out.modelAnswer == said, "\(q)")
+        }
+    }
+
+    /// Stray one-word lines (lots of "request" and "handled" in the log) are not evidence for a question that needs two.
+    @Test func commonWordsInTheLogAreNotEvidence() throws {
+        let s = OwlDocumentSnapshot(text: Self.logDoc, generation: 1, visible: NSRange(location: 0, length: 0), fileName: "server.log", language: "plain")
+        #expect(OwlAbsence.rankedSearch(terms: ["request", "invoice"], in: s, budget: 5) == nil)
+        let r = try #require(OwlAbsence.rankedSearch(terms: ["error", "order", "customer"], in: s, budget: 5))
+        #expect(r.rows == IndexSet(integer: 200))
+        // Stems: "charging" and "timeouts" find "charging" / "timeout".
+        #expect(OwlAbsence.rankedSearch(terms: ["timeouts", "charged"], in: s, budget: 5)?.rows == IndexSet(integer: 200))
+    }
+
     @Test func theRetryPromptDoesNotCallTheFirstAnswerWrong() {
         let p = OwlAbsence.retryPrompt(terms: ["refund", "policy"], result: "33| Refund policy: 30 days.")
         #expect(p.contains("33| Refund policy: 30 days."))

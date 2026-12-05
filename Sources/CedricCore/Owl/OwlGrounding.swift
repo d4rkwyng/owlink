@@ -167,6 +167,11 @@ public enum OwlGrounding {
             span = span.trimmingCharacters(in: .whitespaces)
             guard span.count >= 12 else { continue }
             claimed.append((m.range, span))
+            // The sentence's own punctuation or a nested quote mark inside the quotes ("Licensing terms,") is
+            // not part of the quote: check the span without it (cedric-use-03). The span as written still
+            // counts when the document holds it that way.
+            let bare = trimmedQuote(span)
+            guard !bare.isEmpty else { continue }
             // A code-like backtick span is code the model wrote. In a prose document it is its own suggestion
             // and is not checked. In a code document it is checked: no flag when the document holds it; "Not found"
             // when its sentence says it is the document's (`attributed`); else a softer "suggested" label.
@@ -174,6 +179,7 @@ public enum OwlGrounding {
                 && codeLike.firstMatch(in: span, range: NSRange(location: 0, length: (span as NSString).length)) != nil
             if code, !codeDocument { continue }
             if source.contains(span) || source.contains(Source.straight(span)) || source.containsLoosely(span) { continue }
+            if bare != span, source.contains(bare) || source.contains(Source.straight(bare)) || source.containsLoosely(bare) { continue }
             if code, !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
         }
         if facts {
@@ -224,6 +230,14 @@ public enum OwlGrounding {
         if !missing.isEmpty { out += "\n\n(\(notePrefix) \(listed(missing)).)" }
         if !suggested.isEmpty { out += "\n\n(\(suggestedPrefix) \(listed(suggested)).)" }
         return Checked(text: out, missing: missing, suggested: suggested)
+    }
+
+    private static let edgePunctuation = CharacterSet(charactersIn: ",.;:!?…")
+    private static let edgeQuotes = CharacterSet(charactersIn: "\"'“”‘’`")
+
+    /// `span` without the punctuation of the sentence around the quote and without quote marks left at its edges.
+    static func trimmedQuote(_ span: String) -> String {
+        span.trimmingCharacters(in: .whitespaces.union(edgePunctuation).union(edgeQuotes))
     }
 
     // Phrases that make a sentence a claim about the document ("the code says", "is defined as"). Kept
