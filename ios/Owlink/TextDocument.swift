@@ -190,6 +190,8 @@ final class TextDocument: UIDocument {
     }
 
     override func contents(forType typeName: String) throws -> Any {
+        // Backstop: text never replaces a binary property list on disk (nothing is written).
+        try PlistFile.guardSave(to: fileURL, tabIsBinaryPlist: false)
         if let t = currentText?() { text = t }
         let state = currentState
         let data = try serialized(text)
@@ -202,7 +204,11 @@ final class TextDocument: UIDocument {
         let data: Data
         if let d = contents as? Data { data = d } else if let w = contents as? FileWrapper, let d = w.regularFileContents { data = d } else { data = Data() }
         guard let decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
-        if decoded.looksBinary && !openBinaryAnyway { throw OpenError.binary }
+        // A binary property list (`bplist00`) is never text on iOS: this open path does not decode
+        // it to XML (the Mac does, in DocumentRead), so a plist whose first 8 KB happens to hold no
+        // NUL or control byte (one long string) must not pass as text and be saved back over the file.
+        let isBinaryPlist = PlistFile.isBinaryPlist(data.prefix(PlistFile.magic.count))
+        if (decoded.looksBinary || isBinaryPlist) && !openBinaryAnyway { throw OpenError.binary }
         // The bytes as first opened (not on a reload after a change elsewhere).
         if openedCopy == nil { openedCopy = SaveSafetyStores.revert.keep(data, id: openedCopyID) }
         bytesOnDisk = data.count <= SafetyCopyStore.maxBytes ? data : nil
