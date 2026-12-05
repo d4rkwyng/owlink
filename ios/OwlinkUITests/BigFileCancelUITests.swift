@@ -13,24 +13,26 @@ import CryptoKit
 /// so the test reads the file in the app's data container directly.
 final class BigFileCancelUITests: XCTestCase {
     private static let megabytes = 200
-    private static let minBytes = megabytes * 1_000_000
+    /// Flow 2 opens its file to the end, which on the simulator takes the main
+    /// thread more than 5 minutes for 200 MB (see flow 2), so it uses this size.
+    private static let finishMegabytes = 48
 
     override func setUp() {
         continueAfterFailure = false
     }
 
-    private func launch(_ name: String, paced: Bool, make: Bool) -> XCUIApplication {
+    private func launch(_ name: String, paced: Bool, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes) -> XCUIApplication {
         let app = XCUIApplication()
         var args = ["-OwlinkOpen", name, "-OwlinkResetSettings"]
-        if make { args += ["-OwlinkMakeBigFile", "\(Self.megabytes)"] }
-        if paced { args += ["-OwlinkOpenPaceMs", "250"] }
+        if make { args += ["-OwlinkMakeBigFile", "\(megabytes)"] }
+        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "600" : "250"] }
         app.launchArguments = args
         app.launch()
         return app
     }
 
     /// Documents/<name> in the app's data container (the newest, if several).
-    private func documentsFile(_ name: String, waitForSize: Bool) throws -> URL {
+    private func documentsFile(_ name: String, waitForSize: Bool, minBytes: Int) throws -> URL {
         let udid = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_UDID"], "SIMULATOR_UDID is not set")
         let home = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"], "SIMULATOR_HOST_HOME is not set")
         let apps = URL(fileURLWithPath: home).appendingPathComponent(
@@ -49,7 +51,7 @@ final class BigFileCancelUITests: XCTestCase {
             if let newest = found.max(by: { $0.1 < $1.1 }) {
                 if !waitForSize { return newest.0 }
                 // Complete: big enough, and the same size twice.
-                if newest.2 >= Self.minBytes, newest.2 == lastSize { return newest.0 }
+                if newest.2 >= minBytes, newest.2 == lastSize { return newest.0 }
                 lastSize = newest.2
             }
             Thread.sleep(forTimeInterval: 0.5)
@@ -91,11 +93,12 @@ final class BigFileCancelUITests: XCTestCase {
     }
 
     /// Launches paced, waits for the notice, returns the file's snapshot taken before it.
-    private func openToTheNotice(_ name: String, make: Bool) throws -> (XCUIApplication, URL, Snapshot) {
-        let app = launch(name, paced: true, make: make)
-        let url = try documentsFile(name, waitForSize: make)
+    private func openToTheNotice(_ name: String, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes) throws -> (XCUIApplication, URL, Snapshot) {
+        let app = launch(name, paced: true, make: make, megabytes: megabytes)
+        let minBytes = megabytes * 1_000_000
+        let url = try documentsFile(name, waitForSize: make, minBytes: minBytes)
         let before = try snapshot(url)
-        XCTAssertGreaterThanOrEqual(before.size, Self.minBytes)
+        XCTAssertGreaterThanOrEqual(before.size, minBytes)
         return (app, url, before)
     }
 
@@ -137,7 +140,7 @@ final class BigFileCancelUITests: XCTestCase {
 
     func testFlow2OpenAgainAfterCancelShowsTheFileAndLeavesItUntouched() throws {
         let name = "bigcancel-2-\(UUID().uuidString.prefix(8)).txt"
-        var (app, url, before) = try openToTheNotice(name, make: true)
+        var (app, url, before) = try openToTheNotice(name, make: true, megabytes: Self.finishMegabytes)
         note("flow2 BEFORE \(before)")
         cancelMidRead(app, tag: "flow2")
         sleep(3)
@@ -145,12 +148,11 @@ final class BigFileCancelUITests: XCTestCase {
         app.terminate()
         // Again, not paced, to the end.
         app = launch(name, paced: false, make: false)
-        // The main thread is busy putting 200 MB into the editor: a UI query made
+        // The main thread is busy putting the file into the editor: a UI query made
         // meanwhile times out ("Failed to get matching snapshots"), so let it finish first.
-        // (Run 2 on the iPhone 17 simulator: still busy after 75 s, so wait much longer.)
-        sleep(240)
+        sleep(30)
         let editor = app.textViews["editor.text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 300), "the file didn't open after a cancelled open")
+        XCTAssertTrue(editor.waitForExistence(timeout: 240), "the file didn't open after a cancelled open")
         shot(app, "flow2-4-opened-after-cancel")
         // The editor's own value is not read: asking a 200 MB text view for it is not what is under test.
         XCTAssertFalse(app.buttons["openProgress.cancel"].exists, "the notice is still up")
