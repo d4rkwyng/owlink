@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.6.5 (21), set in `ios/Scripts/gen-xcodeproj.py` |
+| Version | 0.6.5 (22), set in `ios/Scripts/gen-xcodeproj.py` |
 | Devices | iPhone and iPad (universal), iOS 17 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -16,6 +16,62 @@ The project file is generated: edit `ios/Scripts/gen-xcodeproj.py` and run
 in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
+
+## New in 0.6.5 (22)
+
+Build 22 has the shared code up to main at 5e10c73a, plus these changes
+since build 21. None of it is verified on a device yet.
+
+- Settings › Engine lists more built-in models for iPhone and iPad: Qwen2.5
+  0.5B, Qwen2.5 1.5B and Qwen3 1.7B, all Apache-2.0. The list works from
+  the memory the system allows the app: a model that doesn't fit is greyed
+  with the reason and has no Use This Model or Download button, the best fit
+  is marked "Recommended for this device", and the footer states the usable
+  figure. A load is checked against the memory available at that moment.
+- Ask Cedric answers are checked after the fact (shared core): a quote the
+  document doesn't contain is flagged and a summary's numbers and names are
+  compared with the text; code-like backtick spans in a code document count
+  as the model's suggestion, not a quote.
+- "The document doesn't mention it" is checked with one search and one
+  retry before it stands; the search ignores question filler, falls back to
+  the lines holding most of the content words, and a bare "no" to a yes/no
+  question counts. A question naming a line ("line 30") reads that line.
+  Answers no longer show verifier text or the unread-line marker, citations
+  are specific, and the scope chip says what was read.
+
+## New in 0.6.5 (21)
+
+Build 21 has the shared code up to Mac Owlink 0.6.5, plus these iOS
+changes since build 20:
+
+- PDFs open in Owlink's own PDFKit viewer instead of Quick Look: pages
+  scroll continuously and fit the width, a button shows or hides a strip of
+  page thumbnails, and a find bar searches the whole document (next and
+  previous match, a match count, highlights). Done is always in the top
+  bar. A password-protected PDF asks for its password. The viewer only
+  reads the file (no markup, nothing written). Open as Text and Share stay
+  in the More menu. Code: `ios/Owlink/PDFViewerController.swift`.
+- Open as Text on a PDF says why when it can't: a scan with no text layer,
+  a locked file, or an unreadable one (including one still in iCloud, which
+  is fetched first: the read goes through file coordination).
+- Open as Text on a scanned PDF recognizes its text on the device with
+  Apple's Vision text recognition (nothing is sent anywhere): a progress
+  strip ("Recognizing text, page N of M") with a Cancel, the result opens
+  read-only and marked "Text recognized from scanned pages, may contain
+  errors." Recognition stops at 200 pages and says so. Leaving the viewer
+  cancels it.
+- ⌘, opens Owlink's Settings from the file browser too, before an editor
+  is up (with a hardware keyboard; it did nothing, or opened the system's
+  Settings app, then). In the first second after launch the system Settings
+  app can still open.
+- Shared-core fixes in the preview and Ask Cedric:
+  - Markdown after an inline `<img>`, `<picture>` or `<video>` is no longer
+    shown as raw text: HTML blocks follow CommonMark.
+  - An unclosed `<script>` is removed with its body from the preview and
+    exports.
+  - Plain bullets such as "- 1981: ..." are no longer treated as citations
+    by Ask Cedric's checks.
+  - Huge or non-finite numbers in Ask Cedric's JSON no longer trap.
 
 ## New in 0.6.4 (20)
 
