@@ -21,6 +21,25 @@ public enum OwlAbsence {
         return claim.firstMatch(in: answer, range: NSRange(location: 0, length: ns.length)) != nil
     }
 
+    // A yes/no question about whether the document holds something ("Does this log mention a disk failure?").
+    private static let yesNoQuestion = try! NSRegularExpression(
+        pattern: #"^\s*(?:does|do|did|is|are|was|were|has|have|can|could)\b[^?]*?\b(?:mention|contain|say|include|list|have|show|state|cover|describe|reference|set|define|there|anything|any)\w*"#,
+        options: [.caseInsensitive])
+    // A negative answer with no claim words of its own: "No", "No.", "No, it doesn't", "It does not", "Not really".
+    private static let bareNegative = try! NSRegularExpression(
+        pattern: #"^\s*(?:no\b|nope\b|not\b|it\s+(?:does(?:n['’]t| not)|did(?:n['’]t| not)|is(?:n['’]t| not))|they\s+(?:do(?:n['’]t| not)|did(?:n['’]t| not)))"#,
+        options: [.caseInsensitive])
+
+    /// `claimsAbsence(answer)`, or the question is a yes/no "does it mention / contain / say / include X" and the
+    /// answer is a negative one in any shape, even a bare "No" (cedric-use-01 follow-up: a bare "No" skipped the check).
+    public static func claimsAbsence(_ answer: String, question: String) -> Bool {
+        if claimsAbsence(answer) { return true }
+        func matches(_ re: NSRegularExpression, _ s: String) -> Bool {
+            re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+        }
+        return matches(yesNoQuestion, question) && matches(bareNegative, answer)
+    }
+
     private static let stop: Set<String> = [
         "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "from", "by", "about", "any", "anything",
         "is", "are", "was", "were", "be", "been", "do", "does", "did", "have", "has", "had", "it", "its", "this", "that",

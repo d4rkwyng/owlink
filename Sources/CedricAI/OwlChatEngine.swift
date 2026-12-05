@@ -723,7 +723,7 @@ public enum OwlChatRunner {
                              messages: [OwlChatMessage], budget: TimeInterval, onEvent: @Sendable (OwlChatEvent) -> Void,
                              said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
-              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said) else { return nil }
+              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said, question: req.question) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()

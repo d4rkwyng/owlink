@@ -151,6 +151,37 @@ import CedricCore
         }
     }
 
+    /// A bare "No" to a yes/no "does it mention X" question is an absence claim too, so the check runs.
+    @Test func aBareNoToAYesNoMentionQuestionIsAnAbsenceClaim() {
+        for (q, a) in [("Does this log mention a timeout?", "No"), ("Does this log mention a timeout?", "No."),
+                       ("Does it contain a timeout?", "No, it doesn't."), ("Does the file say anything about a timeout?", "It does not."),
+                       ("Is there a timeout in this log?", "No"), ("Does this log include a timeout?", "No, it doesn't mention a timeout.")] {
+            #expect(OwlAbsence.claimsAbsence(a, question: q), "\(q) / \(a)")
+        }
+        // Not a claim: a yes, a different kind of question, or a "No" answering a non-yes/no question.
+        #expect(!OwlAbsence.claimsAbsence("Yes, line 200.", question: "Does this log mention a timeout?"))
+        #expect(!OwlAbsence.claimsAbsence("No", question: "What error happened in this log?"))
+        #expect(!OwlAbsence.claimsAbsence("Nothing special.", question: "Does this log mention a timeout?"))
+    }
+
+    /// The present fact must not stand as a bare "No"; a really absent one does.
+    @Test func aBareNoOnAPresentFactIsRetriedAndOnAnAbsentFactStands() async throws {
+        let engine = Scripted(first: "No", second: "Yes: line 200 shows a payment-gateway timeout after 30s.")
+        let out = try await OwlChatRunner.run(Self.request("Does this log mention a timeout?", doc: Self.logDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.absenceRetried)
+        guard case .user(let prompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
+        #expect(prompt.contains("200| 2026-03-14 09:03:20 ERROR payment-gateway: timeout after 30s"))
+        #expect(out.modelAnswer.hasPrefix("Yes"))
+        for said in ["No", "No, it doesn't.", "It does not."] {
+            let e = Scripted(first: said)
+            let o = try await OwlChatRunner.run(Self.request("Does this log mention a disk failure?", doc: Self.logDoc), engine: e) { _ in }
+            #expect(e.turns.count == 1, "\(said)")
+            #expect(!o.absenceRetried, "\(said)")
+            #expect(o.modelAnswer == said, "\(said)")
+        }
+    }
+
     /// Stray one-word lines (lots of "request" and "handled" in the log) are not evidence for a question that needs two.
     @Test func commonWordsInTheLogAreNotEvidence() throws {
         let s = OwlDocumentSnapshot(text: Self.logDoc, generation: 1, visible: NSRange(location: 0, length: 0), fileName: "server.log", language: "plain")
