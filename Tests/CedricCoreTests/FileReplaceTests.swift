@@ -137,6 +137,32 @@ import Testing
         #expect(report.operation == nil)
     }
 
+    /// astra-100: the stamp was checked, then the temp file written, then
+    /// renamed over the file: a save made in between was overwritten. The
+    /// hook writes it in exactly that gap.
+    @Test func anOutsideSaveBetweenTheTempWriteAndTheRenameIsNotOverwritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let a = try put(root, "a.txt", Data("owl\n".utf8))
+        let b = try put(root, "b.txt", Data("owl\n".utf8))
+        let q = ReplaceQuery(query: "owl", template: "cat")
+        let plan = try FileReplace.plan(q, root: root, candidates: candidates(root, [a, b]))
+        let outside = Data("owl, saved by another app a moment ago\n".utf8)
+        var hookRuns = 0
+        let report = FileReplace.apply(plan.files, query: q, root: root, store: store, betweenWriteAndRename: { url in
+            hookRuns += 1
+            if url == a { try? outside.write(to: url) }
+        })
+        #expect(hookRuns == 2)
+        #expect(try Data(contentsOf: a) == outside, "the newer outside save survives")
+        #expect(report.skipped.map(\.reason) == [.changedSincePreview] && report.skipped.map(\.url) == [a])
+        #expect(report.written == [b] && report.replacements == 1)
+        #expect(try Data(contentsOf: b) == Data("cat\n".utf8), "the other file is still written")
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.contains(FileReplace.tempMarker) }
+        #expect(left.isEmpty, "no temp file left behind: \(left)")
+    }
+
     @Test func permissionsAndXattrsKept() throws {
         let root = try dir()
         defer { try? FileManager.default.removeItem(at: root) }
