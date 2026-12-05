@@ -1315,6 +1315,76 @@ import Testing
         #expect(Self.shown(got.all.map(\.0)) == "ABCDEFGHIJ\n")
     }
 
+    /// The text a viewer showing `initial` ends up with after `events`.
+    static func fold(_ initial: String, _ events: [FileTail.Event]) -> String {
+        var text = initial
+        for e in events {
+            switch e {
+            case .reset(let t): text = t
+            case .appended(let t): text += t
+            }
+        }
+        return text
+    }
+
+    func overwriteInPlace(_ url: URL, at offset: UInt64, _ bytes: [UInt8]) throws {
+        let fh = try FileHandle(forWritingTo: url)
+        try fh.seek(toOffset: offset)
+        try fh.write(contentsOf: Data(bytes))
+        try fh.close()
+    }
+
+    /// Astra 2026-12-05 (astra-03): a same-size overwrite in place changes
+    /// neither the size nor the identity, so Follow never saw it, and a later
+    /// append was stamped as the whole file with the old text: a save wrote
+    /// the old bytes back. The shown bytes are checked, and a rewrite resets.
+    @Test func anInPlaceSameSizeOverwriteThenAppendIsAReset() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("a.log")
+        try Data("old\n".utf8).write(to: url)
+        let got = Stamps()
+        let callbacks = DispatchQueue(label: "t")
+        let tail = FileTail(url: url, offset: 4, callbackQueue: callbacks, stamped: { got.add($0, $1) })
+        tail.start()
+        defer { tail.stop() }
+        settle(tail, callbacks)
+        try overwriteInPlace(url, at: 0, Array("new\n".utf8))
+        try appendBytes(url, Array("more\n".utf8))
+        tail.poll()
+        settle(tail, callbacks)
+        // Whether the watcher saw the overwrite before the append or not, the
+        // text shown is the file's, never the old text with the append on it.
+        #expect(Self.fold("old\n", got.all.map(\.0)) == "new\nmore\n")
+        #expect(got.all.last?.1.bytes == 9)
+    }
+
+    /// The same overwrite with nothing appended after it: seen by the date.
+    @Test func anInPlaceSameSizeOverwriteAloneIsAReset() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("a.log")
+        try Data("old\nsecond\n".utf8).write(to: url)
+        let got = Stamps()
+        let callbacks = DispatchQueue(label: "t")
+        let tail = FileTail(url: url, offset: 11, callbackQueue: callbacks, stamped: { got.add($0, $1) })
+        tail.start()
+        defer { tail.stop() }
+        settle(tail, callbacks)
+        // The middle of the text, not its end.
+        try overwriteInPlace(url, at: 0, Array("new".utf8))
+        tail.poll()
+        settle(tail, callbacks)
+        #expect(got.all.map(\.0) == [.reset("new\nsecond\n")])
+        // A plain append after that is still an append.
+        try appendBytes(url, Array("third\n".utf8))
+        tail.poll()
+        settle(tail, callbacks)
+        #expect(got.all.map(\.0) == [.reset("new\nsecond\n"), .appended("third\n")])
+    }
+
     /// 0.5.4 QA (should round 2): appended text comes with every break as
     /// LF, so a CRLF line appended to an LF log, saved after Follow
     /// stopped, became LF; and a rotation kept the previous file's breaks.
