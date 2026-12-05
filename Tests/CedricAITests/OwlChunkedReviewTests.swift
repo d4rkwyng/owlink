@@ -357,6 +357,28 @@ import CedricCore
         #expect(result.outcome.answer.contains("Line 10"))
     }
 
+    /// The combine step needs room for its own instruction and a note after the system prompt; at a small
+    /// context the persona and the system prompt's wording decide whether there is any (PR #106: the iOS
+    /// persona is 14 characters longer than the Mac's and a longer citing rule left 115 of the 120 needed, so on
+    /// iOS a long script review never combined). Runs the iOS persona on any host.
+    @Test(arguments: [OwlQuickAction.scriptSafety, .findProblems, .explain])
+    func combineStepStillRunsWithTheIOSPromptAtASmallBudget(action: OwlQuickAction) async throws {
+        let engine = Engine(budget: 3_000)
+        let req = Self.request(Self.snapshot(lines: 500), action: action)
+        let plan = try #require(OwlChunkedReviewRunner.plan(req, engine: engine))
+        let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, describeError: { String(describing: $0) },
+                                                      platform: .iOS) { _, _ in }
+        #expect(result.error == nil && !result.stopped)
+        #expect(result.reduceCalls >= 1 && engine.calls == plan.parts.count + result.reduceCalls)
+        #expect(engine.messages.last.map { Self.size($0) <= engine.contextBudget } == true)
+        // The system prompt of the combine call is the iOS one.
+        if case .system(let system)? = engine.messages.last?.first {
+            #expect(system.contains("iPhone or iPad") && !system.contains("this Mac"))
+        } else {
+            Issue.record("the last call has no system message")
+        }
+    }
+
     @Test func longExplanationCoversEveryLineAndCombines() async throws {
         let engine = Engine(budget: 3_000, reply: "A brief part.")
         let req = Self.request(Self.snapshot(lines: 1_000), action: .explain)

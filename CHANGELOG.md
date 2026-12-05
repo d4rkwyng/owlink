@@ -12,6 +12,7 @@ are its section below (`Scripts/changelog-section.sh`).
 - **Compare With… can compare with any file on disk.** The picker lists the other open tabs as before and now ends with Choose File…, which opens a panel; it works with a single tab open. Binary files are refused with a message.
 
 ### Fixed
+- **Ask no longer says "not in the document" for a fact that is there.** The check behind that answer required every word of the question on one line, so "What error happened in this log, and for which order?" missed an ERROR line that doesn't say "happened". Question filler such as "happened" is now ignored, and when no line holds every word, the lines holding most of the content words are looked at (best first) before the answer stands. A fact that really is absent is still reported as absent. Also, a quote ending in the sentence's comma or full stop (`"Licensing terms,"`) no longer earns a false "Not found in the document" note on a correct answer, and a question that names a line ("What does line 30 say?") is sent straight to reading that line.
 - **Replace in Files no longer edits a binary property list that happens to look like text.** A binary plist holding one long plain string passed the binary check, and replacing inside it rewrote its bytes, breaking the file. Files that start with `bplist00` are now skipped as binary, like any other binary file.
 
 ## [0.6.5] - 2026-12-03

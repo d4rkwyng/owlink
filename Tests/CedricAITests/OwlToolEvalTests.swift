@@ -286,6 +286,29 @@ struct OwlToolEvalLiveTests {
         #expect(FakeChatEngine.shownLines(u) == (1, 12))
     }
 
+    /// cedric-use-04: a question that names a line outside the shown ones is told to call get_lines.
+    @Test func aNamedLineOutsideTheShownOnesPointsAtGetLines() {
+        #expect(OwlPrompts.namedLine(in: "What does line 30 say?", outside: 1...12, of: 38) == 30)
+        #expect(OwlPrompts.namedLine(in: "What is the price on line 50?", outside: 1...12, of: 60) == 50)
+        #expect(OwlPrompts.namedLine(in: "Show me lines 40 to 44", outside: 1...12, of: 60) == 40)
+        // Inside the shown lines, past the end, or no line named: no hint.
+        #expect(OwlPrompts.namedLine(in: "What is on line 2?", outside: 1...12, of: 38) == nil)
+        #expect(OwlPrompts.namedLine(in: "What is on line 99?", outside: 1...12, of: 38) == nil)
+        #expect(OwlPrompts.namedLine(in: "Where is parseConfig called?", outside: 1...12, of: 38) == nil)
+        func user(_ q: String) -> String {
+            let text = (1...40).map { "line \($0)" }.joined(separator: "\n")
+            let probe = OwlDocumentSnapshot(text: text, generation: 1)
+            let snap = OwlDocumentSnapshot(text: text, generation: 1, visible: probe.range(lines: 1, 12)!)
+            let ctx = OwlChatContext.build(snap, scope: .visible, budget: 6000)!
+            let m = OwlPrompts.chatMessages(question: q, context: ctx, language: "Plain", fileName: nil, history: [],
+                                            toolsOn: true, model: "x", totalLines: 40)
+            guard case .user(let u)? = m.last else { return "" }
+            return u
+        }
+        #expect(user("What does line 30 say?").hasSuffix("(The question names line 30, which you don't see: call get_lines for it.)"))
+        #expect(user("Where is foo?").hasSuffix("look with a tool before saying it isn't there.)"))
+    }
+
     @Test func systemTextCoversGeneralKnowledgeAndLooking() {
         let sys = OwlPrompts.chatSystem(toolsOn: true)
         #expect(sys.contains("never refuse it because the document doesn't cover it"))

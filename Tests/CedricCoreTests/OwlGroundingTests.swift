@@ -24,6 +24,26 @@ import Testing
         #expect(!OwlGrounding.check("Line 4: `4| Revenue was 12.5 million euros.`", source: Self.source, facts: false).changed)
     }
 
+    /// cedric-use-03: the comma or full stop of the sentence sits inside the quote marks; it is not part of the quote.
+    @Test func aQuoteCarryingTheSentencesPunctuationPasses() {
+        let manual = OwlGrounding.Source(["## Licensing terms\n\nSee the license.\n", "Which section is about licensing?"])
+        for a in ["Section 1503 contains \"Licensing terms,\" so it is line 1503.",
+                  "The heading is \"Licensing terms.\"",
+                  "It is `Licensing terms;` on line 1503.",
+                  "It says “Licensing terms,” there.",
+                  "It says \"Licensing terms\" there."] {
+            let r = OwlGrounding.check(a, source: manual, facts: false)
+            #expect(!r.changed, "\(a)")
+            #expect(!r.text.contains(OwlGrounding.notePrefix), "\(a)")
+        }
+        // A quote that is not there is still listed.
+        let r = OwlGrounding.check("It says \"Pricing and refunds,\" there.", source: manual, facts: false)
+        #expect(r.missing == ["Pricing and refunds,"])
+        // Punctuation the document really has inside the quote still matches as written.
+        let withComma = OwlGrounding.Source(["Dear Ms. Lane, thank you for writing.\n"])
+        #expect(!OwlGrounding.check("It opens \"Dear Ms. Lane,\" and goes on.", source: withComma, facts: false).changed)
+    }
+
     @Test func aQuoteNotInTheDocumentIsListed() {
         let a = "The board said \"we will close the Oslo office\" last week."
         let r = OwlGrounding.check(a, source: Self.source, facts: false)

@@ -181,6 +181,19 @@ public final class OwlToolbox: @unchecked Sendable {
                                 arguments: .object(["query": .string(pattern), "regex": .bool(true)])), recheck: budget)
     }
 
+    /// The OR-ranked fallback of `lookAgain` (cedric-use-01): the lines holding most of `terms`, best first. Counts as
+    /// shown like `lookAgain`; nil when nothing qualifies or the budget ran out.
+    func lookAgainRanked(terms: [String], budget: TimeInterval = OwlTools.searchTimeLimit) -> OwlToolResult? {
+        onEvent(.phase(.searching))
+        guard let r = OwlAbsence.rankedSearch(terms: terms, in: snapshot, budget: budget, isCancelled: { Task.isCancelled }) else { return nil }
+        lock.withLock {
+            _linesShown.formUnion(OwlCitations.quotedLines(in: r.text).intersection(r.rows))
+            _looks.insert(.searchDocument)
+        }
+        onEvent(.tool(.searchDocument, r.summary))
+        return r
+    }
+
     /// Any tool, describe_image included (it renders and reads the picture
     /// off the main thread, time-limited).
     public func perform(_ call: OwlToolCall) async -> OwlToolResult {
@@ -710,18 +723,29 @@ public enum OwlChatRunner {
                              messages: [OwlChatMessage], budget: TimeInterval, onEvent: @Sendable (OwlChatEvent) -> Void,
                              said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
-              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said) else { return nil }
+              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said, question: req.question) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()
-        let r = toolbox.lookAgain(pattern: pattern, budget: budget)
+        var r = toolbox.lookAgain(pattern: pattern, budget: budget)
         // Cancelled during the search (the user edited or asked again): stop, no retry.
         try Task.checkCancellation()
         // Over the budget (the search failed): the original answer, unchanged.
-        guard r.ok, !OwlCitations.quotedLines(in: r.text).intersection(r.rows).subtracting(seen).isEmpty else { return nil }
+        guard r.ok else { return nil }
+        func fresh(_ r: OwlToolResult) -> Bool { !OwlCitations.quotedLines(in: r.text).intersection(r.rows).subtracting(seen).isEmpty }
+        var usedTerms = terms, exact = true
+        if !fresh(r) {
+            // No line holds every word: one question word the line doesn't repeat must not decide "not there".
+            // Lines holding most of the content words, best first (cedric-use-01); none: the answer stands.
+            let loose = OwlAbsence.rankingTerms(question: req.question)
+            guard loose.count >= 2, let ranked = toolbox.lookAgainRanked(terms: loose, budget: budget) else { return nil }
+            try Task.checkCancellation()
+            guard fresh(ranked) else { return nil }
+            r = ranked; usedTerms = loose; exact = false
+        }
         var retry = messages
         retry.append(.assistant(said))
-        retry.append(.user(OwlAbsence.retryPrompt(terms: terms, result: r.text)))
+        retry.append(.user(OwlAbsence.retryPrompt(terms: usedTerms, result: r.text, all: exact)))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
         let turn = try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })

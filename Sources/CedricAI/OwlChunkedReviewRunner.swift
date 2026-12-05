@@ -145,6 +145,7 @@ public enum OwlChunkedReviewRunner {
     public static func run(_ request: OwlChatRequest, plan: OwlChunkedReview.Plan, engine: any OwlChatEngine,
                            model: String = "", describeError: @Sendable (Error) -> String,
                            stage: @escaping @Sendable (Stage) -> Void = { _ in },
+                           platform: OwlPrompts.Platform = .current,
                            progress: @escaping @Sendable (Int, Int) -> Void) async -> Result {
         let base = mapBase(request, engine: engine)
         var notes: [OwlChatSection] = []
@@ -208,7 +209,7 @@ public enum OwlChunkedReviewRunner {
             let counter = Counter()
             do {
                 let answer = try await reduce(request, notes: reduceNotes, complete: complete, engine: engine,
-                                              stage: stage, counter: counter)
+                                              stage: stage, counter: counter, platform: platform)
                 // Specific spots only: not a whole part or the whole document, and at most three.
                 body = findings.map { keepFindings(answer, $0) }
                     ?? OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)])
@@ -512,10 +513,15 @@ public enum OwlChunkedReviewRunner {
     }
 
     static func reduce(_ request: OwlChatRequest, notes start: [OwlChatSection], complete: Bool,
-                       engine: any OwlChatEngine, stage: @Sendable (Stage) -> Void, counter: Counter) async throws -> String {
+                       engine: any OwlChatEngine, stage: @Sendable (Stage) -> Void, counter: Counter,
+                       platform: OwlPrompts.Platform = .current) async throws -> String {
         let total = request.snapshot.countedLines
         let limit = engine.contextBudget - slack
-        let system = OwlPrompts.chatSystem(toolsOn: false, server: engine.usesServer, partial: !complete)
+        // No citing rule in the system prompt: `finalInstruction` states it ("Cite up to 3 specific real lines"),
+        // and the ~90 characters decide whether the notes can be combined at all in a small context (the iOS persona
+        // is 14 longer than the Mac's; at a 3,000 budget they were the difference between combining and not).
+        let system = OwlPrompts.chatSystem(toolsOn: false, server: engine.usesServer, partial: !complete,
+                                           cite: false, platform: platform)
         func messages(_ instruction: String, _ history: [OwlChatEntry]) -> [OwlChatMessage] {
             [.system(system)] + OwlPrompts.chatHistoryMessages(history) + [.user(instruction)]
         }
