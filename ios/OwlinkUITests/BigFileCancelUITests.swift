@@ -147,9 +147,10 @@ final class BigFileCancelUITests: XCTestCase {
         app = launch(name, paced: false, make: false)
         // The main thread is busy putting 200 MB into the editor: a UI query made
         // meanwhile times out ("Failed to get matching snapshots"), so let it finish first.
-        sleep(45)
+        // (Run 2 on the iPhone 17 simulator: still busy after 75 s, so wait much longer.)
+        sleep(240)
         let editor = app.textViews["editor.text"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 240), "the file didn't open after a cancelled open")
+        XCTAssertTrue(editor.waitForExistence(timeout: 300), "the file didn't open after a cancelled open")
         shot(app, "flow2-4-opened-after-cancel")
         // The editor's own value is not read: asking a 200 MB text view for it is not what is under test.
         XCTAssertFalse(app.buttons["openProgress.cancel"].exists, "the notice is still up")
