@@ -315,8 +315,9 @@ public enum FileReplace {
             if (stamp.size ?? 0) > maxFileSize { skip(.tooLarge); continue }
             guard let data = try? Data(contentsOf: c.url) else { skip(.unreadable); continue }
             // A binary plist can look like text (one long ASCII string);
-            // editing its bytes breaks its offset table. Decide by the magic.
-            if FileSearch.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) { skip(.binary); continue }
+            // editing its bytes breaks its offset table. Decide by the magic. Control
+            // bytes without a NUL (protobuf-like records) are binary too, as in the editor.
+            if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) { skip(.binary); continue }
             guard let decoded = TextCodec.decode(data) else { skip(.binary); continue }
             if decoded.mixedLineEndings { skip(.mixedLineEndings); continue }
             guard TextCodec.encode(decoded.text, encoding: decoded.encoding, lineEnding: decoded.lineEnding) == data else {

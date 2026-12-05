@@ -742,4 +742,21 @@ import Testing
         #expect(!names.contains(stale.lastPathComponent))
         #expect(try String(contentsOf: f, encoding: .utf8) == "cat\n")
     }
+
+    /// astra-07: control bytes without a NUL (a protobuf-style record) must
+    /// not be edited: the length byte would no longer match.
+    @Test func controlByteFileWithoutNULIsSkippedNotRewritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let proto = Data([0x12, 0x03, 0x6F, 0x77, 0x6C])   // field 2, length 3, "owl"
+        let pb = try put(root, "rec.pb", proto)
+        let txt = try put(root, "t.txt", Data("owl\n".utf8))
+        let q = ReplaceQuery(query: "owl", template: "owlet")
+        let (plan, report) = try replaceAll(q, root: root, [pb, txt], store: store)
+        #expect(plan.skippedCount(.binary) == 1 && plan.skipped.map(\.relativePath) == ["rec.pb"])
+        #expect(report.written.count == 1)
+        #expect(try Data(contentsOf: pb) == proto)
+        #expect(try String(contentsOf: txt, encoding: .utf8) == "owlet\n")
+    }
 }
