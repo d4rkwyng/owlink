@@ -306,7 +306,7 @@ struct SettingsView: View {
             }
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { commitAddressAndDismiss() } } }
             .alert(String(localized: "Allow automatic checks to send text to \(automaticServerName)?"),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
@@ -450,18 +450,17 @@ struct SettingsView: View {
     }
 
     private func applyAddress() {
-        guard let url = LocalAISettings.parseEndpoint(address) else {
-            testResult = String(localized: "That isn’t an address Owlink can use.")
-            return
+        switch ServerAddressDraft.commit(address, into: &ai) {
+        case .applied: save()
+        case .rejected(let why): testResult = why
+        case .unchanged: break
         }
-        guard LocalEndpointPolicy.isAllowed(url) else {
-            testResult = String(localized: "Only addresses on your local network are allowed.")
-            return
-        }
-        ai.baseURL = url
-        ai.selectBackend(.custom)
-        ai.baseURL = url
-        save()
+    }
+
+    /// Done: the address typed in the field counts even if Return was never pressed.
+    private func commitAddressAndDismiss() {
+        if case .applied = ServerAddressDraft.commitOnDone(address, into: &ai) { save() }
+        dismiss()
     }
 
     private func test() {
