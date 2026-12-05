@@ -27,7 +27,8 @@
 # first run, or new names such as AXe's) is saved, never a failure.
 #
 # Safe to re-run: it reuses (or creates) only the gate-* simulators, never
-# shuts down anything but a gate-* device it is about to boot fresh,
+# shuts down anything but a gate-* device it is about to boot fresh
+# (and, on exit, the gate-* devices this run booted),
 # never calls xcode-select, and writes each run to a
 # new /tmp/ios-gate-run-<time> folder (derived data: /tmp/ios-gate-dd).
 set -u
@@ -39,6 +40,21 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT=$REPO/ios/Owlink.xcodeproj
 DD=/tmp/ios-gate-dd
 RUN=/tmp/ios-gate-run-$(date +%Y%m%d-%H%M%S)
+# Every gate-* simulator this run boots is listed here, and the EXIT trap
+# shuts exactly those down again, also when the gate is killed or fails.
+# Left booted, the 4 gate devices held ~10 GB of swap for hours
+# (2026-12-05). A device that was already booted and that this run did
+# not boot (GATE_FRESH_BOOT=0) is left alone, as is every other simulator.
+BOOTED_LIST=$RUN.booted
+note_booted() { echo "$1" >> "$BOOTED_LIST"; }
+shutdown_booted() {
+    [ -f "$BOOTED_LIST" ] || return 0
+    sort -u "$BOOTED_LIST" | while read -r u; do
+        [ -n "$u" ] && xcrun simctl shutdown "$u" > /dev/null 2>&1
+    done
+    rm -f "$BOOTED_LIST"
+}
+trap shutdown_booted EXIT
 SHOTS=${GATE_SHOTS:-$HOME/Orchestrator/scratch/owlink-ios-gate/shots}
 THRESHOLD=${GATE_DIFF_THRESHOLD:-2.0}
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
@@ -137,7 +153,8 @@ run_device() {
     if [ "${GATE_FRESH_BOOT:-1}" != 0 ]; then
         xcrun simctl shutdown "$udid" > /dev/null 2>&1
     fi
-    xcrun simctl boot "$udid" > /dev/null 2>&1
+    # simctl boot fails on an already-booted device: only a real boot is ours.
+    xcrun simctl boot "$udid" > /dev/null 2>&1 && note_booted "$udid"
     xcrun simctl bootstatus "$udid" > /dev/null 2>&1
     # A steady status bar for the screenshots (the gate device only).
     xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
@@ -190,7 +207,7 @@ run_key_lane() {
         kudid=$(gate_udid "$kname") || { echo "couldn't find or create $kname" > "$RUN/$d-$KEYTARGET.log"; echo 1 > "$RUN/$d-$KEYTARGET.exit"; continue; }
         echo "== key lane: $kname ($kudid) for $d"
         xcrun simctl shutdown "$kudid" > /dev/null 2>&1
-        xcrun simctl boot "$kudid" > /dev/null 2>&1
+        xcrun simctl boot "$kudid" > /dev/null 2>&1 && note_booted "$kudid"
         xcrun simctl bootstatus "$kudid" > /dev/null 2>&1
         xcrun simctl status_bar "$kudid" override --time 9:41 --batteryState charged --batteryLevel 100 \
             --wifiBars 3 --cellularBars 4 > /dev/null 2>&1
