@@ -586,7 +586,27 @@ extension EditorViewController {
                 self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
             }
         })
-        present(a, animated: true)
+        presentWhenFree(a)
+    }
+
+    /// The Keep Mine / Use Theirs alert (the editor is locked until one is
+    /// chosen) can't go over another alert: UIKit refuses it and nothing
+    /// retries. Go to Line is dismissed for it (the number can be typed
+    /// again); any other alert is waited for, up to about ten seconds.
+    func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40) {
+        guard !closing else { return }
+        let host = sheetPresenter()
+        if let up = host.presentedViewController, !up.isBeingDismissed, up is UIAlertController {
+            if up is GoToLineAlertController {
+                up.dismiss(animated: false) { [weak self] in self?.presentWhenFree(alert, triesLeft: triesLeft) }
+            } else if triesLeft > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
+                }
+            }
+            return
+        }
+        present(alert, animated: true)
     }
 
     private func endConflict() {
