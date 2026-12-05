@@ -74,25 +74,27 @@ import Testing
 
     /// Time grows with the text, not with its square: 4x the text takes far less than 16x the time
     /// (a wide bound, so a busy machine does not fail it; the quadratic code was at 16x).
-    /// Each size takes the median of 5 timed runs after one warm-up run: one run next to a heavy
+    /// Each size takes the median of 5 timed runs (interleaved) after one warm-up run: one run next to a heavy
     /// neighbour (a 138 s corpus scan in the iOS-sim CI job) measured 13.3x (0.0494 s vs 0.6545 s),
     /// and a small run of a few milliseconds is mostly scheduler noise, so the base size is large
     /// enough (8,000 fragments) that the small run is tens of milliseconds, not microseconds.
     @Test func timeIsLinearOnUnclosedTags() {
         for fragment in ["<script>\n", "<iframe \n", "<link \n", "<p style=\"background:url(http://x\n", "<meta http-equiv=x \n"] {
-            func seconds(_ n: Int) -> Double {
-                let html = String(repeating: fragment, count: n)
+            let smallHTML = String(repeating: fragment, count: 8_000)
+            let largeHTML = String(repeating: fragment, count: 32_000)
+            func time(_ html: String) -> Double {
+                let t0 = ProcessInfo.processInfo.systemUptime
                 _ = HTMLScrub.noScriptNoRemote(html)
-                var runs: [Double] = []
-                for _ in 0..<5 {
-                    let t0 = ProcessInfo.processInfo.systemUptime
-                    _ = HTMLScrub.noScriptNoRemote(html)
-                    runs.append(ProcessInfo.processInfo.systemUptime - t0)
-                }
-                return runs.sorted()[runs.count / 2]
+                return ProcessInfo.processInfo.systemUptime - t0
             }
-            let small = max(seconds(8_000), 0.01)
-            let large = seconds(32_000)
+            func median(_ runs: [Double]) -> Double { runs.sorted()[runs.count / 2] }
+            // One warm-up of each, then 5 timed runs of each, interleaved so that a burst of load
+            // from a neighbouring test (the suite runs in parallel) lands on both sizes.
+            _ = time(smallHTML); _ = time(largeHTML)
+            var smalls: [Double] = [], larges: [Double] = []
+            for _ in 0..<5 { smalls.append(time(smallHTML)); larges.append(time(largeHTML)) }
+            let small = max(median(smalls), 0.01)
+            let large = median(larges)
             #expect(large < 10 * small, "\(fragment.debugDescription): 8,000 took \(small) s, 32,000 took \(large) s")
             #expect(large < 5, "\(fragment.debugDescription) took \(large) s")
         }
