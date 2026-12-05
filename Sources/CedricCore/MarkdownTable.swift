@@ -57,25 +57,46 @@ public enum MarkdownTable {
     // MARK: Rows
 
     /// The UTF-16 offsets of the `|`s that separate cells: not escaped
-    /// (`\|`) and not inside a code span.
+    /// (`\|`) and not inside a code span. A backtick run with no closing
+    /// run of the same length on the line is plain text, not the start of
+    /// a code span (CommonMark), so it doesn't hide the pipes after it.
     static func pipes(_ line: String) -> [Int] {
         var out: [Int] = []
-        var code = 0
-        var escaped = false
         var i = 0
         let u = Array(line.utf16)
+        func run(at k: Int) -> Int {
+            var n = 0
+            while k + n < u.count, u[k + n] == 96 { n += 1 }
+            return n
+        }
+        /// The offset just past the closing run of `n` backticks, if the line has one.
+        func closing(of n: Int, from start: Int) -> Int? {
+            var k = start
+            var escaped = false
+            while k < u.count {
+                if escaped { escaped = false; k += 1; continue }
+                if u[k] == 92 { escaped = true; k += 1; continue }
+                if u[k] == 96 {
+                    let m = run(at: k)
+                    if m == n { return k + m }
+                    k += m
+                    continue
+                }
+                k += 1
+            }
+            return nil
+        }
+        var escaped = false
         while i < u.count {
             let c = u[i]
             if escaped { escaped = false; i += 1; continue }
             if c == 92 { escaped = true; i += 1; continue }
             if c == 96 {
-                var n = 0
-                while i + n < u.count, u[i + n] == 96 { n += 1 }
-                if code == 0 { code = n } else if code == n { code = 0 }
-                i += n
+                let n = run(at: i)
+                i = closing(of: n, from: i + n) ?? i + n
                 continue
             }
-            if c == 124, code == 0 { out.append(i) }
+            if c == 124 { out.append(i) }
             i += 1
         }
         return out
@@ -111,6 +132,14 @@ public enum MarkdownTable {
             s = e + 1
         }
         return out
+    }
+
+    /// The UTF-16 length of cell `index` when `line` is parsed again, 0 if
+    /// that parse has fewer cells (never traps: a laid-out row re-parses
+    /// to the layout's columns only when the splitter is stable on it).
+    static func cellLength(_ line: String, _ index: Int) -> Int {
+        let c = cells(line)
+        return c.indices.contains(index) ? c[index].text.utf16.count : 0
     }
 
     static func alignment(_ cell: String) -> Alignment? {
@@ -243,7 +272,7 @@ public enum MarkdownTable {
         let l = layout(f.region.lines)
         let row = f.region.index
         let cell = min(f.cell, l.columns - 1)
-        let at = row == 1 ? l.starts[row][cell] : l.starts[row][cell] + min(f.offset, cells(l.lines[row])[cell].text.utf16.count)
+        let at = row == 1 ? l.starts[row][cell] : l.starts[row][cell] + min(f.offset, cellLength(l.lines[row], cell))
         return MarkdownLists.finish(f.region, l.lines, caretLine: row, caretColumn: at)
     }
 
@@ -282,7 +311,7 @@ public enum MarkdownTable {
             if row == 1 { row = 0 }
         }
         let start = lay.starts[row][cell]
-        let length = cells(lay.lines[row])[cell].text.utf16.count
+        let length = cellLength(lay.lines[row], cell)
         return MarkdownLists.finish(f.region, lay.lines, caretLine: row, caretColumn: start, selectionLength: length)
     }
 

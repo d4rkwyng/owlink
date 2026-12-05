@@ -50,6 +50,24 @@ import Testing
         #expect(tab("plain‸") == nil)
     }
 
+    /// astra-72: an unclosed backtick used to swallow the pipes after it, so
+    /// the padded row re-parsed to fewer cells than the layout's columns and
+    /// Tab indexed past the end of the array (a crash).
+    @Test func anUnclosedBacktickDoesNotSwallowPipesOrCrashTab() {
+        #expect(MarkdownTable.cells("| one | `draft").map(\.text) == ["one", "`draft"])
+        #expect(MarkdownTable.cells("| a ` b | c |").map(\.text) == ["a ` b", "c"])
+        // A run needs a closing run of the same length; a closed span still hides its pipe.
+        #expect(MarkdownTable.cells("| ``a ` b | c |").map(\.text) == ["``a ` b", "c"])
+        #expect(MarkdownTable.cells("| `x|y` | z |").map(\.text) == ["`x|y`", "z"])
+        func tab(_ s: String, _ forward: Bool = true) -> String? { let (t, sel) = caretText(s); return shown(t, MarkdownTable.tab(in: t, selection: sel, forward: forward)) }
+        let table = "| A | B | C |\n| --- | --- | --- |\n| one | `draft‸"
+        #expect(tab(table) == "| A   | B      | C   |\n| --- | ------ | --- |\n| one | `draft | ‸    |")
+        #expect(tab(table, false) != nil)
+        let (t, sel) = caretText(table)
+        #expect(MarkdownTable.format(in: t, selection: sel) != nil)
+        #expect(MarkdownTable.newline(in: t, selection: sel) != nil)
+    }
+
     @Test func returnAddsARow() {
         func ret(_ s: String) -> String? { let (t, sel) = caretText(s); return shown(t, MarkdownTable.newline(in: t, selection: sel)) }
         #expect(ret("| a | b |\n|---|---|\n| c | d |‸") == "| a   | b   |\n| --- | --- |\n| c   | d   |\n| ‸    |     |")
