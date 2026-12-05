@@ -723,4 +723,23 @@ import Testing
         #expect(!names.contains(stale.lastPathComponent), "the stale temp file is left")
         #expect(names.contains(fresh.lastPathComponent) && names.contains(other.lastPathComponent))
     }
+
+    /// astra-02: a hidden neighbour named `.owlink-settings` has the marker at
+    /// index 0; the sweep built an inverted range and trapped.
+    @Test func sweepIgnoresHiddenNeighboursNamedLikeTheMarker() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let f = try put(root, "a.txt", Data("owl\n".utf8))
+        let n1 = try put(root, ".owlink-settings", Data("keep".utf8))
+        let n2 = try put(root, ".owlink-abc123", Data("keep".utf8))
+        let n3 = try put(root, "..owlink-abc123", Data("keep".utf8))
+        let stale = try put(root, ".a.txt.owlink-Ab12Cd", Data("half".utf8))
+        for u in [n1, n2, n3, stale] { try setOld(u) }
+        _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+        #expect(names.isSuperset(of: [n1.lastPathComponent, n2.lastPathComponent, n3.lastPathComponent]))
+        #expect(!names.contains(stale.lastPathComponent))
+        #expect(try String(contentsOf: f, encoding: .utf8) == "cat\n")
+    }
 }

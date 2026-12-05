@@ -481,8 +481,11 @@ public enum FileReplace {
             for item in items where item.hasPrefix(".") {
                 guard let r = item.range(of: tempMarker, options: .backwards) else { continue }
                 let suffix = item[r.upperBound...]
+                // The marker at index 0 is a hidden file of its own (`.owlink-settings`), not a temp file.
+                guard r.lowerBound > item.startIndex, suffix.count == 6,
+                      suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { continue }
                 let name = String(item[item.index(after: item.startIndex)..<r.lowerBound])
-                guard suffix.count == 6, suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }), names.contains(name) else { continue }
+                guard names.contains(name) else { continue }
                 let path = dir + "/" + item
                 var st = stat()
                 guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == getuid(),
