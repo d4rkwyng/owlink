@@ -43,6 +43,34 @@ func tempDir() -> URL {
         #expect(open == [buffered, existing, untitled])
     }
 
+    /// astra-101: a hidden tab learns of its file's deletion late (only
+    /// `diskCheckPending` is set), so at quit it looks clean. Its text is then
+    /// the only copy; the save must keep a buffer and the restore must open it.
+    @Test func quitKeepsTheTextOfACleanTabWhoseFileWasDeleted() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gone = dir.appendingPathComponent("deleted-while-hidden.txt").path   // never created: the file is gone
+        let id = UUID()
+        let needs = SessionBufferPolicy.needsBuffer(isDirty: false, hasFile: true, isEmpty: false, fileMissing: true)
+        #expect(needs, "a clean file tab whose file vanished must keep its text")
+        #expect(!SessionBufferPolicy.needsBuffer(isDirty: false, hasFile: true, isEmpty: false, fileMissing: false), "an ordinary clean tab needs none")
+        #expect(SessionBufferPolicy.needsBuffer(isDirty: true, hasFile: true, isEmpty: false, fileMissing: false))
+        #expect(SessionBufferPolicy.needsBuffer(isDirty: false, hasFile: false, isEmpty: false, fileMissing: false), "untitled with text")
+        #expect(!SessionBufferPolicy.needsBuffer(isDirty: false, hasFile: false, isEmpty: true, fileMissing: false))
+
+        // Quit as AppDelegate does it: write the buffer, then the session naming it.
+        let store = SessionStore(directory: dir)
+        let tab = SessionTab(id: id, path: gone, hasBuffer: needs)
+        if needs { try store.writeBuffer(id, text: "only copy of this text") }
+        try store.save(Session(windows: [SessionWindow(tabs: [tab])]))
+
+        let again = SessionStore(directory: dir)
+        let restored = try #require(again.load())
+        let open = SessionRestoreList.openTabs(restored.allTabs) { FileManager.default.fileExists(atPath: $0) }
+        #expect(open.count == 1 && open[0].hasBuffer, "restore keeps the tab although its file is missing")
+        #expect(again.readBuffer(id) == "only copy of this text")
+    }
+
     @Test func reopenPolicyIsOnUnlessOwlinksOwnPreferenceSaysOff() {
         #expect(SessionReopenPolicy.shouldReopen(explicit: true))
         #expect(!SessionReopenPolicy.shouldReopen(explicit: false))

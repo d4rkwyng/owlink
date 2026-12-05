@@ -1008,7 +1008,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let t = tabs.first(where: { $0.window === win }) else { continue }
                 let d = t.doc
                 let isEmpty = (t.textView.textStorage?.length ?? 0) == 0
-                let needsBuffer = d.isDirty || d.fileURL == nil && !isEmpty
+                // A hidden tab hears of its file's deletion late (diskCheckPending only), so
+                // look now: with the file gone this tab holds the only copy of its text.
+                var fileMissing = d.missingOnDisk
+                if !fileMissing, let url = d.fileURL, t.diskCheckPending || quitting {
+                    fileMissing = !FileManager.default.fileExists(atPath: url.path)
+                }
+                let needsBuffer = SessionBufferPolicy.needsBuffer(isDirty: d.isDirty, hasFile: d.fileURL != nil, isEmpty: isEmpty, fileMissing: fileMissing)
                 if needsBuffer {
                     keep.insert(d.id)
                     docs[d.id] = d

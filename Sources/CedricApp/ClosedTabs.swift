@@ -14,7 +14,11 @@ extension AppDelegate {
     /// Whether this tab's text must be kept to reopen it (unsaved edits,
     /// or an untitled tab with text).
     private func needsBuffer(_ t: EditorWindowController) -> Bool {
-        t.doc.isDirty || t.doc.fileURL == nil && (t.textView.textStorage?.length ?? 0) > 0
+        // A file that is gone (a hidden tab hears of it late) leaves this tab the only copy of its text.
+        var missing = t.doc.missingOnDisk
+        if !missing, let url = t.doc.fileURL { missing = !FileManager.default.fileExists(atPath: url.path) }
+        return SessionBufferPolicy.keepsTextWhenClosing(isDirty: t.doc.isDirty, hasFile: t.doc.fileURL != nil,
+                                                        isEmpty: (t.textView.textStorage?.length ?? 0) == 0, fileMissing: missing)
     }
 
     /// Writes the tab's unsaved text to its buffer now (closing): false if
