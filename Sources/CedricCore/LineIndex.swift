@@ -12,8 +12,9 @@ public struct LineIndex: Sendable {
     public private(set) var length: Int = 0
 
     #if DEBUG
-    /// Characters this index has scanned for newlines: the whole text in `init(_:)`, the inserted
-    /// text in `replace`. Per instance, so parallel tests cannot disturb each other. Debug builds only.
+    /// Characters this index handed to its newline scanners: the ASCII prefix plus the remaining range
+    /// in `init(_:)`, the scanned range's length in `replace`. Counted from the ranges actually passed,
+    /// so a wider scan added later shows up. Per instance, so parallel tests cannot disturb each other. Debug builds only.
     internal(set) public var scannedCharacters = 0
     #endif
 
@@ -27,15 +28,16 @@ public struct LineIndex: Sendable {
     /// wrong index.
     public init(_ text: NSString, expectedLineCount: Int? = nil) {
         length = text.length
-        #if DEBUG
-        scannedCharacters = length
-        #endif
         starts = [0]
         starts.reserveCapacity(expectedLineCount.map { max(1, $0) } ?? max(16, length / 40))
         // 8-bit ASCII text: memchr over its bytes; the rest (all of
         // UTF-16 text) a unit at a time.
         let done = Self.scanASCIIPrefix(text) { starts.append($0) }
-        Self.scanNewlines(text, in: NSRange(location: done, length: length - done)) { starts.append($0) }
+        let rest = NSRange(location: done, length: length - done)
+        #if DEBUG
+        scannedCharacters = done + rest.length
+        #endif
+        Self.scanNewlines(text, in: rest) { starts.append($0) }
     }
 
     public var lineCount: Int { starts.count }
@@ -164,15 +166,16 @@ public struct LineIndex: Sendable {
     @discardableResult
     public mutating func replace(_ oldRange: NSRange, newLength: Int, in text: NSString) -> Int {
         let delta = newLength - oldRange.length
-        #if DEBUG
-        scannedCharacters += newLength
-        #endif
         let firstLine = line(containing: oldRange.location)
         // Lines whose starts fall inside the replaced range are gone.
         var removeEnd = firstLine + 1
         while removeEnd < starts.count, starts[removeEnd] <= oldRange.location + oldRange.length { removeEnd += 1 }
         var inserted: [Int] = []
-        Self.scanNewlines(text, in: NSRange(location: oldRange.location, length: newLength)) { inserted.append($0) }
+        let scanRange = NSRange(location: oldRange.location, length: newLength)
+        #if DEBUG
+        scannedCharacters += scanRange.length
+        #endif
+        Self.scanNewlines(text, in: scanRange) { inserted.append($0) }
         if delta != 0 { starts.shift(from: removeEnd, by: delta) }
         starts.replaceSubrange((firstLine + 1)..<removeEnd, with: inserted)
         length += delta

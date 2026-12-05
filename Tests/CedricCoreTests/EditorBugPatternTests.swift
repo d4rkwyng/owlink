@@ -443,7 +443,9 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
     /// Typing in a long line must scan only the typed text, not the document. This was a timing ratio
     /// (8x line vs 1x, bound 8) until it was found blind: typing measured 3.87-4.66 and a deliberate
     /// full rescan per keystroke 7.57-7.83, both under 8, and it flaked at 8.02 on CI. It now reads the
-    /// index's own per-instance count of scanned characters (debug builds), which is deterministic.
+    /// index's own per-instance count of characters handed to its newline scanners (debug builds), which
+    /// is deterministic. It covers scanning only: shifting the later line starts (`shift`, O(lines)) is
+    /// separate work this counter does not see.
     @Test func typingOneCharacterInALongLineDoesNotRescanTheDocument() {
         #if DEBUG
         let normal = String(repeating: "let value = compute(index) + offset;\n", count: 20_000)   // 20,000 lines of 37
