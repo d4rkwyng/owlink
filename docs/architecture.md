@@ -812,6 +812,7 @@ window); the app side is `EditorTools.swift`, `FindInFilesPanel.swift` and
 | Sort lines A→Z / Z→A / numerically | Text › Text Tools | ⌃⌘S / ⌃⇧⌘S / ⌃⌥⌘S |
 | Remove duplicate lines / reverse lines | Text › Text Tools | ⌃⌘R / ⌃⇧⌘R |
 | Join lines / trim trailing whitespace | Text › Text Tools | ⌃⌘J / ⌃⌘W |
+| Reflow Paragraph (hard wrap) | Text › Text Tools | ⌃⌘H |
 | UPPER / lower / Title case | Text › Text Tools | ⌃⌘U / ⌃⌘L / ⌃⌘T |
 | JSON pretty-print / minify, XML pretty-print | Text › Text Tools | ⌃⌥⌘J / ⌃⌥⇧⌘J / ⌃⌥⌘X |
 | Base64 encode / decode, URL encode / decode | Text › Text Tools | ⌃⌘B / ⌃⇧⌘B, ⌃⌘E / ⌃⇧⌘E |
@@ -831,6 +832,24 @@ exits 1 on a clash with another item or with a system shortcut (Lock Screen
   rebuilds the submenu, so its key equivalents always match the list.
   Clear Menu uses Cedric's own action, so NSDocumentController doesn't try
   to manage (and reopen through NSDocument) the menu itself.
+- **Reflow Paragraph** (`TextTool.reflowParagraph`, engine in `HardWrap`,
+  CedricCore): the one text tool that is paragraph-based
+  (`isParagraphBased`): a caret means the paragraph around it, a
+  selection is widened to the paragraphs it touches (`HardWrap.paragraphRange`),
+  and a caret on a blank line does nothing. The column is
+  Settings › Writing's Readable Width column (`readableColumns`, 60–100, 72
+  by default; one setting for how wide you read and how wide you wrap).
+  The engine parses each line into quote prefix, indentation, list marker,
+  task box and text; groups lines into items (a marker, or a change of
+  quote depth, starts a new one); tokenizes each item into words (a URL,
+  a Markdown link's `(url)` or an inline code span is one token; each CJK
+  character its own token; emoji and CJK 2 cells wide, combining marks 0,
+  tab 4: `HardWrap.width`); and fills greedily, with kinsoku for CJK
+  punctuation. Fenced code, headings, table rows, link references, HTML
+  lines, thematic breaks and front matter pass through verbatim. It is
+  idempotent and only changes whitespace (both are tested). Mac and iOS
+  share it; the menu entries come from the same tool lists
+  (`textToolShortcuts`, `textTransformGroups`).
 - **Text tools** (`TextTools`, `JSONFormatter`): pure `String → String`
   functions. They apply to the selection, or the whole document when
   nothing is selected; line tools widen a partial selection to whole lines.

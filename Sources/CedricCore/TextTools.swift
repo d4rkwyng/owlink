@@ -9,6 +9,7 @@ public enum TextTool: String, CaseIterable, Sendable {
     case jsonPrettyPrint, jsonMinify, xmlPrettyPrint
     case base64Encode, base64Decode, urlEncode, urlDecode
     case joinLines, reverseLines
+    case reflowParagraph
 
     public var displayName: String {
         switch self {
@@ -29,8 +30,14 @@ public enum TextTool: String, CaseIterable, Sendable {
         case .urlDecode: return String(localized: "URL Decode")
         case .joinLines: return String(localized: "Join Lines")
         case .reverseLines: return String(localized: "Reverse Lines")
+        case .reflowParagraph: return String(localized: "Reflow Paragraph")
         }
     }
+
+    /// Works on whole paragraphs (HardWrap): a caret means its paragraph,
+    /// not the whole document, and a selection is widened to the
+    /// paragraphs it touches.
+    public var isParagraphBased: Bool { self == .reflowParagraph }
 
     /// Works on whole lines: a partial selection is widened to the lines it touches.
     public var isLineBased: Bool {
@@ -61,7 +68,9 @@ public enum TextToolError: Error, Equatable, LocalizedError {
 }
 
 public enum TextTools {
-    public static func apply(_ tool: TextTool, to text: String) throws -> String {
+    /// `columns`: the width Reflow Paragraph fills to (Settings › Writing ›
+    /// Readable Width's column); no other tool looks at it.
+    public static func apply(_ tool: TextTool, to text: String, columns: Int = ReadableWidth.defaultColumns) throws -> String {
         switch tool {
         case .sortAscending: return mapLines(text) { $0.sorted { $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedAscending } }
         case .sortDescending: return mapLines(text) { $0.sorted { $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedDescending } }
@@ -101,6 +110,7 @@ public enum TextTools {
                 return [([trimTrailing(first)] + rest.map(trimTrailing)).filter { !$0.isEmpty }.joined(separator: " ")]
             }
         case .reverseLines: return mapLines(text) { $0.reversed() }
+        case .reflowParagraph: return HardWrap.reflow(text, columns: columns)
         }
     }
 

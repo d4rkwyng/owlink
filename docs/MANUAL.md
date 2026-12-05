@@ -677,6 +677,51 @@ text, and Typewriter Scrolling and Focus work the same in the column.
 Typing is as fast with it on: the column only moves when the window, the
 font or the setting changes.
 
+### Reflow Paragraph (hard wrap)
+
+Readable Width only changes how the text is drawn. **Text › Text Tools ›
+Reflow Paragraph** (⌃⌘H; on iPhone and iPad ••• › More › Text Tools, or ⌃⌘H
+with a keyboard) changes the line breaks themselves: it fills the paragraph
+at the caret, or every paragraph a selection touches (the whole paragraphs,
+not just the selected part), to the column in **Settings › Writing ›
+Readable Width** (60–100, 72 by default). One column serves both: it is
+the width you already chose for reading, and 72 is the usual width for
+plain-text mail and commit messages. With the caret on a blank line
+nothing happens. It is one Undo step, named "Reflow Paragraph", and the
+caret ends up at the end of the paragraph.
+
+What it keeps:
+- Blank lines (their number and any spaces on them) and a final newline.
+- Indentation: the first line keeps its own; the following lines take the
+  second line's (or the first's, for a one-line paragraph).
+- List items (`-`, `*`, `+`, `1.`, `1)`, with or without a `[ ]` / `[x]`
+  box): the marker stays on the first line and the lines after it are
+  indented to where the text starts. A new marker starts a new item.
+- Quotes: every line keeps its `>` (`>>`, `> >`) prefix, also inside a list
+  in a quote; a bare `>` line is a paragraph break.
+- A Markdown hard break (two spaces or a backslash at the end of a line).
+
+What it never does:
+- Split inside a URL (`https://…`, `www.…`, the `(url)` of a Markdown link)
+  or an inline code span (`` `like this` ``, even with spaces in it). A line
+  breaks only at a space, or between two CJK characters, so a URL, a code
+  span or a very long word that is wider than the column gets a line to
+  itself and sticks out.
+- Touch fenced code blocks (``` or ~~~), headings, table rows, link
+  reference definitions, HTML lines, `---` and `===` lines, or YAML front
+  matter at the very start of the file. Indented code blocks aren't
+  recognized: plain text indents paragraphs. It is made for prose; in code it
+  would also fill comments.
+
+How width is counted, in display cells: letters, digits and most scripts 1;
+Chinese, Japanese and Korean characters, fullwidth forms and emoji 2 (a
+flag, a keycap or a family of joined emoji is one emoji, 2 cells);
+combining marks and zero-width characters 0; a tab 4. Between two CJK
+characters a line may break, joining two lines of CJK text inserts no
+space, and a line never begins with closing punctuation (`。` `）` `」`) or
+ends with opening punctuation (`（` `「`). Runs of spaces between words
+become one space.
+
 ### Prose font
 
 **Settings › Writing › Use a prose font for Markdown and plain text**

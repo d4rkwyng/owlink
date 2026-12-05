@@ -242,6 +242,7 @@ enum DevChecks {
         case "terminalhere": terminalHereCheck(app)
         case "writing": writingCheck(app)
         case "readable": readableWidthCheck(app)
+        case "reflow": reflowCheck(app)
         case "writingrestore": writingRestoreCheck(app)
         case "settings": settingsCheck(app)
         case "splittyping": splitTypingCheck(app)

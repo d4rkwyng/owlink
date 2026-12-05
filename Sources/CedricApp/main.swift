@@ -41,6 +41,8 @@ let textToolShortcuts: [(TextTool?, String, NSEvent.ModifierFlags)] = [
     (.reverseLines, "r", [.control, .command, .shift]),
     (.joinLines, "j", [.control, .command]),
     (.trimTrailingWhitespace, "w", [.control, .command]),
+    // Fills the paragraph at the caret (or each selected one) to Settings › Writing's column.
+    (.reflowParagraph, "h", [.control, .command]),
     (nil, "", []),
     (.uppercase, "u", [.control, .command]),
     (.lowercase, "l", [.control, .command]),
