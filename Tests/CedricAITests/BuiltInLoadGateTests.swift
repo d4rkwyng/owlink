@@ -241,12 +241,59 @@ extension BuiltInWatchdogFiringTests {
         #expect(rt.loads.value.count == 1)
         // The user asks again: loads again, and automatic may use it.
         #expect(b.checkNow(context("let value = items.count + 5", gen: 3, doc: doc)))
-        #expect(await eventually { rt.loads.value.count == 2 })
+        // The runtime's call counter moves before the host publishes the load
+        // (markLoaded): wait for the published state, not the counter.
+        #expect(await eventually { host.session.allowsAutomatic })
+        #expect(rt.loads.value.count == 2)
         #expect(b.automaticAllowedNow)
         // The launch opt-in may load after an idle unload too.
         await host.unload()
         try await host.preload(modelAt: path)
         #expect(rt.loads.value.count == 3)
+    }
+
+    /// flake-05's window, held open: a user-asked load whose runtime has been
+    /// called (the counter moved) but has not finished is not yet published,
+    /// so automatic checks are still refused; they are allowed once it is.
+    private func idleUnloadedThenAskedAgain() async throws
+        -> (rt: HangingRuntime, host: BuiltInModelHost, b: LocalAIOwlBridge) {
+        let rt = HangingRuntime(hanging: false), clock = FakeClock()
+        let host = BuiltInModelHost(runtime: rt, clock: clock)
+        var fast = Self.dereks
+        fast.minInterval = 0.1; fast.pauseDelay = 0.05; fast.minIdle = 0
+        let b = try await bridge(host, clock: clock, settings: fast)
+        let doc = UUID()
+        #expect(b.checkNow(context(gen: 1, doc: doc)))
+        #expect(await eventually { rt.attempts.value == 1 })
+        #expect(await eventually { await MainActor.run { b.lastCheck != nil } })
+        await pass(BuiltInModelHost.defaultIdleTimeout + 10, clock, step: 5)
+        #expect(await eventually { await host.loadedPath == nil })
+        #expect(!b.automaticAllowedNow)
+        rt.hangAgain()
+        #expect(b.checkNow(context("let value = items.count + 9", gen: 2, doc: doc)))
+        #expect(await eventually { rt.attempts.value == 2 })
+        return (rt, host, b)
+    }
+
+    @Test func automaticIsRefusedWhileTheAskedLoadIsInFlightAndAllowedOnceItPublishes() async throws {
+        let (rt, host, b) = try await idleUnloadedThenAskedAgain()
+        // The runtime was called, nothing is published: the window exists.
+        #expect(!b.automaticAllowedNow)
+        #expect(!host.session.allowsAutomatic)
+        rt.release()
+        #expect(await eventually { host.session.allowsAutomatic })
+        #expect(b.automaticAllowedNow)
+    }
+
+    /// The old ordering of the idle-unload test (assert right after the
+    /// runtime's counter moved) is wrong deterministically while the load
+    /// is in flight: this is the red that keeps the fix meaningful.
+    @Test func readingTheGateRightAfterTheCounterMovesIsTheOldRace() async throws {
+        let (rt, _, b) = try await idleUnloadedThenAskedAgain()
+        withKnownIssue("the counter moves before the load is published") {
+            #expect(b.automaticAllowedNow)
+        }
+        rt.release()
     }
 
     @Test func applyingSettingsLoadsNothingUnlessLoadAtLaunchIsOn() async throws {
