@@ -89,6 +89,10 @@ final class TextDocument: UIDocument {
     private(set) var saveBlockedUntilEdited = false
     /// "Save automatically" (Settings): read at each autosave.
     var saveAutomatically: () -> Bool = { AppSettings.saveAutomatically }
+    /// The Close alert (Save / Don't Save / Cancel) is up, or Don't Save was
+    /// chosen: autosave writes nothing, whatever "Save automatically" is now
+    /// (it can be switched on from a second window while the alert is open).
+    var autosaveSuspended = false
     /// The document for a note opened from a link (`expecting`: the file it
     /// was checked to be, nil for any).
     static func linkedNote(at url: URL, expecting: Beneath.FileID?) -> TextDocument {
@@ -263,7 +267,8 @@ final class TextDocument: UIDocument {
     /// Nothing is lost: the editor keeps a recovery copy while there are
     /// unsaved changes, and closing asks Save / Don't Save / Cancel.
     override func autosave(completionHandler: ((Bool) -> Void)? = nil) {
-        guard SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
+        guard !autosaveSuspended,
+              SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
                                         blockedUntilEdited: saveBlockedUntilEdited) else {
             completionHandler?(true)
             return

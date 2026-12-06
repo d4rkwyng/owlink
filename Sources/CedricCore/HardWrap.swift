@@ -47,7 +47,12 @@ public enum HardWrap {
     public static func paragraphRange(for selection: NSRange, in text: NSString) -> NSRange? {
         let length = text.length
         guard length > 0, selection.location != NSNotFound, selection.location <= length else { return nil }
+        // A fenced code block (``` or ~~~) is opaque: its blank lines are not
+        // paragraph breaks, so the range always holds the whole block with
+        // its opening fence and reflow leaves it alone.
+        let fenced = fencedRanges(in: text)
         func isBlank(_ line: NSRange) -> Bool {
+            if fenced.contains(where: { NSLocationInRange(line.location, $0) }) { return false }
             var i = line.location
             while i < NSMaxRange(line) {
                 let c = text.character(at: i)
@@ -85,6 +90,32 @@ public enum HardWrap {
             i = NSMaxRange(line)
         }
         return anyText ? range : nil
+    }
+
+    /// The fenced code blocks of `text`, opening to closing fence line,
+    /// both included (an unclosed fence runs to the end), by the same
+    /// fence rules `reflow` uses (CommonMark: the closing fence is at least
+    /// as long as the opening one and of the same character).
+    static func fencedRanges(in text: NSString) -> [NSRange] {
+        var result: [NSRange] = []
+        var open: (char: Character, length: Int, start: Int)?
+        var loc = 0
+        while loc < text.length {
+            let lineRange = text.lineRange(for: NSRange(location: loc, length: 0))
+            var content = text.substring(with: lineRange)
+            while content.last == "\n" || content.last == "\r" { content.removeLast() }
+            if let o = open {
+                if isFenceClose(content, o.char, o.length) {
+                    result.append(NSRange(location: o.start, length: NSMaxRange(lineRange) - o.start))
+                    open = nil
+                }
+            } else if let f = fenceOpen(content) {
+                open = (f.char, f.length, lineRange.location)
+            }
+            loc = NSMaxRange(lineRange)
+        }
+        if let o = open { result.append(NSRange(location: o.start, length: text.length - o.start)) }
+        return result
     }
 
     // MARK: Reflow
