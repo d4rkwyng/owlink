@@ -134,6 +134,19 @@ import Testing
         }
     }
 
+    /// A file that already holds infinity must stay editable: the shown
+    /// literal saves back as the same infinity, bit for bit.
+    @Test func guardStoredInfinitySurvivesAnUnrelatedEdit() throws {
+        let (_, data, shown) = try Self.opened(["k": Double.infinity, "s": "alpha"])
+        #expect(shown.contains("alpha"))
+        let edited = shown.replacingOccurrences(of: "alpha", with: "beta")
+        let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+        let value = try #require(PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])
+        let k = try #require(value["k"] as? Double)
+        #expect(k.bitPattern == Double.infinity.bitPattern)
+        #expect(value["s"] as? String == "beta")
+    }
+
     @Test func guardRealLiteralsClassify() {
         #expect(PlistExact.isZeroLiteral("0") && PlistExact.isZeroLiteral("-0.0") && PlistExact.isZeroLiteral("0e5"))
         #expect(!PlistExact.isZeroLiteral("1e-999") && !PlistExact.isZeroLiteral("0.5") && !PlistExact.isZeroLiteral("e5"))
