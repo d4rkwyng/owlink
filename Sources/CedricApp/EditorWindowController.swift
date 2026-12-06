@@ -1488,6 +1488,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             changedUnderEdits()
             return
         }
+        // A tab showing a binary file as hex (astra-582): only the descriptor,
+        // the length and the pages in view are refreshed, never the whole
+        // file read and decoded on the main thread. The held text is dropped:
+        // Open as Text reads and decodes the file when it is asked for.
+        if case .held = binary, let hexPane {
+            guard let stamp = hexPane.reload() else {
+                if !doc.changedOnDisk { doc.changedOnDisk = true; showDiskBar() }
+                return
+            }
+            hideDiskBar()
+            binary = .held("")
+            doc.noteDisk(stamp)
+            return
+        }
         guard inBackground else {
             // A held binary file may not have a real encoding yet (0.6.1:
             // open skipped the decode). Detect this version's format, as
@@ -1759,7 +1773,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         applyStaleAppearance()
         // Changed on disk while another tab or app was in front (owl or
         // not). Not before the first frame: nothing new on the launch path.
-        if AfterFirstFrame.passed { diskCheckPending = false; reloadIfChangedOnDisk() }
+        if AfterFirstFrame.passed {
+            diskCheckPending = false
+            // A big file is read again off the main thread (astra-582).
+            let size = doc.fileURL.flatMap { DiskStamp.of($0)?.size }.map(Int64.init)
+            reloadIfChangedOnDisk(inBackground: DiskReloadPolicy.readsInBackground(fileSize: size))
+        }
         // chmod, a Finder lock or a remount while another app was in front.
         recheckWriteAccess()
         gitTabShown()

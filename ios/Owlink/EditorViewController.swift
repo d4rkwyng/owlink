@@ -3078,10 +3078,60 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return
         }
         let directory = caches.appendingPathComponent("ShareCopy-\(UUID().uuidString)", isDirectory: true)
+        // A binary file opened as text shares the file's own bytes, read
+        // through a coordinated read that waits for another app's coordinated
+        // write: off the main thread, with a limit and a Cancel, never
+        // unbounded (astra-566). Every other document is serialized in memory.
+        if document.openBinaryAnyway {
+            let doc = document
+            let coordinator = NSFileCoordinator(filePresenter: doc)
+            nonisolated(unsafe) let unsafeDoc = doc
+            let alert = UIAlertController(title: String(localized: "Preparing to share…"),
+                                          message: String(localized: "Reading the file."), preferredStyle: .alert)
+            let read = BoundedRead<Data>(timeout: Self.shareReadTimeout, onGiveUp: { coordinator.cancel() },
+                                         work: { unsafeDoc.bytesForReopen(coordinator: coordinator) },
+                                         completion: { [weak self] outcome in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let finish = {
+                        switch outcome {
+                        case .value(let data): self.presentShare(data: data, directory: directory, presenter: presenter)
+                        case .failed: self.showExportError(CocoaError(.fileReadUnknown))
+                        case .timedOut:
+                            self.showExportError(ShareBusyError())
+                        case .cancelled: break
+                        }
+                    }
+                    if alert.presentingViewController != nil { alert.dismiss(animated: false, completion: finish) } else { finish() }
+                }
+            })
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in read.cancel() })
+            presenter.present(alert, animated: true)
+            read.start()
+            return
+        }
         do {
             guard let data = try document.shareBytes(textView.text ?? "") else {
                 throw CocoaError(.fileReadUnknown)
             }
+            presentShare(data: data, directory: directory, presenter: presenter)
+        } catch {
+            showExportError(error)
+        }
+    }
+
+    /// How long Share waits for a file another app is writing.
+    static let shareReadTimeout: TimeInterval = 10
+
+    private struct ShareBusyError: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "The file is busy in another app, so nothing was shared. Try again when that app is done with it.")
+        }
+    }
+
+    private func presentShare(data: Data, directory: URL, presenter: UIViewController) {
+        let manager = FileManager.default
+        do {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             let copy = ShareCopy(directory: directory)
             let url = directory.appendingPathComponent(document.displayName)

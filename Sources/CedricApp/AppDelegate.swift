@@ -930,6 +930,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// open Compare windows (EditorTools.swift).
     var findInFiles: FindInFilesPanel?
     var compareWindows: [CompareWindowController] = []
+    /// Compare With > Choose File… while it reads and diffs (FileCompare).
+    var compareJob: FileCompare.Job?
 
     // MARK: Session
 

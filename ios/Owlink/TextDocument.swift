@@ -310,13 +310,15 @@ final class TextDocument: UIDocument {
     /// a coordinated read of the document's URL (other writers finish
     /// first) with the access the document already has, not a cached copy.
     /// Nil when it can't be read.
-    func bytesForReopen() -> Data? {
+    /// `coordinator`: the one to read through, so a caller that gives up
+    /// waiting can `cancel()` it (Share, astra-566).
+    func bytesForReopen(coordinator: NSFileCoordinator? = nil) -> Data? {
         let url = fileURL
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var data: Data?
         var error: NSError?
-        NSFileCoordinator(filePresenter: self).coordinate(readingItemAt: url, options: [.withoutChanges], error: &error) { u in
+        (coordinator ?? NSFileCoordinator(filePresenter: self)).coordinate(readingItemAt: url, options: [.withoutChanges], error: &error) { u in
             data = try? Data(contentsOf: u)
         }
         return error == nil ? data : nil
