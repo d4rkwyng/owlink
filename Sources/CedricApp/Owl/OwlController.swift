@@ -1216,7 +1216,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func quietHour() {
-        OwlHub.shared.coordinator.quiet(for: 3600)
+        OwlHub.shared.startQuiet(for: 3600)
         popover?.close()
         hideBubble()
     }

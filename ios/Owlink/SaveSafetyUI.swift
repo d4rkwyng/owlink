@@ -165,6 +165,10 @@ extension TextDocument {
 
     /// The editor closed: clear (or keep, if the save failed) and write no more.
     func stop(keepingCopy: Bool) {
+        // A failed close-time save leaves unsaved text: write the latest
+        // edit now (it may still be waiting on the throttle timer) so the
+        // kept copy is not one edit behind.
+        if keepingCopy { writeNow() }
         if !keepingCopy { clear() }
         timer?.invalidate()
         timer = nil

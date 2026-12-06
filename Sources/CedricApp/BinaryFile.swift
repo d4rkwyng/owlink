@@ -165,6 +165,7 @@ extension EditorWindowController {
     func allowBinaryEditing() {
         guard binary == .readOnly else { return }
         binary = .editable
+        doc.binaryEditingAllowed = true
         setEditable(true)
         binaryBar?.isHidden = true
         grammar.apply()

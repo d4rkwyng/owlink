@@ -85,6 +85,10 @@ final class EditorDocument {
     /// The file was deleted or moved away while open (the "deleted" bar
     /// was shown; the tab was made unsaved so its text survives).
     var missingOnDisk = false
+    /// The tab holds a binary file (`binaryBlocksSave`): its text must never be written (`write`).
+    var saveBlockedAsBinary = false
+    /// The user chose Allow Editing on a binary file: saving its text over it is their call.
+    var binaryEditingAllowed = false
     /// The "deleted" bar made a clean tab unsaved (not the user, not the
     /// session): when the file comes back, the tab is clean again unless
     /// its text really differs.
@@ -197,6 +201,13 @@ final class EditorDocument {
         updateEdited { $0.forceDirty() }
     }
 
+    /// Keep Mine over a file that changed on disk: unsaved until the next save,
+    /// even if edits are undone back to the baseline text (the file differs).
+    func markKeptMineOverDisk() {
+        changeCount += 1
+        updateEdited { $0.keepMine() }
+    }
+
     /// The file is gone from its path: unsaved so the text survives; a
     /// tab that was already unsaved is left as it was.
     func markDirtyForMissing() {
@@ -304,7 +315,17 @@ final class EditorDocument {
     /// Writes `text` to `url` in this document's encoding and line ending.
     /// `expecting`: the stamp ⌘S checked the file against, and `seen` the
     /// file exactly as that check saw it (DocumentWrite).
-    func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil) throws {
+    func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil, confirmedReplace: Bool = false) throws {
+        // Backstop for every save path: the text of a tab holding a binary file is not its content,
+        // whether the tab knows it (`saveBlockedAsBinary`) or the file on disk shows it.
+        do {
+            try BinaryHeldPolicy.guardSave(binaryBlocksSave: saveBlockedAsBinary)
+            try BinaryHeldPolicy.guardOverwrite(of: url, tabFile: fileURL, confirmedReplace: confirmedReplace,
+                                                editingAllowed: binaryEditingAllowed, tabIsBinaryPlist: isBinaryPlist)
+        } catch {
+            FileHandle.standardError.write(Data("save: refused to write the text of a binary file over \(url.lastPathComponent)\n".utf8))
+            throw error
+        }
         try PlistFile.guardSave(to: url, tabIsBinaryPlist: isBinaryPlist)
         let data = try dataToSave(text)
         // Through a symbolic link: replace its target (keeping the link and

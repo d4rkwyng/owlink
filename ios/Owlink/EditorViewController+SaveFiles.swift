@@ -29,13 +29,22 @@ extension EditorViewController {
         case .close:
             finishClose(saveFirst: false)
         case .ask:
+            // While the alert is up nothing autosaves: Save Automatically may be
+            // switched on meanwhile, and Don't Save must not write the edits.
+            document.autosaveSuspended = true
             let a = UIAlertController(title: String(localized: "Save the changes to \(document.displayName)?"),
                                       message: String(localized: "If you don’t save, your changes are lost."), preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in self?.finishClose(saveFirst: true) })
+            a.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self] _ in
+                self?.document.autosaveSuspended = false
+                self?.finishClose(saveFirst: true)
+            })
             a.addAction(UIAlertAction(title: String(localized: "Don’t Save"), style: .destructive) { [weak self] _ in
                 self?.finishClose(saveFirst: false, discarding: true)
             })
-            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
+                self?.document.autosaveSuspended = false
+                self?.afterClose = nil
+            })
             a.preferredAction = a.actions.first
             // Over a sheet the editor shows (Ask Cedric, Settings), if any.
             sheetPresenter().present(a, animated: true)
@@ -49,6 +58,12 @@ extension EditorViewController {
                 if ok { self.finishClose(saveFirst: false) } else { self.saveFailed(nil) }
             }
             return
+        }
+        if discarding {
+            // The edits are thrown away before the close: nothing is left
+            // for UIDocument's close-time autosave to write.
+            document.autosaveSuspended = true
+            document.updateChangeCount(.cleared)
         }
         closing = true
         // Ask Cedric's conversation goes with the document.
@@ -531,8 +546,13 @@ extension EditorViewController {
                     // The other version is the file now: read it. The text
                     // shown here (saved or not) is copied already.
                     self.recoveryWriter.clear()
-                    self.document.revertAfterChoice { [weak self] _ in
-                        self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
+                    self.document.revertAfterChoice { [weak self] reloaded in
+                        switch ConflictResolution.outcome(for: .keepOther, reloaded: reloaded) {
+                        case .reloadFailed:
+                            self?.toast(EditorViewController.reloadFailedMessage)
+                        default:
+                            self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
+                        }
                         self?.endConflict()
                     }
                 }
@@ -570,17 +590,63 @@ extension EditorViewController {
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })
+        // Only offered when the unsaved text has a copy (astra-05).
         if unsavedKept {
             a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
                 guard let self else { return }
                 self.recoveryWriter.clear()
-                self.document.revertAfterChoice { [weak self] _ in
+                self.document.revertAfterChoice { [weak self] reloaded in
                     self?.setEditLock(.externalChange, false)
-                    self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                    switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
+                    case .reloadFailed:
+                        self?.toast(EditorViewController.reloadFailedMessage)
+                    default:
+                        self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                    }
                 }
             })
         }
-        present(a, animated: true)
+        presentWhenFree(a)
+    }
+
+    /// The Keep Mine / Use Theirs alert (the editor is locked until one is
+    /// chosen) went to the editor's navigation controller, which was
+    /// already presenting the Go to Line alert: UIKit refused it and
+    /// nothing retried. It now goes on top of whatever is up, Go to Line
+    /// included (that one stays under it, and Cancel closes it). Any other
+    /// alert is waited for, up to about ten seconds. If UIKit still did
+    /// not take it, Go to Line is dismissed and it is tried again.
+    func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40) {
+        guard !closing, alert.presentingViewController == nil else { return }
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let kind: AlertPresentation.Top = top is GoToLineAlertController ? .goToLine
+            : top is UIAlertController ? .otherAlert
+            : top === (navigationController ?? self) ? .nothing : .sheet
+        switch AlertPresentation.step(top: kind, triesLeft: triesLeft) {
+        case .giveUp:
+            return
+        case .wait:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
+            }
+        case .present:
+            top.present(alert, animated: true)
+        case .presentThenCheck:
+            top.present(alert, animated: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak top] in
+                guard let self, !self.closing, alert.presentingViewController == nil else { return }
+                top?.dismiss(animated: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.presentWhenFree(alert, triesLeft: triesLeft - 10)
+                }
+            }
+        }
+    }
+
+    /// Shown when the other version is the file but the document could not reload it.
+    private static var reloadFailedMessage: String {
+        String(localized: "Couldn't reload the other version. The text shown is the old one; your text is in Restore Previous Version for 7 days. Close and reopen the document.")
     }
 
     private func endConflict() {
