@@ -49,7 +49,7 @@ import CedricCore
 
     // MARK: Path 1b: the window the scheduler builds, then the provider (the whole hint path)
 
-    @Test(.timeLimit(.minutes(5))) func aWindowFromAMultiByteDocumentReachesTheServerUnder8192Bytes() async throws {
+    @Test(.timeLimit(.minutes(5))) func aWindowFromAMultiByteDocumentIsSentUnder8192Bytes() async throws {
         let server = StubServer()
         server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#))
         let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
@@ -57,7 +57,6 @@ import CedricCore
         let text = bigText(lines: 600) as NSString
         let w = OwlContextWindow(text: text, visible: NSRange(location: text.length / 2, length: 300), selection: nil,
                                  fileName: "notes.md", language: "markdown", documentID: UUID(), editGeneration: 1)
-        #expect(w.context.text.utf8.count <= 8192, "the window itself: \(w.context.text.utf8.count)")
         _ = try await provider.requestHints(for: w.context)
         let body = try #require(server.recorded.first { $0.path == "/v1/chat/completions" }?.body)
         let obj = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -119,6 +118,48 @@ import CedricCore
         let sent = prose(fromGrammarUser: try #require(rec.all.first))
         #expect((sent as NSString).length <= 101 && sent.utf8.count <= 8192)
         #expect(text.hasPrefix(sent) && sent.unicodeScalars.count == sent.count, "whole emoji only: \(sent.count)")
+    }
+
+    // MARK: Test B: the 5,000-character CJK document's outgoing context
+
+    @Test(.timeLimit(.minutes(5))) func theCjkDocumentIsSentUnder8192BytesOnAGraphemeBoundary() async throws {
+        for pad in 0..<4 {
+            let server = StubServer()
+            server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#))
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            let provider = LocalModelHintProvider(client: client, model: "qwen2.5-coder-1.5b-instruct")
+            // 5,000 characters, and emoji sequences at the end so the byte cap lands near whole graphemes.
+            let text = String(repeating: "a", count: pad) + String(repeating: "漢字かな", count: 1000) + String(repeating: "👨‍👩‍👧", count: 100)
+            let w = OwlContextWindow(text: text as NSString, visible: NSRange(location: 0, length: 40), selection: nil,
+                                     fileName: "notes.txt", language: "plain", documentID: UUID(), editGeneration: 1)
+            #expect(w.isWholeDocument, "the rules' window is the whole document (it is under the character cap)")
+            _ = try await provider.requestHints(for: w.context)
+            let body = try #require(server.recorded.first { $0.path == "/v1/chat/completions" }?.body)
+            let obj = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let user = try #require((obj["messages"] as? [[String: String]])?.last?["content"])
+            let sent = excerpt(fromHintUser: user)
+            #expect(sent.utf8.count <= 8192, "pad \(pad): \(sent.utf8.count) bytes")
+            #expect(text.hasPrefix(sent), "pad \(pad): a prefix cut on a grapheme boundary")
+            #expect(!sent.isEmpty)
+        }
+    }
+
+    // MARK: A capped payload is not labeled "whole"
+
+    @Test func aCappedPayloadIsNotLabeledWholeButAnUncutOneIs() {
+        let big = String(repeating: "漢字かな", count: 1250)   // under the character cap, 15,000 bytes
+        let ctx = OwlContext(fileName: "a.json", language: "json", text: big, textStart: 0,
+                             visibleRange: NSRange(location: 0, length: 10), selection: nil,
+                             documentID: UUID(), editGeneration: 1, isWholeDocument: true)
+        #expect(!HintPrompt.sentIsWhole(ctx, text: HintPrompt.capped(ctx.text)), "cut at 8 KB: not the whole document")
+        let small = OwlContext(fileName: "a.json", language: "json", text: "{\"a\": 1}\n", textStart: 0,
+                               visibleRange: NSRange(location: 0, length: 0), selection: nil,
+                               documentID: UUID(), editGeneration: 1, isWholeDocument: true)
+        #expect(HintPrompt.sentIsWhole(small, text: HintPrompt.capped(small.text)))
+        let window = OwlContext(fileName: "a.json", language: "json", text: "{\"a\": 1}\n", textStart: 40,
+                                visibleRange: NSRange(location: 0, length: 0), selection: nil,
+                                documentID: UUID(), editGeneration: 1, isWholeDocument: false)
+        #expect(!HintPrompt.sentIsWhole(window, text: window.text), "a window of a longer file was never whole")
     }
 
     @Test func theTwoCapsAreTheSameNumber() {

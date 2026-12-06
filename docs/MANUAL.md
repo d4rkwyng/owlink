@@ -1229,7 +1229,7 @@ when a fix is applied, thinks / searches / writes while the AI works,
 and falls asleep after 5 minutes without typing (a click wakes him).
 With Reduce Motion on (System Settings › Accessibility) he stays still:
 no gestures, a single still frame for each state. His rules need no AI.
-His rules see an 8 KB window (at most 8,192 UTF-16 units and 8,192 bytes of UTF-8, so less text when it has accents, CJK or emoji): the whole document when
+His rules see an 8 KB window (8,192 UTF-16 units): the whole document when
 it fits, otherwise the text in view plus about 40 lines either side. Some
 also check saved files. Checks about the whole file wait until the document
 fits in that window:
