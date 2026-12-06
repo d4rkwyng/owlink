@@ -141,14 +141,14 @@ enum AskCedricEngine {
     static var isAvailable: Bool { settings() != nil }
 
     /// Where Ask Cedric's text goes, for the wording that says so.
-    static func privacy(autoGrammar: Bool) -> AIPrivacyWording {
+    static func privacy(autoChecks: Bool = false, autoGrammar: Bool) -> AIPrivacyWording {
         let engine: AIPrivacyWording.Engine
         if let s = settings() {
             engine = s.backend.usesServer && fakeDelay == nil ? .server(host: s.baseURL.host) : .local
         } else {
             engine = .none
         }
-        return AIPrivacyWording(engine: engine, autoGrammar: autoGrammar)
+        return AIPrivacyWording(engine: engine, autoChecks: autoChecks, autoGrammar: autoGrammar)
     }
 
     static func invalidate() {

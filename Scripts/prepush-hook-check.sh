@@ -1,6 +1,6 @@
 #!/bin/bash
 # Scripts/prepush-hook-check.sh: checks .githooks/pre-push in a throwaway repo.
-# Cases: an annotated tag on the verified HEAD passes; an annotated tag on
+# Cases: an annotated tag on a dev stamp fails, and passes on a tag-time stamp (ios_core/ios_ai/ios_tests=ran); an annotated tag on
 # another commit fails; a branch push of an unstamped HEAD fails; a skipped iOS
 # stage in the stamp fails without its *_skip_approval= line and passes with it.
 set -u
@@ -16,7 +16,12 @@ zeros=0000000000000000000000000000000000000000
 run() { printf '%s %s %s %s\n' "$1" "$2" "$1" "$zeros" | bash "$hook" origin x >/dev/null 2>&1; }
 fails=0
 check() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (exit $1, want $2)"; fails=$((fails+1)); fi; }
-git tag -a v1 -m v1 "$head"; run refs/tags/v1 "$(git rev-parse v1)"; check $? 0 "annotated tag on verified HEAD passes"
+# A tag push needs a tag-time stamp (ios_core/ios_ai/ios_tests=ran); the stamp above is a day-to-day one.
+git tag -a v1 -m v1 "$head"
+printf 'ios_core=not-run\nios_ai=not-run\nios_tests=not-needed\n' >> "$common/verify-stamps/$head"
+run refs/tags/v1 "$(git rev-parse v1)"; check $? 1 "annotated tag on a dev stamp (ios not-run/not-needed) fails"
+printf 'sha=%s\nclean=1\ntree=%s\nios_core=ran\nios_ai=ran\nios_tests=ran\n' "$head" "$(git rev-parse "$head^{tree}")" > "$common/verify-stamps/$head"
+run refs/tags/v1 "$(git rev-parse v1)"; check $? 0 "annotated tag on verified HEAD with a tag-time stamp passes"
 git tag -a v0 -m v0 "$first"; run refs/tags/v0 "$(git rev-parse v0)"; check $? 1 "annotated tag on another commit fails"
 git commit -q --allow-empty -m three; run refs/heads/main "$(git rev-parse HEAD)"; check $? 1 "unstamped HEAD fails"
 stamp_case() { # name want stamp-extra-lines...

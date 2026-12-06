@@ -404,6 +404,13 @@ extension LocalModelClient {
     func withoutRealDeadline(_ asked: Locked<[TimeInterval]>? = nil) -> LocalModelClient {
         var c = self
         c.requestTimeout = .infinity
+        // The stub's host is `localhost`: answer it here, instead of through
+        // the system resolver (getaddrinfo: a blocking call that can't be
+        // cancelled and that, with no deadline to give up on it, a stalled
+        // runner turns into a test that only the time limit ends: flake-06).
+        // Any other name still goes the usual way.
+        let system = c.resolver
+        c.resolver = { host in host == "localhost" ? ["127.0.0.1"] : await system(host) }
         c.streamClock = { 0 }
         c.deadlineSleep = { seconds in
             asked?.mutate { $0.append(seconds) }

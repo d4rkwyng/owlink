@@ -110,6 +110,27 @@ import Testing
         return condition()
     }
 
+    /// Waits (at most 2 s) until every cancelled source's cancel handler has run, so the global counters
+    /// are settled. A watch stopped by an earlier test (or earlier in this one) closes its descriptor on a
+    /// later main-queue turn; a baseline sampled before that lowers `openDescriptors` by one (flake seen on CI).
+    /// Records an issue and returns false if a close never lands; callers stop then.
+    func quiesce() async -> Bool {
+        // QUIESCE-BODY
+        if await until(2, { FileChangeWatch.pendingCloses == 0 }) { return true }
+        Issue.record("quiesce: \(FileChangeWatch.pendingCloses) close(s) never landed within 2 s")
+        return false
+    }
+
+    /// Guard: a close that never lands is reported (not waited on forever, not ignored).
+    @Test func quiesceFailsWhenACloseNeverLands() async {
+        FileChangeWatch.adjustPendingClosesForTesting(1)   // no source: nothing real is held
+        var result = true
+        await withKnownIssue { result = await quiesce() }
+        FileChangeWatch.adjustPendingClosesForTesting(-1)
+        #expect(!result)
+        #expect(FileChangeWatch.pendingCloses == 0)
+    }
+
     @Test func aDeletedFileFiresThenFiresAgainWhenItComesBack() async throws {
         let u = try tempFile()
         var fired = 0
@@ -163,6 +184,7 @@ import Testing
 
     @Test func stopClosesTheDescriptorAndSilencesTheWatch() async throws {
         let u = try tempFile()
+        guard await quiesce() else { return }
         let openBefore = FileChangeWatch.openDescriptors, liveBefore = FileChangeWatch.liveWatches
         var fired = 0
         let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
@@ -177,8 +199,25 @@ import Testing
         #expect(FileChangeWatch.liveWatches == liveBefore)
     }
 
+    /// The race itself, made deterministic: a watch stopped just before the baseline is read has not
+    /// closed its descriptor yet (the cancel handler needs a main-queue turn). Without `quiesce()` the
+    /// baseline is one too high and the count after arming a new watch is off by one.
+    @Test func aBaselineTakenRightAfterAStopWaitsForTheCloseToLand() async throws {
+        let u = try tempFile()
+        let early = FileChangeWatch(url: u) {}
+        await untilArmed(early)
+        early.stop()
+        guard await quiesce() else { return }
+        let openBefore = FileChangeWatch.openDescriptors, liveBefore = FileChangeWatch.liveWatches
+        let w = FileChangeWatch(url: u) {}
+        defer { w.stop() }
+        await untilArmed(w)
+        #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
+    }
+
     @Test func twentyWatchesOpenedAndStoppedLeaveNoDescriptors() async throws {
         let u = try tempFile()
+        guard await quiesce() else { return }
         let openBefore = FileChangeWatch.openDescriptors
         var ws: [FileChangeWatch] = []
         for _ in 0..<20 { ws.append(FileChangeWatch(url: u) {}) }
@@ -216,6 +255,7 @@ import Testing
 
     @Test func stoppedBeforeTheOpenReturnsLeavesNoDescriptor() async throws {
         let u = try tempFile()
+        guard await quiesce() else { return }
         let openBefore = FileChangeWatch.openDescriptors
         for _ in 0..<20 { FileChangeWatch(url: u) {}.stop() }
         await wait(0.5)   // settle: lets any in-flight open return so a leaked descriptor would show
@@ -224,6 +264,7 @@ import Testing
 
     @Test func retargetedBeforeTheOpenReturnsWatchesOnlyTheNewPath() async throws {
         let a = try tempFile(), b = try tempFile()
+        guard await quiesce() else { return }
         let openBefore = FileChangeWatch.openDescriptors
         var fired = 0
         let w = FileChangeWatch(url: a, debounce: 0.1, maxWait: 0.5) { fired += 1 }

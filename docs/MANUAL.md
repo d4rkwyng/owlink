@@ -110,6 +110,32 @@ TextKit 2 lays out only what is on screen; a 10 MB JSON
 file opens and is colored in under 0.1 s, a 50 MB log in about 0.2 s on an
 M-series Mac.
 
+### Opening a very large file
+
+A text file of 16 MB or more (a big log, a database dump) is read off the
+main thread, so Owlink stays responsive, and its tab appears only when the
+whole text is ready: there is never a half-loaded tab to type in or save.
+If the read takes more than about a third of a second, a small panel says
+what is opening and how far it has got ("Read 120 MB of 212 MB", then
+"Preparing the text…" while it is decoded and indexed). A file over about
+25 MB adds a notice that it will probably open in large-document mode:
+colors, spell check and the owl are paused so typing stays fast (a file
+with a line over 20,000 characters does the same, whatever its size; Owlink
+shows that on the bar above the text once it is open, and **Turn On
+Anyway** turns the extras back on).
+
+**Cancel** (or Esc) stops the read at once while the bytes are
+coming in (within a few megabytes) and a moment later while they are
+decoded. Cancelling opens no tab, shows no error, and writes nothing: the
+file on disk is never touched by opening it, and a `cedric -w` waiting on
+the file returns. Opening the same file again afterwards works as usual.
+Several big files opened at once are read one at a time; the panel shows
+the one being read.
+
+On iPhone and iPad the same happens in the document browser: a sheet with
+the progress and a Cancel button appears for a file of 16 MB or more that
+is slow to open.
+
 ### Mac file basics
 
 Save All (⌥⌘S), Revert to Saved (undoable with ⌘Z),
@@ -777,7 +803,7 @@ like "the" and "and", sentence punctuation, few symbols, few lines that
 look like code, config, a log or a CSV row; Markdown's code, front
 matter, tables, inline code and URLs are left out). A short bullet list
 such as a shopping list doesn't count; a list of whole sentences does.
-After typing pauses the text in view (at most 8 KB) is checked in the
+While automatic checks are on, the text around what you are looking at (at most 8 KB; a short document whole) and the file's name are checked in the
 background, in the checker's language (yours, or detected if you have
 "Automatic by Language"); findings get a green dotted underline, and a
 right-click on one shows the checker's note and its suggestion (Change
@@ -1326,11 +1352,16 @@ size; pick one that isn't downloaded yet and the button beside the menu
 downloads it, while the model in use stays as it was. The (i) button
 shows the model's details and license. Automatic checks (and automatic AI grammar) are **off** by
 default for LM Studio, Ollama and custom servers. The first time you
-enable them, Cedric explains that visible text goes to the named server
-on your local network, not the cloud. If they were already on for a
-server, they stay off until that notice is confirmed. The existing Intel default remains
+enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Owlink only sends to a private address (your local network or your Tailscale
+network), never a public one; a Tailscale address can be a computer outside your home. If they were already on for a
+server, they stay off until that notice is confirmed again (the notice
+was reworded, so earlier confirmations no longer count). The first time
+such a check would send after you update, Cedric shows the new notice once
+as a sheet on that document's window: **Confirm** lets the check go,
+**Not now** leaves automatic checks off (turn them back on in Settings ›
+Cedric) and the sheet does not return for this wording. The existing Intel default remains
 off for on-device engines so typing stays fast; click the owl and choose
-**Ask AI Now**, or turn on "Check automatically when I pause typing" in
+**Ask AI Now**, or turn on "Check automatically" (while on, also when a file opens) in
 Settings › Cedric.
 A one-word AI fix in prose ("definately" → "definitely") keeps its
 **Fix it**.
@@ -1530,7 +1561,7 @@ Do?** for scripts), **Explain Line** (the selection or the caret's
 line), **Find Problems**, **Summarize** / **Rewrite** (prose),
 **Simplify** and **Add Comments** (code), or type a question. Answers
 stream in (built-in, Apple Intelligence, or LM Studio / Ollama on this
-Mac or the local network, never the cloud; a slow model gets 2 minutes
+Mac or a private address (never a public one); a slow model gets 2 minutes
 for its first word, then 30 s between words, up to 15 minutes in all);
 **Stop** cancels. An edit is never
 made by the model: each change it proposes (up to five per answer)
