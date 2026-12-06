@@ -44,6 +44,23 @@ import CedricCore
         #expect(await rig.scheduler.requestCount == 0)
     }
 
+    /// HK-47 (PR #132 review): the one regression this gate could bring is Quiet ending
+    /// and hints not coming back. A send refused during Quiet must leave nothing behind
+    /// that stops the same document's next edit from sending once Quiet is over.
+    @Test func afterAQuietRefusalTheSameDocumentsNextEditSendsOnceQuietEnds() async {
+        let rig = Rig()
+        let doc = UUID()
+        rig.quietHour()
+        await rig.scheduler.contextChanged(context(gen: 1, doc: doc))
+        await rig.advance(5)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        #expect(rig.provider.calls.isEmpty, "Quiet is on: the provider was asked \(rig.provider.calls)")
+        rig.send.setQuiet(until: nil)
+        await rig.scheduler.contextChanged(context(gen: 2, doc: doc))
+        await rig.advance(5)
+        #expect(await eventually { rig.provider.calls == [2] }, "after Quiet: \(rig.provider.calls)")
+    }
+
     @Test func quietOffSendsAutomatically() async {
         let rig = Rig()
         await rig.scheduler.contextChanged(context(gen: 1))
@@ -102,21 +119,34 @@ import CedricCore
 
     // MARK: The bridge the app uses (the coordinator's gate reaches the scheduler)
 
+    /// Driven by a fake clock and fake power, never wall time: with real timers, a loaded
+    /// runner (CI's macOS 15 job) could run the Quiet-time check only after `endQuiet`, so the
+    /// first document sent too and the model was asked twice, never exactly once.
     @Test @MainActor func theCoordinatorsQuietReachesTheBridgesScheduler() async {
         let (defaults, suite) = TestDefaults.make("cedric-tests-")
         defer { TestDefaults.remove(suite) }
         let provider = SlowProvider(delay: 0.01)
+        let clock = FakeClock()
         let registry = OwlProviderRegistry()
         let coordinator = OwlCoordinator(registry: registry, defaults: defaults)
-        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: coordinator.automaticSend, makeProvider: { _ in provider })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: coordinator.automaticSend,
+                                      clock: clock, power: FakePower(), makeProvider: { _ in provider })
         await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio, model: "test-qwen", minInterval: 0.1,
                                            pauseDelay: 0.05, timeout: 0.5, minIdle: 0, automaticChecks: true))
+        let doc = UUID()
         coordinator.quiet(for: 3600)
-        bridge.contextChanged(context(gen: 1))
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        bridge.contextChanged(context(gen: 1, doc: doc))
+        #expect(await eventually { clock.pendingSleepers >= 1 }, "the scheduler never armed its timer")
+        clock.advance(5)
+        // The scheduler has looked at the document and Quiet refused it.
+        let sched = bridge.scheduler!
+        #expect(await eventually { await sched.gate(for: doc) == .sendNotAllowed })
+        await Task.yield()
         #expect(provider.calls == 0, "Quiet: the model was asked \(provider.calls) time(s)")
         coordinator.endQuiet()
-        bridge.contextChanged(context(gen: 2))
+        bridge.contextChanged(context(gen: 2, doc: doc))
+        #expect(await eventually { clock.pendingSleepers >= 1 }, "the next edit never armed the timer")
+        clock.advance(5)
         #expect(await eventually { @MainActor in provider.calls == 1 })
     }
 
