@@ -16,14 +16,12 @@
 # Every top-level folder the generator references ('../X/...') must be in
 # IOS_TEST_PREFIXES or in IOS_TEST_GEN_EXCLUDED; Scripts/verify-ios-trigger-check.sh
 # fails if a new one appears in neither, so the list can't drift silently.
-# It compiles NO path under Tests/: Tests/CedricCoreTests and Tests/CedricAITests
-# belong to the OwlinkCoreTests and OwlinkAITests targets, which stage 6 does
-# not run. So a Tests/-only diff does not trigger it. If the target ever gains a
-# Tests/ group, add its prefix to IOS_TEST_TESTS_PREFIXES.
-IOS_TEST_PREFIXES=("ios/" "Sources/" "Resources/" "Package.swift" "Package.resolved")
-# Generator-referenced folders deliberately NOT triggers: Tests/ (the
-# OwlinkCoreTests/OwlinkAITests groups; stage 6 runs only OwlinkSnapshotTests).
-IOS_TEST_GEN_EXCLUDED=("Tests/")
+# Tests/CedricCoreTests and Tests/CedricAITests belong to the OwlinkCoreTests
+# and OwlinkAITests targets, which stage 6 now runs too (the set CI runs), so a
+# Tests/-only diff triggers the iOS tests.
+IOS_TEST_PREFIXES=("ios/" "Sources/" "Resources/" "Tests/" "Package.swift" "Package.resolved")
+# Generator-referenced folders deliberately NOT triggers: none.
+IOS_TEST_GEN_EXCLUDED=()
 IOS_TEST_TESTS_PREFIXES=()
 
 ios_tests_needed() {

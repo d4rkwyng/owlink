@@ -7,7 +7,8 @@
 # Env:
 #   VERIFY_JOBS     compile jobs (default 4, to keep the host responsive)
 #   DEVELOPER_DIR   honored if set; this script never runs xcode-select
-#   VERIFY_IOS_DD   iOS derived-data dir (default ~/Library/Caches/owlink-verify-ios-dd)
+#   VERIFY_IOS_DD   iOS derived-data dir (default <work tree>/.dd/verify-ios, per tree,
+#                   so a test bundle built from another tree is never reused)
 #   VERIFY_SKIP_IOS_BUILD=1  skip the iOS build stage. This is an OVERRIDE, the
 #                   same as VERIFY_PUSH_OVERRIDE and --no-verify: it needs HK-47's OK.
 #                   The stamp records ios_build=skipped.
@@ -45,6 +46,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . Scripts/verify-ios-trigger.sh
+. Scripts/verify-ios-count.sh
 
 # A skip is an override that needs HK-47's OK, recorded in VERIFY_SKIP_APPROVAL.
 for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
@@ -111,12 +113,15 @@ fi
 # derived-data dir persists so a repeat run is a warm, incremental build.
 IOS_BUILD="ran"
 IOS_TESTS="not-needed"
+ios_stamp_extra=()
 IOS_PREPARED=0
 # Takes the shared derived-data lock and picks a full Xcode. Idempotent; the
 # lock is released by the EXIT trap, or explicitly after stage 6.
 ios_prepare() {
     [ "$IOS_PREPARED" = 1 ] && return 0
-    IOS_DD="${VERIFY_IOS_DD:-$HOME/Library/Caches/owlink-verify-ios-dd}"
+    # Per-tree by default (gitignored .dd/): a derived-data dir shared across
+    # worktrees can hand stage 6 a test bundle built from another tree's sources.
+    IOS_DD="${VERIFY_IOS_DD:-$(pwd)/.dd/verify-ios}"
     mkdir -p "$(dirname "$IOS_DD")"
     IOS_LOCK="$IOS_DD.lock"
     local waited=0 holder
@@ -185,11 +190,13 @@ else
     rm -f "$IOS_LOG"
 fi
 
-# Stage 6: OwlinkSnapshotTests on a simulator, only when the diff can affect it.
+# Stage 6: the iOS test targets CI runs (OwlinkCoreTests, OwlinkAITests,
+# OwlinkSnapshotTests) on a simulator, only when the diff can affect them.
 # The scheme's test action lists four testables (Core, AI, Snapshot, UI), so
 # -only-testing is required; `-parallel-testing-enabled NO -jobs` match the
-# earlier 595-test run.
-echo "==> [6/6] iOS snapshot tests (OwlinkSnapshotTests)"
+# earlier 595-test run. The stamp records ios_tests_<target>=N, the built
+# .xctest hash, and the kept log path (<git-common-dir>/verify-stamps/<sha>.ios.log).
+echo "==> [6/6] iOS tests (${IOS_TEST_TARGETS[*]})"
 if [ "${VERIFY_SKIP_IOS_TESTS:-}" = "1" ]; then
     IOS_TESTS="skipped"
     echo "verify.sh: iOS tests SKIPPED (override: needs HK-47's OK)"
@@ -200,21 +207,40 @@ else
         IOS_TESTS="ran"
         ios_prepare
         IOS_SIM="${VERIFY_IOS_SIM:-platform=iOS Simulator,name=iPhone 17,OS=27.2}"
-        IOS_TLOG="$(mktemp -t owlink-verify-ios-tests)"
-        t0=$SECONDS
-        if ! xcodebuild test \
-            -project ios/Owlink.xcodeproj -scheme Owlink \
-            -destination "$IOS_SIM" \
-            -derivedDataPath "$IOS_DD" \
-            -only-testing:OwlinkSnapshotTests \
-            -jobs "$JOBS" -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO >"$IOS_TLOG" 2>&1; then
-            echo "verify.sh: iOS snapshot tests FAILED (full log: $IOS_TLOG). Failing tests and errors:" >&2
-            { grep -E "^Test Case .* failed|^Test case .* failed|✘|: error:" "$IOS_TLOG" || true; } | awk '!seen[$0]++' | head -n 40 >&2
-            exit 1
-        fi
-        echo "verify.sh: iOS snapshot tests passed in $((SECONDS - t0)) s ($(grep -c "^Test Case .* passed" "$IOS_TLOG" || true) test cases)"
-        rm -f "$IOS_TLOG"
+        # One xcodebuild run per target, the same set CI runs, appended to one log
+        # that is KEPT next to the stamp. The count per target is read from that
+        # log, XCTest and Swift Testing both (Scripts/verify-ios-count.sh).
+        STAMP_DIR="$(git rev-parse --path-format=absolute --git-common-dir)/verify-stamps"
+        mkdir -p "$STAMP_DIR"
+        IOS_TLOG="$STAMP_DIR/$SHA.ios.log"
+        : > "$IOS_TLOG"
+        for tgt in "${IOS_TEST_TARGETS[@]}"; do
+            t0=$SECONDS
+            TGT_LOG="$IOS_TLOG.$tgt.part"
+            if ! xcodebuild test \
+                -project ios/Owlink.xcodeproj -scheme Owlink \
+                -destination "$IOS_SIM" \
+                -derivedDataPath "$IOS_DD" \
+                -only-testing:"$tgt" \
+                -jobs "$JOBS" -parallel-testing-enabled NO \
+                CODE_SIGNING_ALLOWED=NO >"$TGT_LOG" 2>&1; then
+                { echo "=== $tgt"; cat "$TGT_LOG"; } >> "$IOS_TLOG"; rm -f "$TGT_LOG"
+                echo "verify.sh: iOS $tgt FAILED (full log: $IOS_TLOG). Failing tests and errors:" >&2
+                { grep -E "^Test Case .* failed|^Test case .* failed|✘|: error:" "$IOS_TLOG" || true; } | awk '!seen[$0]++' | head -n 40 >&2
+                exit 1
+            fi
+            read -r xc st total <<< "$(ios_count_log "$TGT_LOG")"
+            { echo "=== $tgt"; cat "$TGT_LOG"; } >> "$IOS_TLOG"; rm -f "$TGT_LOG"
+            if [ "$total" -le 0 ]; then
+                echo "verify.sh: iOS $tgt passed but the log shows 0 passed tests (log: $IOS_TLOG). Not stamping." >&2
+                exit 1
+            fi
+            echo "verify.sh: iOS $tgt passed in $((SECONDS - t0)) s: $total tests (XCTest $xc, Swift Testing $st)"
+            xctest_bin="$IOS_DD/Build/Products/Debug-iphonesimulator/$tgt.xctest/$tgt"
+            if [ -f "$xctest_bin" ]; then xhash="$(shasum -a 256 "$xctest_bin" | cut -c1-16)"; else xhash="missing"; fi
+            ios_stamp_extra+=("ios_tests_$tgt=$total" "ios_xctest_hash_$tgt=$xhash")
+        done
+        ios_stamp_extra+=("ios_tests_log=$IOS_TLOG" "ios_dd=$IOS_DD")
     else
         echo "verify.sh: iOS tests not needed"
     fi
@@ -224,7 +250,7 @@ if [ "$IOS_PREPARED" = 1 ]; then
     trap - EXIT
 fi
 
-stamp_extra=("ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS")
+stamp_extra=("ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS" ${ios_stamp_extra[@]+"${ios_stamp_extra[@]}"})
 if [ "$IOS_BUILD" = "skipped" ]; then stamp_extra+=("ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 if [ "$IOS_TESTS" = "skipped" ]; then stamp_extra+=("ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 # Rechecks HEAD == $SHA and a clean tree, then writes the stamp (or exits 1 without one).
