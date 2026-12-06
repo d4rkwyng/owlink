@@ -117,6 +117,20 @@ import Testing
         #expect(job.contains("draft: true"))
     }
 
+    @Test func verifyOnlySkipsEveryReleaseWrite() throws {
+        let job = Self.releaseJob
+        #expect(job.contains("verify_only:") || Self.workflow.contains("verify_only:"))
+        #expect(Self.workflow.contains("type: boolean"))
+        #expect(job.contains("VERIFY_ONLY: ${{ inputs.verify_only }}"))
+        // Every step after the attach step that writes (the upload) or reports
+        // (summary) is skipped under verify_only; the guards stay unconditional.
+        for name in ["Summary", "Upload to the release"] {
+            let lines = job.components(separatedBy: "\n")
+            let n = try #require(lines.firstIndex(of: "      - name: \(name)"))
+            #expect(lines[n + 1] == "        if: ${{ !inputs.verify_only }}", "\(name)")
+        }
+    }
+
     @Test func theCandidateJobReleasesNothingAndGatesTheSourceAndStaples() {
         let job = Self.candidateJob
         #expect(!job.isEmpty)

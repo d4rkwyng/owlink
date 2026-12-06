@@ -68,6 +68,10 @@ name: Release
 #                      only to a mode-600 temp file under $RUNNER_TEMP, checked
 #                      against the committed public key before anything is
 #                      signed, and deleted in an `if: always()` step.
+# With verify_only (by hand: tag, candidate_run, verify_only=true) the release job
+# does the whole check and prints "candidate verified: run <id> commit <sha>
+# version <v>", then skips the summary and the upload: a dry run that cannot
+# write a release.
 # The release job uses none of them: only the workflow's own token.
 #
 # Only the candidate job (and the dispatch-only verify-sparkle-key.yml) gets
@@ -96,6 +100,10 @@ on:
       candidate_run:
         description: "Attach: run id of the candidate run (digits)"
         required: false
+      verify_only:
+        description: "Attach: only check the candidate (commit, run, expiry, every sha256) and print the verdict; write nothing to any release"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -510,9 +518,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
         run: Scripts/release-candidate.sh attach "$TAG" "$CANDIDATE_RUN" candidate
 
+      # With verify_only the attach step above has already printed the verdict;
+      # nothing below it (summary, upload) runs, so no release is written.
       - name: Summary
+        if: ${{ !inputs.verify_only }}
         run: |
           {
             echo "### ${TAG}: draft from the gated candidate"
@@ -553,6 +565,7 @@ jobs:
           fi
 
       - name: Upload to the release
+        if: ${{ !inputs.verify_only }}
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3
         with:
           tag_name: ${{ env.TAG }}

@@ -25,7 +25,9 @@
 #       version and run are the tag's and the run's, the folder holds exactly
 #       the listed files, and every sha256 matches. It signs nothing and
 #       rebuilds nothing. Any doubt exits 1 with the reason; OUT then holds
-#       nothing to attach.
+#       nothing to attach. With VERIFY_ONLY=true it runs the same checks, prints
+#       exactly "candidate verified: run <id> commit <sha> version <v>" and
+#       exits 0 (the workflow then skips every release write).
 #   release-candidate.sh verify DIR VERSION SHA RUN_ID     (attach's last step)
 #   release-candidate.sh --self-test
 #
@@ -56,7 +58,7 @@ cmd_source() {
     [ "$src" = "$base" ] || fail "version $version needs Version.swift source \"$base\", but it is \"$src\" at $sha"
     local pbx=ios/Owlink.xcodeproj/project.pbxproj mv
     mv=$(sed -n 's/^[[:space:]]*MARKETING_VERSION = "\{0,1\}\([^";]*\)"\{0,1\};.*/\1/p' "$pbx" | sort -u)
-    [ "$mv" = "$base" ] || fail "version $version needs every MARKETING_VERSION in $pbx to be \"$base\"; found: $(echo "$mv")"
+    [ "$mv" = "$base" ] || fail "version $version needs every MARKETING_VERSION in $pbx to be \"$base\"; found: $(tr '\n' ' ' <<<"$mv")"
     Scripts/changelog-section.sh "$base" >/dev/null 2>&1 || fail "CHANGELOG.md has no '## [$base]' section with notes at $sha (rename [Unreleased] in the version-bump commit first)"
     git rev-parse -q --verify refs/remotes/origin/main >/dev/null || fail "no origin/main in this checkout (fetch full history)"
     git merge-base --is-ancestor "$sha" refs/remotes/origin/main || fail "$sha is not on origin/main"
@@ -114,9 +116,9 @@ cmd_verify() {
     local want have f listed
     want=$(files_for "$version" | tr ' ' '\n' | sort)
     listed=$(sed -n 's/^sha256 [0-9a-f]\{64\}  //p' "$m" | sort)
-    [ "$listed" = "$want" ] || fail "the manifest lists [$(echo $listed)], expected [$(echo $want)]"
-    have=$(ls -A "$dir" | grep -vx candidate-manifest.txt | sort)
-    [ "$have" = "$want" ] || fail "the artifact holds [$(echo $have)], expected [$(echo $want)]"
+    [ "$listed" = "$want" ] || fail "the manifest lists [$(tr '\n' ' ' <<<"$listed")], expected [$(tr '\n' ' ' <<<"$want")]"
+    have=$(find "$dir" -mindepth 1 -maxdepth 1 -exec basename {} \; | grep -vx candidate-manifest.txt | sort)
+    [ "$have" = "$want" ] || fail "the artifact holds [$(tr '\n' ' ' <<<"$have")], expected [$(tr '\n' ' ' <<<"$want")]"
     for f in $want; do
         [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || fail "$f is not a plain file"
         [ "$(sha_of "$dir/$f")" = "$(sed -n "s/^sha256 \([0-9a-f]\{64\}\)  $f\$/\1/p" "$m")" ] || fail "sha256 of $f does not match the manifest"
@@ -160,11 +162,11 @@ cmd_attach() {
     local info
     info=$(gh api "repos/$r/actions/runs/$run" --jq '[.status, .conclusion, .event, .head_branch, .path] | join(" ")' 2>/dev/null) \
         || fail "no candidate: run $run does not exist"
-    set -- $info
-    [ "${1-}" = completed ] && [ "${2-}" = success ] || fail "no candidate: run $run is ${1-?}/${2-?}, not completed/success"
-    [ "${3-}" = workflow_dispatch ] || fail "run $run is a ${3-?} run, not a candidate (workflow_dispatch)"
-    [ "${4-}" = "$DEFAULT_BRANCH" ] || fail "run $run ran from branch '${4-?}', not $DEFAULT_BRANCH"
-    case "${5-}" in .github/workflows/release.yml|.github/workflows/release.yml@*) ;; *) fail "run $run is not a run of release.yml (${5-?})" ;; esac
+    read -r st concl ev branch path <<<"$info"
+    [ "${st-}" = completed ] && [ "${concl-}" = success ] || fail "no candidate: run $run is ${st:-?}/${concl:-?}, not completed/success"
+    [ "${ev-}" = workflow_dispatch ] || fail "run $run is a ${ev:-?} run, not a candidate (workflow_dispatch)"
+    [ "${branch-}" = "$DEFAULT_BRANCH" ] || fail "run $run ran from branch '${branch:-?}', not $DEFAULT_BRANCH"
+    case "${path-}" in .github/workflows/release.yml|.github/workflows/release.yml@*) ;; *) fail "run $run is not a run of release.yml (${path:-?})" ;; esac
     local name="candidate-$version" art expired
     art=$(gh api "repos/$r/actions/runs/$run/artifacts" --jq ".artifacts[] | select(.name==\"$name\") | \"\\(.id) \\(.expired)\"" | head -1)
     [ -n "$art" ] || fail "no candidate: run $run has no artifact named $name"
@@ -172,6 +174,14 @@ cmd_attach() {
     [ "$expired" = false ] || fail "candidate expired: re-run candidate (run $run's artifact $name is past its retention; dispatch a candidate for the same commit again, then re-run with the new run id)"
     rm -rf "$out"; mkdir -p "$out"
     gh run download "$run" --repo "$r" -n "$name" -D "$out" || fail "candidate expired: re-run candidate (or the download of $name from run $run failed)"
+    # VERIFY_ONLY=true (the workflow's verify_only input): check everything,
+    # say so, and stop. This script never writes to a release in either mode;
+    # the workflow skips its summary and upload steps in this mode.
+    if [ "${VERIFY_ONLY-}" = true ] || [ "${VERIFY_ONLY-}" = 1 ]; then
+        cmd_verify "$out" "$version" "$tagsha" "$run" >/dev/null
+        echo "candidate verified: run $run commit $tagsha version $version"
+        exit 0
+    fi
     cmd_verify "$out" "$version" "$tagsha" "$run"
     echo "attach: tag $tag at $tagsha <- candidate run $run"
 }
@@ -192,6 +202,7 @@ self_test() {
     cat > "$T/bin/gh" <<'GH'
 #!/bin/bash
 fx=$FX
+echo "$*" >> "$FX/../calls"
 case "$*" in
   "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.type") [ -f $fx/reftype ] && cat $fx/reftype || exit 1 ;;
   "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.sha") cat $fx/refsha ;;
@@ -206,7 +217,7 @@ esac
 GH
     chmod +x "$T/bin/gh"
     reset() {
-        rm -rf "$T/fx"; mkdir -p "$T/fx"; cp -R "$T/good" "$T/fx/artifactdir"
+        rm -rf "$T/fx" "$T/calls"; mkdir -p "$T/fx"; : > "$T/calls"; cp -R "$T/good" "$T/fx/artifactdir"
         echo tag > "$T/fx/reftype"; echo tagobj > "$T/fx/refsha"; echo $SHA > "$T/fx/tagcommit"
         printf 'Owlink %s\n\ncandidate-run: %s\n' $V $RUN > "$T/fx/message"
         echo "completed success workflow_dispatch main .github/workflows/release.yml" > "$T/fx/run"
@@ -218,9 +229,23 @@ GH
         local out rc=0; out=$(attach "$@") || rc=$?
         if [ $rc != 0 ] && grep -qF "$want" <<<"$out"; then ok "refused: $name"; else bad "$name: rc=$rc, wanted [$want], got: $out"; fi
     }
+    # A release write is any gh release command or gh api with a write flag.
+    no_writes() { ! grep -Eq '(^| )(release|--method|-X|-f|-F|--field|--input)( |$)|api .*/releases' "$T/calls"; }
     local out rc=0
-    reset; out=$(attach) || rc=$?; [ $rc = 0 ] && ok "a matching candidate is accepted (run id from the tag message)" || bad "good candidate refused: $out"
-    reset; rc=0; out=$(attach $RUN) || rc=$?; [ $rc = 0 ] && ok "a matching candidate is accepted (explicit run id)" || bad "good candidate with explicit id refused: $out"
+    reset; out=$(VERIFY_ONLY=true attach $RUN) || rc=$?
+    if [ $rc = 0 ] && [ "$(tail -1 <<<"$out")" = "candidate verified: run $RUN commit $SHA version $V" ] && [ "$(wc -l <<<"$out" | tr -d ' ')" = 1 ] && [ -s "$T/calls" ] && no_writes; then
+        ok "verify_only: a matching candidate prints the verified line, exits 0, and no gh write was attempted ($(wc -l < "$T/calls" | tr -d ' ') gh calls, all reads)"
+    else bad "verify_only matching: rc=$rc out=[$out] calls=[$(cat "$T/calls")]"; fi
+    reset; rc=0; out=$(VERIFY_ONLY=true attach 999) || rc=$?
+    if [ $rc != 0 ] && ! grep -q "candidate verified" <<<"$out" && no_writes; then
+        ok "verify_only: a wrong run id is refused, no verified line, no gh write attempted"
+    else bad "verify_only wrong run id: rc=$rc out=[$out]"; fi
+    reset; echo "7 true" > "$T/fx/artifact"; rc=0; out=$(VERIFY_ONLY=true attach) || rc=$?
+    if [ $rc != 0 ] && grep -qF "candidate expired: re-run candidate" <<<"$out" && no_writes; then ok "verify_only: an expired candidate is refused, no gh write attempted"; else bad "verify_only expired: $out"; fi
+    reset; rc=0; out=$(attach) || rc=$?
+    if [ $rc = 0 ]; then ok "a matching candidate is accepted (run id from the tag message)"; else bad "good candidate refused: $out"; fi
+    reset; rc=0; out=$(attach $RUN) || rc=$?
+    if [ $rc = 0 ]; then ok "a matching candidate is accepted (explicit run id)"; else bad "good candidate with explicit id refused: $out"; fi
     reset; echo $OTHER > "$T/fx/tagcommit"; GSHA=$OTHER expect_ref "wrong SHA (tag commit is not the candidate's)" "not the same commit"
     reset; echo x >> "$T/fx/artifactdir/Owlink-$V.zip"; expect_ref "wrong hash (zip changed after staging)" "sha256 of Owlink-$V.zip does not match"
     reset; echo x >> "$T/fx/artifactdir/appcast.xml"; expect_ref "wrong hash (appcast changed)" "sha256 of appcast.xml does not match"
@@ -234,7 +259,7 @@ GH
     reset; expect_ref "a manifest from another run" "not run 999" 999
     reset; echo extra > "$T/fx/artifactdir/extra.bin"; expect_ref "an extra file in the artifact" "holds ["
     reset; echo commit > "$T/fx/reftype"; echo $OTHER > "$T/fx/refsha"; rc=0; out=$(GSHA=$OTHER attach) || rc=$?
-    [ $rc != 0 ] && grep -qF "no candidate" <<<"$out" && ok "refused: a lightweight tag with no run id" || bad "lightweight tag: $out"
+    if [ $rc != 0 ] && grep -qF "no candidate" <<<"$out"; then ok "refused: a lightweight tag with no run id"; else bad "lightweight tag: $out"; fi
     reset; GSHA=$OTHER expect_ref "a push event commit that is not the tag's" "push event's commit"
     reset; rm -f "$T/fx/reftype"; expect_ref "a tag that does not exist" "does not exist"
     # The manifest's own checks.

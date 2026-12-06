@@ -37,9 +37,9 @@ Scripts/appcast-item.sh --out "$W/with.xml" --sign-update "$SU" --version 9.9.9 
 NS=http://www.andymatuschak.org/xml-namespaces/sparkle
 Q="/rss/channel/item[*[namespace-uri()='$NS' and local-name()='version' and .='9.9.9']]/*[namespace-uri()='$NS' and local-name()='releaseNotesLink']/text()"
 GOT=$(xmllint --nonet --xpath "$Q" "$W/with.xml" 2>/dev/null || true)
-[ "$GOT" = "$NOTES" ] && ok "the item for 9.9.9 has releaseNotesLink $NOTES" || bad "releaseNotesLink is [$GOT], want [$NOTES]"
-[ "$(xmllint --nonet --xpath "count(/rss/channel/item/*[namespace-uri()='$NS' and local-name()='releaseNotesLink'])" "$W/with.xml")" = 1 ] \
-    && ok "exactly one releaseNotesLink" || bad "not exactly one releaseNotesLink"
+if [ "$GOT" = "$NOTES" ]; then ok "the item for 9.9.9 has releaseNotesLink $NOTES"; else bad "releaseNotesLink is [$GOT], want [$NOTES]"; fi
+if [ "$(xmllint --nonet --xpath "count(/rss/channel/item/*[namespace-uri()='$NS' and local-name()='releaseNotesLink'])" "$W/with.xml")" = 1 ]; then
+    ok "exactly one releaseNotesLink"; else bad "not exactly one releaseNotesLink"; fi
 
 if "$SU" --verify --ed-key-file "$W/key" "$W/with.xml" >/dev/null 2>&1; then ok "the signed feed verifies (sign_update --verify)"; else bad "the signed feed does not verify"; fi
 
@@ -52,8 +52,8 @@ else ok "a feed edited by one byte after signing fails verification"; fi
 
 Scripts/appcast-item.sh --out "$W/without.xml" --sign-update "$SU" --version 9.9.9 --url "$URL" \
     --length "$LEN" --signature "$SIG" -- --ed-key-file "$W/key" >"$W/item2.out" 2>&1 || bad "appcast-item.sh without --notes-url failed"
-[ "$(xmllint --nonet --xpath "count(//*[local-name()='releaseNotesLink'])" "$W/without.xml" 2>/dev/null)" = 0 ] \
-    && ok "without --notes-url there is no link" || bad "a link appeared without --notes-url"
+if [ "$(xmllint --nonet --xpath "count(//*[local-name()='releaseNotesLink'])" "$W/without.xml" 2>/dev/null)" = 0 ]; then
+    ok "without --notes-url there is no link"; else bad "a link appeared without --notes-url"; fi
 
 [ $fail = 0 ] && echo "appcast-notes-check: passed"
 exit $fail
