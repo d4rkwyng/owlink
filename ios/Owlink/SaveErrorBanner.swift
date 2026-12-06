@@ -9,6 +9,8 @@ final class SaveErrorBanner: UIView {
     private let label = UILabel()
     private let button = UIButton(type: .system)
     private var action: (() -> Void)?
+    private let secondButton = UIButton(type: .system)
+    private var secondAction: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -29,7 +31,14 @@ final class SaveErrorBanner: UIView {
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addAction(UIAction { [weak self] _ in self?.action?() }, for: .primaryActionTriggered)
         button.accessibilityIdentifier = "editor.saveError.action"
-        let row = UIStackView(arrangedSubviews: [icon, label, button])
+        secondButton.titleLabel?.font = button.titleLabel?.font
+        secondButton.setTitleColor(.black, for: .normal)
+        secondButton.setContentHuggingPriority(.required, for: .horizontal)
+        secondButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        secondButton.addAction(UIAction { [weak self] _ in self?.secondAction?() }, for: .primaryActionTriggered)
+        secondButton.accessibilityIdentifier = "editor.saveError.secondAction"
+        secondButton.isHidden = true
+        let row = UIStackView(arrangedSubviews: [icon, label, button, secondButton])
         row.spacing = 8
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -47,8 +56,12 @@ final class SaveErrorBanner: UIView {
 
     var message: String? { label.text }
 
-    func show(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    func show(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil,
+              secondActionTitle: String? = nil, secondAction: (() -> Void)? = nil) {
         label.text = text
+        secondButton.setTitle(secondActionTitle, for: .normal)
+        secondButton.isHidden = secondActionTitle == nil
+        self.secondAction = secondAction
         button.setTitle(actionTitle, for: .normal)
         button.isHidden = actionTitle == nil
         self.action = action
@@ -61,6 +74,7 @@ final class SaveErrorBanner: UIView {
     func hide() {
         isHidden = true
         action = nil
+        secondAction = nil
     }
 }
 

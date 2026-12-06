@@ -275,10 +275,8 @@ import Testing
         var unreadable = RecoveryStore(directory: t)
         unreadable.checkFailRead = true
         unreadable.clear(documentPath: "/docs/a.txt")
-        #expect(!fm.fileExists(atPath: live.path))
-        let aside = try setAside(in: t)
-        #expect(aside.count == 1)
-        #expect(try aside.first.map { try Data(contentsOf: $0) } == bytes)
+        #expect(try Data(contentsOf: live) == bytes, "an I/O error leaves it in place")
+        #expect(try setAside(in: t).isEmpty)
     }
 
     // MARK: Recovery record identity (the file name is a hash of the path)
@@ -341,6 +339,97 @@ import Testing
         #expect(try fm.contentsOfDirectory(atPath: t.path).isEmpty, "nothing else made")
     }
 
+    /// astra-495: Discard on an alert clears only the draft the alert showed.
+    @Test func clearOnlyIfSavedAtLeavesANewerDraft() throws {
+        let t = try temp(); defer { try? fm.removeItem(at: t) }
+        let store = RecoveryStore(directory: t)
+        let shown = record(text: "older", at: Date(timeIntervalSinceReferenceDate: 1000))
+        try store.write(shown)
+        // Another window writes a newer draft for the same document.
+        let newer = record(text: "newer", at: Date(timeIntervalSinceReferenceDate: 2000))
+        try store.write(newer)
+        store.clear(documentPath: shown.documentPath, onlyIfSavedAt: shown.savedAt)
+        #expect(store.read(documentPath: shown.documentPath) == newer, "the newer draft survives")
+        store.clear(documentPath: newer.documentPath, onlyIfSavedAt: newer.savedAt)
+        #expect(store.read(documentPath: newer.documentPath) == nil, "the matching draft is cleared")
+    }
+
+    /// astra-496: one retry; a transient read error is not damage.
+    @Test func aTransientReadErrorIsRetriedOnce() throws {
+        let t = try temp(); defer { try? fm.removeItem(at: t) }
+        let store = RecoveryStore(directory: t)
+        let r = record(text: "valid draft")
+        try store.write(r)
+        let calls = Counter()
+        var flaky = store
+        flaky.checkReadFault = { calls.next() == 1 }
+        #expect(flaky.read(documentPath: r.documentPath) == r, "the second attempt read it")
+        #expect(try setAside(in: t).isEmpty)
+    }
+
+    /// astra-496: a persistent I/O error leaves the file in place and a
+    /// later scan offers it; only a decode failure sets a file aside.
+    @Test func anIOErrorLeavesTheDraftInPlaceAndItIsOfferedNextTime() throws {
+        let t = try temp(); defer { try? fm.removeItem(at: t) }
+        let store = RecoveryStore(directory: t)
+        let r = record(text: "valid draft")
+        try store.write(r)
+        var failing = store
+        failing.checkFailRead = true
+        #expect(failing.all().isEmpty)
+        #expect(try setAside(in: t).isEmpty, "nothing set aside on an I/O error")
+        #expect(RecoveryStore(directory: t).all() == [r], "offered on the next scan")
+    }
+
+    @Test func aDecodeFailureIsStillSetAside() throws {
+        let t = try temp(); defer { try? fm.removeItem(at: t) }
+        let store = RecoveryStore(directory: t)
+        try store.write(record(text: "x"))
+        let live = store.fileURL(forDocumentPath: "/docs/a.txt")
+        try Data("not a plist".utf8).write(to: live)
+        #expect(store.read(documentPath: "/docs/a.txt") == nil)
+        #expect(!fm.fileExists(atPath: live.path))
+        #expect(try setAside(in: t).count == 1)
+    }
+
+    /// astra-15: the editor may close only once the recovery write is confirmed.
+    @Test func closeStaysOpenWhenTheRecoveryWriteFails() throws {
+        let t = try temp(); defer { try? fm.removeItem(at: t) }
+        let store = RecoveryStore(directory: t)
+        let r = record(text: "unsaved")
+        #expect(RecoveryClose.keepCopy(of: r, write: { try store.write($0, failSync: true) }) == .stayOpen)
+        #expect(store.read(documentPath: r.documentPath) == nil)
+        #expect(RecoveryClose.keepCopy(of: r, write: { try store.write($0) }) == .dismiss)
+        #expect(store.read(documentPath: r.documentPath) == r)
+        // A first failure that clears on the retry still confirms.
+        let calls = Counter()
+        #expect(RecoveryClose.keepCopy(of: r, write: { _ in if calls.next() == 1 { throw CocoaError(.fileWriteOutOfSpace) } }) == .dismiss)
+    }
+
+    /// astra-15 follow-up: the .stayOpen state leaves a closed document under
+    /// the text, so the text is read-only and Copy All / Share are offered.
+    @Test func stayOpenIsReadOnlyAndOffersCopyAndShare() {
+        let open = RecoveryClose.Outcome.stayOpen.state
+        #expect(!open.textEditable)
+        #expect(open.offersCopyAll)
+        #expect(open.offersShare)
+        let closed = RecoveryClose.Outcome.dismiss.state
+        #expect(closed.textEditable)
+        #expect(!closed.offersCopyAll)
+    }
+
+    /// A large kept copy is written off the main thread; a small one in place.
+    @Test func aLargeRecoveryCopyIsWrittenOffTheMainThread() {
+        #expect(RecoveryClose.mainThreadWriteLimit == 2 * 1024 * 1024)
+        let small = record(text: String(repeating: "a", count: RecoveryClose.mainThreadWriteLimit))
+        let large = record(text: String(repeating: "a", count: RecoveryClose.mainThreadWriteLimit + 1))
+        #expect(!RecoveryClose.writesOffMain(small))
+        #expect(RecoveryClose.writesOffMain(large))
+        // Counted in bytes: 3-byte characters pass the limit with fewer characters.
+        let wide = record(text: String(repeating: "€", count: RecoveryClose.mainThreadWriteLimit / 3 + 1))
+        #expect(RecoveryClose.writesOffMain(wide))
+    }
+
     /// clear(A) leaves B's record where it is, byte for byte.
     @Test func clearLeavesARecordThatBelongsToAnotherDocument() throws {
         let t = try temp(); defer { try? fm.removeItem(at: t) }
@@ -391,9 +480,9 @@ import Testing
         #expect(try fm.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 
-    /// A live file that is there but can't be read is set aside (bytes
-    /// kept), not left for a later write to replace.
-    @Test func anUnreadableFileIsSetAsideOnRead() throws {
+    /// A live file that is there but can't be read (an I/O error) is left
+    /// in place, not set aside and not replaced.
+    @Test func anUnreadableFileIsLeftInPlaceOnRead() throws {
         let t = try temp(); defer { try? fm.removeItem(at: t) }
         let store = RecoveryStore(directory: t)
         try store.write(record(text: "kept"))
@@ -402,10 +491,9 @@ import Testing
         var failing = store
         failing.checkFailRead = true
         #expect(failing.read(documentPath: "/docs/a.txt") == nil)
-        #expect(!fm.fileExists(atPath: live.path))
-        let aside = try setAside(in: t)
-        #expect(aside.count == 1)
-        #expect(try Data(contentsOf: aside[0]) == bytes)
+        // An I/O error is not damage: the file stays where it is.
+        #expect(try Data(contentsOf: live) == bytes)
+        #expect(try setAside(in: t).isEmpty)
     }
 
     @Test func recoveryWriteIsDurableAndAFailedFlushLeavesThePreviousCopy() throws {
@@ -548,4 +636,11 @@ private final class Synced: @unchecked Sendable {
     private var list: [String] = []
     func add(_ p: String) { lock.lock(); list.append(p); lock.unlock() }
     var paths: [String] { lock.lock(); defer { lock.unlock() }; return list }
+}
+
+/// Counts calls from a @Sendable closure.
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
 }
