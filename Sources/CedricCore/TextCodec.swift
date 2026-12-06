@@ -603,7 +603,8 @@ public enum TextCodec {
     }
 
     public static func decode(_ data: Data, as encoding: TextEncoding? = nil, shareBytes: Bool = false) -> DecodedText? {
-        if encoding == nil, utf32Refused(data) { return nil }
+        // Whatever encoding is asked for: Reload, Revert and a restored tab pass the remembered one.
+        if utf32Refused(data) { return nil }
         let detected: (TextEncoding, UTF8Scan?, guessed: Bool) = encoding.map { ($0, nil, false) }
             ?? OpenSignpost.interval("encoding detection") {
                 if let found = detectBOMOrUTF16(data) { return (found, nil, false) }

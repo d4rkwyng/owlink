@@ -90,6 +90,35 @@ import Testing
         #expect(!TextCodec.hasUTF32BOM(Data([0xFF, 0xFE, 0x00, 0x00, 0x41])))
     }
 
+    // MARK: astra-532 (a remembered encoding must not unlock UTF-32)
+
+    @Test func rifUTF32LEWithARememberedUTF16LEIsRefused() {
+        #expect(TextCodec.decode(utf32LE, as: .utf16LE) == nil)
+        #expect(TextCodec.decode(utf32LE, as: .utf16LENoBOM) == nil)
+    }
+
+    @Test func rifUTF32BEWithARememberedUTF16BEIsRefused() {
+        let be = Data([0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x41])
+        #expect(TextCodec.decode(be, as: .utf16BE) == nil)
+    }
+
+    /// The entry Reload, Revert, session restore and an encoding reopen all
+    /// use (EditorDocument.read -> DocumentRead.read): it throws, so no
+    /// text reaches an editable tab, and the file is not touched.
+    @Test func rifReadingAUTF32FileWithARememberedEncodingThrowsAndTouchesNothing() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try put(root, "u32.txt", utf32LE)
+        #expect(throws: (any Error).self) { try DocumentRead.read(f, encoding: .utf16LE) }
+        #expect(throws: (any Error).self) { try DocumentRead.read(f, encoding: .utf16LE, shareBytes: true) }
+        #expect(try Data(contentsOf: f) == utf32LE)
+    }
+
+    @Test func rifARememberedUTF16LEStillReadsAUTF16File() {
+        let le = Data([0xFF, 0xFE]) + Data("hi\n".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        #expect(TextCodec.decode(le, as: .utf16LE)?.text == "hi\n")
+    }
+
     // MARK: astra-172
 
     @Test func rifReplaceInFilesRefusesAPDF() throws {
