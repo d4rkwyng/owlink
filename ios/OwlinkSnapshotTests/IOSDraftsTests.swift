@@ -160,6 +160,24 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: path))
     }
 
+    /// FIX: window A's clean close must not delete the newer draft window B wrote for the same path.
+    func testCloseKeepsANewerDraftAnotherWindowWrote() throws {
+        let (doc, _) = try openDocument("clean\n")
+        let path = doc.recoveryPath
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        doc.currentText = { "edited\n" }
+        doc.updateChangeCount(.done)
+        let a = RecoveryWriter(document: doc, snapshot: { "A text" }, now: { Date(timeIntervalSince1970: 1_000) })
+        let b = RecoveryWriter(document: doc, snapshot: { "B text, newer" }, now: { Date(timeIntervalSince1970: 2_000) })
+        a.writeNow()
+        SaveSafetyStores.flush()
+        b.writeNow()
+        SaveSafetyStores.flush()
+        a.stop(keepingCopy: false)
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "B text, newer")
+    }
+
     // MARK: astra-550: Retry after a failed second save
 
     private func saveBoth(_ doc: TextDocument, first: String, second: String, failSecondWrite: Bool) -> (Bool?, Bool?) {

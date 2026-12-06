@@ -107,9 +107,10 @@ extension TextDocument {
     private var lastWrite: Date?
     private var bookmark: Data?
     private var stopped = false
-    /// This writer made a record for its document (or tried to). Only then does `clear` have a draft
-    /// of its own to delete; a record already there belongs to an earlier session or another file.
-    private var wroteRecord = false
+    /// When the last record this writer made was saved. `clear` deletes only a record saved at that
+    /// moment: one already there belongs to an earlier session or another file, and a newer one
+    /// under the same path belongs to another window.
+    private var lastRecordSavedAt: Date?
     private let now: () -> Date
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
@@ -163,9 +164,10 @@ extension TextDocument {
     }
 
     private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
-        wroteRecord = true
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
-        return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: now(),
+        let savedAt = now()
+        lastRecordSavedAt = savedAt
+        return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
                               fileIdentity: RecoveryRecord.identity(of: doc.fileURL))
     }
@@ -175,9 +177,9 @@ extension TextDocument {
         timer?.invalidate()
         timer = nil
         lastWrite = nil
-        guard wroteRecord else { return }
+        guard let savedAt = lastRecordSavedAt else { return }
         let store = SaveSafetyStores.recovery, path = path
-        SaveSafetyStores.queue.async { store.clear(documentPath: path) }
+        SaveSafetyStores.queue.async { store.clear(documentPath: path, onlyIfSavedAt: savedAt) }
     }
 
     /// As `stop(keepingCopy:)`, but a large kept copy (over
