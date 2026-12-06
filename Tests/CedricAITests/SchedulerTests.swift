@@ -17,6 +17,7 @@ import CedricCore
             let delivered = self.delivered, outcomes = self.outcomes
             scheduler = OwlScheduler(provider: provider, config: config, clock: clock, power: power,
                                      onOutcome: { _, o in outcomes.mutate { $0.append(o) } },
+                                     sendAllowed: { _ in true },
                                      deliver: { ctx, _ in delivered.mutate { $0.append(ctx.editGeneration) } })
         }
 

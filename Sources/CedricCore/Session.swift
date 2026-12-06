@@ -748,7 +748,7 @@ public final class SessionStore: @unchecked Sendable {
                 guard s.closedTabs?[c].hasBuffer == false || reopened.contains(id), var tab = s.closedTabs?.remove(at: c) else { continue }
                 tab.hasBuffer = true
                 tab.closed = nil
-                reopenedTabs.append(tab)
+                reopenedTabs.append(Self.followingSaveAs(tab, journaledPath: paths[id]))
                 continue
             }
             recovered.append(id)
@@ -784,9 +784,25 @@ public final class SessionStore: @unchecked Sendable {
         return (ids, reopened, j.generation, false, paths)
     }
 
+    /// A closed entry the journal brings back as a tab: the buffer is the
+    /// text of the file the journal names (a Save As since the entry was
+    /// made), so the tab follows it, never the entry's older file. The
+    /// stamps were that older file's.
+    static func followingSaveAs(_ tab: SessionTab, journaledPath: String?) -> SessionTab {
+        guard let p = journaledPath, let old = tab.path, old != p else { return tab }
+        var t = tab
+        t.path = p
+        t.fileModified = nil
+        t.fileSize = nil
+        t.fileID = nil
+        return t
+    }
+
+    /// Where each tab, open or closed, was when the session was committed:
+    /// a journaled path that differs from it is a Save As since.
     private static func paths(of s: Session) -> [UUID: String] {
         var out: [UUID: String] = [:]
-        for t in s.allTabs { if let p = t.path { out[t.id] = p } }
+        for t in s.allTabs + (s.closedTabs ?? []) { if let p = t.path { out[t.id] = p } }
         return out
     }
 
@@ -903,6 +919,14 @@ public final class SessionStore: @unchecked Sendable {
             var st = stat()
             return lstat(directory.appendingPathComponent(name).path, &st) == 0 || errno != ENOENT
         })
+    }
+
+    /// Closing a tab (File › Reopen Closed Tab): its unsaved text, journaled
+    /// with the file the tab is on now (`filePath`, nil for an untitled tab),
+    /// so recovery after a failed commit attaches it to that file, never to
+    /// the one the committed session still names (a Save As since).
+    public func writeClosingBuffer(_ id: UUID, text: String, filePath: String?) throws {
+        try writeBuffer(id, text: text, open: true, path: filePath)
     }
 
     /// Writes tab `id`'s unsaved text. `open`: the tab is open (false: a

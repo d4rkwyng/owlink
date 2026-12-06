@@ -245,6 +245,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var recoveryWriter: RecoveryWriter!
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
+    /// Whether the unsaved text had a copy when the Keep Mine / Use Theirs choice was first asked.
+    /// False until known, so a re-ask never offers Use Theirs for text with no copy (astra-05).
+    var externalUnsavedKept = false
     /// The document is closing (Close, or a note opened from a link).
     var closing = false
     /// The folder grants this editor reads and writes beneath (tests: a

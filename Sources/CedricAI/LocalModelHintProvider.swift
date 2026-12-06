@@ -88,15 +88,4 @@ public enum LocalAIOwl {
         guard engine.isAvailable else { return nil }
         return await engine.makeProvider(model: settings.model)
     }
-
-    /// A scheduler wired with the settings' timings and the real clock/power.
-    public static func makeScheduler(provider: any OwlHintProvider, settings: LocalAISettings,
-                                     onOutcome: (@Sendable (UUID, OwlScheduler.Outcome) -> Void)? = nil,
-                                     onStart: (@Sendable (OwlContext) -> Void)? = nil,
-                                     deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) -> OwlScheduler {
-        OwlScheduler(provider: provider,
-                     config: .init(pauseDelay: settings.pauseDelay, minInterval: settings.minInterval,
-                                   timeout: settings.timeout, automatic: settings.automaticChecks),
-                     onOutcome: onOutcome, onStart: onStart, deliver: deliver)
-    }
 }

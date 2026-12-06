@@ -58,7 +58,7 @@ import CedricCore
     @MainActor @Test func bridgeKeepsLargeDocumentsAcrossRebuilds() async {
         let registry = OwlProviderRegistry()
         let provider = FakeProvider()
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in provider })
         let doc = UUID()
         bridge.setLargeDocument(doc, true)

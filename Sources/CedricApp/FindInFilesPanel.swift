@@ -105,6 +105,21 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private var planning: PlanJob?
     var previewing: Bool { plan != nil }
 
+    /// Points the Folder field at `path` (Find in Folder, the open sidebar
+    /// folder), unless a replace preview or write is under way: the plan
+    /// and its root belong to the folder the preview was made from, and the
+    /// field must keep saying so. Returns whether the field changed; when
+    /// not, the status says why.
+    @discardableResult
+    func showFolder(_ path: String) -> Bool {
+        guard ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, replacing: replacing) else {
+            status.stringValue = String(localized: "Cancel the preview to search another folder.")
+            return false
+        }
+        folderField.stringValue = path
+        return true
+    }
+
     final class PlanJob: @unchecked Sendable {
         private let lock = NSLock()
         private var _cancelled = false
@@ -166,7 +181,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
         replaceField.action = #selector(previewReplace)
         queryField.placeholderString = String(localized: "Text or regular expression")
-        replaceField.placeholderString = String(localized: "Replacement ($1 for a regex group)")
+        replaceField.placeholderString = String(localized: "Replacement (regex: $1 = group; \\$ = $, \\\\ = \\)")
         includeField.placeholderString = String(localized: "All files (e.g. *.swift, *.md)")
         excludeField.stringValue = FileSearchOptions.defaultExclude.joined(separator: ", ")
         for b in [regexBox, caseBox, replaceBox, gitIgnoreBox] { b.controlSize = .small; b.font = .systemFont(ofSize: NSFont.smallSystemFontSize) }
@@ -275,10 +290,10 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let idle = running == nil && planning == nil
         let capped = lastSummary?.truncated == true
         previewButton.isHidden = previewing
-        previewButton.isEnabled = idle && !queryField.stringValue.isEmpty && !replacing
+        previewButton.isEnabled = idle && !queryField.stringValue.isEmpty && !replacing && templateRefusal() == nil
         replaceAllButton.isHidden = !previewing
         cancelPreviewButton.isHidden = !previewing
-        replaceAllButton.isEnabled = previewing && !capped && checkedCount > 0 && !replacing
+        replaceAllButton.isEnabled = previewing && !capped && checkedCount > 0 && !replacing && templateRefusal() == nil
         cancelPreviewButton.isEnabled = !replacing
         undoButton.isHidden = !(canUndo?() ?? false) || previewing || replacing
         writeProgress.isHidden = !replacing
@@ -291,6 +306,12 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     func controlTextDidChange(_ obj: Notification) {
         updateReplaceControls()
+    }
+
+    /// Why the Replace template can't be used with the pattern (a `$n` above its group count), or nil.
+    func templateRefusal() -> String? {
+        FindEngine.templateError(replaceField.stringValue, pattern: queryField.stringValue,
+                                 options: FindOptions(regex: regexBox.state == .on, caseSensitive: caseBox.state == .on))
     }
 
     /// The options the fields describe now.
@@ -317,6 +338,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     @objc func previewReplace() {
         guard replaceMode, !previewing, planning == nil else { return }
         guard !queryField.stringValue.isEmpty else { status.stringValue = String(localized: "Type something to find."); return }
+        if let why = templateRefusal() { summary.stringValue = why; status.stringValue = why; updateReplaceControls(); onPreviewReady?(); return }
         if running != nil { return }
         guard Self.same(lastOptions, currentOptions()), lastSummary != nil, lastSummary?.cancelled != true else {
             let previous = onFinished
@@ -369,7 +391,12 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
                     case .success:
                         p.status.stringValue = String(localized: "stopped")
                     case .failure(let e):
-                        p.status.stringValue = e.localizedDescription
+                        if case FindEngine.FindError.badTemplate(let why) = e {
+                            p.summary.stringValue = why
+                            p.status.stringValue = why
+                        } else {
+                            p.status.stringValue = e.localizedDescription
+                        }
                     }
                     p.updateReplaceControls()
                     p.onPreviewReady?()
@@ -692,6 +719,8 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             lastOptions = nil
             if case FindEngine.FindError.invalidPattern = e {
                 status.stringValue = String(localized: "Invalid regular expression")
+            } else if case FindEngine.FindError.badTemplate(let why) = e {
+                status.stringValue = why
             } else {
                 status.stringValue = e.localizedDescription
             }
@@ -828,8 +857,12 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let r = NSRange(location: min(e.lineRange.location, ns.length), length: min(e.lineRange.length, max(0, ns.length - e.lineRange.location)))
         let head = ns.substring(to: r.location)
         let trimmed = head.drop { $0 == " " }
+        // A multiline match deletes every line it spans: strike all of it and
+        // continue with what follows it on its last line (ReplaceEdit.struckDisplay).
+        let multiline = e.removedLineBreaks > 0
+        let struck = multiline ? e.struckDisplay.replacingOccurrences(of: "\t", with: " ") : ns.substring(with: r)
         out.append(NSAttributedString(string: String(trimmed), attributes: [.font: mono, .foregroundColor: NSColor.labelColor]))
-        out.append(NSAttributedString(string: ns.substring(with: r), attributes: [
+        out.append(NSAttributedString(string: struck, attributes: [
             .font: mono, .foregroundColor: NSColor.secondaryLabelColor,
             .strikethroughStyle: NSUnderlineStyle.single.rawValue,
             .backgroundColor: NSColor.systemRed.withAlphaComponent(0.18),
@@ -838,7 +871,8 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.labelColor,
             .backgroundColor: NSColor.systemGreen.withAlphaComponent(0.28),
         ]))
-        out.append(NSAttributedString(string: ns.substring(from: NSMaxRange(r)), attributes: [.font: mono, .foregroundColor: NSColor.labelColor]))
+        let tail = multiline ? e.tailText.replacingOccurrences(of: "\t", with: " ") : ns.substring(from: NSMaxRange(r))
+        out.append(NSAttributedString(string: tail, attributes: [.font: mono, .foregroundColor: NSColor.labelColor]))
         return out
     }
 }

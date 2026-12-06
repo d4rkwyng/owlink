@@ -78,6 +78,13 @@ final class EditorDocument {
     var sessionWritingSequence = 0
 
     var isDirty: Bool { edited.isDirty }
+    /// What ⌘S does on this tab's own file (CleanSave): a tab with nothing to save never writes.
+    func keepOverDiskAction(shown: DiskStamp?, now: DiskStamp?) -> KeepOverDisk.Action {
+        KeepOverDisk.action(edited: edited, shown: shown, now: now)
+    }
+    func cleanSaveAction(fileExists: Bool, changedOnDisk: Bool) -> CleanSave.Action {
+        CleanSave.action(edited: edited, hasFile: fileURL != nil, fileExists: fileExists, changedOnDisk: changedOnDisk)
+    }
     /// When the document last went from saved to unsaved (the owl's "Save a copy?").
     private(set) var unsavedSince: Date?
     /// The file changed on disk while the tab had unsaved edits (clean tabs just reload).

@@ -406,8 +406,25 @@ follows the editor's theme, and in right-to-left languages it mirrors.
 ### Find and replace
 
 **Find and replace** in the current document, with regular expressions
-(ICU syntax, `$1` in replacements), match case and whole word; ⌘F, ⌥⌘F,
+(ICU syntax), match case and whole word; ⌘F, ⌥⌘F,
 ⌘G / ⇧⌘G, ⌘E. Replace All is one undo step.
+
+**The Replace template** (with Regex on; the same in Replace in Files
+and on iPhone and iPad). With Regex off the Replace text is inserted as
+typed.
+
+- `$0` to `$9` insert that group of the match (`$0` is the whole match).
+  Only one digit: `$10` is group 1 followed by a `0`.
+- `\$` inserts a dollar sign and `\\` inserts one backslash. For a
+  literal `$5`, type `\$5`.
+- Any other backslash is kept as typed: `C:\new` inserts `C:\new`, and
+  `\1` inserts `\1` (use `$1` for a group).
+- A `$` followed by anything other than a digit, or at the end, is a
+  plain `$`; `${name}` is plain text.
+- A group the pattern does not have (`$3` with two groups) is refused
+  before anything is replaced: the bar or the preview says "$3 but the
+  pattern has 2 groups", and Replace and Replace All stay disabled. A
+  group that exists but did not take part in the match inserts nothing.
 
 ### Find and replace in files
 
@@ -418,7 +435,7 @@ by file; click one to open the file with the match selected. Binary
 files and files over 20 MB are skipped.
 
 **Edit › Replace in Files…** (⌥⇧⌘F) opens the same panel with a
-Replace field (`$1` for a regex group, as in the find bar):
+Replace field (the template syntax is described under Find and replace above):
 
 1. **Preview Replace…** (or Return in the Replace field) lists every
    change as before → after. Nothing is changed yet. Uncheck a file or a

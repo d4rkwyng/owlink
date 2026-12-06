@@ -160,6 +160,22 @@ public enum TextCodec {
         return guessUTF16(data)
     }
 
+    /// Whether `data` starts with a UTF-32 byte-order mark (FF FE 00 00,
+    /// 00 00 FE FF) and holds whole four-byte units. Cedric doesn't read or
+    /// write UTF-32: the little-endian BOM is also UTF-16 LE's BOM followed
+    /// by a NUL, and reading it as UTF-16 shows a NUL after every character
+    /// and writes the file back as UTF-16 (astra-517, sonnet-08). Such a
+    /// file is refused as not text, never reinterpreted.
+    public static func hasUTF32BOM(_ data: Data) -> Bool {
+        guard data.count >= 4, data.count % 4 == 0 else { return false }
+        let head = [UInt8](data.prefix(4))
+        return head == [0xFF, 0xFE, 0x00, 0x00] || head == [0x00, 0x00, 0xFE, 0xFF]
+    }
+
+    /// UTF-32 isn't read: see `hasUTF32BOM`. (One place to turn the refusal
+    /// off or on for the three callers.)
+    static func utf32Refused(_ data: Data) -> Bool { hasUTF32BOM(data) }
+
     /// How much of a file `looksBinary` reads.
     public static let binarySample = 8_192
 
@@ -172,6 +188,7 @@ public enum TextCodec {
     public static func looksBinary(_ data: Data) -> Bool {
         let sample = data.prefix(binarySample)
         guard !sample.isEmpty else { return false }
+        if utf32Refused(data) { return true }
         let head = [UInt8](sample.prefix(3))
         if head.starts(with: [0xEF, 0xBB, 0xBF]) || head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return false }
         if guessUTF16(sample) != nil { return false }
@@ -586,6 +603,8 @@ public enum TextCodec {
     }
 
     public static func decode(_ data: Data, as encoding: TextEncoding? = nil, shareBytes: Bool = false) -> DecodedText? {
+        // Whatever encoding is asked for: Reload, Revert and a restored tab pass the remembered one.
+        if utf32Refused(data) { return nil }
         let detected: (TextEncoding, UTF8Scan?, guessed: Bool) = encoding.map { ($0, nil, false) }
             ?? OpenSignpost.interval("encoding detection") {
                 if let found = detectBOMOrUTF16(data) { return (found, nil, false) }

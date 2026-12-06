@@ -481,6 +481,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         findBar.onChange = { [weak self] in self?.findChanged() }
         findBar.onFind = { [weak self] back in self?.find(backwards: back) }
         findBar.onReplace = { [weak self] in self?.replaceOne() }
+        findBar.onTemplateChange = { [weak self] in self?.refreshReplaceState() }
         findBar.onReplaceAll = { [weak self] in self?.replaceAll() }
         findBar.onClose = { [weak self] in self?.hideFindBar() }
         // Between the large-document bar and the editor.
@@ -561,6 +562,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// `prepared`: its line index (and saved-text fingerprint), made off
     /// the main thread by a background open.
     func setText(_ text: String, prepared: PreparedText? = nil) {
+        // The words Fix Typos queued belong to the old text (a stale Change would overwrite the new).
+        spellStep?.closeWithTab()
         loading = true
         doc.detectedIndentation = nil
         // Large mode first, so TextKit never lays out a huge line whole.
@@ -1257,6 +1260,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(mod)
             // Picked: no longer a guess, and the encoding bar's question is answered.
             doc.encodingGuessed = false
+            // A hex tab: Open as Text shows the held text, which must follow the new encoding.
+            if case .held(let cached) = binary {
+                binary = .held(BinaryHeldPolicy.heldText(afterReopening: d.text, current: cached))
+                hexPane?.reload()
+            }
             setText(d.text)
             doc.markSaved()
             updateTitle()
@@ -1338,8 +1346,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // check isn't written through) and against this exact version (a
         // write in between, however small and quick, is a change).
         let seen = DiskStamp.Exact.of(url)
-        if fileChangedOnDisk(url, current: seen?.stamp) { askSaveConflict(url); return false }
-        return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        // CleanSave decides (conflict, then nothing-to-save, else write): a
+        // tab with nothing to save never rewrites the file, which would
+        // replace its inode and lose a live writer's next append.
+        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: fileChangedOnDisk(url, current: seen?.stamp)) {
+        case .askConflict: askSaveConflict(url); return false
+        case .skip: return true
+        case .write: return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        }
     }
 
     @discardableResult
@@ -1899,10 +1913,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         }
     }
 
+    /// Why Replace can't run (a `$n` the pattern has no group for), shown in the bar with both Replace buttons disabled; nil if it can.
+    private func templateRefusal() -> String? {
+        FindEngine.templateError(findBar.replaceField.stringValue, pattern: findBar.findField.stringValue, options: findBar.options)
+    }
+
+    @discardableResult
+    private func refreshReplaceState() -> Bool {
+        let why = templateRefusal()
+        findBar.replaceOneButton.isEnabled = why == nil
+        findBar.replaceAllButton.isEnabled = why == nil
+        if let why { findBar.status.stringValue = why }
+        return why == nil
+    }
+
     private func findChanged() {
+        let canReplace = refreshReplaceState()
         guard let re = currentRegex() else { return }
         let n = FindEngine.matches(re, in: textView.string as NSString).count
-        findBar.status.stringValue = n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches")
+        if canReplace { findBar.status.stringValue = n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches") }
         // Incremental: select the first match at or after the selection start.
         if let r = FindEngine.next(re, in: textView.string as NSString, from: textView.selectedRange().location) {
             select(r)
@@ -1929,11 +1958,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func replaceOne() {
-        guard let re = currentRegex() else { return }
+        guard refreshReplaceState(), let re = currentRegex() else { NSSound.beep(); return }
         let ns = textView.string as NSString
         let sel = textView.selectedRange()
         // Replace the selection if it is a match, then move to the next.
-        if sel.length > 0, let m = re.firstMatch(in: ns as String, options: [.anchored], range: sel), m.range == sel {
+        if let m = FindEngine.match(re, in: ns, exactly: sel) {
             let rep = FindEngine.replacement(for: m, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options)
             if textView.shouldChangeText(in: sel, replacementString: rep) {
                 textView.textStorage?.replaceCharacters(in: sel, with: NSAttributedString(string: rep, attributes: baseAttributes()))
@@ -1946,21 +1975,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func replaceAll() {
-        guard let re = currentRegex(), textView.textStorage != nil else { return }
+        guard refreshReplaceState(), let re = currentRegex(), textView.textStorage != nil else { NSSound.beep(); return }
         let ns = textView.string as NSString
         let found = FindEngine.matches(re, in: ns)
         guard !found.isEmpty else { NSSound.beep(); return }
         let reps = found.map { FindEngine.replacement(for: $0, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options) }
-        // One undo step: register the whole affected span as one change.
-        let span = NSRange(location: found.first!.range.location,
-                           length: found.last!.range.location + found.last!.range.length - found.first!.range.location)
-        let newSpan = NSMutableString(string: ns.substring(with: span))
-        for (m, rep) in zip(found, reps).reversed() {
-            newSpan.replaceCharacters(in: NSRange(location: m.range.location - span.location, length: m.range.length), with: rep)
-        }
-        // A mixed file's breaks: when no match gains or loses a break, each break in the span stays as it was.
-        let keeps = LineBreaks.keepsBreaks(old: found.map { ns.substring(with: $0.range) as NSString }, new: reps.map { $0 as NSString })
-        replaceAsOneStep(span, with: newSpan as String, actionName: String(localized: "Replace All"), keepsBreaks: keeps)
+        // One undo step: register the whole affected span as one change. A mixed file's
+        // breaks: each one between the matches stays as it was, whether or not a match
+        // gains or loses a break (LineBreaks.replaceAllEdit, which the tests run too).
+        let edit = LineBreaks.replaceAllEdit(in: ns, matches: found.map(\.range), replacements: reps, breaks: doc.lineBreaks)
+        replaceAsOneStep(edit.span, with: edit.text, actionName: String(localized: "Replace All"), breakKinds: edit.kinds)
         findBar.status.stringValue = String(localized: "Replaced \(found.count)")
     }
 

@@ -59,11 +59,12 @@ public final class LocalAIOwlBridge {
     /// scheduler rebuilds: never checked on their own, only when asked.
     public private(set) var autoReviewCapped: Set<UUID> = []
 
-    public init(registry: OwlProviderRegistry,
+    public init(registry: OwlProviderRegistry, automaticSend: AutomaticSend,
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
                 makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) }) {
         self.registry = registry
+        self.automaticSend = automaticSend
         self.resolveEngine = engine
         self.clock = clock
         self.power = power
@@ -74,7 +75,8 @@ public final class LocalAIOwlBridge {
 
     /// "Quiet for 1 hour" is on: no automatic context goes to the engine
     /// (a LAN server would otherwise still receive the text). The app wires
-    /// this to the coordinator's quiet state. An asked-for check still runs.
+    /// this to `AutomaticSend`'s Quiet (the same state the scheduler's
+    /// send-time gate reads). An asked-for check still runs.
     public var isQuiet: () -> Bool = { false }
 
     /// Applies new settings. A change of only the schedule (the interval,
@@ -93,6 +95,10 @@ public final class LocalAIOwlBridge {
             settings = new
             if let sched = scheduler { await sched.updateConfig(Self.schedulerConfig(new)) }
             if new.loadModelAtLaunch, !previous.loadModelAtLaunch { preloadIfWanted() }
+            // Settings changed with the provider kept (automatic checks turned
+            // on or off, timings): everything derived from the bridge, such as
+            // the automatic-send gate, must refresh now, not at the next launch.
+            onStateChange?()
             return
         }
         applyToken += 1
@@ -118,6 +124,10 @@ public final class LocalAIOwlBridge {
                 : "No model: pick one, or start the server and test the connection."
             onStateChange?(); return
         }
+        // Typed on its own: inline, `Optional.map` with a nested closure and `??` inside
+        // this long initialiser made the type checker give up.
+        let gate = automaticSend
+        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate.allowed(for: id) }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -132,6 +142,7 @@ public final class LocalAIOwlBridge {
             onStart: { [weak self] ctx in
                 Task { @MainActor in self?.setThinking(ctx.documentID, true, token: token) }
             },
+            sendAllowed: sendAllowed,
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }
@@ -154,6 +165,10 @@ public final class LocalAIOwlBridge {
         onStateChange?()
     }
 
+    /// Quiet, Never and "Not in This File" (`OwlCoordinator.automaticSend`):
+    /// asked by the scheduler before every automatic request. Required at
+    /// construction: a bridge cannot exist without one, so it cannot fail open.
+    public let automaticSend: AutomaticSend
     /// The provider's precondition for automatic requests (the built-in
     /// engine's session state), nil when it has none.
     private var automaticGate: (any OwlAutomaticGate)?
@@ -267,6 +282,10 @@ public final class LocalAIOwlBridge {
     /// Automatic checks are on (`LocalAISettings.automaticChecks`): the
     /// scheduler asks on its own. Off: only `checkNow` asks.
     public var isAutomatic: Bool { settings.automaticChecks }
+    /// Whether automatic checks may send at all: a provider is running and
+    /// automatic checks are on. The app gives this to `AutomaticSend` from
+    /// `onStateChange`, which fires on every settings change.
+    public var sendsAutomatically: Bool { isActive && isAutomatic }
 
     /// An edit (new generation) or a scroll (new visible text). No-op while
     /// off or paused. With automatic checks off nothing is scheduled, and

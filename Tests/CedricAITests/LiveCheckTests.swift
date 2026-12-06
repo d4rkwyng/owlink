@@ -86,6 +86,7 @@ struct LiveCheckTests {
         let delivered = Box<[(Int, Int)]>([])
         let scheduler = OwlScheduler(provider: provider,
                                      config: .init(pauseDelay: 0.5, minInterval: 3, timeout: 20),
+                                     sendAllowed: { _ in true },
                                      deliver: { ctx, hints in delivered.mutate { $0.append((ctx.editGeneration, hints.count)) } })
         let doc = UUID()
         let (lang, file, code) = Self.snippets[0]

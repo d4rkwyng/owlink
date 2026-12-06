@@ -13,7 +13,7 @@ import CedricCore
         let provider = FakeProvider()
         let now = Now()
         let coordinator = OwlCoordinator(registry: registry, clock: { now.date })
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in provider })
         bridge.isQuiet = { coordinator.isQuiet }
         return (bridge, provider, coordinator, now)

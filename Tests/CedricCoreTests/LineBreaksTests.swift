@@ -484,9 +484,10 @@ struct SplitMix {
         #expect(d.lineBreaks?.others == expected)
     }
 
-    /// Replace All as the tab makes it: every match replaced inside one
-    /// span (EditorWindowController.replaceAll), then the span edit as
-    /// `edit` does for any change.
+    /// Replace All as the tab makes it: the span edit comes from
+    /// `LineBreaks.replaceAllEdit`, the call EditorWindowController.replaceAll
+    /// makes (astra-220: this used to be a copy of the editor's logic), then
+    /// the change is tracked as `trackLineBreaks` does.
     func replaceAll(_ text: inout NSString, _ breaks: inout LineBreaks, find: String, with rep: String) {
         var found: [NSRange] = []
         var from = 0
@@ -496,17 +497,12 @@ struct SplitMix {
             found.append(r)
             from = NSMaxRange(r)
         }
-        let span = NSRange(location: found.first!.location, length: NSMaxRange(found.last!) - found.first!.location)
-        let newSpan = NSMutableString(string: text.substring(with: span))
-        for m in found.reversed() {
-            newSpan.replaceCharacters(in: NSRange(location: m.location - span.location, length: m.length), with: rep)
+        let edit = LineBreaks.replaceAllEdit(in: text, matches: found, replacements: found.map { _ in rep }, breaks: breaks)
+        breaks.replace(edit.span, newLength: (edit.text as NSString).length)
+        text = text.replacingCharacters(in: edit.span, with: edit.text) as NSString
+        if let kinds = edit.kinds {
+            breaks.place(kinds, newlinesIn: NSRange(location: edit.span.location, length: (edit.text as NSString).length), of: text)
         }
-        let keeps = LineBreaks.keepsBreaks(old: found.map { text.substring(with: $0) as NSString }, new: found.map { _ in rep as NSString })
-            || LineBreaks.keepsLines(text.substring(with: span) as NSString, newSpan)
-        let kinds = keeps ? breaks.kinds(in: span, of: text) : nil
-        breaks.replace(span, newLength: newSpan.length)
-        text = text.replacingCharacters(in: span, with: newSpan as String) as NSString
-        if let kinds { breaks.place(kinds, newlinesIn: NSRange(location: span.location, length: newSpan.length), of: text) }
     }
 
     /// astra-06: Replace All over a mixed file turned the CRLF between the
@@ -529,15 +525,34 @@ struct SplitMix {
         #expect(!LineBreaks.keepsBreaks(old: ["a"], new: []))
     }
 
-    /// A replacement that adds or removes a break is a rewrite: the breaks
-    /// in the span become the most common kind, as before.
-    @Test func replaceAllThatChangesBreakCountIsARewrite() throws {
+    /// astra-461: a match that gains a break no longer turns the CRLF between
+    /// the matches into the most common kind.
+    @Test func replaceAllThatAddsABreakKeepsTheBreaksBetweenMatches() throws {
         let d = try #require(TextCodec.decode(Data("cat\nmiddle\r\ncat\n".utf8)))
         var breaks = try #require(d.lineBreaks)
         var text = d.text as NSString
         replaceAll(&text, &breaks, find: "cat", with: "d\nog")
         #expect(text as String == "d\nog\nmiddle\nd\nog\n")
         let out = TextCodec.encode(breaks.output(text as String), encoding: .utf8, lineEnding: .lf)
-        #expect(out == Data("d\nog\nmiddle\nd\nog\n".utf8))
+        #expect(out == Data("d\nog\nmiddle\r\nd\nog\n".utf8), "\(String(decoding: out ?? Data(), as: UTF8.self).debugDescription)")
+    }
+
+    /// astra-461, the other way: a match that loses its break.
+    @Test func replaceAllThatLosesABreakKeepsTheBreaksBetweenMatches() throws {
+        let d = try #require(TextCodec.decode(Data("ab\ncd\r\nmid\r\nab\ncd\n".utf8)))
+        var breaks = try #require(d.lineBreaks)
+        var text = d.text as NSString
+        replaceAll(&text, &breaks, find: "b\nc", with: "bc")
+        let out = try #require(TextCodec.encode(breaks.output(text as String), encoding: .utf8, lineEnding: .lf))
+        #expect(out == Data("abcd\r\nmid\r\nabcd\n".utf8), "\(String(decoding: out, as: UTF8.self).debugDescription)")
+    }
+
+    /// Guard: a file with one kind of break has nothing to track.
+    @Test func replaceAllOnAUniformFileNeedsNoKinds() throws {
+        let ns = "cat\ncat\n" as NSString
+        let edit = LineBreaks.replaceAllEdit(in: ns, matches: [NSRange(location: 0, length: 3), NSRange(location: 4, length: 3)],
+                                             replacements: ["d\nog", "dog"], breaks: LineBreaks(dominant: .lf))
+        #expect(edit.kinds == nil)
+        #expect(edit.text == "d\nog\ndog")
     }
 }

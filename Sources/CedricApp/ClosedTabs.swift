@@ -32,10 +32,10 @@ extension AppDelegate {
             return true
         }
         if d.sessionChangeCount == d.changeCount, FileManager.default.fileExists(atPath: store.bufferURL(d.id).path) { return true }
-        let text = t.text, breaks = d.lineBreaks, id = d.id, store = self.store
+        let text = t.text, breaks = d.lineBreaks, id = d.id, store = self.store, filePath = d.fileURL?.path
         var failure: Error?
         sessionQueue.sync {
-            do { try store.writeBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks)) } catch { failure = error }
+            do { try store.writeClosingBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks), filePath: filePath) } catch { failure = error }
         }
         if let failure {
             FileHandle.standardError.write(Data("session: closing tab, buffer write failed: \(failure)\n".utf8))
@@ -67,7 +67,11 @@ extension AppDelegate {
         }
         if !keepText { store.removeBuffer(d.id) }
         // Kept for ⇧⌘T, but the file wasn't written: say so once (ClosedNotice.swift).
-        if keepText, d.fileURL != nil, d.isDirty { noteClosedUnsaved(id: d.id, name: d.displayName) }
+        if keepText, let url = d.fileURL, d.isDirty {
+            let token = UUID()
+            CloseNotice.tokens[d.id] = token
+            noteClosedUnsaved(ClosedNoticeBinding(tabID: d.id, path: url.path, token: token), name: d.displayName)
+        }
         let sel = t.primaryTextView.selectedRange()
         var entry = SessionTab(id: d.id, path: d.fileURL?.path, untitledName: d.fileURL == nil ? d.untitledName : nil,
                                hasBuffer: keepText, encoding: d.encoding, lineEnding: d.lineEnding,
@@ -171,6 +175,10 @@ extension AppDelegate {
         } else {
             doc.languageChoice = .untitled(content: body)
         }
+        // Unsaved before the window is shown: showing it makes it key, and a tab
+        // still clean then reloads a changed file and drops the recovered text.
+        let unsaved = ClosedTabRestore.isUnsavedWhenShown(hasBuffer: st.hasBuffer, pathGone: url == nil && st.path != nil)
+        if unsaved { doc.markDirtyFromSession() }
         let tab = makeTab(doc, text: body)
         // Open again: journaled before anything else is written for it, so
         // a crash before the next commit can't leave it on the closed list
@@ -191,11 +199,8 @@ extension AppDelegate {
         }
         if let goal = st.wordGoal { tab.editing.wordGoal = goal }
         if let w = st.writing, !w.isOff { tab.setWriting(w) }
-        if st.hasBuffer || url == nil && st.path != nil {
-            doc.markDirtyFromSession()
-            // The buffer on disk already holds this text (read back from it).
-            if sessionSaving, onDisk { doc.sessionChangeCount = doc.changeCount }
-        }
+        // The buffer on disk already holds this text (read back from it).
+        if unsaved, sessionSaving, onDisk { doc.sessionChangeCount = doc.changeCount }
         let len = (body as NSString).length
         let loc = min(st.selectionLocation, len)
         tab.textView.setSelectedRange(NSRange(location: loc, length: min(st.selectionLength, len - loc)))

@@ -43,8 +43,9 @@ public enum PlistFile {
         // The XML must read back as the same property list. A date with
         // fractions of a second, for one, comes back cut to the whole second.
         var back = PropertyListSerialization.PropertyListFormat.xml
+        // Compared bit for bit (isEqual accepts -0.0 for 0.0, and more).
         guard let again = try? PropertyListSerialization.propertyList(from: xml, options: [], format: &back),
-              (again as AnyObject).isEqual(object) else {
+              PlistExact.identical(object, again) else {
             throw Failure(message: String(localized: "This property list can’t be shown as XML without losing part of it."))
         }
         return String(decoding: xml, as: UTF8.self)
@@ -58,11 +59,19 @@ public enum PlistFile {
     /// changed nothing changes no byte; Foundation orders a dictionary's
     /// keys differently from run to run).
     public static func binaryData(fromXMLText text: String, original: (data: Data, text: String)? = nil) throws -> Data {
-        if let original, original.text == text { return original.data }
+        // Byte-for-byte, not String ==: that is canonical equivalence, so an
+        // edit from é (U+00E9) to e + U+0301 would count as no change and
+        // the file would keep the old bytes.
+        if let original, original.text.utf8.elementsEqual(text.utf8) { return original.data }
         // Foundation's parser stops at </plist> and ignores whatever follows,
         // so typed-in junk would be dropped on save without a word.
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
             throw Failure(message: String(localized: "This isn’t a valid XML property list: it must end with </plist>, so nothing was written and the file is unchanged."))
+        }
+        // One plist only: Foundation reads the first and ignores a second
+        // pasted after it, which a save would then drop without a word.
+        if hasContentAfterFirstPlist(text) {
+            throw Failure(message: String(localized: "This XML holds more than one property list (there is more after the first </plist>), so nothing was written and the file is unchanged. Remove the extra one or save it in its own file."))
         }
         let bytes = Data(text.utf8)
         var format = PropertyListSerialization.PropertyListFormat.xml
@@ -75,10 +84,59 @@ public enum PlistFile {
         guard format == .xml else {
             throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
         }
+        let expected = try requireExact(text, object: object)
+        let out: Data
         do {
-            return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
+            out = try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
         } catch {
             throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
+        }
+        try requireWritten(out, matches: expected)
+        return out
+    }
+
+    /// Backstop on the writer: the binary bytes about to be written must read
+    /// back as exactly the values the text says (an integer past Int64.max,
+    /// -0.0), or nothing is written.
+    static func requireWritten(_ out: Data, matches expected: PlistExact.Node) throws {
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        let path: [String]?
+        if let back = try? PropertyListSerialization.propertyList(from: out, options: [], format: &format),
+           format == .binary, let node = try? PlistExact.node(of: back) {
+            path = PlistExact.firstDifference(expected, node)
+        } else {
+            path = ["root"]
+        }
+        if let path { throw refuseInexact(PlistExact.describe(path)) }
+    }
+
+    private static func refuseInexact(_ what: String) -> Failure {
+        Failure(message: String(localized: "Owlink can’t save this exactly as written (\(what)), so nothing was written and the file is unchanged."))
+    }
+
+    /// Whether anything but white space or comments follows the first
+    /// `</plist>` (comments are cut first: one may mention the tag).
+    static func hasContentAfterFirstPlist(_ text: String) -> Bool {
+        let bare = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        guard let end = bare.range(of: "</plist>") else { return false }
+        return !bare[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Refuses text Foundation read differently from what it says (see PlistExact):
+    /// the file is never changed by a normalization nobody asked for.
+    private static func requireExact(_ text: String, object: Any) throws -> PlistExact.Node {
+        let refuse = refuseInexact
+        if let enc = PlistExact.declaredEncoding(text), enc.uppercased() != "UTF-8" {
+            throw refuse(String(localized: "the XML declares encoding \(enc), not UTF-8"))
+        }
+        do {
+            let expected = try PlistExact.expected(fromXML: Data(text.utf8))
+            if let diff = PlistExact.firstDifference(expected, try PlistExact.node(of: object)) {
+                throw refuse(PlistExact.describe(diff))
+            }
+            return expected
+        } catch let m as PlistExact.Mismatch {
+            throw refuse(PlistExact.describe(m.path))
         }
     }
 

@@ -241,6 +241,7 @@ public final class FileSearch: @unchecked Sendable {
     /// A NUL byte in the first 8 KB (UTF-16 files with a BOM excepted).
     public static func looksBinary(_ data: Data) -> Bool {
         let head = data.prefix(8192)
+        if TextCodec.hasUTF32BOM(data) { return true }
         if head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return false }
         return head.contains(0)
     }

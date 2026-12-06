@@ -48,7 +48,7 @@ import CedricCore
     @MainActor @Test func askingNowDoesNotStartAShortDocument() async {
         let registry = OwlProviderRegistry()
         let provider = FakeProvider()
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in provider })
         let s = LocalAISettings(enabled: true, backend: .apple, minInterval: 0.1, pauseDelay: 0.05, minIdle: 0)
         await bridge.apply(s)
