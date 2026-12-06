@@ -57,6 +57,13 @@ public final class FileChangeWatch {
     /// Descriptors held by watches right now, all instances (leak check).
     public private(set) static var openDescriptors = 0
     public private(set) static var liveWatches = 0
+    /// Sources cancelled whose cancel handler (which closes the descriptor and
+    /// lowers `openDescriptors`) has not run yet; it runs on a later main-queue
+    /// turn, so a counter read right after `stop()` still includes that
+    /// descriptor. Zero means the counters are settled. Bookkeeping only.
+    public private(set) static var pendingCloses = 0
+    /// Test hook: moves `pendingCloses` without a source, to simulate a close that never lands.
+    static func adjustPendingClosesForTesting(_ delta: Int) { pendingCloses += delta }
 
     public init(url: URL, debounce: TimeInterval = 0.25, maxWait: TimeInterval = 1.0, openQueue: DispatchQueue? = nil,
                 knownStamp: (@MainActor () -> DiskStamp?)? = nil, onChange: @escaping @MainActor () -> Void) {
@@ -103,6 +110,7 @@ public final class FileChangeWatch {
     }
 
     private func dropSource() {
+        if source != nil { Self.pendingCloses += 1 }
         source?.cancel()   // its cancel handler closes the descriptor
         source = nil
     }
@@ -171,7 +179,10 @@ public final class FileChangeWatch {
         }
         s.setCancelHandler {
             close(fd)
-            MainActor.assumeIsolated { FileChangeWatch.openDescriptors -= 1 }
+            MainActor.assumeIsolated {
+                FileChangeWatch.openDescriptors -= 1
+                FileChangeWatch.pendingCloses -= 1
+            }
         }
         source = s
         s.resume()
