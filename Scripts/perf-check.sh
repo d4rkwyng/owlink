@@ -53,21 +53,30 @@ export CEDRIC_SESSION_DIR="$W/session" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAV
 fail=0
 check() { # name value limit
     local ok
-    ok=$(awk -v v="$2" -v l="$3" 'BEGIN { print (v < l) ? 1 : 0 }')
+    # Fail closed: a metric that never arrived (empty) or isn't a plain number
+    # must not compare as a string and pass.
+    if ! [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        echo "  FAIL $1 missing or not a number (got '${2}'; limit $3)"; fail=1; return
+    fi
+    ok=$(awk -v v="$2" -v l="$3" 'BEGIN { print (v + 0 < l + 0) ? 1 : 0 }')
     if [ "$ok" = 1 ]; then echo "  PASS $1 = $2 (< $3)"; else echo "  FAIL $1 = $2 (limit $3)"; fail=1; fi
 }
 for f in "$FILE" "$W/many-lines.txt"; do
     echo "== $(basename "$f") ($(wc -c < "$f" | tr -d ' ') bytes)"
-    out=$(env CEDRIC_PERF_BIG="$f" CEDRIC_OWL=1 perl -e 'alarm 120; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null || true)
-    echo "$out" | grep "^perf:" | sed 's/^/  /'
-    m() { echo "$out" | sed -n "s/^metric $1=//p"; }
+    # The app's exit status counts: a crash, a hang past the 120 s alarm (142)
+    # or any non-zero exit fails the run even when some metrics were printed.
+    rc=0
+    out=$(env CEDRIC_PERF_BIG="$f" CEDRIC_OWL=1 perl -e 'alarm 120; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null) || rc=$?
+    printf '%s\n' "$out" | awk '/^perf:/ { print "  " $0 }'
+    m() { echo "$out" | sed -n "s/^metric $1=//p" | head -1; }
+    if [ "$rc" != 0 ]; then echo "  FAIL the app exited $rc (crash or the 120 s alarm)"; fail=1; fi
     [ -n "$(m open_total_ms)" ] || { echo "  FAIL no metrics (crashed?)"; fail=1; continue; }
     check open_total_ms "$(m open_total_ms)" 300
     for p in start middle end; do check "type_${p}_median_ms" "$(m type_${p}_median_ms)" 16; done
     check scroll_max_ms "$(m scroll_max_ms)" 50
     check scroll_backsteps "$(m scroll_backsteps)" 1
     check idle_cpu_pct "$(m idle_cpu_pct)" 3
-    echo "$out" | grep "^metric" | sed 's/^metric /  /' > "$W/$(basename "$f").metrics"
+    printf '%s\n' "$out" | awk '/^metric / { print "  " substr($0, 8) }' > "$W/$(basename "$f").metrics"
 done
 [ $fail = 0 ] && echo "perf-check: all within limits" || echo "perf-check: FAILED" >&2
 exit $fail

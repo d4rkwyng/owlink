@@ -101,11 +101,13 @@ extension TextDocument {
     private var stopped = false
     private let now: () -> Date
     private let store: (RecoveryRecord) -> Void
+    /// The close-time write: returns only once the record is on disk, and throws if it isn't.
+    private let confirm: @Sendable (RecoveryRecord) throws -> Void
 
     /// `now` and `write` are for tests (a fixed clock, a record kept in
     /// memory); by default the store writes on the recovery queue.
     init(document: TextDocument, snapshot: @escaping () -> String, now: @escaping () -> Date = Date.init,
-         write: ((RecoveryRecord) -> Void)? = nil) {
+         write: ((RecoveryRecord) -> Void)? = nil, confirm: (@Sendable (RecoveryRecord) throws -> Void)? = nil) {
         self.document = document
         self.path = document.recoveryPath
         self.snapshot = snapshot
@@ -113,6 +115,11 @@ extension TextDocument {
         self.store = write ?? { record in
             let store = SaveSafetyStores.recovery
             SaveSafetyStores.queue.async { try? store.write(record) }
+        }
+        self.confirm = confirm ?? { record in
+            if let write { write(record); return }
+            let store = SaveSafetyStores.recovery
+            try SaveSafetyStores.queue.sync { try store.write(record) }
         }
     }
 
@@ -141,9 +148,13 @@ extension TextDocument {
         guard !stopped, let doc = document, doc.hasUnsavedChanges else { return }
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
         lastWrite = now()
-        let record = RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: now(),
-                                    text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding)
-        store(record)
+        store(makeRecord(doc))
+    }
+
+    private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
+        if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
+        return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: now(),
+                              text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding)
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.
@@ -155,16 +166,59 @@ extension TextDocument {
         SaveSafetyStores.queue.async { store.clear(documentPath: path) }
     }
 
+    /// As `stop(keepingCopy:)`, but a large kept copy (over
+    /// `RecoveryClose.mainThreadWriteLimit`) is written off the main thread
+    /// and `done` runs on the main thread once the write is confirmed or has
+    /// failed. Smaller ones are written at once and `done` runs before returning.
+    func stop(keepingCopy: Bool, done: @escaping (RecoveryClose.Outcome) -> Void) {
+        guard keepingCopy, let doc = document, doc.hasUnsavedChanges else {
+            done(stop(keepingCopy: keepingCopy))
+            return
+        }
+        let record = makeRecord(doc)
+        guard RecoveryClose.writesOffMain(record) else {
+            done(stop(keepingCopy: true))
+            return
+        }
+        timer?.invalidate()
+        timer = nil
+        let confirm = self.confirm
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = RecoveryClose.keepCopy(of: record, write: confirm)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if outcome == .dismiss {
+                        self.lastWrite = self.now()
+                        self.stopped = true
+                    }
+                    done(outcome)
+                }
+            }
+        }
+    }
+
     /// The editor closed: clear (or keep, if the save failed) and write no more.
-    func stop(keepingCopy: Bool) {
-        // A failed close-time save leaves unsaved text: write the latest
-        // edit now (it may still be waiting on the throttle timer) so the
-        // kept copy is not one edit behind.
-        if keepingCopy { writeNow() }
-        if !keepingCopy { clear() }
+    /// A kept copy is written with the latest edit (it may still be waiting
+    /// on the throttle timer) and the write is confirmed: `.stayOpen` if it
+    /// failed, and then nothing is stopped or cleared, so the caller keeps
+    /// the editor (and the text) up.
+    @discardableResult
+    func stop(keepingCopy: Bool) -> RecoveryClose.Outcome {
+        if keepingCopy {
+            timer?.invalidate()
+            timer = nil
+            if let doc = document, doc.hasUnsavedChanges {
+                let record = makeRecord(doc)
+                if RecoveryClose.keepCopy(of: record, write: confirm) == .stayOpen { return .stayOpen }
+                lastWrite = now()
+            }
+        } else {
+            clear()
+        }
         timer?.invalidate()
         timer = nil
         stopped = true
+        return .dismiss
     }
 }
 
@@ -214,7 +268,7 @@ extension TextDocument {
         let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         // Saved since (here or on another device): nothing to offer.
         if url != nil, !r.isNewer(thanDocumentModified: modified) {
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath)
+            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             offer(rest, from: browser)
             return
         }
@@ -227,7 +281,8 @@ extension TextDocument {
                     return
                 }
             } else {
-                SaveSafetyStores.recovery.clear(documentPath: r.documentPath)
+                // Only the draft this alert showed; a newer one (another window) stays.
+                SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             }
             // The next one once this is dealt with (after the editor, if one opened).
             if url == nil || !restore { offer(rest, from: browser) }
@@ -267,12 +322,12 @@ extension TextDocument {
                                   message: String(localized: "Copy the unsaved text to the clipboard, to paste it into another document?"),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath)
+            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             then()
         })
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
             UIPasteboard.general.string = r.text
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath)
+            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             then()
         })
         browser.present(a, animated: true)

@@ -39,6 +39,22 @@ case_ "Sources/ diff -> ran" 0 Sources/CedricCore/A.swift
 case_ "Package.swift diff -> ran" 0 Package.swift
 case_ "Resources/AI/models.json diff -> ran (bundled into the snapshot target)" 0 Resources/AI/models.json
 case_ "Tests/CedricCoreTests diff -> not-needed (not in snapshot target)" 1 Tests/CedricCoreTests/A.swift
+# AC-07: a non-ASCII name under ios/ (git quotes it by default: "ios/caf\303\251.swift").
+git checkout -q -B work origin/main
+printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii
+out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "AC-07 non-ASCII file under ios/ -> ran"
+# AC-07: a non-ASCII name under docs/ only is still not a trigger.
+git checkout -q -B work origin/main
+printf 'x\n' > "docs/caf$(printf '\303\251').md"; git add -A; git commit -q -m nonascii-docs
+out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "non-ASCII file under docs/ -> not-needed"
+# AJ-05: a pure rename out of ios/ (default detection lists only the destination).
+git checkout -q -B work origin/main
+git mv ios/Owlink/A.swift docs/moved-A.swift; git commit -q -m rename-out
+out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "AJ-05 rename out of ios/ -> ran"
+# A rename between two non-trigger paths stays not-needed.
+git checkout -q -B work origin/main
+git mv docs/a.md docs/b.md; git commit -q -m rename-docs
+out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "rename within docs/ -> not-needed"
 git checkout -q -B work origin/main
 out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "HEAD == origin/main -> ran"
 git checkout -q -B work origin/main; git commit -q --allow-empty -m e
