@@ -1483,6 +1483,14 @@ offers hints in a speech bubble.
   capped at 8,192 UTF-16 units and at 8,192 UTF-8 bytes (`trimmedToUTF8` drops
   whole characters, never a surrogate pair or an emoji sequence, from the side
   with more margin; a document under both caps is sent whole).
+  **Automatic send paths** (each holds the same 8,192-byte UTF-8 cap, tested in
+  `AutomaticSendCapTests`): hints, which `OwlScheduler` (Mac) and `EditorOwl`
+  (iOS) hand to `LocalModelHintProvider`, `AppleFoundationModelsProvider` or
+  `BuiltInEngine`, each through `HintPrompt.capped`; and the Mac's automatic AI
+  grammar, `Grammar.checkWithAI(userAsked: false)` → `AIGrammar.check`, which
+  applies `HintPrompt.capped` before the engine's budget (so does the asked-for
+  Check Grammar with Cedric, which shares it). Ask Cedric's own requests are
+  not capped here.
   **Ranges:** `visibleRange`, `selection` and every hint's `range` are
   relative to `context.text`; `context.textStart` is where that text starts
   in the document. The coordinator moves a hint's range by `textStart` and
