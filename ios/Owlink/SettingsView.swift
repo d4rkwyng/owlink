@@ -268,14 +268,15 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.engine")
                     Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { ai.enabled = $0; save() }))
                         .accessibilityIdentifier("settings.aiEnabled")
-                    Toggle(String(localized: "Check automatically when I pause typing"),
+                    Toggle(String(localized: "Check automatically"),
                            isOn: Binding(get: { ai.automaticChecks }, set: setAutomaticChecks))
                         .disabled(!ai.enabled)
+                        .accessibilityHint(String(localized: "While on, also when a file opens."))
                         .accessibilityIdentifier("settings.automaticChecks")
                 } header: {
                     Text(String(localized: "Cedric AI"))
                 } footer: {
-                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Never the cloud."))
+                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to a public address."))
                     if ai.backend.usesServer {
                         Text(String(localized: "Automatic checks are off by default for servers on your network. Review the notice before turning them on."))
                     }
@@ -300,23 +301,23 @@ struct SettingsView: View {
 
                 Section(String(localized: "About")) {
                     LabeledContent(String(localized: "Version"), value: Self.version)
-                    Text(String(localized: "Owlink doesn’t collect anything and uses the network only when you ask: downloading a model, or a server on your network you set up."))
+                    Text(String(localized: "Owlink doesn’t collect anything. It uses the network to download a model you ask for, and to reach a server on your network you set up; automatic checks send text to that server only after you confirm."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { commitAddressAndDismiss() } } }
-            .alert(String(localized: "Allow automatic checks to send text to \(automaticServerName)?"),
+            .alert(LocalAISettings.consentTitle(server: automaticServerName),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
-                    UserDefaults.standard.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+                    LocalAISettings.recordServerConsent(in: .standard)
                     ai.automaticChecks = true
                     save()
                 }
                 Button(String(localized: "Cancel"), role: .cancel) {}
             } message: {
-                Text(String(localized: "When you pause typing, Cedric will send the visible text (up to 8 KB) to \(automaticServerName) for automatic checks. It is not sent to the cloud and stays on your local network."))
+                Text(LocalAISettings.consentMessage(server: automaticServerName))
             }
             .sheet(item: $models.confirm) { request in
                 ModelLicenceSheet(confirmation: request.confirmation) {
@@ -429,19 +430,13 @@ struct SettingsView: View {
     }
 
     private var automaticServerName: String {
-        let host = ai.baseURL.host ?? ai.baseURL.absoluteString
-        switch ai.backend {
-        case .lmStudio: return String(localized: "LM Studio at \(host)")
-        case .ollama: return String(localized: "Ollama at \(host)")
-        case .custom: return String(localized: "the server at \(host)")
-        case .builtIn, .apple: return ""
-        }
+        ai.consentServerName ?? ""
     }
 
     private func setAutomaticChecks(_ enabled: Bool) {
         if LocalAISettings.shouldShowAutomaticServerNotice(
             backend: ai.backend, automaticChecks: enabled,
-            acknowledged: UserDefaults.standard.bool(forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)) {
+            acknowledged: LocalAISettings.hasCurrentServerConsent(in: .standard)) {
             showAutomaticServerNotice = true
             return
         }

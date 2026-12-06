@@ -7,7 +7,7 @@ import CedricAI
 enum AIStore {
     static func load() -> LocalAISettings {
         LocalAISettings.load().applyingServerAutomaticAcknowledgement(
-            UserDefaults.standard.bool(forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey))
+            LocalAISettings.hasCurrentServerConsent(in: .standard))
     }
 }
 
