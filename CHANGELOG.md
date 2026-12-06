@@ -6,6 +6,15 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Fixed
+- **Keep What's in This Tab in the save-conflict sheet now writes the text you see.** After a reload failed (a file replaced by text in another encoding), the tab stayed clean with your text on screen, and Keep adopted the new file date and then skipped the save as "nothing to save": the file kept the other program's text and your text was in no copy. Keep now writes over the file the sheet asked about. If that file changed again while the sheet was open (saved from another window), Keep asks again instead of overwriting the newer save.
+- **Reopen Closed Tab and Save Now no longer replace your recovered text with a changed file.** The reopened tab was marked unsaved only after its window appeared, and appearing checks the disk: if the file had changed or been replaced while the tab was closed, the tab reloaded it and your recovered edits were gone. The tab is now unsaved from the start, so it shows the "Changed on disk" bar, and Save Now asks in the conflict sheet instead of saving over or closing on a different file.
+- **A deleted file's text in a background tab is now saved for crash recovery when the file goes.** A tab you weren't looking at only noted the deletion, and no session save followed until you edited something, so a crash or force-quit then lost the only copy of that text. The deletion now triggers a session save.
+- **One large unsaved tab no longer stops the periodic crash-recovery saves for typing in other tabs.** While a tab with a very long line was unsaved, typing in another tab (with no pause over 1.5 seconds) was never saved until you paused. A large tab whose text is already backed up no longer counts.
+- **`cedric -` with input Owlink can't decode no longer discards it.** The temp copy was deleted with no tab and no message. It is now kept, and an alert says where.
+- **Reopen with Encoding in a hex tab, then Open as Text, no longer writes the old encoding's text.** Open as Text showed the text cached before the encoding was chosen, so a save could change untouched bytes (an accent shrinking from two bytes to one). It now shows the text decoded in the chosen encoding.
+- **Fix Typos can no longer apply a stale correction after the file is reloaded.** A reload under an open Fix Typos panel left its queued corrections pointing into the old text, and Change could overwrite the reloaded text. The panel now closes when the whole text is replaced.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added
