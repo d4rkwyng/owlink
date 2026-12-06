@@ -55,12 +55,15 @@ public final class FileTail: @unchecked Sendable {
     private var resetPending = false
 
     /// A check of the bytes already shown, so a writer that rewrote them in
-    /// place (same size, same file) is seen: appends are read only from
+    /// place (same size, same file) is usually seen: appends are read only from
     /// `offset`, and the size and identity don't change, so without this the
     /// old text stayed, the next append was stamped as the whole file, and
     /// ⌘S wrote the old bytes back with no question (Astra 2026-12-05).
     /// The first and last bytes shown, hashed (the head up to 8 MiB, the
     /// tail up to 64 KiB), taken when the tail starts and after each event.
+    /// Not a full check: in a file over 8 MiB plus 64 KiB, a same-size edit
+    /// between the head and the tail is NOT seen (astra-471, open), and a
+    /// rewrite before the first fingerprint is taken is not seen (astra-472).
     struct Fingerprint: Equatable {
         static let headCap: UInt64 = 8 << 20
         static let tailCap: UInt64 = 64 << 10
@@ -367,7 +370,7 @@ public final class FileTail: @unchecked Sendable {
         }
         // The bytes already shown must still be the file's first bytes: a
         // writer that overwrote them in place changed neither the size nor
-        // the identity. Checked when something was appended, or the date
+        // the identity. Only the head and tail are compared (see Fingerprint). Checked when something was appended, or the date
         // moved, so a quiet file costs nothing.
         if let fp = fingerprint, size > offset || stamp.modified != fingerprintModified {
             if currentFingerprint(fh, end: fp.end) != fp {

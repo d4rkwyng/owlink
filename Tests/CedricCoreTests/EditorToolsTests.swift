@@ -1337,7 +1337,8 @@ import Testing
     /// Astra 2026-12-05 (astra-03): a same-size overwrite in place changes
     /// neither the size nor the identity, so Follow never saw it, and a later
     /// append was stamped as the whole file with the old text: a save wrote
-    /// the old bytes back. The shown bytes are checked, and a rewrite resets.
+    /// the old bytes back. The shown bytes' head and tail are checked, and a
+    /// rewrite there resets (a middle edit in a file over ~8 MiB is not seen: astra-471).
     @Test func anInPlaceSameSizeOverwriteThenAppendIsAReset() throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
