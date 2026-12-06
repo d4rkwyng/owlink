@@ -130,7 +130,7 @@ public actor OwlScheduler {
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 onOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
-                sendAllowed: @escaping @Sendable (UUID) -> Bool = { _ in true },
+                sendAllowed: @escaping @Sendable (UUID) -> Bool,
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config

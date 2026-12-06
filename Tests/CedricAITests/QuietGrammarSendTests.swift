@@ -88,4 +88,23 @@ import CedricCore
         try await pass(userAsked: false)
         #expect(engineCalls.count == 2, "Not in This File: an automatic pass sends nothing")
     }
+
+    @Test @MainActor func grammarNeverStopsTheAutomaticGrammarPassButNotAnAskedOne() async throws {
+        let (defaults, suite) = TestDefaults.make("cedric-tests-")
+        defer { TestDefaults.remove(suite) }
+        let coordinator = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
+        let send = coordinator.automaticSend
+        let doc = UUID()
+        let engineCalls = Counter()
+        func pass(userAsked: Bool) async throws {
+            guard send.mayStart(userAsked: userAsked, document: doc) else { return }
+            _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: engineCalls),
+                                          sendAllowed: send.sendGate(userAsked: userAsked, document: doc))
+        }
+        coordinator.neverShowAgain(GrammarMap.globalID)
+        try await pass(userAsked: false)
+        #expect(engineCalls.count == 0, "grammar Never on: an automatic grammar pass called the engine")
+        try await pass(userAsked: true)
+        #expect(engineCalls.count == 1, "grammar Never on: a pass the user asked for must still run")
+    }
 }

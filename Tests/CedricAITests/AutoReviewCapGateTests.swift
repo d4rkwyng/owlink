@@ -95,7 +95,7 @@ import CedricCore
 @MainActor
 @Suite(.serialized) struct AutoReviewCapBridgeTests {
     func bridge(_ provider: any OwlHintProvider) -> LocalAIOwlBridge {
-        LocalAIOwlBridge(registry: OwlProviderRegistry(), engine: { _ in AppleIntelligenceEngine(status: .available) },
+        LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                          makeProvider: { _ in provider })
     }
 
@@ -170,7 +170,7 @@ import CedricCore
         let model = testModel(body: Data("x".utf8))
         let host = BuiltInModelHost(runtime: rt)
         let builtIn = BuiltInHintProvider(model: model, path: URL(fileURLWithPath: "/tmp/capped.gguf"), host: host)
-        let b = LocalAIOwlBridge(registry: OwlProviderRegistry(), engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let b = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                  makeProvider: { _ in builtIn })
         await b.apply(Self.settings)
         #expect(b.isActive)

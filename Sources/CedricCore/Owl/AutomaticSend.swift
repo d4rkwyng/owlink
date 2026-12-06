@@ -7,9 +7,12 @@ import Foundation
 /// go out, not when it was queued, so a choice made in between holds:
 ///
 /// - Quiet for 1 Hour (and until it is ended or runs out),
-/// - "Don't show this again" for grammar hints (`never`),
-/// - "Not in This File" for that document,
-/// - automatic checks off (`automaticOn`).
+/// - automatic checks off (`automaticOn`),
+/// - "Not in This File" for that document.
+///
+/// "Don't show this again" for grammar hints (`grammarNever`) is NOT part of
+/// `allowed`: it concerns the grammar pass only (`grammarAllowed`), not the
+/// scheduler's other hints.
 ///
 /// A request the user asked for (Ask AI Now, Check Grammar with Cedric,
 /// Ask) does not consult it. Thread-safe: the scheduler's actor reads it
@@ -18,7 +21,7 @@ public final class AutomaticSend: @unchecked Sendable {
     private let lock = NSLock()
     private let clock: () -> Date
     private var quietEnd: Date?
-    private var never = false
+    private var grammarNever = false
     private var hintsOff = Set<UUID>()
     private var automaticOn = true
 
@@ -37,7 +40,8 @@ public final class AutomaticSend: @unchecked Sendable {
         let at = now ?? clock()
         return lock.withLock { quietEnd.map { $0 > at } ?? false }
     }
-    public func setNever(_ on: Bool) { lock.withLock { never = on } }
+    /// "Don't show this again" on the grammar hint: stops the automatic grammar pass only.
+    public func setGrammarNever(_ on: Bool) { lock.withLock { grammarNever = on } }
     public func setHintsOff(_ document: UUID, _ off: Bool) {
         lock.withLock { if off { hintsOff.insert(document) } else { hintsOff.remove(document) } }
     }
@@ -45,7 +49,7 @@ public final class AutomaticSend: @unchecked Sendable {
 
     /// For an automatic pass about to start: the user asking always may.
     public func mayStart(userAsked: Bool, document: UUID) -> Bool {
-        userAsked || allowed(for: document)
+        userAsked || grammarAllowed(for: document)
     }
 
     /// What an automatic request asks again right before it goes out; nil
@@ -53,7 +57,7 @@ public final class AutomaticSend: @unchecked Sendable {
     /// (`Grammar.checkWithAI`) builds its closure here, so a test can run it.
     public func sendGate(userAsked: Bool, document: UUID) -> (@Sendable () -> Bool)? {
         if userAsked { return nil }
-        let gate: @Sendable () -> Bool = { [self] in allowed(for: document) }
+        let gate: @Sendable () -> Bool = { [self] in grammarAllowed(for: document) }
         return gate
     }
 
@@ -62,10 +66,16 @@ public final class AutomaticSend: @unchecked Sendable {
     public func allowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
         let at = now ?? clock()
         return lock.withLock {
-            if !automaticOn || never { return false }
+            if !automaticOn { return false }
             if let q = quietEnd, q > at { return false }
             if let d = document, hintsOff.contains(d) { return false }
             return true
         }
+    }
+
+    /// `allowed`, and the grammar hint's own "Don't show this again" is not on.
+    /// Only the automatic grammar pass asks this; the scheduler asks `allowed`.
+    public func grammarAllowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
+        allowed(for: document, now: now) && !lock.withLock { grammarNever }
     }
 }

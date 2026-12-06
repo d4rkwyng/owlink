@@ -143,7 +143,7 @@ public final class OwlCoordinator {
         self.clock = clock
         automaticSend = AutomaticSend(clock: clock)
         never = Set(defaults.stringArray(forKey: Self.neverKey) ?? [])
-        automaticSend.setNever(never.contains(GrammarMap.globalID))
+        automaticSend.setGrammarNever(never.contains(GrammarMap.globalID))
     }
 
     // MARK: When to ask
@@ -279,13 +279,13 @@ public final class OwlCoordinator {
     public func neverShowAgain(_ id: String) {
         guard never.insert(id).inserted else { return }
         defaults.set(never.sorted(), forKey: Self.neverKey)
-        automaticSend.setNever(never.contains(GrammarMap.globalID))
+        automaticSend.setGrammarNever(never.contains(GrammarMap.globalID))
     }
 
     public func resetNeverShown() {
         never = []
         defaults.removeObject(forKey: Self.neverKey)
-        automaticSend.setNever(false)
+        automaticSend.setGrammarNever(false)
     }
 
     private func key(_ id: String, _ doc: UUID) -> String { doc.uuidString + "|" + id }

@@ -59,11 +59,12 @@ public final class LocalAIOwlBridge {
     /// scheduler rebuilds: never checked on their own, only when asked.
     public private(set) var autoReviewCapped: Set<UUID> = []
 
-    public init(registry: OwlProviderRegistry,
+    public init(registry: OwlProviderRegistry, automaticSend: AutomaticSend,
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
                 makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) }) {
         self.registry = registry
+        self.automaticSend = automaticSend
         self.resolveEngine = engine
         self.clock = clock
         self.power = power
@@ -122,7 +123,7 @@ public final class LocalAIOwlBridge {
         // Typed on its own: inline, `Optional.map` with a nested closure and `??` inside
         // this long initialiser made the type checker give up.
         let gate = automaticSend
-        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate?.allowed(for: id) ?? true }
+        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate.allowed(for: id) }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -161,9 +162,9 @@ public final class LocalAIOwlBridge {
     }
 
     /// Quiet, Never and "Not in This File" (`OwlCoordinator.automaticSend`):
-    /// asked by the scheduler before every automatic request. Set once by
-    /// the app, before `apply`.
-    public var automaticSend: AutomaticSend?
+    /// asked by the scheduler before every automatic request. Required at
+    /// construction: a bridge cannot exist without one, so it cannot fail open.
+    public let automaticSend: AutomaticSend
     /// The provider's precondition for automatic requests (the built-in
     /// engine's session state), nil when it has none.
     private var automaticGate: (any OwlAutomaticGate)?

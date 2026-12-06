@@ -25,9 +25,9 @@ import Testing
         #expect(g.allowed())
         g.setHintsOff(a, false)
         #expect(g.allowed(for: a))
-        g.setNever(true)
-        #expect(!g.allowed(for: b) && !g.allowed())
-        g.setNever(false)
+        g.setGrammarNever(true)
+        #expect(!g.grammarAllowed(for: b) && !g.grammarAllowed(), "grammar Never closes the grammar pass")
+        g.setGrammarNever(false)
         g.setAutomaticOn(false)
         #expect(!g.allowed(for: b))
         g.setAutomaticOn(true)
@@ -49,12 +49,12 @@ import Testing
         c.endQuiet()
         #expect(c.automaticSend.allowed())
         c.neverShowAgain(GrammarMap.globalID)
-        #expect(!c.automaticSend.allowed(), "Don't show grammar hints again must close the gate")
+        #expect(!c.automaticSend.grammarAllowed(), "Don't show grammar hints again must close the grammar pass")
         c.resetNeverShown()
         #expect(c.automaticSend.allowed())
         // A saved Never is honoured by a coordinator made later.
         c.neverShowAgain(GrammarMap.globalID)
         let later = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
-        #expect(!later.automaticSend.allowed())
+        #expect(!later.automaticSend.grammarAllowed())
     }
 }

@@ -86,11 +86,11 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 40_000_000)
         #expect(rig.provider.calls.isEmpty, "Not in This File: \(rig.provider.calls)")
         let other = Rig()
-        other.send.setNever(true)
+        other.send.setAutomaticOn(false)
         await other.scheduler.contextChanged(context(gen: 1))
         await other.advance(5)
         try? await Task.sleep(nanoseconds: 40_000_000)
-        #expect(other.provider.calls.isEmpty, "Never: \(other.provider.calls)")
+        #expect(other.provider.calls.isEmpty, "automatic off: \(other.provider.calls)")
     }
 
     @Test func anExplicitAskDuringQuietStillSends() async {
@@ -107,9 +107,8 @@ import CedricCore
         defer { TestDefaults.remove(suite) }
         let provider = SlowProvider(delay: 0.01)
         let registry = OwlProviderRegistry()
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in provider })
         let coordinator = OwlCoordinator(registry: registry, defaults: defaults)
-        bridge.automaticSend = coordinator.automaticSend
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: coordinator.automaticSend, makeProvider: { _ in provider })
         await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio, model: "test-qwen", minInterval: 0.1,
                                            pauseDelay: 0.05, timeout: 0.5, minIdle: 0, automaticChecks: true))
         coordinator.quiet(for: 3600)
@@ -119,5 +118,28 @@ import CedricCore
         coordinator.endQuiet()
         bridge.contextChanged(context(gen: 2))
         #expect(await eventually { @MainActor in provider.calls == 1 })
+    }
+
+    // MARK: Item 1 and 3 of the review
+
+    @Test @MainActor func aBridgeWhoseGateSaysNoSendsNothingAutomatically() async {
+        // The bridge cannot be built without a gate; one that says no (automatic off) must stop its scheduler.
+        let provider = SlowProvider(delay: 0.01)
+        let gate = AutomaticSend()
+        gate.setAutomaticOn(false)
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: gate, makeProvider: { _ in provider })
+        await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio, model: "test-qwen", minInterval: 0.1,
+                                           pauseDelay: 0.05, timeout: 0.5, minIdle: 0, automaticChecks: true))
+        bridge.contextChanged(context(gen: 1))
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        #expect(provider.calls == 0, "gate closed: the model was asked \(provider.calls) time(s)")
+    }
+
+    @Test func grammarNeverDoesNotStopANonGrammarSchedulerHint() async {
+        let rig = Rig()
+        rig.send.setGrammarNever(true)
+        await rig.scheduler.contextChanged(context(gen: 1))
+        await rig.advance(5)
+        #expect(await eventually { rig.provider.calls == [1] }, "Never on the grammar hint must not silence the other hints")
     }
 }
