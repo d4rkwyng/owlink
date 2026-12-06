@@ -24,7 +24,7 @@ public final class AutomaticSend: @unchecked Sendable {
     private var grammarNever = false
     private var hintsOff = Set<UUID>()
     private var automaticOn = true
-    private var grammarProseOn = true
+    private var grammarProseOn: @Sendable () -> Bool = { true }
 
     public init(clock: @escaping () -> Date = { Date() }) {
         self.clock = clock
@@ -47,9 +47,10 @@ public final class AutomaticSend: @unchecked Sendable {
         lock.withLock { if off { hintsOff.insert(document) } else { hintsOff.remove(document) } }
     }
     public func setAutomaticOn(_ on: Bool) { lock.withLock { automaticOn = on } }
-    /// Settings › "Check grammar in prose". The app sets it at launch and on every change; the
-    /// automatic grammar pass asks it (`grammarAllowed`) when the request is about to go out.
-    public func setGrammarProseOn(_ on: Bool) { lock.withLock { grammarProseOn = on } }
+    /// Where "Check grammar in prose" is read from (default: always on). The app wires it once,
+    /// to the live setting; `grammarAllowed` calls it when the request is about to go out, so
+    /// no copy of the value can go stale. Must be safe to call from any thread.
+    public func setGrammarProseOn(_ read: @escaping @Sendable () -> Bool) { lock.withLock { grammarProseOn = read } }
 
     /// For an automatic pass about to start: the user asking always may.
     public func mayStart(userAsked: Bool, document: UUID) -> Bool {
@@ -81,6 +82,8 @@ public final class AutomaticSend: @unchecked Sendable {
     /// "Don't show this again" is not on. Only the automatic grammar pass asks
     /// this; the scheduler asks `allowed`.
     public func grammarAllowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
-        allowed(for: document, now: now) && lock.withLock { grammarProseOn && !grammarNever }
+        guard allowed(for: document, now: now) else { return false }
+        let (never, read) = lock.withLock { (grammarNever, grammarProseOn) }
+        return !never && read()
     }
 }

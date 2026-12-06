@@ -12,6 +12,12 @@ import CedricCore
         private var n = 0
         func hit() { lock.withLock { n += 1 } }
         var count: Int { lock.withLock { n } }
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var v: Bool
+            init(_ v: Bool) { self.v = v }
+            var value: Bool { get { lock.withLock { v } } set { lock.withLock { v = newValue } } }
+        }
     }
 
     private struct CountingEngine: OwlChatEngine {
@@ -32,10 +38,12 @@ import CedricCore
     /// discovery), before the request goes out.
     @Test func turningGrammarOffWhileThePassIsPreparedSendsNothing() async throws {
         let send = AutomaticSend()
+        let proseOn = Counter.Flag(true)
+        send.setGrammarProseOn { proseOn.value }
         let doc = UUID()
         let gate = send.sendGate(userAsked: false, document: doc)
         #expect(send.mayStart(userAsked: false, document: doc))
-        send.setGrammarProseOn(false)
+        proseOn.value = false
         let c = Counter()
         _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c), sendAllowed: gate)
         #expect(c.count == 0, "Check grammar in prose is off: the engine was called \(c.count) time(s)")
@@ -47,23 +55,47 @@ import CedricCore
     /// sends even with it off; turning it back on lets the automatic pass send again.
     @Test func grammarSwitchOnSendsAndAskedForAlwaysSends() async throws {
         let send = AutomaticSend()
+        let proseOn = Counter.Flag(true)
+        send.setGrammarProseOn { proseOn.value }
         let doc = UUID()
         let c = Counter()
         _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
                                       sendAllowed: send.sendGate(userAsked: false, document: doc))
         #expect(c.count == 1, "switch on (default): an automatic pass sends")
-        send.setGrammarProseOn(false)
+        proseOn.value = false
         #expect(send.sendGate(userAsked: true, document: doc) == nil)
         _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
                                       sendAllowed: send.sendGate(userAsked: true, document: doc))
         #expect(c.count == 2, "asked for: sends with the switch off")
-        send.setGrammarProseOn(true)
+        proseOn.value = true
         _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
                                       sendAllowed: send.sendGate(userAsked: false, document: doc))
         #expect(c.count == 3)
         #expect(send.allowed(for: doc), "the scheduler's gate is not affected by the grammar switch")
-        send.setGrammarProseOn(false)
+        proseOn.value = false
         #expect(send.allowed(for: doc), "the scheduler's hints don't depend on the grammar switch")
+    }
+
+    /// GUARD: the closure is read live, so a value changed behind the app's back (the
+    /// UserDefaults key written directly, not through the setter) is honoured by the gate.
+    @Test func theGateHonoursTheDefaultsKeyChangedDirectlyNotThroughASetter() async throws {
+        let (defaults, suite) = TestDefaults.make("cedric-tests-")
+        defer { TestDefaults.remove(suite) }
+        let key = "checkGrammarInProse"
+        let send = AutomaticSend()
+        // The same shape the app wires: read the saved switch, on when never set.
+        let box = UncheckedRef(defaults)
+        send.setGrammarProseOn { box.value.object(forKey: key) as? Bool ?? true }
+        let doc = UUID()
+        #expect(send.grammarAllowed(for: doc), "never set: on by default")
+        defaults.set(false, forKey: key)
+        #expect(!send.grammarAllowed(for: doc), "key written to false directly: the gate must see it")
+        let c = Counter()
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
+                                      sendAllowed: send.sendGate(userAsked: false, document: doc))
+        #expect(c.count == 0)
+        defaults.set(true, forKey: key)
+        #expect(send.grammarAllowed(for: doc), "key written back to true directly")
     }
 
     // MARK: astra-572

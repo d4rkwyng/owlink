@@ -148,13 +148,13 @@ final class Settings {
     /// Settings › "Check grammar in prose" (and Edit › Spelling and
     /// Grammar › Check Grammar in Prose): on by default. Only Plain Text
     /// and Markdown that reads as sentences is checked (Grammar.swift).
+    /// The saved switch, readable from any thread (the automatic grammar gate reads it at send time).
+    nonisolated static var checkGrammarNow: Bool {
+        UserDefaults.standard.object(forKey: "checkGrammarInProse") as? Bool ?? true
+    }
     var checkGrammar: Bool {
-        get { defaults.object(forKey: "checkGrammarInProse") as? Bool ?? true }
-        set {
-            defaults.set(newValue, forKey: "checkGrammarInProse")
-            OwlHub.shared.coordinator.automaticSend.setGrammarProseOn(newValue)
-            changed()
-        }
+        get { Self.checkGrammarNow }
+        set { defaults.set(newValue, forKey: "checkGrammarInProse"); changed() }
     }
 
     /// Settings › "Ask Cedric": the owl's chat panel and its tools, and

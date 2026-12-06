@@ -49,7 +49,7 @@ final class OwlHub {
             MainActor.assumeIsolated { OwlHub.shared.builtInModelUnhealthy(seconds: seconds) }
         }
         ai.isQuiet = { [send = coordinator.automaticSend] in send.isQuiet() }
-        coordinator.automaticSend.setGrammarProseOn(Settings.shared.checkGrammar)
+        coordinator.automaticSend.setGrammarProseOn { Settings.checkGrammarNow }
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }
         ai.onHints = { [weak self] ctx, hints in self?.presentAI(hints, context: ctx) }
         ai.onStateChange = { [weak self] in self?.applySource() }
