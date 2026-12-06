@@ -99,5 +99,72 @@ final class OverlappingSavesTests: XCTestCase {
         doc.close { _ in closed = true }
         spin { closed }
     }
+
+    /// A save queued behind one in flight targets the document's own file. If the file is moved
+    /// (Files app) after save 1 has written and before it runs, it must write to the file's NEW place, not the old url.
+    /// The move: rename on disk, then presentedItemDidMove(to:), the NSFilePresenter callback
+    /// UIDocument uses to update fileURL.
+    func testAQueuedSaveFollowsTheFileWhenItIsMovedWhileASaveIsInFlight() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let oldURL = dir.appendingPathComponent("old.txt"), newURL = dir.appendingPathComponent("new.txt")
+        try Data("orig\n".utf8).write(to: oldURL)
+        let doc = TextDocument(fileURL: oldURL)
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        var live = "A\n"
+        doc.currentText = { live }
+        let entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        let counter = WriteCounter()
+        let released = ExpiredFlag()
+        defer { gate.signal(); gate.signal() }
+        doc.testBeforeWrite = {
+            if counter.next() == 1 {
+                entered.signal()
+                if gate.wait(timeout: .now() + 10) == .timedOut { released.set() }
+            }
+        }
+        doc.text = live
+        doc.updateChangeCount(.done)
+        var ok1: Bool?
+        doc.save(to: oldURL, for: .forOverwriting) { ok1 = $0 }
+        var reached = false
+        spin { reached = entered.wait(timeout: .now()) == .success; return reached }
+        guard reached else { XCTFail("write 1 never reached the writer"); return }
+        // Save 2 queues behind save 1.
+        live = "B\n"
+        doc.text = live
+        doc.updateChangeCount(.done)
+        var ok2: Bool?
+        doc.save(to: oldURL, for: .forOverwriting) { ok2 = $0 }
+        // The file is moved after save 1 has written and before save 2 runs (UIDocument's file
+        // coordination keeps a move from landing in the middle of a write).
+        var movedWith: Data?
+        var moveError: Error?
+        doc.testBeforeWaitingSaves = {
+            doc.testBeforeWaitingSaves = nil   // once: it must not fire again after save 2
+            do {
+                try FileManager.default.moveItem(at: oldURL, to: newURL)
+                movedWith = try Data(contentsOf: newURL)
+            } catch { moveError = error }
+            doc.presentedItemDidMove(to: newURL)
+        }
+        gate.signal()
+        spin { ok1 != nil && ok2 != nil }
+        if released.isSet { XCTFail("write 1 never released within 10 s") }
+        guard ok1 != nil, ok2 != nil else { XCTFail("save 1 or save 2 never completed"); return }
+        XCTAssertNil(moveError, "the simulated move")
+        XCTAssertEqual(doc.fileURL.standardizedFileURL, newURL.standardizedFileURL, "the document follows the move")
+        XCTAssertEqual(movedWith, Data("A\n".utf8), "save 1's bytes moved with the file")
+        XCTAssertEqual(ok2, true, "save 2")
+        XCTAssertEqual(try Data(contentsOf: newURL), Data("B\n".utf8), "save 2's text landed at the new path")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldURL.path), "nothing was written at the old path")
+        var closed = false
+        doc.close { _ in closed = true }
+        spin { closed }
+        try? FileManager.default.removeItem(at: dir)
+    }
 }
 #endif

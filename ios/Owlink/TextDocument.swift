@@ -101,6 +101,8 @@ final class TextDocument: UIDocument {
     var testEncodeHook: ((String) throws -> Data)?
     /// Tests only (debug builds): runs on the writing queue just before the bytes are written.
     var testBeforeWrite: (() -> Void)?
+    /// Tests only (debug builds): runs on the main queue after a save has finished, before the saves that waited for it run.
+    var testBeforeWaitingSaves: (() -> Void)?
     #endif
     /// The document for a note opened from a link (`expecting`: the file it
     /// was checked to be, nil for any).
@@ -340,8 +342,9 @@ final class TextDocument: UIDocument {
     func discardOpenedCopy() { SaveSafetyStores.revert.clear(id: openedCopyID) }
 
     /// Saves that arrived while one was writing (fable-07). They run as one more save of the
-    /// latest text once the one in flight is done, and report that save's result.
-    private var waitingSaves: [(url: URL, operation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
+    /// latest text once the one in flight is done, and report that save's result. A nil url means
+    /// the document's own file (.forOverwriting to fileURL): it follows the file if it moved meanwhile.
+    private var waitingSaves: [(url: URL?, operation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
                                 done: ((Bool) -> Void)?)] = []
 
     override func save(to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil) {
@@ -363,7 +366,8 @@ final class TextDocument: UIDocument {
             }
             return
         case .waitForInFlight:
-            waitingSaves.append((url, saveOperation, trigger, completionHandler))
+            let own = saveOperation == .forOverwriting && url == fileURL
+            waitingSaves.append((own ? nil : url, saveOperation, trigger, completionHandler))
             return
         case .write:
             break
@@ -412,6 +416,9 @@ final class TextDocument: UIDocument {
         let waiting = waitingSaves
         waitingSaves = []
         guard !waiting.isEmpty else { return }
+        #if DEBUG
+        testBeforeWaitingSaves?()
+        #endif
         guard let trigger = SaveGate.resave(after: waiting.map(\.trigger), conflictPending: externalChangePending) else {
             // A choice is pending: nothing writes. Autosaves report as a hold does; a waiting
             // explicit Save is refused and the chooser comes forward.
@@ -421,9 +428,17 @@ final class TextDocument: UIDocument {
             }
             return
         }
-        let first = waiting.first { $0.trigger == trigger } ?? waiting[0]
-        startSave(to: first.url, for: first.operation, trigger: trigger) { ok in
-            for w in waiting { w.done?(ok) }
+        // Own-file saves merge into one save to the CURRENT fileURL; any other target runs on its own.
+        let own = waiting.filter { $0.url == nil }
+        let others = waiting.filter { $0.url != nil }
+        if !own.isEmpty {
+            let ownTrigger = SaveGate.resave(after: own.map(\.trigger), conflictPending: externalChangePending) ?? trigger
+            startSave(to: fileURL, for: .forOverwriting, trigger: ownTrigger) { ok in
+                for w in own { w.done?(ok) }
+            }
+        }
+        for w in others {
+            if let u = w.url { startSave(to: u, for: w.operation, trigger: w.trigger, completionHandler: w.done) }
         }
     }
 
