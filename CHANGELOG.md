@@ -6,6 +6,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Fixed
+- **On the Mac, turning automatic checks on now takes effect at once.** After Confirm on the new automatic-checks notice, or after turning automatic checks on in Settings › Cedric with an AI server already connected, no automatic check was sent until you quit and reopened Owlink. Changing the setting now updates the check that runs before every automatic send straight away, both on and off.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added
