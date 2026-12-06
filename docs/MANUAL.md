@@ -803,7 +803,7 @@ like "the" and "and", sentence punctuation, few symbols, few lines that
 look like code, config, a log or a CSV row; Markdown's code, front
 matter, tables, inline code and URLs are left out). A short bullet list
 such as a shopping list doesn't count; a list of whole sentences does.
-After typing pauses the text in view (at most 8 KB) is checked in the
+While automatic checks are on, the text around what you are looking at (at most 8 KB; a short document whole) and the file's name are checked in the
 background, in the checker's language (yours, or detected if you have
 "Automatic by Language"); findings get a green dotted underline, and a
 right-click on one shows the checker's note and its suggestion (Change
@@ -1352,11 +1352,16 @@ size; pick one that isn't downloaded yet and the button beside the menu
 downloads it, while the model in use stays as it was. The (i) button
 shows the model's details and license. Automatic checks (and automatic AI grammar) are **off** by
 default for LM Studio, Ollama and custom servers. The first time you
-enable them, Cedric explains that visible text goes to the named server
-on your local network, not the cloud. If they were already on for a
-server, they stay off until that notice is confirmed. The existing Intel default remains
+enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Owlink only sends to a private address (your local network or your Tailscale
+network), never a public one; a Tailscale address can be a computer outside your home. If they were already on for a
+server, they stay off until that notice is confirmed again (the notice
+was reworded, so earlier confirmations no longer count). The first time
+such a check would send after you update, Cedric shows the new notice once
+as a sheet on that document's window: **Confirm** lets the check go,
+**Not now** leaves automatic checks off (turn them back on in Settings ›
+Cedric) and the sheet does not return for this wording. The existing Intel default remains
 off for on-device engines so typing stays fast; click the owl and choose
-**Ask AI Now**, or turn on "Check automatically when I pause typing" in
+**Ask AI Now**, or turn on "Check automatically" (while on, also when a file opens) in
 Settings › Cedric.
 A one-word AI fix in prose ("definately" → "definitely") keeps its
 **Fix it**.
@@ -1556,7 +1561,7 @@ Do?** for scripts), **Explain Line** (the selection or the caret's
 line), **Find Problems**, **Summarize** / **Rewrite** (prose),
 **Simplify** and **Add Comments** (code), or type a question. Answers
 stream in (built-in, Apple Intelligence, or LM Studio / Ollama on this
-Mac or the local network, never the cloud; a slow model gets 2 minutes
+Mac or a private address (never a public one); a slow model gets 2 minutes
 for its first word, then 30 s between words, up to 15 minutes in all);
 **Stop** cancels. An edit is never
 made by the model: each change it proposes (up to five per answer)

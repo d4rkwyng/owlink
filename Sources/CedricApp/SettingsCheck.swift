@@ -165,7 +165,7 @@ extension DevChecks {
                 expect(v.info.toolTip == def?.details && ai.modelPopup.toolTip == def?.details, "…its full description (license, memory, source) is the tooltip")
                 expect(v.status.stringValue.contains("Not downloaded"), "Cedric: one status line", v.status.stringValue)
                 let titlesShown = content.compactMap { ($0 as? NSButton)?.title }
-                expect(titlesShown.contains("Test Connection") && titlesShown.contains("Check automatically when I pause typing") && titlesShown.contains("Load model at launch"),
+                expect(titlesShown.contains("Test Connection") && titlesShown.contains("Check automatically") && titlesShown.contains("Load model at launch"),
                        "Cedric: Test Connection and the checkboxes stay", "\(titlesShown)")
                 expect(!ai.intervalPopup.isHiddenOrHasHiddenAncestor, "Cedric: Check at most every stays")
                 for l in [ai.privacyLabel, ai.launchNote, v.status, v.source] {
