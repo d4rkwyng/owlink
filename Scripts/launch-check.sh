@@ -63,8 +63,12 @@ BIN="$APP/Contents/MacOS/Cedric"
 if [ $RELEASE = 1 ]; then
     cedric_require_release_gate
     # Static, before it runs: a marked check build must not ship.
-    marker=$(plutil -extract CedricCheckBuild raw -o - "$APP/Contents/Info.plist" 2>/dev/null || true)
-    [ -z "$marker" ] || { echo "launch-check: FAILED --release: $APP carries CedricCheckBuild=$marker in its Info.plist (a check build must not ship); launched nothing" >&2; exit 1; }
+    # The key is present only when plutil exits 0: on macOS 15 a missing key
+    # prints "Could not extract value..." to STDOUT (and exits non-zero), which
+    # used to read as a marker and refuse every release build there.
+    if marker=$(plutil -extract CedricCheckBuild raw -o - "$APP/Contents/Info.plist" 2>/dev/null); then
+        echo "launch-check: FAILED --release: $APP carries CedricCheckBuild=$marker in its Info.plist (a check build must not ship); launched nothing" >&2; exit 1
+    fi
     # Honoured by a release build: no restore, no save of the real session.
     GATE_ENV=(CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1)
 else
