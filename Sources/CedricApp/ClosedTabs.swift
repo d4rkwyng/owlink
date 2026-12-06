@@ -118,10 +118,12 @@ extension AppDelegate {
         if let kept = closedTexts[st.id] {
             text = kept
         } else if st.hasBuffer {
-            switch store.readBufferResult(st.id) {
-            case .text(let t): text = t; onDisk = true; store.releaseBuffer(st.id)
-            case .missing: store.releaseBuffer(st.id)
-            case .unreadable(let why):
+            let read = store.readBufferResult(st.id)
+            switch ClosedTabRestore.action(forBufferRead: read) {
+            case .reopen(let t): text = t; onDisk = true; store.releaseBuffer(st.id)
+            case .holdAndKeepEntry(let why):
+                // Missing or unreadable: held and the entry kept, so a prune never
+                // deletes the buffer if it comes back (astra-287).
                 store.holdBuffer(st.id)
                 closedTabsPassedOver.insert(st.id)
                 let name = st.untitledName ?? st.path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "Untitled")
@@ -186,10 +188,10 @@ extension AppDelegate {
         // If that write fails, the last commit still lists it closed under
         // its old date until a commit works: the tab says so, with Save As.
         if sessionSaving {
-            let store = self.store, id = st.id
+            let store = self.store, id = st.id, detached = url == nil && st.path != nil
             var failure: Error?
             sessionQueue.sync {
-                do { try store.noteReopened(id) } catch { failure = error }
+                do { try store.noteReopened(id, detached: detached) } catch { failure = error }
             }
             if let failure {
                 FileHandle.standardError.write(Data("session: reopened tab not journaled: \(failure)\n".utf8))
