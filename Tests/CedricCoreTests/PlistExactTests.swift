@@ -1,0 +1,111 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// A binary plist's save must be exact: Foundation silently normalizes some
+/// XML (duplicate keys, a re-decoded encoding, short base64, impossible
+/// dates), so the save compares the user's XML with what Foundation made.
+@Suite struct PlistExactTests {
+    static func wrap(_ body: String, decl: String = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>") -> String {
+        "\(decl)\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n\(body)\n</plist>\n"
+    }
+
+    /// A saved binary plist on disk and the XML text it opens as.
+    static func opened(_ object: Any) throws -> (url: URL, data: Data, text: String) {
+        let data = try PlistFileTests.binary(object)
+        return (try PlistFileTests.file(data), data, try PlistFile.xmlText(fromBinary: data))
+    }
+
+    /// The save of `text` over a file that held `object` must be refused, the file untouched.
+    static func expectRefused(_ text: String, over object: Any = ["k": "v"], sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let (url, data, shown) = try opened(object)
+        var message = ""
+        do {
+            _ = try PlistFile.binaryData(fromXMLText: text, original: (data, shown))
+            Issue.record("saved text that Foundation would change", sourceLocation: sourceLocation)
+        } catch let f as PlistFile.Failure {
+            message = f.message
+        }
+        #expect(message.contains("save this exactly as written"), "message: \(message)", sourceLocation: sourceLocation)
+        #expect(message.contains("nothing was written and the file is unchanged"), sourceLocation: sourceLocation)
+        #expect(try Data(contentsOf: url) == data, sourceLocation: sourceLocation)
+    }
+
+    // MARK: FIX
+
+    @Test func fixDuplicateKeyIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict><key>a</key><string>1</string><key>a</key><string>2</string></dict>"))
+        // The message names where: root › a.
+        let (_, data, shown) = try Self.opened(["k": "v"])
+        do { _ = try PlistFile.binaryData(fromXMLText: Self.wrap("<dict><key>a</key><array><string>1</string><string>2</string><data>AQIDBA=</data></array></dict>"), original: (data, shown)) }
+        catch let f as PlistFile.Failure { #expect(f.message.contains("(root › a › [2])"), "\(f.message)") }
+    }
+
+    @Test func fixLatin1DeclarationIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict><key>k</key><string>café</string></dict>", decl: "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>"))
+    }
+
+    @Test func fixIncompleteBase64IsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict><key>d</key><data>AQIDBA=</data></dict>"))
+    }
+
+    @Test func fixImpossibleDateIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict><key>d</key><date>2024-04-31T12:00:00Z</date></dict>"))
+    }
+
+    @Test func fixNegativeZeroStaysInTheHexView() throws {
+        let data = try PlistFileTests.binary(["r": -0.0])
+        #expect(PlistFile.isBinaryPlist(data))
+        #expect(throws: PlistFile.Failure.self) { try PlistFile.xmlText(fromBinary: data) }
+        let (d, _) = try DocumentRead.read(PlistFileTests.file(data), forOpen: true)
+        #expect(d.binaryPlist == nil && d.looksBinary)
+    }
+
+    // MARK: GUARD
+
+    /// Foundation keeps an integer above Int64.max exactly (an unsigned 64-bit number).
+    @Test func guardIntegerAboveInt64MaxSavesExactly() throws {
+        let (_, data, shown) = try Self.opened(["k": "v"])
+        let text = Self.wrap("<dict><key>n</key><integer>9223372036854775808</integer></dict>")
+        let saved = try PlistFile.binaryData(fromXMLText: text, original: (data, shown))
+        let again = try PlistFile.xmlText(fromBinary: saved)
+        #expect(again.contains("<integer>9223372036854775808</integer>"))
+        #expect(try PlistFileTests.parse(saved).isEqual(["n": NSNumber(value: UInt64(9223372036854775808))] as NSDictionary))
+    }
+
+    /// Foundation keeps a string's whitespace and entities exactly.
+    @Test func guardStringWhitespaceAndEntitiesRoundTrip() throws {
+        let (_, data, shown) = try Self.opened(["k": "v"])
+        let text = Self.wrap("<dict><key>a</key><string>  pad  </string><key>b</key><string>x &amp; y &lt;z&gt;</string><key>c</key><string><![CDATA[<raw> & ]]></string></dict>")
+        let saved = try PlistFile.binaryData(fromXMLText: text, original: (data, shown))
+        let o = try PlistFileTests.parse(saved) as! [String: String]
+        #expect(Array(o["a"]!.unicodeScalars) == Array("  pad  ".unicodeScalars))
+        #expect(Array(o["b"]!.unicodeScalars) == Array("x & y <z>".unicodeScalars))
+        #expect(Array(o["c"]!.unicodeScalars) == Array("<raw> & ".unicodeScalars))
+    }
+
+    @Test func guardOrdinaryEditSavesAndReopensAsTheSameText() throws {
+        let (_, data, shown) = try Self.opened(["Items": ["alpha", ["k": "v"], Data([1, 2, 3])] as [Any]])
+        let edited = shown.replacingOccurrences(of: "alpha", with: "alpha beta")
+        #expect(edited != shown)
+        let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+        #expect(PlistFile.isBinaryPlist(saved))
+        #expect(try PlistFile.xmlText(fromBinary: saved) == edited)
+    }
+
+    @Test func guardUnchangedTextWritesTheOriginalBytes() throws {
+        let (_, data, shown) = try Self.opened(PlistFileTests.sample)
+        #expect(try PlistFile.binaryData(fromXMLText: shown, original: (data, shown)) == data)
+    }
+
+    @Test func guardNestedValuesRoundTrip() throws {
+        let object: [String: Any] = [
+            "d": ["x": [1, 2.5, true, false, "s", Data([9, 8, 7]), Date(timeIntervalSinceReferenceDate: 700_000_000),
+                       ["deep": [Int64.min, Int64.max, 0, -1, 1e300, -2.5e-300]] as [String: Any]] as [Any]],
+            "empty": [Data](), "emptyData": Data(), "emptyString": "", "unicode": "e\u{301} é 😀",
+        ]
+        let (_, data, shown) = try Self.opened(object)
+        let saved = try PlistFile.binaryData(fromXMLText: shown + "\n", original: (data, shown))
+        #expect(try PlistFileTests.parse(saved).isEqual(PlistFileTests.parse(data)))
+    }
+}

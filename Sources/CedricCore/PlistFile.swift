@@ -43,8 +43,9 @@ public enum PlistFile {
         // The XML must read back as the same property list. A date with
         // fractions of a second, for one, comes back cut to the whole second.
         var back = PropertyListSerialization.PropertyListFormat.xml
+        // Compared bit for bit (isEqual accepts -0.0 for 0.0, and more).
         guard let again = try? PropertyListSerialization.propertyList(from: xml, options: [], format: &back),
-              (again as AnyObject).isEqual(object) else {
+              PlistExact.identical(object, again) else {
             throw Failure(message: String(localized: "This property list can’t be shown as XML without losing part of it."))
         }
         return String(decoding: xml, as: UTF8.self)
@@ -80,6 +81,7 @@ public enum PlistFile {
         guard format == .xml else {
             throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
         }
+        try requireExact(text, object: object)
         do {
             return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
         } catch {
@@ -93,6 +95,25 @@ public enum PlistFile {
         let bare = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
         guard let end = bare.range(of: "</plist>") else { return false }
         return !bare[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Refuses text Foundation read differently from what it says (see PlistExact):
+    /// the file is never changed by a normalization nobody asked for.
+    private static func requireExact(_ text: String, object: Any) throws {
+        func refuse(_ what: String) -> Failure {
+            Failure(message: String(localized: "Owlink can’t save this exactly as written (\(what)), so nothing was written and the file is unchanged."))
+        }
+        if let enc = PlistExact.declaredEncoding(text), enc.uppercased() != "UTF-8" {
+            throw refuse(String(localized: "the XML declares encoding \(enc), not UTF-8"))
+        }
+        do {
+            let expected = try PlistExact.expected(fromXML: Data(text.utf8))
+            if let diff = PlistExact.firstDifference(expected, try PlistExact.node(of: object)) {
+                throw refuse(PlistExact.describe(diff))
+            }
+        } catch let m as PlistExact.Mismatch {
+            throw refuse(PlistExact.describe(m.path))
+        }
     }
 
     /// Foundation's own words for what failed (it names the line).
