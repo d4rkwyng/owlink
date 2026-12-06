@@ -32,10 +32,10 @@ extension AppDelegate {
             return true
         }
         if d.sessionChangeCount == d.changeCount, FileManager.default.fileExists(atPath: store.bufferURL(d.id).path) { return true }
-        let text = t.text, breaks = d.lineBreaks, id = d.id, store = self.store
+        let text = t.text, breaks = d.lineBreaks, id = d.id, store = self.store, filePath = d.fileURL?.path
         var failure: Error?
         sessionQueue.sync {
-            do { try store.writeBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks)) } catch { failure = error }
+            do { try store.writeClosingBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks), filePath: filePath) } catch { failure = error }
         }
         if let failure {
             FileHandle.standardError.write(Data("session: closing tab, buffer write failed: \(failure)\n".utf8))
@@ -67,7 +67,11 @@ extension AppDelegate {
         }
         if !keepText { store.removeBuffer(d.id) }
         // Kept for ⇧⌘T, but the file wasn't written: say so once (ClosedNotice.swift).
-        if keepText, d.fileURL != nil, d.isDirty { noteClosedUnsaved(id: d.id, name: d.displayName) }
+        if keepText, let url = d.fileURL, d.isDirty {
+            let token = UUID()
+            CloseNotice.tokens[d.id] = token
+            noteClosedUnsaved(ClosedNoticeBinding(tabID: d.id, path: url.path, token: token), name: d.displayName)
+        }
         let sel = t.primaryTextView.selectedRange()
         var entry = SessionTab(id: d.id, path: d.fileURL?.path, untitledName: d.fileURL == nil ? d.untitledName : nil,
                                hasBuffer: keepText, encoding: d.encoding, lineEnding: d.lineEnding,
