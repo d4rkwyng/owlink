@@ -318,3 +318,46 @@ import CedricCore
         #expect(provider.calls == 1)
     }
 }
+
+/// The re-consent prompt ignores input for its first second, so a key pressed
+/// as it appears can't answer it.
+@Suite struct ReconsentSheetGateTests {
+    private func upgraded() -> (UserDefaults, String) {
+        let (d, suite) = TestDefaults.make("cedric-ai-test-")
+        d.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+        LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: true).save(to: d)
+        return (d, suite)
+    }
+
+    @Test func aKeystrokeInsideTheFirstSecondLeavesTheSheetUpAndRecordsNothing() {
+        let (d, suite) = upgraded()
+        defer { TestDefaults.remove(suite) }
+        let gate = ReconsentSheetGate(shownAt: 100)
+        #expect(!gate.acceptsInput(at: 100.0))
+        #expect(!gate.acceptsInput(at: 100.9))
+        #expect(gate.respond(.confirm, at: 100.2, in: d) == .ignored, "a stray space on Confirm")
+        #expect(gate.respond(.notNow, at: 100.9, in: d) == .ignored)
+        #expect(!LocalAISettings.hasCurrentServerConsent(in: d), "no consent recorded")
+        #expect(d.integer(forKey: LocalAISettings.reconsentPromptShownVersionKey) == 0, "nor the prompt marked shown")
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d), "the prompt is still due")
+        #expect(LocalAISettings.load(from: d).automaticChecks, "settings untouched")
+    }
+
+    @Test func afterTheDelayAnswersActNormally() {
+        let (d, suite) = upgraded()
+        defer { TestDefaults.remove(suite) }
+        let gate = ReconsentSheetGate(shownAt: 100)
+        #expect(gate.acceptsInput(at: 101.0))
+        #expect(gate.respond(.notNow, at: 101.5, in: d) == .declined)
+        #expect(!LocalAISettings.reconsentPromptNeeded(in: d))
+        #expect(!LocalAISettings.load(from: d).automaticChecks)
+        let (d2, suite2) = upgraded()
+        defer { TestDefaults.remove(suite2) }
+        #expect(gate.respond(.confirm, at: 105, in: d2) == .confirmed)
+        #expect(LocalAISettings.hasCurrentServerConsent(in: d2))
+    }
+
+    @Test func theDelayIsAboutOneSecond() {
+        #expect(ReconsentSheetGate.inputDelay == 1.0)
+    }
+}

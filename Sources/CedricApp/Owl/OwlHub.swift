@@ -127,13 +127,26 @@ final class OwlHub {
         alert.alertStyle = .informational
         alert.addButton(withTitle: String(localized: "Confirm"))
         alert.addButton(withTitle: String(localized: "Not now"))
+        // Ignore keys for the first second (a space typed as it appears must
+        // not answer it): the buttons stay disabled, then Not now, the safe
+        // answer, takes the focus.
+        let gate = ReconsentSheetGate()
+        alert.buttons.forEach { $0.isEnabled = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReconsentSheetGate.inputDelay) { [weak alert] in
+            guard let alert else { return }
+            alert.buttons.forEach { $0.isEnabled = true }
+            alert.window.makeFirstResponder(alert.buttons.last)
+        }
         alert.beginSheetModal(for: window) { [weak self, weak tab] response in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.reconsentShowing = false
-                let confirmed = response == .alertFirstButtonReturn
-                if confirmed { LocalAISettings.recordServerConsent(in: AIStore.defaults) }
-                else { LocalAISettings.declineReconsent(in: AIStore.defaults) }
+                let choice: ReconsentSheetGate.Choice = response == .alertFirstButtonReturn ? .confirm : .notNow
+                // Too early (the sheet was torn down inside the delay): nothing
+                // is recorded and the prompt stays due.
+                let outcome = gate.respond(choice, in: AIStore.defaults)
+                guard outcome != .ignored else { return }
+                let confirmed = outcome == .confirmed
                 Task { @MainActor in
                     await self.applyAISettings(AIStore.load())
                     if confirmed, let tab { self.feedAI(tab) }

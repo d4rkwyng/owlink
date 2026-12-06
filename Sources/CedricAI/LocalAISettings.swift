@@ -231,6 +231,41 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     }
 }
 
+/// The one-time re-consent prompt ignores input for its first second, so a
+/// key pressed while typing (a space) when it appears can't answer it. The
+/// Mac sheet and the iOS alert keep their buttons disabled for `inputDelay`
+/// (Not now keeps the focus; it is the safe answer), and every answer goes
+/// through `respond`, which refuses one that arrives sooner.
+public struct ReconsentSheetGate: Sendable {
+    public static let inputDelay: TimeInterval = 1.0
+
+    public enum Choice: Sendable { case confirm, notNow }
+    public enum Outcome: Sendable, Equatable { case ignored, confirmed, declined }
+
+    public let shownAt: TimeInterval
+
+    public init(shownAt: TimeInterval = ProcessInfo.processInfo.systemUptime) { self.shownAt = shownAt }
+
+    public func acceptsInput(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        now - shownAt >= Self.inputDelay
+    }
+
+    /// Applies the answer and records it, or ignores it (nothing recorded,
+    /// the prompt stays due) if it came inside the input delay.
+    public func respond(_ choice: Choice, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                        in defaults: UserDefaults) -> Outcome {
+        guard acceptsInput(at: now) else { return .ignored }
+        switch choice {
+        case .confirm:
+            LocalAISettings.recordServerConsent(in: defaults)
+            return .confirmed
+        case .notNow:
+            LocalAISettings.declineReconsent(in: defaults)
+            return .declined
+        }
+    }
+}
+
 /// Keeps the provider on-device or on the LAN. Anything that resolves to a
 /// public hostname or address is refused before a request is built.
 public enum LocalEndpointPolicy {

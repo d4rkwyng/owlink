@@ -1,8 +1,10 @@
 import Foundation
 
 /// Builds the `OwlContext` a provider sees: the visible lines plus about 40
-/// lines either side, whole lines only, capped at 8 KB (8,192 UTF-16 code
-/// units). A document that fits in the cap is sent whole.
+/// lines either side, whole lines only, capped at 8 KB: at most 8,192 UTF-16
+/// code units and at most 8,192 UTF-8 bytes (accents, CJK and emoji take 2 to
+/// 4 bytes each), cut on character boundaries. A document that fits in the
+/// cap is sent whole.
 ///
 /// Coordinates: in an `OwlContext` built here, `visibleRange`, `selection`
 /// and every `OwlHint.range` a provider returns are UTF-16 offsets into
@@ -16,6 +18,56 @@ import Foundation
 public struct OwlContextWindow: Sendable {
     public static let byteCap = 8192
     public static let marginLines = 40
+
+    /// `range` moved inward to grapheme-cluster boundaries (its start up, its
+    /// end down), so the window never begins or ends inside an emoji sequence
+    /// or a combining sequence. The line logic and the surrogate check above
+    /// can leave a cut anywhere, e.g. in one very long line.
+    static func graphemeAligned(_ range: NSRange, in full: NSString) -> NSRange {
+        let length = full.length
+        func boundary(_ i: Int, up: Bool) -> Int {
+            guard i > 0, i < length else { return i }
+            let lo = max(0, i - 32), hi = min(length, i + 32)
+            var offset = lo
+            for ch in full.substring(with: NSRange(location: lo, length: hi - lo)) {
+                if offset == i { return i }
+                let next = offset + ch.utf16.count
+                if next > i { return up ? next : offset }
+                offset = next
+            }
+            return i
+        }
+        let start = boundary(range.location, up: true)
+        let end = max(start, boundary(NSMaxRange(range), up: false))
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// `range` cut down until its text is at most `cap` UTF-8 bytes: one
+    /// character (a Swift grapheme cluster, so never half a surrogate pair,
+    /// a combining sequence or a ZWJ emoji sequence) at a time, from the side
+    /// with more margin around the visible text. Unchanged when it already
+    /// fits (the common all-ASCII case costs one pass over the window).
+    static func trimmedToUTF8(_ range: NSRange, in full: NSString, visible: NSRange, cap: Int) -> NSRange {
+        let text = full.substring(with: range)
+        var bytes = text.utf8.count
+        guard bytes > cap else { return range }
+        let chars = Array(text)
+        let vis = NSIntersectionRange(visible, NSRange(location: 0, length: full.length))
+        var lo = 0, hi = chars.count
+        var start = range.location, end = NSMaxRange(range)
+        while bytes > cap, lo < hi {
+            let top = max(0, vis.location - start)
+            let bottom = max(0, end - NSMaxRange(vis))
+            let c: Character
+            if top > 0 && top >= bottom {
+                c = chars[lo]; lo += 1; start += c.utf16.count
+            } else {
+                hi -= 1; c = chars[hi]; end -= c.utf16.count
+            }
+            bytes -= c.utf8.count
+        }
+        return NSRange(location: start, length: end - start)
+    }
 
     public let context: OwlContext
     /// Where `context.text` starts in the document (= `context.textStart`).
@@ -54,6 +106,7 @@ public struct OwlContextWindow: Sendable {
            CFStringIsSurrogateHighCharacter(full.character(at: NSMaxRange(range) - 1)) {
             range.length -= 1
         }
+        range = Self.trimmedToUTF8(Self.graphemeAligned(range, in: full), in: full, visible: visible, cap: cap)
         func local(_ r: NSRange) -> NSRange {
             let s = min(max(r.location - range.location, 0), range.length)
             let e = min(max(NSMaxRange(r) - range.location, 0), range.length)

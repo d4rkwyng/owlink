@@ -1480,7 +1480,9 @@ offers hints in a speech bubble.
 - `OwlHint.swift`: the shared contract (`OwlHint`, `OwlContext`,
   `OwlHintProvider`), identical in the ai-owl branch.
 - `OwlContextWindow` builds the context: the visible lines ±40, whole lines,
-  capped at 8,192 UTF-16 units (a smaller document is sent whole).
+  capped at 8,192 UTF-16 units and at 8,192 UTF-8 bytes (`trimmedToUTF8` drops
+  whole characters, never a surrogate pair or an emoji sequence, from the side
+  with more margin; a document under both caps is sent whole).
   **Ranges:** `visibleRange`, `selection` and every hint's `range` are
   relative to `context.text`; `context.textStart` is where that text starts
   in the document. The coordinator moves a hint's range by `textStart` and

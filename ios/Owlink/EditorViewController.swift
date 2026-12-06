@@ -1792,15 +1792,26 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             message: LocalAISettings.consentMessage(server: server) + "\n\n"
                 + LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric AI"),
             preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: String(localized: "Not now"), style: .cancel) { [weak self] _ in
-            LocalAISettings.declineReconsent(in: .standard)
+        // Ignore input for the first second (a key pressed on a hardware
+        // keyboard as it appears must not answer it).
+        let gate = ReconsentSheetGate()
+        let notNow = UIAlertAction(title: String(localized: "Not now"), style: .cancel) { [weak self] _ in
+            _ = gate.respond(.notNow, in: .standard)
             self?.owl.reconsentAnswered()
-        })
-        a.addAction(UIAlertAction(title: String(localized: "Confirm"), style: .default) { [weak self] _ in
-            LocalAISettings.recordServerConsent(in: .standard)
+        }
+        let confirm = UIAlertAction(title: String(localized: "Confirm"), style: .default) { [weak self] _ in
+            let outcome = gate.respond(.confirm, in: .standard)
             self?.owl.reconsentAnswered()
-            self?.scheduleOwl()
-        })
+            if outcome == .confirmed { self?.scheduleOwl() }
+        }
+        a.addAction(notNow)
+        a.addAction(confirm)
+        notNow.isEnabled = false
+        confirm.isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReconsentSheetGate.inputDelay) {
+            notNow.isEnabled = true
+            confirm.isEnabled = true
+        }
         present(a, animated: true)
     }
 
