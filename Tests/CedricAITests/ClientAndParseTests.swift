@@ -13,6 +13,21 @@ import CedricCore
         #expect(ModelPicker.parameterCount(fromID: "text-embedding-nomic-embed-text-v1.5") == nil)
     }
 
+    /// flake-06: the stub servers' clients never ask the system resolver for
+    /// `localhost` (no deadline gives up on a stalled getaddrinfo), and still
+    /// ask it for any other name.
+    @Test(.timeLimit(.minutes(1))) func stubClientsResolveLocalhostWithoutTheSystemResolver() async {
+        let server = StubServer()
+        let asked = Locked<[String]>([])
+        var base = LocalModelClient(baseURL: server.baseURL, session: server.session)
+        base.resolver = { host in asked.mutate { $0.append(host) }; return ["10.9.8.7"] }
+        let client = base.withoutRealDeadline()
+        #expect(await client.resolver("localhost") == ["127.0.0.1"])
+        #expect(asked.mutate { $0 }.isEmpty)
+        #expect(await client.resolver("other.local") == ["10.9.8.7"])
+        #expect(asked.mutate { $0 } == ["other.local"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func discoveryPicksTheSmallCoderQwen() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [
