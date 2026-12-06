@@ -77,17 +77,43 @@ extension EditorViewController {
             guard let self else { return }
             // A clean close: the opened copy goes, and the recovery copy
             // unless the changes are still unsaved (a save that failed).
-            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges)
-            self.document.discardOpenedCopy()
-            OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
-            // Closed on purpose: the next launch starts at the browser.
-            LastOpenDocument.shared.forget(self.document.fileURL)
-            // Its detached preview windows close with it.
-            DetachedPreviews.documentClosed(path: self.document.recoveryPath)
-            let after = self.afterClose
-            self.afterClose = nil
-            self.dismissEditor { after?() }
+            // The recovery copy must be confirmed on disk before the editor
+            // goes (a large one is written off the main thread and waited
+            // for): if it can't be written (a full disk) the text stays up.
+            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges) { [weak self] outcome in
+                guard let self else { return }
+                guard outcome == .dismiss else { self.enterClosedUnsavedState(outcome.state); return }
+                self.document.discardOpenedCopy()
+                OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
+                // Closed on purpose: the next launch starts at the browser.
+                LastOpenDocument.shared.forget(self.document.fileURL)
+                // Its detached preview windows close with it.
+                DetachedPreviews.documentClosed(path: self.document.recoveryPath)
+                let after = self.afterClose
+                self.afterClose = nil
+                self.dismissEditor { after?() }
+            }
         }
+    }
+
+    /// The document is closed but neither the file nor a recovery copy
+    /// could be written: the text stays on screen, read-only (typing would
+    /// go nowhere), with Copy All and Share.
+    private func enterClosedUnsavedState(_ state: RecoveryClose.ClosedUnsavedState) {
+        closing = false
+        afterClose = nil
+        textView.isEditable = state.textEditable
+        let text = textView.text ?? ""
+        saveErrorBanner.show(String(localized: "\(document.displayName) wasn’t saved and no recovery copy could be kept. The text is read-only here: copy it before you leave."),
+                             actionTitle: state.offersCopyAll ? String(localized: "Copy All") : nil,
+                             action: { UIPasteboard.general.string = text },
+                             secondActionTitle: state.offersShare ? String(localized: "Share") : nil,
+                             secondAction: { [weak self] in
+            guard let self else { return }
+            let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.saveErrorBanner
+            self.sheetPresenter().present(vc, animated: true)
+        })
     }
 
     /// Takes the editor off screen, with anything it shows over itself.
@@ -430,7 +456,7 @@ extension EditorViewController {
 
     func offerRecovered(_ r: RecoveryRecord) {
         let a = RecoveryOffer.alert(for: r) { [weak self] restore in
-            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath) }
+            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
         }
         present(a, animated: true)
     }
