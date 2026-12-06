@@ -18,11 +18,12 @@ final class TextDocument: UIDocument {
     }
 
     enum OpenError: LocalizedError {
-        case binary, undecodable, unencodable(TextEncoding)
+        case binary, undecodable, utf32, unencodable(TextEncoding)
         var errorDescription: String? {
             switch self {
             case .binary: return String(localized: "This file looks like a binary file, not text.")
             case .undecodable: return String(localized: "Owlink couldn’t read this file as text.")
+            case .utf32: return String(localized: "This file isn’t text Owlink can edit (UTF-32). It was left unchanged.")
             case .unencodable(let e): return String(localized: "Some characters can’t be saved as \(e.displayName). Choose UTF-8 in the document menu.")
             }
         }
@@ -238,6 +239,8 @@ final class TextDocument: UIDocument {
     override func load(fromContents contents: Any, ofType typeName: String?) throws {
         let data: Data
         if let d = contents as? Data { data = d } else if let w = contents as? FileWrapper, let d = w.regularFileContents { data = d } else { data = Data() }
+        // UTF-32 is refused, never read as UTF-16 (TextCodec.hasUTF32BOM): say so, and nothing is written.
+        if TextCodec.hasUTF32BOM(data) { throw OpenError.utf32 }
         guard let decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
         // A binary property list (`bplist00`) is never text on iOS: this open path does not decode
         // it to XML (the Mac does, in DocumentRead), so a plist whose first 8 KB happens to hold no

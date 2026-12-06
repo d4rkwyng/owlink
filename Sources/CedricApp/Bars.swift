@@ -19,6 +19,9 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     var onFind: ((_ backwards: Bool) -> Void)?
     var onChange: (() -> Void)?
     var onReplace: (() -> Void)?
+    var onTemplateChange: (() -> Void)?
+    private(set) var replaceOneButton = NSButton()
+    private(set) var replaceAllButton = NSButton()
     var onReplaceAll: (() -> Void)?
     var onClose: (() -> Void)?
 
@@ -40,7 +43,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         findField.delegate = self
         findField.target = self
         findField.action = #selector(findFieldAction)
-        replaceField.placeholderString = String(localized: "Replace")
+        replaceField.placeholderString = String(localized: "Replace (regex: $1 = group; \\$ = $, \\\\ = \\)")
+        replaceField.toolTip = String(localized: "With Regex on: $0 to $9 insert a group (one digit), \\$ is a dollar sign, \\\\ is a backslash; any other backslash and any other $ are kept as typed. A group the pattern doesn't have is refused.")
         replaceField.setAccessibilityLabel(String(localized: "Replace"))
         replaceField.delegate = self
         for b in [regexBox, caseBox, wordBox] {
@@ -82,6 +86,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         findRow.spacing = 8
         let replaceOne = button(String(localized: "Replace"), #selector(replace))
         let replaceAll = button(String(localized: "Replace All"), #selector(replaceAllAction))
+        replaceOneButton = replaceOne
+        replaceAllButton = replaceAll
         replaceRow = NSStackView(views: [replaceField, replaceOne, replaceAll])
         replaceRow.spacing = 8
         findField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
@@ -122,6 +128,10 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     @objc private func replace() { onReplace?() }
     @objc private func replaceAllAction() { onReplaceAll?() }
     @objc private func close() { onClose?() }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if (obj.object as? NSTextField) === replaceField { onTemplateChange?() }
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         switch sel {

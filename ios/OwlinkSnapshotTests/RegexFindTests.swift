@@ -102,6 +102,33 @@ final class RegexFindTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "one 12 two 34")
     }
 
+    /// astra-526: a backslash in the replacement is kept as typed, through the same Core function as the Mac.
+    func testRIFBackslashInReplacementIsKeptAsTyped() async throws {
+        let editor = editor("path: X")
+        editor.textView.becomeFirstResponder()
+        let interaction = try XCTUnwrap(editor.textView.findInteraction)
+        let session = try XCTUnwrap(editor.textView.findInteraction(interaction, sessionFor: editor.textView))
+        let options = FindTestOptions()
+        try await search(session, "X", options, expecting: 1)
+        session.replaceAll(searchQuery: "X", replacementString: #"C:\new"#, options: options)
+        let replaced = try await until { editor.textView.text == #"path: C:\new"# }
+        XCTAssertTrue(replaced, editor.textView.text)
+    }
+
+    /// astra-526: a group the pattern doesn't have is refused with a message and nothing is replaced.
+    func testRIFMissingGroupInReplacementIsRefused() async throws {
+        let editor = editor("ab cd")
+        editor.textView.becomeFirstResponder()
+        let interaction = try XCTUnwrap(editor.textView.findInteraction)
+        let session = try XCTUnwrap(editor.textView.findInteraction(interaction, sessionFor: editor.textView))
+        let options = FindTestOptions()
+        try await search(session, "(a)(b)", options, expecting: 1)
+        session.replaceAll(searchQuery: "(a)(b)", replacementString: "$3", options: options)
+        let refused = try await until { editor.regexFind.lastMessage == "$3 but the pattern has 2 groups (type \\$3 for a literal)" }
+        XCTAssertTrue(refused, editor.regexFind.lastMessage ?? "no message")
+        XCTAssertEqual(editor.textView.text, "ab cd")
+    }
+
     func testSingleReplacementAndReadOnly() async throws {
         let editor = editor("item 42")
         editor.textView.becomeFirstResponder()
