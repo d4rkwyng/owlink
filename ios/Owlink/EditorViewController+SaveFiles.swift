@@ -4,8 +4,18 @@ import CedricCore
 extension EditorViewController {
     @objc func saveDocument() {
         document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
-            if !ok { self?.saveFailed(nil) }
+            // A Save held for the pending Keep Mine / Use Theirs choice is not a failure.
+            if !ok, self?.document.externalChangePending != true { self?.saveFailed(nil) }
         }
+    }
+
+    /// Save was tapped while Keep Mine / Use Theirs is pending: nothing was written or shown as saved.
+    func saveHeldForConflict() {
+        guard !closing, document.externalChangePending else { return }
+        toast(String(localized: "Choose a version first: Keep Mine or Use Theirs."))
+        // Copy the CURRENT text: the user has typed since the first ask. Use Theirs is
+        // offered only if this copy succeeded (astra-05).
+        if !externalChoiceUp { askExternalChange(unsavedKept: DocumentCopies.keepUnsaved(textView.text, of: document)) }
     }
 
     /// With "Save automatically" off and unsaved changes: Save / Don't
@@ -605,6 +615,7 @@ extension EditorViewController {
 
     private func askExternalChange(unsavedKept: Bool) {
         guard !closing else { return }
+        externalChoiceUp = true
         let message = unsavedKept
             ? String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days.")
             : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
@@ -612,6 +623,7 @@ extension EditorViewController {
                                   message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
+            self.externalChoiceUp = false
             self.document.keepMineAfterExternalChange()
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
@@ -620,6 +632,7 @@ extension EditorViewController {
         if unsavedKept {
             a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
                 guard let self else { return }
+                self.externalChoiceUp = false
                 self.recoveryWriter.clear()
                 self.document.revertAfterChoice { [weak self] reloaded in
                     self?.setEditLock(.externalChange, false)
