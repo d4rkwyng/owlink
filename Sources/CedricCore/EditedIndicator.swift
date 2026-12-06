@@ -201,6 +201,11 @@ public struct EditedState {
     /// Unsaved by definition until the next save.
     public mutating func forceDirty() { forced = true }
 
+    /// Keep Mine over a file that changed on disk: the saved text here is no
+    /// longer what the file holds, so undoing back to it must not show the
+    /// tab clean. Unsaved until the next save writes this tab's text.
+    public mutating func keepMine() { forced = true }
+
     /// Lets go of `forceDirty`: unsaved only while the text, breaks or
     /// encoding really differ from the saved ones.
     public mutating func releaseForced() { forced = false }

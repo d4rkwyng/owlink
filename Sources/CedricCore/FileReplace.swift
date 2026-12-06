@@ -405,8 +405,13 @@ public enum FileReplace {
     /// Reads, hashes and writes files: the app calls it off the main
     /// thread, one at a time, and shows `progress` (called on the calling
     /// thread after each file of each stage).
+    ///
+    /// `betweenWriteAndRename` is a test seam: it runs for each file after
+    /// its temp file is written and just before the last stamp check and the
+    /// rename, so a test can put an outside save in that gap.
     public static func apply(_ files: [ReplaceFile], query: ReplaceQuery, root: URL, store: ReplaceUndoStore,
-                             progress: (ReplaceProgress) -> Void = { _ in }) -> ReplaceReport {
+                             progress: (ReplaceProgress) -> Void = { _ in },
+                             betweenWriteAndRename: ((URL) -> Void)? = nil) -> ReplaceReport {
         var report = ReplaceReport()
         struct Prepared { var file: ReplaceFile; var original: Data; var new: Data; var mode: mode_t; var count: Int }
         var ready: [Prepared] = []
@@ -451,10 +456,20 @@ public enum FileReplace {
                 continue
             }
             do {
-                try atomicWrite(p.new, to: p.file.url, mode: p.mode, root: root)
+                let url = p.file.url
+                // The stamp check above was before the temp file was written (big
+                // files take a while): look again right before the rename, so a
+                // save made in between is skipped, not overwritten.
+                try atomicWrite(p.new, to: url, mode: p.mode, root: root) {
+                    betweenWriteAndRename?(url)
+                    guard let nowStamp = DiskStamp.of(url), same(disk.stamp, nowStamp) else { throw TreeWrite.ChangedBeforeRename() }
+                }
                 op.noteWritten(index: k, stamp: DiskStamp.of(p.file.url))
                 report.written.append(p.file.url)
                 report.replacements += p.count
+            } catch is TreeWrite.ChangedBeforeRename {
+                op.drop(index: k)
+                report.skipped.append(SkippedFile(url: p.file.url, relativePath: p.file.relativePath, reason: .changedSincePreview))
             } catch {
                 op.drop(index: k)
                 // Made read-only after the checks: said as at the preview.
@@ -508,7 +523,12 @@ public enum FileReplace {
     /// folder on the way swapped for a link after the checks (to send the
     /// write outside `root`) makes the write fail instead (security review
     /// 0.2.1). Without `root`, only the file's own folder is opened.
-    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil) throws {
+    ///
+    /// `beforeRename` runs after the temp file is complete and just before
+    /// the rename; if it throws, the temp file is removed and the file is
+    /// left as it was.
+    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil,
+                                   beforeRename: (() throws -> Void)? = nil) throws {
         let dirfd: Int32
         if let root {
             guard let rel = TreeWrite.relativeDirectories(of: url, under: root) else { throw CocoaError(.fileWriteNoPermission) }
@@ -518,7 +538,7 @@ public enum FileReplace {
         }
         guard dirfd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { close(dirfd) }
-        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode)
+        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, beforeRename: beforeRename)
     }
 }
 
@@ -528,6 +548,10 @@ enum TreeWrite {
     /// The file isn't writable (read-only now) at the last check before
     /// the rename; nothing was changed.
     struct ReadOnly: Error {}
+
+    /// The file changed on disk after the last check and before the
+    /// rename (an outside save); nothing was changed.
+    struct ChangedBeforeRename: Error {}
 
     /// The folder names from `root` down to `url`'s folder (empty when the
     /// file is directly in `root`); nil when `url` isn't under `root` as
@@ -569,7 +593,7 @@ enum TreeWrite {
     /// before it (faccessat, not following a link): a file made read-only
     /// since the earlier checks throws `ReadOnly` and is left alone
     /// (release review 0.2.1 M2).
-    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t) throws {
+    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, beforeRename: (() throws -> Void)? = nil) throws {
         // One name, by the bytes openat and renameat get: a NUL would cut it
         // short and a slash before a combining mark would make it a path
         // (Astra batch 6 must-fix 1).
@@ -607,6 +631,9 @@ enum TreeWrite {
             ok = fchmod(fd, mode) == 0
         }
         close(fd)
+        if ok, let beforeRename {
+            do { try beforeRename() } catch { unlinkat(dirfd, tmp, 0); throw error }
+        }
         if ok, faccessat(dirfd, name, W_OK, AT_SYMLINK_NOFOLLOW) != 0 {
             unlinkat(dirfd, tmp, 0)
             throw ReadOnly()

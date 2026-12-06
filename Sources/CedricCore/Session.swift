@@ -242,6 +242,26 @@ public enum SessionReopenPolicy {
     }
 }
 
+/// Whether a tab's text has to be kept in a session buffer file.
+public enum SessionBufferPolicy {
+    /// True for unsaved edits, an untitled tab with text, and a file tab
+    /// whose file has vanished from disk: its text then exists only in the
+    /// tab (a hidden tab learns of a deletion late, so quitting must not
+    /// treat it as clean and drop it).
+    public static func needsBuffer(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        // A held binary tab keeps no buffer: its text isn't the file's, so restore must reopen the file.
+        if binaryBlocksSave { return false }
+        return isDirty || (!hasFile && !isEmpty) || (hasFile && fileMissing)
+    }
+
+    /// Whether closing a tab (File › Reopen Closed Tab) keeps its text in a
+    /// buffer: same rule as at quit, so a hidden tab whose file was deleted
+    /// is not closed as if it were clean (its text is then the only copy).
+    public static func keepsTextWhenClosing(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        needsBuffer(isDirty: isDirty, hasFile: hasFile, isEmpty: isEmpty, fileMissing: fileMissing, binaryBlocksSave: binaryBlocksSave)
+    }
+}
+
 /// Filters tabs that cannot be restored because their file was moved or
 /// deleted. Unsaved buffers and untitled tabs remain eligible.
 public enum SessionRestoreList {

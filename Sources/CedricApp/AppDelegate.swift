@@ -1008,7 +1008,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let t = tabs.first(where: { $0.window === win }) else { continue }
                 let d = t.doc
                 let isEmpty = (t.textView.textStorage?.length ?? 0) == 0
-                let needsBuffer = d.isDirty || d.fileURL == nil && !isEmpty
+                // A hidden tab hears of its file's deletion late (diskCheckPending only), so
+                // look now: with the file gone this tab holds the only copy of its text.
+                var fileMissing = d.missingOnDisk
+                if !fileMissing, let url = d.fileURL, t.diskCheckPending || quitting {
+                    fileMissing = !FileManager.default.fileExists(atPath: url.path)
+                }
+                let needsBuffer = SessionBufferPolicy.needsBuffer(isDirty: d.isDirty, hasFile: d.fileURL != nil, isEmpty: isEmpty, fileMissing: fileMissing,
+                                                              binaryBlocksSave: t.binaryBlocksSave)
                 if needsBuffer {
                     keep.insert(d.id)
                     docs[d.id] = d
@@ -1736,7 +1743,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(previewForwardMenu(_:)): return tab?.previewBarEnables(.forward) == true
         case #selector(previewHomeMenu(_:)): return tab?.previewBarEnables(.home) == true
         case #selector(pickLanguageMenu(_:)): item.state = (item.representedObject as? String) == tab?.doc.language.rawValue ? .on : .off
-        case #selector(pickLineEndingMenu(_:)): item.state = (item.representedObject as? String) == tab?.doc.lineEnding.rawValue ? .on : .off
+        case #selector(pickLineEndingMenu(_:)):
+            // A tab holding a binary file can't be converted (BinaryHeldPolicy).
+            item.state = (item.representedObject as? String) == tab?.doc.lineEnding.rawValue ? .on : .off
+            return BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: tab?.binaryBlocksSave == true)
         case #selector(reopenWithEncodingMenu(_:)): return tab?.doc.fileURL != nil
         case #selector(pickEncodingMenu(_:)): item.state = (item.representedObject as? String) == tab?.doc.encoding.rawValue ? .on : .off
         case #selector(reopenClosedTab(_:)): return !closedTabs.isEmpty

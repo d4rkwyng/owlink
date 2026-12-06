@@ -53,6 +53,21 @@ import Testing
         #expect(list.count == 60)
     }
 
+    /// astra-101, close path: a hidden tab whose file was deleted is clean as
+    /// far as the tab knows, but its text is the only copy. Closing it must keep
+    /// the text (a buffer), so the closed list never drops it for a clean tab.
+    @Test func closingATabWhoseFileWasDeletedKeepsItsTextLikeAnUnsavedTab() {
+        let keeps = SessionBufferPolicy.keepsTextWhenClosing(isDirty: false, hasFile: true, isEmpty: false, fileMissing: true)
+        #expect(keeps, "a clean tab with a missing file keeps its text on close")
+        #expect(!SessionBufferPolicy.keepsTextWhenClosing(isDirty: false, hasFile: true, isEmpty: false, fileMissing: false))
+        #expect(SessionBufferPolicy.keepsTextWhenClosing(isDirty: true, hasFile: true, isEmpty: false, fileMissing: false))
+        #expect(SessionBufferPolicy.keepsTextWhenClosing(isDirty: false, hasFile: false, isEmpty: false, fileMissing: false))
+        let gone = SessionTab(path: "/was/deleted.txt", hasBuffer: keeps)
+        var list = ClosedTabs.push(gone, onto: [], limit: 2).list
+        for n in 0..<3 { list = ClosedTabs.push(tab("clean\(n)", dirty: false), onto: list, limit: 2).list }
+        #expect(list.contains { $0.id == gone.id }, "never dropped for clean tabs: its buffer is the only copy")
+    }
+
     /// A held tab whose reopen is owed (`Session.heldReopened`) never
     /// expires and is never dropped by the unsaved cap.
     @Test func anOwedReopenNeverExpiresOrIsDropped() {

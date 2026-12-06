@@ -528,8 +528,13 @@ extension EditorViewController {
                     // The other version is the file now: read it. The text
                     // shown here (saved or not) is copied already.
                     self.recoveryWriter.clear()
-                    self.document.revertAfterChoice { [weak self] _ in
-                        self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
+                    self.document.revertAfterChoice { [weak self] reloaded in
+                        switch ConflictResolution.outcome(for: .keepOther, reloaded: reloaded) {
+                        case .reloadFailed:
+                            self?.toast(EditorViewController.reloadFailedMessage)
+                        default:
+                            self?.toast(String(localized: "Kept the other version. This one is in Restore Previous Version for 7 days."))
+                        }
                         self?.endConflict()
                     }
                 }
@@ -566,12 +571,22 @@ extension EditorViewController {
         a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.recoveryWriter.clear()
-            self.document.revertAfterChoice { [weak self] _ in
+            self.document.revertAfterChoice { [weak self] reloaded in
                 self?.setEditLock(.externalChange, false)
-                self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
+                case .reloadFailed:
+                    self?.toast(EditorViewController.reloadFailedMessage)
+                default:
+                    self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                }
             }
         })
         present(a, animated: true)
+    }
+
+    /// Shown when the other version is the file but the document could not reload it.
+    private static var reloadFailedMessage: String {
+        String(localized: "Couldn't reload the other version. The text shown is the old one; your text is in Restore Previous Version for 7 days. Close and reopen the document.")
     }
 
     private func endConflict() {
