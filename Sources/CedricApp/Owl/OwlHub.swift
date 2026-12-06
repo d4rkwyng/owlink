@@ -28,6 +28,7 @@ final class OwlHub {
     private init() {
         coordinator = OwlCoordinator(registry: registry)
         ai = LocalAIOwlBridge(registry: registry, makeProvider: AIStore.makeProvider)
+        ai.automaticSend = coordinator.automaticSend
         // Dev/test knobs, not saved.
         if let v = env["CEDRIC_OWL_INTERVAL"].flatMap(Double.init) { coordinator.queryInterval = v }
         if let v = env["CEDRIC_OWL_PAUSE"].flatMap(Double.init) { coordinator.typingPause = v }
@@ -48,7 +49,7 @@ final class OwlHub {
             let seconds = n.userInfo?["seconds"] as? Int ?? Int(BuiltInWatchdog.seconds)
             MainActor.assumeIsolated { OwlHub.shared.builtInModelUnhealthy(seconds: seconds) }
         }
-        ai.isQuiet = { [coordinator] in coordinator.isQuiet }
+        ai.isQuiet = { [send = coordinator.automaticSend] in send.isQuiet() }
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }
         ai.onHints = { [weak self] ctx, hints in self?.presentAI(hints, context: ctx) }
         ai.onStateChange = { [weak self] in self?.applySource() }
@@ -99,6 +100,7 @@ final class OwlHub {
 
     func closed(_ tab: EditorWindowController) {
         aiPending[tab.doc.id] = nil
+        coordinator.automaticSend.setHintsOff(tab.doc.id, false)
         ai.documentClosed(tab.doc.id)
     }
 
@@ -163,7 +165,7 @@ final class OwlHub {
         // Automatic checks off (Intel's default), or the document over the
         // auto-review cap: nothing is fed, no context is built, except
         // while an asked-for check runs for this tab (an edit cancels it).
-        guard ai.isActive, ai.wantsContext(for: tab.doc.id), !ai.isPaused, !coordinator.isQuiet, enabled, tab.owl != nil, !tab.owlIdleForSpeed else { return }
+        guard ai.isActive, ai.wantsContext(for: tab.doc.id), !ai.isPaused, !coordinator.automaticSend.isQuiet(), enabled, tab.owl != nil, !tab.owlIdleForSpeed else { return }
         aiPending[tab.doc.id] = WeakTab(tab: tab)
         guard aiFeedTimer?.isValid != true else { return }
         let t = Timer(timeInterval: Self.aiFeedDelay, repeats: false) { _ in
@@ -242,6 +244,7 @@ final class OwlHub {
     /// "Rules + AI" only counts once an AI provider has registered.
     private func applySource() {
         coordinator.source = registry.hasAIProvider ? Settings.shared.owlHintSource : .rules
+        coordinator.automaticSend.setAutomaticOn(ai.isActive && ai.isAutomatic)
         ai.setPaused(!(enabled && coordinator.source == .rulesAndAI))
     }
 

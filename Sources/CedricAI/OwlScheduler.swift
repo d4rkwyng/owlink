@@ -17,6 +17,10 @@ import CedricCore
 ///   session, or after a load hung): the provider is not asked, so no
 ///   model is loaded because a file was opened, saved or left idle.
 ///   Rules hints are not affected; `checkNow` still works;
+/// - never on its own while `sendAllowed` says no (Quiet for 1 Hour, Never,
+///   "Not in This File", automatic checks off), asked again at the moment
+///   the request would go out, so a hint queued before Quiet began sends
+///   nothing after it. `checkNow` is not affected;
 /// - never when the text has fewer than `HintPrompt.minimumHintCharacters`
 ///   non-whitespace characters: an empty document has nothing to check,
 ///   and asking invents a problem;
@@ -76,6 +80,9 @@ public actor OwlScheduler {
         /// the built-in model isn't loaded by the user this session, or a
         /// load hung). Not re-armed; the next edit or scroll looks again.
         case needsExplicitLoad
+        /// `sendAllowed` says no (Quiet, Never, hints off for the file).
+        /// Not re-armed; the next edit or scroll looks again.
+        case sendNotAllowed
     }
 
     public enum Outcome: Sendable, Equatable {
@@ -104,6 +111,9 @@ public actor OwlScheduler {
     /// Called when a request starts (the owl's "thinking" pose); every
     /// start is followed by exactly one `onOutcome`.
     let onStart: (@Sendable (OwlContext) -> Void)?
+    /// May this document be sent on its own now? (`AutomaticSend.allowed`.)
+    /// Read when a request is about to go out. Not consulted for `checkNow`.
+    let sendAllowed: @Sendable (UUID) -> Bool
 
     var docs: [UUID: Doc] = [:]
     /// Documents in large mode: ignored until unmarked.
@@ -120,6 +130,7 @@ public actor OwlScheduler {
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 onOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
+                sendAllowed: @escaping @Sendable (UUID) -> Bool = { _ in true },
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config
@@ -127,6 +138,7 @@ public actor OwlScheduler {
         self.power = power
         self.onOutcome = onOutcome
         self.onStart = onStart
+        self.sendAllowed = sendAllowed
         self.deliver = deliver
     }
 
@@ -300,6 +312,7 @@ public actor OwlScheduler {
         }
         if !power.current().allowsChecks(minimumBattery: config.minimumBattery) { return .power }
         if let g = provider as? any OwlAutomaticGate, !g.allowsAutomaticRequests { return .needsExplicitLoad }
+        if !sendAllowed(id) { return .sendNotAllowed }
         return .fire
     }
 
@@ -330,7 +343,7 @@ public actor OwlScheduler {
         case .typing(let r), .throttled(let r): arm(id, after: r)
         case .power: arm(id, after: config.minInterval)   // re-check the battery later
         case .needsExplicitLoad: gatedAutomatic += 1
-        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped: break
+        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped, .sendNotAllowed: break
         }
         return g
     }
@@ -340,6 +353,9 @@ public actor OwlScheduler {
     /// one from a timer stays automatic (it may not).
     private func start(_ id: UUID, userAsked: Bool = false) {
         guard var doc = docs[id], HintPrompt.hasEnoughText(doc.context.text) else { return }
+        // The last look before text leaves: Quiet may have begun since the
+        // request was queued. Asked-for requests go through.
+        guard userAsked || sendAllowed(id) else { return }
         let context = doc.context
         doc.lastFire = clock.now
         doc.askedGeneration = context.editGeneration

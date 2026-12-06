@@ -74,7 +74,8 @@ public final class LocalAIOwlBridge {
 
     /// "Quiet for 1 hour" is on: no automatic context goes to the engine
     /// (a LAN server would otherwise still receive the text). The app wires
-    /// this to the coordinator's quiet state. An asked-for check still runs.
+    /// this to `AutomaticSend`'s Quiet (the same state the scheduler's
+    /// send-time gate reads). An asked-for check still runs.
     public var isQuiet: () -> Bool = { false }
 
     /// Applies new settings. A change of only the schedule (the interval,
@@ -118,6 +119,10 @@ public final class LocalAIOwlBridge {
                 : "No model: pick one, or start the server and test the connection."
             onStateChange?(); return
         }
+        // Typed on its own: inline, `Optional.map` with a nested closure and `??` inside
+        // this long initialiser made the type checker give up.
+        let gate = automaticSend
+        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate?.allowed(for: id) ?? true }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -132,6 +137,7 @@ public final class LocalAIOwlBridge {
             onStart: { [weak self] ctx in
                 Task { @MainActor in self?.setThinking(ctx.documentID, true, token: token) }
             },
+            sendAllowed: sendAllowed,
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }
@@ -154,6 +160,10 @@ public final class LocalAIOwlBridge {
         onStateChange?()
     }
 
+    /// Quiet, Never and "Not in This File" (`OwlCoordinator.automaticSend`):
+    /// asked by the scheduler before every automatic request. Set once by
+    /// the app, before `apply`.
+    public var automaticSend: AutomaticSend?
     /// The provider's precondition for automatic requests (the built-in
     /// engine's session state), nil when it has none.
     private var automaticGate: (any OwlAutomaticGate)?

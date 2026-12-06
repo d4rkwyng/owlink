@@ -1,0 +1,71 @@
+import Foundation
+
+/// The one answer to "may Cedric send text to an AI on its own right now?".
+///
+/// Every automatic send (the scheduler's hints, the Mac's automatic AI
+/// grammar) asks `allowed(for:now:)` at the moment the request is about to
+/// go out, not when it was queued, so a choice made in between holds:
+///
+/// - Quiet for 1 Hour (and until it is ended or runs out),
+/// - "Don't show this again" for grammar hints (`never`),
+/// - "Not in This File" for that document,
+/// - automatic checks off (`automaticOn`).
+///
+/// A request the user asked for (Ask AI Now, Check Grammar with Cedric,
+/// Ask) does not consult it. Thread-safe: the scheduler's actor reads it
+/// while the main actor changes it.
+public final class AutomaticSend: @unchecked Sendable {
+    private let lock = NSLock()
+    private let clock: () -> Date
+    private var quietEnd: Date?
+    private var never = false
+    private var hintsOff = Set<UUID>()
+    private var automaticOn = true
+
+    public init(clock: @escaping () -> Date = { Date() }) {
+        self.clock = clock
+    }
+
+    public func setQuiet(until date: Date?) { lock.withLock { quietEnd = date } }
+
+    /// When Quiet ends (nil: not set). The one place Quiet is kept.
+    public var quietUntil: Date? { lock.withLock { quietEnd } }
+
+    /// Quiet is on now. Not the other reasons: the context feed uses this,
+    /// since it must still pass an asked-for check's edits on.
+    public func isQuiet(now: Date? = nil) -> Bool {
+        let at = now ?? clock()
+        return lock.withLock { quietEnd.map { $0 > at } ?? false }
+    }
+    public func setNever(_ on: Bool) { lock.withLock { never = on } }
+    public func setHintsOff(_ document: UUID, _ off: Bool) {
+        lock.withLock { if off { hintsOff.insert(document) } else { hintsOff.remove(document) } }
+    }
+    public func setAutomaticOn(_ on: Bool) { lock.withLock { automaticOn = on } }
+
+    /// For an automatic pass about to start: the user asking always may.
+    public func mayStart(userAsked: Bool, document: UUID) -> Bool {
+        userAsked || allowed(for: document)
+    }
+
+    /// What an automatic request asks again right before it goes out; nil
+    /// for one the user asked for (never gated). The Mac's grammar pass
+    /// (`Grammar.checkWithAI`) builds its closure here, so a test can run it.
+    public func sendGate(userAsked: Bool, document: UUID) -> (@Sendable () -> Bool)? {
+        if userAsked { return nil }
+        let gate: @Sendable () -> Bool = { [self] in allowed(for: document) }
+        return gate
+    }
+
+    /// True when nothing above says no. `document` nil: only the
+    /// document-independent reasons are looked at.
+    public func allowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
+        let at = now ?? clock()
+        return lock.withLock {
+            if !automaticOn || never { return false }
+            if let q = quietEnd, q > at { return false }
+            if let d = document, hintsOff.contains(d) { return false }
+            return true
+        }
+    }
+}

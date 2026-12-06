@@ -117,12 +117,16 @@ public final class OwlCoordinator {
     public var typingPause: TimeInterval = 3
     public var snoozeInterval: TimeInterval = 3600
     public let clock: () -> Date
+    /// Whether anything may be sent on its own now: Quiet, Never, "Not in
+    /// This File" and automatic-off all feed it. Checked at send time.
+    public let automaticSend: AutomaticSend
     private let defaults: UserDefaults
 
     public private(set) var lastActivity: Date?
     public private(set) var lastQuery: Date?
     public private(set) var pending = false
-    public private(set) var quietUntil: Date?
+    /// Kept in `automaticSend`, the only copy of Quiet.
+    public var quietUntil: Date? { automaticSend.quietUntil }
     public private(set) var never: Set<String>
     private var shownKeys = Set<String>()
     private var snoozedUntil: [String: Date] = [:]
@@ -137,7 +141,9 @@ public final class OwlCoordinator {
         self.registry = registry
         self.defaults = defaults
         self.clock = clock
+        automaticSend = AutomaticSend(clock: clock)
         never = Set(defaults.stringArray(forKey: Self.neverKey) ?? [])
+        automaticSend.setNever(never.contains(GrammarMap.globalID))
     }
 
     // MARK: When to ask
@@ -159,10 +165,10 @@ public final class OwlCoordinator {
 
     public var isDue: Bool { nextDueDate.map { $0 <= clock() } ?? false }
 
-    public var isQuiet: Bool { quietUntil.map { $0 > clock() } ?? false }
+    public var isQuiet: Bool { automaticSend.isQuiet(now: clock()) }
 
-    public func quiet(for seconds: TimeInterval) { quietUntil = clock().addingTimeInterval(seconds) }
-    public func endQuiet() { quietUntil = nil }
+    public func quiet(for seconds: TimeInterval) { automaticSend.setQuiet(until: clock().addingTimeInterval(seconds)) }
+    public func endQuiet() { automaticSend.setQuiet(until: nil) }
 
     // MARK: Asking
 
@@ -273,11 +279,13 @@ public final class OwlCoordinator {
     public func neverShowAgain(_ id: String) {
         guard never.insert(id).inserted else { return }
         defaults.set(never.sorted(), forKey: Self.neverKey)
+        automaticSend.setNever(never.contains(GrammarMap.globalID))
     }
 
     public func resetNeverShown() {
         never = []
         defaults.removeObject(forKey: Self.neverKey)
+        automaticSend.setNever(false)
     }
 
     private func key(_ id: String, _ doc: UUID) -> String { doc.uuidString + "|" + id }
