@@ -64,6 +64,11 @@ public enum PlistFile {
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
             throw Failure(message: String(localized: "This isn’t a valid XML property list: it must end with </plist>, so nothing was written and the file is unchanged."))
         }
+        // One plist only: Foundation reads the first and ignores a second
+        // pasted after it, which a save would then drop without a word.
+        if hasContentAfterFirstPlist(text) {
+            throw Failure(message: String(localized: "This XML holds more than one property list (there is more after the first </plist>), so nothing was written and the file is unchanged. Remove the extra one or save it in its own file."))
+        }
         let bytes = Data(text.utf8)
         var format = PropertyListSerialization.PropertyListFormat.xml
         let object: Any
@@ -80,6 +85,14 @@ public enum PlistFile {
         } catch {
             throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
         }
+    }
+
+    /// Whether anything but white space or comments follows the first
+    /// `</plist>` (comments are cut first: one may mention the tag).
+    static func hasContentAfterFirstPlist(_ text: String) -> Bool {
+        let bare = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        guard let end = bare.range(of: "</plist>") else { return false }
+        return !bare[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Foundation's own words for what failed (it names the line).
