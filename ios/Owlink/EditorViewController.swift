@@ -8,7 +8,7 @@ import CedricAI
 // The field was too transparent on dark custom themes, letting the editor show
 // through. Restyle only this alert's field chrome; its private hierarchy keeps
 // the walk bounded, and both lifecycle hooks overwrite later UIKit restyles.
-private final class GoToLineAlertController: UIAlertController {
+final class GoToLineAlertController: UIAlertController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         styleTextFieldBackgrounds()

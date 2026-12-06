@@ -89,6 +89,10 @@ final class TextDocument: UIDocument {
     private(set) var saveBlockedUntilEdited = false
     /// "Save automatically" (Settings): read at each autosave.
     var saveAutomatically: () -> Bool = { AppSettings.saveAutomatically }
+    /// The Close alert (Save / Don't Save / Cancel) is up, or Don't Save was
+    /// chosen: autosave writes nothing, whatever "Save automatically" is now
+    /// (it can be switched on from a second window while the alert is open).
+    var autosaveSuspended = false
     /// The document for a note opened from a link (`expecting`: the file it
     /// was checked to be, nil for any).
     static func linkedNote(at url: URL, expecting: Beneath.FileID?) -> TextDocument {
@@ -123,8 +127,19 @@ final class TextDocument: UIDocument {
         }
     }
 
+    /// Set before `open` for a big file: its read reports how far it has got
+    /// and stops when cancelled (nothing is kept or written).
+    var loadProgress: LoadProgress?
+
     private func readOnce(from url: URL) throws {
-        guard let expected = expectedFile else { return try super.read(from: url) }
+        guard let expected = expectedFile else {
+            if let progress = loadProgress {
+                let (data, _) = try TextCodec.snapshotStamped(of: url, progress: progress)
+                try progress.check()
+                return try load(fromContents: data, ofType: fileType)
+            }
+            return try super.read(from: url)
+        }
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw LinkedNoteError.changed }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -263,7 +278,8 @@ final class TextDocument: UIDocument {
     /// Nothing is lost: the editor keeps a recovery copy while there are
     /// unsaved changes, and closing asks Save / Don't Save / Cancel.
     override func autosave(completionHandler: ((Bool) -> Void)? = nil) {
-        guard SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
+        guard !autosaveSuspended,
+              SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
                                         blockedUntilEdited: saveBlockedUntilEdited) else {
             completionHandler?(true)
             return
@@ -322,7 +338,10 @@ final class TextDocument: UIDocument {
                     self.onDisk = w.state
                     self.bytesOnDisk = w.bytes
                     self.diskStateStale = false
-                    if let breaks = w.breaks { self.lineBreaks = breaks }
+                    // Not `w.breaks` back over `lineBreaks`: that copy is the map for the text as it was
+                    // written, and an edit made while the write ran has been noted on the live map since.
+                    // Putting the copy back dropped those edits, so the next save lost the kind of an
+                    // untouched CRLF (Astra round 3, item 1).
                 }
             }
             self.writing = nil

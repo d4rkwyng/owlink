@@ -70,6 +70,14 @@ func md(_ s: String) -> String {
                 + "<tr><td style=\"text-align:left\"><code>b|c</code></td><td style=\"text-align:right\">2</td></tr>\n</tbody>\n</table>\n")
     }
 
+    /// astra-72: an unclosed backtick is plain text, so it doesn't swallow the
+    /// pipes after it; the preview splits the row as the editor's table does.
+    @Test func tableRowWithAnUnclosedBacktickKeepsItsCells() {
+        let out = md("| A | B | C |\n|---|---|---|\n| one | `draft | x |")
+        #expect(out.contains("<tr><td>one</td><td>`draft</td><td>x</td></tr>"), "\(out)")
+        #expect(md("| A | B |\n|---|---|\n| `a|b` | c |").contains("<tr><td><code>a|b</code></td><td>c</td></tr>"))
+    }
+
     @Test func htmlBlockPassesThrough() {
         #expect(md("<div class=\"x\">\n*raw*\n</div>\n\npara") == "<div class=\"x\">\n*raw*\n</div>\n<p>para</p>\n")
     }

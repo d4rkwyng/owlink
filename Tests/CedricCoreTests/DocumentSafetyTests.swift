@@ -238,6 +238,21 @@ import Testing
         #expect(ConflictResolution.steps(for: .keepBoth).contains(.saveOthersAsCopies))
     }
 
+    /// astra-107 (R2): the step list only says a reload comes last. What the
+    /// user is told must follow the reload's real result: "Kept the other
+    /// version" is only true when the document actually reloaded it.
+    @Test func theOtherVersionIsReportedKeptOnlyWhenTheReloadWorked() {
+        #expect(ConflictResolution.outcome(for: .keepOther, reloaded: true) == .keptOther)
+        #expect(ConflictResolution.outcome(for: .keepOther, reloaded: false) == .reloadFailed)
+        // Choices without a reload step don't depend on it.
+        for reloaded in [true, false] {
+            #expect(ConflictResolution.outcome(for: .keepThis, reloaded: reloaded) == .keptThis)
+            #expect(ConflictResolution.outcome(for: .keepBoth, reloaded: reloaded) == .keptBoth)
+        }
+        #expect(ConflictResolution.useTheirsOutcome(reloaded: true) == .showingOther)
+        #expect(ConflictResolution.useTheirsOutcome(reloaded: false) == .reloadFailed)
+    }
+
     @Test func conflictCopyNameKeepsExtensionAndAvoidsTakenNames() {
         let utc = TimeZone(identifier: "UTC")!
         let d = Date(timeIntervalSince1970: 1_795_000_000) // 2026-11-18 11:06 UTC

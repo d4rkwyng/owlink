@@ -776,18 +776,16 @@ final class MarkdownRenderer {
         var t = line.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("|") { t.removeFirst() }
         if t.hasSuffix("|"), !t.hasSuffix("\\|") { t.removeLast() }
+        // The same split as the editor's table (Tab, Format Table): not at an escaped
+        // pipe or inside a code span, and a backtick run nothing closes is plain text.
+        let u = Array(t.utf16)
         var result: [String] = []
-        var current = ""
-        var inCode = false
-        var escaped = false
-        for ch in t {
-            if escaped { current.append(ch == "|" ? "|" : "\\\(ch)"); escaped = false; continue }
-            if ch == "\\" { escaped = true; continue }
-            if ch == "`" { inCode.toggle() }
-            if ch == "|", !inCode { result.append(current.trimmingCharacters(in: .whitespaces)); current = ""; continue }
-            current.append(ch)
+        var from = 0
+        for end in MarkdownTable.pipes(t) + [u.count] {
+            let cell = String(decoding: u[from..<end], as: UTF16.self).replacingOccurrences(of: "\\|", with: "|")
+            result.append(cell.trimmingCharacters(in: .whitespaces))
+            from = end + 1
         }
-        result.append(current.trimmingCharacters(in: .whitespaces))
         return result
     }
 

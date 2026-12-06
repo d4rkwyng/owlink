@@ -249,6 +249,30 @@ public enum ConflictResolution {
         }
     }
 
+    /// What the editor tells the user once a choice has run. Choosing the
+    /// other version only succeeded if the document then reloaded it:
+    /// otherwise the text on screen is still the old one.
+    public enum Outcome: Equatable, Sendable {
+        case keptThis, keptBoth, keptOther
+        /// Use Theirs after an outside change to a document with unsaved edits.
+        case showingOther
+        /// The other version is the file, but reloading it failed.
+        case reloadFailed
+    }
+
+    /// The outcome of `choice` once its steps ran; `reloaded` is the real
+    /// result of the `.reload` step (ignored by choices without one).
+    public static func outcome(for choice: Choice, reloaded: Bool) -> Outcome {
+        switch choice {
+        case .keepThis: return .keptThis
+        case .keepBoth: return .keptBoth
+        case .keepOther: return reloaded ? .keptOther : .reloadFailed
+        }
+    }
+
+    /// The outcome of Use Theirs (revert to the file) given the reload's result.
+    public static func useTheirsOutcome(reloaded: Bool) -> Outcome { reloaded ? .showingOther : .reloadFailed }
+
     /// The file name for the other version kept beside the original:
     /// "notes (conflict 2026-11-20 10.23).md". `taken` says whether a name
     /// is already used; a number is added until one is free.

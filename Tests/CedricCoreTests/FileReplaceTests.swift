@@ -137,6 +137,32 @@ import Testing
         #expect(report.operation == nil)
     }
 
+    /// astra-100: the stamp was checked, then the temp file written, then
+    /// renamed over the file: a save made in between was overwritten. The
+    /// hook writes it in exactly that gap.
+    @Test func anOutsideSaveBetweenTheTempWriteAndTheRenameIsNotOverwritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let a = try put(root, "a.txt", Data("owl\n".utf8))
+        let b = try put(root, "b.txt", Data("owl\n".utf8))
+        let q = ReplaceQuery(query: "owl", template: "cat")
+        let plan = try FileReplace.plan(q, root: root, candidates: candidates(root, [a, b]))
+        let outside = Data("owl, saved by another app a moment ago\n".utf8)
+        var hookRuns = 0
+        let report = FileReplace.apply(plan.files, query: q, root: root, store: store, betweenWriteAndRename: { url in
+            hookRuns += 1
+            if url == a { try? outside.write(to: url) }
+        })
+        #expect(hookRuns == 2)
+        #expect(try Data(contentsOf: a) == outside, "the newer outside save survives")
+        #expect(report.skipped.map(\.reason) == [.changedSincePreview] && report.skipped.map(\.url) == [a])
+        #expect(report.written == [b] && report.replacements == 1)
+        #expect(try Data(contentsOf: b) == Data("cat\n".utf8), "the other file is still written")
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.contains(FileReplace.tempMarker) }
+        #expect(left.isEmpty, "no temp file left behind: \(left)")
+    }
+
     @Test func permissionsAndXattrsKept() throws {
         let root = try dir()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -722,5 +748,41 @@ import Testing
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
         #expect(!names.contains(stale.lastPathComponent), "the stale temp file is left")
         #expect(names.contains(fresh.lastPathComponent) && names.contains(other.lastPathComponent))
+    }
+
+    /// astra-02: a hidden neighbour named `.owlink-settings` has the marker at
+    /// index 0; the sweep built an inverted range and trapped.
+    @Test func sweepIgnoresHiddenNeighboursNamedLikeTheMarker() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let f = try put(root, "a.txt", Data("owl\n".utf8))
+        let n1 = try put(root, ".owlink-settings", Data("keep".utf8))
+        let n2 = try put(root, ".owlink-abc123", Data("keep".utf8))
+        let n3 = try put(root, "..owlink-abc123", Data("keep".utf8))
+        let stale = try put(root, ".a.txt.owlink-Ab12Cd", Data("half".utf8))
+        for u in [n1, n2, n3, stale] { try setOld(u) }
+        _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+        #expect(names.isSuperset(of: [n1.lastPathComponent, n2.lastPathComponent, n3.lastPathComponent]))
+        #expect(!names.contains(stale.lastPathComponent))
+        #expect(try String(contentsOf: f, encoding: .utf8) == "cat\n")
+    }
+
+    /// astra-07: control bytes without a NUL (a protobuf-style record) must
+    /// not be edited: the length byte would no longer match.
+    @Test func controlByteFileWithoutNULIsSkippedNotRewritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let proto = Data([0x12, 0x03, 0x6F, 0x77, 0x6C])   // field 2, length 3, "owl"
+        let pb = try put(root, "rec.pb", proto)
+        let txt = try put(root, "t.txt", Data("owl\n".utf8))
+        let q = ReplaceQuery(query: "owl", template: "owlet")
+        let (plan, report) = try replaceAll(q, root: root, [pb, txt], store: store)
+        #expect(plan.skippedCount(.binary) == 1 && plan.skipped.map(\.relativePath) == ["rec.pb"])
+        #expect(report.written.count == 1)
+        #expect(try Data(contentsOf: pb) == proto)
+        #expect(try String(contentsOf: txt, encoding: .utf8) == "owlet\n")
     }
 }

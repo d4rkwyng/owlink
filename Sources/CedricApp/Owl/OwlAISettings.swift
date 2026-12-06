@@ -220,7 +220,7 @@ final class AISettingsSection: NSObject {
             l.maximumNumberOfLines = 1
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        modelsView.onChange = { [weak self] in self?.refresh() }
+        modelsView.onChange = { [weak self] in self?.refresh(); self?.retryAfterModelArrived() }
         weakLabel.textColor = .systemOrange
         modelsLabel.textColor = .secondaryLabelColor
         statusLabel.setAccessibilityLabel(String(localized: "Connection status"))
@@ -314,6 +314,15 @@ final class AISettingsSection: NSObject {
     /// The automatic choice: built-in knows it from the downloads.
     private var suggested: LocalModelInfo? {
         settings.backend == .builtIn ? BuiltInDownloads.shared.engine.suggestedModel(in: offered) : report?.suggested
+    }
+
+    /// AI hints are on with the built-in engine but nothing registered (no
+    /// model when it was switched on), and a model is installed now: apply
+    /// the settings again, so the first download needs no off and on.
+    private func retryAfterModelArrived() {
+        guard settings.enabled, settings.backend == .builtIn, !OwlHub.shared.ai.isActive, !Self.applier.isBusy,
+              BuiltInDownloads.shared.engine.suggestedModel(in: offered) != nil else { return }
+        apply()
     }
 
     private func refresh() {

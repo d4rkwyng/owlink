@@ -48,6 +48,7 @@ final class OwlHub {
             let seconds = n.userInfo?["seconds"] as? Int ?? Int(BuiltInWatchdog.seconds)
             MainActor.assumeIsolated { OwlHub.shared.builtInModelUnhealthy(seconds: seconds) }
         }
+        ai.isQuiet = { [coordinator] in coordinator.isQuiet }
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }
         ai.onHints = { [weak self] ctx, hints in self?.presentAI(hints, context: ctx) }
         ai.onStateChange = { [weak self] in self?.applySource() }
@@ -162,7 +163,7 @@ final class OwlHub {
         // Automatic checks off (Intel's default), or the document over the
         // auto-review cap: nothing is fed, no context is built, except
         // while an asked-for check runs for this tab (an edit cancels it).
-        guard ai.isActive, ai.wantsContext(for: tab.doc.id), !ai.isPaused, enabled, tab.owl != nil, !tab.owlIdleForSpeed else { return }
+        guard ai.isActive, ai.wantsContext(for: tab.doc.id), !ai.isPaused, !coordinator.isQuiet, enabled, tab.owl != nil, !tab.owlIdleForSpeed else { return }
         aiPending[tab.doc.id] = WeakTab(tab: tab)
         guard aiFeedTimer?.isValid != true else { return }
         let t = Timer(timeInterval: Self.aiFeedDelay, repeats: false) { _ in
@@ -261,6 +262,15 @@ final class OwlHub {
         coordinator.noteActivity()
         schedule()
         feedAI(tab)
+    }
+
+    /// "Quiet for 1 hour": no queries, and no text goes to the AI either. A
+    /// context already waiting for the feed timer is dropped.
+    func startQuiet(for seconds: TimeInterval) {
+        coordinator.quiet(for: seconds)
+        aiPending = [:]
+        aiFeedTimer?.invalidate()
+        aiFeedTimer = nil
     }
 
     func endQuiet() {

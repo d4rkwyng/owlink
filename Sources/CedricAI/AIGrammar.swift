@@ -40,7 +40,7 @@ public enum AIGrammar {
     /// words are in; detail range relative to it).
     public static func parse(_ raw: String, text: NSString) -> [GrammarResult] {
         let trimmed = OwlChatRunner.stripThinking(raw)
-        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"),
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end,
               case .array(let list)? = OwlJSON.parse(String(trimmed[start...end]))?["issues"] else { return [] }
         var out: [GrammarResult] = []
         var used: [NSRange] = []

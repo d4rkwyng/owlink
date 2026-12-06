@@ -110,6 +110,32 @@ TextKit 2 lays out only what is on screen; a 10 MB JSON
 file opens and is colored in under 0.1 s, a 50 MB log in about 0.2 s on an
 M-series Mac.
 
+### Opening a very large file
+
+A text file of 16 MB or more (a big log, a database dump) is read off the
+main thread, so Owlink stays responsive, and its tab appears only when the
+whole text is ready: there is never a half-loaded tab to type in or save.
+If the read takes more than about a third of a second, a small panel says
+what is opening and how far it has got ("Read 120 MB of 212 MB", then
+"Preparing the text…" while it is decoded and indexed). A file over about
+25 MB adds a notice that it will probably open in large-document mode:
+colors, spell check and the owl are paused so typing stays fast (a file
+with a line over 20,000 characters does the same, whatever its size; Owlink
+shows that on the bar above the text once it is open, and **Turn On
+Anyway** turns the extras back on).
+
+**Cancel** (or Esc) stops the read at once while the bytes are
+coming in (within a few megabytes) and a moment later while they are
+decoded. Cancelling opens no tab, shows no error, and writes nothing: the
+file on disk is never touched by opening it, and a `cedric -w` waiting on
+the file returns. Opening the same file again afterwards works as usual.
+Several big files opened at once are read one at a time; the panel shows
+the one being read.
+
+On iPhone and iPad the same happens in the document browser: a sheet with
+the progress and a Cancel button appears for a file of 16 MB or more that
+is slow to open.
+
 ### Mac file basics
 
 Save All (⌥⌘S), Revert to Saved (undoable with ⌘Z),
@@ -676,6 +702,51 @@ on, line numbers, fold triangles and git bars sit just to the left of the
 text, and Typewriter Scrolling and Focus work the same in the column.
 Typing is as fast with it on: the column only moves when the window, the
 font or the setting changes.
+
+### Reflow Paragraph (hard wrap)
+
+Readable Width only changes how the text is drawn. **Text › Text Tools ›
+Reflow Paragraph** (⌃⌘H; on iPhone and iPad ••• › More › Text Tools, or ⌃⌘H
+with a keyboard) changes the line breaks themselves: it fills the paragraph
+at the caret, or every paragraph a selection touches (the whole paragraphs,
+not just the selected part), to the column in **Settings › Writing ›
+Readable Width** (60–100, 72 by default). One column serves both: it is
+the width you already chose for reading, and 72 is the usual width for
+plain-text mail and commit messages. With the caret on a blank line
+nothing happens. It is one Undo step, named "Reflow Paragraph", and the
+caret ends up at the end of the paragraph.
+
+What it keeps:
+- Blank lines (their number and any spaces on them) and a final newline.
+- Indentation: the first line keeps its own; the following lines take the
+  second line's (or the first's, for a one-line paragraph).
+- List items (`-`, `*`, `+`, `1.`, `1)`, with or without a `[ ]` / `[x]`
+  box): the marker stays on the first line and the lines after it are
+  indented to where the text starts. A new marker starts a new item.
+- Quotes: every line keeps its `>` (`>>`, `> >`) prefix, also inside a list
+  in a quote; a bare `>` line is a paragraph break.
+- A Markdown hard break (two spaces or a backslash at the end of a line).
+
+What it never does:
+- Split inside a URL (`https://…`, `www.…`, the `(url)` of a Markdown link)
+  or an inline code span (`` `like this` ``, even with spaces in it). A line
+  breaks only at a space, or between two CJK characters, so a URL, a code
+  span or a very long word that is wider than the column gets a line to
+  itself and sticks out.
+- Touch fenced code blocks (``` or ~~~), headings, table rows, link
+  reference definitions, HTML lines, `---` and `===` lines, or YAML front
+  matter at the very start of the file. Indented code blocks aren't
+  recognized: plain text indents paragraphs. It is made for prose; in code it
+  would also fill comments.
+
+How width is counted, in display cells: letters, digits and most scripts 1;
+Chinese, Japanese and Korean characters, fullwidth forms and emoji 2 (a
+flag, a keycap or a family of joined emoji is one emoji, 2 cells);
+combining marks and zero-width characters 0; a tab 4. Between two CJK
+characters a line may break, joining two lines of CJK text inserts no
+space, and a line never begins with closing punctuation (`。` `）` `」`) or
+ends with opening punctuation (`（` `「`). Runs of spaces between words
+become one space.
 
 ### Prose font
 

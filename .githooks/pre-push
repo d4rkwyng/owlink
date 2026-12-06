@@ -54,6 +54,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
     grep -q "^sha=$local_sha$" "$stamp" || fail "stamp $stamp does not match $local_sha"
     grep -q "^clean=1$" "$stamp" || fail "stamp $stamp is not a clean-tree stamp"
+    # The stamp must be for this commit's tree: a stamp whose tree= differs was written over a moved or edited work tree.
+    want_tree="$(git rev-parse "$local_sha^{tree}")"
+    grep -q "^tree=$want_tree$" "$stamp" || fail "stamp $stamp tree= does not match the tree of $local_sha ($want_tree). Rerun Scripts/verify.sh on a quiet work tree."
     # A skipped iOS stage is an override: it must carry HK-47's approval note.
     for stage in ios_build ios_tests; do
         if grep -q "^${stage}=skipped$" "$stamp" && ! grep -q "^${stage}_skip_approval=." "$stamp"; then

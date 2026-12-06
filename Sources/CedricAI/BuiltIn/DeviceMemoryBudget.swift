@@ -177,17 +177,33 @@ extension ModelCatalog {
     /// What the iOS model list shows: every commercially licensed model
     /// that is not hopeless on this device, the ones that run first, then
     /// the greyed ones. A Mac gets everything, none greyed.
-    public func offers(on device: Device, budget: DeviceMemoryBudget) -> [ModelOffer] {
+    ///
+    /// `installed` (ids of models already on disk) are always listed, so a
+    /// model that is no longer offered (a non-commercial one, or one past
+    /// the memory cut-off) keeps its row and its Delete control, greyed.
+    public func offers(on device: Device, budget: DeviceMemoryBudget, installed: Set<String> = []) -> [ModelOffer] {
         if device == .mac { return models.filter { $0.iOSOnly != true }.map { ModelOffer(model: $0, fit: .fits(contextTokens: nil), reason: nil) } }
         var runs: [ModelOffer] = [], greyed: [ModelOffer] = []
-        for m in models where !m.isNonCommercial {
+        var kept: [ModelOffer] = []
+        for m in models {
+            let floorNeed = DeviceMemoryBudget.bytesNeeded(for: m, contextTokens: DeviceMemoryBudget.contextSteps.last!)
+            if m.isNonCommercial {
+                if installed.contains(m.id) {
+                    kept.append(ModelOffer(model: m, fit: .needsMore(needBytes: floorNeed),
+                                           reason: "Not offered on iPhone and iPad (non-commercial license). It stays installed until you delete it."))
+                }
+                continue
+            }
             switch budget.fit(for: m) {
             case .fits(let n): runs.append(ModelOffer(model: m, fit: .fits(contextTokens: n), reason: nil))
             case .needsMore(let need): greyed.append(ModelOffer(model: m, fit: .needsMore(needBytes: need), reason: budget.reason(needBytes: need)))
-            case .hidden: break
+            case .hidden:
+                if installed.contains(m.id) {
+                    kept.append(ModelOffer(model: m, fit: .needsMore(needBytes: floorNeed), reason: budget.reason(needBytes: floorNeed)))
+                }
             }
         }
-        return runs + greyed
+        return runs + greyed + kept
     }
 
     /// The model to suggest first on iOS: the catalog default if it runs,

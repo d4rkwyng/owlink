@@ -306,7 +306,7 @@ struct SettingsView: View {
             }
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Done")) { commitAddressAndDismiss() } } }
             .alert(LocalAISettings.consentTitle(server: automaticServerName),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
@@ -444,18 +444,17 @@ struct SettingsView: View {
     }
 
     private func applyAddress() {
-        guard let url = LocalAISettings.parseEndpoint(address) else {
-            testResult = String(localized: "That isn’t an address Owlink can use.")
-            return
+        switch ServerAddressDraft.commit(address, into: &ai) {
+        case .applied: save()
+        case .rejected(let why): testResult = why
+        case .unchanged: break
         }
-        guard LocalEndpointPolicy.isAllowed(url) else {
-            testResult = String(localized: "Only addresses on your local network are allowed.")
-            return
-        }
-        ai.baseURL = url
-        ai.selectBackend(.custom)
-        ai.baseURL = url
-        save()
+    }
+
+    /// Done: the address typed in the field counts even if Return was never pressed.
+    private func commitAddressAndDismiss() {
+        if case .applied = ServerAddressDraft.commitOnDone(address, into: &ai) { save() }
+        dismiss()
     }
 
     private func test() {
@@ -487,13 +486,15 @@ final class ModelsModel: ObservableObject {
     @Published var states: [String: ModelDownloadState] = [:]
     @Published var confirm: ModelLicenceRequest?
     @Published var missingLicence = false
-    let offers: [ModelOffer]
+    @Published private(set) var offers: [ModelOffer]
     let budget: DeviceMemoryBudget
+    private let catalog: ModelCatalog?
     let recommendedID: String?
     private let downloader = ModelDownloader()
 
     init() {
         let catalog = ModelCatalog.bundled()
+        self.catalog = catalog
         budget = DeviceMemoryBudget.coldLaunch
         offers = catalog?.offers(on: AIStatus.device, budget: budget) ?? []
         recommendedID = catalog?.recommended(on: AIStatus.device, budget: budget)?.id
@@ -501,7 +502,15 @@ final class ModelsModel: ObservableObject {
             await downloader.setObserver { [weak self] id, state in
                 Task { @MainActor in self?.states[id] = state }
             }
-            for m in offers.map(\.model) { let s = await downloader.state(of: m); states[m.id] = s }
+            // Every catalog model, not only the offered ones: an installed model
+            // that is no longer offered keeps its row, with Delete (AA-06).
+            var installed: Set<String> = []
+            for m in catalog?.models ?? [] {
+                let s = await downloader.state(of: m)
+                states[m.id] = s
+                if s == .installed { installed.insert(m.id) }
+            }
+            offers = catalog?.offers(on: AIStatus.device, budget: budget, installed: installed) ?? []
         }
     }
 

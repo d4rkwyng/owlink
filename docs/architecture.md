@@ -635,6 +635,32 @@ What Cedric does now:
   checking (`EditorSpelling.apply`, and the owl's typo offer) and the
   untitled-tab language sniff. "Turn On Anyway" brings those and the owl
   back; the chunks stay.
+- **Opening a big file: notice, progress, Cancel** (`LoadProgress` in
+  CedricCore, `OpenProgressPanel` on the Mac, `OpenProgressSheet` on iOS).
+  Mac: a text file of `LoadProgress.showBytes` (16 MiB, the same as
+  `AppDelegate.backgroundOpenBytes`) or more is read off the main thread
+  (`AppDelegate.openInBackground`), one at a time, and its tab is made only
+  when the text is whole. The read reports its bytes after each read
+  (`TextCodec.readAll`, capped at `LoadProgress.readChunk` = 4 MiB while a
+  `LoadProgress` is given, else one big read as before) and looks for a
+  cancel before each, so Cancel is seen within one chunk; the cancel is
+  checked again after the bytes are in (before decoding) and after the
+  decode and index (before the result is handed to the main thread). A
+  cancelled read throws `userCancelled`, frees its buffer, and
+  `finishBackgroundOpen` makes no tab, shows no alert, and runs the
+  `failed` callbacks (a `cedric -w` marker is removed). Nothing is
+  written to the file at any point. The panel shows after 0.35 s, so a
+  quick read shows nothing; it adds the large-document-mode notice from
+  `LoadProgress.largeModeBytes` (`LargeDocument.sizeThreshold`, counted in
+  bytes here, so it says "probably"). A file with a long line is told by the
+  large-mode bar after it opens, since its longest line isn't known
+  before the read. iOS: `TextDocument.loadProgress` makes
+  `UIDocument.read` use the same reader; `DocumentOpening.open` takes the
+  progress and returns `.cancelled` (no editor is made, the document is
+  closed without saving). Tests are ratio-based: where a cancel lands is
+  chosen from the bytes reported (`LoadProgress.onAdvanceForTests`), never
+  from a clock (`LoadProgressTests`; `BigOpenCheck` holds the read two
+  chunks in and presses Cancel in the panel).
 - **The owl never analyses the whole document.** The rules only ever see
   the `OwlContextWindow` (≤ 8 KB around the viewport; a test checks this on
   a 636 K line). In large mode the owl stays idle: no scheduled rules
@@ -812,6 +838,7 @@ window); the app side is `EditorTools.swift`, `FindInFilesPanel.swift` and
 | Sort lines A→Z / Z→A / numerically | Text › Text Tools | ⌃⌘S / ⌃⇧⌘S / ⌃⌥⌘S |
 | Remove duplicate lines / reverse lines | Text › Text Tools | ⌃⌘R / ⌃⇧⌘R |
 | Join lines / trim trailing whitespace | Text › Text Tools | ⌃⌘J / ⌃⌘W |
+| Reflow Paragraph (hard wrap) | Text › Text Tools | ⌃⌘H |
 | UPPER / lower / Title case | Text › Text Tools | ⌃⌘U / ⌃⌘L / ⌃⌘T |
 | JSON pretty-print / minify, XML pretty-print | Text › Text Tools | ⌃⌥⌘J / ⌃⌥⇧⌘J / ⌃⌥⌘X |
 | Base64 encode / decode, URL encode / decode | Text › Text Tools | ⌃⌘B / ⌃⇧⌘B, ⌃⌘E / ⌃⇧⌘E |
@@ -831,6 +858,24 @@ exits 1 on a clash with another item or with a system shortcut (Lock Screen
   rebuilds the submenu, so its key equivalents always match the list.
   Clear Menu uses Cedric's own action, so NSDocumentController doesn't try
   to manage (and reopen through NSDocument) the menu itself.
+- **Reflow Paragraph** (`TextTool.reflowParagraph`, engine in `HardWrap`,
+  CedricCore): the one text tool that is paragraph-based
+  (`isParagraphBased`): a caret means the paragraph around it, a
+  selection is widened to the paragraphs it touches (`HardWrap.paragraphRange`),
+  and a caret on a blank line does nothing. The column is
+  Settings › Writing's Readable Width column (`readableColumns`, 60–100, 72
+  by default; one setting for how wide you read and how wide you wrap).
+  The engine parses each line into quote prefix, indentation, list marker,
+  task box and text; groups lines into items (a marker, or a change of
+  quote depth, starts a new one); tokenizes each item into words (a URL,
+  a Markdown link's `(url)` or an inline code span is one token; each CJK
+  character its own token; emoji and CJK 2 cells wide, combining marks 0,
+  tab 4: `HardWrap.width`); and fills greedily, with kinsoku for CJK
+  punctuation. Fenced code, headings, table rows, link references, HTML
+  lines, thematic breaks and front matter pass through verbatim. It is
+  idempotent and only changes whitespace (both are tested). Mac and iOS
+  share it; the menu entries come from the same tool lists
+  (`textToolShortcuts`, `textTransformGroups`).
 - **Text tools** (`TextTools`, `JSONFormatter`): pure `String → String`
   functions. They apply to the selection, or the whole document when
   nothing is selected; line tools widen a partial selection to whole lines.
