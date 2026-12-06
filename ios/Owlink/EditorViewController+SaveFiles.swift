@@ -600,20 +600,26 @@ extension EditorViewController {
         guard !closing, alert.presentingViewController == nil else { return }
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        if top is UIAlertController, !(top is GoToLineAlertController) {
-            guard triesLeft > 0 else { return }
+        let kind: AlertPresentation.Top = top is GoToLineAlertController ? .goToLine
+            : top is UIAlertController ? .otherAlert
+            : top === (navigationController ?? self) ? .nothing : .sheet
+        switch AlertPresentation.step(top: kind, triesLeft: triesLeft) {
+        case .giveUp:
+            return
+        case .wait:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
             }
-            return
-        }
-        top.present(alert, animated: true)
-        guard top is GoToLineAlertController, triesLeft > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak top] in
-            guard let self, !self.closing, alert.presentingViewController == nil else { return }
-            top?.dismiss(animated: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                self?.presentWhenFree(alert, triesLeft: triesLeft - 10)
+        case .present:
+            top.present(alert, animated: true)
+        case .presentThenCheck:
+            top.present(alert, animated: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak top] in
+                guard let self, !self.closing, alert.presentingViewController == nil else { return }
+                top?.dismiss(animated: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.presentWhenFree(alert, triesLeft: triesLeft - 10)
+                }
             }
         }
     }
