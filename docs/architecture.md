@@ -635,6 +635,32 @@ What Cedric does now:
   checking (`EditorSpelling.apply`, and the owl's typo offer) and the
   untitled-tab language sniff. "Turn On Anyway" brings those and the owl
   back; the chunks stay.
+- **Opening a big file: notice, progress, Cancel** (`LoadProgress` in
+  CedricCore, `OpenProgressPanel` on the Mac, `OpenProgressSheet` on iOS).
+  Mac: a text file of `LoadProgress.showBytes` (16 MiB, the same as
+  `AppDelegate.backgroundOpenBytes`) or more is read off the main thread
+  (`AppDelegate.openInBackground`), one at a time, and its tab is made only
+  when the text is whole. The read reports its bytes after each read
+  (`TextCodec.readAll`, capped at `LoadProgress.readChunk` = 4 MiB while a
+  `LoadProgress` is given, else one big read as before) and looks for a
+  cancel before each, so Cancel is seen within one chunk; the cancel is
+  checked again after the bytes are in (before decoding) and after the
+  decode and index (before the result is handed to the main thread). A
+  cancelled read throws `userCancelled`, frees its buffer, and
+  `finishBackgroundOpen` makes no tab, shows no alert, and runs the
+  `failed` callbacks (a `cedric -w` marker is removed). Nothing is
+  written to the file at any point. The panel shows after 0.35 s, so a
+  quick read shows nothing; it adds the large-document-mode notice from
+  `LoadProgress.largeModeBytes` (`LargeDocument.sizeThreshold`, counted in
+  bytes here, so it says "probably"). A file with a long line is told by the
+  large-mode bar after it opens, since its longest line isn't known
+  before the read. iOS: `TextDocument.loadProgress` makes
+  `UIDocument.read` use the same reader; `DocumentOpening.open` takes the
+  progress and returns `.cancelled` (no editor is made, the document is
+  closed without saving). Tests are ratio-based: where a cancel lands is
+  chosen from the bytes reported (`LoadProgress.onAdvanceForTests`), never
+  from a clock (`LoadProgressTests`; `BigOpenCheck` holds the read two
+  chunks in and presses Cancel in the panel).
 - **The owl never analyses the whole document.** The rules only ever see
   the `OwlContextWindow` (≤ 8 KB around the viewport; a test checks this on
   a 636 K line). In large mode the owl stays idle: no scheduled rules
