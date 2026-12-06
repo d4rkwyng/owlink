@@ -10,7 +10,8 @@ more than a small tolerance). Images whose share is above the threshold
 this build or missing from it are listed too (a new name has nothing to
 compare against: it is listed, not failed, and is the baseline for the next
 build). Exit status: 0 when nothing is
-above the threshold, 1 otherwise (the caller decides what that means).
+above the threshold, 1 otherwise, and always 1 when <current-dir> holds no
+PNG at all (the caller decides what that means).
 """
 import os
 import struct
@@ -115,6 +116,10 @@ def main():
     threshold = float(sys.argv[3]) if len(sys.argv) > 3 else 2.0
     cur = sorted(pngs(cur_dir))
     prev = set(pngs(prev_dir))
+    if not cur:
+        # Fail closed: zero diffs over zero images is not "nothing changed".
+        print(f"  NO IMAGES  {cur_dir} has no PNG to compare ({len(prev)} in the previous build)")
+        return 1
     surprising = compared = 0
     for name in cur:
         if name not in prev:

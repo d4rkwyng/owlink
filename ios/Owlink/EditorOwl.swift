@@ -29,6 +29,27 @@ final class EditorOwl {
     var onChange: (() -> Void)?
     /// For the "Check with Cedric" result when nothing was found.
     var onNote: ((String) -> Void)?
+    /// An automatic check on a server that was on under the old notice would
+    /// send now: the editor shows the one-time re-consent prompt (once).
+    var onReconsentNeeded: (() -> Void)?
+    /// Where the saved AI settings and consent live (a test passes a suite).
+    var defaults: UserDefaults = .standard
+    private var reconsentAsked = false
+
+    /// Asks the editor for the re-consent prompt if it is due, and says
+    /// whether it did. Nothing is sent meanwhile: `AIStore.load` holds the
+    /// automatic checks off until the notice is confirmed.
+    @discardableResult
+    func askReconsentIfNeeded(capped: Bool) -> Bool {
+        guard !capped, !reconsentAsked, LocalAISettings.reconsentPromptNeeded(in: defaults) else { return false }
+        reconsentAsked = true
+        onReconsentNeeded?()
+        return true
+    }
+
+    /// The prompt was answered (Confirm or Not now): it may be asked again
+    /// only if `reconsentPromptNeeded` still says so.
+    func reconsentAnswered() { reconsentAsked = false }
 
     var visible: Shown? { hints.indices.contains(current) ? hints[current] : nil }
 
@@ -60,6 +81,8 @@ final class EditorOwl {
             let ai = AIStore.load()
             if ai.isUsable, ai.automaticChecks, !s.autoReviewCapped, Date().timeIntervalSince(self.lastAICheck) >= ai.minInterval {
                 self.askAI(snap, quiet: true)
+            } else if ai.isUsable, !ai.automaticChecks {
+                self.askReconsentIfNeeded(capped: s.autoReviewCapped)
             }
         }
     }

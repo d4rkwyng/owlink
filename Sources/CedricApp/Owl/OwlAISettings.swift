@@ -19,7 +19,8 @@ import CedricAI
 enum AIStore {
     static let env = DevEnvironment.values
     static var defaults: UserDefaults { env["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard }
-    static let serverAutomaticChecksAcknowledgedKey = LocalAISettings.serverAutomaticChecksAcknowledgedKey
+    /// The stored approval is for the current notice wording (not the old Bool).
+    static var hasServerConsent: Bool { LocalAISettings.hasCurrentServerConsent(in: defaults) }
 
     static func load() -> LocalAISettings {
         var s = LocalAISettings.load(from: defaults)
@@ -34,7 +35,7 @@ enum AIStore {
         if let v = env["CEDRIC_AI_AUTO"] {
             s.automaticChecks = v == "1"
         } else {
-            s = s.applyingServerAutomaticAcknowledgement(defaults.bool(forKey: serverAutomaticChecksAcknowledgedKey))
+            s = s.applyingServerAutomaticAcknowledgement(hasServerConsent)
         }
         return s
     }
@@ -106,7 +107,11 @@ final class AISettingsSection: NSObject {
     let modelPopup = NSPopUpButton()
     let weakLabel = NSTextField(labelWithString: LocalAISettings.weakModelNote)
     let intervalPopup = NSPopUpButton()
-    let automaticBox = NSButton(checkboxWithTitle: String(localized: "Check automatically when I pause typing"), target: nil, action: nil)
+    let automaticBox: NSButton = {
+        let b = NSButton(checkboxWithTitle: String(localized: "Check automatically"), target: nil, action: nil)
+        b.toolTip = String(localized: "While on, also when a file opens.")
+        return b
+    }()
     let automaticNote = NSTextField(wrappingLabelWithString: "")
     /// Built-in only: load the model when Owlink starts (off by default).
     let launchBox = NSButton(checkboxWithTitle: String(localized: "Load model at launch"), target: nil, action: nil)
@@ -491,23 +496,16 @@ final class AISettingsSection: NSObject {
     }
 
     private func showAutomaticServerNotice() {
-        let host = settings.baseURL.host ?? settings.baseURL.absoluteString
-        let server: String
-        switch settings.backend {
-        case .lmStudio: server = "LM Studio at \(host)"
-        case .ollama: server = "Ollama at \(host)"
-        case .custom: server = "the server at \(host)"
-        case .builtIn, .apple: return
-        }
+        guard let server = settings.consentServerName else { return }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Allow automatic checks to send text to \(server)?")
-        alert.informativeText = String(localized: "When you pause typing, Cedric will send the visible text (up to 8 KB) to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        alert.messageText = LocalAISettings.consentTitle(server: server)
+        alert.informativeText = LocalAISettings.consentMessage(server: server)
         alert.alertStyle = .informational
         alert.addButton(withTitle: String(localized: "Confirm"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { self?.refresh(); return }
-            AIStore.defaults.set(true, forKey: AIStore.serverAutomaticChecksAcknowledgedKey)
+            LocalAISettings.recordServerConsent(in: AIStore.defaults)
             self.settings.automaticChecks = true
             self.apply()
             self.refresh()
@@ -569,7 +567,7 @@ final class AISettingsSection: NSObject {
         if !settings.automaticChecks, controls.backend == settings.backend,
            LocalAISettings.shouldShowAutomaticServerNotice(backend: controls.backend,
                                                            automaticChecks: controls.automaticChecks,
-                                                           acknowledged: AIStore.defaults.bool(forKey: AIStore.serverAutomaticChecksAcknowledgedKey)) {
+                                                           acknowledged: AIStore.hasServerConsent) {
             automaticBox.state = .off
             showAutomaticServerNotice()
             return

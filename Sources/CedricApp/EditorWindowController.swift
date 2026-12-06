@@ -1339,8 +1339,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // check isn't written through) and against this exact version (a
         // write in between, however small and quick, is a change).
         let seen = DiskStamp.Exact.of(url)
-        if fileChangedOnDisk(url, current: seen?.stamp) { askSaveConflict(url); return false }
-        return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        // CleanSave decides (conflict, then nothing-to-save, else write): a
+        // tab with nothing to save never rewrites the file, which would
+        // replace its inode and lose a live writer's next append.
+        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: fileChangedOnDisk(url, current: seen?.stamp)) {
+        case .askConflict: askSaveConflict(url); return false
+        case .skip: return true
+        case .write: return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        }
     }
 
     @discardableResult

@@ -632,7 +632,7 @@ extension DevChecks {
                 // Quit's Save As route on the closed tab, failing the same way.
                 EditorDocument.checkWriteFaults = DocumentWrite.Faults(failFolderFlush: true)
                 EditorWindowController.checkSaveAsURL = dests[2]
-                app.saveAsClosedTab(id)
+                app.saveAsClosedTab(id, path: nil)
             },
             sync {
                 expect(EditorWindowController.checkSaveAsURL == nil && EditorDocument.checkWriteFaults == nil, "quit's Save As ran and hit the fault")

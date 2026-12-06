@@ -221,4 +221,42 @@ final class SaveSafetyEditorTests: XCTestCase {
         writer.writeNow()
         XCTAssertEqual(written.count, count, "nothing writes after stop")
     }
+
+    /// A kept copy that can't be written keeps the editor open and the
+    /// writer going (later edits still try to write); the state is read-only.
+    func testFailedKeepAsksToStayOpenAndReadOnly() {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        let writer = RecoveryWriter(document: doc, snapshot: { "text" }, write: { _ in },
+                                    confirm: { _ in throw CocoaError(.fileWriteOutOfSpace) })
+        var outcome: RecoveryClose.Outcome?
+        writer.stop(keepingCopy: true) { outcome = $0 }
+        XCTAssertEqual(outcome, .stayOpen)
+        XCTAssertFalse(outcome?.state.textEditable ?? true)
+    }
+
+    /// Over the limit the confirmed write runs off the main thread and `done` comes later.
+    func testLargeKeepIsWrittenOffMainAndAwaited() {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        let big = String(repeating: "a", count: RecoveryClose.mainThreadWriteLimit + 1)
+        let wroteOnMain = Locked(true)
+        let writer = RecoveryWriter(document: doc, snapshot: { big }, write: { _ in },
+                                    confirm: { _ in wroteOnMain.set(Thread.isMainThread) })
+        let done = expectation(description: "done")
+        var outcome: RecoveryClose.Outcome?
+        writer.stop(keepingCopy: true) { outcome = $0; done.fulfill() }
+        XCTAssertNil(outcome, "not finished synchronously")
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(outcome, .dismiss)
+        XCTAssertFalse(wroteOnMain.value)
+    }
+}
+
+private final class Locked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: Bool
+    init(_ v: Bool) { self.v = v }
+    func set(_ n: Bool) { lock.lock(); v = n; lock.unlock() }
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return v }
 }

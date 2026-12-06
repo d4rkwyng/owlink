@@ -14,7 +14,7 @@ import CedricCore
         #expect(s.baseURL.absoluteString == "http://localhost:1234/v1")
         #expect(s.isUsable == false)
         #expect(LocalAISettings.intervalChoices.contains(90))
-        #expect(LocalAISettings.privacyNote == "Sends only the visible text (up to 8 KB) to the address above. Never the cloud.")
+        #expect(LocalAISettings.privacyNote == "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.")
         #expect(LocalAISettings.weakModelNote == "Small models give weaker hints.")
     }
 
