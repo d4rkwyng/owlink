@@ -115,7 +115,7 @@ extension AppDelegate {
         s.onFindInFolder = { [weak self] dir in
             guard let self else { return }
             self.findInFilesMenu(nil)
-            self.findInFiles?.folderField.stringValue = dir.path
+            self.findInFiles?.showFolder(dir.path)
         }
         if state?.visible ?? true, dock?(s) != true, let tab = currentTab ?? tabs.last { s.show(in: tab) }
         // Backlinks and Tags panes follow the new folder (the notification);
