@@ -4,8 +4,16 @@ import CedricCore
 extension EditorViewController {
     @objc func saveDocument() {
         document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
-            if !ok { self?.saveFailed(nil) }
+            // A Save held for the pending Keep Mine / Use Theirs choice is not a failure.
+            if !ok, self?.document.externalChangePending != true { self?.saveFailed(nil) }
         }
+    }
+
+    /// Save was tapped while Keep Mine / Use Theirs is pending: nothing was written or shown as saved.
+    func saveHeldForConflict() {
+        guard !closing, document.externalChangePending else { return }
+        toast(String(localized: "Choose a version first: Keep Mine or Use Theirs."))
+        if !externalChoiceUp { askExternalChange() }
     }
 
     /// With "Save automatically" off and unsaved changes: Save / Don't
@@ -572,19 +580,22 @@ extension EditorViewController {
         }
     }
 
-    private func askExternalChange() {
+    func askExternalChange() {
         guard !closing else { return }
+        externalChoiceUp = true
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
                                   message: String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days."),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
+            self.externalChoiceUp = false
             self.document.keepMineAfterExternalChange()
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })
         a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
             guard let self else { return }
+            self.externalChoiceUp = false
             self.recoveryWriter.clear()
             self.document.revertAfterChoice { [weak self] reloaded in
                 self?.setEditLock(.externalChange, false)
