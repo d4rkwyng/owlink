@@ -171,6 +171,23 @@ public final class FileTail: @unchecked Sendable {
         return (fh, st)
     }
 
+    /// What this tail was started against, as the tab had it then: the tab
+    /// was read-only (Follow makes it so).
+    public var basis: FollowBasis { FollowBasis(url: url, encoding: encoding, editable: false) }
+
+    /// The one rule for Follow File: the tail's reads stand for the tab only
+    /// while the tab still has the file, the encoding and the read-only state
+    /// the tail started with. The app asks this before any of them changes
+    /// and stops Follow when it says no.
+    /// The encoding is compared by its base: a reset that finds a BOM (or
+    /// none) changes the tab's UTF-8 variant, and the tail decodes both alike.
+    public func stillValid(for now: FollowBasis) -> Bool {
+        let started = basis
+        return now.url.standardizedFileURL.path == started.url.standardizedFileURL.path
+            && now.encoding.base == started.encoding.base
+            && now.editable == started.editable
+    }
+
     deinit { source?.cancel(); retry?.cancel() }
 
     public func start() {
@@ -513,5 +530,16 @@ public final class FileTail: @unchecked Sendable {
         let h = handler, s = Shown(bytes: shown, stamp: stamp.showing(shown), lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)
         callbackQueue.async { h(e, s) }
+    }
+}
+
+/// The three things a followed tab's text depends on (see FileTail.stillValid).
+public struct FollowBasis: Equatable, Sendable {
+    public var url: URL
+    public var encoding: TextEncoding
+    /// Typing is allowed in the tab.
+    public var editable: Bool
+    public init(url: URL, encoding: TextEncoding, editable: Bool) {
+        self.url = url; self.encoding = encoding; self.editable = editable
     }
 }

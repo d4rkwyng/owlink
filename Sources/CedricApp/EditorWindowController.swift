@@ -372,7 +372,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         OpenSignpost.interval("write access") { recheckWriteAccess() }
         AfterFirstFrame.run { [weak self] in OpenSignpost.interval("git tab shown") { self?.gitTabShown() } }
         // Not on the launch path: one descriptor per open file (FileWatch.swift).
-        doc.onFileURLChange = { [weak self] in self?.syncFileWatch() }
+        doc.onFileURLChange = { [weak self] in self?.enforceFollowRule(); self?.syncFileWatch() }
         AfterFirstFrame.run { [weak self] in self?.syncFileWatch() }
         // The visible text's misspellings as soon as the first frame is up
         // (AppKit's own first pass comes about 1 s after layout).
@@ -1231,6 +1231,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             if doc.encodingGuessed { keepGuessedEncoding() }
             return
         }
+        enforceFollowRule(encoding: enc)
         if !TextCodec.canEncode(textView.string, as: enc) {
             let a = NSAlert()
             a.messageText = String(localized: "Some characters can’t be represented in \(enc.displayName).")
@@ -1254,6 +1255,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             a.addButton(withTitle: String(localized: "Cancel"))
             guard a.runModal() == .alertFirstButtonReturn else { return }
         }
+        // A reread of the whole file: Follow ends first, so the tail's old
+        // encoding and offset never decode what comes after.
+        enforceFollowRule(encoding: enc, rereads: true)
         do {
             let (d, mod) = try EditorDocument.read(url, encoding: enc)
             doc.apply(d)

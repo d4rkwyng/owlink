@@ -15,7 +15,7 @@ extension EditorWindowController {
     var fileBlocksTyping: Bool { fileReadOnly != nil && !readOnlyEditingAllowed }
 
     /// Editable as far as the binary state and Follow File go.
-    private var editableApartFromFile: Bool {
+    var editableApartFromFile: Bool {
         tail == nil && (binary == nil || binary == .editable)
     }
 
@@ -47,6 +47,7 @@ extension EditorWindowController {
     /// Allow Editing: the buffer takes typing; the file stays read-only.
     func allowReadOnlyEditing() {
         guard fileReadOnly != nil else { return }
+        enforceFollowRule(editable: true)
         readOnlyEditingAllowed = true
         setEditable(editableApartFromFile)
         showReadOnlyBar()
