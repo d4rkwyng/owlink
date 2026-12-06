@@ -88,6 +88,9 @@ for a in "$outside/Owlink.app" "$tmp/nomark.app"; do
     cp "$app/Contents/Info.plist" "$a/Contents/Info.plist"
 done
 rm -f "$tmp/ran"
+# The three exit-code cases below also pass WITHOUT the guard (a non-quitting
+# stub fails the run with exit 1 anyway); the "no refused app was launched"
+# check after them is what catches a missing guard.
 run_release "guard: app outside the temp dir -> refused" 1 "$tmp/pl-missing" "" "$outside/Owlink.app"
 run_release "guard: temp-dir app without the marker -> refused" 1 "$tmp/pl-missing" "" "$tmp/nomark.app"
 ln -s "$outside/Owlink.app" "$tmp/link.app"
