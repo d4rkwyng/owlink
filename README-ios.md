@@ -486,11 +486,19 @@ commands.
 
 Off by default, as on the Mac. The offline hints never use the network.
 
-**Use Cedric AI** turns the engines on; **Check automatically when I
-pause typing** is separate. For a server on your network it is off by
-default, and turning it on first asks to confirm that the visible text
-(up to 8 KB) goes to that server (`CedricServerAutomaticChecksAcknowledged`,
-the Mac's key); unconfirmed, automatic checks stay off (`AIStore`). No AI
+**Use Cedric AI** turns the engines on; **Check automatically** is separate (while on, it also runs when a file opens). For a server on your network it is off by
+default, and turning it on first asks to confirm that the text around
+what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to
+that server. Owlink only sends to a private address (your local network or your Tailscale network), never a public one; a Tailscale address can be a computer outside your home. The approval is stored as a notice version
+(`CedricServerAutomaticChecksConsentVersion`, the Mac's key; the old
+`CedricServerAutomaticChecksAcknowledged` Bool no longer counts); unconfirmed
+or confirmed under older wording, automatic checks stay off (`AIStore`).
+If they were on under the old wording, the first automatic check that
+would send shows the notice once as an alert on the editor (Confirm lets
+that check go; Not now leaves them off, says to turn them back on in
+Settings › Cedric AI, and is remembered in
+`CedricServerAutomaticChecksConsentPromptShownVersion`, so it is not shown
+again for this wording). A fresh install never sees it. No AI
 hint is asked for an empty or near-empty document (`HintPrompt.hasEnoughText`).
 
 - **Apple Intelligence** (iOS 26 or later on a device that supports it,

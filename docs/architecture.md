@@ -635,6 +635,32 @@ What Cedric does now:
   checking (`EditorSpelling.apply`, and the owl's typo offer) and the
   untitled-tab language sniff. "Turn On Anyway" brings those and the owl
   back; the chunks stay.
+- **Opening a big file: notice, progress, Cancel** (`LoadProgress` in
+  CedricCore, `OpenProgressPanel` on the Mac, `OpenProgressSheet` on iOS).
+  Mac: a text file of `LoadProgress.showBytes` (16 MiB, the same as
+  `AppDelegate.backgroundOpenBytes`) or more is read off the main thread
+  (`AppDelegate.openInBackground`), one at a time, and its tab is made only
+  when the text is whole. The read reports its bytes after each read
+  (`TextCodec.readAll`, capped at `LoadProgress.readChunk` = 4 MiB while a
+  `LoadProgress` is given, else one big read as before) and looks for a
+  cancel before each, so Cancel is seen within one chunk; the cancel is
+  checked again after the bytes are in (before decoding) and after the
+  decode and index (before the result is handed to the main thread). A
+  cancelled read throws `userCancelled`, frees its buffer, and
+  `finishBackgroundOpen` makes no tab, shows no alert, and runs the
+  `failed` callbacks (a `cedric -w` marker is removed). Nothing is
+  written to the file at any point. The panel shows after 0.35 s, so a
+  quick read shows nothing; it adds the large-document-mode notice from
+  `LoadProgress.largeModeBytes` (`LargeDocument.sizeThreshold`, counted in
+  bytes here, so it says "probably"). A file with a long line is told by the
+  large-mode bar after it opens, since its longest line isn't known
+  before the read. iOS: `TextDocument.loadProgress` makes
+  `UIDocument.read` use the same reader; `DocumentOpening.open` takes the
+  progress and returns `.cancelled` (no editor is made, the document is
+  closed without saving). Tests are ratio-based: where a cancel lands is
+  chosen from the bytes reported (`LoadProgress.onAdvanceForTests`), never
+  from a clock (`LoadProgressTests`; `BigOpenCheck` holds the read two
+  chunks in and presses Cancel in the panel).
 - **The owl never analyses the whole document.** The rules only ever see
   the `OwlContextWindow` (≤ 8 KB around the viewport; a test checks this on
   a 636 K line). In large mode the owl stays idle: no scheduled rules
@@ -1499,7 +1525,20 @@ offers hints in a speech bubble.
 - `OwlHint.swift`: the shared contract (`OwlHint`, `OwlContext`,
   `OwlHintProvider`), identical in the ai-owl branch.
 - `OwlContextWindow` builds the context: the visible lines ±40, whole lines,
-  capped at 8,192 UTF-16 units (a smaller document is sent whole).
+  capped at 8,192 UTF-16 units (a smaller document is sent whole). That is the
+  offline rules' window, measured in characters; it has no byte cap, so a
+  5,000-character CJK file still gets the whole-file rules
+  (`OwlWindowVersusSendTests`). What is SENT to a model has its own cap: 8,192
+  bytes of UTF-8, cut on a character boundary, and a payload cut by it is not
+  labeled whole (`HintPrompt.sentIsWhole`).
+  **Automatic send paths** (each holds that cap, tested in
+  `AutomaticSendCapTests`): hints, which `OwlScheduler` (Mac) and `EditorOwl`
+  (iOS) hand to `LocalModelHintProvider`, `AppleFoundationModelsProvider` or
+  `BuiltInEngine`, each through `HintPrompt.capped`; and the Mac's automatic AI
+  grammar, `Grammar.checkWithAI(userAsked: false)` → `AIGrammar.check`, which
+  applies `HintPrompt.capped` before the engine's budget (so does the asked-for
+  Check Grammar with Cedric, which shares it). Ask Cedric's own requests are
+  not capped here.
   **Ranges:** `visibleRange`, `selection` and every hint's `range` are
   relative to `context.text`; `context.textStart` is where that text starts
   in the document. The coordinator moves a hint's range by `textStart` and
@@ -1943,8 +1982,7 @@ Settings window since 0.4.1; Cedric › Cedric AI Settings… opens it.) "Ask a
 local model for hints" (off by default), "Where the AI runs" (the engines
 above; unavailable ones disabled), the address (Custom only; typed text
 gets `http://` and `/v1` as needed and must pass `LocalEndpointPolicy`),
-the privacy line "Sends only the visible text (up to 8 KB) to the address
-above. Never the cloud.", Test Connection (models with size and
+the privacy line "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.", Test Connection (models with size and
 quantisation, latency, the suggested model), a model picker (Automatic or
 a listed model), the weak-model note, and "Check at most every" (30 s–5
 min, default 90 s). There is no Save: each change that reads as valid

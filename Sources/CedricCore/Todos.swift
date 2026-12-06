@@ -14,7 +14,7 @@ public enum Todos {
         public var range: NSRange     // the tag in the text
     }
 
-    static let tag = try! NSRegularExpression(pattern: #"\b(TODO|FIXME|HACK|XXX)\b(?:\([^)\n]{0,40}\))?:?"#)
+    static let tag = try! NSRegularExpression(pattern: #"\b(TODO|FIXME|HACK|XXX)\b(?:\([^)\n\r\x{2028}\x{2029}\x{0085}]{0,40}\))?:?"#)
     static let commentLead = try! NSRegularExpression(pattern: #"(#|//|--|;|<!--|/\*|^\s*\*|^\s*[-*+]\s|^\s*\d+[.)]\s|^\s*)\s*$"#)
 
     public static let limit = 1000
@@ -47,7 +47,10 @@ public enum Todos {
                 }
             }
             let lineEnd = ns.lineRange(for: NSRange(location: r.location, length: 0))
-            var note = ns.substring(with: NSRange(location: NSMaxRange(m.range), length: NSMaxRange(lineEnd) - NSMaxRange(m.range)))
+            // Never negative: a regex match can't end past its line (NSString's lines
+            // break on \r, U+2028, U+2029 and U+0085 too), but a crash isn't the answer.
+            let noteStart = min(NSMaxRange(m.range), ns.length)
+            var note = ns.substring(with: NSRange(location: noteStart, length: max(0, NSMaxRange(lineEnd) - noteStart)))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             for close in ["-->", "*/"] where note.hasSuffix(close) { note = String(note.dropLast(close.count)).trimmingCharacters(in: .whitespaces) }
             out.append(Item(line: lineNo, tag: ns.substring(with: r), text: String(note.prefix(160)), range: r))

@@ -213,6 +213,9 @@ enum TestLaunch {
             return document
         }
         let url = docs.appendingPathComponent(name)
+        #if DEBUG
+        if let megabytes = bigFileMegabytes(arguments: args) { makeBigFile(at: url, megabytes: megabytes) }
+        #endif
         if !fm.fileExists(atPath: url.path), let sample {
             // Dated as the bundle's sample (as `copyItem` did), so the
             // recovery offer for this document is as it was.
@@ -223,6 +226,54 @@ enum TestLaunch {
         }
         return fm.fileExists(atPath: url.path) ? url : nil
     }
+
+    #if DEBUG
+    /// `-OwlinkMakeBigFile <megabytes>` (with `-OwlinkOpen <name>`): Documents/<name>
+    /// is made as that many megabytes of text if nothing is there (UI tests of
+    /// the big-file notice). Whatever is there already is never touched.
+    static func bigFileMegabytes(arguments args: [String]) -> Int? {
+        guard let i = args.firstIndex(of: "-OwlinkMakeBigFile"), i + 1 < args.count,
+              let n = Int(args[i + 1]), n > 0, n <= 2048 else { return nil }
+        return n
+    }
+
+    /// Text lines to `megabytes` MB (decimal), created with O_EXCL: never over an existing file.
+    @discardableResult
+    static func makeBigFile(at url: URL, megabytes: Int) -> Bool {
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var chunk = Data()
+        var n = 0
+        while chunk.count < 1_000_000 {
+            chunk.append(Data("line \(n): the quick brown owl jumps over the lazy dog, again and again\n".utf8))
+            n += 1
+        }
+        for _ in 0..<megabytes {
+            let ok = chunk.withUnsafeBytes { raw -> Bool in
+                var off = 0
+                while off < raw.count {
+                    let w = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
+                    if w <= 0 { return false }
+                    off += w
+                }
+                return true
+            }
+            if !ok { return false }
+        }
+        return true
+    }
+
+    /// `-OwlinkOpenPaceMs <ms>`: seconds a big file's read waits after each chunk, so a
+    /// UI test can see the notice and press Cancel mid-read. Debug builds only (like the
+    /// Mac's CEDRIC_OPEN_PACE_MS); zero in a release build.
+    static func openPace(arguments args: [String] = ProcessInfo.processInfo.arguments,
+                         enabled: Bool = TestLaunch.enabled) -> TimeInterval {
+        guard enabled, let i = args.firstIndex(of: "-OwlinkOpenPaceMs"), i + 1 < args.count,
+              let ms = Double(args[i + 1]), ms > 0 else { return 0 }
+        return ms / 1000
+    }
+    #endif
 
     /// Whether `-OwlinkFreshSample` has been acted on in this process.
     @MainActor private(set) static var freshSampleConsumed = false
@@ -702,7 +753,14 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             }
             return
         }
-        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true) { [weak self] outcome in
+        // A big file: a notice with progress and Cancel while it is read.
+        let sheet = OpenProgressSheet.make(for: url)
+        #if DEBUG
+        sheet?.progress.pauseAfterChunkForChecks = TestLaunch.openPace()
+        #endif
+        sheet?.show(over: self)
+        let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
+            if case .cancelled = outcome { finishReopen(false); return }
             guard let self else {
                 if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
                 finishReopen(false)
@@ -758,6 +816,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             self.present(nav, animated: true)
             finishReopen(true)
         }
+        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true, progress: sheet?.progress) { outcome in
+            if let sheet { sheet.close { afterOpen(outcome) } } else { afterOpen(outcome) }
+        }
     }
 
     private func alert(_ title: String, _ message: String?) {
@@ -787,6 +848,8 @@ enum DocumentOpening {
         case binary(plist: Bool)
         /// A linked note that is no longer the file it was checked to be.
         case refused(String)
+        /// Cancel was pressed while a big file was read: no document, nothing said.
+        case cancelled
         case failed
     }
 
@@ -812,11 +875,19 @@ enum DocumentOpening {
     /// file it was checked to be is refused, bytes that look binary are
     /// `.binary` when `offerBinary`. Nothing reads `url` a second time.
     static func open(_ url: URL, binaryOK: Bool, expecting: Beneath.FileID?, offerBinary: Bool = true,
-                     _ handOver: @escaping (Outcome) -> Void) {
+                     progress: LoadProgress? = nil, _ handOver: @escaping (Outcome) -> Void) {
         let done: (Outcome) -> Void = { outcomeForTests?(url, $0); handOver($0) }
         let doc = TextDocument.linkedNote(at: url, expecting: expecting)
         doc.openBinaryAnyway = binaryOK
+        doc.loadProgress = progress
         doc.open { ok in
+            // Cancel pressed: the read stopped, or finished a moment before
+            // it was seen. Either way no editor, and nothing is written.
+            if progress?.isCancelled == true {
+                if ok { doc.close(completionHandler: nil) }
+                done(.cancelled)
+                return
+            }
             if ok { done(.opened(doc)); return }
             // From the read the document made (for a linked note: the one
             // checked descriptor); the path is never read again here.
