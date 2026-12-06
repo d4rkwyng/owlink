@@ -108,4 +108,28 @@ import Testing
         let saved = try PlistFile.binaryData(fromXMLText: shown + "\n", original: (data, shown))
         #expect(try PlistFileTests.parse(saved).isEqual(PlistFileTests.parse(data)))
     }
+
+    /// The writer backstop: 2^63 and -0.0 saved into binary read back exactly.
+    @Test func guardWrittenBinaryReadsBackExactly() throws {
+        let text = Self.wrap("<dict>\n\t<key>big</key>\n\t<integer>9223372036854775808</integer>\n\t<key>z</key>\n\t<real>-0.0</real>\n</dict>")
+        let out = try PlistFile.binaryData(fromXMLText: text)
+        let back = try PropertyListSerialization.propertyList(from: out, options: [], format: nil) as? [String: Any]
+        let big = try #require(back?["big"] as? NSNumber)
+        #expect(big.stringValue == "9223372036854775808")
+        let z = try #require(back?["z"] as? NSNumber)
+        #expect(z.doubleValue.bitPattern == (-0.0 as Double).bitPattern)
+    }
+
+    /// The writer backstop refuses bytes that don't read back as the text says.
+    @Test func writerBackstopRefusesAMismatchingReread() throws {
+        let expected = try PlistExact.expected(fromXML: Data(Self.wrap("<dict>\n\t<key>z</key>\n\t<real>-0.0</real>\n</dict>").utf8))
+        let wrong = try PropertyListSerialization.data(fromPropertyList: ["z": 0.0], format: .binary, options: 0)
+        var message = ""
+        do { try PlistFile.requireWritten(wrong, matches: expected) } catch let f as PlistFile.Failure { message = f.message }
+        #expect(message.contains("save this exactly as written (root › z)"), "message: \(message)")
+        let garbage = Data("bplist00 not really".utf8)
+        message = ""
+        do { try PlistFile.requireWritten(garbage, matches: expected) } catch let f as PlistFile.Failure { message = f.message }
+        #expect(message.contains("save this exactly as written (root)"), "message: \(message)")
+    }
 }

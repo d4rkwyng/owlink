@@ -81,12 +81,34 @@ public enum PlistFile {
         guard format == .xml else {
             throw Failure(message: String(localized: "This must be an XML property list (it starts with <?xml …>), so nothing was written and the file is unchanged."))
         }
-        try requireExact(text, object: object)
+        let expected = try requireExact(text, object: object)
+        let out: Data
         do {
-            return try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
+            out = try PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0)
         } catch {
             throw Failure(message: String(localized: "This property list can’t be saved in binary form, so nothing was written and the file is unchanged. \(detail(error).trimmingCharacters(in: .whitespaces))"))
         }
+        try requireWritten(out, matches: expected)
+        return out
+    }
+
+    /// Backstop on the writer: the binary bytes about to be written must read
+    /// back as exactly the values the text says (an integer past Int64.max,
+    /// -0.0), or nothing is written.
+    static func requireWritten(_ out: Data, matches expected: PlistExact.Node) throws {
+        var format = PropertyListSerialization.PropertyListFormat.binary
+        let path: [String]?
+        if let back = try? PropertyListSerialization.propertyList(from: out, options: [], format: &format),
+           format == .binary, let node = try? PlistExact.node(of: back) {
+            path = PlistExact.firstDifference(expected, node)
+        } else {
+            path = ["root"]
+        }
+        if let path { throw refuseInexact(PlistExact.describe(path)) }
+    }
+
+    private static func refuseInexact(_ what: String) -> Failure {
+        Failure(message: String(localized: "Owlink can’t save this exactly as written (\(what)), so nothing was written and the file is unchanged."))
     }
 
     /// Whether anything but white space or comments follows the first
@@ -99,10 +121,8 @@ public enum PlistFile {
 
     /// Refuses text Foundation read differently from what it says (see PlistExact):
     /// the file is never changed by a normalization nobody asked for.
-    private static func requireExact(_ text: String, object: Any) throws {
-        func refuse(_ what: String) -> Failure {
-            Failure(message: String(localized: "Owlink can’t save this exactly as written (\(what)), so nothing was written and the file is unchanged."))
-        }
+    private static func requireExact(_ text: String, object: Any) throws -> PlistExact.Node {
+        let refuse = refuseInexact
         if let enc = PlistExact.declaredEncoding(text), enc.uppercased() != "UTF-8" {
             throw refuse(String(localized: "the XML declares encoding \(enc), not UTF-8"))
         }
@@ -111,6 +131,7 @@ public enum PlistFile {
             if let diff = PlistExact.firstDifference(expected, try PlistExact.node(of: object)) {
                 throw refuse(PlistExact.describe(diff))
             }
+            return expected
         } catch let m as PlistExact.Mismatch {
             throw refuse(PlistExact.describe(m.path))
         }
