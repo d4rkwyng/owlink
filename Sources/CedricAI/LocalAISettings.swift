@@ -70,7 +70,86 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         backend.usesServer && automaticChecks && !acknowledged
     }
 
+    /// The first notice's approval (version 1): a Bool saved after the old "visible text"
+    /// notice. It is never read as approval any more (see `serverConsentVersionKey`).
     public static let serverAutomaticChecksAcknowledgedKey = "CedricServerAutomaticChecksAcknowledged"
+
+    /// The version of the automatic-checks notice the user confirmed, an Int
+    /// (absent = never). Version 2 is the wording that says what is really
+    /// sent: the text around the viewport, or a short document whole.
+    public static let serverConsentVersionKey = "CedricServerAutomaticChecksConsentVersion"
+    /// Bump when the notice's meaning changes; every older approval then
+    /// stops counting until it is confirmed again.
+    public static let currentServerConsentVersion = 2
+
+    /// Whether the stored approval is for the current notice. The old Bool
+    /// key (version 1) and an unreadable value both count as not approved.
+    public static func hasCurrentServerConsent(in defaults: UserDefaults) -> Bool {
+        defaults.integer(forKey: serverConsentVersionKey) >= currentServerConsentVersion
+    }
+
+    /// Records approval of the current notice.
+    public static func recordServerConsent(in defaults: UserDefaults) {
+        defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
+    }
+
+    // MARK: One-time re-consent prompt
+
+    /// The notice version the one-time re-consent prompt was last shown for
+    /// (an Int; absent = never). "Not now" stores the current version here
+    /// so the prompt never comes back for it.
+    public static let reconsentPromptShownVersionKey = "CedricServerAutomaticChecksConsentPromptShownVersion"
+
+    /// Whether an automatic check that is about to send to a server must
+    /// first show the one-time re-consent prompt: the saved settings have
+    /// the AI and automatic checks on for a server (so they were on under
+    /// the old notice, whose approval no longer counts), the current notice
+    /// is not approved, and the prompt has not been shown for it. A fresh
+    /// install never has automatic checks on for a server, so it never asks.
+    public static func reconsentPromptNeeded(in defaults: UserDefaults) -> Bool {
+        guard !hasCurrentServerConsent(in: defaults),
+              defaults.integer(forKey: reconsentPromptShownVersionKey) < currentServerConsentVersion else { return false }
+        let saved = load(from: defaults, defaultBackend: .builtIn)
+        return saved.enabled && saved.backend.usesServer && saved.automaticChecks
+    }
+
+    /// "Not now": the prompt is spent for this notice version, and automatic
+    /// checks are saved as off (turning them on again in Settings shows the
+    /// Settings notice, as before).
+    public static func declineReconsent(in defaults: UserDefaults) {
+        var saved = load(from: defaults, defaultBackend: .builtIn)
+        saved.automaticChecks = false
+        saved.save(to: defaults)
+        defaults.set(currentServerConsentVersion, forKey: reconsentPromptShownVersionKey)
+    }
+
+    // MARK: Notice wording (shared by the Settings dialog and the prompt, Mac and iOS)
+
+    /// "LM Studio at host", "Ollama at host" or "the server at host"; nil for
+    /// engines without a server.
+    public var consentServerName: String? {
+        let host = baseURL.host ?? baseURL.absoluteString
+        switch backend {
+        case .lmStudio: return String(localized: "LM Studio at \(host)")
+        case .ollama: return String(localized: "Ollama at \(host)")
+        case .custom: return String(localized: "the server at \(host)")
+        case .builtIn, .apple: return nil
+        }
+    }
+
+    public static func consentTitle(server: String) -> String {
+        String(localized: "Allow automatic checks to send text to \(server)?")
+    }
+
+    public static func consentMessage(server: String) -> String {
+        String(localized: "While automatic checks are on, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to \(server) for automatic checks and automatic AI grammar. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
+    }
+
+    /// Added under the notice in the one-time prompt. `settingsPath` is where
+    /// the checkbox is: "Settings › Cedric" on the Mac, "Settings › Cedric AI" on iOS.
+    public static func reconsentNote(settingsPath: String) -> String {
+        String(localized: "You had automatic checks on before this notice was reworded, so they are paused until you confirm. Not now leaves them off; turn them on again in \(settingsPath), under “Check automatically”.")
+    }
 
     /// Leaves unacknowledged automatic server checks off without changing saved settings.
     public func applyingServerAutomaticAcknowledgement(_ acknowledged: Bool) -> LocalAISettings {
@@ -148,6 +227,41 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
+
+/// The one-time re-consent prompt ignores input for its first second, so a
+/// key pressed while typing (a space) when it appears can't answer it. The
+/// Mac sheet and the iOS alert keep their buttons disabled for `inputDelay`
+/// (Not now keeps the focus; it is the safe answer), and every answer goes
+/// through `respond`, which refuses one that arrives sooner.
+public struct ReconsentSheetGate: Sendable {
+    public static let inputDelay: TimeInterval = 1.0
+
+    public enum Choice: Sendable { case confirm, notNow }
+    public enum Outcome: Sendable, Equatable { case ignored, confirmed, declined }
+
+    public let shownAt: TimeInterval
+
+    public init(shownAt: TimeInterval = ProcessInfo.processInfo.systemUptime) { self.shownAt = shownAt }
+
+    public func acceptsInput(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        now - shownAt >= Self.inputDelay
+    }
+
+    /// Applies the answer and records it, or ignores it (nothing recorded,
+    /// the prompt stays due) if it came inside the input delay.
+    public func respond(_ choice: Choice, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                        in defaults: UserDefaults) -> Outcome {
+        guard acceptsInput(at: now) else { return .ignored }
+        switch choice {
+        case .confirm:
+            LocalAISettings.recordServerConsent(in: defaults)
+            return .confirmed
+        case .notNow:
+            LocalAISettings.declineReconsent(in: defaults)
+            return .declined
         }
     }
 }
@@ -304,9 +418,9 @@ extension LocalAISettings.Backend {
 
 extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
-    public static let privacyNote = "Sends only the visible text (up to 8 KB) to the address above. Never the cloud."
+    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
     /// The same promise for engines without an address.
-    public static let privacyNoteOnDevice = "Uses only the visible text (up to 8 KB), on this Mac. Never the cloud."
+    public static let privacyNoteOnDevice = "Uses only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name, on this Mac. Never the cloud."
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."
     /// The interval menu, in seconds (default 90).

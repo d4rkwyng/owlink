@@ -140,7 +140,7 @@ public struct BuiltInHintProvider: OwlHintProvider, OwlAutomaticGate, OwlPreload
             let result = try await host.generate(modelAt: path, request)
             try Task.checkCancellation()
             let hints = HintPrompt.parse(result.content, text: text, source: name, language: context.language,
-                                     wholeDocument: context.isWholeDocument)
+                                     wholeDocument: HintPrompt.sentIsWhole(context, text: text))
             AILog.logger.info("""
                 owl-ai ok engine=builtin model=\(model.id, privacy: .public) gen=\(context.editGeneration) \
                 promptTokens=\(result.promptTokens) completionTokens=\(result.completionTokens) \

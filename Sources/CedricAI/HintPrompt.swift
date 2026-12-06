@@ -42,6 +42,13 @@ public enum HintPrompt {
         return out
     }
 
+    /// Whether the text that goes out is the whole document: the context is
+    /// the whole document AND nothing was cut by the byte cap. Passed to
+    /// `parse` so a hint is judged against what the model actually saw.
+    public static func sentIsWhole(_ context: OwlContext, text: String) -> Bool {
+        context.isWholeDocument && text.utf8.count == context.text.utf8.count
+    }
+
     /// The code-hints prompt (`OwlPrompts`: the owl's persona + the task).
     static var system: String { OwlPrompts.system(for: .codeHints) }
 
