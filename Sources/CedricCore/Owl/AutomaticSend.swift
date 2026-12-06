@@ -24,7 +24,8 @@ public final class AutomaticSend: @unchecked Sendable {
     private var grammarNever = false
     private var hintsOff = Set<UUID>()
     private var automaticOn = true
-    private var grammarProseOn: @Sendable () -> Bool = { true }
+    // Fail-closed: an owner must wire setGrammarProseOn; OwlHub does so in its init.
+    private var grammarProseOn: @Sendable () -> Bool = { false }
 
     public init(clock: @escaping () -> Date = { Date() }) {
         self.clock = clock
@@ -47,7 +48,7 @@ public final class AutomaticSend: @unchecked Sendable {
         lock.withLock { if off { hintsOff.insert(document) } else { hintsOff.remove(document) } }
     }
     public func setAutomaticOn(_ on: Bool) { lock.withLock { automaticOn = on } }
-    /// Where "Check grammar in prose" is read from (default: always on). The app wires it once,
+    /// Where "Check grammar in prose" is read from (default: off until wired). The app wires it once,
     /// to the live setting; `grammarAllowed` calls it when the request is about to go out, so
     /// no copy of the value can go stale. Must be safe to call from any thread.
     public func setGrammarProseOn(_ read: @escaping @Sendable () -> Bool) { lock.withLock { grammarProseOn = read } }

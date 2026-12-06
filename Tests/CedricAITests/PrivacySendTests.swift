@@ -98,6 +98,19 @@ import CedricCore
         #expect(send.grammarAllowed(for: doc), "key written back to true directly")
     }
 
+    /// GUARD (HK-47 2026-12-06): an AutomaticSend nobody wired refuses grammar (fail-closed) and
+    /// still allows a non-grammar hint: the default touches the grammar pass alone.
+    @Test func anUnwiredAutomaticSendRefusesGrammar() {
+        let send = AutomaticSend()
+        let doc = UUID()
+        #expect(send.allowed(for: doc), "automatic on, no Quiet, no exclusions: a non-grammar hint is allowed")
+        #expect(!send.grammarAllowed(for: doc) && !send.grammarAllowed())
+        #expect(!send.mayStart(userAsked: false, document: doc))
+        #expect(send.sendGate(userAsked: false, document: doc)?() == false)
+        #expect(send.mayStart(userAsked: true, document: doc), "asked for: never gated")
+        #expect(send.sendGate(userAsked: true, document: doc) == nil)
+    }
+
     // MARK: astra-572
 
     private final class Rig: @unchecked Sendable {

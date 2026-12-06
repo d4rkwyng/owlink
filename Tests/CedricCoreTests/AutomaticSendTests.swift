@@ -18,6 +18,7 @@ import Testing
 
     @Test func neverHintsOffHereAndAutomaticOffEachBlock() {
         let g = AutomaticSend()
+        g.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         let a = UUID(), b = UUID()
         g.setHintsOff(a, true)
         #expect(!g.allowed(for: a))
@@ -40,6 +41,7 @@ import Testing
         final class Now: @unchecked Sendable { var d = Date(timeIntervalSince1970: 2_000_000) }
         let now = Now()
         let c = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults, clock: { now.d })
+        c.automaticSend.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         #expect(c.automaticSend.allowed())
         c.quiet(for: 3600)
         #expect(c.isQuiet && !c.automaticSend.allowed(), "Quiet for 1 Hour must close the automatic-send gate")
@@ -55,6 +57,7 @@ import Testing
         // A saved Never is honoured by a coordinator made later.
         c.neverShowAgain(GrammarMap.globalID)
         let later = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
+        later.automaticSend.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         #expect(!later.automaticSend.grammarAllowed())
     }
 }
