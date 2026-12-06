@@ -59,7 +59,10 @@ public enum PlistFile {
     /// changed nothing changes no byte; Foundation orders a dictionary's
     /// keys differently from run to run).
     public static func binaryData(fromXMLText text: String, original: (data: Data, text: String)? = nil) throws -> Data {
-        if let original, original.text == text { return original.data }
+        // Byte-for-byte, not String ==: that is canonical equivalence, so an
+        // edit from é (U+00E9) to e + U+0301 would count as no change and
+        // the file would keep the old bytes.
+        if let original, original.text.utf8.elementsEqual(text.utf8) { return original.data }
         // Foundation's parser stops at </plist> and ignores whatever follows,
         // so typed-in junk would be dropped on save without a word.
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
