@@ -246,6 +246,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var readOnlyEditingAllowed = false
     /// Its bar, built when first needed.
     var readOnlyBar: NoticeBar?
+    /// "Follow stopped: …" (EditorTools.swift), and what a change of the file's URL means now:
+    /// a Save As sets it while it writes; otherwise a rename or move.
+    var followStoppedBar: NoticeBar?
+    var followURLChange: FollowStop = .movedOrRenamed
     /// "This file isn’t valid UTF-8…" and "mixed line endings" (FileNotices.swift).
     var encodingBar: NoticeBar?
     var lineEndingBar: NoticeBar?
@@ -1231,7 +1235,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             if doc.encodingGuessed { keepGuessedEncoding() }
             return
         }
-        enforceFollowRule(encoding: enc)
+        enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
         if !TextCodec.canEncode(textView.string, as: enc) {
             let a = NSAlert()
             a.messageText = String(localized: "Some characters can’t be represented in \(enc.displayName).")
@@ -1380,6 +1384,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     static var checkSaveAsURL: URL?
 
     func write(to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil, confirmedReplace: Bool = false) -> Bool {
+        followURLChange = .savedElsewhere
+        defer { followURLChange = .movedOrRenamed }
         do {
             try doc.write(textView.string, to: url, expecting: expecting, seen: seen, confirmedReplace: confirmedReplace)
         } catch {

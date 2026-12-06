@@ -99,3 +99,30 @@ import Testing
         #expect(f.events.all.count == n, "after Stop Follow nothing more arrives")
     }
 }
+
+/// The notice that says why Follow stopped: a silent stop looks like Follow broke.
+@Suite struct FollowStopNoticeTests {
+    @Test func fixEachChangeGivesItsMessage() throws {
+        let f = try FollowBasisTests.fixture("one\n")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        var url = f.tail.basis; url.url = f.dir.appendingPathComponent("other.txt")
+        #expect(f.tail.stopReason(for: url, urlChange: .savedElsewhere) == .savedElsewhere)
+        #expect(f.tail.stopReason(for: url) == .movedOrRenamed)
+        var enc = f.tail.basis; enc.encoding = .latin1
+        #expect(f.tail.stopReason(for: enc) == .reopenedInEncoding)
+        #expect(f.tail.stopReason(for: enc, encodingChange: .encodingChanged) == .encodingChanged)
+        var ed = f.tail.basis; ed.editable = true
+        #expect(f.tail.stopReason(for: ed) == .madeEditable)
+        #expect(FollowStop.savedElsewhere.message == "Follow stopped: the file was saved elsewhere.")
+        #expect(FollowStop.movedOrRenamed.message == "Follow stopped: the file was moved or renamed.")
+        #expect(FollowStop.reopenedInEncoding.message == "Follow stopped: the file was reopened in another encoding.")
+        #expect(FollowStop.madeEditable.message == "Follow stopped: the tab was made editable.")
+    }
+
+    @Test func guardAnUnchangedBasisGivesNoMessage() throws {
+        let f = try FollowBasisTests.fixture("one\n")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        #expect(f.tail.stopReason(for: f.tail.basis) == nil)
+        #expect(f.tail.stopReason(for: FollowBasis(url: f.url, encoding: .utf8BOM, editable: false)) == nil)
+    }
+}
