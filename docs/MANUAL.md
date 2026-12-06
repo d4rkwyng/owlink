@@ -732,7 +732,7 @@ like "the" and "and", sentence punctuation, few symbols, few lines that
 look like code, config, a log or a CSV row; Markdown's code, front
 matter, tables, inline code and URLs are left out). A short bullet list
 such as a shopping list doesn't count; a list of whole sentences does.
-After typing pauses the text around what you are looking at (at most 8 KB; a short document whole) is checked in the
+After typing pauses the text around what you are looking at, and the file's name, (at most 8 KB; a short document whole) is checked in the
 background, in the checker's language (yours, or detected if you have
 "Automatic by Language"); findings get a green dotted underline, and a
 right-click on one shows the checker's note and its suggestion (Change
@@ -1281,8 +1281,8 @@ size; pick one that isn't downloaded yet and the button beside the menu
 downloads it, while the model in use stays as it was. The (i) button
 shows the model's details and license. Automatic checks (and automatic AI grammar) are **off** by
 default for LM Studio, Ollama and custom servers. The first time you
-enable them, Cedric explains that the text around what you're looking at
-(up to 8 KB; a short document is sent whole) goes to the named server
+enable them, Cedric explains that the text around what you're looking at,
+and the file's name, (up to 8 KB; a short document is sent whole) goes to the named server
 on your local network, not the cloud. If they were already on for a
 server, they stay off until that notice is confirmed again (the notice
 was reworded, so earlier confirmations no longer count). The first time

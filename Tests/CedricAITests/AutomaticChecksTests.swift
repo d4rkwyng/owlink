@@ -226,7 +226,7 @@ import CedricCore
     @Test func theSharedNoticeWordingIsExactAndThePromptNamesTheSettingsPath() {
         let server = "Ollama at 192.168.1.20"
         #expect(LocalAISettings.consentTitle(server: server) == "Allow automatic checks to send text to Ollama at 192.168.1.20?")
-        #expect(LocalAISettings.consentMessage(server: server) == "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to Ollama at 192.168.1.20 for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        #expect(LocalAISettings.consentMessage(server: server) == "When you pause typing, Cedric will send the text around what you're looking at, and the file's name, (up to 8 KB; a short document is sent whole) to Ollama at 192.168.1.20 for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
         #expect(LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric").contains("Settings › Cedric"))
         let s = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://10.0.0.5:1234/v1"))
         #expect(s.consentServerName == "the server at 10.0.0.5")

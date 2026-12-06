@@ -142,7 +142,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     }
 
     public static func consentMessage(server: String) -> String {
-        String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        String(localized: "When you pause typing, Cedric will send the text around what you're looking at, and the file's name, (up to 8 KB; a short document is sent whole) to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
     }
 
     /// Added under the notice in the one-time prompt. `settingsPath` is where
@@ -418,9 +418,9 @@ extension LocalAISettings.Backend {
 
 extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
-    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) to the address above. Never the cloud."
+    public static let privacyNote = "Sends only the text around what you're looking at, and the file's name, (up to 8 KB; a short document is sent whole) to the address above. Never the cloud."
     /// The same promise for engines without an address.
-    public static let privacyNoteOnDevice = "Uses only the text around what you're looking at (up to 8 KB; a short document is used whole), on this Mac. Never the cloud."
+    public static let privacyNoteOnDevice = "Uses only the text around what you're looking at, and the file's name, (up to 8 KB; a short document is used whole), on this Mac. Never the cloud."
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."
     /// The interval menu, in seconds (default 90).

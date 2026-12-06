@@ -38,7 +38,7 @@ import Testing
     }
 
     // Automatic CHECKS send text whether or not automatic grammar is on.
-    private let around = "the text around what you're looking at (up to 8 KB; a short document is sent whole)"
+    private let around = "the text around what you're looking at, and the file's name, (up to 8 KB; a short document is sent whole)"
 
     @Test func serverChecksOnGrammarOffSaysSoAndNotOnlyWhenYouAsk() {
         let w = AIPrivacyWording(engine: .server(host: "studio.local"), autoChecks: true, autoGrammar: false)
