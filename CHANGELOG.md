@@ -6,6 +6,11 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Fixed
+- **On the Mac, turning off "Check grammar in prose" now stops the automatic AI grammar check even when it is already under way.** The setting was read when the check started but not again when the request went out, so if you turned it off while the check was still getting ready (it can wait on the AI server's model list), the prose could still be sent to your AI server. The check now asks the setting again right before it sends.
+- **On the Mac, a hint request that your AI server rejects (HTTP 400) is no longer sent a second time after Quiet for 1 Hour, Never or "Not in This File" has begun.** The request is retried once without the response format; that retry did not ask those choices again, so it could still send the same text after you had stopped automatic sends. It now asks again and sends nothing if the answer is no.
+- **On the Mac, Resume Hints (after Quiet for 1 Hour) could still send text you had deleted during Quiet.** A hint already waiting when Quiet began kept the text it was queued with; if Quiet ended before that wait did, it could send that older text to your AI server. Starting Quiet now drops what the AI hints were holding, and Resume Hints hands each open tab's current text over again.
+
 ## [0.7.1] - 2026-12-06
 
 ### Added

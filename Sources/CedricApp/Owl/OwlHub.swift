@@ -49,6 +49,7 @@ final class OwlHub {
             MainActor.assumeIsolated { OwlHub.shared.builtInModelUnhealthy(seconds: seconds) }
         }
         ai.isQuiet = { [send = coordinator.automaticSend] in send.isQuiet() }
+        coordinator.automaticSend.setGrammarProseOn(Settings.shared.checkGrammar)
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }
         ai.onHints = { [weak self] ctx, hints in self?.presentAI(hints, context: ctx) }
         ai.onStateChange = { [weak self] in self?.applySource() }
@@ -164,6 +165,11 @@ final class OwlHub {
         // Automatic checks off (Intel's default), or the document over the
         // auto-review cap: nothing is fed, no context is built, except
         // while an asked-for check runs for this tab (an edit cancels it).
+        queueAIContext(tab)
+    }
+
+    /// Queues `tab`'s current context for the feed timer, if the AI may see it now.
+    private func queueAIContext(_ tab: EditorWindowController) {
         guard ai.isActive, ai.wantsContext(for: tab.doc.id), !ai.isPaused, !coordinator.automaticSend.isQuiet(), enabled, tab.owl != nil, !tab.owlIdleForSpeed else { return }
         aiPending[tab.doc.id] = WeakTab(tab: tab)
         guard aiFeedTimer?.isValid != true else { return }
@@ -270,6 +276,7 @@ final class OwlHub {
     /// context already waiting for the feed timer is dropped.
     func startQuiet(for seconds: TimeInterval) {
         coordinator.quiet(for: seconds)
+        ai.quietBegan()
         aiPending = [:]
         aiFeedTimer?.invalidate()
         aiFeedTimer = nil
@@ -280,6 +287,8 @@ final class OwlHub {
         queryTimer?.invalidate()
         queryTimer = nil
         schedule()
+        // The scheduler dropped its contexts when Quiet began: feed every open tab's current one.
+        for tab in tabs { queueAIContext(tab) }
     }
 
     /// One timer at the coordinator's due date. Typing doesn't move it: when

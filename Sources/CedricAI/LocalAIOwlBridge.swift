@@ -300,6 +300,12 @@ public final class LocalAIOwlBridge {
         Task { await s.contextChanged(context) }
     }
 
+    /// Quiet began: the scheduler drops the contexts and timers it holds (`OwlScheduler.quietBegan`).
+    public func quietBegan() {
+        guard let s = scheduler else { return }
+        Task { await s.quietBegan() }
+    }
+
     /// Whether the editor should pass this document's edits and scrolls
     /// on: always with automatic checks, else only while an asked-for
     /// check runs for it. A document over the auto-review cap only while

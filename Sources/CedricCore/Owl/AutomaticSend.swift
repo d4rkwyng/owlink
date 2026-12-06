@@ -11,8 +11,8 @@ import Foundation
 /// - "Not in This File" for that document.
 ///
 /// "Don't show this again" for grammar hints (`grammarNever`) is NOT part of
-/// `allowed`: it concerns the grammar pass only (`grammarAllowed`), not the
-/// scheduler's other hints.
+/// `allowed`: it and "Check grammar in prose" concern the grammar pass only
+/// (`grammarAllowed`), not the scheduler's other hints.
 ///
 /// A request the user asked for (Ask AI Now, Check Grammar with Cedric,
 /// Ask) does not consult it. Thread-safe: the scheduler's actor reads it
@@ -24,6 +24,7 @@ public final class AutomaticSend: @unchecked Sendable {
     private var grammarNever = false
     private var hintsOff = Set<UUID>()
     private var automaticOn = true
+    private var grammarProseOn = true
 
     public init(clock: @escaping () -> Date = { Date() }) {
         self.clock = clock
@@ -46,6 +47,9 @@ public final class AutomaticSend: @unchecked Sendable {
         lock.withLock { if off { hintsOff.insert(document) } else { hintsOff.remove(document) } }
     }
     public func setAutomaticOn(_ on: Bool) { lock.withLock { automaticOn = on } }
+    /// Settings › "Check grammar in prose". The app sets it at launch and on every change; the
+    /// automatic grammar pass asks it (`grammarAllowed`) when the request is about to go out.
+    public func setGrammarProseOn(_ on: Bool) { lock.withLock { grammarProseOn = on } }
 
     /// For an automatic pass about to start: the user asking always may.
     public func mayStart(userAsked: Bool, document: UUID) -> Bool {
@@ -73,9 +77,10 @@ public final class AutomaticSend: @unchecked Sendable {
         }
     }
 
-    /// `allowed`, and the grammar hint's own "Don't show this again" is not on.
-    /// Only the automatic grammar pass asks this; the scheduler asks `allowed`.
+    /// `allowed`, "Check grammar in prose" is on, and the grammar hint's own
+    /// "Don't show this again" is not on. Only the automatic grammar pass asks
+    /// this; the scheduler asks `allowed`.
     public func grammarAllowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
-        allowed(for: document, now: now) && !lock.withLock { grammarNever }
+        allowed(for: document, now: now) && lock.withLock { grammarProseOn && !grammarNever }
     }
 }

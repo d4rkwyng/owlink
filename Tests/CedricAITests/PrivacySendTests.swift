@@ -1,0 +1,210 @@
+import Foundation
+import Testing
+@testable import CedricAI
+import CedricCore
+
+/// 0.7.2 privacy batch: astra-571 (grammar send gate reads "Check grammar in prose"),
+/// astra-572 (the HTTP 400 retry asks the gate again), astra-573 (Quiet drops the
+/// scheduler's pre-Quiet context and timer, so Resume never sends text from before Quiet).
+@Suite struct PrivacySendTests {
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func hit() { lock.withLock { n += 1 } }
+        var count: Int { lock.withLock { n } }
+    }
+
+    private struct CountingEngine: OwlChatEngine {
+        let counter: Counter
+        var contextBudget: Int { 100_000 }
+        var title: String { "Counting" }
+        var scoreKey: String { "counting" }
+        func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            counter.hit()
+            return .answer(#"{"issues":[]}"#)
+        }
+    }
+
+    // MARK: astra-571
+
+    /// FIX: the switch is turned off after the gate was built (the pass is awaiting model
+    /// discovery), before the request goes out.
+    @Test func turningGrammarOffWhileThePassIsPreparedSendsNothing() async throws {
+        let send = AutomaticSend()
+        let doc = UUID()
+        let gate = send.sendGate(userAsked: false, document: doc)
+        #expect(send.mayStart(userAsked: false, document: doc))
+        send.setGrammarProseOn(false)
+        let c = Counter()
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c), sendAllowed: gate)
+        #expect(c.count == 0, "Check grammar in prose is off: the engine was called \(c.count) time(s)")
+        #expect(!send.grammarAllowed(for: doc))
+        #expect(!send.mayStart(userAsked: false, document: doc))
+    }
+
+    /// GUARD: with the switch on (the default) an automatic pass sends; a pass the user asked for
+    /// sends even with it off; turning it back on lets the automatic pass send again.
+    @Test func grammarSwitchOnSendsAndAskedForAlwaysSends() async throws {
+        let send = AutomaticSend()
+        let doc = UUID()
+        let c = Counter()
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
+                                      sendAllowed: send.sendGate(userAsked: false, document: doc))
+        #expect(c.count == 1, "switch on (default): an automatic pass sends")
+        send.setGrammarProseOn(false)
+        #expect(send.sendGate(userAsked: true, document: doc) == nil)
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
+                                      sendAllowed: send.sendGate(userAsked: true, document: doc))
+        #expect(c.count == 2, "asked for: sends with the switch off")
+        send.setGrammarProseOn(true)
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c),
+                                      sendAllowed: send.sendGate(userAsked: false, document: doc))
+        #expect(c.count == 3)
+        #expect(send.allowed(for: doc), "the scheduler's gate is not affected by the grammar switch")
+        send.setGrammarProseOn(false)
+        #expect(send.allowed(for: doc), "the scheduler's hints don't depend on the grammar switch")
+    }
+
+    // MARK: astra-572
+
+    private final class Rig: @unchecked Sendable {
+        let clock = FakeClock()
+        let power = FakePower()
+        let send = AutomaticSend()
+        let server = StubServer()
+        let scheduler: OwlScheduler
+        let flipQuietOnFirstRequest: Bool
+
+        init(flipQuietOnFirstRequest: Bool) {
+            self.flipQuietOnFirstRequest = flipQuietOnFirstRequest
+            let send = self.send
+            server.route("/v1/chat/completions") { _, body in
+                let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
+                if obj?["response_format"] != nil {
+                    if flipQuietOnFirstRequest { send.setQuiet(until: Date().addingTimeInterval(3600)) }
+                    return .init(status: 400, body: Data())
+                }
+                return .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
+            }
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
+            scheduler = OwlScheduler(provider: provider, config: .init(), clock: clock, power: power,
+                                     sendAllowed: { send.allowed(for: $0) }, deliver: { _, _ in })
+        }
+    }
+
+    /// FIX: Quiet begins while the first POST is in flight; that POST gets a 400. The retry
+    /// without the schema must not go out.
+    @Test(.timeLimit(.minutes(1))) func quietBeginningDuringTheFirstPostStopsThe400Retry() async throws {
+        let rig = Rig(flipQuietOnFirstRequest: true)
+        await rig.scheduler.contextChanged(context(gen: 1))
+        _ = await eventually { rig.clock.pendingSleepers >= 1 }
+        rig.clock.advance(5)
+        _ = await eventually { rig.server.recorded.count >= 1 }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let posts = rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count
+        #expect(posts == 1, "Quiet began after the first POST: \(posts) POSTs reached the server")
+    }
+
+    /// GUARD: with Quiet still off the 400 retry still goes out (the schema fallback works).
+    @Test(.timeLimit(.minutes(1))) func the400RetryStillGoesOutWhenNothingSaysNo() async throws {
+        let rig = Rig(flipQuietOnFirstRequest: false)
+        await rig.scheduler.contextChanged(context(gen: 1))
+        _ = await eventually { rig.clock.pendingSleepers >= 1 }
+        rig.clock.advance(5)
+        #expect(await eventually { rig.server.recorded.count >= 2 })
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count == 2)
+    }
+
+    // MARK: astra-573
+
+    private struct SchedRig {
+        let clock = FakeClock()
+        let power = FakePower()
+        let provider = FakeProvider()
+        let send = AutomaticSend()
+        let scheduler: OwlScheduler
+        init() {
+            let send = self.send
+            scheduler = OwlScheduler(provider: provider, config: .init(), clock: clock, power: power,
+                                     sendAllowed: { send.allowed(for: $0) }, deliver: { _, _ in })
+        }
+        func quietHour() { send.setQuiet(until: Date().addingTimeInterval(3600)) }
+        /// Advance the fake clock once a timer is waiting on it.
+        func advance(_ dt: TimeInterval) async {
+            _ = await eventually { clock.pendingSleepers >= 1 }
+            clock.advance(dt)
+            await Task.yield()
+        }
+    }
+
+    /// FIX: a hint timer is pending with the pre-Quiet text, Quiet starts (the text is then
+    /// deleted, which the hub never feeds), Quiet ends. The timer must not send the old text.
+    @Test func aTimerPendingBeforeQuietNeverSendsThePreQuietTextAfterResume() async {
+        let rig = SchedRig()
+        let doc = UUID()
+        await rig.scheduler.contextChanged(context("let value = items.count + 1", gen: 1, doc: doc))
+        #expect(await eventually { rig.clock.pendingSleepers == 1 }, "queued: the timer is waiting")
+        rig.quietHour()
+        await rig.scheduler.quietBegan()
+        rig.send.setQuiet(until: nil)   // Resume Hints
+        rig.clock.advance(5)
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        #expect(rig.provider.calls.isEmpty, "the pre-Quiet context was sent after Resume: \(rig.provider.calls)")
+        #expect(await rig.scheduler.requestCount == 0)
+    }
+
+    /// FIX (same root): even a gate that is open must not fire a stale document.
+    @Test func aStaleDocumentIsNotFireableUntilFedAgain() async {
+        let rig = SchedRig()
+        let doc = UUID()
+        await rig.scheduler.contextChanged(context("let value = items.count + 1", gen: 1, doc: doc))
+        await rig.scheduler.quietBegan()
+        rig.clock.advance(10)
+        #expect(await rig.scheduler.gate(for: doc) != .fire)
+        let r = await rig.scheduler.timerFired(doc)
+        #expect(r != .fire)
+        #expect(rig.provider.calls.isEmpty)
+    }
+
+    /// GUARD: after Resume the re-fed current context is what gets sent, and only it.
+    @Test func afterResumeTheRefedCurrentContextIsTheOneSent() async {
+        let rig = SchedRig()
+        let doc = UUID()
+        await rig.scheduler.contextChanged(context("let value = items.count + 1", gen: 1, doc: doc))
+        rig.quietHour()
+        await rig.scheduler.quietBegan()
+        rig.send.setQuiet(until: nil)
+        await rig.scheduler.contextChanged(context("let other = items.count + 2", gen: 2, doc: doc))
+        await rig.advance(5)
+        #expect(await eventually { rig.provider.calls == [2] }, "after Resume: \(rig.provider.calls)")
+    }
+
+    /// GUARD: Quiet that never happened leaves a pending timer alone.
+    @Test func withoutQuietAPendingTimerStillSends() async {
+        let rig = SchedRig()
+        await rig.scheduler.contextChanged(context(gen: 1))
+        #expect(await eventually { rig.clock.pendingSleepers == 1 })
+        rig.clock.advance(5)
+        #expect(await eventually { rig.provider.calls == [1] })
+    }
+
+    /// GUARD: re-feeding the same, unchanged generation after Resume does not resend text already asked.
+    @Test func resumeWithUnchangedTextDoesNotAskAgain() async {
+        let rig = SchedRig()
+        let doc = UUID()
+        await rig.scheduler.contextChanged(context(gen: 1, doc: doc))
+        await rig.advance(5)
+        #expect(await eventually { rig.provider.calls == [1] })
+        rig.quietHour()
+        await rig.scheduler.quietBegan()
+        rig.send.setQuiet(until: nil)
+        await rig.scheduler.contextChanged(context(gen: 1, doc: doc))
+        await rig.advance(200)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        #expect(rig.provider.calls == [1])
+    }
+}

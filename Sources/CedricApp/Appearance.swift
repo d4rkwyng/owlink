@@ -150,7 +150,11 @@ final class Settings {
     /// and Markdown that reads as sentences is checked (Grammar.swift).
     var checkGrammar: Bool {
         get { defaults.object(forKey: "checkGrammarInProse") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "checkGrammarInProse"); changed() }
+        set {
+            defaults.set(newValue, forKey: "checkGrammarInProse")
+            OwlHub.shared.coordinator.automaticSend.setGrammarProseOn(newValue)
+            changed()
+        }
     }
 
     /// Settings › "Ask Cedric": the owl's chat panel and its tools, and

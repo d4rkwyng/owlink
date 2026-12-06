@@ -409,7 +409,8 @@ public struct LocalModelClient: Sendable {
 
     /// One non-streaming chat completion. `jsonSchema`, when given, is sent
     /// as `response_format` (LM Studio and Ollama both honour json_schema);
-    /// a 400 from a server that doesn't is retried once without it.
+    /// a 400 from a server that doesn't is retried once without it, unless
+    /// `SendGate` (an automatic request's gate) now says no; then the 400 is thrown.
     public func chat(model: String, messages: [ChatMessage], maxTokens: Int,
                      temperature: Double = 0, jsonSchema: [String: Any]? = nil,
                      clock: any OwlClock = SystemClock()) async throws -> ChatResult {
@@ -422,7 +423,8 @@ public struct LocalModelClient: Sendable {
             let start = clock.now
             do {
                 return try await chatOnce(pin.apply(withSchema), start: start, clock: clock)
-            } catch LocalAIError.http(400) where plain != nil {
+            } catch LocalAIError.http(400) where plain != nil && SendGate.allowed() {
+                // Asked again: Quiet, Never or automatic-off may have begun since the first POST.
                 return try await chatOnce(pin.apply(plain!), start: start, clock: clock)
             }
         }
