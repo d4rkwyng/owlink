@@ -19,6 +19,9 @@ workflow="${WORKFLOW:-$root/.github/workflows/tests.yml}"
 count_sh="${COUNT_SH:-$root/Scripts/verify-ios-count.sh}"
 trigger_sh="${TRIGGER_SH:-$root/Scripts/verify-ios-trigger.sh}"
 hook="${HOOK:-$root/.githooks/pre-push}"
+# Fail closed (astra-482): an empty or missing temp dir would make `cd ""` stay in the caller's
+# checkout, where the git commit/update-ref/checkout below would run.
+mkdtemp() { local d; d="$(mktemp -d)" && [ -n "$d" ] && [ -d "$d" ] || { echo "FAIL mktemp -d failed; not touching the current directory" >&2; exit 1; }; printf '%s' "$d"; }
 fails=0
 check() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (got $1, want $2)"; fails=$((fails+1)); fi; }
 
@@ -44,7 +47,7 @@ grep -q 'ios_xctest_hash_\$tgt=' "$verify"; check $? 0 "stamp records the built 
 
 # 4. counter
 if [ -f "$count_sh" ]; then
-    tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+    tmp="$(mkdtemp)" || exit 1; trap 'rm -rf "$tmp"' EXIT
     mk() { # <xctest count> <swift testing count> <out>
         local i; : > "$3"
         echo "Test Suite 'Selected tests' started" >> "$3"
@@ -71,7 +74,7 @@ have() { declare -F "$1" >/dev/null; }
 grep -q 'ios_core=\$IOS_CORE' "$verify" && grep -q 'ios_ai=\$IOS_AI' "$verify"; check $? 0 "stamp records ios_core= and ios_ai= explicitly"
 grep -q 'tag-time verify FAILED' "$verify"; check $? 0 "tag-time verify fails when a target did not run"
 if have ios_coreai_needed; then
-    t2="$(mktemp -d)"; trap 'rm -rf "$tmp" "$t2"' EXIT
+    t2="$(mkdtemp)" || exit 1; trap 'rm -rf "$tmp" "$t2"' EXIT
     ( cd "$t2" && git init -q -b main && git config user.email t@t && git config user.name t
       mkdir -p docs ios/Owlink Sources/CedricCore Tests/CedricCoreTests
       for f in docs/a.md ios/Owlink/A.swift Sources/CedricCore/Plain.swift Sources/CedricCore/Plat.swift Tests/CedricCoreTests/A.swift; do echo 0 > "$f"; done
@@ -100,7 +103,7 @@ if [ -f "$count_sh" ] && have ios_targets_to_run; then
     check "$(ios_targets_to_run 0 0)" "OwlinkSnapshotTests" "day-to-day, no Core/AI need: Snapshot only"
     check "$(ios_targets_to_run 0 1)" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "day-to-day, Core/AI needed: all three"
     check "$(ios_targets_to_run 1 0)" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "tag run: all three even without a Core/AI diff"
-    st="$(mktemp -d)"
+    st="$(mkdtemp)" || exit 1
     printf 'ios_tests=ran\nios_core=not-run\nios_ai=not-run\n' > "$st/dev"
     printf 'ios_tests=ran\nios_core=ran\nios_ai=ran\n' > "$st/tag"
     ios_tag_stamp_ok "$st/dev"; check $? 1 "tag stamp check: not-run fails"
@@ -110,7 +113,7 @@ else
     for n in "targets 0 0" "targets 0 1" "targets tag" "tag stamp not-run" "tag stamp ran"; do echo "FAIL missing: $n"; fails=$((fails+1)); done
 fi
 # pre-push on a tag push, in a throwaway repo
-t3="$(mktemp -d)"; trap 'rm -rf "$tmp" "${t2:-}" "$t3"' EXIT
+t3="$(mkdtemp)" || exit 1; trap 'rm -rf "$tmp" "${t2:-}" "$t3"' EXIT
 ( cd "$t3" && git init -q -b main && git config user.email t@t && git config user.name t && echo a > f && git add f && git commit -q -m one )
 sha="$(git -C "$t3" rev-parse HEAD)"; tree="$(git -C "$t3" rev-parse "$sha^{tree}")"; mkdir -p "$t3/.git/verify-stamps"
 zeros=0000000000000000000000000000000000000000

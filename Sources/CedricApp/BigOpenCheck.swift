@@ -187,6 +187,10 @@ extension DevChecks {
                        "clean after saving, the saved text still kept as chunk hashes")
                 let disk = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
                 expect(disk == "SAVED " + original, "the file on disk has the edit", String(disk.prefix(20)))
+                // Byte for byte too: the 6 saved bytes in front of every original byte, none lost.
+                let diskBytes = (try? Data(contentsOf: url)) ?? Data()
+                expect(diskBytes == Data("SAVED ".utf8) + originalBytes, "the file on disk is the 6 saved bytes plus every original byte",
+                       "\(diskBytes.count) bytes, want \(originalBytes.count + 6)")
                 // Undo past the save: unsaved (the saved text is now the edited one).
                 tab.textView.undoManager?.undo()
             },
