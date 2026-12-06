@@ -204,6 +204,7 @@ self_test() {
 fx=$FX
 echo "$*" >> "$FX/../calls"
 case "$*" in
+  "api -i repos/o/r/releases/tags/v9.9.9 "*) printf 'HTTP/2.0 200 OK\r\n\r\ndraft=false\n' ;;
   "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.type") [ -f $fx/reftype ] && cat $fx/reftype || exit 1 ;;
   "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.sha") cat $fx/refsha ;;
   "api repos/o/r/git/tags/tagobj --jq .message") cat $fx/message ;;
@@ -236,6 +237,13 @@ GH
     if [ $rc = 0 ] && [ "$(tail -1 <<<"$out")" = "candidate verified: run $RUN commit $SHA version $V" ] && [ "$(wc -l <<<"$out" | tr -d ' ')" = 1 ] && [ -s "$T/calls" ] && no_writes; then
         ok "verify_only: a matching candidate prints the verified line, exits 0, and no gh write was attempted ($(wc -l < "$T/calls" | tr -d ' ') gh calls, all reads)"
     else bad "verify_only matching: rc=$rc out=[$out] calls=[$(cat "$T/calls")]"; fi
+    # The dry run against a tag whose release is already PUBLISHED: the stub
+    # would answer draft=false to the guard's call, but verify_only must reach
+    # the verified line without ever asking, and without any write.
+    reset; touch "$T/fx/published"; rc=0; out=$(VERIFY_ONLY=true attach $RUN) || rc=$?
+    if [ $rc = 0 ] && [ "$(tail -1 <<<"$out")" = "candidate verified: run $RUN commit $SHA version $V" ] && no_writes && ! grep -q "releases/tags" "$T/calls"; then
+        ok "verify_only: a tag whose release is already published still reaches the verified line; no release call, no write"
+    else bad "verify_only against a published tag: rc=$rc out=[$out] calls=[$(cat "$T/calls")]"; fi
     reset; rc=0; out=$(VERIFY_ONLY=true attach 999) || rc=$?
     if [ $rc != 0 ] && ! grep -q "candidate verified" <<<"$out" && no_writes; then
         ok "verify_only: a wrong run id is refused, no verified line, no gh write attempted"

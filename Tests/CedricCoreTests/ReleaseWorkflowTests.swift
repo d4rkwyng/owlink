@@ -124,11 +124,21 @@ import Testing
         #expect(job.contains("VERIFY_ONLY: ${{ inputs.verify_only }}"))
         // Every step after the attach step that writes (the upload) or reports
         // (summary) is skipped under verify_only; the guards stay unconditional.
-        for name in ["Summary", "Upload to the release"] {
-            let lines = job.components(separatedBy: "\n")
+        // Under verify_only both published-release guards and every release-write
+        // step are skipped (nothing in that mode can write, so a tag whose
+        // release is already published can be dry-run); without it, all run.
+        let lines = job.components(separatedBy: "\n")
+        let skipped = Self.guardNames + ["Summary", "Upload to the release"]
+        for name in skipped {
             let n = try #require(lines.firstIndex(of: "      - name: \(name)"))
             #expect(lines[n + 1] == "        if: ${{ !inputs.verify_only }}", "\(name)")
         }
+        // Every other step (check the tag, checkout, attach) is unconditional,
+        // and no skipped step is anything but the guards, the summary and the upload.
+        let conditioned = lines.enumerated().filter { $0.element.hasPrefix("        if:") }.map { lines[$0.offset - 1] }
+        #expect(Set(conditioned) == Set(skipped.map { "      - name: \($0)" }), "\(conditioned)")
+        // The only writer in the job is the upload, and it is among the skipped.
+        #expect(job.components(separatedBy: "action-gh-release").count == 2)
     }
 
     @Test func theCandidateJobReleasesNothingAndGatesTheSourceAndStaples() {
@@ -197,7 +207,8 @@ import Testing
             let n = try #require(lines.firstIndex(of: "      - name: \(name)"))
             let step = lines[(n + 1)...].prefix { !$0.hasPrefix("      - ") && !$0.hasPrefix("      #") }
             #expect(step.contains("          GH_TOKEN: ${{ github.token }}"), "\(name)")
-            #expect(!step.contains { $0.contains("if:") && !$0.hasPrefix("          ") }, "\(name)")
+            // The only step-level condition allowed: skipped by verify_only (which cannot write).
+            #expect(!step.contains { $0.contains("if:") && !$0.hasPrefix("          ") && $0 != "        if: ${{ !inputs.verify_only }}" }, "\(name)")
             #expect(!step.contains { $0.contains("continue-on-error") }, "\(name)")
         }
     }

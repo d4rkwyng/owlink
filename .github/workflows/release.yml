@@ -70,8 +70,9 @@ name: Release
 #                      signed, and deleted in an `if: always()` step.
 # With verify_only (by hand: tag, candidate_run, verify_only=true) the release job
 # does the whole check and prints "candidate verified: run <id> commit <sha>
-# version <v>", then skips the summary and the upload: a dry run that cannot
-# write a release.
+# version <v>", then skips the summary, the upload and both published-release
+# guards: a dry run that cannot write a release, so it can also be run against
+# a tag whose release is already published (the guards stay in force otherwise).
 # The release job uses none of them: only the workflow's own token.
 #
 # Only the candidate job (and the dispatch-only verify-sparkle-key.yml) gets
@@ -474,6 +475,7 @@ jobs:
       # owner publishes in the seconds between the second check and the
       # upload action's own lookup, the action still updates that release.
       - name: Refuse a published release
+        if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -539,6 +541,7 @@ jobs:
       # The same check as "Refuse a published release" above, again: the
       # draft may have been published while this job was building.
       - name: Refuse a published release (again, right before the upload)
+        if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
