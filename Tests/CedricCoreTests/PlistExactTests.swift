@@ -93,6 +93,67 @@ import Testing
         #expect(try PlistFile.xmlText(fromBinary: saved) == edited)
     }
 
+    @Test func fixDecomposedEditSavesTheNewScalars() throws {
+        let (_, data, shown) = try Self.opened(["k": "caf\u{E9}"])
+        let edited = shown.replacingOccurrences(of: "\u{E9}", with: "e\u{301}")
+        #expect(!edited.utf8.elementsEqual(shown.utf8))
+        let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+        #expect(saved != data)
+        let value = try #require(PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: String])
+        #expect(Array(value["k"]!.unicodeScalars) == Array("cafe\u{301}".unicodeScalars))
+    }
+
+    @Test func fixPrecomposedEditSavesTheNewScalars() throws {
+        let (_, data, shown) = try Self.opened(["k": "cafe\u{301}"])
+        let edited = shown.replacingOccurrences(of: "e\u{301}", with: "\u{E9}")
+        #expect(!edited.utf8.elementsEqual(shown.utf8))
+        let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+        let value = try #require(PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: String])
+        #expect(Array(value["k"]!.unicodeScalars) == Array("caf\u{E9}".unicodeScalars))
+    }
+
+    @Test func fixRealThatOverflowsIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict>\n\t<key>k</key>\n\t<real>1e999</real>\n</dict>"), over: ["k": 1.5])
+    }
+
+    @Test func fixNegativeRealThatOverflowsIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict>\n\t<key>k</key>\n\t<real>-1e999</real>\n</dict>"), over: ["k": 1.5])
+    }
+
+    @Test func fixRealThatUnderflowsIsRefused() throws {
+        try Self.expectRefused(Self.wrap("<dict>\n\t<key>k</key>\n\t<real>1e-999</real>\n</dict>"), over: ["k": 1.5])
+    }
+
+    @Test func guardRealsInRangeSaveExactly() throws {
+        for (text, value) in [("0.0", 0.0), ("-0.0", -0.0), ("1.5e300", 1.5e300), ("5e-324", 5e-324)] {
+            let (_, data, shown) = try Self.opened(["k": 1.5])
+            let edited = Self.wrap("<dict>\n\t<key>k</key>\n\t<real>\(text)</real>\n</dict>")
+            let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+            let got = try #require((PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])?["k"] as? Double)
+            #expect(got.bitPattern == value.bitPattern, "\(text)")
+        }
+    }
+
+    /// A file that already holds infinity must stay editable: the shown
+    /// literal saves back as the same infinity, bit for bit.
+    @Test func guardStoredInfinitySurvivesAnUnrelatedEdit() throws {
+        let (_, data, shown) = try Self.opened(["k": Double.infinity, "s": "alpha"])
+        #expect(shown.contains("alpha"))
+        let edited = shown.replacingOccurrences(of: "alpha", with: "beta")
+        let saved = try PlistFile.binaryData(fromXMLText: edited, original: (data, shown))
+        let value = try #require(PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])
+        let k = try #require(value["k"] as? Double)
+        #expect(k.bitPattern == Double.infinity.bitPattern)
+        #expect(value["s"] as? String == "beta")
+    }
+
+    @Test func guardRealLiteralsClassify() {
+        #expect(PlistExact.isZeroLiteral("0") && PlistExact.isZeroLiteral("-0.0") && PlistExact.isZeroLiteral("0e5"))
+        #expect(!PlistExact.isZeroLiteral("1e-999") && !PlistExact.isZeroLiteral("0.5") && !PlistExact.isZeroLiteral("e5"))
+        #expect(PlistExact.isNonFiniteLiteral("+infinity") && PlistExact.isNonFiniteLiteral("-inf") && PlistExact.isNonFiniteLiteral("nan"))
+        #expect(!PlistExact.isNonFiniteLiteral("1e999"))
+    }
+
     @Test func guardUnchangedTextWritesTheOriginalBytes() throws {
         let (_, data, shown) = try Self.opened(PlistFileTests.sample)
         #expect(try PlistFile.binaryData(fromXMLText: shown, original: (data, shown)) == data)

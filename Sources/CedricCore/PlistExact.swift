@@ -50,6 +50,25 @@ enum PlistExact {
 
     static func describe(_ path: [String]) -> String { path.joined(separator: " › ") }
 
+    /// `<real>` text that means zero: an optional sign, then only zeros in
+    /// the digits before any exponent (`0`, `-0.0`, `0e5`). `1e-999` is not:
+    /// it parses as zero only because it underflows.
+    static func isZeroLiteral(_ text: String) -> Bool {
+        var s = Substring(text)
+        if let f = s.first, f == "+" || f == "-" { s = s.dropFirst() }
+        let mantissa = s.prefix { $0 != "e" && $0 != "E" }
+        let digits = mantissa.filter { $0 != "." }
+        return !digits.isEmpty && digits.allSatisfy { $0 == "0" }
+    }
+
+    /// `<real>` text that names infinity or NaN itself (as Foundation writes
+    /// them), rather than a finite number too large to store.
+    static func isNonFiniteLiteral(_ text: String) -> Bool {
+        var s = text.lowercased()[...]
+        if let f = s.first, f == "+" || f == "-" { s = s.dropFirst() }
+        return s == "inf" || s == "infinity" || s == "nan"
+    }
+
     // MARK: Foundation's object -> Node
 
     static func node(of object: Any, path: [String] = ["root"]) throws -> Node {
@@ -229,6 +248,10 @@ enum PlistExact {
                 return nil
             case "real":
                 guard let v = Double(trimmed) else { return nil }
+                // A number out of range overflows to infinity or underflows
+                // to zero: Foundation would store that, not what was typed.
+                if !v.isFinite, !PlistExact.isNonFiniteLiteral(trimmed) { return nil }
+                if v == 0, !PlistExact.isZeroLiteral(trimmed) { return nil }
                 return .real(v.bitPattern)
             default: return nil
             }
