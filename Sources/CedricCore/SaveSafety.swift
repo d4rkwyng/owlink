@@ -93,6 +93,9 @@ public struct RecoveryStore: Sendable {
     /// Check builds only: reading a recovery file fails though it is there
     /// (an I/O error).
     public var checkFailRead = false
+    /// Check builds only: asked at every read attempt of a recovery file;
+    /// true fails that attempt with an I/O error (a transient fault).
+    public var checkReadFault: (@Sendable () -> Bool)?
     /// Check builds only: setting a file aside fails (it stays where it is).
     public var checkFailSetAside = false
     /// Check builds only: lstat of a recovery file fails with this errno
@@ -209,7 +212,7 @@ public struct RecoveryStore: Sendable {
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         // Opened, then the read fails (a dying disk).
-        if checkFailRead, DevEnvironment.checksEnabled { throw POSIXError(.EIO) }
+        if DevEnvironment.checksEnabled, checkFailRead || checkReadFault?() == true { throw POSIXError(.EIO) }
         return try handle.readToEnd() ?? Data()
     }
 
@@ -263,11 +266,23 @@ public struct RecoveryStore: Sendable {
             switch entry(url) {
             case .absent: return .none
             case .present:
-                if let data = try? bytes(of: url),
-                   let r = try? PropertyListDecoder().decode(RecoveryRecord.self, from: data) { return .record(r) }
-                // Gone since (ENOENT on open): nothing to keep.
-                if entry(url) == .absent { return .none }
-            case .unknown: break
+                // One retry: a transient read error is not a damaged file.
+                var data: Data?
+                for _ in 0..<2 {
+                    data = try? bytes(of: url)
+                    if data != nil { break }
+                }
+                guard let data else {
+                    // Gone since (ENOENT on open): nothing to keep.
+                    if entry(url) == .absent { return .none }
+                    // An I/O error, not a decode failure: the bytes may be fine.
+                    // Leave the file where it is, to be offered next time.
+                    return .kept
+                }
+                if let r = try? PropertyListDecoder().decode(RecoveryRecord.self, from: data) { return .record(r) }
+            case .unknown:
+                // lstat failed for a reason other than absence: an I/O error.
+                return .kept
             }
             if DevEnvironment.checksEnabled, let hook = checkBeforeSetAside { hook(url) }
             return setAsideDamaged(at: url) != nil || entry(url) == .absent ? .none : .kept
@@ -301,6 +316,17 @@ public struct RecoveryStore: Sendable {
             .sorted { $0.savedAt > $1.savedAt }
     }
 
+    /// Deletes the copy for `path` only if it is still the one saved at
+    /// `savedAt` (the one an offer showed): a newer draft written since,
+    /// by another window, is left.
+    public func clear(documentPath path: String, onlyIfSavedAt savedAt: Date) {
+        locked { _ in
+            let url = fileURL(forDocumentPath: path)
+            guard case .record(let r) = live(url), r.documentPath == path, r.savedAt == savedAt else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     /// Deletes the copy for `path` once it has been read: one that can't
     /// be read is set aside instead (or, if it can't be, left), never
     /// deleted unseen. Another document's record under this name is left.
@@ -310,6 +336,46 @@ public struct RecoveryStore: Sendable {
             guard case .record(let r) = live(url), r.documentPath == path else { return }
             try? FileManager.default.removeItem(at: url)
         }
+    }
+}
+
+/// Closing an editor whose save failed: the unsaved text goes to the
+/// recovery store first, and the editor may close only once that write is
+/// confirmed. A failed write (a full disk) keeps the editor open with its text.
+public enum RecoveryClose {
+    public enum Outcome: Equatable, Sendable {
+        case dismiss, stayOpen
+
+        /// What the editor does with its text afterwards. `.stayOpen` leaves
+        /// a closed document under the text, so typing would go nowhere:
+        /// the text view is read-only and the user is offered Copy All and Share.
+        public var state: ClosedUnsavedState {
+            self == .stayOpen ? ClosedUnsavedState(textEditable: false, offersCopyAll: true, offersShare: true)
+                              : ClosedUnsavedState(textEditable: true, offersCopyAll: false, offersShare: false)
+        }
+    }
+
+    /// The editor's state after the close: see `Outcome.state`.
+    public struct ClosedUnsavedState: Equatable, Sendable {
+        public let textEditable: Bool
+        public let offersCopyAll: Bool
+        public let offersShare: Bool
+    }
+
+    /// Text over this many UTF-8 bytes is written off the main thread, and
+    /// the close waits for it there, rather than blocking the UI.
+    public static let mainThreadWriteLimit = 2 * 1024 * 1024
+
+    public static func writesOffMain(_ record: RecoveryRecord) -> Bool {
+        record.text.utf8.count > mainThreadWriteLimit
+    }
+
+    /// Runs `write` (retrying once); `.dismiss` only if it succeeded.
+    public static func keepCopy(of record: RecoveryRecord, write: (RecoveryRecord) throws -> Void) -> Outcome {
+        for _ in 0..<2 {
+            if (try? write(record)) != nil { return .dismiss }
+        }
+        return .stayOpen
     }
 }
 

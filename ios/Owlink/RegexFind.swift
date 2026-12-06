@@ -107,6 +107,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         switch error {
         case .emptyPattern, .cancelled: return nil
         case .invalidPattern: return String(localized: "Invalid pattern")
+        case .badTemplate(let why): return why
         case .timedOut: return String(localized: "The search took too long. Try a simpler expression.")
         case .tooManyMatches:
             return String(localized: "More than \(Self.maxHighlightedMatches) matches. Make the expression more specific, or use Replace All.")
@@ -310,6 +311,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         guard view.textStorage.string == snapshot, let expression,
               let index = matches.firstIndex(where: { $0.range == NSRange(location: location, length: length) }) else { return }
         let match = matches[index]
+        if options.regex, let why = FindEngine.templateError(replacementText, groupCount: expression.numberOfCaptureGroups) { report(why); return }
         let replacement = FindEngine.replacement(for: match, in: snapshot as NSString, template: replacementText,
                                                   regex: expression, options: options)
         // The matches after this one move by the length change, so a second
@@ -349,6 +351,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
             let result = Result { () -> [(range: NSRange, replacement: String)] in
                 if job.isCancelled { throw FindEngine.FindError.cancelled }
                 let regex = try FindEngine.regex(query, findOptions)
+                if findOptions.regex, let why = FindEngine.templateError(template, groupCount: regex.numberOfCaptureGroups) { throw FindEngine.FindError.badTemplate(why) }
                 let matches = try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
                                                             isCancelled: { job.isCancelled })
                 let ns = text as NSString

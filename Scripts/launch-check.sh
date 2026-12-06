@@ -63,8 +63,12 @@ BIN="$APP/Contents/MacOS/Cedric"
 if [ $RELEASE = 1 ]; then
     cedric_require_release_gate
     # Static, before it runs: a marked check build must not ship.
-    marker=$(plutil -extract CedricCheckBuild raw -o - "$APP/Contents/Info.plist" 2>/dev/null || true)
-    [ -z "$marker" ] || { echo "launch-check: FAILED --release: $APP carries CedricCheckBuild=$marker in its Info.plist (a check build must not ship); launched nothing" >&2; exit 1; }
+    # The key is present only when plutil exits 0: on macOS 15 a missing key
+    # prints "Could not extract value..." to STDOUT (and exits non-zero), which
+    # used to read as a marker and refuse every release build there.
+    if marker=$(plutil -extract CedricCheckBuild raw -o - "$APP/Contents/Info.plist" 2>/dev/null); then
+        echo "launch-check: FAILED --release: $APP carries CedricCheckBuild=$marker in its Info.plist (a check build must not ship); launched nothing" >&2; exit 1
+    fi
     # Honoured by a release build: no restore, no save of the real session.
     GATE_ENV=(CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1)
 else
@@ -149,7 +153,11 @@ for run in $(seq 1 "$RUNS"); do
         quit=0
         for _ in 1 2 3 4 5 6 7 8; do kill -0 "$pid" 2>/dev/null || { quit=1; break; }; sleep 1; done
         if [ $quit = 0 ]; then status="did not quit on a Quit event (a prompt?)"; kill -9 "$pid" 2>/dev/null || true; alive=0; fi
-        wait "$pid" 2>/dev/null || true
+        # The exit status after the Quit counts: a non-zero exit (a crash on
+        # the way out, a failed shutdown) is a FAIL, not "quit cleanly".
+        qrc=0
+        wait "$pid" 2>/dev/null || qrc=$?
+        if [ $alive = 1 ] && [ "$qrc" != 0 ]; then status="exited $qrc after the Quit event"; alive=0; fi
     else
         wait "$pid" && status="exited 0" || status="exited $?"
     fi

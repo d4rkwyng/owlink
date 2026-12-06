@@ -31,6 +31,11 @@
 # Also, in every shell script:
 #   5. only Scripts/release.sh may set OWLINK_RELEASE_GATE=, and there only
 #      on the command that runs launch-check.sh --release;
+#      One documented allowance: Scripts/launch-gate-check.sh (that exact
+#      path), on a launch-check.sh --release command whose app is "$app", a
+#      stub executable in a temp dir. The stub is the only thing launched, so
+#      the real cli-token and ReplaceUndo are not touched. Any other script,
+#      or that script on another command, still fails;
 #   6. no open(1) of Owlink (an .app, an app variable, -a/-b, a cedric://
 #      URL): Launch Services takes no per-launch environment from the
 #      script, so the launch would use the real session and folders;
@@ -139,7 +144,9 @@ for path in sys.argv[1:]:
     # 5. The release-gate opt-in.
     for n, l, _ in lines:
         if re.search(r'(^|[\s;&|(])(export\s+)?OWLINK_RELEASE_GATE=', l):
-            if not is_release:
+            if path == "Scripts/launch-gate-check.sh" and re.search(r'launch-check\.sh\s+--release\b.*"\$app"', l):
+                pass  # the one allowance, see rule 5: a stub app in a temp dir, nothing real launched
+            elif not is_release:
                 problems.append(f"{path}:{n}: sets OWLINK_RELEASE_GATE (only Scripts/release.sh may, on its release path: a release gate touches the real cli-token and ReplaceUndo)")
             elif not re.search(r'launch-check\.sh\s+--release\b', l):
                 problems.append(f"{path}:{n}: sets OWLINK_RELEASE_GATE other than on the launch-check.sh --release command")

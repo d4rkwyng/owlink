@@ -894,6 +894,8 @@ enum DocumentOpening {
             switch doc.readFailure {
             case let e as TextDocument.LinkedNoteError:
                 done(.refused(e.localizedDescription))
+            case TextDocument.OpenError.utf32?:
+                done(.refused(TextDocument.OpenError.utf32.localizedDescription))
             case TextDocument.OpenError.binary? where offerBinary && !binaryOK:
                 done(.binary(plist: doc.refusedAsBinaryPlist))
             default:

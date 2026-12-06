@@ -33,6 +33,9 @@ jobs:
       - name: Workflow lint (no comment inside a continued command)
         run: python3 Scripts/workflow-lint.py
 
+      - name: Script tests (gate tests, pre-push hook, verify stamp)
+        run: Scripts/gate-tests.sh
+
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
 

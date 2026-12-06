@@ -77,17 +77,43 @@ extension EditorViewController {
             guard let self else { return }
             // A clean close: the opened copy goes, and the recovery copy
             // unless the changes are still unsaved (a save that failed).
-            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges)
-            self.document.discardOpenedCopy()
-            OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
-            // Closed on purpose: the next launch starts at the browser.
-            LastOpenDocument.shared.forget(self.document.fileURL)
-            // Its detached preview windows close with it.
-            DetachedPreviews.documentClosed(path: self.document.recoveryPath)
-            let after = self.afterClose
-            self.afterClose = nil
-            self.dismissEditor { after?() }
+            // The recovery copy must be confirmed on disk before the editor
+            // goes (a large one is written off the main thread and waited
+            // for): if it can't be written (a full disk) the text stays up.
+            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges) { [weak self] outcome in
+                guard let self else { return }
+                guard outcome == .dismiss else { self.enterClosedUnsavedState(outcome.state); return }
+                self.document.discardOpenedCopy()
+                OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
+                // Closed on purpose: the next launch starts at the browser.
+                LastOpenDocument.shared.forget(self.document.fileURL)
+                // Its detached preview windows close with it.
+                DetachedPreviews.documentClosed(path: self.document.recoveryPath)
+                let after = self.afterClose
+                self.afterClose = nil
+                self.dismissEditor { after?() }
+            }
         }
+    }
+
+    /// The document is closed but neither the file nor a recovery copy
+    /// could be written: the text stays on screen, read-only (typing would
+    /// go nowhere), with Copy All and Share.
+    private func enterClosedUnsavedState(_ state: RecoveryClose.ClosedUnsavedState) {
+        closing = false
+        afterClose = nil
+        textView.isEditable = state.textEditable
+        let text = textView.text ?? ""
+        saveErrorBanner.show(String(localized: "\(document.displayName) wasn’t saved and no recovery copy could be kept. The text is read-only here: copy it before you leave."),
+                             actionTitle: state.offersCopyAll ? String(localized: "Copy All") : nil,
+                             action: { UIPasteboard.general.string = text },
+                             secondActionTitle: state.offersShare ? String(localized: "Share") : nil,
+                             secondAction: { [weak self] in
+            guard let self else { return }
+            let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.saveErrorBanner
+            self.sheetPresenter().present(vc, animated: true)
+        })
     }
 
     /// Takes the editor off screen, with anything it shows over itself.
@@ -402,6 +428,9 @@ extension EditorViewController {
         let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                                  mixedLineEndings: decoded.mixedLineEndings))
         if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
+        // The version's own breaks: the flag alone wrote every break as the
+        // most common kind (astra-11).
+        document.adoptLineBreaks(decoded.mixedLineEndings ? decoded.lineBreaks : nil)
         toast(String(localized: "Restored the previous version. Undo brings back the text before it."))
     }
 
@@ -430,7 +459,7 @@ extension EditorViewController {
 
     func offerRecovered(_ r: RecoveryRecord) {
         let a = RecoveryOffer.alert(for: r) { [weak self] restore in
-            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath) }
+            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
         }
         present(a, animated: true)
     }
@@ -566,36 +595,43 @@ extension EditorViewController {
         guard !closing, document.externalChangePending else { return }
         setEditLock(.externalChange, true)
         recoveryWriter.writeNow()
-        DocumentCopies.keepUnsaved(textView.text, of: document)
+        // A text over the copy cap is refused: then Use Theirs would discard
+        // it with no copy anywhere (astra-05), so it isn't offered.
+        let kept = DocumentCopies.keepUnsaved(textView.text, of: document)
         DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
-            self?.askExternalChange()
+            self?.askExternalChange(unsavedKept: kept)
         }
     }
 
-    private func askExternalChange() {
+    private func askExternalChange(unsavedKept: Bool) {
         guard !closing else { return }
+        let message = unsavedKept
+            ? String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days.")
+            : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
-                                  message: String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days."),
-                                  preferredStyle: .alert)
+                                  message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.document.keepMineAfterExternalChange()
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })
-        a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.recoveryWriter.clear()
-            self.document.revertAfterChoice { [weak self] reloaded in
-                self?.setEditLock(.externalChange, false)
-                switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
-                case .reloadFailed:
-                    self?.toast(EditorViewController.reloadFailedMessage)
-                default:
-                    self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+        // Only offered when the unsaved text has a copy (astra-05).
+        if unsavedKept {
+            a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.recoveryWriter.clear()
+                self.document.revertAfterChoice { [weak self] reloaded in
+                    self?.setEditLock(.externalChange, false)
+                    switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
+                    case .reloadFailed:
+                        self?.toast(EditorViewController.reloadFailedMessage)
+                    default:
+                        self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+                    }
                 }
-            }
-        })
+            })
+        }
         presentWhenFree(a)
     }
 

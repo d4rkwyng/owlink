@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 } else if let c = closedTabs.last(where: { closedTexts[$0.id] != nil }) {
                     // Only a closed tab's text kept in memory is at risk:
                     // reopen it (from memory) and Save As that.
-                    saveAsClosedTab(c.id)
+                    saveAsClosedTab(c.id, path: c.path)
                 }
                 return false
             }

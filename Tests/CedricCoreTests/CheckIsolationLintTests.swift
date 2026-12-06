@@ -339,6 +339,25 @@ import Testing
     }
 }
 
+extension CheckIsolationLintTests {
+    /// The stub-app allowance is for Scripts/launch-gate-check.sh alone, on its launch-check --release "$app" line.
+    @Test func releaseGateAllowanceIsOnlyForLaunchGateCheck() throws {
+        let (d, paths) = try fixtures(["launch-gate-check.sh": """
+            #!/bin/bash
+            OWLINK_RELEASE_GATE=1 Scripts/launch-check.sh --release --runs 1 "$app"
+            """])
+        defer { try? FileManager.default.removeItem(at: d) }
+        // Same base name, but not the path Scripts/launch-gate-check.sh: refused.
+        let (status, out) = try lint(paths)
+        #expect(status == 1)
+        #expect(out.contains("launch-gate-check.sh:2: sets OWLINK_RELEASE_GATE"), "\(out)")
+        // The real file, at its real path, passes (and no other script is let through: see onlyReleaseShSetsTheReleaseGateOptIn).
+        let (rs, ro) = try lint(["Scripts/launch-gate-check.sh"])
+        #expect(rs == 0, "\(ro)")
+        #expect(!ro.contains("sets OWLINK_RELEASE_GATE"), "\(ro)")
+    }
+}
+
 /// Scripts/check-env.sh's cedric_require_check_build decides from the
 /// bundle alone and never runs it: the fixture "Cedric" executables here
 /// would leave a file behind if anything ran them.
