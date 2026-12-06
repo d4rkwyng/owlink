@@ -6,6 +6,15 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+### Fixed
+- **iPhone and iPad: a recovery draft is no longer deleted at launch just because the file has a later date.** The launch check dropped the draft whenever the file's modification time was newer, with no look at the text: a file saved by another device (iCloud) or by another app after your draft lost your unsaved text. The draft is now deleted only when the file holds that very text; otherwise it is offered, and kept until you choose.
+- **iPhone and iPad: a recovery draft is no longer offered for a different file that took the old path.** Drafts were matched by path only, so after the file was moved in Files and another file put at the old path, Restore and Save wrote the first file's text into the other one. Drafts now record the file's device and inode, and a draft is offered only for that same file; for another file at the path it is kept, not offered (it is still offered at launch, through its bookmark). A draft written by an older build, with no recorded identity, is still matched by path. A file replaced by another app (a new inode) is also treated as a different file for this check, so its draft is kept but not offered when you open the file directly.
+- **iPhone and iPad: closing a document no longer deletes another draft.** Closing a clean document, or one whose Restore was refused (a read-only or locked file), deleted the recovery draft stored under its path even though that window never wrote it. A window now removes only a draft it wrote itself.
+- **iPhone and iPad: Keep Both could throw away an iCloud conflict version that arrived while the chooser was open.** It copied the versions it had listed and then removed every version of the file. If another version arrives after the list was made, nothing is removed; the conflict starts again with all versions copied and listed.
+- **iPhone and iPad: Save Automatically no longer overwrites the other app's text while Keep Mine / Use Theirs is waiting.** The file holds their text until you choose; an autosave (timer, going to the background, closing) wrote yours over it first. Nothing autosaves until you choose. The alert also no longer says both versions are kept when the copy of the other version could not be made: it now says Keep Mine would replace it with no copy.
+- **iPhone and iPad: Retry after a failed second save wrote nothing and removed the draft.** When two saves overlapped and the second write failed (a full disk), Owlink took the second text for what was on disk, so the next Save did nothing and the recovery draft was removed. The text is now written on the next save.
+- **iPhone and iPad: Undo after a Replace All that only changed how a character is composed deleted the next character.** Replacing a precomposed "é" with "e" plus a combining accent was skipped as unchanged, yet Undo was recorded for the new length. The replacement now happens, and Undo puts back exactly the original text.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

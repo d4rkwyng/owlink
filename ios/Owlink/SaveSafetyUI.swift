@@ -107,6 +107,9 @@ extension TextDocument {
     private var lastWrite: Date?
     private var bookmark: Data?
     private var stopped = false
+    /// This writer made a record for its document (or tried to). Only then does `clear` have a draft
+    /// of its own to delete; a record already there belongs to an earlier session or another file.
+    private var wroteRecord = false
     private let now: () -> Date
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
@@ -160,9 +163,11 @@ extension TextDocument {
     }
 
     private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
+        wroteRecord = true
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: now(),
-                              text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding)
+                              text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
+                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL))
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.
@@ -170,6 +175,7 @@ extension TextDocument {
         timer?.invalidate()
         timer = nil
         lastWrite = nil
+        guard wroteRecord else { return }
         let store = SaveSafetyStores.recovery, path = path
         SaveSafetyStores.queue.async { store.clear(documentPath: path) }
     }
@@ -273,10 +279,8 @@ extension TextDocument {
         guard let r = records.first else { return }
         let rest = records.dropFirst()
         let url = resolve(r)
-        let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        // Saved since (here or on another device): nothing to offer.
-        if url != nil, !r.isNewer(thanDocumentModified: modified) {
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+        // Saved since (here or on another device) with this very text: nothing to offer.
+        if !SaveSafetyStores.recovery.settleAtLaunch(r, at: url) {
             offer(rest, from: browser)
             return
         }

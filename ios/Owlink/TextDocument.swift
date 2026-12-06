@@ -46,6 +46,8 @@ final class TextDocument: UIDocument {
     private(set) var onDiskUTF16Length: Int?
     private(set) var savesInFlight = 0
     private(set) var diskStateStale = false
+    /// Two saves were in flight at once (see `save`).
+    private var overlappedSaves = false
     /// A disk comparison is safe only while the snapshot is current.
     var cleanCheckAllowed: Bool {
         savesInFlight == 0 && !diskStateStale && !externalChangePending && !documentState.contains(.inConflict)
@@ -288,7 +290,8 @@ final class TextDocument: UIDocument {
     /// Nothing is lost: the editor keeps a recovery copy while there are
     /// unsaved changes, and closing asks Save / Don't Save / Cancel.
     override func autosave(completionHandler: ((Bool) -> Void)? = nil) {
-        guard !autosaveSuspended,
+        // While Keep Mine / Use Theirs is up the file holds the other app's text: nothing may overwrite it.
+        guard !autosaveSuspended, !externalChangePending,
               SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
                                         blockedUntilEdited: saveBlockedUntilEdited) else {
             completionHandler?(true)
@@ -337,12 +340,19 @@ final class TextDocument: UIDocument {
             notifyEdited()
             return
         }
+        // A save started while another is still writing shares the one `writing` slot: neither completion can
+        // say what the disk holds (the first can see the second's state, and the second may fail), so the
+        // snapshot is distrusted and the next save writes.
+        if savesInFlight > 0 { overlappedSaves = true }
         writing = nil
         if saveOperation == .forOverwriting, url == fileURL { backUpBeforeWrite(isAutosave: isAutosave) }
         savesInFlight += 1
         super.save(to: url, for: saveOperation) { ok in
             self.savesInFlight = max(0, self.savesInFlight - 1)
-            if ok {
+            if self.overlappedSaves || !ok {
+                if self.savesInFlight == 0 { self.overlappedSaves = false }
+                if url == self.fileURL { self.markDiskStateStale() }
+            } else if ok {
                 if !self.hasUnsavedChanges { self.firstUnsavedEdit = nil }
                 if let w = self.writing, url == self.fileURL {
                     self.onDisk = w.state
@@ -363,6 +373,19 @@ final class TextDocument: UIDocument {
             self.notifyEdited()
         }
     }
+
+    #if DEBUG
+    /// Check builds only: the Nth write of this document (1-based, in order) fails
+    /// as a full disk does, after `contents(forType:)` ran.
+    nonisolated(unsafe) var testFailWrite: (@Sendable (Int) -> Bool)?
+    nonisolated(unsafe) private var testWriteCalls = 0
+    override func writeContents(_ contents: Any, andAttributes additionalFileAttributes: [AnyHashable: Any]?,
+                                safelyTo url: URL, for saveOperation: UIDocument.SaveOperation) throws {
+        testWriteCalls += 1
+        if testFailWrite?(testWriteCalls) == true { throw CocoaError(.fileWriteOutOfSpace) }
+        try super.writeContents(contents, andAttributes: additionalFileAttributes, safelyTo: url, for: saveOperation)
+    }
+    #endif
 
     /// Keep the last disk bytes for Restore Previous Version before writing.
     private func backUpBeforeWrite(isAutosave: Bool) {
