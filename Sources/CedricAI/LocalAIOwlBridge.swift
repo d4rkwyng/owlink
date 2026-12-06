@@ -95,6 +95,10 @@ public final class LocalAIOwlBridge {
             settings = new
             if let sched = scheduler { await sched.updateConfig(Self.schedulerConfig(new)) }
             if new.loadModelAtLaunch, !previous.loadModelAtLaunch { preloadIfWanted() }
+            // Settings changed with the provider kept (automatic checks turned
+            // on or off, timings): everything derived from the bridge, such as
+            // the automatic-send gate, must refresh now, not at the next launch.
+            onStateChange?()
             return
         }
         applyToken += 1
@@ -278,6 +282,10 @@ public final class LocalAIOwlBridge {
     /// Automatic checks are on (`LocalAISettings.automaticChecks`): the
     /// scheduler asks on its own. Off: only `checkNow` asks.
     public var isAutomatic: Bool { settings.automaticChecks }
+    /// Whether automatic checks may send at all: a provider is running and
+    /// automatic checks are on. The app gives this to `AutomaticSend` from
+    /// `onStateChange`, which fires on every settings change.
+    public var sendsAutomatically: Bool { isActive && isAutomatic }
 
     /// An edit (new generation) or a scroll (new visible text). No-op while
     /// off or paused. With automatic checks off nothing is scheduled, and

@@ -243,7 +243,7 @@ final class OwlHub {
     /// "Rules + AI" only counts once an AI provider has registered.
     private func applySource() {
         coordinator.source = registry.hasAIProvider ? Settings.shared.owlHintSource : .rules
-        coordinator.automaticSend.setAutomaticOn(ai.isActive && ai.isAutomatic)
+        coordinator.automaticSend.setAutomaticOn(ai.sendsAutomatically)
         ai.setPaused(!(enabled && coordinator.source == .rulesAndAI))
     }
 
