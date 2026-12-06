@@ -481,6 +481,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         findBar.onChange = { [weak self] in self?.findChanged() }
         findBar.onFind = { [weak self] back in self?.find(backwards: back) }
         findBar.onReplace = { [weak self] in self?.replaceOne() }
+        findBar.onTemplateChange = { [weak self] in self?.refreshReplaceState() }
         findBar.onReplaceAll = { [weak self] in self?.replaceAll() }
         findBar.onClose = { [weak self] in self?.hideFindBar() }
         // Between the large-document bar and the editor.
@@ -1899,10 +1900,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         }
     }
 
+    /// Why Replace can't run (a `$n` the pattern has no group for), shown in the bar with both Replace buttons disabled; nil if it can.
+    private func templateRefusal() -> String? {
+        FindEngine.templateError(findBar.replaceField.stringValue, pattern: findBar.findField.stringValue, options: findBar.options)
+    }
+
+    @discardableResult
+    private func refreshReplaceState() -> Bool {
+        let why = templateRefusal()
+        findBar.replaceOneButton.isEnabled = why == nil
+        findBar.replaceAllButton.isEnabled = why == nil
+        if let why { findBar.status.stringValue = why }
+        return why == nil
+    }
+
     private func findChanged() {
+        let canReplace = refreshReplaceState()
         guard let re = currentRegex() else { return }
         let n = FindEngine.matches(re, in: textView.string as NSString).count
-        findBar.status.stringValue = n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches")
+        if canReplace { findBar.status.stringValue = n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches") }
         // Incremental: select the first match at or after the selection start.
         if let r = FindEngine.next(re, in: textView.string as NSString, from: textView.selectedRange().location) {
             select(r)
@@ -1929,11 +1945,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func replaceOne() {
-        guard let re = currentRegex() else { return }
+        guard refreshReplaceState(), let re = currentRegex() else { NSSound.beep(); return }
         let ns = textView.string as NSString
         let sel = textView.selectedRange()
         // Replace the selection if it is a match, then move to the next.
-        if sel.length > 0, let m = re.firstMatch(in: ns as String, options: [.anchored], range: sel), m.range == sel {
+        if let m = FindEngine.match(re, in: ns, exactly: sel) {
             let rep = FindEngine.replacement(for: m, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options)
             if textView.shouldChangeText(in: sel, replacementString: rep) {
                 textView.textStorage?.replaceCharacters(in: sel, with: NSAttributedString(string: rep, attributes: baseAttributes()))
@@ -1946,7 +1962,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func replaceAll() {
-        guard let re = currentRegex(), textView.textStorage != nil else { return }
+        guard refreshReplaceState(), let re = currentRegex(), textView.textStorage != nil else { NSSound.beep(); return }
         let ns = textView.string as NSString
         let found = FindEngine.matches(re, in: ns)
         guard !found.isEmpty else { NSSound.beep(); return }

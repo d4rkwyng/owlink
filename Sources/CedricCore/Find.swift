@@ -25,6 +25,8 @@ public enum FindEngine {
     public enum FindError: Error, Equatable {
         case emptyPattern
         case invalidPattern(String)
+        /// The Replace template names a group the pattern doesn't have (`templateError`'s text).
+        case badTemplate(String)
         case timedOut
         case tooManyMatches
         case cancelled
@@ -43,6 +45,21 @@ public enum FindEngine {
         }
     }
 
+    /// Matching options for a search inside part of the text: `^` and `$`
+    /// are decided by the whole text, not by the edges of the searched range
+    /// (a search from the caret otherwise took the caret as a line start).
+    static let rangeOptions: NSRegularExpression.MatchingOptions = [.withoutAnchoringBounds]
+
+    /// The match that is exactly `selection`, or nil: Replace's check that
+    /// the selected text is still a match of the pattern, in its place in
+    /// the whole text (a `^` match must be at a line start there).
+    public static func match(_ regex: NSRegularExpression, in text: NSString, exactly selection: NSRange) -> NSTextCheckingResult? {
+        guard selection.length > 0, NSMaxRange(selection) <= text.length,
+              let m = regex.firstMatch(in: text as String, options: rangeOptions.union(.anchored), range: selection),
+              m.range == selection else { return nil }
+        return m
+    }
+
     /// The next match after `from` (or before it, searching backwards),
     /// wrapping around the document if `options.wrap`.
     public static func next(_ regex: NSRegularExpression, in text: NSString, from: Int, backwards: Bool = false,
@@ -55,12 +72,12 @@ public enum FindEngine {
         } else {
             let end = min(max(0, from), text.length)
             var last: NSRange?
-            regex.enumerateMatches(in: text as String, range: NSRange(location: 0, length: end)) { m, _, _ in
+            regex.enumerateMatches(in: text as String, options: rangeOptions, range: NSRange(location: 0, length: end)) { m, _, _ in
                 if let r = m?.range, r.length > 0, r.location + r.length <= end { last = r }
             }
             if let last { return last }
             guard wrap else { return nil }
-            regex.enumerateMatches(in: text as String, range: all) { m, _, _ in
+            regex.enumerateMatches(in: text as String, options: rangeOptions, range: all) { m, _, _ in
                 if let r = m?.range, r.length > 0 { last = r }
             }
             return last
@@ -69,7 +86,7 @@ public enum FindEngine {
 
     private static func firstNonEmpty(_ regex: NSRegularExpression, _ text: NSString, _ range: NSRange) -> NSRange? {
         var found: NSRange?
-        regex.enumerateMatches(in: text as String, range: range) { m, _, stop in
+        regex.enumerateMatches(in: text as String, options: rangeOptions, range: range) { m, _, stop in
             if let r = m?.range, r.length > 0 { found = r; stop.pointee = true }
         }
         return found
@@ -127,7 +144,79 @@ public enum FindEngine {
     public static func replacement(for match: NSTextCheckingResult, in text: NSString, template: String,
                                    regex: NSRegularExpression, options: FindOptions) -> String {
         guard options.regex else { return template }
-        return regex.replacementString(for: match, in: text as String, offset: 0, template: template)
+        return regex.replacementString(for: match, in: text as String, offset: 0,
+                                       template: icuTemplate(template, groupCount: regex.numberOfCaptureGroups))
+    }
+
+    /// The Replace template syntax (regex searches only). `$` followed by
+    /// an ASCII digit is always a group reference, `$0`...`$9`, one digit
+    /// only (`$10` is group 1 then a `0`). Backslash-dollar is a literal `$`,
+    /// two backslashes are one literal backslash, any other backslash is
+    /// literal (`C:\new` stays `C:\new`, `\1` stays `\1`). A `$` followed by
+    /// anything else, or ending the template, is a literal `$`.
+    enum TemplatePiece: Equatable { case literal(Character), group(Int) }
+
+    static func parseTemplate(_ template: String) -> [TemplatePiece] {
+        var out: [TemplatePiece] = []
+        let chars = Array(template)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+            if c == "\\", next == "$" || next == "\\" {
+                out.append(.literal(next!)); i += 2
+            } else if c == "$", let d = next, d.isASCII, let n = d.wholeNumberValue {
+                out.append(.group(n)); i += 2
+            } else {
+                out.append(.literal(c)); i += 1
+            }
+        }
+        return out
+    }
+
+    /// Why a regex Replace template can't be used with a pattern of
+    /// `groupCount` capture groups, or nil if it can: a `$n` above the
+    /// pattern's group count is refused (never replaced by nothing). Call
+    /// it before any replace, in the editor and in Replace in Files.
+    public static func templateError(_ template: String, groupCount: Int) -> String? {
+        for piece in parseTemplate(template) {
+            if case .group(let n) = piece, n > groupCount {
+                let groups = groupCount == 1 ? String(localized: "1 group") : String(localized: "\(groupCount) groups")
+                return String(localized: "$\(n) but the pattern has \(groups) (type \\$\(n) for a literal)")
+            }
+        }
+        return nil
+    }
+
+    /// `templateError` for a pattern and options; nil for a plain-text
+    /// search (the template is literal then) or a pattern that doesn't compile.
+    public static func templateError(_ template: String, pattern: String, options: FindOptions) -> String? {
+        guard options.regex, let re = try? regex(pattern, options) else { return nil }
+        return templateError(template, groupCount: re.numberOfCaptureGroups)
+    }
+
+    /// Translates the user's template into one
+    /// `NSRegularExpression.replacementString` reads as the user meant:
+    /// groups stay `$n` (a digit right after is escaped so ICU doesn't
+    /// read `$10`), every literal is backslash-escaped where ICU would
+    /// treat it as syntax. A group above `groupCount` (refused earlier by
+    /// `templateError`) is kept as literal text, never as an empty string.
+    public static func icuTemplate(_ template: String, groupCount: Int) -> String {
+        var out = ""
+        let pieces = parseTemplate(template)
+        for (i, piece) in pieces.enumerated() {
+            switch piece {
+            case .group(let n) where n <= groupCount:
+                out += "$\(n)"
+                if i + 1 < pieces.count, case .literal(let c) = pieces[i + 1], c.isASCII, c.isNumber { out += "\\" }
+            case .group(let n):
+                out += "\\$\(n)"
+            case .literal(let c):
+                if c == "$" || c == "\\" { out += "\\" }
+                out.append(c)
+            }
+        }
+        return out
     }
 
     /// Replaces every match; returns the new text and the count.

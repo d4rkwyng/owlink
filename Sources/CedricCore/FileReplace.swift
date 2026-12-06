@@ -49,6 +49,27 @@ public struct ReplaceEdit: Sendable, Equatable {
     public var lineText: String
     /// The match within `lineText`.
     public var lineRange: NSRange
+    /// Line breaks inside the match: how many lines after the first the
+    /// edit deletes (a multiline match; 0 for a match on one line).
+    public var removedLineBreaks: Int = 0
+    /// The whole matched text, cut to `removedPreviewLimit` UTF-16 units.
+    public var removedText: String = ""
+    /// The match is longer than `removedText`.
+    public var removedCut: Bool = false
+    /// The text after the match on the line where the match ends, cut to
+    /// 200 units (a multiline match only; "" otherwise).
+    public var tailText: String = ""
+
+    public static let removedPreviewLimit = 400
+
+    /// What the preview strikes through: the whole match, a line break
+    /// shown as "⏎" (as in the replacement), with a marker when it was cut.
+    /// The replace deletes all of the match, so the preview names all of it.
+    public var struckDisplay: String {
+        var s = removedText.replacingOccurrences(of: "\n", with: "⏎")
+        if removedCut { s += "… (" + String(localized: "match continues") + ")" }
+        return s
+    }
 }
 
 /// Why a file is left out of a replace.
@@ -204,7 +225,23 @@ public enum FileReplace {
                 loc -= shift
             }
             let lr = NSRange(location: loc, length: min(len, max(0, (lineText as NSString).length - loc)))
-            return ReplaceEdit(range: m.range, replacement: rep, line: line + 1, lineText: lineText, lineRange: lr)
+            var edit = ReplaceEdit(range: m.range, replacement: rep, line: line + 1, lineText: lineText, lineRange: lr)
+            let matched = ns.substring(with: m.range)
+            var breaks = 0
+            for u in matched.utf16 where u == 10 { breaks += 1 }
+            edit.removedLineBreaks = breaks
+            let cut = m.range.length > ReplaceEdit.removedPreviewLimit
+            edit.removedCut = cut
+            edit.removedText = cut ? ns.substring(with: NSRange(location: m.range.location, length: ReplaceEdit.removedPreviewLimit)) : matched
+            if breaks > 0 {
+                // The rest of the line the match ends on (the line holding the first kept character).
+                let endLine = index.line(containing: min(NSMaxRange(m.range), max(0, ns.length - 1)))
+                let endContent = index.contentRange(ofLine: endLine)
+                let from = min(NSMaxRange(m.range), NSMaxRange(endContent))
+                let rest = NSRange(location: from, length: max(0, NSMaxRange(endContent) - from))
+                edit.tailText = ns.substring(with: NSRange(location: rest.location, length: min(rest.length, 200)))
+            }
+            return edit
         }
     }
 
@@ -292,6 +329,7 @@ public enum FileReplace {
     public static func plan(_ query: ReplaceQuery, root: URL, candidates: [Candidate], buffers: [String: OpenBuffer] = [:],
                             maxFileSize: Int = 20 * 1024 * 1024, isCancelled: () -> Bool = { false }) throws -> ReplacePlan {
         let re = try FindEngine.regex(query.query, query.findOptions)
+        if query.regex, let why = FindEngine.templateError(query.template, groupCount: re.numberOfCaptureGroups) { throw FindEngine.FindError.badTemplate(why) }
         var plan = ReplacePlan(query: query, root: root, files: [], skipped: [])
         for c in candidates {
             if isCancelled() { plan.cancelled = true; break }
@@ -317,7 +355,7 @@ public enum FileReplace {
             // A binary plist can look like text (one long ASCII string);
             // editing its bytes breaks its offset table. Decide by the magic. Control
             // bytes without a NUL (protobuf-like records) are binary too, as in the editor.
-            if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) { skip(.binary); continue }
+            if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) || hasBinaryMagic(data) { skip(.binary); continue }
             guard let decoded = TextCodec.decode(data) else { skip(.binary); continue }
             if decoded.mixedLineEndings { skip(.mixedLineEndings); continue }
             guard TextCodec.encode(decoded.text, encoding: decoded.encoding, lineEnding: decoded.lineEnding) == data else {
@@ -334,6 +372,17 @@ public enum FileReplace {
                                           fileID: stamp.identity))
         }
         return plan
+    }
+
+    /// Whether `data` starts with the magic of a file format that is not
+    /// text, though its first bytes can read as text: PDF (`%PDF-`), an
+    /// image (PNG, GIF, JPEG, and the others `ImageFormat` knows), a zip
+    /// (`PK`, which also holds Office and iWork files), a binary plist.
+    /// Replacing in such a file changes its length and breaks its offsets.
+    static func hasBinaryMagic(_ data: Data) -> Bool {
+        let head = [UInt8](data.prefix(DocumentKind.prefixLength))
+        if DocumentKind.hasPDFHeader(head) || ImageFormat.detect(head) != nil || PlistFile.isBinaryPlist(head.prefix(8)) { return true }
+        return head.starts(with: [0x50, 0x4B, 0x03, 0x04]) || head.starts(with: [0x50, 0x4B, 0x05, 0x06]) || head.starts(with: [0x50, 0x4B, 0x07, 0x08])
     }
 
     /// Whether an 8-bit `encoding` (a guess: no BOM, not valid UTF-8) is
@@ -413,6 +462,8 @@ public enum FileReplace {
                              progress: (ReplaceProgress) -> Void = { _ in },
                              betweenWriteAndRename: ((URL) -> Void)? = nil) -> ReplaceReport {
         var report = ReplaceReport()
+        // A template the pattern can't fill is refused before any file is touched.
+        if FindEngine.templateError(query.template, pattern: query.query, options: query.findOptions) != nil { return report }
         struct Prepared { var file: ReplaceFile; var original: Data; var new: Data; var mode: mode_t; var count: Int }
         var ready: [Prepared] = []
         let targets = files.filter { $0.disk != nil && !$0.edits.isEmpty }
@@ -778,6 +829,10 @@ public final class ReplaceUndoStore: @unchecked Sendable {
             func skip(_ r: ReplaceSkip) { report.skipped.append(SkippedFile(url: url, relativePath: url.lastPathComponent, reason: r)) }
             // Never written as far as the manifest knows, and not ours now: nothing to say.
             let quiet = e.dropped == true && !e.written
+            // Skipped by the replace (changed before the rename, the write failed):
+            // the file was never ours, whatever its bytes are now. A later save of
+            // exactly the planned output must not be overwritten with the backup.
+            if quiet { m.entries[k].restored = true; continue }
             var st = stat()
             guard lstat(e.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
                   let current = try? Data(contentsOf: url) else {
