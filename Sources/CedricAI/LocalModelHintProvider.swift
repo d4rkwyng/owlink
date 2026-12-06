@@ -45,7 +45,7 @@ public struct LocalModelHintProvider: OwlHintProvider {
                                                jsonSchema: HintPrompt.schema, clock: clock)
             try Task.checkCancellation()
             let hints = HintPrompt.parse(result.content, text: text, source: name, language: context.language,
-                                     wholeDocument: context.isWholeDocument)
+                                     wholeDocument: HintPrompt.sentIsWhole(context, text: text))
             AILog.logger.info("""
                 owl-ai ok model=\(model, privacy: .public) gen=\(context.editGeneration) \
                 sentBytes=\(sentBytes) promptTokens=\(result.promptTokens ?? -1) \

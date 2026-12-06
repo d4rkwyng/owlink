@@ -484,9 +484,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         styleExtra.isEnabled = s.styleCheck
         styleExceptions.isEnabled = s.styleCheck
         styleTips.toolTip = String(localized: "Cedric’s style suggestions for code, on top of his checks for code that breaks or does the wrong thing (those are always on). Off by default.")
-        let autoGrammar = s.checkGrammar && OwlHub.shared.ai.isActive && OwlHub.shared.ai.isAutomatic
+        // Automatic checks send text whether or not Check grammar is on.
+        let autoChecks = OwlHub.shared.ai.isActive && OwlHub.shared.ai.isAutomatic
+        let autoGrammar = s.checkGrammar && autoChecks
         owlChat.toolTip = String(localized: "Ask Cedric… (⌥⌘/, or click the owl): questions, quick actions and proposed edits from a local AI engine (Apple Intelligence, the built-in model, or your LM Studio / Ollama). On by default when one is ready.")
-            + " " + AskCedricEngine.privacy(autoGrammar: autoGrammar).settingsSentence
+            + " " + AskCedricEngine.privacy(autoChecks: autoChecks, autoGrammar: autoGrammar).settingsSentence
         let ind = s.defaultIndentation
         if indentKind.numberOfItems > 0 {
             indentKind.selectItem(at: ind.usesTabs ? 1 : 0)
