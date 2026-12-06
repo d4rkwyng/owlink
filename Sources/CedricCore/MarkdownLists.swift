@@ -135,6 +135,9 @@ public enum MarkdownLists {
         var lines: [String]
         /// The caret's line in `lines`.
         var index: Int
+        /// Indices in `lines` inside a fenced code block (fences included):
+        /// sample text, never list items to renumber.
+        var fenced: Set<Int> = []
     }
 
     /// A selection that lies in the text (no NSNotFound, no negatives).
@@ -161,6 +164,7 @@ public enum MarkdownLists {
     static func region(in text: NSString, line lineR: NSRange, depth: Int, yaml: Bool = false) -> Region {
         let first = lineContent(text, lineR)
         var lines = [text.substring(with: first)]
+        var starts = [first.location]
         var start = lineR.location
         var up = 0
         while start > 0, up < maxUp {
@@ -168,6 +172,7 @@ public enum MarkdownLists {
             let s = text.substring(with: lineContent(text, r))
             guard belongs(s, depth: depth, yaml: yaml) else { break }
             lines.insert(s, at: 0)
+            starts.insert(r.location, at: 0)
             start = r.location
             up += 1
         }
@@ -180,11 +185,18 @@ public enum MarkdownLists {
             let s = text.substring(with: c)
             guard belongs(s, depth: depth, yaml: yaml) else { break }
             lines.append(s)
+            starts.append(c.location)
             lastEnd = NSMaxRange(c)
             end = NSMaxRange(r)
             down += 1
         }
-        return Region(range: NSRange(location: start, length: lastEnd - start), lines: lines, index: up)
+        var fenced: Set<Int> = []
+        // Only a region that mentions a fence can hold one: skip the whole-text scan otherwise.
+        if lines.contains(where: { $0.contains("```") || $0.contains("~~~") }) {
+            let ranges = HardWrap.fencedRanges(in: text)
+            for (i, loc) in starts.enumerated() where ranges.contains(where: { NSLocationInRange(loc, $0) }) { fenced.insert(i) }
+        }
+        return Region(range: NSRange(location: start, length: lastEnd - start), lines: lines, index: up, fenced: fenced)
     }
 
     /// The edit that turns `region` into `lines`, trimmed to what changed,
@@ -213,12 +225,13 @@ public enum MarkdownLists {
     /// top-level list keeps its number; a nested list starts at 1. A list
     /// written "1. 1. 1." (the first two the same) stays that way.
     /// `moved`: a line that just changed level; it never makes its list
-    /// a "1. 1. 1." one.
-    static func renumber(_ lines: inout [String], tabWidth: Int, yaml: Bool = false, moved: Int? = nil) {
+    /// a "1. 1. 1." one. `fenced`: lines inside a fenced code block, left
+    /// exactly as they are and never counted as items.
+    static func renumber(_ lines: inout [String], tabWidth: Int, yaml: Bool = false, moved: Int? = nil, fenced: Set<Int> = []) {
         guard !yaml else { return }
         struct Level { var col: Int; var ordered: Bool; var delimiter: String; var first: Int; var last: Int; var count: Int; var lazy: Bool }
         var stack: [Level] = []
-        for k in lines.indices {
+        for k in lines.indices where !fenced.contains(k) {
             let (_, rest) = splitQuote(lines[k])
             if isBlank(rest) { continue }
             guard var item = parse(lines[k]) else {
@@ -311,7 +324,7 @@ public enum MarkdownLists {
         let reg = item.isOrdered ? region(in: text, line: lineR, depth: quoteDepth(item.quote)) : nil
         var bullet = item.bullet
         if let n = item.number {
-            let lazy = reg.map { isLazy($0.lines, at: $0.index, tabWidth: tabWidth) } ?? false
+            let lazy = reg.map { isLazy($0.lines, at: $0.index, tabWidth: tabWidth, fenced: $0.fenced) } ?? false
             bullet = String(lazy ? n : n + 1)
         }
         let prefix = item.quote + item.indent + bullet + item.delimiter + gap + (item.task != nil ? "[ ] " : "")
@@ -322,7 +335,7 @@ public enum MarkdownLists {
         var lines = r.lines
         lines[r.index] = ns.substring(to: caretCol)
         lines.insert(prefix + tail, at: r.index + 1)
-        renumber(&lines, tabWidth: tabWidth)
+        renumber(&lines, tabWidth: tabWidth, fenced: r.fenced)
         // The new line's prefix may have been renumbered: the caret goes after it.
         let newPrefix = parse(lines[r.index + 1]).map { $0.prefix.utf16.count } ?? prefix.utf16.count
         return finish(r, lines, caretLine: r.index + 1, caretColumn: newPrefix)
@@ -330,12 +343,13 @@ public enum MarkdownLists {
 
     /// Whether the ordered item at `k` is in a "1. 1. 1." list: its
     /// sibling just above or below has the same number.
-    static func isLazy(_ lines: [String], at k: Int, tabWidth: Int) -> Bool {
+    static func isLazy(_ lines: [String], at k: Int, tabWidth: Int, fenced: Set<Int> = []) -> Bool {
         guard let item = parse(lines[k]), let n = item.number else { return false }
         let col = columns(item.indent, tabWidth: tabWidth)
         func sibling(_ step: Int) -> Int? {
             var j = k + step
             while j >= 0, j < lines.count {
+                if fenced.contains(j) { j += step; continue }
                 let (_, rest) = splitQuote(lines[j])
                 if !isBlank(rest) {
                     let c = columns(rest, tabWidth: tabWidth)
@@ -421,7 +435,7 @@ public enum MarkdownLists {
             lines[m] = q + indent + String(rest.dropFirst(ws.count))
         }
         let oldPrefix = item.prefix.utf16.count
-        renumber(&lines, tabWidth: tabWidth, moved: k)
+        renumber(&lines, tabWidth: tabWidth, moved: k, fenced: r.fenced)
         let newPrefix = parse(lines[k]).map { $0.prefix.utf16.count } ?? oldPrefix
         let caretCol = sel.location - content.location
         let col2 = caretCol >= oldPrefix ? caretCol - oldPrefix + newPrefix : newPrefix
