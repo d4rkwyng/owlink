@@ -105,6 +105,21 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private var planning: PlanJob?
     var previewing: Bool { plan != nil }
 
+    /// Points the Folder field at `path` (Find in Folder, the open sidebar
+    /// folder), unless a replace preview or write is under way: the plan
+    /// and its root belong to the folder the preview was made from, and the
+    /// field must keep saying so. Returns whether the field changed; when
+    /// not, the status says why.
+    @discardableResult
+    func showFolder(_ path: String) -> Bool {
+        guard ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, replacing: replacing) else {
+            status.stringValue = String(localized: "Cancel the preview to search another folder.")
+            return false
+        }
+        folderField.stringValue = path
+        return true
+    }
+
     final class PlanJob: @unchecked Sendable {
         private let lock = NSLock()
         private var _cancelled = false

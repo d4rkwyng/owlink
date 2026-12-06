@@ -562,6 +562,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// `prepared`: its line index (and saved-text fingerprint), made off
     /// the main thread by a background open.
     func setText(_ text: String, prepared: PreparedText? = nil) {
+        // The words Fix Typos queued belong to the old text (a stale Change would overwrite the new).
+        spellStep?.closeWithTab()
         loading = true
         doc.detectedIndentation = nil
         // Large mode first, so TextKit never lays out a huge line whole.
@@ -1258,6 +1260,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(mod)
             // Picked: no longer a guess, and the encoding bar's question is answered.
             doc.encodingGuessed = false
+            // A hex tab: Open as Text shows the held text, which must follow the new encoding.
+            if case .held(let cached) = binary {
+                binary = .held(BinaryHeldPolicy.heldText(afterReopening: d.text, current: cached))
+                hexPane?.reload()
+            }
             setText(d.text)
             doc.markSaved()
             updateTitle()
@@ -1973,16 +1980,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let found = FindEngine.matches(re, in: ns)
         guard !found.isEmpty else { NSSound.beep(); return }
         let reps = found.map { FindEngine.replacement(for: $0, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options) }
-        // One undo step: register the whole affected span as one change.
-        let span = NSRange(location: found.first!.range.location,
-                           length: found.last!.range.location + found.last!.range.length - found.first!.range.location)
-        let newSpan = NSMutableString(string: ns.substring(with: span))
-        for (m, rep) in zip(found, reps).reversed() {
-            newSpan.replaceCharacters(in: NSRange(location: m.range.location - span.location, length: m.range.length), with: rep)
-        }
-        // A mixed file's breaks: when no match gains or loses a break, each break in the span stays as it was.
-        let keeps = LineBreaks.keepsBreaks(old: found.map { ns.substring(with: $0.range) as NSString }, new: reps.map { $0 as NSString })
-        replaceAsOneStep(span, with: newSpan as String, actionName: String(localized: "Replace All"), keepsBreaks: keeps)
+        // One undo step: register the whole affected span as one change. A mixed file's
+        // breaks: each one between the matches stays as it was, whether or not a match
+        // gains or loses a break (LineBreaks.replaceAllEdit, which the tests run too).
+        let edit = LineBreaks.replaceAllEdit(in: ns, matches: found.map(\.range), replacements: reps, breaks: doc.lineBreaks)
+        replaceAsOneStep(edit.span, with: edit.text, actionName: String(localized: "Replace All"), breakKinds: edit.kinds)
         findBar.status.stringValue = String(localized: "Replaced \(found.count)")
     }
 

@@ -312,6 +312,7 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     /// The tab is closing: the panel goes with it.
     func closeWithTab() {
+        stepper.textReplaced()
         panel.onClose = nil
         tab?.window?.removeChildWindow(panel)
         panel.close()

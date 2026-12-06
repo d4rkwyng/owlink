@@ -16,6 +16,11 @@ import Testing
         return u
     }
 
+    /// The owner record `atomicWrite` puts on its temp files (what a crash leaves behind).
+    func markOwned(_ u: URL) {
+        _ = setxattr(u.path, "com.owlink.replace-temp", "1", 1, 0, 0)
+    }
+
     func candidates(_ root: URL, _ urls: [URL]) -> [FileReplace.Candidate] {
         urls.map { .init(url: $0, relativePath: String($0.path.dropFirst(root.path.count + 1)), searchStamp: DiskStamp.of($0)) }
     }
@@ -744,10 +749,81 @@ import Testing
         let other = try put(root, ".notes.owlink-Ab12Cd", Data("not ours".utf8))
         try setOld(stale)
         try setOld(other)
+        markOwned(stale); markOwned(other)
         _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
         #expect(!names.contains(stale.lastPathComponent), "the stale temp file is left")
         #expect(names.contains(fresh.lastPathComponent) && names.contains(other.lastPathComponent))
+    }
+
+    /// astra-548: a user's own `.a.txt.owlink-backup` (a 6-letter suffix) has
+    /// the temp file's name shape; the sweep deleted it before the undo backup.
+    @Test func sweepKeepsAUserFileNamedLikeATempFile() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let f = try put(root, "a.txt", Data("owl\n".utf8))
+        let mine = try put(root, ".a.txt.owlink-backup", Data("my notes".utf8))
+        try setOld(mine)
+        _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
+        #expect(try Data(contentsOf: mine) == Data("my notes".utf8), "the user's file was deleted")
+    }
+
+    /// Guard: a leftover that has the owner record is still swept, and a
+    /// written file never carries the record.
+    @Test func sweepStillRemovesOwnedLeftoversAndWrittenFilesCarryNoRecord() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let f = try put(root, "a.txt", Data("owl\n".utf8))
+        let stale = try put(root, ".a.txt.owlink-Ab12Cd", Data("half".utf8))
+        try setOld(stale); markOwned(stale)
+        _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(getxattr(f.path, "com.owlink.replace-temp", nil, 0, 0, 0) < 0, "the written file kept the owner record")
+    }
+
+    /// astra-438 / astra-549: Undo hashed the file, then wrote the restore's
+    /// temp file, then renamed over it: a save in that gap was overwritten.
+    @Test func undoLeavesASaveMadeBeforeTheRename() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let a = try put(root, "a.txt", Data("owl\n".utf8))
+        let (_, report) = try replaceAll(ReplaceQuery(query: "owl", template: "bird"), root: root, [a], store: store)
+        let id = try #require(report.operation)
+        let outside = Data("bird, then my edit\n".utf8)
+        let u = store.undo(id, betweenWriteAndRename: { url in try? outside.write(to: url) })
+        #expect(try Data(contentsOf: a) == outside, "the outside save was overwritten")
+        #expect(u.restored.isEmpty)
+        #expect(u.skipped.map(\.reason) == [.changedSinceReplace])
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.contains(FileReplace.tempMarker) }
+        #expect(left.isEmpty, "\(left)")
+    }
+
+    /// Guard: with nothing changing during the write, undo still restores.
+    @Test func undoStillRestoresWhenNothingChangesDuringTheWrite() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let a = try put(root, "a.txt", Data("owl\n".utf8))
+        let (_, report) = try replaceAll(ReplaceQuery(query: "owl", template: "bird"), root: root, [a], store: store)
+        let id = try #require(report.operation)
+        var seen = 0
+        let u = store.undo(id, betweenWriteAndRename: { _ in seen += 1 })
+        #expect(seen == 1)
+        #expect(try Data(contentsOf: a) == Data("owl\n".utf8))
+        #expect(u.restored == [a] && u.skipped.isEmpty)
+    }
+
+    /// astra-180: the Folder field must not move under a replace preview.
+    @Test func folderStaysWhileAPreviewOrWriteIsUp() {
+        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: true, replacing: false))
+        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: false, replacing: true))
+    }
+
+    @Test func folderMayChangeWhenIdle() {
+        #expect(ReplaceFolderPolicy.mayChangeFolder(previewing: false, replacing: false))
     }
 
     /// astra-02: a hidden neighbour named `.owlink-settings` has the marker at
@@ -762,6 +838,7 @@ import Testing
         let n3 = try put(root, "..owlink-abc123", Data("keep".utf8))
         let stale = try put(root, ".a.txt.owlink-Ab12Cd", Data("half".utf8))
         for u in [n1, n2, n3, stale] { try setOld(u) }
+        markOwned(stale)
         _ = try replaceAll(ReplaceQuery(query: "owl", template: "cat"), root: root, [f], store: store)
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
         #expect(names.isSuperset(of: [n1.lastPathComponent, n2.lastPathComponent, n3.lastPathComponent]))
