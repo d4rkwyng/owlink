@@ -6,10 +6,7 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
-### Fixed
-- **On the Mac, turning automatic checks on now takes effect at once.** After Confirm on the new automatic-checks notice, or after turning automatic checks on in Settings › Cedric with an AI server already connected, no automatic check was sent until you quit and reopened Owlink. Changing the setting now updates the check that runs before every automatic send straight away, both on and off.
-
-## [0.7.0] - 2026-12-06
+## [0.7.1] - 2026-12-06
 
 ### Added
 - **Reflow Paragraph (Text › Text Tools, ⌃⌘H) hard-wraps prose.** It rewrites the paragraph at the caret, or each paragraph a selection touches, to the Readable Width column (Settings › Writing, 72 by default) as one Undo step. Blank lines, indentation, list markers and `>` quote prefixes survive (continuation lines of a list item hang under its text); URLs, inline code spans, fenced code, headings and tables are never split or touched; Chinese, Japanese and Korean text breaks between characters and emoji count two cells wide. Also on iPhone and iPad (••• › More › Text Tools, ⌃⌘H).
@@ -19,6 +16,7 @@ are its section below (`Scripts/changelog-section.sh`).
 - **Compare With… can compare with any file on disk.** The picker lists the other open tabs as before and now ends with Choose File…, which opens a panel; it works with a single tab open. Binary files are refused with a message.
 
 ### Fixed
+- **On the Mac, turning automatic checks on now takes effect at once.** After Confirm on the new automatic-checks notice, or after turning automatic checks on in Settings › Cedric with an AI server already connected, no automatic check was sent until you quit and reopened Owlink. Changing the setting now updates the check that runs before every automatic send straight away, both on and off.
 - **On the Mac, Quiet for 1 Hour now stops automatic grammar checks and already-queued hints from sending your text.** It didn't, in 0.6.5 (since 2026-11-18): a hint already waiting when Quiet began was still sent, with the text around your cursor and the file's name, to your AI server. The automatic AI grammar check didn't check Quiet before sending, so it could send the prose you'd just typed. Every automatic send now checks, at the moment it would go out, that Quiet is off, that grammar hints haven't been turned off ("Don't show this again", "Not in This File") and that automatic checks are on. Asking Cedric yourself still works during Quiet. (iOS has no Quiet.)
 - **Saving a binary property list refuses XML that Foundation would change, and a plist whose XML would lose a value stays in the hex view.** Saving refuses a duplicate dictionary key, a non-UTF-8 encoding declaration, incomplete base64, an impossible date (2024-04-31) and similar, with the path of the first difference, and writes nothing. A plist holding a value the XML form would lose (-0.0) opens in the hex view instead of as XML.
 - **A closed tab's "Save Now" notice can no longer save a different file.** The notice ("Your changes to A.txt weren't saved") found the tab to save by its id, which Reopen Closed Tab keeps; if you reopened it and used Save As to make it B.txt, Save Now wrote that tab's current text into B.txt. The notice is now tied to the file it named and to that one close, and does nothing (a beep) for any other tab. Saving the tab you reopened without Save As, or the still-closed one, works as before.
