@@ -109,6 +109,9 @@ extension EditorWindowController {
     func askSaveConflict(_ url: URL) {
         guard let window else { return }
         guard window.attachedSheet == nil else { NSSound.beep(); return }
+        // The file this sheet asks about: Keep writes over this one, not over
+        // whatever is there when the button is clicked.
+        let shown = DiskStamp.Exact.of(url)
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = DiskConflict.message(name: doc.displayName)
@@ -121,7 +124,7 @@ extension EditorWindowController {
         a.beginSheetModal(for: window) { [weak self] r in
             guard let self else { return }
             switch r {
-            case .alertFirstButtonReturn: _ = self.write(toKeeping: url)
+            case .alertFirstButtonReturn: _ = self.write(toKeeping: url, shown: shown)
             case .alertSecondButtonReturn: self.reloadFromDisk()
             case .alertThirdButtonReturn: self.compareWithDisk()
             default: break
@@ -129,10 +132,17 @@ extension EditorWindowController {
         }
     }
 
-    /// Keep What’s in This Tab: write over the file (the conflict was answered).
-    func write(toKeeping url: URL) -> Bool {
-        doc.noteDisk(DiskStamp.of(url))
-        return save()
+    /// Keep What’s in This Tab: write the text shown over the file the sheet
+    /// asked about, even when the tab is clean (a failed reload left the old
+    /// text on screen). If that file changed again while the sheet was open
+    /// (saved from another window), ask again instead of overwriting it.
+    func write(toKeeping url: URL, shown: (exact: DiskStamp.Exact, stamp: DiskStamp)?) -> Bool {
+        let now = DiskStamp.Exact.of(url)
+        switch doc.keepOverDiskAction(shown: shown?.stamp, now: now?.stamp) {
+        case .askAgain: askSaveConflict(url); return false
+        case .skip: return true
+        case .write(let expecting): return write(to: url, expecting: expecting, seen: shown?.exact)
+        }
     }
 
     /// This tab's text beside the file on disk (read-only compare window).

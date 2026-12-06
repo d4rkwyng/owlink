@@ -175,6 +175,10 @@ extension AppDelegate {
         } else {
             doc.languageChoice = .untitled(content: body)
         }
+        // Unsaved before the window is shown: showing it makes it key, and a tab
+        // still clean then reloads a changed file and drops the recovered text.
+        let unsaved = ClosedTabRestore.isUnsavedWhenShown(hasBuffer: st.hasBuffer, pathGone: url == nil && st.path != nil)
+        if unsaved { doc.markDirtyFromSession() }
         let tab = makeTab(doc, text: body)
         // Open again: journaled before anything else is written for it, so
         // a crash before the next commit can't leave it on the closed list
@@ -195,11 +199,8 @@ extension AppDelegate {
         }
         if let goal = st.wordGoal { tab.editing.wordGoal = goal }
         if let w = st.writing, !w.isOff { tab.setWriting(w) }
-        if st.hasBuffer || url == nil && st.path != nil {
-            doc.markDirtyFromSession()
-            // The buffer on disk already holds this text (read back from it).
-            if sessionSaving, onDisk { doc.sessionChangeCount = doc.changeCount }
-        }
+        // The buffer on disk already holds this text (read back from it).
+        if unsaved, sessionSaving, onDisk { doc.sessionChangeCount = doc.changeCount }
         let len = (body as NSString).length
         let loc = min(st.selectionLocation, len)
         tab.textView.setSelectedRange(NSRange(location: loc, length: min(st.selectionLength, len - loc)))

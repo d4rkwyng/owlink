@@ -28,6 +28,46 @@ public enum SavePolicy {
     public static func showsSaveButton(saveAutomatically: Bool) -> Bool { !saveAutomatically }
 }
 
+/// Whether a save may write now, given a pending Keep Mine / Use Theirs choice and a save
+/// already writing. The iOS document and the tests both call this.
+public enum SaveGate {
+    public enum Trigger: Equatable, Sendable {
+        /// UIDocument's timer, going to the background, closing.
+        case autosave
+        /// The person asked (Save, Close alert's Save).
+        case explicit
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case write
+        /// A save is writing: run once it is done, from the text as it is then (never dropped).
+        case waitForInFlight
+        /// The other version is on disk and the person has not chosen: write nothing; the text
+        /// stays unsaved (Edited mark, recovery copy) until Keep Mine. Never reported as saved.
+        case holdForConflict
+    }
+
+    /// The conflict check comes first: no save, autosave or explicit, writes over a version the
+    /// person is still choosing between, even if it would have waited for another save. An
+    /// explicit Save is held visibly (the chooser comes forward), never silently.
+    public static func decide(trigger: Trigger, conflictPending: Bool, saveInFlight: Bool) -> Decision {
+        // SAVEGATE-DECIDE
+        if conflictPending { return .holdForConflict }
+        if saveInFlight { return .waitForInFlight }
+        return .write
+    }
+
+    /// Saves that waited for the one in flight: the trigger of the single save to run now
+    /// (the latest text covers all of them), nil when none should write.
+    public static func resave(after waiting: [Trigger], conflictPending: Bool) -> Trigger? {
+        // SAVEGATE-RESAVE
+        if conflictPending { return nil }
+        if waiting.contains(.explicit) { return .explicit }
+        if waiting.contains(.autosave) { return .autosave }
+        return nil
+    }
+}
+
 /// When the next recovery write may happen: at most one every `interval`
 /// seconds, and at once if the last was longer ago than that.
 public enum RecoveryThrottle {

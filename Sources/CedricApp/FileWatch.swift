@@ -25,6 +25,11 @@ extension EditorWindowController {
         guard isShownTab else {
             diskCheckPending = true
             fileWatchDeferrals += 1
+            // A deleted file's text lives only in this tab: get it into a session buffer now, not at the next edit.
+            if let url = doc.fileURL,
+               SessionSaveTiming.schedulesSaveOnHiddenWatchEvent(fileExists: FileManager.default.fileExists(atPath: url.path), alreadyMissing: doc.missingOnDisk) {
+                onChange?(self)
+            }
             return
         }
         // A background catch-up read still running: ask again after it.
