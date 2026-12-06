@@ -562,6 +562,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// `prepared`: its line index (and saved-text fingerprint), made off
     /// the main thread by a background open.
     func setText(_ text: String, prepared: PreparedText? = nil) {
+        // The words Fix Typos queued belong to the old text (a stale Change would overwrite the new).
+        spellStep?.closeWithTab()
         loading = true
         doc.detectedIndentation = nil
         // Large mode first, so TextKit never lays out a huge line whole.
@@ -1258,6 +1260,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(mod)
             // Picked: no longer a guess, and the encoding bar's question is answered.
             doc.encodingGuessed = false
+            // A hex tab: Open as Text shows the held text, which must follow the new encoding.
+            if case .held(let cached) = binary {
+                binary = .held(BinaryHeldPolicy.heldText(afterReopening: d.text, current: cached))
+                hexPane?.reload()
+            }
             setText(d.text)
             doc.markSaved()
             updateTitle()
