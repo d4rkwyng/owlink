@@ -52,10 +52,11 @@ public enum FindEngine {
 
     /// The match that is exactly `selection`, or nil: Replace's check that
     /// the selected text is still a match of the pattern, in its place in
-    /// the whole text (a `^` match must be at a line start there).
+    /// the whole text (a `^` match must be at a line start there, and a
+    /// lookahead or lookbehind sees the text around the selection, as Find did).
     public static func match(_ regex: NSRegularExpression, in text: NSString, exactly selection: NSRange) -> NSTextCheckingResult? {
         guard selection.length > 0, NSMaxRange(selection) <= text.length,
-              let m = regex.firstMatch(in: text as String, options: rangeOptions.union(.anchored), range: selection),
+              let m = regex.firstMatch(in: text as String, options: rangeOptions.union([.anchored, .withTransparentBounds]), range: selection),
               m.range == selection else { return nil }
         return m
     }
@@ -153,12 +154,14 @@ public enum FindEngine {
     /// only (`$10` is group 1 then a `0`). Backslash-dollar is a literal `$`,
     /// two backslashes are one literal backslash, any other backslash is
     /// literal (`C:\new` stays `C:\new`, `\1` stays `\1`). A `$` followed by
-    /// anything else, or ending the template, is a literal `$`.
+    /// anything else, or ending the template, is a literal `$`. Parsed by
+    /// Unicode scalar, so a combining mark after the digit (`$1` + U+0301)
+    /// doesn't hide it inside one Character.
     enum TemplatePiece: Equatable { case literal(Character), group(Int) }
 
     static func parseTemplate(_ template: String) -> [TemplatePiece] {
         var out: [TemplatePiece] = []
-        let chars = Array(template)
+        let chars = template.unicodeScalars.map(Character.init)
         var i = 0
         while i < chars.count {
             let c = chars[i]

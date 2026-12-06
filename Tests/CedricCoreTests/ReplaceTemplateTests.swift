@@ -85,6 +85,21 @@ import Testing
 
     // MARK: GUARD
 
+    /// Adversarial review of rif4: a combining mark after the digit made
+    /// `3` and the accent one Character, so the group went unseen.
+    @Test func rifACombiningMarkAfterTheDigitStillMakesItAGroup() throws {
+        #expect(FindEngine.templateError("$3\u{301}", groupCount: 1) != nil, "group 3 doesn't exist")
+        #expect(try run("a", "(a)", "$1\u{301}") == "a\u{301}")
+    }
+
+    /// Adversarial review of rif4: single Replace re-checks the selected match
+    /// with a lookahead that must see past the selection, as Find did.
+    @Test func rifSingleReplaceKeepsALookaheadsCapture() throws {
+        let text = "cats" as NSString
+        let m = try #require(FindEngine.match(try rx("(cat)(?=s)|cat"), in: text, exactly: NSRange(location: 0, length: 3)))
+        #expect(m.range(at: 1) == NSRange(location: 0, length: 3))
+    }
+
     @Test func rifGroupOneStillInsertsGroupOne() throws {
         #expect(try run("ab cd", "(\\w)(\\w)", "$2$1") == "ba dc")
         #expect(try run("ab", "(a)b", "[$0|$1]") == "[ab|a]")
