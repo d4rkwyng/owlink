@@ -1525,7 +1525,20 @@ offers hints in a speech bubble.
 - `OwlHint.swift`: the shared contract (`OwlHint`, `OwlContext`,
   `OwlHintProvider`), identical in the ai-owl branch.
 - `OwlContextWindow` builds the context: the visible lines ±40, whole lines,
-  capped at 8,192 UTF-16 units (a smaller document is sent whole).
+  capped at 8,192 UTF-16 units (a smaller document is sent whole). That is the
+  offline rules' window, measured in characters; it has no byte cap, so a
+  5,000-character CJK file still gets the whole-file rules
+  (`OwlWindowVersusSendTests`). What is SENT to a model has its own cap: 8,192
+  bytes of UTF-8, cut on a character boundary, and a payload cut by it is not
+  labeled whole (`HintPrompt.sentIsWhole`).
+  **Automatic send paths** (each holds that cap, tested in
+  `AutomaticSendCapTests`): hints, which `OwlScheduler` (Mac) and `EditorOwl`
+  (iOS) hand to `LocalModelHintProvider`, `AppleFoundationModelsProvider` or
+  `BuiltInEngine`, each through `HintPrompt.capped`; and the Mac's automatic AI
+  grammar, `Grammar.checkWithAI(userAsked: false)` → `AIGrammar.check`, which
+  applies `HintPrompt.capped` before the engine's budget (so does the asked-for
+  Check Grammar with Cedric, which shares it). Ask Cedric's own requests are
+  not capped here.
   **Ranges:** `visibleRange`, `selection` and every hint's `range` are
   relative to `context.text`; `context.textStart` is where that text starts
   in the document. The coordinator moves a hint's range by `textStart` and
@@ -1969,8 +1982,7 @@ Settings window since 0.4.1; Cedric › Cedric AI Settings… opens it.) "Ask a
 local model for hints" (off by default), "Where the AI runs" (the engines
 above; unavailable ones disabled), the address (Custom only; typed text
 gets `http://` and `/v1` as needed and must pass `LocalEndpointPolicy`),
-the privacy line "Sends only the visible text (up to 8 KB) to the address
-above. Never the cloud.", Test Connection (models with size and
+the privacy line "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.", Test Connection (models with size and
 quantisation, latency, the suggested model), a model picker (Automatic or
 a listed model), the weak-model note, and "Check at most every" (30 s–5
 min, default 90 s). There is no Save: each change that reads as valid
