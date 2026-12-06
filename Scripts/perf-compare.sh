@@ -10,9 +10,11 @@
 # 0.5 ms) is noise, not a regression. Refuses to start, and stops between
 # runs, while the 1-minute load is 6 or more (exit 2; PERF_COMPARE_MAX_LOAD
 # changes the 6): run one perf job at a time, with no builds going.
-# A launch-speed-check or perf-check that exits non-zero (a crash, a limit
-# failure, a metric that never printed) on either side, in any round, makes the
-# comparison invalid: exit 1 (astra-510).
+# A launch-speed-check or perf-check that exits non-zero (a crash, a metric that
+# never printed, a limit failure of the candidate) in any round makes the comparison
+# invalid: exit 1 (astra-510). The one exception: the BASELINE exceeding an absolute
+# perf-check limit (it is only the comparison point) when everything else about
+# its run was measured and clean.
 #
 #   Scripts/perf-compare.sh [--rounds N] [--runs N] [--min-ms MS] [--build]
 #                           [--no-launch] [--no-perf] [BASELINE_APP [CANDIDATE_APP]]
@@ -35,7 +37,7 @@ while [ $# -gt 0 ]; do
         --build) BUILD=1 ;;
         --no-launch) LAUNCH=0 ;;
         --no-perf) PERF=0 ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
         *) APPS+=("${1%/}") ;;
     esac
     shift
@@ -104,7 +106,26 @@ def metrics(side, r):
     return m
 A = [metrics("A", r) for r in range(1, rounds + 1)]
 B = [metrics("B", r) for r in range(1, rounds + 1)]
-# A tool that exited non-zero is a failed measurement, whatever it printed.
+# A tool that exited non-zero is a failed measurement, whatever it printed, with one
+# exception: perf-check exits 1 both for a measurement failure and for a metric over its
+# absolute limit, and the limits apply to the candidate (B) only; the baseline (A) is just
+# the comparison point. For A, a non-zero perf-check counts as a mere limit breach only when
+# its log shows open_total_ms measured, at least one "FAIL <metric> = <number> (limit <n>)"
+# line, and NO other FAIL line (a missing metric, "no metrics", "the app exited N") and no
+# other error. Anything else, or any non-zero rc of launch-speed-check (run here without
+# limits), is a failed measurement. B fails on any non-zero rc.
+def baseline_only_over_limit(path):
+    if not os.path.exists(path): return False
+    breach = measured = False
+    for line in open(path, errors="replace"):
+        t = line.strip()
+        if re.match(r"(PASS|FAIL) open_total_ms = [0-9.]+", t): measured = True
+        if t.startswith("FAIL "):
+            if re.match(r"FAIL \S+ = [0-9]+(\.[0-9]+)? \(limit [0-9.]+\)$", t): breach = True
+            else: return False
+        elif re.match(r"(perf-check: FAILED|==|PASS |perf: |metric |perf-check: all within limits)", t) or not t: pass
+        else: return False
+    return breach and measured
 failed_runs = []
 for side in ("A", "B"):
     for r in range(1, rounds + 1):
@@ -112,7 +133,9 @@ for side in ("A", "B"):
             p = os.path.join(w, "%s-%s-%d.rc" % (tool, side, r))
             if os.path.exists(p):
                 code = open(p).read().strip()
-                if code != "0": failed_runs.append("%s-check round %d side %s exited %s" % ("launch-speed" if tool == "launch" else "perf", r, side, code))
+                if code == "0": continue
+                if side == "A" and tool == "perf" and baseline_only_over_limit(os.path.join(w, "perf-A-%d.txt" % r)): continue
+                failed_runs.append("%s-check round %d side %s exited %s" % ("launch-speed" if tool == "launch" else "perf", r, side, code))
 keys = sorted(set().union(*A, *B))
 need = min(2, rounds)
 print("\n%-40s %10s %10s %8s  %s" % ("metric (ms, median of rounds)", "A", "B", "delta", "rounds >10% slower"))
