@@ -13,8 +13,9 @@ extension EditorViewController {
     func saveHeldForConflict() {
         guard !closing, document.externalChangePending else { return }
         toast(String(localized: "Choose a version first: Keep Mine or Use Theirs."))
-        // Re-ask with the same offer as the first ask: Use Theirs only if the unsaved text has a copy.
-        if !externalChoiceUp { askExternalChange(unsavedKept: externalUnsavedKept) }
+        // Copy the CURRENT text: the user has typed since the first ask. Use Theirs is
+        // offered only if this copy succeeded (astra-05).
+        if !externalChoiceUp { askExternalChange(unsavedKept: DocumentCopies.keepUnsaved(textView.text, of: document)) }
     }
 
     /// With "Save automatically" off and unsaved changes: Save / Don't
@@ -607,7 +608,6 @@ extension EditorViewController {
         // A text over the copy cap is refused: then Use Theirs would discard
         // it with no copy anywhere (astra-05), so it isn't offered.
         let kept = DocumentCopies.keepUnsaved(textView.text, of: document)
-        externalUnsavedKept = kept
         DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
             self?.askExternalChange(unsavedKept: kept)
         }
