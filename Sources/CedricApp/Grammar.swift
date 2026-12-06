@@ -115,7 +115,9 @@ final class EditorGrammar {
     /// Passes run (checks).
     private(set) var passes = 0
     /// Not in This File: no grammar bubbles for this tab (the underlines stay).
-    var hintsOffHere = false
+    var hintsOffHere = false {
+        didSet { if let id = tab?.doc.id { OwlHub.shared.coordinator.automaticSend.setHintsOff(id, hintsOffHere) } }
+    }
     /// Right-click › Ignore: these words stay unmarked in this tab.
     private var ignored = Set<String>()
     private var offerTimer: Timer?
@@ -297,6 +299,11 @@ final class EditorGrammar {
     /// Grammar…; asked for, the owl offers the first at once.
     func checkWithAI(userAsked: Bool, done: (@MainActor (Int) -> Void)? = nil) {
         guard let tab, mayCheckWithAI else { done?(0); return }
+        // On its own: not during Quiet for 1 Hour, not after Never or Not in
+        // This File (`AutomaticSend`). Asked for: always.
+        let send = OwlHub.shared.coordinator.automaticSend, docID = tab.doc.id
+        guard send.mayStart(userAsked: userAsked, document: docID) else { done?(0); return }
+        let gate = send.sendGate(userAsked: userAsked, document: docID)
         let window = tab.owlContextWindow()
         let ctx = window.context
         let generation = tab.doc.changeCount
@@ -316,7 +323,8 @@ final class EditorGrammar {
             }.value
             var results: [GrammarResult] = []
             if let engine = await OwlChatStore.shared.engine() {
-                results = (try? await AIGrammar.check(masked, engine: engine)) ?? []
+                // Asked again here, right before the request goes out.
+                results = (try? await AIGrammar.check(masked, engine: engine, sendAllowed: gate)) ?? []
             }
             guard let self else { return }
             self.aiRunning = false
