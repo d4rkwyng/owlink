@@ -991,6 +991,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var windows: [SessionWindow] = []
         var keep = Set<UUID>()
         var buffers: [(UUID, String, LineBreaks?, Int)] = []
+        // The file each written buffer belongs to now (Save As keeps a tab's id).
+        var bufferPaths: [UUID: String] = [:]
         var written: [UUID: (EditorDocument, Int)] = [:]
         // What the commit needs of each buffer it names: a write queued
         // now or by an earlier snapshot (by its number), or one on disk.
@@ -1019,6 +1021,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         // A mixed file's breaks go into the buffer with it (restoreFormat).
                         sessionWriteSequence += 1
                         buffers.append((d.id, t.text, d.lineBreaks, sessionWriteSequence))
+                        bufferPaths[d.id] = d.fileURL?.path
                         written[d.id] = (d, d.changeCount)
                         // sessionChangeCount moves only once the write has
                         // worked (finished, below): hot close skips its own
@@ -1081,7 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let session = Session(windows: windows, closedTabs: closedTabs.isEmpty ? nil : closedTabs, folder: folderSessionState,
                               wordGoals: fileWordGoals.isEmpty ? nil : fileWordGoals)
         let store = self.store
-        let toWrite = buffers, keeping = keep, needed = needs, lateClosed = memoryOnly
+        let toWrite = buffers, pathsOf = bufferPaths, keeping = keep, needed = needs, lateClosed = memoryOnly
         // A timed snapshot superseded by the time it runs (a newer one is
         // queued behind it, timed or not) writes its buffers, which the
         // newer one may count on, but not its commit: the newer one
@@ -1094,7 +1097,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             var missing: [UUID] = []
             for (id, text, breaks, seq) in toWrite {
                 do {
-                    try store.writeBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks), sequence: seq)
+                    try store.writeBuffer(id, text: EditorDocument.bufferText(text, breaks: breaks), sequence: seq, path: pathsOf[id])
                     ok.insert(id)
                 } catch {
                     FileHandle.standardError.write(Data("session: buffer write failed: \(error)\n".utf8))
