@@ -63,6 +63,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             fail "stamp $stamp has ${stage}=skipped without ${stage}_skip_approval= (needs HK-47's OK)"
         fi
     done
+    # A tag push needs a stamp where all three iOS targets ran: a day-to-day
+    # stamp (ios_core=not-run or ios_ai=not-run) is not enough. Rerun
+    # Scripts/verify.sh with VERIFY_TAG=1, or at the tag checkout.
+    case "$remote_ref" in
+        refs/tags/*)
+            for k in ios_tests ios_core ios_ai; do
+                grep -q "^$k=ran$" "$stamp" || fail "tag push $remote_ref: stamp $stamp lacks $k=ran (tags need all three iOS test targets). Rerun Scripts/verify.sh with VERIFY_TAG=1."
+            done;;
+    esac
 done
 
 exit 0

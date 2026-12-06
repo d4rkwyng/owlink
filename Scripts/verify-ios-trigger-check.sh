@@ -13,7 +13,7 @@ if [ ! -f "$gen" ]; then echo "FAIL generator not found: $gen"; drift=1
 else
     for top in $(grep -oE '\.\./[A-Za-z0-9_.-]+/' "$gen" | sed 's|^\.\./||' | sort -u); do
         covered=0
-        for p in "${IOS_TEST_PREFIXES[@]}" ${IOS_TEST_GEN_EXCLUDED[@]+"${IOS_TEST_GEN_EXCLUDED[@]}"}; do [ "$p" = "$top" ] && covered=1; done
+        for p in "${IOS_TEST_PREFIXES[@]}" "${IOS_TEST_GEN_EXCLUDED[@]}"; do [ "$p" = "$top" ] && covered=1; done
         if [ $covered = 1 ]; then echo "ok   generator path ../$top is covered"; else echo "FAIL generator path ../$top is neither a trigger nor excluded"; drift=1; fi
     done
 fi
@@ -38,7 +38,7 @@ case_ "ios/ diff -> ran" 0 ios/Owlink/A.swift
 case_ "Sources/ diff -> ran" 0 Sources/CedricCore/A.swift
 case_ "Package.swift diff -> ran" 0 Package.swift
 case_ "Resources/AI/models.json diff -> ran (bundled into the snapshot target)" 0 Resources/AI/models.json
-case_ "Tests/CedricCoreTests diff -> needed (Core tests run on iOS)" 0 Tests/CedricCoreTests/A.swift
+case_ "Tests/CedricCoreTests diff -> not-needed (not in snapshot target)" 1 Tests/CedricCoreTests/A.swift
 git checkout -q -B work origin/main
 out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "HEAD == origin/main -> ran"
 git checkout -q -B work origin/main; git commit -q --allow-empty -m e

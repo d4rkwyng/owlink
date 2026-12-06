@@ -56,6 +56,19 @@ for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
     fi
 done
 
+# Tag-time verify (the release path): VERIFY_TAG=1, or HEAD is exactly a tag.
+# It always runs all three iOS targets and may not skip any iOS stage.
+TAG_RUN=0
+if verify_is_tag_run; then TAG_RUN=1; fi
+if [ "$TAG_RUN" = 1 ]; then
+    for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
+        if [ "${!skip:-}" = "1" ]; then
+            echo "verify.sh: tag-time verify cannot use $skip=1: a tag needs the iOS build and all three iOS test targets." >&2
+            exit 1
+        fi
+    done
+fi
+
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "verify.sh: not a git work tree" >&2
     exit 2
@@ -114,6 +127,9 @@ fi
 IOS_BUILD="ran"
 IOS_TESTS="not-needed"
 ios_stamp_extra=()
+IOS_CORE="not-run"
+IOS_AI="not-run"
+IOS_RUN_TARGETS=()
 IOS_PREPARED=0
 # Takes the shared derived-data lock and picks a full Xcode. Idempotent; the
 # lock is released by the EXIT trap, or explicitly after stage 6.
@@ -191,7 +207,11 @@ else
 fi
 
 # Stage 6: the iOS test targets CI runs (OwlinkCoreTests, OwlinkAITests,
-# OwlinkSnapshotTests) on a simulator, only when the diff can affect them.
+# OwlinkSnapshotTests) on a simulator. Day-to-day: Snapshot whenever the iOS
+# trigger fires, Core and AI only when the diff touches ios/, Tests/ or iOS-
+# conditional Sources (ios_coreai_needed); otherwise the stamp says ios_core=not-run
+# ios_ai=not-run. Tag-time verify (VERIFY_TAG=1 or HEAD exactly at a tag) always
+# runs all three and fails otherwise.
 # The scheme's test action lists four testables (Core, AI, Snapshot, UI), so
 # -only-testing is required; `-parallel-testing-enabled NO -jobs` match the
 # earlier 595-test run. The stamp records ios_tests_<target>=N, the built
@@ -203,7 +223,12 @@ if [ "${VERIFY_SKIP_IOS_TESTS:-}" = "1" ]; then
 else
     set +e; why="$(ios_tests_needed)"; need=$?; set -e
     echo "verify.sh: iOS test trigger: $why"
+    if [ "$TAG_RUN" = 1 ]; then need=0; echo "verify.sh: tag-time verify: running all three iOS targets"; fi
     if [ "$need" = 0 ]; then
+        set +e; cwhy="$(ios_coreai_needed)"; cneed=$?; set -e
+        echo "verify.sh: iOS Core/AI trigger: $cwhy"
+        if [ "$cneed" = 0 ]; then cneed=1; else cneed=0; fi
+        IOS_RUN_TARGETS=($(ios_targets_to_run "$TAG_RUN" "$cneed"))
         IOS_TESTS="ran"
         ios_prepare
         IOS_SIM="${VERIFY_IOS_SIM:-platform=iOS Simulator,name=iPhone 17,OS=27.2}"
@@ -214,7 +239,7 @@ else
         mkdir -p "$STAMP_DIR"
         IOS_TLOG="$STAMP_DIR/$SHA.ios.log"
         : > "$IOS_TLOG"
-        for tgt in "${IOS_TEST_TARGETS[@]}"; do
+        for tgt in "${IOS_RUN_TARGETS[@]}"; do
             t0=$SECONDS
             TGT_LOG="$IOS_TLOG.$tgt.part"
             if ! xcodebuild test \
@@ -239,6 +264,7 @@ else
             xctest_bin="$IOS_DD/Build/Products/Debug-iphonesimulator/$tgt.xctest/$tgt"
             if [ -f "$xctest_bin" ]; then xhash="$(shasum -a 256 "$xctest_bin" | cut -c1-16)"; else xhash="missing"; fi
             ios_stamp_extra+=("ios_tests_$tgt=$total" "ios_xctest_hash_$tgt=$xhash")
+            case "$tgt" in OwlinkCoreTests) IOS_CORE=ran;; OwlinkAITests) IOS_AI=ran;; esac
         done
         ios_stamp_extra+=("ios_tests_log=$IOS_TLOG" "ios_dd=$IOS_DD")
     else
@@ -250,7 +276,11 @@ if [ "$IOS_PREPARED" = 1 ]; then
     trap - EXIT
 fi
 
-stamp_extra=("ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS" ${ios_stamp_extra[@]+"${ios_stamp_extra[@]}"})
+if [ "$TAG_RUN" = 1 ] && { [ "$IOS_TESTS" != ran ] || [ "$IOS_CORE" != ran ] || [ "$IOS_AI" != ran ]; }; then
+    echo "verify.sh: tag-time verify FAILED: ios_tests=$IOS_TESTS ios_core=$IOS_CORE ios_ai=$IOS_AI (all three must be ran)." >&2
+    exit 1
+fi
+stamp_extra=("verify_kind=$([ "$TAG_RUN" = 1 ] && echo tag || echo dev)" "ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS" "ios_core=$IOS_CORE" "ios_ai=$IOS_AI" ${ios_stamp_extra[@]+"${ios_stamp_extra[@]}"})
 if [ "$IOS_BUILD" = "skipped" ]; then stamp_extra+=("ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 if [ "$IOS_TESTS" = "skipped" ]; then stamp_extra+=("ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 # Rechecks HEAD == $SHA and a clean tree, then writes the stamp (or exits 1 without one).
