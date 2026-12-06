@@ -15,10 +15,10 @@ public struct AIPrivacyWording: Sendable, Equatable {
     }
 
     public var engine: Engine
-    /// Automatic checks are on: after a pause in typing the text around the
+    /// Automatic checks are on: the text around the
     /// viewport (up to 8 KB, a short document whole) goes to the engine.
     public var autoChecks: Bool
-    /// Automatic AI grammar is on: prose is checked after typing pauses.
+    /// Automatic AI grammar is on: prose is checked on its own.
     public var autoGrammar: Bool
 
     public init(engine: Engine, autoChecks: Bool = false, autoGrammar: Bool) {
@@ -52,9 +52,9 @@ public struct AIPrivacyWording: Sendable, Equatable {
             case .none:
                 break
             case .local:
-                return String(localized: "The engine runs on this Mac and nothing leaves it. When you pause typing, the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name are also checked by it \(automaticScope), without asking.")
+                return String(localized: "The engine runs on this Mac and nothing leaves it. While automatic checks are on, the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name are also checked by it \(automaticScope), without asking.")
             case .server:
-                return String(localized: "Text is sent to \(serverName) when you ask. When you pause typing, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to it \(automaticScope), without asking.")
+                return String(localized: "Text is sent to \(serverName) when you ask. While automatic checks are on, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to it \(automaticScope), without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
             }
         }
         switch (engine, autoGrammar) {
@@ -63,11 +63,11 @@ public struct AIPrivacyWording: Sendable, Equatable {
         case (.local, false):
             return String(localized: "The engine runs on this Mac: nothing leaves it, and nothing is read until you ask.")
         case (.local, true):
-            return String(localized: "The engine runs on this Mac and nothing leaves it. With automatic AI grammar on, prose you write is also checked by it after you pause typing, without asking.")
+            return String(localized: "The engine runs on this Mac and nothing leaves it. With automatic AI grammar on, prose you write is also checked by it, without asking.")
         case (.server, false):
             return String(localized: "Text is sent to \(serverName) only when you ask.")
         case (.server, true):
-            return String(localized: "Text is sent to \(serverName) when you ask, and, with automatic AI grammar on, prose you write is also sent to it after you pause typing, without asking.")
+            return String(localized: "Text is sent to \(serverName) when you ask, and, with automatic AI grammar on, prose you write is also sent to it, without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
         }
     }
 }

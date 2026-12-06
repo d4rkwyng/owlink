@@ -226,8 +226,9 @@ import CedricCore
     @Test func theSharedNoticeWordingIsExactAndThePromptNamesTheSettingsPath() {
         let server = "Ollama at 192.168.1.20"
         #expect(LocalAISettings.consentTitle(server: server) == "Allow automatic checks to send text to Ollama at 192.168.1.20?")
-        #expect(LocalAISettings.consentMessage(server: server) == "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to Ollama at 192.168.1.20 for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        #expect(LocalAISettings.consentMessage(server: server) == "While automatic checks are on, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to Ollama at 192.168.1.20 for automatic checks and automatic AI grammar. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
         #expect(LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric").contains("Settings › Cedric"))
+        #expect(LocalAISettings.reconsentNote(settingsPath: "Settings › Cedric").contains("under “Check automatically”."))
         let s = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://10.0.0.5:1234/v1"))
         #expect(s.consentServerName == "the server at 10.0.0.5")
         #expect(LocalAISettings(backend: .builtIn).consentServerName == nil)

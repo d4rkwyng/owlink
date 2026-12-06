@@ -268,14 +268,15 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.engine")
                     Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { ai.enabled = $0; save() }))
                         .accessibilityIdentifier("settings.aiEnabled")
-                    Toggle(String(localized: "Check automatically when I pause typing"),
+                    Toggle(String(localized: "Check automatically"),
                            isOn: Binding(get: { ai.automaticChecks }, set: setAutomaticChecks))
                         .disabled(!ai.enabled)
+                        .accessibilityHint(String(localized: "While on, also when a file opens."))
                         .accessibilityIdentifier("settings.automaticChecks")
                 } header: {
                     Text(String(localized: "Cedric AI"))
                 } footer: {
-                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Never the cloud."))
+                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to a public address."))
                     if ai.backend.usesServer {
                         Text(String(localized: "Automatic checks are off by default for servers on your network. Review the notice before turning them on."))
                     }

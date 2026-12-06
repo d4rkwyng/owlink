@@ -107,7 +107,11 @@ final class AISettingsSection: NSObject {
     let modelPopup = NSPopUpButton()
     let weakLabel = NSTextField(labelWithString: LocalAISettings.weakModelNote)
     let intervalPopup = NSPopUpButton()
-    let automaticBox = NSButton(checkboxWithTitle: String(localized: "Check automatically when I pause typing"), target: nil, action: nil)
+    let automaticBox: NSButton = {
+        let b = NSButton(checkboxWithTitle: String(localized: "Check automatically"), target: nil, action: nil)
+        b.toolTip = String(localized: "While on, also when a file opens.")
+        return b
+    }()
     let automaticNote = NSTextField(wrappingLabelWithString: "")
     /// Built-in only: load the model when Owlink starts (off by default).
     let launchBox = NSButton(checkboxWithTitle: String(localized: "Load model at launch"), target: nil, action: nil)

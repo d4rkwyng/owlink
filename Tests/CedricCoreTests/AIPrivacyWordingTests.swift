@@ -44,7 +44,8 @@ import Testing
         let w = AIPrivacyWording(engine: .server(host: "studio.local"), autoChecks: true, autoGrammar: false)
         let s = w.settingsSentence
         #expect(!s.contains("only when you ask"), "\(s)")
-        #expect(s.contains(around) && s.contains("When you pause typing") && s.contains("for automatic checks"), "\(s)")
+        #expect(s.contains(around) && s.contains("While automatic checks are on") && s.contains("for automatic checks"), "\(s)")
+        #expect(s.contains("Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home."), "\(s)")
         #expect(!s.contains("automatic AI grammar"), "grammar is off: \(s)")
         #expect(s.contains("the AI server you set up (studio.local)"))
     }
@@ -64,7 +65,7 @@ import Testing
 
     @Test func localChecksOnGrammarOffIsNotReadOnlyWhenYouAsk() {
         let s = AIPrivacyWording(engine: .local, autoChecks: true, autoGrammar: false).settingsSentence
-        #expect(s.contains("nothing leaves it") && s.contains("When you pause typing") && s.contains("for automatic checks"), "\(s)")
+        #expect(s.contains("nothing leaves it") && s.contains("While automatic checks are on") && s.contains("for automatic checks"), "\(s)")
         #expect(!s.contains("until you ask"), "\(s)")
         #expect(!s.contains("automatic AI grammar"), "\(s)")
         let both = AIPrivacyWording(engine: .local, autoChecks: true, autoGrammar: true).settingsSentence

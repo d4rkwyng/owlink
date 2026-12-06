@@ -142,13 +142,13 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     }
 
     public static func consentMessage(server: String) -> String {
-        String(localized: "When you pause typing, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to \(server) for automatic checks and automatic AI grammar. It is not sent to the cloud and stays on your local network.")
+        String(localized: "While automatic checks are on, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to \(server) for automatic checks and automatic AI grammar. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
     }
 
     /// Added under the notice in the one-time prompt. `settingsPath` is where
     /// the checkbox is: "Settings › Cedric" on the Mac, "Settings › Cedric AI" on iOS.
     public static func reconsentNote(settingsPath: String) -> String {
-        String(localized: "You had automatic checks on before this notice was reworded, so they are paused until you confirm. Not now leaves them off; turn them on again in \(settingsPath), under “Check automatically when I pause typing”.")
+        String(localized: "You had automatic checks on before this notice was reworded, so they are paused until you confirm. Not now leaves them off; turn them on again in \(settingsPath), under “Check automatically”.")
     }
 
     /// Leaves unacknowledged automatic server checks off without changing saved settings.
@@ -418,7 +418,7 @@ extension LocalAISettings.Backend {
 
 extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
-    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above. Never the cloud."
+    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
     /// The same promise for engines without an address.
     public static let privacyNoteOnDevice = "Uses only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name, on this Mac. Never the cloud."
     /// Shown when the chosen (or only available) model is ≤ 2B.

@@ -486,11 +486,10 @@ commands.
 
 Off by default, as on the Mac. The offline hints never use the network.
 
-**Use Cedric AI** turns the engines on; **Check automatically when I
-pause typing** is separate. For a server on your network it is off by
+**Use Cedric AI** turns the engines on; **Check automatically** is separate (while on, it also runs when a file opens). For a server on your network it is off by
 default, and turning it on first asks to confirm that the text around
 what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to
-that server. The approval is stored as a notice version
+that server. Owlink only sends to a private address (your local network or your Tailscale network), never a public one; a Tailscale address can be a computer outside your home. The approval is stored as a notice version
 (`CedricServerAutomaticChecksConsentVersion`, the Mac's key; the old
 `CedricServerAutomaticChecksAcknowledged` Bool no longer counts); unconfirmed
 or confirmed under older wording, automatic checks stay off (`AIStore`).
