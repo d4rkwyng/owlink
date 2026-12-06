@@ -72,31 +72,26 @@ import Testing
         }
     }
 
-    /// Time grows with the text, not with its square: 4x the text takes far less than 16x the time
-    /// (a wide bound, so a busy machine does not fail it; the quadratic code was at 16x).
-    /// Each size takes the median of 5 timed runs (interleaved) after one warm-up run: one run next to a heavy
-    /// neighbour (a 138 s corpus scan in the iOS-sim CI job) measured 13.3x (0.0494 s vs 0.6545 s),
-    /// and a small run of a few milliseconds is mostly scheduler noise, so the base size is large
-    /// enough (8,000 fragments) that the small run is tens of milliseconds, not microseconds.
-    @Test func timeIsLinearOnUnclosedTags() {
+    /// The work grows with the text, not with its square: on text that never closes its tags, the scrub runs
+    /// the full pattern at (almost) no start, however long the text. A wall-clock ratio of two timed runs
+    /// failed under load (13.3x next to a heavy job, and again at 18:43 MST); this counts the full-pattern
+    /// attempts `replaceLinear` makes instead (debug builds), which load cannot change. The quadratic code
+    /// tried the full pattern at every start: 32,000 per fragment shape, against at most a few here.
+    /// The count covers `replaceLinear` only; other passes of the scrub are not measured by it.
+    @Test func workIsLinearOnUnclosedTags() {
+        #if DEBUG
         for fragment in ["<script>\n", "<iframe \n", "<link \n", "<p style=\"background:url(http://x\n", "<meta http-equiv=x \n"] {
-            let smallHTML = String(repeating: fragment, count: 8_000)
-            let largeHTML = String(repeating: fragment, count: 32_000)
-            func time(_ html: String) -> Double {
-                let t0 = ProcessInfo.processInfo.systemUptime
-                _ = HTMLScrub.noScriptNoRemote(html)
-                return ProcessInfo.processInfo.systemUptime - t0
-            }
-            func median(_ runs: [Double]) -> Double { runs.sorted()[runs.count / 2] }
-            // One warm-up of each, then 5 timed runs of each, interleaved so that a burst of load
-            // from a neighbouring test (the suite runs in parallel) lands on both sizes.
-            _ = time(smallHTML); _ = time(largeHTML)
-            var smalls: [Double] = [], larges: [Double] = []
-            for _ in 0..<5 { smalls.append(time(smallHTML)); larges.append(time(largeHTML)) }
-            let small = max(median(smalls), 0.01)
-            let large = median(larges)
-            #expect(large < 10 * small, "\(fragment.debugDescription): 8,000 took \(small) s, 32,000 took \(large) s")
-            #expect(large < 5, "\(fragment.debugDescription) took \(large) s")
+            let counter = HTMLScrub.AttemptCounter()
+            let html = String(repeating: fragment, count: 32_000)
+            _ = HTMLScrub.$fullAttempts.withValue(counter) { HTMLScrub.noScriptNoRemote(html) }
+            #expect(counter.count <= 10, "\(fragment.debugDescription): \(counter.count) full-pattern attempts on 32,000 unclosed fragments")
         }
+        // Closed fragments are matched once each and consumed: attempts stay within a small multiple of the matches.
+        let closed = HTMLScrub.AttemptCounter()
+        let html = String(repeating: "<script>x</script>\n", count: 5_000)
+        let out = HTMLScrub.$fullAttempts.withValue(closed) { HTMLScrub.noScriptNoRemote(html) }
+        #expect(out == String(repeating: "\n", count: 5_000))
+        #expect(closed.count <= 5_000 + 10, "\(closed.count) attempts for 5,000 closed elements")
+        #endif
     }
 }
