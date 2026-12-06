@@ -91,6 +91,7 @@ if have ios_coreai_needed; then
     # tag detection
     ( cd "$t2" && git checkout -q -B work origin/main 2>&1 && unset VERIFY_TAG && verify_is_tag_run ); check $? 1 "plain branch is not a tag run"
     ( cd "$t2" && VERIFY_TAG=1 verify_is_tag_run ); check $? 0 "VERIFY_TAG=1 is a tag run"
+    ( cd "$t2" && git checkout -q -B untagged origin/main && [ -z "$(git tag --points-at HEAD)" ] && VERIFY_TAG=1 verify_is_tag_run ); check $? 0 "VERIFY_TAG=1 on a commit with no tag yet is a tag run"
     ( cd "$t2" && git tag v0.0.1 && unset VERIFY_TAG && verify_is_tag_run ); check $? 0 "HEAD exactly at a tag is a tag run"
 else
     for n in "docs-only" "Sources plain" "Sources #if os(iOS)" "ios/" "Tests/" "VERIFY_TAG" "at a tag"; do echo "FAIL Core/AI trigger / tag detection missing: $n"; fails=$((fails+1)); done
@@ -117,6 +118,7 @@ tagpush() { ( cd "$t3" && printf 'refs/tags/v1 %s refs/tags/v1 %s\n' "$sha" "$ze
 branchpush() { ( cd "$t3" && printf 'refs/heads/x %s refs/heads/x %s\n' "$sha" "$zeros" | bash "$hook" origin x >/dev/null 2>&1 ); }
 printf 'sha=%s\nclean=1\ntree=%s\nios_tests=ran\nios_core=not-run\nios_ai=not-run\n' "$sha" "$tree" > "$t3/.git/verify-stamps/$sha"
 tagpush; check $? 1 "pre-push: tag push with ios_core=not-run is refused"
+( cd "$t3" && printf 'refs/tags/v1 %s refs/tags/v1 %s\n' "$sha" "$zeros" | bash "$hook" origin x 2>&1 ) | grep -q 'VERIFY_TAG=1'; check $? 0 "pre-push: tag refusal says to re-run verify with VERIFY_TAG=1"
 branchpush; check $? 0 "pre-push: branch push with ios_core=not-run is accepted"
 printf 'sha=%s\nclean=1\ntree=%s\nios_tests=ran\nios_core=ran\nios_ai=ran\n' "$sha" "$tree" > "$t3/.git/verify-stamps/$sha"
 tagpush; check $? 0 "pre-push: tag push with all three ran is accepted"

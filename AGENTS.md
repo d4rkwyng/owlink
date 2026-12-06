@@ -4,7 +4,7 @@ Read this before you edit, test, or push. [CLAUDE.md](CLAUDE.md) only points her
 
 ## Push gate
 
-A push is refused unless `Scripts/verify.sh` has stamped this exact HEAD on a clean tree. Run that script after you commit, and before you push or claim done. A Claude Code Stop hook (`.claude/settings.json`, `.githooks/claude-stop.sh`) also blocks "done" without a stamp.
+A push is refused unless `Scripts/verify.sh` has stamped this exact HEAD on a clean tree. Run that script after you commit, and before you push or claim done. A Claude Code Stop hook (`.claude/settings.json`, `.githooks/claude-stop.sh`) also blocks "done" without a stamp. A release tag push needs a tag-time stamp: run `VERIFY_TAG=1 Scripts/verify.sh` first (all three iOS test targets), even if the tag does not exist yet.
 
 Install the git hook in a worktree only (this does not change other worktrees or global git config):
 

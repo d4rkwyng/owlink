@@ -3,6 +3,11 @@
 # it for distribution. Run on a Mac whose keychain holds a "Developer ID
 # Application" certificate. The GitHub release workflow runs this too.
 # After Tankard's Scripts/release.sh.
+# Tag-time verify: neither this script nor CI runs Scripts/verify.sh. Before
+# pushing a release tag, run `VERIFY_TAG=1 Scripts/verify.sh` on the tagged
+# commit (set VERIFY_TAG=1 even if the tag does not exist yet; verify cannot
+# see a tag created after it). It runs all three iOS test targets, and the
+# pre-push hook refuses a tag push without that stamp.
 #
 #   Scripts/release.sh [--dry-run] [--host-arch] [--skip-notarize] [--skip-launch-check] [--appcast]
 #

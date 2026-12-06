@@ -69,7 +69,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
         refs/tags/*)
             for k in ios_tests ios_core ios_ai; do
-                grep -q "^$k=ran$" "$stamp" || fail "tag push $remote_ref: stamp $stamp lacks $k=ran (tags need all three iOS test targets). Rerun Scripts/verify.sh with VERIFY_TAG=1."
+                grep -q "^$k=ran$" "$stamp" || fail "tag push needs a tag-time stamp (ios_core/ios_ai/ios_tests=ran; this stamp lacks $k=ran): re-run Scripts/verify.sh with VERIFY_TAG=1, then push the tag."
             done;;
     esac
 done
