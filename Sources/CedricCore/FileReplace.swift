@@ -315,8 +315,9 @@ public enum FileReplace {
             if (stamp.size ?? 0) > maxFileSize { skip(.tooLarge); continue }
             guard let data = try? Data(contentsOf: c.url) else { skip(.unreadable); continue }
             // A binary plist can look like text (one long ASCII string);
-            // editing its bytes breaks its offset table. Decide by the magic.
-            if FileSearch.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) { skip(.binary); continue }
+            // editing its bytes breaks its offset table. Decide by the magic. Control
+            // bytes without a NUL (protobuf-like records) are binary too, as in the editor.
+            if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) { skip(.binary); continue }
             guard let decoded = TextCodec.decode(data) else { skip(.binary); continue }
             if decoded.mixedLineEndings { skip(.mixedLineEndings); continue }
             guard TextCodec.encode(decoded.text, encoding: decoded.encoding, lineEnding: decoded.lineEnding) == data else {
@@ -496,8 +497,11 @@ public enum FileReplace {
             for item in items where item.hasPrefix(".") {
                 guard let r = item.range(of: tempMarker, options: .backwards) else { continue }
                 let suffix = item[r.upperBound...]
+                // The marker at index 0 is a hidden file of its own (`.owlink-settings`), not a temp file.
+                guard r.lowerBound > item.startIndex, suffix.count == 6,
+                      suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { continue }
                 let name = String(item[item.index(after: item.startIndex)..<r.lowerBound])
-                guard suffix.count == 6, suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }), names.contains(name) else { continue }
+                guard names.contains(name) else { continue }
                 let path = dir + "/" + item
                 var st = stat()
                 guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == getuid(),

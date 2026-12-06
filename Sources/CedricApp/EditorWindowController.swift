@@ -1958,7 +1958,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         for (m, rep) in zip(found, reps).reversed() {
             newSpan.replaceCharacters(in: NSRange(location: m.range.location - span.location, length: m.range.length), with: rep)
         }
-        replaceAsOneStep(span, with: newSpan as String, actionName: String(localized: "Replace All"))
+        // A mixed file's breaks: when no match gains or loses a break, each break in the span stays as it was.
+        let keeps = LineBreaks.keepsBreaks(old: found.map { ns.substring(with: $0.range) as NSString }, new: reps.map { $0 as NSString })
+        replaceAsOneStep(span, with: newSpan as String, actionName: String(localized: "Replace All"), keepsBreaks: keeps)
         findBar.status.stringValue = String(localized: "Replaced \(found.count)")
     }
 

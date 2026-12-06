@@ -36,6 +36,12 @@
 #
 # The stamp lives under $(git rev-parse --git-common-dir)/verify-stamps/<sha>,
 # outside the work tree, so it does not dirty the tree.
+# Scripts/verify-stamp.sh writes it, and refuses (no stamp, exit 1) if HEAD moved
+# or the tree went dirty during the run.
+#
+# Do not run verify in a work tree where anything else is working: no commits,
+# checkouts or edits while it runs. The recheck only sees the final state, so an
+# edit that is made and reverted mid-run cannot be detected.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . Scripts/verify-ios-trigger.sh
@@ -61,6 +67,7 @@ fi
 
 # Never call xcode-select. Honor DEVELOPER_DIR if the caller set it.
 SHA="$(git rev-parse HEAD)"
+TREE="$(git rev-parse "$SHA^{tree}")"
 JOBS="${VERIFY_JOBS:-4}"
 echo "==> verify.sh: HEAD $SHA  jobs=$JOBS  DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
 
@@ -217,19 +224,8 @@ if [ "$IOS_PREPARED" = 1 ]; then
     trap - EXIT
 fi
 
-stamp_dir="$(git rev-parse --git-common-dir)/verify-stamps"
-mkdir -p "$stamp_dir"
-stamp="$stamp_dir/$SHA"
-{
-    echo "sha=$SHA"
-    echo "clean=1"
-    echo "tree=$(git rev-parse "HEAD^{tree}")"
-    echo "verified_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo "host=$(hostname)"
-    echo "worktree=$(pwd)"
-    echo "ios_build=$IOS_BUILD"
-    echo "ios_tests=$IOS_TESTS"
-    if [ "$IOS_BUILD" = "skipped" ]; then echo "ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
-    if [ "$IOS_TESTS" = "skipped" ]; then echo "ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"; fi
-} > "$stamp"
-echo "verify.sh: stamped $SHA -> $stamp"
+stamp_extra=("ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS")
+if [ "$IOS_BUILD" = "skipped" ]; then stamp_extra+=("ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
+if [ "$IOS_TESTS" = "skipped" ]; then stamp_extra+=("ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
+# Rechecks HEAD == $SHA and a clean tree, then writes the stamp (or exits 1 without one).
+Scripts/verify-stamp.sh "$SHA" "$TREE" "${stamp_extra[@]}"

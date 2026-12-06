@@ -124,14 +124,19 @@ public struct DiskStamp: Equatable, Sendable {
     public static let tolerance: TimeInterval = 0.001
 
     /// Whether the file on disk (`current`) is no longer what `known`
-    /// describes. Unknown on either side, or a file that has gone, is not
-    /// a change (saving then just writes it). The size and the identity
+    /// describes. No stamp at all, or a file that has gone, is not a change
+    /// (saving then just writes it). A stamp without a date (`known`
+    /// never read from or written to a file: a tab for a path that did not
+    /// exist, a restored never-saved draft) against a file that exists now
+    /// IS a change: that file appeared since, and ⌘S must ask before it
+    /// replaces it (Astra round 2, item 22). The size and the identity
     /// count only when both sides know them (a stamp from a session saved
     /// before 0.5.4 has neither): another file in its place, by an atomic
     /// replace or a retargeted link, is a change even with the same date
     /// and size.
     public static func changed(known: DiskStamp?, current: DiskStamp?) -> Bool {
-        guard let known, let current, let k = known.modified, let c = current.modified else { return false }
+        guard let known, let current, let c = current.modified else { return false }
+        guard let k = known.modified else { return true }
         if abs(c.timeIntervalSince(k)) > tolerance { return true }
         if let ks = known.size, let cs = current.size, ks != cs { return true }
         if let ki = known.identity, let ci = current.identity, ki != ci { return true }

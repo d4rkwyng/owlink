@@ -27,7 +27,10 @@ import Testing
     @Test func unknownOrGoneIsNoChange() {
         #expect(!DiskStamp.changed(known: nil, current: DiskStamp(modified: t)))
         #expect(!DiskStamp.changed(known: DiskStamp(modified: t), current: nil))
-        #expect(!DiskStamp.changed(known: DiskStamp(modified: nil), current: DiskStamp(modified: t)))
+        // A stamp without a date (a never-saved tab) is not "unknown" when a file is there now.
+        #expect(DiskStamp.changed(known: DiskStamp(modified: nil), current: DiskStamp(modified: t)))
+        #expect(!DiskStamp.changed(known: DiskStamp(modified: nil), current: nil))
+        #expect(!DiskStamp.changed(known: DiskStamp(modified: nil), current: DiskStamp(modified: nil)))
     }
 
     @Test func readsAFile() throws {

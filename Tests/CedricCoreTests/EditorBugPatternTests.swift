@@ -440,20 +440,29 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
         }
     }
 
+    /// Typing in a long line must scan only the typed text, not the document. This was a timing ratio
+    /// (8x line vs 1x, bound 8) until it was found blind: typing measured 3.87-4.66 and a deliberate
+    /// full rescan per keystroke 7.57-7.83, both under 8, and it flaked at 8.02 on CI. It now reads the
+    /// index's own per-instance count of characters handed to its newline scanners (debug builds), which
+    /// is deterministic. It covers scanning only: shifting the later line starts (`shift`, O(lines)) is
+    /// separate work this counter does not see.
     @Test func typingOneCharacterInALongLineDoesNotRescanTheDocument() {
-        func typing(_ text: String) -> () -> Void {
-            let ns = NSMutableString(string: text)
-            var idx = LineIndex(ns)
-            return {
-                for k in 0..<50 {
-                    let at = 100 + k
-                    ns.insert("x", at: at)
-                    _ = idx.replace(NSRange(location: at, length: 0), newLength: 1, in: ns)
-                }
-            }
-        }
-        let r = Self.ratio(small: typing(Self.oneLineJSON(bytes: 600_000)), large: typing(Self.oneLineJSON(bytes: 600_000 * Self.scale)))
-        #expect(r < 8, "typing in an 8x longer line took \(r)x")
+        #if DEBUG
+        let normal = String(repeating: "let value = compute(index) + offset;\n", count: 20_000)   // 20,000 lines of 37
+        let longLine = String(repeating: "0123456789", count: 20_000)                                // 200,000 characters
+        let ns = NSMutableString(string: normal + longLine + "\n" + normal)
+        var idx = LineIndex(ns)
+        let docLength = ns.length
+        let before = idx.scannedCharacters
+        #expect(before == docLength, "the initial index scans the whole text once")
+        let at = normal.utf16.count + 100
+        ns.insert("x", at: at)
+        _ = idx.replace(NSRange(location: at, length: 0), newLength: 1, in: ns)
+        let scanned = idx.scannedCharacters - before
+        let bound = longLine.utf16.count + 1 + 64            // the edited line plus a small constant
+        #expect(scanned <= bound, "typing one character scanned \(scanned) characters; bound \(bound), document \(docLength)")
+        #expect(docLength > 3 * bound, "the document must dwarf the bound or the test proves nothing")
+        #endif
     }
 
     @Test func findOverALongLineScalesLinearly() throws {

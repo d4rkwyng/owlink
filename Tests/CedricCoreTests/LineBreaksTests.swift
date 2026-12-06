@@ -483,4 +483,61 @@ struct SplitMix {
         #expect(d.lineEnding == .lf)
         #expect(d.lineBreaks?.others == expected)
     }
+
+    /// Replace All as the tab makes it: every match replaced inside one
+    /// span (EditorWindowController.replaceAll), then the span edit as
+    /// `edit` does for any change.
+    func replaceAll(_ text: inout NSString, _ breaks: inout LineBreaks, find: String, with rep: String) {
+        var found: [NSRange] = []
+        var from = 0
+        while from < text.length {
+            let r = text.range(of: find, options: .literal, range: NSRange(location: from, length: text.length - from))
+            guard r.location != NSNotFound else { break }
+            found.append(r)
+            from = NSMaxRange(r)
+        }
+        let span = NSRange(location: found.first!.location, length: NSMaxRange(found.last!) - found.first!.location)
+        let newSpan = NSMutableString(string: text.substring(with: span))
+        for m in found.reversed() {
+            newSpan.replaceCharacters(in: NSRange(location: m.location - span.location, length: m.length), with: rep)
+        }
+        let keeps = LineBreaks.keepsBreaks(old: found.map { text.substring(with: $0) as NSString }, new: found.map { _ in rep as NSString })
+            || LineBreaks.keepsLines(text.substring(with: span) as NSString, newSpan)
+        let kinds = keeps ? breaks.kinds(in: span, of: text) : nil
+        breaks.replace(span, newLength: newSpan.length)
+        text = text.replacingCharacters(in: span, with: newSpan as String) as NSString
+        if let kinds { breaks.place(kinds, newlinesIn: NSRange(location: span.location, length: newSpan.length), of: text) }
+    }
+
+    /// astra-06: Replace All over a mixed file turned the CRLF between the
+    /// first and last match into the most common break on the next save.
+    @Test func replaceAllKeepsTheBreaksBetweenMatches() throws {
+        let file = Data("cat\nmiddle\r\ncat\n".utf8)
+        let d = try #require(TextCodec.decode(file))
+        var breaks = try #require(d.lineBreaks)
+        var text = d.text as NSString
+        replaceAll(&text, &breaks, find: "cat", with: "dog")
+        let out = try #require(TextCodec.encode(breaks.output(text as String), encoding: .utf8, lineEnding: .lf))
+        #expect(out == Data("dog\nmiddle\r\ndog\n".utf8), "\(String(decoding: out, as: UTF8.self).debugDescription)")
+    }
+
+    @Test func keepsBreaksNeedsEqualBreakCountsPerMatch() {
+        #expect(LineBreaks.keepsBreaks(old: ["cat", "cat"], new: ["dog", "dog"]))
+        #expect(LineBreaks.keepsBreaks(old: ["a\nb"], new: ["x\ny"]))
+        #expect(!LineBreaks.keepsBreaks(old: ["cat", "cat"], new: ["d\nog", "dog"]))
+        #expect(!LineBreaks.keepsBreaks(old: ["a\nb"], new: ["ab"]))
+        #expect(!LineBreaks.keepsBreaks(old: ["a"], new: []))
+    }
+
+    /// A replacement that adds or removes a break is a rewrite: the breaks
+    /// in the span become the most common kind, as before.
+    @Test func replaceAllThatChangesBreakCountIsARewrite() throws {
+        let d = try #require(TextCodec.decode(Data("cat\nmiddle\r\ncat\n".utf8)))
+        var breaks = try #require(d.lineBreaks)
+        var text = d.text as NSString
+        replaceAll(&text, &breaks, find: "cat", with: "d\nog")
+        #expect(text as String == "d\nog\nmiddle\nd\nog\n")
+        let out = TextCodec.encode(breaks.output(text as String), encoding: .utf8, lineEnding: .lf)
+        #expect(out == Data("d\nog\nmiddle\nd\nog\n".utf8))
+    }
 }

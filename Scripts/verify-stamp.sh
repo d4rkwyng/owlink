@@ -1,0 +1,35 @@
+#!/bin/bash
+# Scripts/verify-stamp.sh <sha> <tree> [extra stamp line ...]
+# Called by Scripts/verify.sh as its last step. Writes the verify stamp for <sha>
+# only if the work tree still matches what was verified: HEAD is still <sha> and
+# the tree is still clean. Otherwise it prints an error and exits 1 WITHOUT writing
+# a stamp (other stamps are left alone). Run from inside the work tree.
+set -euo pipefail
+sha="${1:?usage: verify-stamp.sh <sha> <tree> [line ...]}"
+tree="${2:?usage: verify-stamp.sh <sha> <tree> [line ...]}"
+shift 2
+
+now="$(git rev-parse HEAD)"
+if [ "$now" != "$sha" ]; then
+    echo "verify-stamp.sh: HEAD moved during the run ($sha -> $now). No stamp written. Rerun Scripts/verify.sh and leave the work tree alone while it runs." >&2
+    exit 1
+fi
+if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+    echo "verify-stamp.sh: work tree changed during the run. No stamp written. Rerun Scripts/verify.sh and leave the work tree alone while it runs." >&2
+    git status --porcelain >&2
+    exit 1
+fi
+
+stamp_dir="$(git rev-parse --git-common-dir)/verify-stamps"
+mkdir -p "$stamp_dir"
+stamp="$stamp_dir/$sha"
+{
+    echo "sha=$sha"
+    echo "clean=1"
+    echo "tree=$tree"
+    echo "verified_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "host=$(hostname)"
+    echo "worktree=$(pwd)"
+    for line in "$@"; do echo "$line"; done
+} > "$stamp"
+echo "verify.sh: stamped $sha -> $stamp"

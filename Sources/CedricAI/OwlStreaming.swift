@@ -147,7 +147,7 @@ public struct EnvelopeStreamParser: Sendable {
     /// The finished envelope: an answer or one tool call.
     public static func parse(_ raw: String) -> OwlTurn? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"),
+        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end,
               let obj = OwlJSON.parse(String(trimmed[start...end])) else { return nil }
         if let a = obj["answer"]?.string { return .answer(a) }
         if let t = obj["tool"]?.string ?? obj["name"]?.string {
