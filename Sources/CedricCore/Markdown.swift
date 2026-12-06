@@ -1820,6 +1820,20 @@ public enum HTMLScrub {
         r.matches(in: ns as String, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
     }
 
+    #if DEBUG
+    /// Counts the times `replaceLinear` runs a full pattern at a start (debug builds only). A start that
+    /// `feasible` rejects costs none, so on text that never closes its tags the count stays near zero;
+    /// code that tried the full pattern at every start would count one per start (quadratic reading).
+    /// Task-local, so parallel tests cannot disturb each other.
+    final class AttemptCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+    @TaskLocal static var fullAttempts: AttemptCounter?
+    #endif
+
     static func replaceLinear(_ full: NSRegularExpression, starts: NSRegularExpression, in s: String, with t: String,
                               feasible: (NSTextCheckingResult) -> Bool) -> String {
         let ns = NSString(string: s)
@@ -1828,8 +1842,14 @@ public enum HTMLScrub {
         var out = "", last = 0, pos = 0
         while pos < n, let c = starts.firstMatch(in: text, range: NSRange(location: pos, length: n - pos)) {
             let at = c.range.location
-            if feasible(c), let m = full.firstMatch(in: text, options: [.anchored], range: NSRange(location: at, length: n - at)),
-               m.range.length > 0 {
+            var found: NSTextCheckingResult?
+            if feasible(c) {
+                #if DEBUG
+                HTMLScrub.fullAttempts?.bump()
+                #endif
+                found = full.firstMatch(in: text, options: [.anchored], range: NSRange(location: at, length: n - at))
+            }
+            if let m = found, m.range.length > 0 {
                 out += ns.substring(with: NSRange(location: last, length: at - last)) + t
                 last = NSMaxRange(m.range)
                 pos = last
