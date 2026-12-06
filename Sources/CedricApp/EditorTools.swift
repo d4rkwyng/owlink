@@ -290,9 +290,14 @@ extension EditorWindowController {
         guard textView.textStorage != nil, textView.isEditable else { NSSound.beep(); return }
         let ns = textView.string as NSString
         var range = textView.selectedRange()
+        let hadSelection = range.length > 0
         // `ns` bridges the live storage string: take the length now, before the edit.
-        let wholeDocument = range.length == 0 || range.length == ns.length
-        if range.length == 0 {
+        let wholeDocument = !tool.isParagraphBased && (range.length == 0 || range.length == ns.length)
+        if tool.isParagraphBased {
+            // The paragraph at the caret, or every paragraph a selection touches: never the whole document.
+            guard let paragraphs = HardWrap.paragraphRange(for: range, in: ns) else { NSSound.beep(); return }
+            range = paragraphs
+        } else if range.length == 0 {
             range = NSRange(location: 0, length: ns.length)
         } else if tool.isLineBased {
             range = ns.lineRange(for: range)
@@ -300,7 +305,7 @@ extension EditorWindowController {
         let input = ns.substring(with: range)
         let output: String
         do {
-            output = try TextTools.apply(tool, to: input)
+            output = try TextTools.apply(tool, to: input, columns: Settings.shared.readableColumns)
         } catch {
             let a = NSAlert()
             a.alertStyle = .warning
@@ -312,7 +317,13 @@ extension EditorWindowController {
         guard output != input else { return }
         replaceAsOneStep(range, with: output, actionName: tool.displayName)
         let newRange = NSRange(location: range.location, length: (output as NSString).length)
-        textView.setSelectedRange(wholeDocument ? NSRange(location: 0, length: 0) : newRange)
+        if tool.isParagraphBased, !hadSelection {
+            // The caret ends the paragraph, as Emacs's M-q does (before its final newline).
+            let end = newRange.location + newRange.length - (output.hasSuffix("\n") ? 1 : 0)
+            textView.setSelectedRange(NSRange(location: max(end, newRange.location), length: 0))
+        } else {
+            textView.setSelectedRange(wholeDocument ? NSRange(location: 0, length: 0) : newRange)
+        }
         colorizer.scheduleViewport()
     }
 

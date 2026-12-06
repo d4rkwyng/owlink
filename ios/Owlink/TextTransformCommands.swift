@@ -17,6 +17,7 @@ extension EditorViewController {
             (.reverseLines, "r", [.control, .command, .shift]),
             (.joinLines, "j", [.control, .command]),
             (.trimTrailingWhitespace, "w", [.control, .command]),
+            (.reflowParagraph, "h", [.control, .command]),
         ],
         [
             (.uppercase, "u", [.control, .command]),
@@ -88,8 +89,13 @@ extension EditorViewController {
         let ns = textView.textStorage.string as NSString
         var range = textView.selectedRange
         guard range.location != NSNotFound, NSMaxRange(range) <= ns.length else { return }
-        let wholeDocument = range.length == 0 || range.length == ns.length
-        if range.length == 0 {
+        let hadSelection = range.length > 0
+        let wholeDocument = !tool.isParagraphBased && (range.length == 0 || range.length == ns.length)
+        if tool.isParagraphBased {
+            // The paragraph at the caret, or every paragraph a selection touches: never the whole document.
+            guard let paragraphs = HardWrap.paragraphRange(for: range, in: ns) else { return }
+            range = paragraphs
+        } else if range.length == 0 {
             range = NSRange(location: 0, length: ns.length)
         } else if tool.isLineBased {
             range = ns.lineRange(for: range)
@@ -97,7 +103,7 @@ extension EditorViewController {
         let input = ns.substring(with: range)
         let output: String
         do {
-            output = TextCodec.normalizeLineEndings(try TextTools.apply(tool, to: input))
+            output = TextCodec.normalizeLineEndings(try TextTools.apply(tool, to: input, columns: AppSettings.readableColumns))
         } catch {
             let alert = UIAlertController(title: String(localized: "\(tool.displayName) failed"),
                                           message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription,
@@ -108,8 +114,13 @@ extension EditorViewController {
         }
         guard output != input else { return }
         let newRange = NSRange(location: range.location, length: (output as NSString).length)
-        applyTextEdit(TextEdit(range: range, replacement: output,
-                               selection: wholeDocument ? NSRange(location: 0, length: 0) : newRange),
+        var selection = wholeDocument ? NSRange(location: 0, length: 0) : newRange
+        if tool.isParagraphBased, !hadSelection {
+            // The caret ends the paragraph (before its final newline).
+            let end = newRange.location + newRange.length - (output.hasSuffix("\n") ? 1 : 0)
+            selection = NSRange(location: max(end, newRange.location), length: 0)
+        }
+        applyTextEdit(TextEdit(range: range, replacement: output, selection: selection),
                       actionName: tool.displayName)
     }
 }

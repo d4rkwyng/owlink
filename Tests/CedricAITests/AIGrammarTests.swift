@@ -52,4 +52,11 @@ import CedricCore
         #expect(r.count == 1)
         #expect(r.first?.details.first?.corrections == ["than I expected"])
     }
+
+    /// A reply whose first "{" comes after its last "}" ("} else {") built an
+    /// inverted range and trapped.
+    @Test func replyWithBracesInTheWrongOrderIsNoResult() {
+        #expect(AIGrammar.parse("} else {", text: Self.text).isEmpty)
+        #expect(AIGrammar.parse("}{", text: Self.text).isEmpty)
+    }
 }

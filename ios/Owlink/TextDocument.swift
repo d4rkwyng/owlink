@@ -329,7 +329,10 @@ final class TextDocument: UIDocument {
                     self.onDisk = w.state
                     self.bytesOnDisk = w.bytes
                     self.diskStateStale = false
-                    if let breaks = w.breaks { self.lineBreaks = breaks }
+                    // Not `w.breaks` back over `lineBreaks`: that copy is the map for the text as it was
+                    // written, and an edit made while the write ran has been noted on the live map since.
+                    // Putting the copy back dropped those edits, so the next save lost the kind of an
+                    // untouched CRLF (Astra round 3, item 1).
                 }
             }
             self.writing = nil
