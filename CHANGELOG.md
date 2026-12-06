@@ -6,6 +6,8 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
 ### Added
 - **Reflow Paragraph (Text › Text Tools, ⌃⌘H) hard-wraps prose.** It rewrites the paragraph at the caret, or each paragraph a selection touches, to the Readable Width column (Settings › Writing, 72 by default) as one Undo step. Blank lines, indentation, list markers and `>` quote prefixes survive (continuation lines of a list item hang under its text); URLs, inline code spans, fenced code, headings and tables are never split or touched; Chinese, Japanese and Korean text breaks between characters and emoji count two cells wide. Also on iPhone and iPad (••• › More › Text Tools, ⌃⌘H).
 - **A big file shows what it is doing while it opens, and you can cancel.** A text file of 16 MB or more now shows a small panel (a progress bar, how many megabytes are read, and Cancel) if it takes more than a third of a second; a file over about 25 MB also says it will open in large-document mode, with colors, spell check and the owl paused. Cancel (or Esc) stops the read within a few megabytes and opens no tab, shows no error and writes nothing. iOS shows the same as a sheet over the document browser.
@@ -30,6 +32,7 @@ are its section below (`Scripts/changelog-section.sh`).
 - **Replace in Files refuses PDFs, images and zip-based files.** A text-looking PDF (`%PDF-`) passed the binary check and a replace broke its byte offsets; PNG, GIF, JPEG and the other image signatures, and zip archives (Office and iWork files), are skipped as binary too.
 - **Undo Replace in Files leaves a file the replace skipped alone.** A file skipped because it changed before the write, and then saved by you with exactly the replaced text, was overwritten with the backup by Undo.
 - **A single Replace with a line-start (`^`) or line-end (`$`) regular expression no longer replaces a match in the middle of a line.** Find Next and Replace searched from the caret and took it for a line start, so `^cat` on `catcat` replaced the second `cat`.
+- **A single Replace with a lookahead or lookbehind regular expression no longer loses the text around the match.** Replace re-checked the selected match with the search range cut to the selection, so a lookahead or lookbehind could not see the text beside it; `(cat)(?=s)|cat` with `$1` on `cats` made `s`. It now sees the surrounding text, as Find does.
 - **Replace in Files no longer edits a binary property list that happens to look like text.** A binary plist holding one long plain string passed the binary check, and replacing inside it rewrote its bytes, breaking the file. Files that start with `bplist00` are now skipped as binary, like any other binary file.
 
 ## [0.6.5] - 2026-12-03
