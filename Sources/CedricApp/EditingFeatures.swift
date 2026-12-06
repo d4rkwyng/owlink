@@ -403,8 +403,9 @@ extension EditorWindowController {
     /// counts-only follow-up in storageEdited would merge every bookmark
     /// in a multi-line replacement onto its first line. `keepsBreaks`: the
     /// caller says every line break in `range` stays (LineBreaks.keepsBreaks).
+    /// `breakKinds`: how each "\n" of `replacement` is written (Replace All).
     @discardableResult
-    func replaceAsOneStep(_ range: NSRange, with replacement: String, actionName: String?, bookmarks: Bookmarks? = nil, keepsBreaks: Bool = false) -> Bool {
+    func replaceAsOneStep(_ range: NSRange, with replacement: String, actionName: String?, bookmarks: Bookmarks? = nil, keepsBreaks: Bool = false, breakKinds: [LineEnding]? = nil) -> Bool {
         guard let storage = textView.textStorage else { return false }
         // A refusal (marked text, or the view is no longer editable) must
         // not open a group: closing and naming it left an empty "Cedric's
@@ -440,8 +441,12 @@ extension EditorWindowController {
         keptLineBreaks = nil
         if plan.replaceText, let breaks = doc.lineBreaks, breaks.isMixed {
             let ns = storage.string as NSString
-            if NSMaxRange(range) <= ns.length, keepsBreaks || LineBreaks.keepsLines(ns.substring(with: range) as NSString, replacement as NSString) {
-                keptLineBreaks = (range, breaks.kinds(in: range, of: ns))
+            if NSMaxRange(range) <= ns.length {
+                if let breakKinds {
+                    keptLineBreaks = (range, breakKinds)
+                } else if keepsBreaks || LineBreaks.keepsLines(ns.substring(with: range) as NSString, replacement as NSString) {
+                    keptLineBreaks = (range, breaks.kinds(in: range, of: ns))
+                }
             }
         }
         defer { keptLineBreaks = nil }

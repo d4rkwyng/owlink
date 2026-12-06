@@ -176,6 +176,51 @@ public struct LineBreaks: Sendable, Equatable {
         return zip(old, new).allSatisfy { newlines($0) == newlines($1) }
     }
 
+    /// Replace All as one span edit: the span from the first match to the
+    /// last, its new text, and (when the file's breaks are mixed) how each
+    /// "\n" of the new text is written. The text between the matches is
+    /// untouched, so each of its breaks keeps its kind, whether or not a
+    /// match gains or loses a break (a CRLF between two matches stays CRLF).
+    /// A replacement with as many "\n" as its match keeps that match's
+    /// kinds; one with a different count has the file's dominant kind.
+    public struct ReplaceAllEdit: Sendable {
+        public var span: NSRange
+        public var text: String
+        /// One per "\n" of `text`; nil when the file has no odd breaks.
+        public var kinds: [LineEnding]?
+    }
+
+    public static func replaceAllEdit(in ns: NSString, matches: [NSRange], replacements: [String], breaks: LineBreaks?) -> ReplaceAllEdit {
+        let span = NSRange(location: matches.first!.location, length: NSMaxRange(matches.last!) - matches.first!.location)
+        let newSpan = NSMutableString(string: ns.substring(with: span))
+        for (m, rep) in zip(matches, replacements).reversed() {
+            newSpan.replaceCharacters(in: NSRange(location: m.location - span.location, length: m.length), with: rep)
+        }
+        guard let breaks, breaks.isMixed else { return ReplaceAllEdit(span: span, text: newSpan as String, kinds: nil) }
+        var kinds: [LineEnding] = []
+        for (i, (m, rep)) in zip(matches, replacements).enumerated() {
+            let old = breaks.kinds(in: m, of: ns)
+            let n = newlineCount(rep as NSString)
+            kinds += old.count == n ? old : Array(repeating: breaks.dominant, count: n)
+            if i + 1 < matches.count {
+                let gap = NSRange(location: NSMaxRange(m), length: matches[i + 1].location - NSMaxRange(m))
+                kinds += breaks.kinds(in: gap, of: ns)
+            }
+        }
+        return ReplaceAllEdit(span: span, text: newSpan as String, kinds: kinds)
+    }
+
+    static func newlineCount(_ s: NSString) -> Int {
+        var n = 0, at = 0
+        while at < s.length {
+            let r = s.range(of: "\n", options: .literal, range: NSRange(location: at, length: s.length - at))
+            guard r.location != NSNotFound else { break }
+            n += 1
+            at = NSMaxRange(r)
+        }
+        return n
+    }
+
     /// How each "\n" in `range` of `text` (the text before an edit) is
     /// written, in order.
     public func kinds(in range: NSRange, of text: NSString) -> [LineEnding] {
