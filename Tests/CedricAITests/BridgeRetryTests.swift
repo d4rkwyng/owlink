@@ -12,7 +12,7 @@ import CedricCore
         let registry = OwlProviderRegistry()
         let have = Model()
         var changes = 0
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in have.provider })
         bridge.onStateChange = { changes += 1 }
         let s = LocalAISettings(enabled: true, backend: .apple, minInterval: 0.1, pauseDelay: 0.05, minIdle: 0)

@@ -158,7 +158,7 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
 
         init(provider: (any OwlHintProvider)?) {
             let box = factoryBox
-            bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in box.mutate { $0 += 1 }; return provider })
+            bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in box.mutate { $0 += 1 }; return provider })
             bridge.onThinking = { [unowned self] id, on in thinking.append((id, on)) }
             bridge.onHints = { [unowned self] c, h in hints.append((c, h)) }
         }
@@ -274,7 +274,7 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
                                             ["id": "qwen2.5-coder-3b-instruct"]]])
         let registry = OwlProviderRegistry()
         let session = server.session
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { await LocalAIOwl.makeProvider(settings: $0, session: session) })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { await LocalAIOwl.makeProvider(settings: $0, session: session) })
         var s = LocalAISettings(enabled: true, backend: .custom, baseURL: server.baseURL)
         await bridge.apply(s)
         #expect(bridge.providerName == "local:qwen2.5-coder-3b-instruct")
@@ -331,7 +331,7 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
         let registry = OwlProviderRegistry()
         let calls = Box(0)
         let session = server.session
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { s in
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { s in
             calls.mutate { $0 += 1 }
             return await LocalAIOwl.makeProvider(settings: s, session: session)
         })
@@ -391,7 +391,7 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
 
     @MainActor @Test func bridgeExplainsUnavailableEngine() async {
         let registry = OwlProviderRegistry()
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in nil })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in nil })
         await bridge.apply(LocalAISettings(enabled: true, backend: .builtIn))
         #expect(!registry.hasAIProvider)
         #if os(iOS)

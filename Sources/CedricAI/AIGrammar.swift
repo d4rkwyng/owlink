@@ -22,7 +22,10 @@ public enum AIGrammar {
     /// UTF-8 (the limit Cedric's notice promises for what automatic checks
     /// send; `HintPrompt.capped`, the same clamp the hints use, on a
     /// character boundary) and then to the engine's budget.
-    public static func check(_ text: String, engine: any OwlChatEngine) async throws -> [GrammarResult] {
+    /// `sendAllowed` (automatic passes only; nil for one the user asked for):
+    /// asked right before the request goes out, and a no sends nothing.
+    public static func check(_ text: String, engine: any OwlChatEngine,
+                             sendAllowed: (@Sendable () -> Bool)? = nil) async throws -> [GrammarResult] {
         let bounded = HintPrompt.capped(text)
         let ns = bounded as NSString
         var capped = bounded
@@ -31,6 +34,7 @@ public enum AIGrammar {
             if n > 0, CFStringIsSurrogateHighCharacter(ns.character(at: n - 1)) { n -= 1 }   // never half a pair
             capped = ns.substring(to: n)
         }
+        if let allowed = sendAllowed, !allowed() { return [] }
         let turn = try await engine.turn(messages(text: capped, model: engine.scoreKey, server: engine.usesServer), tools: [], toolbox: nil, maxTokens: 500) { _ in }
         guard case .answer(let raw) = turn else { return [] }
         return parse(raw, text: capped as NSString)

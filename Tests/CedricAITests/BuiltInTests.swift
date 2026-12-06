@@ -756,7 +756,7 @@ struct LiveAppleTests {
     @MainActor @Test func bridgeReportsChecks() async throws {
         let registry = OwlProviderRegistry()
         // Apple Intelligence injected as available: the runner's own state must not matter.
-        let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in FakeProvider() })
         #expect(bridge.statusLine() == nil)
         var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
@@ -806,7 +806,7 @@ struct LiveAppleTests {
             #expect(provider == nil && models?.isEmpty == true && report.error != nil)
             let registry = OwlProviderRegistry()
             let asked = Box(0)
-            let bridge = LocalAIOwlBridge(registry: registry, engine: { _ in engine },
+            let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in engine },
                                           makeProvider: { _ in asked.mutate { $0 += 1 }; return FakeProvider() })
             await bridge.apply(LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0))
             #expect(!bridge.isActive && bridge.statusLine() == nil && bridge.engineTitle == nil)
@@ -821,7 +821,7 @@ struct LiveAppleTests {
     /// unavailable case.
     @MainActor @Test func bridgeOnThisMacsAppleIntelligence() async {
         let registry = OwlProviderRegistry()
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in FakeProvider() })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in FakeProvider() })
         await bridge.apply(LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0))
         let status = AppleFoundationModelsProvider.status
         if status == .available {

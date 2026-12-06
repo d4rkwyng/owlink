@@ -240,6 +240,7 @@ import CedricCore
         let clock = FakeClock(), provider = FakeProvider()
         let delivered = Box<[Int]>([])
         let s = OwlScheduler(provider: provider, config: .init(automatic: false), clock: clock, power: FakePower(),
+                             sendAllowed: { _ in true },
                              deliver: { ctx, _ in delivered.mutate { $0.append(ctx.editGeneration) } })
         let doc = UUID()
         await s.contextChanged(context(gen: 1, doc: doc))
@@ -267,7 +268,7 @@ import CedricCore
     @Test func automaticOffAsksOnlyWhenTheUserDoes() async {
         let registry = OwlProviderRegistry()
         let provider = SlowProvider()
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in provider })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in provider })
         let got = Box(0)
         bridge.onHints = { _, _ in got.mutate { $0 += 1 } }
         var s = BridgeTests.fast
@@ -295,7 +296,7 @@ import CedricCore
     @Test func anEditCancelsAnAskedForCheckWithAutomaticOff() async {
         let registry = OwlProviderRegistry()
         let provider = SlowProvider(delay: 0.3)
-        let bridge = LocalAIOwlBridge(registry: registry, makeProvider: { _ in provider })
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in provider })
         let got = Box(0)
         bridge.onHints = { _, _ in got.mutate { $0 += 1 } }
         var s = BridgeTests.fast

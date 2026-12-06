@@ -111,7 +111,7 @@ extension BuiltInWatchdogFiringTests {
 
     func bridge(_ host: BuiltInModelHost, clock: FakeClock, settings: LocalAISettings = dereks) async throws -> LocalAIOwlBridge {
         let (engine, _) = try builtIn(host)
-        let b = LocalAIOwlBridge(registry: OwlProviderRegistry(), clock: clock, power: FakePower(),
+        let b = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(), clock: clock, power: FakePower(),
                                  engine: { _ in engine }, makeProvider: { _ in await engine.makeProvider(model: nil) })
         await b.apply(settings)
         return b

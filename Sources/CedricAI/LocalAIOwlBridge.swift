@@ -59,11 +59,12 @@ public final class LocalAIOwlBridge {
     /// scheduler rebuilds: never checked on their own, only when asked.
     public private(set) var autoReviewCapped: Set<UUID> = []
 
-    public init(registry: OwlProviderRegistry,
+    public init(registry: OwlProviderRegistry, automaticSend: AutomaticSend,
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
                 makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) }) {
         self.registry = registry
+        self.automaticSend = automaticSend
         self.resolveEngine = engine
         self.clock = clock
         self.power = power
@@ -74,7 +75,8 @@ public final class LocalAIOwlBridge {
 
     /// "Quiet for 1 hour" is on: no automatic context goes to the engine
     /// (a LAN server would otherwise still receive the text). The app wires
-    /// this to the coordinator's quiet state. An asked-for check still runs.
+    /// this to `AutomaticSend`'s Quiet (the same state the scheduler's
+    /// send-time gate reads). An asked-for check still runs.
     public var isQuiet: () -> Bool = { false }
 
     /// Applies new settings. A change of only the schedule (the interval,
@@ -118,6 +120,10 @@ public final class LocalAIOwlBridge {
                 : "No model: pick one, or start the server and test the connection."
             onStateChange?(); return
         }
+        // Typed on its own: inline, `Optional.map` with a nested closure and `??` inside
+        // this long initialiser made the type checker give up.
+        let gate = automaticSend
+        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate.allowed(for: id) }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -132,6 +138,7 @@ public final class LocalAIOwlBridge {
             onStart: { [weak self] ctx in
                 Task { @MainActor in self?.setThinking(ctx.documentID, true, token: token) }
             },
+            sendAllowed: sendAllowed,
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }
@@ -154,6 +161,10 @@ public final class LocalAIOwlBridge {
         onStateChange?()
     }
 
+    /// Quiet, Never and "Not in This File" (`OwlCoordinator.automaticSend`):
+    /// asked by the scheduler before every automatic request. Required at
+    /// construction: a bridge cannot exist without one, so it cannot fail open.
+    public let automaticSend: AutomaticSend
     /// The provider's precondition for automatic requests (the built-in
     /// engine's session state), nil when it has none.
     private var automaticGate: (any OwlAutomaticGate)?
