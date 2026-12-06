@@ -3,13 +3,26 @@
 import Foundation
 import Testing
 
-/// .github/workflows/release.yml builds only an existing tag: the checkout
+/// .github/workflows/release.yml: the `candidate` job builds from a commit
+/// (by hand, no tag, no release); the `release` job runs on a tag and only
+/// attaches that candidate's files to a draft. The release job's checkout
 /// is refs/tags/<TAG> exactly, and its "Check the tag" step (run here under
 /// bash, with a stub `gh` answering the GitHub API) refuses a manual run
 /// whose input is a branch, a commit or a tag that doesn't exist.
 @Suite struct ReleaseWorkflowTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     static let workflow = (try? String(contentsOf: root.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)) ?? ""
+
+    /// The release job (the second job in the file), from its `release:` key on.
+    static let releaseJob: String = {
+        let parts = workflow.components(separatedBy: "\n  release:\n")
+        return parts.count == 2 ? "  release:\n" + parts[1] : ""
+    }()
+    /// The candidate job: from `candidate:` up to the release job.
+    static let candidateJob: String = {
+        let parts = workflow.components(separatedBy: "\n  candidate:\n")
+        return parts.count == 2 ? parts[1].components(separatedBy: "\n  release:\n")[0] : ""
+    }()
 
     /// The `run: |` block of the step named `name`, unindented.
     static func runBlock(of name: String) -> String? {
@@ -91,13 +104,44 @@ import Testing
         #expect(rc != 0, "\(out)")
     }
 
+    // MARK: - Candidate and release jobs
+
+    @Test func theTagJobRebuildsAndResignsNothing() {
+        let job = Self.releaseJob
+        #expect(!job.isEmpty)
+        for forbidden in ["secrets.", "release.sh", "release-dmg.sh", "notarytool", "sign_update", "appcast-item.sh", "Scripts/test.sh", "swift build"] {
+            #expect(!job.contains(forbidden), "release job mentions \(forbidden)")
+        }
+        #expect(job.contains("Scripts/release-candidate.sh attach \"$TAG\" \"$CANDIDATE_RUN\" candidate"))
+        #expect(job.contains("candidate/Owlink-*.dmg") && job.contains("body_path: candidate/release-notes.md"))
+        #expect(job.contains("draft: true"))
+    }
+
+    @Test func theCandidateJobReleasesNothingAndGatesTheSourceAndStaples() {
+        let job = Self.candidateJob
+        #expect(!job.isEmpty)
+        for forbidden in ["action-gh-release", "gh release", "create-release", "contents: write", "git tag", "git push"] {
+            // the summary text may show the tag command as an echo line
+            #expect(!job.components(separatedBy: "\n").contains { !$0.contains("echo") && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") && $0.contains(forbidden) }, "candidate job has \(forbidden)")
+        }
+        #expect(job.contains("Scripts/release-candidate.sh source \"$CANDIDATE_VERSION\" \"$CANDIDATE_SHA\" \"$VERIFY_STAMP\""))
+        #expect(job.contains("ref: ${{ inputs.candidate_sha }}") && job.contains("fetch-depth: 0"))
+        #expect(job.contains("xcrun stapler validate \"$W/zip/Owlink.app\""))
+        #expect(job.contains("xcrun stapler validate \"dist/Owlink-${VERSION_BASE}.dmg\""))
+        #expect(job.contains("xcrun stapler validate \"$W/dmg/Owlink.app\""))
+        #expect(job.contains("name: candidate-${{ inputs.version }}") && job.contains("retention-days: 14"))
+        #expect(job.contains("--notes-url \"https://github.com/d4rkwyng/owlink/releases/tag/${TAG}\""))
+        // The inputs reach shell steps only through env, never pasted into a script.
+        #expect(!job.components(separatedBy: "\n").contains { $0.contains("${{ inputs.") && !$0.contains(": ${{ inputs.") && !$0.contains("-${{ inputs.version }}") && !$0.contains("v${{ inputs.version }}") })
+    }
+
     // MARK: - A published release is refused
 
     static let guardNames = ["Refuse a published release", "Refuse a published release (again, right before the upload)"]
 
     /// The steps' first lines ("- name: X" or "- uses: X"), in file order.
     static var stepHeads: [String] {
-        workflow.components(separatedBy: "\n").filter { $0.hasPrefix("      - ") }.map { String($0.dropFirst(8)) }
+        releaseJob.components(separatedBy: "\n").filter { $0.hasPrefix("      - ") }.map { String($0.dropFirst(8)) }
     }
 
     @Test func theGuardRunsEarlyAndAgainRightBeforeTheUpload() throws {
@@ -107,8 +151,8 @@ import Testing
         let upload = try #require(heads.firstIndex(of: "name: Upload to the release"))
         let tagCheck = try #require(heads.firstIndex(of: "name: Check the tag"))
         let checkout = try #require(heads.firstIndex(where: { $0.hasPrefix("uses: actions/checkout@") }))
-        let build = try #require(heads.firstIndex(of: "name: Build, sign, notarize, staple"))
-        // Early: once TAG is known to be a tag, before anything is built.
+        let build = try #require(heads.firstIndex(of: "name: Find and verify the candidate"))
+        // Early: once TAG is known to be a tag, before the candidate is fetched.
         #expect(tagCheck < early && early < checkout && early < build)
         // Late: the very last step before the upload, which is the last step.
         #expect(late == upload - 1)
@@ -116,7 +160,7 @@ import Testing
 
         // The upload is the only thing that creates or changes a release,
         // and both guards are above it.
-        let lines = Self.workflow.components(separatedBy: "\n")
+        let lines = Self.releaseJob.components(separatedBy: "\n")
         let code = lines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
         let writers = code.filter {
             $0.element.contains("action-gh-release") || $0.element.contains("gh release")

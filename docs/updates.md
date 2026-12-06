@@ -170,6 +170,29 @@ changes the download's, the disk image's or the translocated original's
 quarantine, or any Gatekeeper setting. "Don't ask again", ticked with Not Now, stops the question
 (the `OwlinkMoveToApplicationsSuppressed` user default).
 
+## Release candidates and the tag job
+
+A version number is never burned by a bad build: `release.yml` has two jobs.
+`candidate` (by hand: `candidate_sha`, `version`, `verify_stamp`) builds,
+signs, notarizes, staples (`stapler validate` on the zip's app, the DMG and the
+DMG's app) and signs the appcast exactly as below, with the enclosure already
+at `releases/download/v<version>/`, and uploads dmg, zip, appcast.xml,
+release-notes.md and `candidate-manifest.txt` (commit, run id, verify stamp,
+sha256 of each) as artifact `candidate-<version>`, kept 14 days. It refuses
+unless the SHA is on origin/main, `version` equals Version.swift and the iOS
+`MARKETING_VERSION` at that SHA and CHANGELOG has `## [version]`, and the
+local `VERIFY_TAG=1` stamp fields say the same commit and tree. Gate those
+files. Then tag the same commit with an annotated tag whose message has
+`candidate-run: <run id>`; the `release` job (no secrets, no build) fetches
+that run's artifact, checks the tag's commit and every sha256 against the
+manifest and attaches the files to a draft. A missing, expired ("candidate
+expired: re-run candidate") or mismatched candidate fails the job; there is
+no rebuild path. `Scripts/release-candidate.sh --self-test` exercises these
+refusals. Every appcast item also carries
+`<sparkle:releaseNotesLink>` (the tag's release page), written before the feed
+is signed (`Scripts/appcast-notes-check.sh` checks it and that a one-byte edit
+breaks the signature).
+
 ## Signing in CI
 
 After the notarized zip passes the launch smoke test, and the DMG is

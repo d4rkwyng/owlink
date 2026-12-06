@@ -2,7 +2,10 @@
 // its /rss/channel, for Scripts/appcast-item.sh (docs/updates.md). The feed
 // is parsed and edited as XML (Foundation's XMLDocument), never as lines.
 //
-//   swift Scripts/appcast-insert.swift FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE
+//   swift Scripts/appcast-insert.swift FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL]
+//
+// NOTES_URL, when given, becomes the item's <sparkle:releaseNotesLink>, which
+// Sparkle's update dialog shows as the release notes.
 //
 // FROM is the feed to add the item to; "-" starts a new feed. The item goes
 // before the channel's first item, or at the end of the channel when it has
@@ -21,9 +24,10 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments.dropFirst()
-guard args.count == 7 else { fail("usage: FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE") }
+guard args.count == 7 || args.count == 8 else { fail("usage: FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL]") }
 let a = Array(args)
 let (from, out, version, url, length, signature, pubDate) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6])
+let notesURL: String? = a.count == 8 ? a[7] : nil
 
 let sparkleNS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 let newFeed = """
@@ -87,6 +91,7 @@ add(XMLElement(name: "pubDate", stringValue: pubDate))
 add(sparkle("version", version))
 add(sparkle("shortVersionString", version))
 add(sparkle("minimumSystemVersion", "14.0"))
+if let notesURL { add(sparkle("releaseNotesLink", notesURL)) }
 let enclosure = XMLElement(name: "enclosure")
 enclosure.addAttribute(XMLNode.attribute(withName: "url", stringValue: url) as! XMLNode)
 enclosure.addAttribute(XMLNode.attribute(withName: "length", stringValue: length) as! XMLNode)
