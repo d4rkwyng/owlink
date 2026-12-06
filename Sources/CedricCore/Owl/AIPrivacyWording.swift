@@ -52,9 +52,9 @@ public struct AIPrivacyWording: Sendable, Equatable {
             case .none:
                 break
             case .local:
-                return String(localized: "The engine runs on this Mac and nothing leaves it. When you pause typing, the text around what you're looking at, and the file's name, (up to 8 KB; a short document is used whole) is also checked by it \(automaticScope), without asking.")
+                return String(localized: "The engine runs on this Mac and nothing leaves it. When you pause typing, the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name are also checked by it \(automaticScope), without asking.")
             case .server:
-                return String(localized: "Text is sent to \(serverName) when you ask. When you pause typing, Cedric also sends the text around what you're looking at, and the file's name, (up to 8 KB; a short document is sent whole) to it \(automaticScope), without asking.")
+                return String(localized: "Text is sent to \(serverName) when you ask. When you pause typing, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to it \(automaticScope), without asking.")
             }
         }
         switch (engine, autoGrammar) {
