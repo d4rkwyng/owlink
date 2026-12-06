@@ -253,6 +253,95 @@ extension DevChecks {
             },
         ]
         steps += steps2
+        // Cancel while a big file reads (OpenProgressPanel): the read is held
+        // two chunks in, with the panel up; Cancel; then no tab, no alert,
+        // the file as it was, whoever waited on it let go, and the same file
+        // opens whole afterwards.
+        let url4 = dir.appendingPathComponent("bigopen-4.log")
+        let marker3 = marker + "cancel"
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var fired = false
+        var heldReached = false
+        var failed3 = 0
+        var arrived4: [EditorWindowController] = []
+        var alertsBefore = 0
+        func waitUntil(_ what: String, _ cond: @escaping () -> Bool) -> Step {
+            { next in
+                let deadline = DevHooks.now() + 60
+                @MainActor func poll() {
+                    if cond() { next(); return }
+                    if DevHooks.now() > deadline { expect(false, "timed out waiting for \(what)"); next(); return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { poll() } }
+                }
+                poll()
+            }
+        }
+        let steps3: [Step] = [
+            sync {
+                try? FileManager.default.removeItem(at: url4)
+                try? FileManager.default.copyItem(at: url, to: url4)
+                alertsBefore = alerts
+                let dismiss = Timer(timeInterval: 0.2, repeats: true) { _ in
+                    MainActor.assumeIsolated { if NSApp.modalWindow != nil { alerts += 1; NSApp.abortModal() } }
+                }
+                RunLoop.main.add(dismiss, forMode: .modalPanel)
+                dismissTimer = dismiss
+                AppDelegate.progressHookForChecks = { p in
+                    p.onAdvanceForTests = { done, _ in
+                        if !fired, done >= 2 * LoadProgress.readChunk { fired = true; held.signal(); release.wait() }
+                    }
+                }
+                FileManager.default.createFile(atPath: marker3, contents: nil)
+                app.open(url4, background: true, then: { arrived4.append($0) }, failed: { failed3 += 1 })
+                let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? s }
+                openURL(app, "cedric://open?path=\(enc(url4.path))&wait=\(enc(marker3))")
+                expect(app.backgroundOpens[url4.standardizedFileURL] != nil && arrived4.isEmpty, "cancel check: the file is reading, no tab")
+            },
+            waitUntil("the read to reach two chunks and the panel to show") {
+                if !heldReached, held.wait(timeout: .now()) == .success { heldReached = true }
+                return heldReached && OpenProgressPanel.lastForChecks?.isShown == true
+            },
+            sync {
+                guard let panel = OpenProgressPanel.lastForChecks else { expect(false, "the notice panel exists"); release.signal(); return }
+                panel.refresh()
+                expect(panel.isShown && panel.isVisibleForChecks, "the notice shows while a big file reads")
+                expect(panel.title.contains("bigopen-4.log"), "…it names the file", panel.title)
+                let size = (try? url4.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                expect((panel.detail != nil) == (size >= LoadProgress.largeModeBytes),
+                       "…and says large-document mode is likely exactly when the file is past its size threshold", "\(size) bytes")
+                let f = panel.barFractionForChecks
+                expect(f > 0 && f < 1, "…the bar shows how far it has read (between 0 and 1, not done)", "\(f)")
+                expect(f >= Double(2 * LoadProgress.readChunk) / Double(size) - 1e-9, "…at least the two chunks read so far over the file's size", "\(f)")
+                expect(panel.statusForChecks.hasPrefix("Read ") && panel.statusForChecks.contains(" of "), "…and says how much", panel.statusForChecks)
+                expect(panel.canCancelForChecks, "Cancel is there")
+                expect(!app.tabs.contains { $0.doc.fileURL?.standardizedFileURL == url4.standardizedFileURL }, "…and there is no tab behind it")
+                panel.cancel()
+                expect(!panel.canCancelForChecks && panel.statusForChecks == "Canceling…" && panel.progress.isCancelled, "Cancel is taken: it says so")
+                release.signal()
+            },
+            { next in waitForAll(next) },
+            sync {
+                dismissTimer?.invalidate()
+                expect(app.backgroundOpens.isEmpty && app.backgroundReading == nil, "cancelled: nothing left reading")
+                expect(arrived4.isEmpty && !app.tabs.contains { $0.doc.fileURL?.standardizedFileURL == url4.standardizedFileURL },
+                       "…no tab for the file")
+                expect(failed3 == 1, "…and whoever waited on it was let go", "\(failed3)")
+                expect(!FileManager.default.fileExists(atPath: marker3), "…cedric -w on it returns (its marker is deleted)")
+                expect(alerts == alertsBefore, "…with no alert", "\(alerts - alertsBefore)")
+                expect(OpenProgressPanel.lastForChecks?.isVisibleForChecks == false, "…the panel is gone")
+                expect((try? Data(contentsOf: url4)) == originalBytes, "…and the file on disk is untouched")
+                // Opened again, the same file is whole.
+                app.open(url4, background: true) { arrived4.append($0) }
+            },
+            waitUntil("the file to open after the cancel") { !arrived4.isEmpty },
+            sync {
+                let t = arrived4.first
+                expect(t != nil && t?.text == original && t?.doc.isDirty == false, "after a cancel the same file opens whole and clean")
+                t?.doc.markSaved()
+            },
+        ]
+        steps += steps3
         run(steps)
         return true
     }

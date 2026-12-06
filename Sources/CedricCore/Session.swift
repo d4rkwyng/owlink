@@ -242,6 +242,26 @@ public enum SessionReopenPolicy {
     }
 }
 
+/// Whether a tab's text has to be kept in a session buffer file.
+public enum SessionBufferPolicy {
+    /// True for unsaved edits, an untitled tab with text, and a file tab
+    /// whose file has vanished from disk: its text then exists only in the
+    /// tab (a hidden tab learns of a deletion late, so quitting must not
+    /// treat it as clean and drop it).
+    public static func needsBuffer(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        // A held binary tab keeps no buffer: its text isn't the file's, so restore must reopen the file.
+        if binaryBlocksSave { return false }
+        return isDirty || (!hasFile && !isEmpty) || (hasFile && fileMissing)
+    }
+
+    /// Whether closing a tab (File › Reopen Closed Tab) keeps its text in a
+    /// buffer: same rule as at quit, so a hidden tab whose file was deleted
+    /// is not closed as if it were clean (its text is then the only copy).
+    public static func keepsTextWhenClosing(isDirty: Bool, hasFile: Bool, isEmpty: Bool, fileMissing: Bool, binaryBlocksSave: Bool = false) -> Bool {
+        needsBuffer(isDirty: isDirty, hasFile: hasFile, isEmpty: isEmpty, fileMissing: fileMissing, binaryBlocksSave: binaryBlocksSave)
+    }
+}
+
 /// Filters tabs that cannot be restored because their file was moved or
 /// deleted. Unsaved buffers and untitled tabs remain eligible.
 public enum SessionRestoreList {
@@ -325,6 +345,11 @@ public final class SessionStore: @unchecked Sendable {
     /// since (journaled as `reopened`).
     private var committedClosed = Set<UUID>()
     private var pendingReopened: [UUID] = []
+    /// Files the committed session names for its open tabs, by tab id.
+    private var committedPaths: [UUID: String] = [:]
+    /// Journaled paths of buffers written for another file than the
+    /// committed one (`Journal.paths`), pending the next commit.
+    private var pendingPaths: [UUID: String] = [:]
     /// The number of the last commit (`session.json`'s `generation`, or
     /// above any journal launch found); the next commit is this + 1.
     private var committedGeneration = 0
@@ -525,6 +550,10 @@ public final class SessionStore: @unchecked Sendable {
         var ids: [String]
         /// Closed tabs the commit lists that were reopened since.
         var reopened: [String]?
+        /// Save As keeps a tab's id: the file a buffer was written for, when
+        /// that differs from the one the committed session names for it
+        /// (id to path). Replay retargets the tab, never the old file.
+        var paths: [String: String]?
     }
 
     /// What launch finds in the store (`loadForLaunch`).
@@ -577,9 +606,11 @@ public final class SessionStore: @unchecked Sendable {
             // above it is applied once more, then removed by it).
             if let generation { committedGeneration = max(committedGeneration, generation) }
             // Spent: the commit it waited for is in session.json already.
-            if let g = journal.generation, let generation, g <= generation, !journal.damaged { journal = ([], [], g, false) }
+            if let g = journal.generation, let generation, g <= generation, !journal.damaged { journal = ([], [], g, false, [:]) }
             pending = journal.ids
             pendingReopened = journal.reopened
+            committedPaths = Self.paths(of: s)
+            var journaledPaths = journal.paths
             committed = s.bufferIDs
             committedClosed = Set((s.closedTabs ?? []).map(\.id))
             held = Set(s.heldBuffers ?? [])
@@ -597,6 +628,7 @@ public final class SessionStore: @unchecked Sendable {
                 damaged = damaged || j.damaged
                 candidates += j.ids.filter { !candidates.contains($0) }
                 reopened.formUnion(j.reopened)
+                for (k, v) in j.paths where journaledPaths[k] == nil { journaledPaths[k] = v }
             }
             // A journal that can't be read: every buffer the session
             // doesn't name could be one it listed, and every closed tab
@@ -613,8 +645,9 @@ public final class SessionStore: @unchecked Sendable {
             // scan or a held run's journal too, so a second crash brings
             // back the same buffers and reopens the same closed tabs.
             pending = candidates
+            pendingPaths = journaledPaths
             pendingReopened = reopened.filter(committedClosed.contains).sorted { $0.uuidString < $1.uuidString }
-            let r = Self.applyJournal(s, journal: candidates, reopened: reopened,
+            let r = Self.applyJournal(s, journal: candidates, reopened: reopened, paths: journaledPaths,
                                       bufferReadable: { [self] in if case .text = readBufferResult($0) { true } else { false } }) {
                 // lstat (bufferExists): a dangling link in a buffer's place
                 // is there, so it is held by the reader, not skipped here and
@@ -683,7 +716,7 @@ public final class SessionStore: @unchecked Sendable {
     /// for any other tab, and it is no longer held. Else its closed entry,
     /// under its old closing date, could expire it with that text.
     public static func applyJournal(_ session: Session, journal: [UUID], reopened: Set<UUID> = [],
-                                    bufferReadable: (UUID) -> Bool = { _ in false }, bufferExists: (UUID) -> Bool)
+                                    paths: [UUID: String] = [:], bufferReadable: (UUID) -> Bool = { _ in false }, bufferExists: (UUID) -> Bool)
         -> (session: Session, recovered: [UUID]) {
         var s = session
         var recovered: [UUID] = []
@@ -700,6 +733,15 @@ public final class SessionStore: @unchecked Sendable {
             if let w = s.windows.firstIndex(where: { $0.tabs.contains { $0.id == id } }),
                let t = s.windows[w].tabs.firstIndex(where: { $0.id == id }) {
                 s.windows[w].tabs[t].hasBuffer = true
+                // Save As kept the id: the buffer is the copy's text, so the
+                // tab follows it to the copy (never the original file). The
+                // stamps were the original's.
+                if let p = paths[id], let old = s.windows[w].tabs[t].path, old != p {
+                    s.windows[w].tabs[t].path = p
+                    s.windows[w].tabs[t].fileModified = nil
+                    s.windows[w].tabs[t].fileSize = nil
+                    s.windows[w].tabs[t].fileID = nil
+                }
                 continue
             }
             if let c = s.closedTabs?.firstIndex(where: { $0.id == id }) {
@@ -720,29 +762,40 @@ public final class SessionStore: @unchecked Sendable {
     /// `damaged` if the file is there but can't be read, or names
     /// something that isn't an id (then which buffers it listed is
     /// unknown: the caller scans).
-    private func readJournal(_ url: URL) -> (ids: [UUID], reopened: [UUID], generation: Int?, damaged: Bool) {
-        guard fm.fileExists(atPath: url.path) else { return ([], [], nil, false) }
-        guard let data = try? Data(contentsOf: url) else { return ([], [], nil, true) }
+    private func readJournal(_ url: URL) -> (ids: [UUID], reopened: [UUID], generation: Int?, damaged: Bool, paths: [UUID: String]) {
+        guard fm.fileExists(atPath: url.path) else { return ([], [], nil, false, [:]) }
+        guard let data = try? Data(contentsOf: url) else { return ([], [], nil, true, [:]) }
         let j: Journal
         if let object = try? JSONDecoder().decode(Journal.self, from: data) {
             j = object
         } else if let legacy = try? JSONDecoder().decode([String].self, from: data) {
             j = Journal(generation: nil, ids: legacy)
         } else {
-            return ([], [], nil, true)
+            return ([], [], nil, true, [:])
         }
         // A number no commit waits for (0, negative, past maxGeneration + 1):
         // which commit it waited for is unknown, as for an unreadable one.
-        if let g = j.generation, !(1...Self.maxGeneration + 1).contains(g) { return ([], [], nil, true) }
+        if let g = j.generation, !(1...Self.maxGeneration + 1).contains(g) { return ([], [], nil, true, [:]) }
         let ids = j.ids.compactMap(UUID.init(uuidString:))
         let reopened = (j.reopened ?? []).compactMap(UUID.init(uuidString:))
-        guard ids.count == j.ids.count, reopened.count == (j.reopened ?? []).count else { return ([], [], j.generation, true) }
-        return (ids, reopened, j.generation, false)
+        guard ids.count == j.ids.count, reopened.count == (j.reopened ?? []).count else { return ([], [], j.generation, true, [:]) }
+        var paths: [UUID: String] = [:]
+        for (k, v) in j.paths ?? [:] { if let u = UUID(uuidString: k) { paths[u] = v } }
+        return (ids, reopened, j.generation, false, paths)
     }
 
-    private func encodeJournal(_ ids: [UUID], reopened: [UUID], numbered: Bool = true) throws -> Data {
-        try JSONEncoder().encode(Journal(generation: numbered ? Self.nextGeneration(committedGeneration) : nil, ids: ids.map(\.uuidString),
-                                         reopened: reopened.isEmpty ? nil : reopened.map(\.uuidString)))
+    private static func paths(of s: Session) -> [UUID: String] {
+        var out: [UUID: String] = [:]
+        for t in s.allTabs { if let p = t.path { out[t.id] = p } }
+        return out
+    }
+
+    private func encodeJournal(_ ids: [UUID], reopened: [UUID], paths: [UUID: String], numbered: Bool = true) throws -> Data {
+        var named: [String: String] = [:]
+        for (k, v) in paths { named[k.uuidString] = v }
+        return try JSONEncoder().encode(Journal(generation: numbered ? Self.nextGeneration(committedGeneration) : nil, ids: ids.map(\.uuidString),
+                                         reopened: reopened.isEmpty ? nil : reopened.map(\.uuidString),
+                                         paths: named.isEmpty ? nil : named))
     }
 
     /// Held runs' journals in the store, by name. Throws if the folder is
@@ -818,12 +871,17 @@ public final class SessionStore: @unchecked Sendable {
             // both name it, a tab as closed if either lists it. The
             // journal stays (it may still be needed), and nothing is pruned.
             committedGeneration = generation
+            // Either commit could be on the disk: only a path both name stays known.
+            let now = Self.paths(of: s)
+            committedPaths = committedPaths.filter { now[$0.key] == $0.value }
             committed.formIntersection(s.bufferIDs)
             committedClosed.formUnion((s.closedTabs ?? []).map(\.id))
             journalStale = true
             throw e
         }
         committedGeneration = generation
+        committedPaths = Self.paths(of: s)
+        pendingPaths = [:]
         committed = s.bufferIDs
         committedClosed = Set((s.closedTabs ?? []).map(\.id))
         journalStale = false
@@ -834,6 +892,7 @@ public final class SessionStore: @unchecked Sendable {
         if !pending.isEmpty || !pendingReopened.isEmpty || fm.fileExists(atPath: journalFile.path) {
             pending = []
             pendingReopened = []
+            pendingPaths = [:]
             try? fm.removeItem(at: journalFile)
         }
         // Held runs' journals: adopted by this commit, so they can go. One
@@ -850,14 +909,14 @@ public final class SessionStore: @unchecked Sendable {
     /// closed tab's text kept in memory since its close couldn't write it).
     /// `sequence`: the caller's number for this write, noted once it has
     /// succeeded (`BufferNeed.written`).
-    public func writeBuffer(_ id: UUID, text: String, open: Bool = true, sequence: Int? = nil) throws {
+    public func writeBuffer(_ id: UUID, text: String, open: Bool = true, sequence: Int? = nil, path: String? = nil) throws {
         lock.lock(); defer { lock.unlock() }
         try ensureDirectory()
         try injectedFailure()
         // Journaled before the buffer exists, so a buffer is never on
         // disk unnamed by both the session and the journal, nor written
         // for a reopened tab the session still lists as closed.
-        try journal(id, reopened: open)
+        try journal(id, reopened: open, path: path)
         try writeDurably(Data(text.utf8), to: bufferURL(id))
         if let sequence { writtenSequence[id] = max(writtenSequence[id] ?? Int.min, sequence) }
     }
@@ -870,23 +929,29 @@ public final class SessionStore: @unchecked Sendable {
         guard committedClosed.contains(id), journalStale || !pendingReopened.contains(id) else { return }
         try ensureDirectory()
         try injectedFailure()
-        try journal(id, reopened: true)
+        try journal(id, reopened: true, path: nil)
     }
 
-    private func journal(_ id: UUID, reopened: Bool) throws {
+    private func journal(_ id: UUID, reopened: Bool, path: String?) throws {
         let fresh = !committed.contains(id) && !pending.contains(id)
         let reopening = reopened && committedClosed.contains(id) && !pendingReopened.contains(id)
         // After an unconfirmed commit, nothing pending counts as journaled
         // until the journal is written again above it (`journalStale`).
-        guard fresh || reopening || journalStale else { return }
-        let ids = fresh ? pending + [id] : pending, again = reopening ? pendingReopened + [id] : pendingReopened
+        // Save As gave the tab another file: the text now written is that
+        // file's, whatever the committed session says this id is.
+        var pathChanged = false
+        if let path, let known = pendingPaths[id] ?? committedPaths[id], known != path { pathChanged = true }
+        guard fresh || reopening || journalStale || pathChanged else { return }
+        let ids = (fresh || pathChanged) && !pending.contains(id) ? pending + [id] : pending, again = reopening ? pendingReopened + [id] : pendingReopened
         // Held: never over the journal launch found (it may be all that
         // says which buffers are pending), but beside it. With none found,
         // in the main journal, unnumbered (`journalAbsentAtLaunch`).
         let main = hold == nil || journalAbsentAtLaunch
         if DevEnvironment.checksEnabled, checkFailJournal { throw CocoaError(.fileWriteNoPermission) }
-        try writeDurably(encodeJournal(ids, reopened: again, numbered: hold == nil), to: main ? journalFile : heldJournalFile)
+        let paths = pathChanged ? pendingPaths.merging([id: path ?? ""]) { $1 } : pendingPaths
+        try writeDurably(encodeJournal(ids, reopened: again, paths: paths, numbered: hold == nil), to: main ? journalFile : heldJournalFile)
         pending = ids
+        pendingPaths = paths
         pendingReopened = again
         journalStale = false
     }

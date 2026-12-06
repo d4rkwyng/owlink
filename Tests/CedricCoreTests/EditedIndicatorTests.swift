@@ -100,6 +100,24 @@ import Testing
         #expect(!s.isDirty && !s.forced)
     }
 
+    /// astra-102: Keep Mine only updated the disk stamp, so editing back to the
+    /// baseline text showed the tab clean while the file held the other version.
+    @Test func keepMineStaysUnsavedWhenEditsAreUndoneToTheBaseline() {
+        var s = EditedState()
+        s.saved("old text\n")                  // baseline; the file then changed on disk
+        s.textChanged(to: "my text\n")
+        #expect(s.isDirty)
+        s.keepMine()
+        s.textChanged(to: "old text\n")         // undo back to the baseline text
+        #expect(s.isDirty, "the file holds the other version: a save would change it")
+        s.textChanged(to: "my text\n")
+        #expect(s.isDirty)
+        s.saved("my text\n")                    // the save writes this tab's text
+        #expect(!s.isDirty && !s.forced)
+        s.textChanged(to: "old text\n")
+        #expect(s.isDirty, "an ordinary edit after the save is unsaved as before")
+    }
+
     /// A file that comes back (Undo of Move to Trash): letting go of the
     /// forced flag leaves a clean buffer clean and an edited one unsaved.
     /// Missing file, then an edit, then back to exactly the saved text: the

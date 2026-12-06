@@ -1248,3 +1248,54 @@ import Testing
         try s.save(Session(windows: []))
     }
 }
+
+/// astra-285: Save As keeps the tab's id, so a buffer written for the copy
+/// must never replay onto the original file's tab.
+@Suite struct SaveAsReplayTests {
+    private let fm = FileManager.default
+
+    @Test func copyTextNeverReplaysOntoTheOriginalFile() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: "/tmp/original.txt", hasBuffer: true)
+        try first.writeBuffer(tab.id, text: "original, unsaved", path: "/tmp/original.txt")
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        // Save As copy.txt, then edits to the copy: its buffer is written,
+        // the commit fails (never happens), and the app dies.
+        try first.writeBuffer(tab.id, text: "COPY TEXT", path: "/tmp/copy.txt")
+
+        let relaunch = SessionStore(directory: dir)
+        guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+        let restored = s.allTabs.first { $0.id == tab.id }
+        #expect(restored?.hasBuffer == true)
+        #expect(restored?.path == "/tmp/copy.txt")
+        // The one invariant: original.txt's tab never carries the copy's text.
+        for t in s.allTabs where t.path == "/tmp/original.txt" && t.hasBuffer {
+            #expect(relaunch.readBuffer(t.id) != "COPY TEXT")
+        }
+    }
+
+    @Test func aNewTabWhoseFirstJournalPredatesSaveAsStillRetargets() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: "/tmp/original.txt", hasBuffer: false)
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        try first.writeBuffer(tab.id, text: "COPY TEXT", path: "/tmp/copy.txt")
+        guard case .session(let s, _) = SessionStore(directory: dir).loadForLaunch() else { Issue.record("readable"); return }
+        #expect(s.allTabs.first?.path == "/tmp/copy.txt")
+        #expect(s.allTabs.first?.hasBuffer == true)
+    }
+
+    @Test func steadyTypingInACopyWritesNoJournalOnceCommitted() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let s1 = SessionStore(directory: dir)
+        let tab = SessionTab(path: "/tmp/copy.txt", hasBuffer: true)
+        try s1.writeBuffer(tab.id, text: "1", path: "/tmp/copy.txt")
+        try s1.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        try s1.writeBuffer(tab.id, text: "12", path: "/tmp/copy.txt")
+        #expect(!fm.fileExists(atPath: dir.appendingPathComponent("pending-buffers.json").path))
+    }
+}

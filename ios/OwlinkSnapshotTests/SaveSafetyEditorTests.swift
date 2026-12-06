@@ -197,4 +197,28 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertEqual(written.map(\.text), ["one", "two"])
         XCTAssertFalse(writer.isWaiting)
     }
+
+    /// Closing with a failed save (the document still has unsaved changes)
+    /// keeps the recovery copy, and that copy holds the LAST edit even when
+    /// it was still waiting on the 3 s throttle.
+    func testStopKeepingCopyWritesTheEditWaitingOnTheThrottle() throws {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        var written: [RecoveryRecord] = []
+        var text = "A"
+        let writer = RecoveryWriter(document: doc, snapshot: { text }, now: { clock }, write: { written.append($0) })
+        writer.textChanged()
+        text = "A final paragraph"
+        clock += 1
+        writer.textChanged()
+        XCTAssertTrue(writer.isWaiting, "the last edit waits on the throttle")
+        writer.stop(keepingCopy: true)
+        XCTAssertEqual(written.last?.text, "A final paragraph", "the kept recovery copy has the last edit")
+        XCTAssertFalse(writer.isWaiting)
+        let count = written.count
+        text = "later"
+        writer.writeNow()
+        XCTAssertEqual(written.count, count, "nothing writes after stop")
+    }
 }

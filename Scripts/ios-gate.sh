@@ -1,4 +1,7 @@
 #!/bin/bash
+# Tag-time verify: this gate is not Scripts/verify.sh. For an ios-x.y.z-N
+# (TestFlight) tag, also run `VERIFY_TAG=1 Scripts/verify.sh` on the tagged
+# commit before pushing the tag, or the pre-push hook refuses the tag push.
 # ios-gate.sh — the iOS test gate: build Owlink for the simulator, run
 # OwlinkSnapshotTests and OwlinkUITests on four dedicated simulators
 # (gate-iphone, gate-ipad-mini, gate-ipad-pro-11, gate-ipad-pro-13): these
