@@ -290,6 +290,8 @@ extension BuiltInWatchdogFiringTests {
     /// is in flight: this is the red that keeps the fix meaningful.
     @Test func readingTheGateRightAfterTheCounterMovesIsTheOldRace() async throws {
         let (rt, _, b) = try await idleUnloadedThenAskedAgain()
+        // Deterministic only because HangingRuntime holds the load in flight until rt.release();
+        // if it ever stops hanging deterministically, make this isIntermittent or delete the test.
         withKnownIssue("the counter moves before the load is published") {
             #expect(b.automaticAllowedNow)
         }
