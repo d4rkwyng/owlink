@@ -11,7 +11,7 @@ git commit -q --allow-empty -m one && first=$(git rev-parse HEAD)
 git commit -q --allow-empty -m two && head=$(git rev-parse HEAD)
 common="$(git rev-parse --path-format=absolute --git-common-dir)"
 mkdir -p "$common/verify-stamps"
-printf 'sha=%s\nclean=1\n' "$head" > "$common/verify-stamps/$head"
+printf 'sha=%s\nclean=1\ntree=%s\n' "$head" "$(git rev-parse "$head^{tree}")" > "$common/verify-stamps/$head"
 zeros=0000000000000000000000000000000000000000
 run() { printf '%s %s %s %s\n' "$1" "$2" "$1" "$zeros" | bash "$hook" origin x >/dev/null 2>&1; }
 fails=0
@@ -22,7 +22,7 @@ git commit -q --allow-empty -m three; run refs/heads/main "$(git rev-parse HEAD)
 stamp_case() { # name want stamp-extra-lines...
     local name="$1" want="$2"; shift 2
     git commit -q --allow-empty -m "stamp case"; local h; h=$(git rev-parse HEAD)
-    { printf 'sha=%s\nclean=1\n' "$h"; printf '%s\n' "$@"; } > "$common/verify-stamps/$h"
+    { printf 'sha=%s\nclean=1\ntree=%s\n' "$h" "$(git rev-parse "$h^{tree}")"; printf '%s\n' "$@"; } > "$common/verify-stamps/$h"
     run refs/heads/main "$h"; check $? "$want" "$name"
 }
 stamp_case "ios_tests=skipped without approval fails" 1 ios_build=ran ios_tests=skipped
