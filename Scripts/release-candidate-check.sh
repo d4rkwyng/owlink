@@ -188,7 +188,7 @@ esac
 GH
 chmod +x "$T/bin/gh"
 reset() {
-    rm -rf "$T/fx" "$T/calls"; mkdir -p "$T/fx"; : > "$T/calls"; cp -R "$T/good" "$T/fx/artifactdir"
+    rm -rf "$T/fx" "$T/calls" "$T/out"; mkdir -p "$T/fx"; : > "$T/calls"; cp -R "$T/good" "$T/fx/artifactdir"
     echo tag > "$T/fx/reftype"; echo $TAGOBJ > "$T/fx/refsha"; echo $SHA > "$T/fx/tagcommit"
     printf 'Owlink %s\n\ncandidate-run: %s\n' $V $RUN > "$T/fx/message"
     echo "completed success workflow_dispatch main .github/workflows/release.yml" > "$T/fx/run"
@@ -262,6 +262,20 @@ reset; rc=0; out=$(VERIFY_ONLY=true attach 999) || rc=$?
 if [ $rc != 0 ] && ! grep -q "candidate verified" <<<"$out" && no_writes; then ok "verify_only: a wrong run id is refused, no verified line, no gh write attempted"; else bad "verify_only wrong run id: rc=$rc out=[$out]"; fi
 reset; echo "7 true" > "$T/fx/artifact"; rc=0; out=$(VERIFY_ONLY=true attach) || rc=$?
 if [ $rc != 0 ] && grep -qF "candidate expired: re-run candidate" <<<"$out" && no_writes; then ok "verify_only: an expired candidate is refused, no gh write attempted"; else bad "verify_only expired: $out"; fi
+
+# an occupied OUT is refused before any download and never wiped (astra-639)
+for vo in "" 1; do
+    reset; mkdir -p "$T/out"; echo precious > "$T/out/keep.txt"; rc=0; out=$(VERIFY_ONLY=$vo attach $RUN) || rc=$?
+    if [ $rc != 0 ] && grep -qF "is not empty" <<<"$out" && [ "$(cat "$T/out/keep.txt" 2>/dev/null)" = precious ] && ! grep -q "^run download" "$T/calls"; then
+        ok "attach${vo:+ (VERIFY_ONLY=1)}: a non-empty OUT is refused before any download and keep.txt is untouched"
+    else bad "attach${vo:+ VERIFY_ONLY} non-empty OUT: rc=$rc keep=[$(cat "$T/out/keep.txt" 2>/dev/null)] out=[$out] calls=[$(cat "$T/calls")]"; fi
+done
+reset; mkdir -p "$T/stg"; echo precious > "$T/stg/keep.txt"; rc=0; out=$("$RC" stage "$T/dist" "$T/stg" $V $SHA "$STAMP" $RUN 2>&1) || rc=$?
+if [ $rc != 0 ] && grep -qF "is not empty" <<<"$out" && [ -f "$T/stg/keep.txt" ] && [ ! -e "$T/stg/candidate-manifest.txt" ]; then ok "stage: a non-empty OUT is still refused and left alone"; else bad "stage non-empty OUT: rc=$rc out=[$out]"; fi
+reset; mkdir -p "$T/out"; rc=0; out=$(attach $RUN) || rc=$?
+if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: an existing EMPTY OUT works"; else bad "attach into empty OUT: rc=$rc $out"; fi
+reset; rc=0; out=$(attach $RUN) || rc=$?
+if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: a nonexistent OUT is created and works"; else bad "attach into nonexistent OUT: rc=$rc $out"; fi
 
 # ===== tag-guard: fails closed on everything but a clean 404 (astra-608 LA-9) =====
 tg() { reset; printf '%b' "$1" > "$T/fx/tagguard"; echo "$2" > "$T/fx/tagguard.rc"; gh_env "$RC" tag-guard v$V $SHA 2>&1; }
