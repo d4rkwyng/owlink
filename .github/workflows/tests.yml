@@ -481,3 +481,83 @@ jobs:
             ci-prompt/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The release workflow's candidate and tag jobs' logic (Scripts/release-candidate.sh)
+  # on the OS the tag job's attach and appcast check run on (ubuntu-latest). The
+  # self-test uses only bash, git, python3, coreutils and an OpenSSL 3+ with Ed25519,
+  # all on the runner image: nothing is installed. It skips nothing (every case runs
+  # or the job fails), and it fails at once if this OpenSSL cannot sign with Ed25519.
+  # The one check that needs macOS tools is the next job.
+  candidate-selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Tools (and Ed25519, or fail)
+        run: |
+          set -euo pipefail
+          bash --version | head -1
+          git --version
+          python3 --version
+          openssl version
+          if ! [[ $(openssl version) =~ ^OpenSSL\ [3-9] ]]; then
+            echo "::error::OpenSSL 3 or later is needed (pkeyutl -verify -rawin)."
+            exit 1
+          fi
+          T=$(mktemp -d)
+          openssl genpkey -algorithm ed25519 -out "$T/k.pem"
+          openssl pkeyutl -sign -rawin -inkey "$T/k.pem" -in "$T/k.pem" -out "$T/s"
+          if [ ! -s "$T/s" ]; then
+            echo "::error::this OpenSSL cannot sign with Ed25519; the self-test would prove nothing."
+            exit 1
+          fi
+          echo "Ed25519 sign works"
+
+      - name: shellcheck the candidate scripts
+        run: shellcheck Scripts/release-candidate.sh Scripts/release-candidate-check.sh
+
+      - name: Candidate and tag job self-test (stub gh; temp git repos; throwaway Ed25519 keys)
+        run: Scripts/release-candidate.sh --self-test
+
+  # The part of the candidate tests that needs macOS-only tools, by name: Sparkle's
+  # sign_update (Scripts/appcast-notes-check.sh: the real feed signature, the
+  # <description> and its CDATA cases, and appcast-check.py on a real signed feed),
+  # `swift` as the interpreter of Scripts/appcast-insert.swift and
+  # sparkle-public-key.swift, and xmllint. The release workflow's own codesign,
+  # notarytool and stapler steps are covered only by a real candidate run.
+  appcast-notes-selftest:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+
+      - name: Cache SwiftPM binary artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/artifacts
+          key: spm-artifacts-${{ runner.os }}-${{ hashFiles('Package.swift') }}
+
+      - name: Resolve packages (timeout and retry)
+        timeout-minutes: 20
+        run: |
+          for i in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 300 swift package resolve; then exit 0; fi
+            echo "::warning::swift package resolve: try $i failed or took over 5 minutes"
+            sleep 15
+          done
+          echo "::error::swift package resolve failed 3 times (the llama.cpp binary target?)"
+          exit 1
+
+      - name: OpenSSL with Ed25519 (or fail)
+        run: |
+          set -euo pipefail
+          O=$(command -v openssl)
+          for c in "$O" /opt/homebrew/bin/openssl /usr/local/bin/openssl; do
+            if [ -x "$c" ] && [[ $("$c" version) =~ ^OpenSSL\ [3-9] ]]; then echo "OPENSSL=$c" >> "$GITHUB_ENV"; "$c" version; exit 0; fi
+          done
+          echo "::error::no OpenSSL 3+ on this runner (appcast-check.py needs Ed25519)."
+          exit 1
+
+      - name: Appcast notes self-test (sign_update, description CDATA, appcast-check.py)
+        run: Scripts/appcast-notes-check.sh

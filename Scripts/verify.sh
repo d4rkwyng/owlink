@@ -108,6 +108,13 @@ echo "==> verify.sh: HEAD $SHA  jobs=$JOBS  DEVELOPER_DIR=${DEVELOPER_DIR:-<unse
 echo "==> [1-2/6] clean build and full suite (Scripts/test.sh)"
 Scripts/test.sh --jobs "$JOBS"
 
+# The release scripts' own checks (no secrets). Scripts/appcast-notes-check.sh
+# needs the Sparkle sign_update that SwiftPM resolved for the build above; it
+# FAILS when that is missing, never skips.
+echo "==> [2b/6] release scripts: release-notes link in the signed appcast, release-candidate self-test"
+Scripts/appcast-notes-check.sh
+Scripts/release-candidate.sh --self-test
+
 echo "==> [3/6] timing-test 5x loop"
 echo "verify.sh: SKIPPED timing-test 5x loop: this repo has no Scripts/ timing-stress script."
 
