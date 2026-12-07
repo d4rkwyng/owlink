@@ -111,6 +111,19 @@ extension TextDocument {
     var recoveryPath: String { fileURL.standardizedFileURL.path }
 }
 
+extension EditorViewController {
+    /// The draft the editor for a just-opened document starts with: the one Restore chose at launch,
+    /// else a stored draft whose text differs from the text the open loaded (whatever the dates say;
+    /// one the file already holds is cleared quietly).
+    static func reopenRecovery(for doc: TextDocument, recovered: RecoveryRecord?,
+                               store: RecoveryStore = SaveSafetyStores.recovery) -> Recovery? {
+        if let recovered { return .restore(recovered) }
+        guard !OpenDocuments.isOpen(doc.recoveryPath) else { return nil }
+        return store.settleAtReopen(for: doc.fileURL, documentModified: doc.fileModificationDate,
+                                    loadedText: doc.text).map { .offer($0) }
+    }
+}
+
 /// Keeps a recovery copy of one editor's unsaved text: the first unsaved
 /// edit writes at once, then at most every 3 seconds, off the main thread,
 /// atomically and durably; cleared on save and on a clean close.
