@@ -134,15 +134,23 @@ import CedricCore
         let server = StubServer()
         let scheduler: OwlScheduler
         let recorder: ErrorRecordingProvider
-        enum DuringFirstPost { case nothing, quietBegins, quietBeginsAndEnds }
+        enum DuringFirstPost { case nothing, quietBegins, quietBeginsAndEnds, automaticOff, hintsOffInThisFile }
+        let doc = UUID()
 
         init(_ during: DuringFirstPost) {
-            let send = self.send
+            let send = self.send, doc = self.doc
             server.route("/v1/chat/completions") { _, body in
                 let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
                 if obj?["response_format"] != nil {
-                    if during != .nothing { send.setQuiet(until: Date().addingTimeInterval(3600)) }
-                    if during == .quietBeginsAndEnds { send.setQuiet(until: nil) }   // Resume Hints
+                    switch during {
+                    case .nothing: break
+                    case .quietBegins: send.setQuiet(until: Date().addingTimeInterval(3600))
+                    case .quietBeginsAndEnds:
+                        send.setQuiet(until: Date().addingTimeInterval(3600))
+                        send.setQuiet(until: nil)   // Resume Hints
+                    case .automaticOff: send.setAutomaticOn(false)          // the Quiet epoch does not move
+                    case .hintsOffInThisFile: send.setHintsOff(doc, true)   // "Not in This File": nor here
+                    }
                     return .init(status: 400, body: Data())
                 }
                 return .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
@@ -189,6 +197,29 @@ import CedricCore
         #expect(rig.send.quietEpoch == 1)
     }
 
+    /// FIX (r40 RB-4): automatic checks turned off, or "Not in This File" chosen, while the first
+    /// POST is in flight: the Quiet epoch does not move, so only the gate half of `mayRetry` can
+    /// refuse the retry. A `mayRetry` that asked only `sameQuiet` passed every test above.
+    @Test(.timeLimit(.minutes(1))) func automaticOffDuringTheFirstPostStopsThe400Retry() async throws {
+        await expectNoRetry(.automaticOff)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func notInThisFileDuringTheFirstPostStopsThe400Retry() async throws {
+        await expectNoRetry(.hintsOffInThisFile)
+    }
+
+    private func expectNoRetry(_ during: Rig.DuringFirstPost) async {
+        let rig = Rig(during)
+        await rig.scheduler.contextChanged(context(gen: 1, doc: rig.doc))
+        _ = await eventually { rig.clock.pendingSleepers >= 1 }
+        rig.clock.advance(5)
+        _ = await eventually { rig.server.recorded.count >= 1 }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let posts = rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count
+        #expect(posts == 1, "\(during) during the first POST: \(posts) POSTs reached the server")
+        #expect(rig.send.quietEpoch == 0, "the Quiet epoch must not have moved, or this test proves nothing")
+    }
+
     /// GUARD: with Quiet still off the 400 retry still goes out (the schema fallback works).
     @Test(.timeLimit(.minutes(1))) func the400RetryStillGoesOutWhenNothingSaysNo() async throws {
         let rig = Rig(.nothing)
@@ -205,10 +236,11 @@ import CedricCore
     private struct SchedRig {
         let clock = FakeClock()
         let power = FakePower()
-        let provider = FakeProvider()
+        let provider: FakeProvider
         let send = AutomaticSend()
         let scheduler: OwlScheduler
-        init() {
+        init(hang: Bool = false) {
+            provider = FakeProvider(hang: hang)
             let send = self.send
             scheduler = OwlScheduler(provider: provider, config: .init(), clock: clock, power: power,
                                      sendAllowed: { send.allowed(for: $0) }, deliver: { _, _ in })
@@ -263,6 +295,29 @@ import CedricCore
         await rig.scheduler.contextChanged(context("let other = items.count + 2", gen: 2, doc: doc))
         await rig.advance(5)
         #expect(await eventually { rig.provider.calls == [2] }, "after Resume: \(rig.provider.calls)")
+        // r40 RB-3: the generation alone passed with the deleted text under a new number.
+        #expect(rig.provider.texts == ["let other = items.count + 2"], "sent after Resume: \(rig.provider.texts)")
+    }
+
+    /// FIX (astra-691, r40 RB-1): Ask AI Now during Quiet stored its snapshot as a fresh
+    /// context. Switching to Rules interrupted it (askedGeneration cleared), the text was
+    /// deleted, Resume Hints fed nothing (AI hints paused), and switching back to Rules + AI
+    /// re-armed the kept snapshot: the deleted text went out as an automatic hint.
+    @Test func anAskDuringQuietIsNeverResentAutomaticallyAfterResume() async {
+        let rig = SchedRig(hang: true)
+        let doc = UUID()
+        rig.quietHour()
+        await rig.scheduler.quietBegan()
+        #expect(await rig.scheduler.checkNow(context("let projectName = \"Juniper acquisition\"", gen: 2, doc: doc)))
+        #expect(await eventually { rig.provider.calls == [2] }, "the asked-for check went out: \(rig.provider.calls)")
+        await rig.scheduler.setAppActive(false)   // Hints: Rules (AI paused): the check is interrupted
+        rig.send.setQuiet(until: nil)              // Resume Hints while paused: nothing is fed
+        await rig.scheduler.setAppActive(true)    // back to Rules + AI
+        for _ in 0..<3 { await rig.advance(400) }
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        #expect(rig.provider.calls == [2], "the Quiet-time snapshot was sent again automatically: \(rig.provider.calls)")
+        #expect(rig.provider.texts.filter { $0.contains("Juniper acquisition") }.count == 1,
+                "the deleted line went out more than once: \(rig.provider.texts)")
     }
 
     /// GUARD: Quiet that never happened leaves a pending timer alone.

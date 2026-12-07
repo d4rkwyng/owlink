@@ -178,11 +178,15 @@ cmd_notes() {
 # OUT must be empty (or not exist yet): never wipe a directory that holds something.
 # A directory we can't list is refused, not taken for empty: `ls -A` on one with no read
 # permission printed nothing, and cp could still overwrite a file in it by name (astra-666).
+# A symlink is refused before anything else (astra-681): find does not follow a symlinked start path,
+# so a link to an occupied directory looked empty and cp wrote through it; a dangling link is refused too,
+# never created through. The trailing slash makes find list the directory itself, never a link.
 require_empty_out() {
     local out=$1 first
+    [ ! -L "$out" ] || fail "$out is a symlink; give a real directory"
     mkdir -p "$out" || fail "could not create $out"
     { [ -r "$out" ] && [ -x "$out" ]; } || fail "$out is not readable and searchable, so it can't be checked as empty"
-    first=$(find "$out" -mindepth 1 -print -quit) || fail "could not list $out, so it can't be checked as empty"
+    first=$(find "$out/" -mindepth 1 -print -quit) || fail "could not list $out, so it can't be checked as empty"
     [ -z "$first" ] || fail "$out is not empty"
 }
 

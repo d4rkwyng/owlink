@@ -342,14 +342,17 @@ final class FakeProvider: OwlHintProvider, @unchecked Sendable {
     let hang: Bool
     private let lock = NSLock()
     private var _calls: [Int] = []
+    private var _texts: [String] = []
     private var _cancellations = 0
     init(hang: Bool = false) { self.hang = hang }
 
     var calls: [Int] { lock.withLock { _calls } }
+    /// The text of each request, in order: a privacy test asserts on what was sent, not only its generation.
+    var texts: [String] { lock.withLock { _texts } }
     var cancellations: Int { lock.withLock { _cancellations } }
 
     func hints(for context: OwlContext) async -> [OwlHint] {
-        lock.withLock { _calls.append(context.editGeneration) }
+        lock.withLock { _calls.append(context.editGeneration); _texts.append(context.text) }
         if hang {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000)
