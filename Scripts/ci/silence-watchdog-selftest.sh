@@ -47,6 +47,15 @@ run --evidence-dir "$d" --evidence-cmd 'echo evidence-ran > "$WATCHDOG_EVIDENCE_
 { [ "$rc" = 1 ] && [ "$(cat "$d/ev.txt" 2>/dev/null)" = evidence-ran ] && [ "$(tail -1 "$d/last-lines.txt")" = two ]; } && r=ok || r="rc=$rc"
 check "7 evidence dir: last-lines.txt and evidence command written before kill" "$r"
 
+# 15: an evidence command that hangs, with a child of its own: the whole
+# evidence group is killed at the (scaled) limit, so no child survives.
+d=$(mktemp -d); pf="$d/ev-child.pid"
+WATCHDOG_EVIDENCE_LIMIT=2 run --evidence-dir "$d" --evidence-cmd "sleep 300 & echo \$! > '$pf'; wait" 2 -- bash -c 'echo one; sleep 30'
+sleep 1
+evpid=$(cat "$pf" 2>/dev/null)
+{ [ "$rc" = 1 ] && [ -n "$evpid" ] && ! ps -p "$evpid" >/dev/null 2>&1; } && r=ok || r="rc=$rc evpid=${evpid:-none} alive=$(ps -p "${evpid:-0}" -o pid= 2>/dev/null)"
+check "15 hung evidence command: its process group is killed, no child survives" "$r"
+
 run 5 -- bash -c "printf 'abc'; sleep 2; printf 'def\\n'"
 { [ "$rc" = 0 ] && case "$out" in *abcdef*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc out=$out"
 check "8 partial line kept and joined (abcdef), exit 0" "$r"

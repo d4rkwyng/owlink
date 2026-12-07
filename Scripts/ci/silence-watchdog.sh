@@ -20,7 +20,8 @@
 #
 # On silence, in this order:
 #   1. DIR/last-lines.txt gets the last 40 output lines (if --evidence-dir),
-#   2. CMD runs under bash with WATCHDOG_EVIDENCE_DIR=DIR, bounded to 150 s,
+#   2. CMD runs under bash with WATCHDOG_EVIDENCE_DIR=DIR in its own process
+#      group, which is killed whole after 150 s,
 #   3. the command's whole process group gets TERM, then KILL after 5 s,
 #   4. "::error::..." names the phase that fired and the last started and
 #      passed test,
@@ -170,17 +171,31 @@ if ($silent) {
         }
     }
     if ($ecmd ne '') {
+        # Its own process group, killed whole after 150 s, so nothing it
+        # started (simctl) can outlive the step.
         my $ep = fork();
         if (defined $ep && $ep == 0) {
+            setpgrp(0, 0);
             open(STDOUT, '>&', \*STDERR);
             $ENV{WATCHDOG_EVIDENCE_DIR} = $dir;
-            alarm 150;
             { exec 'bash', '-c', $ecmd; }
             _exit(127);
         }
         if (defined $ep) {
-            waitpid($ep, 0);
-            print STDERR "silence-watchdog: evidence command failed or timed out\n" if $? != 0;
+            setpgrp($ep, $ep);
+            my $elim = ($ENV{WATCHDOG_EVIDENCE_LIMIT} // '') =~ /^[0-9]+$/ ? $ENV{WATCHDOG_EVIDENCE_LIMIT} : 150;   # env: self-test only
+            my ($edl, $done, $erc) = (time + $elim, 0, 1);
+            while (time < $edl) {
+                if (waitpid($ep, WNOHANG) == $ep) { ($done, $erc) = (1, $?); last }
+                sleep 0.2;
+            }
+            if (!$done) {
+                kill 'KILL', -$ep;
+                waitpid($ep, 0);
+                print STDERR "silence-watchdog: evidence command timed out after $elim s; its process group was killed\n";
+            } elsif ($erc != 0) {
+                print STDERR "silence-watchdog: evidence command failed\n";
+            }
         }
     }
     kill_group();

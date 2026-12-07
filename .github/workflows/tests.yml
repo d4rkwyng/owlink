@@ -246,7 +246,8 @@ jobs:
       # The allowance does not cover a hang outside any test (a class setUp,
       # the simulator, xcodebuild itself; PR #96, 2026-12-03: no output for
       # 40 min, job cancelled, no result bundle). Scripts/ci/silence-watchdog.sh
-      # covers that: no output line for 600 s saves the last 40 lines and the
+      # covers that: no output line (after the first test line, 600 s; before
+      # it, 1200 s) saves the last 40 lines and the
       # simulator log to build/ios-watchdog (uploaded below), kills
       # xcodebuild and fails the step, even if xcodebuild then exits 0. It
       # never retries and can only fail. 1200 s until the first test line
