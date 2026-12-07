@@ -401,6 +401,18 @@ public struct RecoveryStore: Sendable {
         return r
     }
 
+    /// Reopening the last document: the draft to offer for the file at `url`, whose text the
+    /// reopen has already loaded (nil: it could not be read or decoded).
+    /// A record of another file at the path is left alone. Otherwise the record's own disposition decides
+    /// (`launchDisposition`): a draft whose text differs is offered whatever the dates say, one the file
+    /// already holds is cleared quietly, and unknown text (nil) is offered and kept.
+    public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?) -> RecoveryRecord? {
+        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) != .different else { return nil }
+        guard r.launchDisposition(documentModified: documentModified, diskText: loadedText) == .clear else { return r }
+        clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+        return nil
+    }
+
     /// The launch scan's decision for `r`, with the file at `url` (nil: not found).
     /// Returns true if it is still to be offered; a record is cleared here only
     /// once its text is known to be what the file holds.
