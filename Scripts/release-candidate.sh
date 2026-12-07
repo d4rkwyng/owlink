@@ -163,6 +163,13 @@ cmd_notes() {
     echo "wrote $out/release-notes.md and $out/release-notes.html"
 }
 
+# OUT must be empty (or not exist yet): never wipe a directory that holds something.
+require_empty_out() {
+    local out=$1
+    mkdir -p "$out" || fail "could not create $out"
+    [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
+}
+
 cmd_stage() {
     local dist=${1:?DIST} out=${2:?OUT} version=${3:?VERSION} sha=${4:?SHA} stamp=${5:?STAMP} run=${6:?RUN_ID}
     stamp=$(trim "$stamp")
@@ -171,8 +178,7 @@ cmd_stage() {
     [[ $sha =~ $RE_HEX40 ]] || fail "'$sha' is not a 40-character SHA"
     [[ $run =~ $RE_NUM ]] || fail "run id '$run' is not a number"
     [[ $stamp =~ $RE_STAMP ]] || fail "bad stamp line"
-    mkdir -p "$out"
-    [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
+    require_empty_out "$out"
     local f
     for f in $(files_for "$version"); do
         [ -f "$dist/$f" ] || fail "$dist/$f is missing"
@@ -276,7 +282,7 @@ cmd_attach() {
     [ -n "$art" ] || fail "no candidate: run $run has no artifact named $name"
     expired=${art##* }
     [ "$expired" = false ] || fail "candidate expired: re-run candidate (run $run's artifact $name is past its retention; dispatch a candidate for the same commit again, then re-run with the new run id)"
-    rm -rf "$out"; mkdir -p "$out"
+    require_empty_out "$out"
     gh run download "$run" --repo "$r" -n "$name" -D "$out" || fail "candidate expired: re-run candidate (or the download of $name from run $run failed)"
     if [ "${VERIFY_ONLY-}" = true ] || [ "${VERIFY_ONLY-}" = 1 ]; then
         cmd_verify "$out" "$version" "$tagsha" "$run" >/dev/null
