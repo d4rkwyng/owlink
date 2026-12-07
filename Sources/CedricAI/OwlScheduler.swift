@@ -307,7 +307,13 @@ public actor OwlScheduler {
         doc.timer?.cancel()
         doc.timer = nil
         doc.context = context
-        doc.stale = false
+        // An asked-for snapshot taken while automatic sends are closed (Quiet, Not in This
+        // File, automatic off) stays stale for the automatic path: it is sent once, because
+        // the user asked, and never again by a timer. Only a context the app feeds later (on
+        // Resume, or the next edit) may go out automatically. astra-691: Ask AI Now during
+        // Quiet, Hints: Rules (interrupting it), the text deleted, Resume (nothing fed while
+        // AI hints are paused), Rules + AI: the kept snapshot was re-armed and sent.
+        doc.stale = !sendAllowed(id)
         docs[id] = doc
         start(id, userAsked: true)
         return true
