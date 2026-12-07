@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CedricCore
 
-/// Cedric answers (Derek, iPad, 2026-12-01): verifier text never shown, and
+/// Cedric answers (iPad, 2026-12-01): verifier text never shown, and
 /// specific citations only.
 @Suite struct OwlAnswerFixesTests {
     static let visibleNote = "not among"

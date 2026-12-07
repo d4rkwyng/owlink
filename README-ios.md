@@ -558,7 +558,7 @@ policy URL, the App Privacy answers ("Data Not Collected" matches
 
 Not set up. What it would need:
 
-- **Secrets** (created by Derek in App Store Connect › Users and Access ›
+- **Secrets** (created by the account holder in App Store Connect › Users and Access ›
   Integrations › App Store Connect API, role App Manager):
   `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` (the .p8 file's contents).
   With an API key, `xcodebuild -allowProvisioningUpdates` can create the

@@ -352,7 +352,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// A floating panel of its own, not a child window of the tab (0.2.1):
     /// dragged as a child window it trailed the cursor by one mouse event
     /// all the way (measured in a macOS 26 VM with real CGEvent drags: 5 pt
-    /// behind at every 16 ms step; as its own panel, 0), which Derek saw as
+    /// behind at every 16 ms step; as its own panel, 0), which a user saw as
     /// stutter. It hides with
     /// its tab (another tab selected, the window minimized or closed) and
     /// comes back with it; it no longer follows the window around.

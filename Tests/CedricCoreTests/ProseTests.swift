@@ -8,7 +8,7 @@ import Testing
 @Suite struct ProseTests {
     static let prose: [String] = [
         // emails
-        "Hi Sam,\n\nThanks for sending the report over. I had a look this morning and it reads well. Could you add the numbers from March before Friday?\n\nBest,\nDerek\n",
+        "Hi Sam,\n\nThanks for sending the report over. I had a look this morning and it reads well. Could you add the numbers from March before Friday?\n\nBest,\nAlex\n",
         "Hello team,\n\nJust a reminder that the office will be closed on Monday for the holiday. If you need anything urgent, please call me on my mobile.\n\nThanks,\nAnna\n",
         "Dear Mr. Patel,\n\nI am writing to follow up on our conversation last week about the lease. We would like to renew it for another year, if the terms are the same.\n\nKind regards,\nLucy Brown\n",
         "Their going too the store tomorrow and we was late. I think we should leave earlier next time, so we are not in a hurry.\n",

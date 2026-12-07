@@ -3,7 +3,7 @@ import CedricCore
 
 /// CEDRIC_CHECK=sidebarclick (Scripts/sidebar-click-check.sh): how long a
 /// folder sidebar click takes until the file's text is on screen, for a
-/// research folder like Derek's (0.6.1): Markdown notes, a pcap capture,
+/// research folder like a real one (0.6.1): Markdown notes, a pcap capture,
 /// a GPX track and big wardrive logs. Writes the folder in the check's
 /// temp folder, opens it in the sidebar and clicks the rows with real
 /// mouse events (FolderSidebar.clicked, the onOpen route a click takes).
@@ -193,7 +193,7 @@ final class SidebarClickBench {
             }
             kinds = kinds.filter { names.contains($0.name) }
         }
-        // Derek's own names for the first of each; the rest are copies.
+        // Realistic names for the first of each; the rest are copies.
         let firstNames = ["md_small": "SUMMARY.md", "pcap_5m": "ap_sta_0.pcap", "gpx_2m": "tracker_0.gpx", "log_2m": "wardrive_0.log",
                           "log_8m": "wardrive_1.log", "log_30m": "wardrive_2.log", "log_120m": "wardrive_3.log"]
         for kind in kinds {

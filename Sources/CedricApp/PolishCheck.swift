@@ -186,7 +186,7 @@ enum PolishCheck {
         _ = render(w, "\(out)/language-manual-plain.png")
         done(tab)
 
-        // Derek's Markdown, typed.
+        // A user's Markdown, typed.
         guard let (md, mw) = newTab() else { return }
         TypingCheck.type(mw, "# Title\n## Sub Title\n**Test**\nTesting markdown\n")
         TypingCheck.settle(0.7)
