@@ -20,16 +20,23 @@ import Testing
     }
 
     // MARK: astra-590: Stop Follow waited for a reset read
+    //
+    // The blocked reader waits on a semaphore the TEST holds (timed, 5 s, so a
+    // deadlock fails instead of hanging). "Does not block" is event-ordered:
+    // the call must have returned while the reader is still blocked, shown by
+    // a flag the reader sets only after the semaphore is signalled.
 
+    #if DEBUG
     @Test func stopFollowDoesNotWaitForAReset_FIX590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
+        let readerDone = Box(false)
         let events = Box<[FileTail.Event]>([])
         let tail = FileTail(url: url, offset: 4, callbackQueue: DispatchQueue(label: "t590")) { events.value.append($0) }
-        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 1.5) }
+        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 5); readerDone.value = true }
         tail.start()
         Thread.sleep(forTimeInterval: 0.1)
         // Truncated: the next check is a reset, whose read is slow.
@@ -39,9 +46,12 @@ import Testing
         let t0 = Date()
         tail.stop()
         let took = Date().timeIntervalSince(t0)
-        #expect(took < 0.5, "Stop Follow returned in \(took) s; it waited for the reset read")
+        #expect(!readerDone.value, "stop() returned only after the blocked reset read finished")
+        #expect(took < 2, "blow-up guard: stop() took \(took) s")
         release.signal()
-        Thread.sleep(forTimeInterval: 0.3)
+        for _ in 0..<100 where !readerDone.value { Thread.sleep(forTimeInterval: 0.02) }
+        #expect(readerDone.value, "the reader was released")
+        Thread.sleep(forTimeInterval: 0.2)
         #expect(events.value.isEmpty, "the reset read finished after Stop shows nothing")
         #expect(!tail.isWatching)
     }
@@ -62,48 +72,60 @@ import Testing
         #expect(events.value == [.reset("x\n")], "\(events.value)")
         #expect(!tail.isWatching)
     }
+    #endif
 
     // MARK: astra-566: a read that waits on another app
 
     @Test func boundedReadFreesCallerAndTimesOut_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
+        let workDone = Box(false)
         let gaveUp = Box(false)
-        let outcome = Box<String?>(nil)
+        let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
-        let q = DispatchQueue(label: "t566")
-        let read = BoundedRead<Data>(timeout: 0.15, completionQueue: q, onGiveUp: { gaveUp.value = true; gate.signal() },
-                                     work: { _ = gate.wait(timeout: .now() + 2); return Data("late".utf8) },
+        let read = BoundedRead<Data>(timeout: 0.15, completionQueue: DispatchQueue(label: "t566"),
+                                     onGiveUp: { gaveUp.value = true },
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("late".utf8) },
                                      completion: { o in
-            switch o { case .value: outcome.value = "value"; case .failed: outcome.value = "failed"
-                       case .timedOut: outcome.value = "timedOut"; case .cancelled: outcome.value = "cancelled" }
+            switch o { case .value: outcomes.value.append("value"); case .failed: outcomes.value.append("failed")
+                       case .timedOut: outcomes.value.append("timedOut"); case .cancelled: outcomes.value.append("cancelled") }
             done.signal()
         })
         let t0 = Date()
         read.start()
         let took = Date().timeIntervalSince(t0)
-        #expect(took < 0.1, "start() took \(took) s: the caller waited for the read")
-        #expect(done.wait(timeout: .now() + 1.5) == .success, "the wait ended")
-        #expect(outcome.value == "timedOut", "\(outcome.value ?? "nil")")
+        #expect(!workDone.value, "start() returned only after the blocked read finished")
+        #expect(took < 2, "blow-up guard: start() took \(took) s")
+        // The wait ends by timeout while the read is still blocked.
+        #expect(done.wait(timeout: .now() + 2) == .success, "the wait ended")
+        #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
+        #expect(!workDone.value, "the timeout came only after the read finished")
         #expect(gaveUp.value, "the worker was told to let go")
         // The late bytes are never delivered after the timeout.
-        Thread.sleep(forTimeInterval: 0.15)
-        #expect(outcome.value == "timedOut")
+        gate.signal()
+        for _ in 0..<100 where !workDone.value { Thread.sleep(forTimeInterval: 0.02) }
+        #expect(workDone.value)
+        Thread.sleep(forTimeInterval: 0.2)
+        #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
     }
 
     @Test func boundedReadCancel_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
-        let outcome = Box<String?>(nil)
+        let workDone = Box(false)
+        let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
-        let read = BoundedRead<Data>(timeout: 5, completionQueue: DispatchQueue(label: "t566c"), onGiveUp: { gate.signal() },
-                                     work: { _ = gate.wait(timeout: .now() + 2); return Data("x".utf8) },
+        let read = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "t566c"),
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("x".utf8) },
                                      completion: { o in
-            if case .cancelled = o { outcome.value = "cancelled" } else { outcome.value = "other" }
+            if case .cancelled = o { outcomes.value.append("cancelled") } else { outcomes.value.append("other") }
             done.signal()
         })
         read.start()
         read.cancel()
-        #expect(done.wait(timeout: .now() + 1) == .success)
-        #expect(outcome.value == "cancelled")
+        #expect(!workDone.value, "start() or cancel() waited for the blocked read")
+        #expect(done.wait(timeout: .now() + 2) == .success)
+        #expect(outcomes.value == ["cancelled"])
+        #expect(!workDone.value, "the cancel was reported only after the read finished")
+        gate.signal()
     }
 
     @Test func boundedReadDeliversTheBytes_GUARD566() throws {
@@ -126,19 +148,21 @@ import Testing
     @MainActor @Test func compareReadsAndDiffsOffMain_FIX583() throws {
         let gate = DispatchSemaphore(value: 0)
         let readOnMain = Box<Bool?>(nil)
-        let unblockedByCaller = Box(false)
-        let outcome = Box<FileCompare.Outcome?>(nil)
+        let readerDone = Box(false)
         let done = DispatchSemaphore(value: 0)
+        let t0 = Date()
         FileCompare.prepareInBackground(leftText: "a\nb\nc\n", read: {
             readOnMain.value = Thread.isMainThread
-            // Waits for the caller to come back from prepareInBackground.
-            unblockedByCaller.value = gate.wait(timeout: .now() + 1.5) == .success
+            _ = gate.wait(timeout: .now() + 5)
+            readerDone.value = true
             return DecodedText(text: "a\nB\nc\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
-        }, completionQueue: DispatchQueue(label: "t583")) { o in outcome.value = o; done.signal() }
+        }, completionQueue: DispatchQueue(label: "t583")) { _ in done.signal() }
+        let took = Date().timeIntervalSince(t0)
+        #expect(!readerDone.value, "prepareInBackground returned only after the blocked read finished")
+        #expect(took < 2, "blow-up guard: the call took \(took) s")
         gate.signal()
-        #expect(readOnMain.value != true, "the chosen file was read on the main thread")
         #expect(done.wait(timeout: .now() + 3) == .success)
-        #expect(unblockedByCaller.value, "the caller was blocked until the read finished")
+        #expect(readOnMain.value == false, "the chosen file was read on the main thread")
     }
 
     @Test func compareResultMatchesLineDiff_GUARD583() throws {
@@ -195,5 +219,62 @@ import Testing
     @Test func smallTextReloadsAtOnce_GUARD582() {
         #expect(!DiskReloadPolicy.readsInBackground(fileSize: 10_000))
         #expect(!DiskReloadPolicy.readsInBackground(fileSize: nil))
+    }
+}
+
+/// astra-582: a selected, changed hex (held-binary) tab now holds "" instead of
+/// the decoded text (DiskReloadPolicy.refreshHeld). Writing an empty file over
+/// the binary would be the worst outcome, so the three ways that could happen
+/// are pinned for exactly that state. `BinaryHeldPolicy.checkBeforeWrite` (batch
+/// D, fix/gates-11) is not in this tree: (c) is pinned against the refusal paths
+/// EditorDocument.write uses today, `guardSave` then `guardOverwrite`.
+@Suite struct HeldHexEmptyTextGuardTests {
+    static let binary = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00, 0x00, 0x0D] + Array(repeating: 0, count: 64))
+
+    /// A binary file, held in a hex source, then changed and refreshed as selecting the tab does.
+    static func refreshed() throws -> (url: URL, dir: URL, held: String, onDisk: Data) {
+        let dir = try MainThreadBlockingTests.dir()
+        let url = dir.appendingPathComponent("blob.bin")
+        try Data([0x00, 0x01, 0x02]).write(to: url)
+        let src = try HexSource(url: url)
+        try binary.write(to: url)
+        let (_, held) = try DiskReloadPolicy.refreshHeld(src)
+        return (url, dir, held, binary)
+    }
+
+    @Test func emptyHeldTextNeverMakesASessionBuffer_GUARD582a() throws {
+        let r = try Self.refreshed(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        // The editor text of a held tab is "" whatever the held text is. Every combination the tab can be in:
+        for dirty in [false, true] { for missing in [false, true] {
+            #expect(!SessionBufferPolicy.needsBuffer(isDirty: dirty, hasFile: true, isEmpty: true, fileMissing: missing, binaryBlocksSave: true),
+                    "dirty \\(dirty) missing \\(missing)")
+            #expect(!SessionBufferPolicy.keepsTextWhenClosing(isDirty: dirty, hasFile: true, isEmpty: true, fileMissing: missing, binaryBlocksSave: true))
+        } }
+    }
+
+    @Test func emptyHeldTextIsNeverDirty_GUARD582b() throws {
+        let r = try Self.refreshed(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        // The tab's editor text stays "" and is not touched by the refresh: nothing differs from the saved "".
+        var edited = EditedState(savedText: "")
+        #expect(!edited.isDirty)
+        edited.textChanged(to: "" as NSString)
+        #expect(!edited.isDirty, "the tab was made unsaved by a refresh to an empty text")
+        // And the line-ending conversion, the other way to dirty it, is off for a held tab.
+        #expect(!BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: true))
+    }
+
+    @Test func saveOnAnEmptyHeldTabIsRefusedAndTheBytesStay_GUARD582c() throws {
+        let r = try Self.refreshed(); defer { try? FileManager.default.removeItem(at: r.dir) }
+        // What EditorDocument.write does: guardSave (the tab knows it is held), then the content backstop.
+        func save(blocked: Bool) throws {
+            try BinaryHeldPolicy.guardSave(binaryBlocksSave: blocked)
+            try BinaryHeldPolicy.guardOverwrite(of: r.url, tabFile: r.url, confirmedReplace: false, editingAllowed: false, tabIsBinaryPlist: false)
+            try DocumentWrite.write(Data(), to: r.url)   // the editor's ""
+        }
+        #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save(blocked: true) }
+        #expect(try Data(contentsOf: r.url) == r.onDisk, "the held tab's save wrote over the binary")
+        // Even a tab that did not know it was held is refused by the file's own bytes.
+        #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save(blocked: false) }
+        #expect(try Data(contentsOf: r.url) == r.onDisk, "the backstop let an empty text over the binary")
     }
 }

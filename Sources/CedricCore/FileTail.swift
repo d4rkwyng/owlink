@@ -55,8 +55,11 @@ public final class FileTail: @unchecked Sendable {
     /// Tests only: how many of the next reset reads fail (as a read error
     /// would), on this tail alone.
     private var failingResetReads = 0
-    /// Tests only: runs on `queue` just before a reset read, to stand in for a slow one.
+    #if DEBUG
+    /// Tests only (debug builds): runs on `queue` just before a reset read, to
+    /// stand in for a slow one. A hook that blocks must use a timed wait.
     var resetReadHook: (@Sendable () -> Void)?
+    #endif
     /// A truncation or replacement was seen and its reset read failed:
     /// the next check resets whatever the size is then. 0.5.4 before
     /// review 3 forgot it, so a file truncated and grown past the old
@@ -346,7 +349,9 @@ public final class FileTail: @unchecked Sendable {
             let data: Data
             do {
                 if failingResetReads > 0 { failingResetReads -= 1; throw CocoaError(.fileReadUnknown) }
+                #if DEBUG
                 resetReadHook?()
+                #endif
                 data = try fh.readToEnd() ?? Data()
             } catch {
                 // Still to do, however the file looks at the next check.
