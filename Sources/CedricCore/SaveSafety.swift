@@ -92,9 +92,12 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     public var text: String
     public var encoding: TextEncoding
     public var lineEnding: LineEnding
+    /// The file's device and inode when the draft was written (`identity(of:)`); nil in older records.
+    public var fileIdentity: String?
 
     public init(documentPath: String, displayName: String, bookmark: Data?, savedAt: Date, text: String,
-                encoding: TextEncoding, lineEnding: LineEnding) {
+                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil) {
+        self.fileIdentity = fileIdentity
         self.documentPath = documentPath
         self.displayName = displayName
         self.bookmark = bookmark
@@ -110,6 +113,48 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     public func isNewer(thanDocumentModified modified: Date?) -> Bool {
         guard let modified else { return true }
         return savedAt > modified
+    }
+
+    /// The file's device and inode (nil if it can't be read), for `fileIdentity`.
+    public static func identity(of url: URL) -> String? {
+        var st = stat()
+        guard stat(url.path, &st) == 0 else { return nil }
+        return "\(st.st_dev):\(st.st_ino)"
+    }
+
+    /// Whether the document at a URL is the file this record was made for.
+    public enum FileMatch: Equatable, Sendable {
+        /// The record's bookmark leads to this very file.
+        case same
+        /// The bookmark leads to another file: the file at the old path is a different one.
+        case different
+        /// No bookmark, or it no longer resolves: the path is all there is.
+        case unknown
+    }
+
+    /// Matches by the bookmark (file identity), not only by the path.
+    public func fileMatch(for url: URL) -> FileMatch {
+        // Device and inode as recorded with the draft: another file at the same path has others.
+        if let fileIdentity, let now = RecoveryRecord.identity(of: url) { return fileIdentity == now ? .same : .different }
+        guard let bookmark else { return .unknown }
+        var stale = false
+        guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
+                                    bookmarkDataIsStale: &stale) else { return .unknown }
+        func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
+        return key(target) == key(url) ? .same : .different
+    }
+
+    /// What the launch scan does with a record.
+    public enum LaunchDisposition: Equatable, Sendable {
+        case offer, clear
+    }
+
+    /// `diskText`: the file's text as read now, nil if it couldn't be read.
+    public func launchDisposition(documentModified modified: Date?, diskText: String?) -> LaunchDisposition {
+        if isNewer(thanDocumentModified: modified) { return .offer }
+        // A later timestamp says only that the file was written, not what it holds.
+        guard let diskText else { return .offer }
+        return (diskText as NSString).isEqual(to: text) ? .clear : .offer
     }
 }
 
@@ -346,6 +391,26 @@ public struct RecoveryStore: Sendable {
     public func pending(documentPath path: String, documentModified: Date?) -> RecoveryRecord? {
         guard let r = read(documentPath: path), r.isNewer(thanDocumentModified: documentModified) else { return nil }
         return r
+    }
+
+    /// The record for the file at `url`: found by its path, but not offered for
+    /// a different file that now sits at that path.
+    public func pending(for url: URL, documentModified: Date?) -> RecoveryRecord? {
+        guard let r = pending(documentPath: url.standardizedFileURL.path, documentModified: documentModified),
+              r.fileMatch(for: url) != .different else { return nil }
+        return r
+    }
+
+    /// The launch scan's decision for `r`, with the file at `url` (nil: not found).
+    /// Returns true if it is still to be offered; a record is cleared here only
+    /// once its text is known to be what the file holds.
+    public func settleAtLaunch(_ r: RecoveryRecord, at url: URL?) -> Bool {
+        guard let url else { return true }
+        let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let diskText = (try? Data(contentsOf: url)).flatMap { TextCodec.decode($0)?.text }
+        guard r.launchDisposition(documentModified: modified, diskText: diskText) == .clear else { return true }
+        clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+        return false
     }
 
     /// Every readable record, newest first.
