@@ -178,20 +178,29 @@ signs, notarizes, staples (`stapler validate` on the zip's app, the DMG and the
 DMG's app) and signs the appcast exactly as below, with the enclosure already
 at `releases/download/v<version>/`, and uploads dmg, zip, appcast.xml,
 release-notes.md and `candidate-manifest.txt` (commit, run id, verify stamp,
-sha256 of each) as artifact `candidate-<version>`, kept 14 days. It refuses
-unless the SHA is on origin/main, `version` equals Version.swift and the iOS
-`MARKETING_VERSION` at that SHA and CHANGELOG has `## [version]`, and the
-local `VERIFY_TAG=1` stamp fields say the same commit and tree. Gate those
-files. Then tag the same commit with an annotated tag whose message has
-`candidate-run: <run id>`; the `release` job (no secrets, no build) fetches
-that run's artifact, checks the tag's commit and every sha256 against the
-manifest and attaches the files to a draft. A missing, expired ("candidate
-expired: re-run candidate") or mismatched candidate fails the job; there is
-no rebuild path. `Scripts/release-candidate.sh --self-test` exercises these
-refusals. Every appcast item also carries
-`<sparkle:releaseNotesLink>` (the tag's release page), written before the feed
-is signed (`Scripts/appcast-notes-check.sh` checks it and that a one-byte edit
-breaks the signature).
+sha256 of each) as artifact `candidate-<version>`, kept 14 days. Its
+eligibility checks run **origin/main's copy** of `Scripts/release-candidate.sh`
+(fetched into a separate folder), never the dispatched ref's: the SHA must be
+behind or identical to main (GitHub's compare API, any gh error stops the job),
+the tag if it exists must be that commit (only a clean 404 means "no tag"),
+`version` must equal Version.swift and the iOS `MARKETING_VERSION`, CHANGELOG
+must have `## [version]`, and the local `VERIFY_TAG=1` stamp must say the same
+commit and tree. Get the `verify_stamp` line with
+`Scripts/release-candidate.sh stamp-line <.git/verify-stamps/<sha>>`. The
+CHANGELOG section goes into the appcast item as a CDATA `<description>` (HTML,
+`Scripts/changelog-html.py`) before the feed is signed, so the signature covers
+it; there is no `releaseNotesLink`, which Sparkle would fetch unsigned.
+Gate the files. Then tag the same commit with an annotated tag whose message
+has exactly one `candidate-run: <run id>` line; the `release` job (no secrets,
+no build) fetches that run's artifact and checks the run, the tag's commit
+(the peeled commit or the tag object is accepted as the push SHA), the exact
+file set and every sha256 against the manifest, and that the appcast is a
+one-item feed whose enclosure is exactly the tag's zip URL, signed with the
+committed public key (`Scripts/appcast-check.py`; needs OpenSSL 3+), then
+attaches the files to a draft. A missing, expired ("candidate expired: re-run
+candidate") or mismatched candidate fails the job; there is no rebuild path.
+`verify_only` runs the checks and writes nothing. `Scripts/release-candidate.sh
+--self-test` (`Scripts/release-candidate-check.sh`) exercises the refusals.
 
 ## Signing in CI
 

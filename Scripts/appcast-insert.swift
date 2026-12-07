@@ -2,9 +2,12 @@
 // its /rss/channel, for Scripts/appcast-item.sh (docs/updates.md). The feed
 // is parsed and edited as XML (Foundation's XMLDocument), never as lines.
 //
-//   swift Scripts/appcast-insert.swift FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL]
+//   swift Scripts/appcast-insert.swift FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL|- [DESCRIPTION_HTML_FILE]]
 //
-// NOTES_URL, when given, becomes the item's <sparkle:releaseNotesLink>, which
+// DESCRIPTION_HTML_FILE, when given, becomes the item's <description> as a CDATA
+// section: the release notes shown in Sparkle's update dialog, inside the
+// signed feed (the file must be the HTML Scripts/changelog-html.py writes).
+// NOTES_URL ("-" for none), when given, becomes the item's <sparkle:releaseNotesLink>, which
 // Sparkle's update dialog shows as the release notes.
 //
 // FROM is the feed to add the item to; "-" starts a new feed. The item goes
@@ -24,10 +27,11 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments.dropFirst()
-guard args.count == 7 || args.count == 8 else { fail("usage: FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL]") }
+guard args.count >= 7 && args.count <= 9 else { fail("usage: FROM|- OUT VERSION URL LENGTH SIGNATURE PUBDATE [NOTES_URL|- [DESCRIPTION_HTML_FILE]]") }
 let a = Array(args)
 let (from, out, version, url, length, signature, pubDate) = (a[0], a[1], a[2], a[3], a[4], a[5], a[6])
-let notesURL: String? = a.count == 8 ? a[7] : nil
+let notesURL: String? = a.count >= 8 && a[7] != "-" ? a[7] : nil
+let descriptionFile: String? = a.count == 9 ? a[8] : nil
 
 let sparkleNS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 let newFeed = """
@@ -92,6 +96,19 @@ add(sparkle("version", version))
 add(sparkle("shortVersionString", version))
 add(sparkle("minimumSystemVersion", "14.0"))
 if let notesURL { add(sparkle("releaseNotesLink", notesURL)) }
+if let descriptionFile {
+    guard let html = try? String(contentsOfFile: descriptionFile, encoding: .utf8),
+          !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !html.contains("]]>")
+    else { fail("can't use \(descriptionFile) as the description (unreadable, empty or holding ]]>)") }
+    let element: XMLElement
+    do {
+        let piece = try XMLDocument(xmlString: "<description><![CDATA[" + html.trimmingCharacters(in: .whitespacesAndNewlines) + "]]></description>", options: [.nodePreserveCDATA])
+        guard let root = piece.rootElement() else { fail("the description has no root") }
+        root.detach()
+        element = root
+    } catch { fail("can't build the description: \(error.localizedDescription)") }
+    add(element)
+}
 let enclosure = XMLElement(name: "enclosure")
 enclosure.addAttribute(XMLNode.attribute(withName: "url", stringValue: url) as! XMLNode)
 enclosure.addAttribute(XMLNode.attribute(withName: "length", stringValue: length) as! XMLNode)

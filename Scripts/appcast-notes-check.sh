@@ -55,5 +55,25 @@ Scripts/appcast-item.sh --out "$W/without.xml" --sign-update "$SU" --version 9.9
 if [ "$(xmllint --nonet --xpath "count(//*[local-name()='releaseNotesLink'])" "$W/without.xml" 2>/dev/null)" = 0 ]; then
     ok "without --notes-url there is no link"; else bad "a link appeared without --notes-url"; fi
 
+# The release notes as the item's <description> (CDATA, from the CHANGELOG section as
+# HTML), inside the signed feed; the workflow ships this and no link.
+# shellcheck disable=SC2016  # the backticks are markdown
+printf '### Fixed\n- **Bold** fix with `code` and <angle> & [a link](https://github.com/d4rkwyng/owlink).\n' | python3 Scripts/changelog-html.py > "$W/notes.html"
+Scripts/appcast-item.sh --out "$W/desc.xml" --sign-update "$SU" --version 9.9.9 --url "$URL" \
+    --length "$LEN" --signature "$SIG" --description-file "$W/notes.html" -- --ed-key-file "$W/key" >"$W/item3.out" 2>&1 \
+    || { cat "$W/item3.out" >&2; echo "appcast-notes-check: appcast-item.sh failed with --description-file" >&2; exit 1; }
+if grep -q '<description><!\[CDATA\[<h4>Fixed</h4>' "$W/desc.xml" && grep -q '<strong>Bold</strong>' "$W/desc.xml" \
+    && [ "$(xmllint --nonet --xpath "count(//*[local-name()='releaseNotesLink'])" "$W/desc.xml")" = 0 ]; then
+    ok "the item has the notes as a CDATA <description> and no link"; else bad "no CDATA description in the feed"; fi
+if "$SU" --verify --ed-key-file "$W/key" "$W/desc.xml" >/dev/null 2>&1; then ok "the feed with a description verifies (sign_update --verify)"; else bad "the feed with a description does not verify"; fi
+sed 's#<strong>Bold</strong>#<strong>Bolt</strong>#' "$W/desc.xml" > "$W/desc-edit.xml"
+if [ "$(cmp -l "$W/desc.xml" "$W/desc-edit.xml" | wc -l | tr -d ' ')" != 1 ]; then bad "the description edit was not exactly one byte"
+elif "$SU" --verify --ed-key-file "$W/key" "$W/desc-edit.xml" >/dev/null 2>&1; then bad "a feed with ONE byte of its description edited STILL verifies"
+else ok "one byte edited inside the description fails verification"; fi
+# The tag job's own verifier (Scripts/appcast-check.py) on this real sign_update feed.
+PUBK=$(swift Scripts/sparkle-public-key.swift "$W/key") || bad "could not derive the fixture's public key"
+if OUT=$(python3 Scripts/appcast-check.py "$W/desc.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" 2>&1); then ok "appcast-check.py accepts the real signed feed ($OUT)"; else bad "appcast-check.py refused a real signed feed: $OUT"; fi
+if python3 Scripts/appcast-check.py "$W/desc-edit.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" >/dev/null 2>&1; then bad "appcast-check.py accepted the edited feed"; else ok "appcast-check.py refuses the one-byte-edited feed"; fi
+
 [ $fail = 0 ] && echo "appcast-notes-check: passed"
 exit $fail

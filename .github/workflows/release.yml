@@ -11,8 +11,10 @@ name: Release
 #     DMG too, launch-smoke-tests both, validates both staples, Sparkle-signs
 #     the zip (docs/updates.md says why the zip and not the DMG) and writes a
 #     signed appcast.xml whose enclosure is already
-#     releases/download/v<version>/Owlink-<version>.zip and whose item links
-#     the release notes (releases/tag/v<version>). Nothing is released and no
+#     releases/download/v<version>/Owlink-<version>.zip and whose item carries
+#     the CHANGELOG notes as <description> (inside the signed feed). The
+#     eligibility checks run origin/main's copy of Scripts/release-candidate.sh,
+#     never the dispatched ref's. Nothing is released and no
 #     tag is made: dmg, zip, appcast.xml, release-notes.md and
 #     candidate-manifest.txt (commit, run id, verify stamp, sha256 of each)
 #     are uploaded as the workflow artifact candidate-<version>, kept 14 days.
@@ -37,9 +39,8 @@ name: Release
 #      a "## [X.Y.Z]" CHANGELOG section (rename [Unreleased] in that commit).
 #   2. Locally, on that exact commit: VERIFY_TAG=1 Scripts/verify.sh. CI can't
 #      see local stamps, so pass the stamp's key fields as verify_stamp (one
-#      line), e.g.
-#        grep -E '^(sha|tree|verified_at|verify_kind|ios_build|ios_tests|ios_core|ios_ai|ios_tests_[A-Za-z]+)=' <stamp file> | tr '\n' ' '
-#      (the stamp file is $(git rev-parse --git-common-dir)/verify-stamps/<sha>)
+#      line): Scripts/release-candidate.sh stamp-line <stamp file>, where the
+#      stamp file is $(git rev-parse --git-common-dir)/verify-stamps/<sha>.
 #      The candidate job refuses unless it says sha=<candidate_sha>, the
 #      commit's tree, verify_kind=tag and the iOS stages ran, and records it in
 #      the manifest.
@@ -139,23 +140,23 @@ jobs:
             exit 1
           fi
 
-      # The inputs are shell-safe or the job stops: they reach the script as
-      # environment variables, never pasted into it.
+      # The inputs are one line each and shell-safe or the job stops: they
+      # reach the script as environment variables, never pasted into it, and
+      # are matched whole ([[ =~ ]], never line by line).
       - name: Check the candidate inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' <<<"$CANDIDATE_VERSION"; then
+          for v in "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP"; do
+            if [[ $v == *$'\n'* || $v == *$'\r'* ]]; then
+              echo "::error::an input contains a line break."
+              exit 1
+            fi
+          done
+          if ! [[ $CANDIDATE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::'$CANDIDATE_VERSION' is not a version (X.Y.Z or X.Y.Z-rc1, no v)."
             exit 1
           fi
-          if ! grep -Eq '^[0-9a-f]{40}$' <<<"$CANDIDATE_SHA"; then
+          if ! [[ $CANDIDATE_SHA =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::candidate_sha must be the full 40-character lowercase commit SHA."
-            exit 1
-          fi
-          # If the tag already exists (a re-cut after an expired candidate), it must be this commit.
-          if REF=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha 2>/dev/null) && [ "$REF" != "$CANDIDATE_SHA" ]; then
-            echo "::error::$TAG already exists at $REF, not $CANDIDATE_SHA. A candidate for another commit could never be attached to it."
             exit 1
           fi
 
@@ -164,10 +165,36 @@ jobs:
           ref: ${{ inputs.candidate_sha }}
           fetch-depth: 0   # origin/main must be there for the on-main check
 
+      # The dispatched ref's own scripts never judge their own commit: the
+      # eligibility checks, the notes and the staging run origin/main's copy of
+      # release-candidate.sh (with the helpers it calls), fetched into a folder
+      # of its own; CANDIDATE_ROOT names the checkout being judged.
+      - name: Fetch origin/main's release-candidate tools
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/main-tools"
+          rm -rf "$D"; mkdir -p "$D/Scripts"
+          for f in release-candidate.sh changelog-section.sh changelog-html.py appcast-check.py; do
+            git show "refs/remotes/origin/main:Scripts/$f" > "$D/Scripts/$f"
+          done
+          chmod +x "$D/Scripts/release-candidate.sh" "$D/Scripts/changelog-section.sh"
+          echo "MAIN_RC=$D/Scripts/release-candidate.sh" >> "$GITHUB_ENV"
+
+      # On main (GitHub's compare API: behind or identical, and any gh error
+      # stops the job), and the tag, if it exists, is this commit (a 404 is the
+      # only "no tag" answer; every other failure stops the job).
+      - name: Check the candidate is on main and the tag guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$MAIN_RC" ancestry "$CANDIDATE_SHA"
+          "$MAIN_RC" tag-guard "$TAG" "$CANDIDATE_SHA"
+
       # Version.swift, MARKETING_VERSION and CHANGELOG all say <version>, the
       # commit is on origin/main, and the local VERIFY_TAG=1 stamp is for it.
       - name: Check the checkout is the candidate commit and its source
-        run: Scripts/release-candidate.sh source "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP"
+        run: CANDIDATE_ROOT="$GITHUB_WORKSPACE" "$MAIN_RC" source "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP"
+
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
       # Fails the release when CHANGELOG.md has no section for the tag, so a
@@ -175,17 +202,9 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           Scripts/changelog-section.sh --self-test
-          {
-            echo "Owlink ${TAG}: a fast, native text editor for macOS 14 Sonoma and later (universal: Intel and Apple silicon). Signed with Developer ID and notarized."
-            echo
-            BASE="${TAG#v}"; BASE="${BASE%%-*}"   # v0.1.0-rc1 -> 0.1.0
-            echo "**Download: \`Owlink-${BASE}.dmg\`.** Open it and drag Owlink onto the Applications folder beside it, then open Owlink from Applications. (Or with Homebrew: \`brew install --cask d4rkwyng/tap/owlink\`.)"
-            echo
-            Scripts/changelog-section.sh "$BASE"
-            echo
-            echo "\`Owlink-${BASE}.zip\` is the same app, for Owlink's built-in updater (Owlink › Check for Updates…); you don't need to download it. Opened from anywhere but Applications (a zip unpacked in Downloads, or the DMG itself), Owlink offers to move itself to Applications, where it can update."
-          } > "$RUNNER_TEMP/release-notes.md"
-          cat "$RUNNER_TEMP/release-notes.md"
+          mkdir -p dist
+          CANDIDATE_ROOT="$GITHUB_WORKSPACE" "$MAIN_RC" notes "$TAG" dist
+          cat dist/release-notes.md
 
       # See tests.yml: the llama.cpp binary target, cached, fetched with a
       # timeout and retries.
@@ -345,8 +364,9 @@ jobs:
       # Sign the zip (sign_update --ed-key-file), check its length and the
       # signature against the committed public key (Scripts/ed-verify.swift),
       # then write, sign and verify dist/appcast.xml as a new feed with this
-      # one item (Scripts/appcast-item.sh), whose <sparkle:releaseNotesLink> is
-      # the tag's release page (written before the feed is signed). The
+      # one item (Scripts/appcast-item.sh), whose <description> is the CHANGELOG
+      # section as HTML (written before the feed is signed, so the signature
+      # covers it; no link, which Sparkle would fetch unsigned). The
       # enclosure URL is the tag's GitHub release asset (the tag does not exist
       # yet for a candidate; it will point at these exact bytes); for an rc tag that is the rc's own release.
       # sign_update's raw output (it can echo key text on a bad key) never
@@ -376,7 +396,7 @@ jobs:
           rm -f dist/appcast.xml
           Scripts/appcast-item.sh --out dist/appcast.xml --sign-update "$SIGN_UPDATE" \
             --version "$VERSION" --url "$ENCLOSURE" --length "$ED_LEN" --signature "$ED_SIG" \
-            --notes-url "https://github.com/d4rkwyng/owlink/releases/tag/${TAG}" \
+            --description-file dist/release-notes.html \
             -- --ed-key-file "$KEYFILE"
           SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
           echo "sha256 $SHA  $ZIP"
@@ -402,7 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf candidate
-          Scripts/release-candidate.sh stage dist candidate "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP" "$GITHUB_RUN_ID"
+          "$MAIN_RC" stage dist candidate "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP" "$GITHUB_RUN_ID"
           {
             echo "### Candidate ${CANDIDATE_VERSION} at ${CANDIDATE_SHA}"
             echo

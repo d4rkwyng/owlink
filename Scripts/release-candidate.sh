@@ -1,16 +1,29 @@
 #!/bin/bash
 # The release-candidate logic of .github/workflows/release.yml, as a script so
-# a local self-test runs the same code the workflow calls (docs/updates.md,
-# "Release candidates").
+# a local self-test (Scripts/release-candidate-check.sh) runs the same code the
+# workflow calls (docs/updates.md, "Release candidates").
 #
+# In the candidate job THIS script is origin/main's copy, fetched into a
+# separate folder (the dispatched ref's own copy never judges its own commit);
+# CANDIDATE_ROOT then names the checkout being judged. Elsewhere it judges the
+# tree it lives in.
+#
+#   release-candidate.sh stamp-line STAMP_FILE
+#       Prints the one-line verify_stamp for dispatch: only the keys `source`
+#       needs, from a verify stamp (.git/verify-stamps/<sha>).
 #   release-candidate.sh source VERSION SHA STAMP
-#       Candidate job, in a full checkout at SHA: refuses unless HEAD is SHA,
-#       VERSION is Version.swift's CedricVersion.source and every
-#       MARKETING_VERSION in the iOS project (VERSION without any -rcN),
-#       CHANGELOG.md has a "## [VERSION]" section with notes, SHA is on
-#       origin/main, and STAMP (the key fields of the local VERIFY_TAG=1
-#       verify stamp for SHA, one line of key=value words) says sha=SHA,
-#       tree=<SHA's tree>, verify_kind=tag and the iOS stages ran.
+#       Candidate job: refuses unless HEAD is SHA, VERSION is Version.swift's
+#       CedricVersion.source and every MARKETING_VERSION (VERSION without any
+#       -rcN), CHANGELOG.md has a "## [VERSION]" section with notes, SHA is on
+#       origin/main, and STAMP (the stamp-line, whitespace around it ignored)
+#       says sha=SHA, tree=<SHA's tree>, verify_kind=tag and the iOS stages ran.
+#   release-candidate.sh ancestry SHA        (gh) SHA is behind or identical to main
+#   release-candidate.sh tag-guard TAG SHA   (gh) no tag, or the tag is already at SHA;
+#       fails closed on every answer but a clean 404 or a 200 naming SHA.
+#   release-candidate.sh notes TAG OUTDIR
+#       Writes OUTDIR/release-notes.md (the release body) and
+#       OUTDIR/release-notes.html (the CHANGELOG section as HTML, for the
+#       appcast's <description>). The workflow runs it with OUTDIR=dist.
 #   release-candidate.sh stage DIST OUT VERSION SHA STAMP RUN_ID
 #       Copies the four files that will ship (Owlink-V.dmg, Owlink-V.zip,
 #       appcast.xml, release-notes.md) from DIST into OUT and writes
@@ -18,52 +31,72 @@
 #       and the sha256 of each file. OUT is what the workflow uploads.
 #   release-candidate.sh attach TAG RUN_ID_OR_EMPTY OUT
 #       Tag job: finds the candidate by an EXPLICIT run id (the argument, or
-#       the "candidate-run: <id>" line of the annotated tag's message, never
-#       "the latest"), downloads its artifact to OUT, and refuses unless the
-#       run is a successful run of release.yml on main, the artifact has not
-#       expired, the tag's commit is the manifest's commit, the manifest's
+#       the one "candidate-run: <id>" line of the annotated tag's message,
+#       never "the latest"), downloads its artifact to OUT, and refuses unless
+#       the run is a successful run of release.yml on main, the artifact has
+#       not expired, the tag's commit is the manifest's commit, the manifest's
 #       version and run are the tag's and the run's, the folder holds exactly
-#       the listed files, and every sha256 matches. It signs nothing and
-#       rebuilds nothing. Any doubt exits 1 with the reason; OUT then holds
-#       nothing to attach. With VERIFY_ONLY=true it runs the same checks, prints
-#       exactly "candidate verified: run <id> commit <sha> version <v>" and
-#       exits 0 (the workflow then skips every release write).
+#       the listed files, every sha256 matches, and the appcast is the signed
+#       one-item feed for this tag (Scripts/appcast-check.py). It signs and
+#       rebuilds nothing. Any doubt exits 1 with the reason. With
+#       VERIFY_ONLY=true it runs the same checks, prints exactly "candidate
+#       verified: run <id> commit <sha> version <v>" and exits 0.
 #   release-candidate.sh verify DIR VERSION SHA RUN_ID     (attach's last step)
-#   release-candidate.sh --self-test
+#   release-candidate.sh --self-test       (runs Scripts/release-candidate-check.sh)
 #
-# Needs gh (GH_TOKEN, GITHUB_REPOSITORY) for `attach`; shasum, git, xmllint.
+# Needs gh (GH_TOKEN, GITHUB_REPOSITORY) for the gh subcommands; shasum or
+# sha256sum, git, python3, and for `verify` an OpenSSL 3+.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=${CANDIDATE_ROOT:-$HERE}
 fail() { echo "::error::candidate: $*" >&2; exit 1; }
 DEFAULT_BRANCH=${DEFAULT_BRANCH:-main}
-HEX40='^[0-9a-f]{40}$'
+RE_HEX40='^[0-9a-f]{40}$'
+RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+RE_STAMP='^[A-Za-z0-9_=.:-]+( [A-Za-z0-9_=.:-]+)*$'
+RE_TAG='^v[0-9][0-9A-Za-z._-]*$'
+RE_NUM='^[0-9]+$'
 
+# No input may hold a line break (a value is one line, whole).
+one_line() { # NAME VALUE
+    if [[ $2 == *$'\n'* || $2 == *$'\r'* ]]; then fail "$1 contains a line break"; fi
+}
+trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}; printf '%s' "$s"; }
 base_of() { local v=$1; echo "${v%%-*}"; }
-valid_version() { grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' <<<"$1"; }
 files_for() { local b; b=$(base_of "$1"); echo "Owlink-$b.dmg Owlink-$b.zip appcast.xml release-notes.md"; }
 sha_of() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
-stamp_ok_chars() { grep -Eq '^[A-Za-z0-9_=.:-]+( [A-Za-z0-9_=.:-]+)*$' <<<"$1"; }
 stamp_get() { # STAMP KEY
     printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1
 }
 
+cmd_stamp_line() {
+    local f=${1:?STAMP_FILE}
+    [ -f "$f" ] || fail "$f is not a file"
+    local line
+    line=$(grep -E '^(sha|tree|verified_at|verify_kind|ios_build|ios_tests|ios_core|ios_ai|ios_tests_(OwlinkSnapshotTests|OwlinkCoreTests|OwlinkAITests))=' "$f" | tr '\n' ' ')
+    trim "$line"; echo
+}
+
 cmd_source() {
     local version=${1:?VERSION} sha=${2:?SHA} stamp=${3-}
-    valid_version "$version" || fail "'$version' is not a version (X.Y.Z or X.Y.Z-rcN)"
-    grep -Eq "$HEX40" <<<"$sha" || fail "'$sha' is not a full lowercase 40-character commit SHA"
+    one_line version "$version"; one_line sha "$sha"
+    [[ $version =~ $RE_VERSION ]] || fail "'$version' is not a version (X.Y.Z or X.Y.Z-rcN)"
+    [[ $sha =~ $RE_HEX40 ]] || fail "'$sha' is not a full lowercase 40-character commit SHA"
+    stamp=$(trim "$stamp")
+    one_line "the verify stamp line" "$stamp"
     local base; base=$(base_of "$version")
-    cd "$HERE"
+    cd "$ROOT"
     [ "$(git rev-parse HEAD)" = "$sha" ] || fail "the checkout is $(git rev-parse HEAD), not $sha"
     local src; src=$(sed -n 's/^ *public static let source = "\([^"]*\)".*/\1/p' Sources/CedricCore/Version.swift | head -1)
     [ "$src" = "$base" ] || fail "version $version needs Version.swift source \"$base\", but it is \"$src\" at $sha"
     local pbx=ios/Owlink.xcodeproj/project.pbxproj mv
     mv=$(sed -n 's/^[[:space:]]*MARKETING_VERSION = "\{0,1\}\([^";]*\)"\{0,1\};.*/\1/p' "$pbx" | sort -u)
     [ "$mv" = "$base" ] || fail "version $version needs every MARKETING_VERSION in $pbx to be \"$base\"; found: $(tr '\n' ' ' <<<"$mv")"
-    Scripts/changelog-section.sh "$base" >/dev/null 2>&1 || fail "CHANGELOG.md has no '## [$base]' section with notes at $sha (rename [Unreleased] in the version-bump commit first)"
+    "$HERE/Scripts/changelog-section.sh" "$base" "$ROOT/CHANGELOG.md" >/dev/null 2>&1 || fail "CHANGELOG.md has no '## [$base]' section with notes at $sha (rename [Unreleased] in the version-bump commit first)"
     git rev-parse -q --verify refs/remotes/origin/main >/dev/null || fail "no origin/main in this checkout (fetch full history)"
     git merge-base --is-ancestor "$sha" refs/remotes/origin/main || fail "$sha is not on origin/main"
-    [ -n "$stamp" ] || fail "no verify stamp fields given (run VERIFY_TAG=1 Scripts/verify.sh at $sha first; see docs/updates.md)"
-    stamp_ok_chars "$stamp" || fail "the verify stamp line has characters outside A-Za-z0-9_=.:- and spaces"
+    [ -n "$stamp" ] || fail "no verify stamp fields given (run VERIFY_TAG=1 Scripts/verify.sh at $sha, then Scripts/release-candidate.sh stamp-line <stamp file>)"
+    [[ $stamp =~ $RE_STAMP ]] || fail "the verify stamp line has characters outside A-Za-z0-9_=.:- and single spaces (use Scripts/release-candidate.sh stamp-line)"
     local tree; tree=$(git rev-parse "$sha^{tree}")
     [ "$(stamp_get "$stamp" sha)" = "$sha" ] || fail "the verify stamp is for another commit (sha= must be $sha)"
     [ "$(stamp_get "$stamp" tree)" = "$tree" ] || fail "the verify stamp's tree is not $tree"
@@ -75,12 +108,69 @@ cmd_source() {
     echo "candidate source ok: $version at $sha (Version.swift, MARKETING_VERSION, CHANGELOG, origin/main, VERIFY_TAG stamp)"
 }
 
+repo() { echo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY}"; }
+
+cmd_ancestry() {
+    local sha=${1:?SHA} r st
+    [[ $sha =~ $RE_HEX40 ]] || fail "'$sha' is not a 40-character SHA"
+    r=$(repo)
+    st=$(gh api "repos/$r/compare/$DEFAULT_BRANCH...$sha" --jq .status) || fail "could not ask GitHub whether $sha is on $DEFAULT_BRANCH (gh failed); nothing was built"
+    case "$st" in
+        behind|identical) echo "ancestry ok: $sha is $st relative to $DEFAULT_BRANCH" ;;
+        *) fail "$sha is '$st' relative to $DEFAULT_BRANCH, not behind or identical: it is not on $DEFAULT_BRANCH" ;;
+    esac
+}
+
+# The tag may not exist yet; if it does it must be this commit. Fails closed
+# on every answer but a clean 404 (or a 200 naming SHA), like the published-
+# release guard in the workflow.
+cmd_tag_guard() {
+    local tag=${1:?TAG} sha=${2:?SHA} r RC=0 OUT STATUS LAST
+    one_line tag "$tag"
+    [[ $tag =~ $RE_TAG ]] || fail "'$tag' is not a release tag name"
+    r=$(repo)
+    OUT=$(gh api -i "repos/$r/commits/refs/tags/$tag" --jq .sha) || RC=$?
+    STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
+    LAST=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
+    if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
+        echo "no tag $tag yet"
+    elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [[ $LAST =~ $RE_HEX40 ]]; then
+        [ "$LAST" = "$sha" ] || fail "$tag already exists at $LAST, not $sha. A candidate for another commit could never be attached to it."
+        echo "tag $tag already at $sha"
+    else
+        fail "could not tell whether $tag exists (gh exit $RC, HTTP status '${STATUS:-none}'); nothing was built"
+    fi
+}
+
+cmd_notes() {
+    local tag=${1:?TAG} out=${2:?OUTDIR}
+    one_line tag "$tag"
+    [[ $tag =~ $RE_TAG ]] || fail "'$tag' is not a release tag name"
+    local base; base=$(base_of "${tag#v}")
+    local body
+    body=$("$HERE/Scripts/changelog-section.sh" "$base" "$ROOT/CHANGELOG.md") || fail "no CHANGELOG notes for $base"
+    mkdir -p "$out"
+    {
+        echo "Owlink ${tag}: a fast, native text editor for macOS 14 Sonoma and later (universal: Intel and Apple silicon). Signed with Developer ID and notarized."
+        echo
+        echo "**Download: \`Owlink-${base}.dmg\`.** Open it and drag Owlink onto the Applications folder beside it, then open Owlink from Applications. (Or with Homebrew: \`brew install --cask d4rkwyng/tap/owlink\`.)"
+        echo
+        printf '%s\n' "$body"
+        echo
+        echo "\`Owlink-${base}.zip\` is the same app, for Owlink's built-in updater (Owlink › Check for Updates…); you don't need to download it. Opened from anywhere but Applications (a zip unpacked in Downloads, or the DMG itself), Owlink offers to move itself to Applications, where it can update."
+    } > "$out/release-notes.md"
+    printf '%s\n' "$body" | python3 "$HERE/Scripts/changelog-html.py" > "$out/release-notes.html" || fail "could not render the notes as HTML"
+    echo "wrote $out/release-notes.md and $out/release-notes.html"
+}
+
 cmd_stage() {
     local dist=${1:?DIST} out=${2:?OUT} version=${3:?VERSION} sha=${4:?SHA} stamp=${5:?STAMP} run=${6:?RUN_ID}
-    valid_version "$version" || fail "'$version' is not a version"
-    grep -Eq "$HEX40" <<<"$sha" || fail "'$sha' is not a 40-character SHA"
-    grep -Eq '^[0-9]+$' <<<"$run" || fail "run id '$run' is not a number"
-    stamp_ok_chars "$stamp" || fail "bad stamp line"
+    stamp=$(trim "$stamp")
+    one_line version "$version"; one_line sha "$sha"; one_line stamp "$stamp"; one_line run "$run"
+    [[ $version =~ $RE_VERSION ]] || fail "'$version' is not a version"
+    [[ $sha =~ $RE_HEX40 ]] || fail "'$sha' is not a 40-character SHA"
+    [[ $run =~ $RE_NUM ]] || fail "run id '$run' is not a number"
+    [[ $stamp =~ $RE_STAMP ]] || fail "bad stamp line"
     mkdir -p "$out"
     [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
     local f
@@ -103,6 +193,11 @@ cmd_stage() {
 
 mval() { sed -n "s/^$2=//p" "$1" | head -1; }
 
+pubkey_of_repo() {
+    if [ -n "${OWLINK_TEST_PUBKEY-}" ]; then echo "$OWLINK_TEST_PUBKEY"; return; fi
+    sed -n 's/^OWLINK_SPARKLE_PUBLIC_KEY=\(.*\)$/\1/p' "$ROOT/Scripts/sparkle-defaults.sh" | head -1
+}
+
 cmd_verify() {
     local dir=${1:?DIR} version=${2:?VERSION} sha=${3:?SHA} run=${4:?RUN_ID}
     local m="$dir/candidate-manifest.txt"
@@ -117,28 +212,31 @@ cmd_verify() {
     want=$(files_for "$version" | tr ' ' '\n' | sort)
     listed=$(sed -n 's/^sha256 [0-9a-f]\{64\}  //p' "$m" | sort)
     [ "$listed" = "$want" ] || fail "the manifest lists [$(tr '\n' ' ' <<<"$listed")], expected [$(tr '\n' ' ' <<<"$want")]"
-    have=$(find "$dir" -mindepth 1 -maxdepth 1 -exec basename {} \; | grep -vx candidate-manifest.txt | sort)
+    have=$(find "$dir" -mindepth 1 -maxdepth 1 -exec basename {} \; | grep -vxF candidate-manifest.txt | sort)
     [ "$have" = "$want" ] || fail "the artifact holds [$(tr '\n' ' ' <<<"$have")], expected [$(tr '\n' ' ' <<<"$want")]"
     for f in $want; do
         [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || fail "$f is not a plain file"
         [ "$(sha_of "$dir/$f")" = "$(sed -n "s/^sha256 \([0-9a-f]\{64\}\)  $f\$/\1/p" "$m")" ] || fail "sha256 of $f does not match the manifest"
     done
-    # The appcast must be the one signed for THIS tag: its enclosure and notes link.
-    grep -qF "/releases/download/v$version/Owlink-$(base_of "$version").zip" "$dir/appcast.xml" || fail "appcast.xml's enclosure does not point at v$version"
-    grep -qF "/releases/tag/v$version<" "$dir/appcast.xml" || fail "appcast.xml has no release-notes link for v$version"
-    echo "candidate verified: $version at $sha from run $run; every sha256 matches the manifest"
+    # The appcast is the signed one-item feed for THIS tag, signed with OUR key.
+    local pub; pub=$(pubkey_of_repo)
+    [ -n "$pub" ] || fail "no committed Sparkle public key (Scripts/sparkle-defaults.sh) in the checkout"
+    local chk
+    chk=$(python3 "$HERE/Scripts/appcast-check.py" "$dir/appcast.xml" "$version" "$pub" "$dir/Owlink-$(base_of "$version").zip" 2>&1) \
+        || fail "${chk#appcast-check: }"
+    echo "candidate verified: $version at $sha from run $run; every sha256 matches the manifest; appcast signed with the committed key"
 }
-
-repo() { echo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY}"; }
 
 cmd_attach() {
     local tag=${1:?TAG} run=${2-} out=${3:?OUT}
-    grep -Eq '^v[0-9][0-9A-Za-z._-]*$' <<<"$tag" || fail "'$tag' is not a release tag name"
+    one_line tag "$tag"; one_line "run id" "$run"
+    [[ $tag =~ $RE_TAG ]] || fail "'$tag' is not a release tag name"
     local version=${tag#v} r; r=$(repo)
     # The tag's commit (an annotated tag is one object deeper than a lightweight one).
     local otype osha tagsha msg
     otype=$(gh api "repos/$r/git/ref/tags/$tag" --jq .object.type 2>/dev/null) || fail "refs/tags/$tag does not exist"
     osha=$(gh api "repos/$r/git/ref/tags/$tag" --jq .object.sha)
+    [[ $osha =~ $RE_HEX40 ]] || fail "could not read the tag object"
     msg=""
     if [ "$otype" = tag ]; then
         msg=$(gh api "repos/$r/git/tags/$osha" --jq .message)
@@ -149,17 +247,23 @@ cmd_attach() {
     else
         fail "tag $tag points at a $otype, not a commit"
     fi
-    grep -Eq "$HEX40" <<<"$tagsha" || fail "could not read the tag's commit"
-    if [ -n "${GITHUB_EVENT_NAME-}" ] && [ "$GITHUB_EVENT_NAME" = push ] && [ -n "${GITHUB_SHA-}" ] && [ "$GITHUB_SHA" != "$tagsha" ]; then
-        fail "the push event's commit $GITHUB_SHA is not the tag's commit $tagsha"
+    [[ $tagsha =~ $RE_HEX40 ]] || fail "could not read the tag's commit"
+    # On a push, GITHUB_SHA names this tag as the commit or as the tag object; nothing else.
+    if [ "${GITHUB_EVENT_NAME-}" = push ] && [ -n "${GITHUB_SHA-}" ]; then
+        if [ "$GITHUB_SHA" != "$tagsha" ] && ! { [ "$otype" = tag ] && [ "$GITHUB_SHA" = "$osha" ]; }; then
+            fail "the push event's SHA $GITHUB_SHA is neither the tag's commit $tagsha nor its tag object"
+        fi
     fi
     if [ -z "$run" ]; then
+        local n
+        n=$(printf '%s\n' "$msg" | grep -c '^candidate-run:' || true)
+        [ "$n" -le 1 ] || fail "tag $tag has $n 'candidate-run:' lines in its message; exactly one is allowed"
         run=$(printf '%s\n' "$msg" | sed -n 's/^candidate-run: *\([0-9][0-9]*\) *$/\1/p' | head -1)
         [ -n "$run" ] || fail "no candidate: tag $tag has no 'candidate-run: <run id>' line in its message (make the tag annotated: git tag -a $tag -m \"...\" with that line), and no run id was given"
     fi
-    grep -Eq '^[0-9]+$' <<<"$run" || fail "run id '$run' is not a number"
+    [[ $run =~ $RE_NUM ]] || fail "run id '$run' is not a number"
     # That run: a finished, successful candidate run of this workflow on main.
-    local info
+    local info st concl ev branch path
     info=$(gh api "repos/$r/actions/runs/$run" --jq '[.status, .conclusion, .event, .head_branch, .path] | join(" ")' 2>/dev/null) \
         || fail "no candidate: run $run does not exist"
     read -r st concl ev branch path <<<"$info"
@@ -174,9 +278,6 @@ cmd_attach() {
     [ "$expired" = false ] || fail "candidate expired: re-run candidate (run $run's artifact $name is past its retention; dispatch a candidate for the same commit again, then re-run with the new run id)"
     rm -rf "$out"; mkdir -p "$out"
     gh run download "$run" --repo "$r" -n "$name" -D "$out" || fail "candidate expired: re-run candidate (or the download of $name from run $run failed)"
-    # VERIFY_ONLY=true (the workflow's verify_only input): check everything,
-    # say so, and stop. This script never writes to a release in either mode;
-    # the workflow skips its summary and upload steps in this mode.
     if [ "${VERIFY_ONLY-}" = true ] || [ "${VERIFY_ONLY-}" = 1 ]; then
         cmd_verify "$out" "$version" "$tagsha" "$run" >/dev/null
         echo "candidate verified: run $run commit $tagsha version $version"
@@ -186,102 +287,15 @@ cmd_attach() {
     echo "attach: tag $tag at $tagsha <- candidate run $run"
 }
 
-# ---------------------------------------------------------------------------
-self_test() {
-    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-    local fails=0 self="$HERE/Scripts/release-candidate.sh"
-    ok() { echo "ok: $*"; }
-    bad() { echo "FAIL: $*" >&2; fails=1; }
-    local V=9.9.9 SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa OTHER=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb RUN=424242
-    local STAMP="sha=$SHA tree=cccccccccccccccccccccccccccccccccccccccc verify_kind=tag ios_build=ran ios_tests=ran ios_core=ran ios_ai=ran"
-    mkdir -p "$T/dist" "$T/bin" "$T/fx"
-    echo dmg > "$T/dist/Owlink-$V.dmg"; echo zip > "$T/dist/Owlink-$V.zip"; echo notes > "$T/dist/release-notes.md"
-    printf '<item><enclosure url="https://github.com/o/r/releases/download/v%s/Owlink-%s.zip"/><sparkle:releaseNotesLink>https://github.com/o/r/releases/tag/v%s</sparkle:releaseNotesLink></item>\n' $V $V $V > "$T/dist/appcast.xml"
-    ( "$self" stage "$T/dist" "$T/good" $V $SHA "$STAMP" $RUN >/dev/null ) || bad "stage failed"
-    # A stub gh whose answers come from files in $T/fx (one file per answer).
-    cat > "$T/bin/gh" <<'GH'
-#!/bin/bash
-fx=$FX
-echo "$*" >> "$FX/../calls"
-case "$*" in
-  "api -i repos/o/r/releases/tags/v9.9.9 "*) printf 'HTTP/2.0 200 OK\r\n\r\ndraft=false\n' ;;
-  "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.type") [ -f $fx/reftype ] && cat $fx/reftype || exit 1 ;;
-  "api repos/o/r/git/ref/tags/v9.9.9 --jq .object.sha") cat $fx/refsha ;;
-  "api repos/o/r/git/tags/tagobj --jq .message") cat $fx/message ;;
-  "api repos/o/r/git/tags/tagobj --jq .object.type") echo commit ;;
-  "api repos/o/r/git/tags/tagobj --jq .object.sha") cat $fx/tagcommit ;;
-  "api repos/o/r/actions/runs/"*"/artifacts --jq "*) [ -f $fx/artifact ] && cat $fx/artifact || true ;;
-  "api repos/o/r/actions/runs/"*" --jq "*) [ -f $fx/run ] && cat $fx/run || exit 1 ;;
-  "run download "*) cp -R "$FX/artifactdir/." "${@: -1}" ;;
-  *) echo "stub gh: unexpected call: $*" >&2; exit 97 ;;
-esac
-GH
-    chmod +x "$T/bin/gh"
-    reset() {
-        rm -rf "$T/fx" "$T/calls"; mkdir -p "$T/fx"; : > "$T/calls"; cp -R "$T/good" "$T/fx/artifactdir"
-        echo tag > "$T/fx/reftype"; echo tagobj > "$T/fx/refsha"; echo $SHA > "$T/fx/tagcommit"
-        printf 'Owlink %s\n\ncandidate-run: %s\n' $V $RUN > "$T/fx/message"
-        echo "completed success workflow_dispatch main .github/workflows/release.yml" > "$T/fx/run"
-        echo "7 false" > "$T/fx/artifact"
-    }
-    attach() { PATH="$T/bin:$PATH" FX="$T/fx" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=push GITHUB_SHA=${GSHA:-$SHA} "$self" attach v$V "${1-}" "$T/out" 2>&1; }
-    expect_ref() { # name, want-substring, extra args
-        local name=$1 want=$2; shift 2
-        local out rc=0; out=$(attach "$@") || rc=$?
-        if [ $rc != 0 ] && grep -qF "$want" <<<"$out"; then ok "refused: $name"; else bad "$name: rc=$rc, wanted [$want], got: $out"; fi
-    }
-    # A release write is any gh release command or gh api with a write flag.
-    no_writes() { ! grep -Eq '(^| )(release|--method|-X|-f|-F|--field|--input)( |$)|api .*/releases' "$T/calls"; }
-    local out rc=0
-    reset; out=$(VERIFY_ONLY=true attach $RUN) || rc=$?
-    if [ $rc = 0 ] && [ "$(tail -1 <<<"$out")" = "candidate verified: run $RUN commit $SHA version $V" ] && [ "$(wc -l <<<"$out" | tr -d ' ')" = 1 ] && [ -s "$T/calls" ] && no_writes; then
-        ok "verify_only: a matching candidate prints the verified line, exits 0, and no gh write was attempted ($(wc -l < "$T/calls" | tr -d ' ') gh calls, all reads)"
-    else bad "verify_only matching: rc=$rc out=[$out] calls=[$(cat "$T/calls")]"; fi
-    # The dry run against a tag whose release is already PUBLISHED: the stub
-    # would answer draft=false to the guard's call, but verify_only must reach
-    # the verified line without ever asking, and without any write.
-    reset; touch "$T/fx/published"; rc=0; out=$(VERIFY_ONLY=true attach $RUN) || rc=$?
-    if [ $rc = 0 ] && [ "$(tail -1 <<<"$out")" = "candidate verified: run $RUN commit $SHA version $V" ] && no_writes && ! grep -q "releases/tags" "$T/calls"; then
-        ok "verify_only: a tag whose release is already published still reaches the verified line; no release call, no write"
-    else bad "verify_only against a published tag: rc=$rc out=[$out] calls=[$(cat "$T/calls")]"; fi
-    reset; rc=0; out=$(VERIFY_ONLY=true attach 999) || rc=$?
-    if [ $rc != 0 ] && ! grep -q "candidate verified" <<<"$out" && no_writes; then
-        ok "verify_only: a wrong run id is refused, no verified line, no gh write attempted"
-    else bad "verify_only wrong run id: rc=$rc out=[$out]"; fi
-    reset; echo "7 true" > "$T/fx/artifact"; rc=0; out=$(VERIFY_ONLY=true attach) || rc=$?
-    if [ $rc != 0 ] && grep -qF "candidate expired: re-run candidate" <<<"$out" && no_writes; then ok "verify_only: an expired candidate is refused, no gh write attempted"; else bad "verify_only expired: $out"; fi
-    reset; rc=0; out=$(attach) || rc=$?
-    if [ $rc = 0 ]; then ok "a matching candidate is accepted (run id from the tag message)"; else bad "good candidate refused: $out"; fi
-    reset; rc=0; out=$(attach $RUN) || rc=$?
-    if [ $rc = 0 ]; then ok "a matching candidate is accepted (explicit run id)"; else bad "good candidate with explicit id refused: $out"; fi
-    reset; echo $OTHER > "$T/fx/tagcommit"; GSHA=$OTHER expect_ref "wrong SHA (tag commit is not the candidate's)" "not the same commit"
-    reset; echo x >> "$T/fx/artifactdir/Owlink-$V.zip"; expect_ref "wrong hash (zip changed after staging)" "sha256 of Owlink-$V.zip does not match"
-    reset; echo x >> "$T/fx/artifactdir/appcast.xml"; expect_ref "wrong hash (appcast changed)" "sha256 of appcast.xml does not match"
-    reset; rm -f "$T/fx/artifact"; expect_ref "no candidate (run has no artifact)" "no candidate"
-    reset; rm -f "$T/fx/run"; expect_ref "no candidate (run does not exist)" "no candidate"
-    reset; printf 'Owlink\n' > "$T/fx/message"; expect_ref "no candidate (no candidate-run line, no run id)" "no candidate"
-    reset; echo "7 true" > "$T/fx/artifact"; expect_ref "expired candidate" "candidate expired: re-run candidate"
-    reset; echo "completed failure workflow_dispatch main .github/workflows/release.yml" > "$T/fx/run"; expect_ref "a failed run" "not completed/success"
-    reset; echo "completed success workflow_dispatch some-branch .github/workflows/release.yml" > "$T/fx/run"; expect_ref "a run from another branch" "not main"
-    reset; echo "completed success push main .github/workflows/release.yml" > "$T/fx/run"; expect_ref "a run that is not a candidate dispatch" "not a candidate"
-    reset; expect_ref "a manifest from another run" "not run 999" 999
-    reset; echo extra > "$T/fx/artifactdir/extra.bin"; expect_ref "an extra file in the artifact" "holds ["
-    reset; echo commit > "$T/fx/reftype"; echo $OTHER > "$T/fx/refsha"; rc=0; out=$(GSHA=$OTHER attach) || rc=$?
-    if [ $rc != 0 ] && grep -qF "no candidate" <<<"$out"; then ok "refused: a lightweight tag with no run id"; else bad "lightweight tag: $out"; fi
-    reset; GSHA=$OTHER expect_ref "a push event commit that is not the tag's" "push event's commit"
-    reset; rm -f "$T/fx/reftype"; expect_ref "a tag that does not exist" "does not exist"
-    # The manifest's own checks.
-    reset; sed 's/^version=.*/version=1.0.0/' "$T/good/candidate-manifest.txt" > "$T/fx/artifactdir/candidate-manifest.txt"; expect_ref "a manifest for another version" "not $V"
-    reset; grep -v '^sha256 .*release-notes.md' "$T/good/candidate-manifest.txt" > "$T/fx/artifactdir/candidate-manifest.txt"; expect_ref "a manifest that omits a file" "the manifest lists"
-    [ $fails = 0 ] && echo "release-candidate: self-test passed"
-    return $fails
-}
-
 case "${1-}" in
+    stamp-line) shift; cmd_stamp_line "$@" ;;
     source) shift; cmd_source "$@" ;;
+    ancestry) shift; cmd_ancestry "$@" ;;
+    tag-guard) shift; cmd_tag_guard "$@" ;;
+    notes) shift; cmd_notes "$@" ;;
     stage) shift; cmd_stage "$@" ;;
     attach) shift; cmd_attach "$@" ;;
     verify) shift; cmd_verify "$@" ;;
-    --self-test) self_test ;;
-    *) sed -n '2,38p' "$0" >&2; exit 2 ;;
+    --self-test) exec "$HERE/Scripts/release-candidate-check.sh" ;;
+    *) sed -n '2,60p' "$0" >&2; exit 2 ;;
 esac

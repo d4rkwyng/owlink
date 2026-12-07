@@ -148,13 +148,18 @@ import Testing
             // the summary text may show the tag command as an echo line
             #expect(!job.components(separatedBy: "\n").contains { !$0.contains("echo") && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") && $0.contains(forbidden) }, "candidate job has \(forbidden)")
         }
-        #expect(job.contains("Scripts/release-candidate.sh source \"$CANDIDATE_VERSION\" \"$CANDIDATE_SHA\" \"$VERIFY_STAMP\""))
+        // Eligibility is judged by origin/main's copy of the script, not the dispatched ref's.
+        #expect(job.contains("git show \"refs/remotes/origin/main:Scripts/$f\""))
+        #expect(job.contains("\"$MAIN_RC\" source \"$CANDIDATE_VERSION\" \"$CANDIDATE_SHA\" \"$VERIFY_STAMP\""))
+        #expect(!job.contains("Scripts/release-candidate.sh source"))
+        #expect(job.contains("\"$MAIN_RC\" ancestry \"$CANDIDATE_SHA\"") && job.contains("\"$MAIN_RC\" tag-guard \"$TAG\" \"$CANDIDATE_SHA\""))
+        #expect(job.contains("\"$MAIN_RC\" notes \"$TAG\" dist") && job.contains("\"$MAIN_RC\" stage dist candidate"))
         #expect(job.contains("ref: ${{ inputs.candidate_sha }}") && job.contains("fetch-depth: 0"))
         #expect(job.contains("xcrun stapler validate \"$W/zip/Owlink.app\""))
         #expect(job.contains("xcrun stapler validate \"dist/Owlink-${VERSION_BASE}.dmg\""))
         #expect(job.contains("xcrun stapler validate \"$W/dmg/Owlink.app\""))
         #expect(job.contains("name: candidate-${{ inputs.version }}") && job.contains("retention-days: 14"))
-        #expect(job.contains("--notes-url \"https://github.com/d4rkwyng/owlink/releases/tag/${TAG}\""))
+        #expect(job.contains("--description-file dist/release-notes.html") && !job.contains("--notes-url"))
         // The inputs reach shell steps only through env, never pasted into a script.
         #expect(!job.components(separatedBy: "\n").contains { $0.contains("${{ inputs.") && !$0.contains(": ${{ inputs.") && !$0.contains("-${{ inputs.version }}") && !$0.contains("v${{ inputs.version }}") })
     }

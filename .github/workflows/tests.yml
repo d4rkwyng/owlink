@@ -33,9 +33,6 @@ jobs:
       - name: Workflow lint (no comment inside a continued command)
         run: python3 Scripts/workflow-lint.py
 
-      - name: Release candidate script self-test (the tag job's refusal paths)
-        run: Scripts/release-candidate.sh --self-test
-
       - name: Script tests (gate tests, pre-push hook, verify stamp)
         run: Scripts/gate-tests.sh
 
