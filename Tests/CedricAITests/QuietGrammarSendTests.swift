@@ -68,6 +68,7 @@ import CedricCore
         defer { TestDefaults.remove(suite) }
         let coordinator = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
         let send = coordinator.automaticSend
+        send.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         let doc = UUID()
         let engineCalls = Counter()
         func pass(userAsked: Bool) async throws {
@@ -94,6 +95,7 @@ import CedricCore
         defer { TestDefaults.remove(suite) }
         let coordinator = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
         let send = coordinator.automaticSend
+        send.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         let doc = UUID()
         let engineCalls = Counter()
         func pass(userAsked: Bool) async throws {
