@@ -109,7 +109,9 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     /// The search fields and options may change: not while a replace preview
     /// is being prepared, is up or is writing (the plan is tied to them).
-    private var mayChangeFields: Bool {
+    /// Everything that fills the fields from outside the panel asks this
+    /// (Edit › Find in Files, Find in Folder: astra-665, astra-688).
+    var mayChangeFields: Bool {
         ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, planning: planning != nil, replacing: replacing)
     }
 
@@ -388,7 +390,9 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         updateReplaceControls()
         let me = WeakRef(self)
         let input = MainBox(value: (candidates, bufs))
+        let planDelay = ReplaceInFiles.planDelayForChecks
         DispatchQueue.global(qos: .userInitiated).async {
+            if planDelay > 0 { Thread.sleep(forTimeInterval: planDelay) }
             let r = Result { try FileReplace.plan(query, root: root, candidates: input.value.0, buffers: input.value.1,
                                                   isCancelled: { job.cancelled }) }
             let out = MainBox(value: r)
