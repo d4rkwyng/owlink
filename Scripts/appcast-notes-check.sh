@@ -74,6 +74,22 @@ else ok "one byte edited inside the description fails verification"; fi
 PUBK=$(swift Scripts/sparkle-public-key.swift "$W/key") || bad "could not derive the fixture's public key"
 if OUT=$(python3 Scripts/appcast-check.py "$W/desc.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" 2>&1); then ok "appcast-check.py accepts the real signed feed ($OUT)"; else bad "appcast-check.py refused a real signed feed: $OUT"; fi
 if python3 Scripts/appcast-check.py "$W/desc-edit.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" >/dev/null 2>&1; then bad "appcast-check.py accepted the edited feed"; else ok "appcast-check.py refuses the one-byte-edited feed"; fi
+# What follows the signature comment (astra-642): sign_update writes "-->" + one "\n"; nothing else may.
+echo "feed tail as generated (tail -c 64):"; tail -c 64 "$W/desc.xml" | xxd
+if [ "$(tail -c 4 "$W/desc.xml" | xxd -p)" = 2d2d3e0a ]; then ok "the generated feed ends with \"-->\" and exactly one newline"; else bad "the generated feed does not end with -->\\n"; fi
+tail_case() { # NAME WANT(accept|refuse) TRAILING-BYTES(printf format) [STRIP-LAST-NEWLINE]
+    local f="$W/tail-$1.xml"
+    if [ -n "${4-}" ]; then head -c "$(( $(wc -c < "$W/desc.xml") - 1 ))" "$W/desc.xml" > "$f"; else cp "$W/desc.xml" "$f"; fi
+    printf "$3" >> "$f"
+    if python3 Scripts/appcast-check.py "$f" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" >/dev/null 2>&1; then got=accept; else got=refuse; fi
+    if [ "$got" = "$2" ]; then ok "appcast-check.py ${got}s a signed feed with $1 after the signature comment"; else bad "appcast-check.py ${got}ed a signed feed with $1 after the signature comment (want $2)"; fi
+}
+tail_case "no extra bytes (one newline)" accept ''
+tail_case "no trailing newline" accept '' strip
+tail_case "a no-break space (C2 A0)" refuse '\xc2\xa0'
+tail_case "a stray x" refuse 'x'
+tail_case "a second newline" refuse '\n'
+tail_case "a non-UTF-8 byte (FF)" refuse '\xff'
 
 # --- CDATA safety of the <description> ---
 # desc_text FEED -> prints the parsed <description> text, and "ELEMENTS=n" for child elements in it.
