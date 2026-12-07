@@ -394,28 +394,20 @@ public struct RecoveryStore: Sendable {
     }
 
     /// The record for the file at `url`: found by its path, but not offered for
-    /// a different file that now sits at that path (a file replaced at its path, e.g. rewritten
-    /// atomically): that draft is set aside, so the new file's first write cannot replace it.
+    /// a different file that now sits at that path.
     public func pending(for url: URL, documentModified: Date?) -> RecoveryRecord? {
-        guard let r = read(documentPath: url.standardizedFileURL.path) else { return nil }
-        guard r.fileMatch(for: url) != .different else { return setAsideForeign(r) ? nil : r }
-        return r.isNewer(thanDocumentModified: documentModified) ? r : nil
-    }
-
-    /// Keeps the draft of a file that was replaced at its path under a `foreign-` name (not listed, not read).
-    /// False if it could not be kept aside: the caller then offers the record, so the next write cannot silently replace it.
-    private func setAsideForeign(_ r: RecoveryRecord) -> Bool {
-        setAsideDamaged(at: fileURL(forDocumentPath: r.documentPath), kind: "foreign") != nil
+        guard let r = pending(documentPath: url.standardizedFileURL.path, documentModified: documentModified),
+              r.fileMatch(for: url) != .different else { return nil }
+        return r
     }
 
     /// Reopening the last document: the draft to offer for the file at `url`, whose text the
     /// reopen has already loaded (nil: it could not be read or decoded).
-    /// A record of another file at the path is set aside (offered if that fails). Otherwise the record's own disposition decides
+    /// A record of another file at the path is left alone. Otherwise the record's own disposition decides
     /// (`launchDisposition`): a draft whose text differs is offered whatever the dates say, one the file
     /// already holds is cleared quietly, and unknown text (nil) is offered and kept.
     public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?) -> RecoveryRecord? {
-        guard let r = read(documentPath: url.standardizedFileURL.path) else { return nil }
-        guard r.fileMatch(for: url) != .different else { return setAsideForeign(r) ? nil : r }
+        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) != .different else { return nil }
         guard r.launchDisposition(documentModified: documentModified, diskText: loadedText) == .clear else { return r }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return nil
