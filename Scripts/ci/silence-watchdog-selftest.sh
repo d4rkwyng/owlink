@@ -47,5 +47,29 @@ run --evidence-dir "$d" --evidence-cmd 'echo evidence-ran > "$WATCHDOG_EVIDENCE_
 { [ "$rc" = 1 ] && [ "$(cat "$d/ev.txt" 2>/dev/null)" = evidence-ran ] && [ "$(tail -1 "$d/last-lines.txt")" = two ]; } && r=ok || r="rc=$rc"
 check "7 evidence dir: last-lines.txt and evidence command written before kill" "$r"
 
+run 5 -- bash -c "printf 'abc'; sleep 2; printf 'def\\n'"
+{ [ "$rc" = 0 ] && case "$out" in *abcdef*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc out=$out"
+check "8 partial line kept and joined (abcdef), exit 0" "$r"
+
+run 20 -- bash -c 'bash -c "for i in \$(seq 120); do echo child \$i; sleep 0.5; done" & echo main; exit 0'
+{ [ "$rc" = 0 ] && [ "$secs" -le 10 ]; } && r=ok || r="rc=$rc secs=$secs"
+check "9 chatty surviving grandchild: drain bounded, command status 0 (${secs}s)" "$r"
+
+run --first-test-limit 6 2 -- bash -c "sleep 4; echo \"Test Suite 'All tests' started\"; echo done"
+{ [ "$rc" = 0 ] && case "$out" in *done*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc out=$out"
+check "10 4 s silence before any test line, first-limit 6 -> no fire, exit 0" "$r"
+
+run --first-test-limit 6 2 -- bash -c "echo \"Test Suite 'All tests' started\"; sleep 30"
+{ [ "$rc" = 1 ] && [ "$secs" -le 5 ] && case "$out" in *"::error::"*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc secs=$secs"
+check "11 silence after Test Suite started -> short limit fires (${secs}s)" "$r"
+
+run --first-test-limit 6 2 -- bash -c 'echo "◇ Test foo() started."; sleep 30'
+{ [ "$rc" = 1 ] && [ "$secs" -le 5 ] && case "$out" in *"after ◇ Test foo() started."*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc secs=$secs"
+check "12 Swift Testing started line, 4 s silence -> short limit fires (${secs}s)" "$r"
+
+run --first-test-limit 3 10 -- bash -c 'echo boot; sleep 30'
+{ [ "$rc" = 1 ] && case "$out" in *"before the first test"*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc"
+check "13 no test line ever -> first-test limit, 'before the first test'" "$r"
+
 [ "$bad" = 0 ] && echo "silence-watchdog-selftest: all passed" || echo "silence-watchdog-selftest: $bad FAILED" >&2
 exit "$bad"

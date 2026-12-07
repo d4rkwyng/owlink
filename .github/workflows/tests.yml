@@ -247,8 +247,8 @@ jobs:
       # covers that: no output line for 600 s saves the last 40 lines and the
       # simulator log to build/ios-watchdog (uploaded below), kills
       # xcodebuild and fails the step, even if xcodebuild then exits 0. It
-      # never retries and can only fail. The longest healthy gap seen in the
-      # step is about 418 s (simulator start before the first test).
+      # never retries and can only fail. 1200 s until the first test line
+      # (simulator start took 418 s in a green run), then 600 s.
       # The step has its own limit, under the job's; the retry list and
       # result-bundle upload below still run. The raw log is kept as an artifact.
       # Healthy runs of this step took 18-29 min (2026-12-03); the steps before
@@ -258,6 +258,7 @@ jobs:
         run: |
           set -o pipefail
           Scripts/ci/silence-watchdog.sh \
+            --first-test-limit 1200 \
             --evidence-dir build/ios-watchdog \
             --evidence-cmd Scripts/ci/ios-sim-evidence.sh \
             600 -- \
