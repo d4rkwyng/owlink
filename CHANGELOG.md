@@ -6,6 +6,10 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
+Merged since the last release; ships in the next update.
+
+## [0.7.2] - 2026-12-07
+
 ### Fixed
 - **On the Mac, turning off "Check grammar in prose" now stops an automatic AI grammar check that is already under way.** The setting was read when the check started but not again when the request went out, so in 0.7.1 and earlier, if you turned it off while the check was still getting ready (waiting on your AI server's list of models), the prose was sent to your AI server anyway. The check now reads the setting again just before it sends.
 - **On the Mac, a hint request that your AI server rejects (HTTP 400) is no longer sent a second time after Quiet for 1 Hour or "Not in This File" has begun, or after automatic checks are turned off.** The request is retried once without the response format; that retry did not ask those choices again, so it could still send the same text after you had stopped automatic sends. It now asks again and sends nothing if the answer is no.
