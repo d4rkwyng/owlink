@@ -1,7 +1,7 @@
 name: Release
 
 # Two jobs, so a bug found by the post-build gate costs a CANDIDATE and never a
-# version number (Derek 2026-12-06: no skipped versions):
+# version number (2026-12-06: no skipped versions):
 #
 #   candidate  (workflow_dispatch with candidate_sha, version, verify_stamp)
 #     Builds universal Owlink.app from the given commit, signs it with the

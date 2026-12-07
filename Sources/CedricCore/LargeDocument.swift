@@ -11,7 +11,7 @@ import Foundation
 /// docs/architecture.md › Large documents): TextKit 2 lays out a paragraph
 /// as a whole, so a keystroke on one long line costs ~0.16 µs per
 /// character of that line: 5 ms at 20,000 characters, 9 ms at 40,000,
-/// 24 ms at 80,000 and 100–140 ms at 636,000 (Derek's file). 20,000 keeps
+/// 24 ms at 80,000 and 100–140 ms at 636,000 (a real file). 20,000 keeps
 /// a keystroke well under a frame on slower Macs too. Many-line files stay
 /// fast to far larger sizes (a 50 MB log types in 3 ms), so the size
 /// threshold is only for the extras' sake.

@@ -85,7 +85,7 @@ import Testing
     // MARK: Find TODOs
 
     @Test func findTodosInCommentsOnly() {
-        let swift = "let todo = \"TODO: not this\"\n// TODO: fix the cache\n/* FIXME(derek): later */\nlet XXX = 1\n"
+        let swift = "let todo = \"TODO: not this\"\n// TODO: fix the cache\n/* FIXME(sam): later */\nlet XXX = 1\n"
         let items = Todos.find(swift, language: "swift")
         #expect(items.map(\.line) == [2, 3])
         #expect(items[0].tag == "TODO" && items[0].text == "fix the cache")

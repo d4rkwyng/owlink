@@ -6,23 +6,23 @@ import CedricCore
 /// The verifier between the model and the owl, the cited-line check, the
 /// fix rules and the source names.
 @Suite struct VerifierTests {
-    static let derekHTML = "<html>\n<head>\n<title>Test</title>\n<body>\nTest\n</body>\n</html>"
+    static let sampleHTML = "<html>\n<head>\n<title>Test</title>\n<body>\nTest\n</body>\n</html>"
 
     func json(_ hints: [[String: Any]]) -> String {
         String(data: try! JSONSerialization.data(withJSONObject: ["hints": hints]), encoding: .utf8)!
     }
 
     @Test func ownersValidHTMLGetsNoTagHint() {
-        // What Apple Intelligence said on Derek's Mac, with and without a category.
+        // What Apple Intelligence said on a real Mac, with and without a category.
         for category: Any in ["unclosed-tag", "other", NSNull()] {
             var h: [String: Any] = ["kind": "warning", "title": "Missing closing tag",
                                     "detail": "The `<html>` tag is not closed, which may cause parsing issues.",
                                     "line": 1, "find": "<html>", "replacement": "", "confidence": 0.8]
             if !(category is NSNull) { h["category"] = category }
-            #expect(HintPrompt.parse(json([h]), text: Self.derekHTML, source: "apple", language: "html").isEmpty)
+            #expect(HintPrompt.parse(json([h]), text: Self.sampleHTML, source: "apple", language: "html").isEmpty)
         }
-        #expect(TagScan.scan(Self.derekHTML).unclosed.isEmpty)
-        #expect(TagScan.scan(Self.derekHTML).stray.isEmpty)
+        #expect(TagScan.scan(Self.sampleHTML).unclosed.isEmpty)
+        #expect(TagScan.scan(Self.sampleHTML).stray.isEmpty)
     }
 
     @Test func aRealUnclosedTagIsKeptAndItsFixMustBalance() {

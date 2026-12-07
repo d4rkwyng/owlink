@@ -11,9 +11,9 @@ import Testing
     }
 
     @Test func oneLongLineIsLarge() {
-        // Derek's kind of file: one base64-like line, no newline.
-        let derek = Self.line(636_293)
-        #expect(LargeDocument.reason(for: LineIndex(derek as NSString)) == .longLine)
+        // A real-world kind of file: one base64-like line, no newline.
+        let bigLine = Self.line(636_293)
+        #expect(LargeDocument.reason(for: LineIndex(bigLine as NSString)) == .longLine)
         // Just over and just at the threshold, among short lines.
         let over = "a\n" + Self.line(LargeDocument.lineThreshold + 1) + "\nb\n"
         #expect(LargeDocument.reason(for: LineIndex(over as NSString)) == .longLine)

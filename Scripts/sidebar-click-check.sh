@@ -1,7 +1,7 @@
 #!/bin/bash
-# Folder sidebar click speed (0.6.1, Derek: "clicking on other files it
+# Folder sidebar click speed (0.6.1, reported as "clicking on other files it
 # seemed kind of slow"). Runs CEDRIC_CHECK=sidebarclick
-# (SidebarClickCheck.swift) in a check build: a research folder like his
+# (SidebarClickCheck.swift) in a check build: a research folder like a real one
 # (Markdown notes, a 300 KB note, a 2 MB GPX track, wardrive logs of 2, 8,
 # 30 and 120 MB, pcap captures of 5 and 60 MB) written in a temp folder,
 # opened in the sidebar and clicked with real mouse events. Prints the

@@ -233,8 +233,8 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
 
 ## Decided
 
-- **Signing key.** Derek created the EdDSA key pair. The private key is in
-  his login Keychain (made with a bare `generate_keys`, so under Sparkle's
+- **Signing key.** The EdDSA key pair was created by the account holder. The private key is in
+  their login Keychain (made with a bare `generate_keys`, so under Sparkle's
   default account, `ed25519`); it never goes in the repository, a script or
   a CI log. Back it up offline (`generate_keys -x <file outside the repo>`,
   then delete that file): if it is lost, installed copies can't take
@@ -280,7 +280,7 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
   Until a signed feed is uploaded, a release build's check finds nothing.
 - **Publishing the feed.** CI signs the zip and writes a signed
   `appcast.xml` (below), but uploads nothing to owlink.app. After publishing
-  the draft release, Derek copies its `appcast.xml` to
+  the draft release, the account holder copies its `appcast.xml` to
   `https://owlink.app/appcast.xml` by hand. Locally, `release.sh --appcast`
   (below) still does the same signing from the Keychain key.
 - **Homebrew cask (`d4rkwyng/tap/owlink`).**
@@ -327,7 +327,7 @@ An older build can be updated to a newer one on this Mac without the real
 key, the real feed or the network, using the loopback exception (done this
 way for 0.6; nothing here touches the real key or the real data):
 
-1. A throwaway EdDSA key that is not Derek's. `generate_keys --account
+1. A throwaway EdDSA key that is not the real one. `generate_keys --account
    <throwaway>` works, but `sign_update --account` then asks for the login
    Keychain password before it can read that item; unattended, use a key
    file instead: 32 random bytes as base64 in a `chmod 600` file in a temp
