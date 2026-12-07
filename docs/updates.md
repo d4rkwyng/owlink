@@ -199,7 +199,7 @@ one-item feed whose enclosure is exactly the tag's zip URL, signed with the
 committed public key (`Scripts/appcast-check.py`; needs OpenSSL 3+), then
 attaches the files to a draft. A missing, expired ("candidate expired: re-run
 candidate") or mismatched candidate fails the job; there is no rebuild path.
-`verify_only` runs the checks and writes nothing. `Scripts/release-candidate.sh
+`verify_only` runs the checks and writes nothing. In CI (`tests.yml`) the self-test runs on `ubuntu-latest` (the tag job's OS; fails if OpenSSL lacks Ed25519), and `Scripts/appcast-notes-check.sh`, which needs Sparkle's `sign_update`, runs on macOS. `Scripts/release-candidate.sh
 --self-test` (`Scripts/release-candidate-check.sh`) exercises the refusals.
 
 ## Signing in CI

@@ -97,12 +97,17 @@ add(sparkle("shortVersionString", version))
 add(sparkle("minimumSystemVersion", "14.0"))
 if let notesURL { add(sparkle("releaseNotesLink", notesURL)) }
 if let descriptionFile {
-    guard let html = try? String(contentsOfFile: descriptionFile, encoding: .utf8),
-          !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !html.contains("]]>")
-    else { fail("can't use \(descriptionFile) as the description (unreadable, empty or holding ]]>)") }
+    guard let raw = try? String(contentsOfFile: descriptionFile, encoding: .utf8),
+          !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { fail("can't use \(descriptionFile) as the description (unreadable or empty)") }
+    // A "]]>" inside the text would end the CDATA section early. It is split
+    // across two sections instead of refused (the parsed text stays exactly
+    // the original, and a harmless character sequence never blocks a release):
+    // "]]>" becomes "]]" + "]]><![CDATA[" + ">".
+    let html = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "]]>", with: "]]]]><![CDATA[>")
     let element: XMLElement
     do {
-        let piece = try XMLDocument(xmlString: "<description><![CDATA[" + html.trimmingCharacters(in: .whitespacesAndNewlines) + "]]></description>", options: [.nodePreserveCDATA])
+        let piece = try XMLDocument(xmlString: "<description><![CDATA[" + html + "]]></description>", options: [.nodePreserveCDATA])
         guard let root = piece.rootElement() else { fail("the description has no root") }
         root.detach()
         element = root

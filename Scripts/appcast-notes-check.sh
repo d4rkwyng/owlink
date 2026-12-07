@@ -75,5 +75,41 @@ PUBK=$(swift Scripts/sparkle-public-key.swift "$W/key") || bad "could not derive
 if OUT=$(python3 Scripts/appcast-check.py "$W/desc.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" 2>&1); then ok "appcast-check.py accepts the real signed feed ($OUT)"; else bad "appcast-check.py refused a real signed feed: $OUT"; fi
 if python3 Scripts/appcast-check.py "$W/desc-edit.xml" 9.9.9 "$PUBK" "$W/Owlink-9.9.9.zip" >/dev/null 2>&1; then bad "appcast-check.py accepted the edited feed"; else ok "appcast-check.py refuses the one-byte-edited feed"; fi
 
+# --- CDATA safety of the <description> ---
+# desc_text FEED -> prints the parsed <description> text, and "ELEMENTS=n" for child elements in it.
+cat > "$W/desc.py" <<'PY'
+import sys, xml.etree.ElementTree as ET
+d = open(sys.argv[1], "rb").read()
+body = d[:d.rfind(b"<!-- sparkle-signatures:")]
+root = ET.fromstring(body)
+desc = root.find("./channel/item/description")
+kids = len(list(desc)) + len(list(root.iter("script")))
+open(sys.argv[2], "w", encoding="utf-8").write(desc.text)
+print(f"ELEMENTS={kids}")
+PY
+cdata_case() { # NAME HTMLFILE SED-EXPRESSION(one byte) : feed it, then parsed text == file text, no elements, verifies, one-byte edit fails
+    local name=$1 html=$2 edit=$3 feed="$W/cd-$1.xml"
+    if ! Scripts/appcast-item.sh --out "$feed" --sign-update "$SU" --version 9.9.9 --url "$URL" --length "$LEN" --signature "$SIG" \
+        --description-file "$html" -- --ed-key-file "$W/key" >"$W/cd.out" 2>&1; then
+        bad "$name: appcast-item.sh failed: $(tail -2 "$W/cd.out" | tr '\n' ' ')"; return
+    fi
+    local res; res=$(python3 "$W/desc.py" "$feed" "$W/cd-$name.txt" 2>&1) || { bad "$name: the feed is not well-formed XML: $res"; return; }
+    if [ "$res" = "ELEMENTS=0" ] && [ "$(cat "$W/cd-$name.txt")" = "$(python3 -c 'import sys;print(open(sys.argv[1],encoding="utf-8").read().strip())' "$html")" ]; then
+        ok "$name: well-formed XML, the parsed description text equals the original, no element node inside it"
+    else bad "$name: parsed text differs or has elements ($res)"; fi
+    if "$SU" --verify --ed-key-file "$W/key" "$feed" >/dev/null 2>&1; then ok "$name: the signed feed verifies"; else bad "$name: the signed feed does not verify"; fi
+    sed "$edit" "$feed" > "$W/cd-$name-edit.xml"
+    if [ "$(cmp -l "$feed" "$W/cd-$name-edit.xml" | wc -l | tr -d ' ')" != 1 ]; then bad "$name: the edit was not exactly one byte"
+    elif "$SU" --verify --ed-key-file "$W/key" "$W/cd-$name-edit.xml" >/dev/null 2>&1; then bad "$name: a one-byte edit inside the description STILL verifies"
+    else ok "$name: a one-byte edit inside the description fails verification"; fi
+}
+# (a) CHANGELOG bullets through the real renderer: both are escaped, so neither can end or leave the CDATA.
+# shellcheck disable=SC2016  # markdown
+printf -- '### Fixed\n- ZZ1 a bullet with ]]> in it\n- <script>alert(1)</script> stays text\n' | python3 Scripts/changelog-html.py > "$W/cd-a.html"
+cdata_case changelog-bullets "$W/cd-a.html" 's/alert(1)/alert(2)/'
+# (b) raw HTML that holds "]]>" and a script element literally (not from the renderer): split, never refused.
+printf '<p>raw ZZ1 ]]> and <script>alert(1)</script> text</p>\n' > "$W/cd-b.html"
+cdata_case raw-cdata-end-and-script "$W/cd-b.html" 's/ZZ1/ZZ2/'
+
 [ $fail = 0 ] && echo "appcast-notes-check: passed"
 exit $fail

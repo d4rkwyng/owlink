@@ -9,7 +9,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 RC=${RC:-$HERE/Scripts/release-candidate.sh}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fails=0
-ok() { echo "ok: $*"; }
+n_ok=0
+ok() { echo "ok: $*"; n_ok=$((n_ok+1)); }
 bad() { echo "FAIL: $*" >&2; fails=1; }
 
 OSSL=""
@@ -275,5 +276,5 @@ for s in behind identical; do rc=0; out=$(anc $s) || rc=$?; if [ $rc = 0 ]; then
 for s in ahead diverged; do rc=0; out=$(anc $s) || rc=$?; if [ $rc != 0 ]; then ok "refused: ancestry '$s' (not on main)"; else bad "ancestry $s accepted"; fi; done
 rc=0; out=$(anc "") || rc=$?; if [ $rc != 0 ] && grep -qF "gh failed" <<<"$out"; then ok "refused: a gh error asking for ancestry (fails closed)"; else bad "ancestry gh error: $out"; fi
 
-[ $fails = 0 ] && echo "release-candidate: self-test passed"
+[ $fails = 0 ] && echo "release-candidate: self-test passed ($n_ok cases, none skipped)"
 exit $fails
