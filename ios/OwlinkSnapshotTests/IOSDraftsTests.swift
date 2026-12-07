@@ -125,6 +125,34 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: true).contains("Both are kept"))
     }
 
+    // MARK: astra-611: all four copy outcomes
+
+    /// FIX: when the other version was not copied, no combination says both are kept, and each says it was not copied.
+    func testChooserMessageNeverClaimsOtherVersionKeptWhenDiskCopyFailed() {
+        for unsavedKept in [true, false] {
+            let m = EditorViewController.externalChangeMessage(unsavedKept: unsavedKept, diskKept: false)
+            XCTAssertFalse(m.contains("Both are kept"), m)
+            XCTAssertFalse(m.contains("other one, which is kept in Restore Previous Version"), m)
+            XCTAssertTrue(m.contains("couldn’t keep a copy"), m)
+            XCTAssertTrue(m.contains("no copy anywhere"), m)
+        }
+    }
+
+    /// GUARD: when the other version was copied, the alert keeps saying it is in Restore Previous Version.
+    func testChooserMessageSaysOtherVersionKeptWhenDiskCopyWorked() {
+        XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: true)
+            .contains("Both are kept in Restore Previous Version"))
+        XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: false, diskKept: true)
+            .contains("the other one, which is kept in Restore Previous Version"))
+    }
+
+    /// GUARD: the UI-gate seam is off unless asked for exactly.
+    func testForceKeepDiskFailureSeamNeedsTheArgument() {
+        XCTAssertFalse(DocumentCopies.forceKeepDiskFailure([]))
+        XCTAssertFalse(DocumentCopies.forceKeepDiskFailure(["-OwlinkForceKeepDiskFailure", "NO"]))
+        XCTAssertTrue(DocumentCopies.forceKeepDiskFailure(["-OwlinkForceKeepDiskFailure", "YES"]))
+    }
+
     // MARK: astra-188, astra-450: a close deletes another draft
 
     private func draft(for path: String, text: String) -> RecoveryRecord {

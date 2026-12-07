@@ -55,8 +55,23 @@ enum DocumentCopies {
         return (try? SaveSafetyStores.copies.keep(enc ?? Data(text.utf8), as: copy)) != nil
     }
 
+    #if DEBUG
+    static func forceKeepDiskFailure(_ args: [String]) -> Bool {
+        guard let i = args.firstIndex(of: "-OwlinkForceKeepDiskFailure"), i + 1 < args.count else { return false }
+        return args[i + 1] == "YES"
+    }
+    #endif
+
     /// The file as it is on disk now, read coordinated off the main thread.
     @MainActor static func keepDisk(of doc: TextDocument, kind: SafetyCopy.Kind, done: @escaping (Bool) -> Void) {
+        #if DEBUG
+        // UI-gate seam: `-OwlinkForceKeepDiskFailure YES` makes the other version's copy fail without copying,
+        // so the Keep Mine / Use Theirs alert can be seen saying it was not copied (astra-611).
+        if forceKeepDiskFailure(ProcessInfo.processInfo.arguments) {
+            DispatchQueue.main.async { done(false) }
+            return
+        }
+        #endif
         let url = doc.fileURL, path = doc.recoveryPath, name = doc.displayName
         let store = SaveSafetyStores.copies
         DispatchQueue.global(qos: .userInitiated).async {
