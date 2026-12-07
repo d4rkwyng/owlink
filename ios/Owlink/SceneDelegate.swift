@@ -804,7 +804,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             if let recovered {
                 recovery = .restore(recovered)
             } else if !OpenDocuments.isOpen(doc.recoveryPath),
-                      let r = SaveSafetyStores.recovery.pending(documentPath: doc.recoveryPath, documentModified: doc.fileModificationDate) {
+                      let r = SaveSafetyStores.recovery.pending(for: doc.fileURL, documentModified: doc.fileModificationDate) {
                 recovery = .offer(r)
             }
             let editor = EditorViewController(document: doc, recovery: recovery, windowID: self.windowID)
