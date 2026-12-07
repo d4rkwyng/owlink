@@ -180,6 +180,7 @@ case "$*" in
   "api repos/o/r/git/tags/$TAGOBJ --jq .object.sha") cat $fx/tagcommit ;;
   "api -i repos/o/r/releases/tags/v9.9.9 "*) printf 'HTTP/2.0 200 OK\r\n\r\ndraft=false\n' ;;
   "api -i repos/o/r/commits/refs/tags/v9.9.9 --jq .sha") cat $fx/tagguard 2>/dev/null; exit $(cat $fx/tagguard.rc 2>/dev/null || echo 1) ;;
+  "api -i repos/o/r/git/ref/tags/v9.9.9 --jq .ref") cat $fx/tagref 2>/dev/null; exit $(cat $fx/tagref.rc 2>/dev/null || echo 1) ;;
   "api repos/o/r/compare/main..."*" --jq .status") [ -f $fx/compare ] && cat $fx/compare || { echo "gh: HTTP 500" >&2; exit 1; } ;;
   "api repos/o/r/actions/runs/"*"/artifacts --jq "*) [ -f $fx/artifact ] && cat $fx/artifact || true ;;
   "api repos/o/r/actions/runs/"*" --jq "*) [ -f $fx/run ] && cat $fx/run || exit 1 ;;
@@ -288,13 +289,30 @@ if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: an ex
 reset; rc=0; out=$(attach $RUN) || rc=$?
 if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: a nonexistent OUT is created and works"; else bad "attach into nonexistent OUT: rc=$rc $out"; fi
 
-# ===== tag-guard: fails closed on everything but a clean 404 (astra-608 LA-9) =====
-tg() { reset; printf '%b' "$1" > "$T/fx/tagguard"; echo "$2" > "$T/fx/tagguard.rc"; gh_env "$RC" tag-guard v$V $SHA 2>&1; }
-rc=0; out=$(tg 'HTTP/2.0 404 Not Found\r\n\r\n{"message":"Not Found"}\n' 1) || rc=$?; if [ $rc = 0 ]; then ok "tag-guard: a clean 404 (no tag yet) passes"; else bad "tag-guard 404: $out"; fi
+# ===== tag-guard: fails closed on everything but "no tag yet" or the tag at SHA (astra-608 LA-9, tools-08) =====
+# The stub bodies are the real GitHub answers, recorded 2026-12-07 with `gh api -i` (headers trimmed). For a tag that
+# does not exist, commits/refs/tags/<tag> answers 422 "No commit found for SHA: refs/tags/<tag>", never 404 (tools-08:
+# the old stub's 404 never happens, so the guard blocked every new tag), and git/ref/tags/<tag> answers a clean 404.
+NOCOMMIT='HTTP/2.0 422 Unprocessable Entity\r\n\r\n{"message":"No commit found for SHA: refs/tags/v9.9.9","documentation_url":"https://docs.github.com/rest/commits/commits#get-a-commit","status":"422"}\n'
+NOREF='HTTP/2.0 404 Not Found\r\n\r\n{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/refs#get-a-reference","status":"404"}\n'
+# tg COMMITS-BODY COMMITS-RC [REF-BODY REF-RC]: with no REF-BODY the git/ref call is not stubbed (it fails with rc 1, no output).
+tg() {
+    reset; printf '%b' "$1" > "$T/fx/tagguard"; echo "$2" > "$T/fx/tagguard.rc"
+    if [ $# -ge 4 ]; then printf '%b' "$3" > "$T/fx/tagref"; echo "$4" > "$T/fx/tagref.rc"; fi
+    gh_env "$RC" tag-guard v$V $SHA 2>&1
+}
+rc=0; out=$(tg "$NOCOMMIT" 1 "$NOREF" 1) || rc=$?; if [ $rc = 0 ] && grep -qF "no tag v$V yet" <<<"$out"; then ok "tag-guard: GitHub's real answers for a missing tag (422 no commit, then ref 404) pass as no tag yet"; else bad "tag-guard missing tag: rc=$rc $out"; fi
 rc=0; out=$(tg "HTTP/2.0 200 OK\\r\\n\\r\\n$SHA\\n" 0) || rc=$?; if [ $rc = 0 ]; then ok "tag-guard: an existing tag at the candidate commit passes"; else bad "tag-guard same: $out"; fi
 rc=0; out=$(tg "HTTP/2.0 200 OK\\r\\n\\r\\n$OTHER\\n" 0) || rc=$?; if [ $rc != 0 ] && grep -qF "already exists at" <<<"$out"; then ok "refused: a tag at another commit"; else bad "tag-guard other: $out"; fi
-rc=0; out=$(tg 'HTTP/2.0 500 Internal Server Error\r\n\r\n{"message":"boom"}\n' 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a 5xx from GitHub (fails closed)"; else bad "tag-guard 500: rc=$rc $out"; fi
-rc=0; out=$(tg 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\n\r\n{"message":"API rate limit exceeded"}\n' 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a rate-limit answer (fails closed)"; else bad "tag-guard rate limit: rc=$rc $out"; fi
+rc=0; out=$(tg "$NOREF" 1 "$NOREF" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a 404 from the commits call (GitHub never sends it for a missing tag)"; else bad "tag-guard commits 404: rc=$rc $out"; fi
+rc=0; out=$(tg "$NOCOMMIT" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: 422 no commit, then no answer from the ref call"; else bad "tag-guard 422 + ref silent: rc=$rc $out"; fi
+rc=0; out=$(tg "$NOCOMMIT" 1 'HTTP/2.0 200 OK\r\n\r\nrefs/tags/v9.9.9\n' 0) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: 422 no commit but the ref exists (a tag that names no commit)"; else bad "tag-guard 422 + ref 200: rc=$rc $out"; fi
+rc=0; out=$(tg "$NOCOMMIT" 1 'HTTP/2.0 502 Bad Gateway\r\n\r\n{"message":"Server Error"}\n' 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: 422 no commit, then a 5xx from the ref call"; else bad "tag-guard 422 + ref 5xx: rc=$rc $out"; fi
+rc=0; out=$(tg 'HTTP/2.0 422 Unprocessable Entity\r\n\r\n{"message":"Validation Failed","status":"422"}\n' 1 "$NOREF" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a 422 with another message"; else bad "tag-guard 422 other: rc=$rc $out"; fi
+rc=0; out=$(tg 'HTTP/2.0 422 Unprocessable Entity\r\n\r\n{"message":"No commit found for SHA: refs/tags/v9.9.8","status":"422"}\n' 1 "$NOREF" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a 422 naming another tag"; else bad "tag-guard 422 other tag: rc=$rc $out"; fi
+rc=0; out=$(tg "$NOCOMMIT" 1 'HTTP/2.0 404 Not Found\r\n\r\n{"message":"Not Found"}\n' 0) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a ref 404 with gh exit 0 (inconsistent)"; else bad "tag-guard ref 404 rc0: rc=$rc $out"; fi
+rc=0; out=$(tg 'HTTP/2.0 500 Internal Server Error\r\n\r\n{"message":"boom"}\n' 1 "$NOREF" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a 5xx from GitHub (fails closed)"; else bad "tag-guard 500: rc=$rc $out"; fi
+rc=0; out=$(tg 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\n\r\n{"message":"API rate limit exceeded"}\n' 1 "$NOREF" 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: a rate-limit answer (fails closed)"; else bad "tag-guard rate limit: rc=$rc $out"; fi
 rc=0; out=$(tg '' 1) || rc=$?; if [ $rc != 0 ] && grep -qF "could not tell" <<<"$out"; then ok "refused: no answer at all (no network)"; else bad "tag-guard no answer: rc=$rc $out"; fi
 rc=0; out=$(tg 'HTTP/2.0 200 OK\r\n\r\nnot-a-sha\n' 0) || rc=$?; if [ $rc != 0 ]; then ok "refused: a 200 that does not name a commit"; else bad "tag-guard garbage: $out"; fi
 
