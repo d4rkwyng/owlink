@@ -164,10 +164,14 @@ cmd_notes() {
 }
 
 # OUT must be empty (or not exist yet): never wipe a directory that holds something.
+# A directory we can't list is refused, not taken for empty: `ls -A` on one with no read
+# permission printed nothing, and cp could still overwrite a file in it by name (astra-666).
 require_empty_out() {
-    local out=$1
+    local out=$1 first
     mkdir -p "$out" || fail "could not create $out"
-    [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
+    { [ -r "$out" ] && [ -x "$out" ]; } || fail "$out is not readable and searchable, so it can't be checked as empty"
+    first=$(find "$out" -mindepth 1 -print -quit) || fail "could not list $out, so it can't be checked as empty"
+    [ -z "$first" ] || fail "$out is not empty"
 }
 
 cmd_stage() {

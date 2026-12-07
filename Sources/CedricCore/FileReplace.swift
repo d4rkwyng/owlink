@@ -609,10 +609,11 @@ public enum FileReplace {
 
 /// When the Find in Files Folder field may be changed from outside the panel.
 public enum ReplaceFolderPolicy {
-    /// Not while a replace preview is up or its write runs: the plan's root is
-    /// the folder it was made from, and Replace All writes there (astra-180).
-    public static func mayChangeFolder(previewing: Bool, replacing: Bool) -> Bool {
-        !previewing && !replacing
+    /// Not while a replace preview is being prepared, is up or its write
+    /// runs: the plan's root is the folder it was made from, and Replace All
+    /// writes there (astra-180; while preparing, astra-665).
+    public static func mayChangeFolder(previewing: Bool, planning: Bool, replacing: Bool) -> Bool {
+        !previewing && !planning && !replacing
     }
 }
 
