@@ -62,12 +62,14 @@ def main():
     i = data.rfind(b"<!-- sparkle-signatures:")
     if i < 0:
         die("the feed has no sparkle-signatures comment (not feed-signed)")
-    body, tail = data[:i], data[i:].decode("utf-8", "replace")
-    m = re.fullmatch(r"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength: ([0-9]+)\n-->\s*", tail)
+    # Match the tail as BYTES: sign_update writes "-->" and one "\n", and nothing else may follow
+    # (a str match let \s take Unicode whitespace such as U+00A0, which the signed part never covers).
+    body, tail = data[:i], data[i:]
+    m = re.fullmatch(rb"<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength: ([0-9]+)\n-->\n?", tail)
     if not m:
         die("the signature comment is not in Sparkle's form")
     if int(m.group(2)) != len(body):
-        die(f"the signature covers {m.group(2)} bytes, the feed's signed part is {len(body)}")
+        die(f"the signature covers {m.group(2).decode()} bytes, the feed's signed part is {len(body)}")
     ossl = find_openssl()
     if not ed_verify(ossl, pub, body, base64.b64decode(m.group(1))):
         die("the feed's signature does NOT verify with the committed public key (SUPublicEDKey)")
