@@ -113,12 +113,27 @@ import CedricCore
 
     // MARK: astra-572
 
+    /// Wraps the real provider and keeps what `requestHints` threw (the plain `hints(for:)` swallows it).
+    private final class ErrorRecordingProvider: OwlHintProvider, @unchecked Sendable {
+        let inner: LocalModelHintProvider
+        private let lock = NSLock()
+        private var seen: [Error] = []
+        init(_ inner: LocalModelHintProvider) { self.inner = inner }
+        var name: String { inner.name }
+        var errors: [Error] { lock.withLock { seen } }
+        func hints(for context: OwlContext) async -> [OwlHint] {
+            do { return try await inner.requestHints(for: context) }
+            catch { lock.withLock { seen.append(error) }; return [] }
+        }
+    }
+
     private final class Rig: @unchecked Sendable {
         let clock = FakeClock()
         let power = FakePower()
         let send = AutomaticSend()
         let server = StubServer()
         let scheduler: OwlScheduler
+        let recorder: ErrorRecordingProvider
         enum DuringFirstPost { case nothing, quietBegins, quietBeginsAndEnds }
 
         init(_ during: DuringFirstPost) {
@@ -133,8 +148,8 @@ import CedricCore
                 return .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
             }
             let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
-            let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
-            scheduler = OwlScheduler(provider: provider, config: .init(), clock: clock, power: power,
+            recorder = ErrorRecordingProvider(LocalModelHintProvider(client: client, model: "m", clock: clock))
+            scheduler = OwlScheduler(provider: recorder, config: .init(), clock: clock, power: power,
                                      sendAllowed: { send.allowed(for: $0) }, quietEpoch: { send.quietEpoch }, deliver: { _, _ in })
         }
     }
@@ -164,6 +179,12 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 150_000_000)
         let posts = rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count
         #expect(posts == 1, "Quiet began and ended during the first POST: \(posts) POSTs reached the server")
+        // The original 400 surfaces: the request failed with it, and nothing else.
+        _ = await eventually { !rig.recorder.errors.isEmpty }
+        let errs = rig.recorder.errors
+        #expect(errs.count == 1, "thrown errors: \(errs)")
+        if case LocalAIError.http(let code)? = errs.first { #expect(code == 400) }
+        else { Issue.record("expected LocalAIError.http(400), got \(errs)") }
         #expect(rig.send.allowed(), "Resume Hints: the plain gate says yes again")
         #expect(rig.send.quietEpoch == 1)
     }
