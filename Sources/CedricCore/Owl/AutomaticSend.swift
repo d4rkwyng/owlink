@@ -74,7 +74,10 @@ public final class AutomaticSend: @unchecked Sendable {
     /// (`Grammar.checkWithAI`) builds its closure here, so a test can run it.
     public func sendGate(userAsked: Bool, document: UUID) -> (@Sendable () -> Bool)? {
         if userAsked { return nil }
-        let gate: @Sendable () -> Bool = { [self] in grammarAllowed(for: document) }
+        // The pass awaits masking and model discovery after this; a Quiet that began (and may have
+        // ended again) since the gate was built could have had the captured text deleted.
+        let began = quietEpoch
+        let gate: @Sendable () -> Bool = { [self] in quietEpoch == began && grammarAllowed(for: document) }
         return gate
     }
 
