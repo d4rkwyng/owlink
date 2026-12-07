@@ -17,8 +17,12 @@ else
         if [ $covered = 1 ]; then echo "ok   generator path ../$top is covered"; else echo "FAIL generator path ../$top is neither a trigger nor excluded"; drift=1; fi
     done
 fi
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-cd "$tmp" && git init -q -b main && git config user.email t@t && git config user.name t
+# Fail closed: with no usable temp dir, `cd ""` would stay in the caller's checkout and the
+# git init/commit/update-ref below would run there (astra-202).
+tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not touching the current directory"; exit 1; }
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" || { echo "FAIL cd $tmp failed"; exit 1; }
+git init -q -b main && git config user.email t@t && git config user.name t
 mkdir -p docs ios/Owlink Sources/CedricCore Tests/CedricCoreTests Scripts
 for f in docs/a.md ios/Owlink/A.swift Sources/CedricCore/A.swift Tests/CedricCoreTests/A.swift Scripts/a.sh; do echo 0 > "$f"; done
 git add -A && git commit -q -m base && git update-ref refs/remotes/origin/main HEAD
@@ -47,6 +51,19 @@ out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "AC-07 non-AS
 git checkout -q -B work origin/main
 printf 'x\n' > "docs/caf$(printf '\303\251').md"; git add -A; git commit -q -m nonascii-docs
 out="$(ios_tests_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "non-ASCII file under docs/ -> not-needed"
+# astra-171 (ios_coreai_needed): the Core/AI trigger must also see non-ASCII names.
+git checkout -q -B work origin/main
+printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii-ios
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "astra-171 Core/AI: non-ASCII file under ios/ -> needed"
+git checkout -q -B work origin/main
+mkdir -p "Tests/CedricCoreTests"; printf 'x\n' > "Tests/CedricCoreTests/caf$(printf '\303\251')Tests.swift"; git add -A; git commit -q -m nonascii-tests
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "astra-171 Core/AI: non-ASCII file under Tests/ -> needed"
+git checkout -q -B work origin/main
+printf 'x\n' > "docs/caf$(printf '\303\251').md"; git add -A; git commit -q -m nonascii-docs2
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "Core/AI: non-ASCII file under docs/ only -> not-needed"
+git checkout -q -B work origin/main
+git mv ios/Owlink/A.swift docs/moved-B.swift; git commit -q -m rename-out2
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "Core/AI: rename out of ios/ -> needed"
 # AJ-05: a pure rename out of ios/ (default detection lists only the destination).
 git checkout -q -B work origin/main
 git mv ios/Owlink/A.swift docs/moved-A.swift; git commit -q -m rename-out

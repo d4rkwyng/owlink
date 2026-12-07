@@ -32,7 +32,8 @@ pass=0; failed=0
 ok() { echo "PASS $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL $*"; failed=$((failed + 1)); }
 
-W=$(mktemp -d)
+# Fail closed: an empty $W would turn "$W/x" into "/x" (astra-202 family).
+W=$(mktemp -d) && [ -n "$W" ] && [ -d "$W" ] || { echo "FAIL mktemp -d failed; not continuing (astra-202 family)"; exit 1; }
 trap 'rm -rf "$W"' EXIT
 FEED=https://updates.example.invalid/owlink/appcast.xml
 DL='https://downloads.example.invalid/v{version}/Owlink-{version}.zip'
