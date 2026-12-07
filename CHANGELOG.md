@@ -4,7 +4,7 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
-## [Unreleased]
+## [0.7.2] - 2026-12-07
 
 ### Fixed
 - **On the Mac, turning off "Check grammar in prose" now stops an automatic AI grammar check that is already under way.** The setting was read when the check started but not again when the request went out, so in 0.7.1 and earlier, if you turned it off while the check was still getting ready (waiting on your AI server's list of models), the prose was sent to your AI server anyway. The check now reads the setting again just before it sends.
