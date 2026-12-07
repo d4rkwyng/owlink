@@ -21,6 +21,7 @@ public final class AutomaticSend: @unchecked Sendable {
     private let lock = NSLock()
     private let clock: () -> Date
     private var quietEnd: Date?
+    private var epoch = 0
     private var grammarNever = false
     private var hintsOff = Set<UUID>()
     private var automaticOn = true
@@ -31,7 +32,17 @@ public final class AutomaticSend: @unchecked Sendable {
         self.clock = clock
     }
 
-    public func setQuiet(until date: Date?) { lock.withLock { quietEnd = date } }
+    public func setQuiet(until date: Date?) {
+        lock.withLock {
+            quietEnd = date
+            if date != nil { epoch += 1 }
+        }
+    }
+
+    /// Counts the times Quiet began. A request captures it when it starts; a later retry that sees
+    /// a different value knows Quiet began (and may have ended again) in between, so the gate
+    /// answering yes right now is not enough: text may have been deleted during that Quiet.
+    public var quietEpoch: Int { lock.withLock { epoch } }
 
     /// When Quiet ends (nil: not set). The one place Quiet is kept.
     public var quietUntil: Date? { lock.withLock { quietEnd } }

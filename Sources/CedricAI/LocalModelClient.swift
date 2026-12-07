@@ -423,8 +423,8 @@ public struct LocalModelClient: Sendable {
             let start = clock.now
             do {
                 return try await chatOnce(pin.apply(withSchema), start: start, clock: clock)
-            } catch LocalAIError.http(400) where plain != nil && SendGate.allowed() {
-                // Asked again: Quiet, Never or automatic-off may have begun since the first POST.
+            } catch LocalAIError.http(400) where plain != nil && SendGate.mayRetry() {
+                // Asked again: Quiet, Never or automatic-off may have begun since the first POST, and Quiet may have begun and ended.
                 return try await chatOnce(pin.apply(plain!), start: start, clock: clock)
             }
         }

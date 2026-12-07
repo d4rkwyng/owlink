@@ -119,15 +119,15 @@ import CedricCore
         let send = AutomaticSend()
         let server = StubServer()
         let scheduler: OwlScheduler
-        let flipQuietOnFirstRequest: Bool
+        enum DuringFirstPost { case nothing, quietBegins, quietBeginsAndEnds }
 
-        init(flipQuietOnFirstRequest: Bool) {
-            self.flipQuietOnFirstRequest = flipQuietOnFirstRequest
+        init(_ during: DuringFirstPost) {
             let send = self.send
             server.route("/v1/chat/completions") { _, body in
                 let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
                 if obj?["response_format"] != nil {
-                    if flipQuietOnFirstRequest { send.setQuiet(until: Date().addingTimeInterval(3600)) }
+                    if during != .nothing { send.setQuiet(until: Date().addingTimeInterval(3600)) }
+                    if during == .quietBeginsAndEnds { send.setQuiet(until: nil) }   // Resume Hints
                     return .init(status: 400, body: Data())
                 }
                 return .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
@@ -135,14 +135,14 @@ import CedricCore
             let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
             let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
             scheduler = OwlScheduler(provider: provider, config: .init(), clock: clock, power: power,
-                                     sendAllowed: { send.allowed(for: $0) }, deliver: { _, _ in })
+                                     sendAllowed: { send.allowed(for: $0) }, quietEpoch: { send.quietEpoch }, deliver: { _, _ in })
         }
     }
 
-    /// FIX: Quiet begins while the first POST is in flight; that POST gets a 400. The retry
+    /// GUARD (existing behaviour): Quiet begins while the first POST is in flight; that POST gets a 400. The retry
     /// without the schema must not go out.
     @Test(.timeLimit(.minutes(1))) func quietBeginningDuringTheFirstPostStopsThe400Retry() async throws {
-        let rig = Rig(flipQuietOnFirstRequest: true)
+        let rig = Rig(.quietBegins)
         await rig.scheduler.contextChanged(context(gen: 1))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
         rig.clock.advance(5)
@@ -152,9 +152,25 @@ import CedricCore
         #expect(posts == 1, "Quiet began after the first POST: \(posts) POSTs reached the server")
     }
 
+    /// FIX (astra-625): Quiet begins AND ends (Resume Hints) while the first POST is in flight; the
+    /// gate says yes again by retry time, but the text may have been deleted during Quiet. The retry
+    /// must not go out, and the original 400 is what surfaces (nothing is delivered).
+    @Test(.timeLimit(.minutes(1))) func quietBeginningAndEndingDuringTheFirstPostStopsThe400Retry() async throws {
+        let rig = Rig(.quietBeginsAndEnds)
+        await rig.scheduler.contextChanged(context(gen: 1))
+        _ = await eventually { rig.clock.pendingSleepers >= 1 }
+        rig.clock.advance(5)
+        _ = await eventually { rig.server.recorded.count >= 1 }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let posts = rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count
+        #expect(posts == 1, "Quiet began and ended during the first POST: \(posts) POSTs reached the server")
+        #expect(rig.send.allowed(), "Resume Hints: the plain gate says yes again")
+        #expect(rig.send.quietEpoch == 1)
+    }
+
     /// GUARD: with Quiet still off the 400 retry still goes out (the schema fallback works).
     @Test(.timeLimit(.minutes(1))) func the400RetryStillGoesOutWhenNothingSaysNo() async throws {
-        let rig = Rig(flipQuietOnFirstRequest: false)
+        let rig = Rig(.nothing)
         await rig.scheduler.contextChanged(context(gen: 1))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
         rig.clock.advance(5)

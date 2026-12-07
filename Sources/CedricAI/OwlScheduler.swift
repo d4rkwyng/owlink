@@ -117,6 +117,8 @@ public actor OwlScheduler {
     /// May this document be sent on its own now? (`AutomaticSend.allowed`.)
     /// Read when a request is about to go out. Not consulted for `checkNow`.
     let sendAllowed: @Sendable (UUID) -> Bool
+    /// How many times Quiet has begun (`AutomaticSend.quietEpoch`). A request captures it when it starts.
+    let quietEpoch: @Sendable () -> Int
 
     var docs: [UUID: Doc] = [:]
     /// Documents in large mode: ignored until unmarked.
@@ -134,6 +136,7 @@ public actor OwlScheduler {
                 onOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
                 sendAllowed: @escaping @Sendable (UUID) -> Bool,
+                quietEpoch: @escaping @Sendable () -> Int = { 0 },
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config
@@ -142,6 +145,7 @@ public actor OwlScheduler {
         self.onOutcome = onOutcome
         self.onStart = onStart
         self.sendAllowed = sendAllowed
+        self.quietEpoch = quietEpoch
         self.deliver = deliver
     }
 
@@ -384,13 +388,18 @@ public actor OwlScheduler {
         // An automatic request carries its gate, so a retry inside the provider asks it again.
         let sendAllowed = self.sendAllowed
         var gate: (@Sendable () -> Bool)?
-        if !userAsked { gate = { sendAllowed(id) } }
-        doc.inflight = SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
+        var same: (@Sendable () -> Bool)?
+        if !userAsked {
+            gate = { sendAllowed(id) }
+            let epochNow = quietEpoch, began = quietEpoch()
+            same = { epochNow() == began }
+        }
+        doc.inflight = SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
                 let result = await Self.race(provider: provider, context: context, clock: clock, timeout: timeout)
                 await self?.finish(context, result)
             }
-        } }
+        } } }
         docs[id] = doc
     }
 

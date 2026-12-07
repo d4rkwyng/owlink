@@ -9,6 +9,14 @@ import Foundation
 public enum SendGate {
     @TaskLocal public static var current: (@Sendable () -> Bool)?
 
+    /// True while Quiet has not begun again since the request started (`AutomaticSend.quietEpoch`
+    /// unchanged). nil: nothing to compare.
+    @TaskLocal public static var sameQuiet: (@Sendable () -> Bool)?
+
     /// True when there is no gate, or the gate says yes right now.
     public static func allowed() -> Bool { current?() ?? true }
+
+    /// The schema-less retry may go out: the gate says yes now AND no Quiet began since the
+    /// request started (Quiet that began and ended meanwhile may have had text deleted).
+    public static func mayRetry() -> Bool { allowed() && (sameQuiet?() ?? true) }
 }

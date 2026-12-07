@@ -143,6 +143,7 @@ public final class LocalAIOwlBridge {
                 Task { @MainActor in self?.setThinking(ctx.documentID, true, token: token) }
             },
             sendAllowed: sendAllowed,
+            quietEpoch: { gate.quietEpoch },
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }
