@@ -129,7 +129,15 @@ extension AppDelegate {
                 let name = st.untitledName ?? st.path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "Untitled")
                 let older = closedTabs.contains { !closedTabsPassedOver.contains($0.id) }
                     ? " " + String(localized: "Reopen Closed Tab again brings back the tab closed before it.") : ""
-                noteRecoveryProblem(String(localized: "Owlink couldn’t read the unsaved text of “\(name)” (\(why)), so it didn’t reopen it. It is kept as \(store.bufferURL(st.id).path) and stays in File › Reopen Closed Tab.") + older)
+                noteRecoveryProblem(String(localized: "Owlink couldn’t read the unsaved text of “\(name)” (\(why)), so it didn’t reopen it. It is kept as \(store.bufferURL(st.id).path) and stays in File › Reopen Closed Tab.") + older,
+                                   buttons: read == .missing ? [(String(localized: "Remove from Reopen list"), { [weak self] in
+                                       // Only this entry leaves the list; no buffer file is touched, nothing expires (astra-614).
+                                       guard let self else { return }
+                                       self.closedTabs = ClosedTabRestore.removeEntry(st.id, from: self.closedTabs).remaining
+                                       self.closedTabsPassedOver.remove(st.id)
+                                       self.dropClosedText(st.id)
+                                       self.saveSession()
+                                   })] : [])
                 NSSound.beep()
                 return
             }

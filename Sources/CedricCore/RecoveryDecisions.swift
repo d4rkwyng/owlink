@@ -134,6 +134,19 @@ extension ClosedTabRestore {
         case holdAndKeepEntry(why: String)
     }
 
+    /// "Remove from Reopen list" on the notice for a held closed tab (astra-614):
+    /// only that entry leaves the list; no buffer file is touched (it stays held,
+    /// and normal pruning deals with it if it ever comes back). Never timed.
+    public struct EntryRemoval: Equatable, Sendable {
+        public let remaining: [SessionTab]
+        /// Always false: removing an entry never deletes a buffer file.
+        public let deletesBufferFile: Bool
+    }
+
+    public static func removeEntry(_ id: UUID, from closed: [SessionTab]) -> EntryRemoval {
+        EntryRemoval(remaining: closed.filter { $0.id != id }, deletesBufferFile: false)
+    }
+
     public static func action(forBufferRead r: SessionStore.BufferRead) -> BufferAction {
         switch r {
         case .text(let t): return .reopen(t)

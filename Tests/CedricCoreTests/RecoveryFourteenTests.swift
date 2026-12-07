@@ -165,3 +165,36 @@ import Testing
         #expect(relaunch.readBuffer(tab.id) == "B's text")
     }
 }
+
+/// astra-614: "Remove from Reopen list" on a held closed tab's notice.
+@Suite struct RemoveHeldEntryTests {
+    private let fm = FileManager.default
+
+    @Test func fixRemovingAnEntryDropsOnlyItAndTouchesNoFile() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let store = SessionStore(directory: dir)
+        var held = SessionTab(path: "/tmp/A.txt", hasBuffer: true)
+        held.closed = Date()
+        var other = SessionTab(path: "/tmp/B.txt", hasBuffer: true)
+        other.closed = Date()
+        try store.writeBuffer(held.id, text: "draft", open: false)
+        store.holdBuffer(held.id)
+
+        let r = ClosedTabRestore.removeEntry(held.id, from: [held, other])
+        #expect(r.remaining.map(\.id) == [other.id])
+        #expect(!r.deletesBufferFile)
+        // A buffer file at that path is untouched, and pruning keeps it while held.
+        store.pruneBuffers(keeping: Set(r.remaining.map(\.id)))
+        #expect(store.readBuffer(held.id) == "draft")
+    }
+
+    @Test func guardWithoutTheActionTheEntryStays() {
+        var held = SessionTab(path: "/tmp/A.txt", hasBuffer: true)
+        held.closed = Date()
+        // A different id (or no action at all): the list is as it was.
+        let r = ClosedTabRestore.removeEntry(UUID(), from: [held])
+        #expect(r.remaining.map(\.id) == [held.id])
+        #expect(!r.deletesBufferFile)
+    }
+}
