@@ -69,8 +69,8 @@ run --first-test-limit 6 2 -- bash -c "sleep 4; echo \"Test Suite 'All tests' st
 check "10 4 s silence before any test line, first-limit 6 -> no fire, exit 0" "$r"
 
 run --first-test-limit 6 2 -- bash -c "echo \"Test Suite 'All tests' started\"; sleep 30"
-{ [ "$rc" = 1 ] && [ "$secs" -le 5 ] && case "$out" in *"::error::"*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc secs=$secs"
-check "11 silence after Test Suite started -> short limit fires (${secs}s)" "$r"
+{ [ "$rc" = 1 ] && [ "$secs" -le 5 ] && case "$out" in *"::error::"*"after Test Suite 'All tests' started"*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc secs=$secs"
+check "11 silence after Test Suite started -> short limit fires, names the suite line (${secs}s)" "$r"
 
 run --first-test-limit 6 2 -- bash -c 'echo "◇ Test foo() started."; sleep 30'
 { [ "$rc" = 1 ] && [ "$secs" -le 5 ] && case "$out" in *"after ◇ Test foo() started."*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc secs=$secs"

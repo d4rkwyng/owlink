@@ -79,7 +79,10 @@ my ($status, $reaped) = (undef, 0);
 sub emit {   # one full line
     my ($l) = @_;
     push @ring, $l; shift @ring if @ring > 40;
-    $seen = 1 if $l =~ /Test Suite '.*' started/ || $l =~ /Test run started/;
+    if ($l =~ /Test Suite '.*' started/ || $l =~ /Test run started/) {
+        $seen = 1;
+        $last_started = $l if $last_started eq '(none)';   # a suite line names the stall when no test has started yet
+    }
     if ($l =~ /Test Case '.*' started/ || $l =~ /\xE2\x97\x87 Test .* started/) {
         $seen = 1; $last_started = $l;
     } elsif ($l =~ /Test Case '.*' passed/ || $l =~ /\xE2\x9C\x94 Test .* passed/) {
