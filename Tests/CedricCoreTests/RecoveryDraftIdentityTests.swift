@@ -62,7 +62,7 @@ import Testing
     // MARK: identity (astra-421, astra-551)
 
     /// FIX: the draft's file moved and another file now sits at the old path:
-    /// the record is not offered for that file, and stays.
+    /// the record is not offered for that file, and is set aside (kept as a foreign- file).
     @Test func draftIsNotOfferedForADifferentFileAtTheOldPath() throws {
         let a = dir.appendingPathComponent("notes.txt")
         try Data("A text".utf8).write(to: a)
@@ -74,7 +74,7 @@ import Testing
         try Data("B text".utf8).write(to: a)
         #expect(r.fileMatch(for: a) == .different)
         #expect(s.pending(for: a, documentModified: nil) == nil, "no Restore into the other file")
-        #expect(s.read(documentPath: r.documentPath) != nil, "the draft is kept")
+        #expect(s.read(documentPath: r.documentPath) == nil, "set aside, no longer under the path key")
     }
 
     /// GUARD: the same file (still at its path) gets its draft.
