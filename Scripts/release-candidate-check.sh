@@ -284,6 +284,29 @@ for mode in 000 300; do
         ok "stage: an OUT with mode $mode (unlistable) is refused and its release-notes.md is untouched"
     else bad "stage unlistable OUT mode $mode: rc=$rc notes=[$(cat "$T/stg/release-notes.md" 2>/dev/null)] out=[$out]"; fi
 done
+# an OUT that is a symlink is refused (astra-681): `find "$out" -mindepth 1` does not follow a symlinked start
+# path, so a link to an occupied directory looked empty and cp / gh run download wrote through it; a dangling
+# link must not be created through either. Both for stage and for attach (and VERIFY_ONLY attach).
+for kind in occupied dangling; do
+    for cmd in stage attach attach-vo; do
+        reset; rm -rf "$T/stg" "$T/real"; mkdir -p "$T/real"; echo precious > "$T/real/release-notes.md"
+        [ $kind = occupied ] && target="$T/real" || { target="$T/nowhere"; rm -rf "$T/nowhere"; }
+        link="$T/stg"; [ $cmd = stage ] || link="$T/out"
+        ln -s "$target" "$link"; rc=0
+        case $cmd in
+            stage) out=$("$RC" stage "$T/dist" "$T/stg" $V $SHA "$STAMP" $RUN 2>&1) || rc=$? ;;
+            attach) out=$(attach $RUN) || rc=$? ;;
+            attach-vo) out=$(VERIFY_ONLY=1 attach $RUN) || rc=$? ;;
+        esac
+        untouched=1
+        [ "$(cat "$T/real/release-notes.md")" = precious ] && [ "$(ls -A "$T/real" | wc -l | tr -d ' ')" = 1 ] || untouched=0
+        [ $kind = dangling ] && [ -e "$T/nowhere" ] && untouched=0
+        if [ $rc != 0 ] && grep -qF "is a symlink" <<<"$out" && [ $untouched = 1 ] && ! grep -q "^run download" "$T/calls"; then
+            ok "$cmd: an OUT that is a symlink ($kind target) is refused before any write and the target is untouched"
+        else bad "$cmd symlinked OUT ($kind): rc=$rc untouched=$untouched real=[$(ls -A "$T/real" | tr '\n' ' ')] out=[$out]"; fi
+        rm -f "$link"
+    done
+done
 reset; mkdir -p "$T/out"; rc=0; out=$(attach $RUN) || rc=$?
 if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: an existing EMPTY OUT works"; else bad "attach into empty OUT: rc=$rc $out"; fi
 reset; rc=0; out=$(attach $RUN) || rc=$?
