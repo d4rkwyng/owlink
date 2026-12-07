@@ -387,12 +387,12 @@ public actor OwlScheduler {
         let provider = self.provider, clock = self.clock, timeout = config.timeout
         // An automatic request carries its gate, so a retry inside the provider asks it again.
         let sendAllowed = self.sendAllowed
-        var gate: (@Sendable () -> Bool)?
-        var same: (@Sendable () -> Bool)?
+        var gate: SendGate.Check?
+        var same: SendGate.Check?
         if !userAsked {
-            gate = { sendAllowed(id) }
+            gate = SendGate.Check { sendAllowed(id) }
             let epochNow = quietEpoch, began = quietEpoch()
-            same = { epochNow() == began }
+            same = SendGate.Check { epochNow() == began }
         }
         doc.inflight = SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
