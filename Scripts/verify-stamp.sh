@@ -14,9 +14,14 @@ if [ "$now" != "$sha" ]; then
     echo "verify-stamp.sh: HEAD moved during the run ($sha -> $now). No stamp written. Rerun Scripts/verify.sh and leave the work tree alone while it runs." >&2
     exit 1
 fi
-if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+# A failed git status (a corrupt index) is not a clean tree (astra-483).
+if ! porcelain="$(git status --porcelain --untracked-files=normal)"; then
+    echo "verify-stamp.sh: git status failed, so the tree cannot be shown clean. No stamp written." >&2
+    exit 1
+fi
+if [ -n "$porcelain" ]; then
     echo "verify-stamp.sh: work tree changed during the run. No stamp written. Rerun Scripts/verify.sh and leave the work tree alone while it runs." >&2
-    git status --porcelain >&2
+    echo "$porcelain" >&2
     exit 1
 fi
 

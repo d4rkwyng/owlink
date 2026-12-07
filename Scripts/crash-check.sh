@@ -140,7 +140,11 @@ child() {
 
 if [ "${1:-}" = "--self-test-paths" ]; then
     # A scratch folder; a decoy plays the real session. Nothing is launched.
-    X=$(physical "$(mktemp -d)")
+    # Fail closed: `physical ""` is the CURRENT directory (this script has cd'd to the repo root), so a
+    # failed mktemp -d here made X the checkout and the EXIT trap below rm -rf it (astra-202 family).
+    X0=$(mktemp -d) && [ -n "$X0" ] && [ -d "$X0" ] || { echo "crash-check: mktemp -d failed; not continuing" >&2; exit 1; }
+    X=$(physical "$X0")
+    [ -n "$X" ] && [ "$X" != "$(physical .)" ] || { echo "crash-check: scratch folder is empty or the current directory; not continuing" >&2; exit 1; }
     trap 'rm -rf "$X"' EXIT
     REAL_SESSION="$X/decoy-session"; mkdir -m 700 "$REAL_SESSION" "$REAL_SESSION/inner"
     W=""; WP=""; ROOT_ID=""
