@@ -206,6 +206,14 @@ public struct SpellStepper: Sendable {
         if anchor >= end { anchor += delta } else if anchor > loc { anchor = loc }
     }
 
+    /// The whole text was replaced (a reload, an encoding reopen): nothing found so far fits it.
+    public mutating func textReplaced() {
+        pending = []
+        current = nil
+        unscanned = []
+        changeAll = [:]
+    }
+
     /// "N of M": the current word's number and how many there are so far
     /// (`final` once the whole document has been scanned).
     public var progress: (index: Int, total: Int, final: Bool) {

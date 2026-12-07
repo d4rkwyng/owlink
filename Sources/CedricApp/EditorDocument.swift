@@ -79,6 +79,9 @@ final class EditorDocument {
 
     var isDirty: Bool { edited.isDirty }
     /// What ⌘S does on this tab's own file (CleanSave): a tab with nothing to save never writes.
+    func keepOverDiskAction(shown: DiskStamp?, now: DiskStamp?) -> KeepOverDisk.Action {
+        KeepOverDisk.action(edited: edited, shown: shown, now: now)
+    }
     func cleanSaveAction(fileExists: Bool, changedOnDisk: Bool) -> CleanSave.Action {
         CleanSave.action(edited: edited, hasFile: fileURL != nil, fileExists: fileExists, changedOnDisk: changedOnDisk)
     }
@@ -323,9 +326,9 @@ final class EditorDocument {
         // Backstop for every save path: the text of a tab holding a binary file is not its content,
         // whether the tab knows it (`saveBlockedAsBinary`) or the file on disk shows it.
         do {
-            try BinaryHeldPolicy.guardSave(binaryBlocksSave: saveBlockedAsBinary)
-            try BinaryHeldPolicy.guardOverwrite(of: url, tabFile: fileURL, confirmedReplace: confirmedReplace,
-                                                editingAllowed: binaryEditingAllowed, tabIsBinaryPlist: isBinaryPlist)
+            try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: fileURL, binaryBlocksSave: saveBlockedAsBinary,
+                                                  confirmedReplace: confirmedReplace, editingAllowed: binaryEditingAllowed,
+                                                  tabIsBinaryPlist: isBinaryPlist)
         } catch {
             FileHandle.standardError.write(Data("save: refused to write the text of a binary file over \(url.lastPathComponent)\n".utf8))
             throw error

@@ -415,15 +415,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 refuseURL("untitled= isn’t the cedric script’s temp file: \(tmp)")
                 return
             }
-            if let d = TextCodec.decode(data, as: nil) {
+            let decoded = TextCodec.decode(data, as: nil)
+            if let d = decoded {
                 let doc = newDocument()
                 doc.apply(d)
                 doc.languageChoice = .untitled(content: d.text)
                 makeTab(doc, text: d.text)
                 doc.markDirtyFromSession()
                 tabs.last?.updateTitle()
+            } else {
+                // The temp copy is the only copy for a one-shot producer: keep it and say where.
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                a.messageText = String(localized: "Owlink couldn’t read the text piped to it.")
+                a.informativeText = String(localized: "It isn’t valid in any encoding Owlink detects. The data is kept at \(h.url.path); open it with File › Open or Open as Hex.")
+                a.runModal()
             }
-            CLIHandoff.remove(h)
+            if CLIHandoff.removesStdinTempFile(tabTookText: decoded != nil) { CLIHandoff.remove(h) }
         }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -942,7 +950,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// No leading save while restored tabs wait to be built (a save builds
     /// them all at once: AppDelegate.finishRestore) nor before the first
     /// frame (then right after it), and not with a large document unsaved,
-    /// whose whole text each save copies: those keep the trailing 1.5 s.
+    /// whose whole text each save copies: those keep the trailing 1.5 s. A large
+    /// tab whose text is already in its buffer doesn't count (a save skips it),
+    /// so typing in another tab keeps its periodic saves (SessionSaveTiming).
     /// Per change: two timer checks; the large-document test (cached
     /// flags) only when no leading save is armed.
     func scheduleSessionSave() {
@@ -951,7 +961,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MainActor.assumeIsolated { _ = self?.saveSession(sync: false) }
         }
         guard leadingSaveTimer?.isValid != true, !leadingSaveAfterFirstFrame, pendingRestore.isEmpty,
-              !tabs.contains(where: { $0.isLargeDocument && $0.doc.isDirty }) else { return }
+              SessionSaveTiming.allowsLeadingSave(tabs: tabs.map {
+                  .init(isLarge: $0.isLargeDocument, isDirty: $0.doc.isDirty, writtenCurrent: $0.doc.sessionChangeCount == $0.doc.changeCount)
+              }) else { return }
         if AfterFirstFrame.passed {
             let wait = max(0.02, lastSessionSave + Self.sessionSaveDelay - ProcessInfo.processInfo.systemUptime)
             leadingSaveTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
@@ -1110,8 +1122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Closed tabs whose text couldn't be written when they closed: on
         // every save until it is (not only at quit).
         var memoryOnly: [(UUID, String, Int, Int?)] = []
+        keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))
         for c in closedTabs where c.hasBuffer {
-            keep.insert(c.id)
             if let text = closedTexts[c.id] {
                 sessionWriteSequence += 1
                 memoryOnly.append((c.id, text, sessionWriteSequence, closedTextRevision[c.id]))

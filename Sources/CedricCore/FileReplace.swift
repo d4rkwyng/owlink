@@ -536,6 +536,17 @@ public enum FileReplace {
     /// The suffix of `atomicWrite`'s temp files: `.<name>.owlink-XXXXXX`.
     static let tempMarker = ".owlink-"
 
+    /// The owner record: an extended attribute `atomicWrite` puts on its temp
+    /// file as soon as it is made and takes off just before the rename (so a
+    /// written file never carries it). The sweep removes only files with it.
+    static let ownerAttribute = "com.owlink.replace-temp"
+
+    static func hasOwnerRecord(_ path: String) -> Bool {
+        var buf = [UInt8](repeating: 0, count: 8)
+        let n = getxattr(path, ownerAttribute, &buf, buf.count, 0, XATTR_NOFOLLOW)
+        return n == 1 && buf[0] == 0x31
+    }
+
     /// Removes temp files a crashed or killed write left next to `urls`
     /// (`.<name>.owlink-XXXXXX` for one of those names, a regular file
     /// owned by this user, over a minute old). One listing per folder.
@@ -557,6 +568,9 @@ public enum FileReplace {
                 var st = stat()
                 guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_uid == getuid(),
                       now.timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > 60 else { continue }
+                // The name alone is not proof: a user's own `.<name>.owlink-backup` has the same
+                // shape. Only a file carrying the owner record `atomicWrite` set is ours.
+                guard hasOwnerRecord(path) else { continue }
                 unlink(path)
             }
         }
@@ -590,6 +604,15 @@ public enum FileReplace {
         guard dirfd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { close(dirfd) }
         try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, beforeRename: beforeRename)
+    }
+}
+
+/// When the Find in Files Folder field may be changed from outside the panel.
+public enum ReplaceFolderPolicy {
+    /// Not while a replace preview is up or its write runs: the plan's root is
+    /// the folder it was made from, and Replace All writes there (astra-180).
+    public static func mayChangeFolder(previewing: Bool, replacing: Bool) -> Bool {
+        !previewing && !replacing
     }
 }
 
@@ -665,6 +688,8 @@ enum TreeWrite {
             if fd >= 0 || errno != EEXIST { break }
         }
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        func markOwned() { _ = fsetxattr(fd, FileReplace.ownerAttribute, "1", 1, 0, 0) }
+        markOwned()
         var ok = data.withUnsafeBytes { buf -> Bool in
             var off = 0
             while off < buf.count {
@@ -679,16 +704,20 @@ enum TreeWrite {
             // ACL and xattrs from the file being replaced (not COPYFILE_STAT:
             // that copies the old dates too); then the mode exactly.
             _ = fcopyfile(src, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
+            markOwned()
             ok = fchmod(fd, mode) == 0
         }
-        close(fd)
+        // The fd stays open until the owner record is off, just before the rename.
         if ok, let beforeRename {
-            do { try beforeRename() } catch { unlinkat(dirfd, tmp, 0); throw error }
+            do { try beforeRename() } catch { close(fd); unlinkat(dirfd, tmp, 0); throw error }
         }
         if ok, faccessat(dirfd, name, W_OK, AT_SYMLINK_NOFOLLOW) != 0 {
+            close(fd)
             unlinkat(dirfd, tmp, 0)
             throw ReadOnly()
         }
+        if ok { fremovexattr(fd, FileReplace.ownerAttribute, 0) }
+        close(fd)
         guard ok, renameat(dirfd, tmp, dirfd, name) == 0 else {
             unlinkat(dirfd, tmp, 0)
             throw CocoaError(.fileWriteUnknown)
@@ -817,7 +846,12 @@ public final class ReplaceUndoStore: @unchecked Sendable {
     /// operation is marked undone only when nothing is left to retry.
     /// Reads, hashes and writes files: call it off the main thread;
     /// `progress(done, total)` after each file.
-    public func undo(_ id: UUID, progress: (Int, Int) -> Void = { _, _ in }) -> UndoReport {
+    ///
+    /// `betweenWriteAndRename` is a test seam, as in `FileReplace.apply`: it
+    /// runs for each file after the restore's temp file is written and just
+    /// before the last look at the destination and the rename.
+    public func undo(_ id: UUID, progress: (Int, Int) -> Void = { _, _ in },
+                     betweenWriteAndRename: ((URL) -> Void)? = nil) -> UndoReport {
         var report = UndoReport()
         guard var m = manifest(id), !m.undone else { return report }
         let dir = root.appendingPathComponent(id.uuidString)
@@ -860,10 +894,28 @@ public final class ReplaceUndoStore: @unchecked Sendable {
                 continue
             }
             do {
+                // The hash above was taken before the temp file was written: look
+                // again right before the rename, so a save made in between is
+                // reported and left alone, not overwritten (fail closed).
                 try FileReplace.atomicWrite(original, to: url, mode: st.st_mode & 0o7777,
-                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) })
+                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) }) {
+                    betweenWriteAndRename?(url)
+                    var now = stat()
+                    guard lstat(e.path, &now) == 0, now.st_mode & S_IFMT == S_IFREG, now.st_nlink == 1,
+                          let bytes = try? Data(contentsOf: url),
+                          FileReplace.sha256(bytes).sha256Hex == e.writtenSHA256 else { throw TreeWrite.ChangedBeforeRename() }
+                }
                 m.entries[k].restored = true
                 report.restored.append(url)
+            } catch is TreeWrite.ChangedBeforeRename {
+                // Decided, like the check above: not ours any more. (Back to the
+                // original by itself: nothing to say.)
+                if let now = try? Data(contentsOf: url), FileReplace.sha256(now).sha256Hex == e.originalSHA256 {
+                    m.entries[k].restored = true
+                } else {
+                    skip(.changedSinceReplace)
+                    m.entries[k].restored = true
+                }
             } catch {
                 // Made read-only after the check above: the same report as there.
                 skip(error is TreeWrite.ReadOnly ? .readOnly : .unwritable)

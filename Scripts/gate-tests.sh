@@ -20,7 +20,7 @@ bad=0
 # silently dropping out of CI. The glob below only ADDS new ones.
 # REQUIRED tests are listed explicitly: a missing or renamed one fails (bash cannot open it) instead of
 # silently dropping out of CI. The glob below only ADDS new ones.
-tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check verify-ios-trigger-check prepush-hook-check verify-stamp-check gate-tests-check "
+tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check verify-ios-trigger-check prepush-hook-check verify-stamp-check mktemp-guard-check preview-copy-check perf-compare-check gate-tests-check "
 for f in "$here"/*-hook-check.sh "$here"/verify-*-check.sh; do
     [ -f "$f" ] || continue
     n="$(basename "$f" .sh)"

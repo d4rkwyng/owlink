@@ -5,8 +5,11 @@
 # stage in the stamp fails without its *_skip_approval= line and passes with it.
 set -u
 hook="$(cd "$(dirname "$0")/.." && pwd)/.githooks/pre-push"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-cd "$tmp" && git init -q && git config user.email t@t && git config user.name t
+# Fail closed: an empty temp dir would leave `cd ""` in the caller's checkout (astra-202 family).
+tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not continuing (astra-202 family)"; exit 1; }
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp" || { echo "FAIL cd $tmp failed"; exit 1; }
+git init -q && git config user.email t@t && git config user.name t
 git commit -q --allow-empty -m one && first=$(git rev-parse HEAD)
 git commit -q --allow-empty -m two && head=$(git rev-parse HEAD)
 common="$(git rev-parse --path-format=absolute --git-common-dir)"
