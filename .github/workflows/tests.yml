@@ -36,6 +36,9 @@ jobs:
       - name: Script tests (gate tests, pre-push hook, verify stamp)
         run: Scripts/gate-tests.sh
 
+      - name: Silence watchdog self-test (Scripts/ci)
+        run: Scripts/ci/silence-watchdog-selftest.sh
+
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
 
@@ -229,18 +232,24 @@ jobs:
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO
 
-      # Each test gets 300 s, then XCTest fails it and the run goes on.
+      # Each test gets 420 s, then XCTest fails it and the run goes on.
       # Without the allowance a hung test sits until the job is cancelled,
       # and the log has its "started" line and no result. The maximum is
-      # also 300 s, so a test cannot raise its own allowance past that. The
-      # longest healthy test seen in this job took about 160 s.
+      # also 420 s, so a test cannot raise its own allowance past that. The
+      # longest healthy XCTest seen in this job took about 140 s (x3).
       # -retry-tests-on-failure applies to XCTest only; Swift Testing failures
       # (the CedricAI/CedricCore suites) are not retried, so keep those tests
       # load-tolerant. Never put a comment inside the continued command below:
       # it ends the command there.
-      # The step has its own limit, under the job's: if the run still hangs
-      # past the per-test allowance (PR #96, 2026-12-03: no output for 40 min,
-      # job cancelled, no result bundle), the step fails and the retry list and
+      # The allowance does not cover a hang outside any test (a class setUp,
+      # the simulator, xcodebuild itself; PR #96, 2026-12-03: no output for
+      # 40 min, job cancelled, no result bundle). Scripts/ci/silence-watchdog.sh
+      # covers that: no output line for 600 s saves the last 40 lines and the
+      # simulator log to build/ios-watchdog (uploaded below), kills
+      # xcodebuild and fails the step, even if xcodebuild then exits 0. It
+      # never retries and can only fail. The longest healthy gap seen in the
+      # step is about 418 s (simulator start before the first test).
+      # The step has its own limit, under the job's; the retry list and
       # result-bundle upload below still run. The raw log is kept as an artifact.
       # Healthy runs of this step took 18-29 min (2026-12-03); the steps before
       # it about 9-15 min, so the job limit is 60.
@@ -248,6 +257,10 @@ jobs:
         timeout-minutes: 40
         run: |
           set -o pipefail
+          Scripts/ci/silence-watchdog.sh \
+            --evidence-dir build/ios-watchdog \
+            --evidence-cmd Scripts/ci/ios-sim-evidence.sh \
+            600 -- \
           xcodebuild test-without-building \
             -project ios/Owlink.xcodeproj -scheme Owlink \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
@@ -256,8 +269,8 @@ jobs:
             -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
             -retry-tests-on-failure -test-iterations 3 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 300 \
-            -maximum-test-execution-time-allowance 300 \
+            -default-test-execution-time-allowance 420 \
+            -maximum-test-execution-time-allowance 420 \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/ios-tests.log
 
       # Retries keep one slow runner from failing the job, but a test that
@@ -299,6 +312,15 @@ jobs:
           path: |
             build/ios-tests.xcresult
             build/ios-tests.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload watchdog evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ios-watchdog-evidence
+          path: build/ios-watchdog
           retention-days: 7
           if-no-files-found: ignore
 
