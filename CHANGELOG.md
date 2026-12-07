@@ -4,6 +4,10 @@ All notable changes to Owlink. The format follows [Keep a Changelog](https://kee
 and Owlink uses [semantic versioning](https://semver.org/). Each release's notes on GitHub
 are its section below (`Scripts/changelog-section.sh`).
 
+## [Unreleased]
+
+Merged since the last release; ships in the next update.
+
 ## [0.7.2] - 2026-12-07
 
 ### Fixed
