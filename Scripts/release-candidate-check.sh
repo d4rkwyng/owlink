@@ -10,7 +10,8 @@ RC=${RC:-$HERE/Scripts/release-candidate.sh}
 # No `set -e` here (each case reports and goes on), so a failed mktemp must stop the run: the cases
 # git-init and commit in $T, which would otherwise be the real checkout (mktemp-guard-check.sh).
 T=$(mktemp -d) && [ -n "$T" ] && [ -d "$T" ] || { echo "FAIL mktemp -d failed"; exit 1; }
-trap 'rm -rf "$T"' EXIT
+# chmod first: a case makes a directory unreadable (astra-666), and rm -rf could not empty it.
+trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 fails=0
 n_ok=0
 ok() { echo "ok: $*"; n_ok=$((n_ok+1)); }
@@ -272,6 +273,16 @@ for vo in "" 1; do
 done
 reset; mkdir -p "$T/stg"; echo precious > "$T/stg/keep.txt"; rc=0; out=$("$RC" stage "$T/dist" "$T/stg" $V $SHA "$STAMP" $RUN 2>&1) || rc=$?
 if [ $rc != 0 ] && grep -qF "is not empty" <<<"$out" && [ -f "$T/stg/keep.txt" ] && [ ! -e "$T/stg/candidate-manifest.txt" ]; then ok "stage: a non-empty OUT is still refused and left alone"; else bad "stage non-empty OUT: rc=$rc out=[$out]"; fi
+# an OUT that can't be listed is refused, not taken for empty (astra-666): with no read permission
+# `ls -A` printed nothing and the check passed, then cp could overwrite a file by its known name.
+for mode in 000 300; do
+    reset; rm -rf "$T/stg"; mkdir -p "$T/stg"; echo precious > "$T/stg/release-notes.md"; chmod $mode "$T/stg"; rc=0
+    out=$("$RC" stage "$T/dist" "$T/stg" $V $SHA "$STAMP" $RUN 2>&1) || rc=$?
+    chmod 755 "$T/stg"
+    if [ $rc != 0 ] && grep -qF "can't be checked as empty" <<<"$out" && [ "$(cat "$T/stg/release-notes.md")" = precious ] && [ ! -e "$T/stg/candidate-manifest.txt" ]; then
+        ok "stage: an OUT with mode $mode (unlistable) is refused and its release-notes.md is untouched"
+    else bad "stage unlistable OUT mode $mode: rc=$rc notes=[$(cat "$T/stg/release-notes.md" 2>/dev/null)] out=[$out]"; fi
+done
 reset; mkdir -p "$T/out"; rc=0; out=$(attach $RUN) || rc=$?
 if [ $rc = 0 ] && [ -f "$T/out/candidate-manifest.txt" ]; then ok "attach: an existing EMPTY OUT works"; else bad "attach into empty OUT: rc=$rc $out"; fi
 reset; rc=0; out=$(attach $RUN) || rc=$?

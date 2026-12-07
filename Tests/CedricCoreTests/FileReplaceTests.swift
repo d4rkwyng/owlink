@@ -824,6 +824,14 @@ import Testing
 
     @Test func folderMayChangeWhenIdle() {
         #expect(ReplaceFolderPolicy.mayChangeFolder(previewing: false, replacing: false))
+        #expect(ReplaceFolderPolicy.mayChangeFolder(previewing: false, planning: false, replacing: false))
+    }
+
+    /// astra-665: while "Preparing preview…" runs, the plan is being made for
+    /// the searched folder; a Folder field moved now would name another
+    /// folder than the one Replace All then writes to.
+    @Test func folderStaysWhileAPreviewIsBeingPrepared() {
+        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: false, planning: true, replacing: false))
     }
 
     /// astra-02: a hidden neighbour named `.owlink-settings` has the marker at

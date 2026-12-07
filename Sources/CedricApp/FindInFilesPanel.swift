@@ -112,7 +112,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     /// not, the status says why.
     @discardableResult
     func showFolder(_ path: String) -> Bool {
-        guard ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, replacing: replacing) else {
+        guard ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, planning: planning != nil, replacing: replacing) else {
             status.stringValue = String(localized: "Cancel the preview to search another folder.")
             return false
         }
