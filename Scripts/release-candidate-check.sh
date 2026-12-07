@@ -290,7 +290,7 @@ done
 for kind in occupied dangling; do
     for cmd in stage attach attach-vo; do
         reset; rm -rf "$T/stg" "$T/real"; mkdir -p "$T/real"; echo precious > "$T/real/release-notes.md"
-        [ $kind = occupied ] && target="$T/real" || { target="$T/nowhere"; rm -rf "$T/nowhere"; }
+        if [ $kind = occupied ]; then target="$T/real"; else target="$T/nowhere"; rm -rf "$T/nowhere"; fi
         link="$T/stg"; [ $cmd = stage ] || link="$T/out"
         ln -s "$target" "$link"; rc=0
         case $cmd in
@@ -299,11 +299,11 @@ for kind in occupied dangling; do
             attach-vo) out=$(VERIFY_ONLY=1 attach $RUN) || rc=$? ;;
         esac
         untouched=1
-        [ "$(cat "$T/real/release-notes.md")" = precious ] && [ "$(ls -A "$T/real" | wc -l | tr -d ' ')" = 1 ] || untouched=0
+        [ "$(cat "$T/real/release-notes.md")" = precious ] && [ "$(find "$T/real" -mindepth 1 | wc -l | tr -d ' ')" = 1 ] || untouched=0
         [ $kind = dangling ] && [ -e "$T/nowhere" ] && untouched=0
         if [ $rc != 0 ] && grep -qF "is a symlink" <<<"$out" && [ $untouched = 1 ] && ! grep -q "^run download" "$T/calls"; then
             ok "$cmd: an OUT that is a symlink ($kind target) is refused before any write and the target is untouched"
-        else bad "$cmd symlinked OUT ($kind): rc=$rc untouched=$untouched real=[$(ls -A "$T/real" | tr '\n' ' ')] out=[$out]"; fi
+        else bad "$cmd symlinked OUT ($kind): rc=$rc untouched=$untouched real=[$(find "$T/real" -mindepth 1 | tr '\n' ' ')] out=[$out]"; fi
         rm -f "$link"
     done
 done
