@@ -121,22 +121,34 @@ cmd_ancestry() {
     esac
 }
 
-# The tag may not exist yet; if it does it must be this commit. Fails closed
-# on every answer but a clean 404 (or a 200 naming SHA), like the published-
-# release guard in the workflow.
+# The tag may not exist yet; if it does it must be this commit. Fails closed on
+# every answer but "no tag yet" (below) or a 200 naming SHA, like the published-
+# release guard in the workflow. The commits endpoint is kept for an existing tag
+# because it dereferences an annotated tag to its commit (a git/ref answer names
+# the tag object). For a tag that does not exist it answers 422 "No commit found
+# for SHA: refs/tags/<tag>", never 404 (tools-08: the guard once waited for a 404
+# and so blocked every new tag), so "no tag yet" needs exactly that 422 AND a
+# clean 404 from git/ref/tags/<tag>.
+http_status() { printf '%s\n' "$1" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p'; }
 cmd_tag_guard() {
-    local tag=${1:?TAG} sha=${2:?SHA} r RC=0 OUT STATUS LAST
+    local tag=${1:?TAG} sha=${2:?SHA} r RC=0 OUT STATUS LAST RRC=0 ROUT RSTATUS
     one_line tag "$tag"
     [[ $tag =~ $RE_TAG ]] || fail "'$tag' is not a release tag name"
     r=$(repo)
     OUT=$(gh api -i "repos/$r/commits/refs/tags/$tag" --jq .sha) || RC=$?
-    STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
+    STATUS=$(http_status "$OUT")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
-    if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
-        echo "no tag $tag yet"
-    elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [[ $LAST =~ $RE_HEX40 ]]; then
+    if [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [[ $LAST =~ $RE_HEX40 ]]; then
         [ "$LAST" = "$sha" ] || fail "$tag already exists at $LAST, not $sha. A candidate for another commit could never be attached to it."
         echo "tag $tag already at $sha"
+    elif [ "$STATUS" = 422 ] && [ "$RC" -ne 0 ] && [[ $LAST == *"\"message\":\"No commit found for SHA: refs/tags/$tag\""* ]]; then
+        ROUT=$(gh api -i "repos/$r/git/ref/tags/$tag" --jq .ref) || RRC=$?
+        RSTATUS=$(http_status "$ROUT")
+        if [ "$RSTATUS" = 404 ] && [ "$RRC" -ne 0 ]; then
+            echo "no tag $tag yet"
+        else
+            fail "could not tell whether $tag exists (commits: no commit, HTTP 422; ref: gh exit $RRC, HTTP status '${RSTATUS:-none}'); nothing was built"
+        fi
     else
         fail "could not tell whether $tag exists (gh exit $RC, HTTP status '${STATUS:-none}'); nothing was built"
     fi
