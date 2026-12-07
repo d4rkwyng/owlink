@@ -1,126 +1,196 @@
-#!/bin/bash
-# Scripts/ci/silence-watchdog.sh: run a command; if it prints NO output line
-# for SECONDS, capture evidence, kill it and FAIL. It can only fail: the kill
-# path exits 1 even when the command then exits 0.
+#!/usr/bin/perl
+# Scripts/ci/silence-watchdog.sh: run a command; if it prints NO full output
+# line for SECONDS, capture evidence, kill it and FAIL. It can only fail: the
+# kill path exits 1 even when the command then exits 0. Core perl only (the
+# runner's /usr/bin/perl); no `timeout`, no retry.
 #
-#   Scripts/ci/silence-watchdog.sh [--first-test-limit S] [--evidence-dir DIR] [--evidence-cmd CMD] SECONDS -- cmd args...
+#   Scripts/ci/silence-watchdog.sh [--first-test-limit S] [--evidence-dir DIR]
+#                                  [--evidence-cmd CMD] SECONDS -- cmd args...
+#
+# stdout and stderr of the command are merged and passed through at once,
+# byte for byte (64 KB sysread blocks, 1 s select tick).
 #
 # Two phases: until the first test line the limit is --first-test-limit
 # (default: SECONDS), after it SECONDS. A test line is any line matching
 # "Test Suite '...' started", "Test Case '...' started", "◇ Test ... started"
 # or "Test run started". If no test line ever appears, the first-test limit
 # applies throughout (a run with no test lines has not started tests).
-# Only full lines reset the silence clock, not partial text without a newline,
-# but partial text is kept and printed (bash 3.2 loses it on a read timeout, so
-# the reader takes one character at a time).
+# Only full lines (ending in a newline) reset the silence clock; partial
+# text is passed through but does not.
 #
-# stdout and stderr of the command are merged onto this script's stdout.
 # On silence, in this order:
-#   1. DIR/last-lines.txt gets the last 40 output lines (DIR defaults to none),
+#   1. DIR/last-lines.txt gets the last 40 output lines (if --evidence-dir),
 #   2. CMD runs under bash with WATCHDOG_EVIDENCE_DIR=DIR, bounded to 150 s,
 #   3. the command's whole process group gets TERM, then KILL after 5 s,
-#   4. "::error::..." names the last started and last passed test,
+#   4. "::error::..." names the phase that fired and the last started and
+#      passed test,
 #   5. exit 1.
-# Otherwise the exit status is the command's own. No retry. No `timeout`
-# (absent on macOS runners): perl and bash only.
-set -u
-dir=""; ecmd=""; first=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --first-test-limit) first="$2"; shift 2 ;;
-        --evidence-dir) dir="$2"; shift 2 ;;
-        --evidence-cmd) ecmd="$2"; shift 2 ;;
-        *) break ;;
-    esac
-done
-limit="${1:-}"; shift || true
-case "$limit$first" in ''|*[!0-9]*) echo "usage: silence-watchdog.sh [--first-test-limit S] [--evidence-dir D] [--evidence-cmd C] SECONDS -- cmd..." >&2; exit 2 ;; esac
-[ "${1:-}" = "--" ] && shift
-[ -n "$first" ] || first="$limit"
-[ $# -gt 0 ] || { echo "silence-watchdog: no command" >&2; exit 2; }
+# Otherwise the exit status is the command's own (128+N if it died of signal
+# N; 127 if it could not be run). After the command exits, what is still in
+# the pipe is drained for at most 5 s (a surviving grandchild may keep
+# writing).
+use strict;
+use warnings;
+use IO::Select;
+use POSIX qw(WNOHANG WIFEXITED WEXITSTATUS WIFSIGNALED WTERMSIG _exit);
+use Time::HiRes qw(time sleep);
+use File::Path qw(make_path);
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/silence-watchdog.XXXXXX")" || exit 2
-fifo="$tmp/out"
-mkfifo "$fifo" || exit 2
-trap 'rm -rf "$tmp"' EXIT
-
-# Own process group (setpgrp, then exec keeps the pid), so the kill reaches
-# the command's children. exec failure exits 127, never 0.
-perl -e 'setpgrp(0,0); exec @ARGV or exit 127' "$@" >"$fifo" 2>&1 &
-pid=$!
-exec 3<"$fifo"
-
-alive() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)"; [ -n "$s" ] && case "$s" in Z*) return 1 ;; esac; [ -n "$s" ]; }
-
-ring=(); n=0; last_started="(none)"; last_passed="(none)"; seen=0
-last=$SECONDS; silent=0; c=""; pending=""; checked=$SECONDS
-emit() { # one finished line: print, keep in the ring, note test names
-    printf '%s\n' "$1"
-    ring[$((n % 40))]="$1"; n=$((n + 1))
-    case "$1" in
-        *"Test Suite '"*"' started"*|*"Test run started"*) seen=1 ;;
-    esac
-    case "$1" in
-        *"Test Case '"*"' started"*|*"◇ Test "*" started"*) seen=1; last_started="$1" ;;
-        *"Test Case '"*"' passed"*|*"✔ Test "*" passed"*) last_passed="$1" ;;
-    esac
+my ($dir, $ecmd, $first) = ('', '', '');
+my $usage = "usage: silence-watchdog.sh [--first-test-limit S] [--evidence-dir D] [--evidence-cmd C] SECONDS -- cmd...\n";
+while (@ARGV) {
+    if    ($ARGV[0] eq '--first-test-limit' && @ARGV > 1) { shift; $first = shift }
+    elsif ($ARGV[0] eq '--evidence-dir'     && @ARGV > 1) { shift; $dir   = shift }
+    elsif ($ARGV[0] eq '--evidence-cmd'     && @ARGV > 1) { shift; $ecmd  = shift }
+    else { last }
 }
-flush() { [ -n "$pending" ] && { emit "$pending"; pending=""; }; return 0; }
-while :; do
-    t0=$SECONDS; c=""; rc=0
-    IFS= read -r -n 1 -t 1 c <&3 || rc=$?
-    if [ "$rc" = 0 ]; then
-        if [ -z "$c" ]; then emit "$pending"; pending=""; last=$SECONDS   # newline
-        else pending="$pending$c"; fi
-    else
-        # Timeout or EOF (both status 1 in bash 3.2). At EOF read returns at
-        # once: do not spin.
-        [ "$SECONDS" = "$t0" ] && sleep 1
-    fi
-    # At most once a second: is the command gone? (A surviving grandchild
-    # that keeps writing would otherwise hide it.)
-    if [ "$SECONDS" != "$checked" ]; then
-        checked=$SECONDS
-        if ! alive "$pid"; then
-            # Print what is still buffered, for at most 5 s, then finish.
-            dl=$((SECONDS + 5))
-            while [ "$SECONDS" -lt "$dl" ]; do
-                c=""; IFS= read -r -n 1 -t 1 c <&3 || break
-                if [ -z "$c" ]; then emit "$pending"; pending=""; else pending="$pending$c"; fi
-            done
-            flush
-            break
-        fi
-    fi
-    if [ "$seen" = 1 ]; then cur=$limit; else cur=$first; fi
-    [ $((SECONDS - last)) -ge "$cur" ] && { silent=1; break; }
-done
+my $limit = shift @ARGV;
+for my $v ($limit, ($first eq '' ? () : $first)) {
+    if (!defined $v || $v !~ /^[0-9]+$/) { print STDERR $usage; exit 2 }
+}
+shift @ARGV if @ARGV && $ARGV[0] eq '--';
+$first = $limit if $first eq '';
+if (!@ARGV) { print STDERR "silence-watchdog: no command\n"; exit 2 }
+my @cmd = @ARGV;
 
-if [ "$silent" = 1 ]; then
-    flush
-    if [ -n "$dir" ]; then
-        mkdir -p "$dir"
-        {
-            start=$(( n > 40 ? n - 40 : 0 ))
-            i=$start
-            while [ "$i" -lt "$n" ]; do printf '%s\n' "${ring[$((i % 40))]}"; i=$((i + 1)); done
-        } > "$dir/last-lines.txt"
-    fi
-    if [ -n "$ecmd" ]; then
-        WATCHDOG_EVIDENCE_DIR="$dir" perl -e 'alarm 150; exec @ARGV or exit 127' bash -c "$ecmd" >&2 || echo "silence-watchdog: evidence command failed or timed out" >&2
-    fi
-    kill -TERM -- "-$pid" 2>/dev/null
-    i=0; while alive "$pid" && [ "$i" -lt 5 ]; do sleep 1; i=$((i + 1)); done
-    alive "$pid" && { kill -KILL -- "-$pid" 2>/dev/null; sleep 1; }
-    alive "$pid" || wait "$pid" 2>/dev/null
-    if [ $((cur % 60)) = 0 ]; then span="$((cur / 60)) min"; else span="${cur} s"; fi
-    if [ "$seen" = 1 ]; then
-        echo "::error::ios-test silent for ${span} after ${last_started} (last passed: ${last_passed})"
-    else
-        echo "::error::ios-test silent for ${span} before the first test (no test line yet)"
-    fi
-    exit 1
-fi
+$| = 1;
+pipe(my $rd, my $wr) or die "pipe: $!";
+my $pid = fork();
+die "fork: $!" unless defined $pid;
+if ($pid == 0) {
+    close $rd;
+    setpgrp(0, 0);
+    open(STDOUT, '>&', $wr) or _exit(127);
+    open(STDERR, '>&', $wr) or _exit(127);
+    close $wr;
+    { exec { $cmd[0] } @cmd; }
+    _exit(127);
+}
+close $wr;
+setpgrp($pid, $pid);   # also from the parent side, whichever runs first
 
-wait "$pid"
-exit $?
+my @ring;
+my ($last_started, $last_passed) = ('(none)', '(none)');
+my ($seen, $pending, $at_bol) = (0, '', 1);
+my $last = time;
+my ($status, $reaped) = (undef, 0);
+
+sub emit {   # one full line
+    my ($l) = @_;
+    push @ring, $l; shift @ring if @ring > 40;
+    $seen = 1 if $l =~ /Test Suite '.*' started/ || $l =~ /Test run started/;
+    if ($l =~ /Test Case '.*' started/ || $l =~ /\xE2\x97\x87 Test .* started/) {
+        $seen = 1; $last_started = $l;
+    } elsif ($l =~ /Test Case '.*' passed/ || $l =~ /\xE2\x9C\x94 Test .* passed/) {
+        $last_passed = $l;
+    }
+}
+
+sub consume {   # a block of bytes: pass through, then split into lines
+    my ($buf) = @_;
+    my $off = 0;
+    while ($off < length $buf) {   # unbuffered STDOUT, write all
+        my $n = syswrite(STDOUT, $buf, length($buf) - $off, $off);
+        if (!defined $n) { next if $!{EINTR} || $!{EAGAIN}; last }
+        $off += $n;
+    }
+    $at_bol = (substr($buf, -1) eq "\n") ? 1 : 0;
+    $pending .= $buf;
+    my $start = 0;
+    while ((my $i = index($pending, "\n", $start)) >= 0) {
+        emit(substr($pending, $start, $i - $start));
+        $start = $i + 1;
+        $last = time;
+    }
+    $pending = substr($pending, $start) if $start;
+}
+
+sub reap {   # nonblocking; sets $status once
+    return 1 if $reaped;
+    my $r = waitpid($pid, WNOHANG);
+    if ($r == $pid) {
+        my $s = $?;
+        $status = WIFEXITED($s) ? WEXITSTATUS($s) : WIFSIGNALED($s) ? 128 + WTERMSIG($s) : 1;
+        $reaped = 1;
+    }
+    return $reaped;
+}
+
+sub kill_group {
+    kill 'TERM', -$pid;
+    my $dl = time + 5;
+    while (!reap() && time < $dl) { sleep 0.1 }
+    if (!reap()) { kill 'KILL', -$pid; sleep 1; reap() }
+}
+
+for my $sig (qw(TERM INT HUP)) {
+    $SIG{$sig} = sub { kill_group(); exit 128 + ($sig eq 'TERM' ? 15 : $sig eq 'INT' ? 2 : 1) };
+}
+
+my $sel = IO::Select->new($rd);
+my ($eof, $silent, $cur) = (0, 0, $first);
+while (1) {
+    if (!$eof) {
+        if ($sel->can_read(1)) {
+            my $buf;
+            my $n = sysread($rd, $buf, 65536);
+            if (!defined $n) { $eof = 1 unless $!{EINTR} || $!{EAGAIN} }
+            elsif ($n == 0)  { $eof = 1 }
+            else             { consume($buf) }
+        }
+    } else {
+        sleep 0.2;
+    }
+    if (reap()) {
+        # Command is gone: drain what is left for at most 5 s.
+        my $dl = time + 5;
+        while (!$eof && time < $dl) {
+            my $left = $dl - time;
+            last unless $sel->can_read($left < 1 ? $left : 1);
+            my $buf;
+            my $n = sysread($rd, $buf, 65536);
+            if (!defined $n) { last unless $!{EINTR} || $!{EAGAIN} }
+            elsif ($n == 0)  { last }
+            else             { consume($buf) }
+        }
+        last;
+    }
+    $cur = $seen ? $limit : $first;
+    if (time - $last >= $cur) { $silent = 1; last }
+}
+
+if ($silent) {
+    emit($pending) if length $pending;
+    print "\n" unless $at_bol;
+    if ($dir ne '') {
+        make_path($dir);
+        if (open(my $fh, '>', "$dir/last-lines.txt")) {
+            print $fh "$_\n" for @ring;
+            close $fh;
+        }
+    }
+    if ($ecmd ne '') {
+        my $ep = fork();
+        if (defined $ep && $ep == 0) {
+            open(STDOUT, '>&', \*STDERR);
+            $ENV{WATCHDOG_EVIDENCE_DIR} = $dir;
+            alarm 150;
+            { exec 'bash', '-c', $ecmd; }
+            _exit(127);
+        }
+        if (defined $ep) {
+            waitpid($ep, 0);
+            print STDERR "silence-watchdog: evidence command failed or timed out\n" if $? != 0;
+        }
+    }
+    kill_group();
+    my $span = ($cur % 60 == 0) ? ($cur / 60) . ' min' : "$cur s";
+    if ($seen) {
+        print "::error::ios-test silent for $span after $last_started (last passed: $last_passed)\n";
+    } else {
+        print "::error::ios-test silent for $span before the first test (no test line yet)\n";
+    }
+    exit 1;
+}
+
+exit(defined $status ? $status : 1);

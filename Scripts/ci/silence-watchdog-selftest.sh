@@ -13,7 +13,7 @@ check() { # name, ok-condition result
 }
 run() { # sets rc, out, secs
     local t0=$SECONDS
-    out="$(bash "$wd" "$@" 2>&1)"; rc=$?
+    out="$("$wd" "$@" 2>&1)"; rc=$?
     secs=$((SECONDS - t0))
 }
 
@@ -70,6 +70,22 @@ check "12 Swift Testing started line, 4 s silence -> short limit fires (${secs}s
 run --first-test-limit 3 10 -- bash -c 'echo boot; sleep 30'
 { [ "$rc" = 1 ] && case "$out" in *"before the first test"*) true ;; *) false ;; esac; } && r=ok || r="rc=$rc"
 check "13 no test line ever -> first-test limit, 'before the first test'" "$r"
+
+# 14: throughput and fidelity. ~5 MB of numbered lines, byte for byte.
+in="$tmp/in14"; o="$tmp/out14"
+perl -e 'print "$_ some numbered test output line\n" for 1..135000' > "$in"
+sz=$(wc -c < "$in")
+t0=$SECONDS
+"$wd" 30 -- cat "$in" > "$o"; rc=$?
+secs=$((SECONDS - t0))
+{ [ "$rc" = 0 ] && [ "$secs" -lt 5 ] && cmp -s "$in" "$o"; } && r=ok || r="rc=$rc secs=$secs"
+check "14a $sz bytes, many small writes: identical, ${secs}s (< 5), exit 0" "$r"
+t0=$SECONDS
+"$wd" 30 -- perl -e 'local $/; open F, "<", $ARGV[0]; my $d = <F>; $| = 1; print $d' "$in" > "$o"; rc=$?
+secs=$((SECONDS - t0))
+{ [ "$rc" = 0 ] && [ "$secs" -lt 5 ] && cmp -s "$in" "$o"; } && r=ok || r="rc=$rc secs=$secs"
+check "14b one burst write of $sz bytes: identical, ${secs}s (< 5), exit 0" "$r"
+echo "    cksum in : $(cksum < "$in")"; echo "    cksum out: $(cksum < "$o")"
 
 [ "$bad" = 0 ] && echo "silence-watchdog-selftest: all passed" || echo "silence-watchdog-selftest: $bad FAILED" >&2
 exit "$bad"

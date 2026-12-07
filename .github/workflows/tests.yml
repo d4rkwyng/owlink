@@ -37,7 +37,9 @@ jobs:
         run: Scripts/gate-tests.sh
 
       - name: Silence watchdog self-test (Scripts/ci)
-        run: Scripts/ci/silence-watchdog-selftest.sh
+        run: |
+          perl -v | head -2
+          Scripts/ci/silence-watchdog-selftest.sh
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
