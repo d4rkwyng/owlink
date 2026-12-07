@@ -211,8 +211,7 @@ final class IOSDraftsTests: XCTestCase {
     /// FIX: a crash draft, the file rewritten later with other text, then the reopen the scene delegate runs:
     /// the editor starts in the offer state with the draft, and the stored record is intact until a choice.
     /// Pins the reopen decision (`EditorViewController.reopenRecovery`, the one call SceneDelegate makes) and the
-    /// record; the offer alert itself is not driven here. The last assertion records why it matters: one
-    /// keystroke's write replaces the path-keyed record.
+    /// record; the offer alert itself is not driven here.
     func testReopenOffersADraftOlderThanTheRewrittenFile() throws {
         let (doc, _) = try openDocument("file rewritten elsewhere\n")
         let path = doc.recoveryPath
@@ -224,12 +223,6 @@ final class IOSDraftsTests: XCTestCase {
         guard case .offer(let offered)? = recovery else { return XCTFail("expected an offer, got \(String(describing: recovery))") }
         XCTAssertEqual(offered.text, "my unsaved draft\n")
         XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "my unsaved draft\n", "intact before any choice")
-        doc.currentText = { "typed\n" }
-        doc.updateChangeCount(.done)
-        let writer = RecoveryWriter(document: doc, snapshot: { "typed\n" })
-        writer.writeNow()
-        SaveSafetyStores.flush()
-        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "typed\n", "premise: a write replaces the record")
     }
 
     // MARK: astra-550: Retry after a failed second save

@@ -75,6 +75,7 @@ import Testing
         #expect(r.fileMatch(for: a) == .different)
         #expect(s.pending(for: a, documentModified: nil) == nil, "no Restore into the other file")
         #expect(s.read(documentPath: r.documentPath) == nil, "set aside, no longer under the path key")
+        #expect(try foreignDrafts(in: s).map(\.text) == ["A draft"], "the draft's bytes are kept, not deleted")
     }
 
     /// GUARD: the same file (still at its path) gets its draft.
