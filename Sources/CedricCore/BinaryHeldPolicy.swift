@@ -27,6 +27,17 @@ public enum BinaryHeldPolicy {
         if binaryBlocksSave { throw SaveRefused() }
     }
 
+    /// Every check a document save makes before it writes: the held-binary
+    /// backstop, then the check against a binary already at `url`.
+    /// `EditorDocument.write` calls exactly this (astra-475), so a test of it is
+    /// a test of what ships.
+    public static func checkBeforeWrite(to url: URL, tabFile: URL?, binaryBlocksSave: Bool, confirmedReplace: Bool,
+                                        editingAllowed: Bool, tabIsBinaryPlist: Bool) throws {
+        try guardSave(binaryBlocksSave: binaryBlocksSave)
+        try guardOverwrite(of: url, tabFile: tabFile, confirmedReplace: confirmedReplace,
+                           editingAllowed: editingAllowed, tabIsBinaryPlist: tabIsBinaryPlist)
+    }
+
     // MARK: A file that is binary on disk
 
     /// The first bytes of the file at `url`, as many as `looksBinary` looks at

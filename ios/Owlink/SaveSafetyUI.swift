@@ -55,8 +55,23 @@ enum DocumentCopies {
         return (try? SaveSafetyStores.copies.keep(enc ?? Data(text.utf8), as: copy)) != nil
     }
 
+    #if DEBUG
+    static func forceKeepDiskFailure(_ args: [String]) -> Bool {
+        guard let i = args.firstIndex(of: "-OwlinkForceKeepDiskFailure"), i + 1 < args.count else { return false }
+        return args[i + 1] == "YES"
+    }
+    #endif
+
     /// The file as it is on disk now, read coordinated off the main thread.
     @MainActor static func keepDisk(of doc: TextDocument, kind: SafetyCopy.Kind, done: @escaping (Bool) -> Void) {
+        #if DEBUG
+        // UI-gate seam: `-OwlinkForceKeepDiskFailure YES` makes the other version's copy fail without copying,
+        // so the Keep Mine / Use Theirs alert can be seen saying it was not copied (astra-611).
+        if forceKeepDiskFailure(ProcessInfo.processInfo.arguments) {
+            DispatchQueue.main.async { done(false) }
+            return
+        }
+        #endif
         let url = doc.fileURL, path = doc.recoveryPath, name = doc.displayName
         let store = SaveSafetyStores.copies
         DispatchQueue.global(qos: .userInitiated).async {
@@ -107,6 +122,10 @@ extension TextDocument {
     private var lastWrite: Date?
     private var bookmark: Data?
     private var stopped = false
+    /// When the last record this writer made was saved. `clear` deletes only a record saved at that
+    /// moment: one already there belongs to an earlier session or another file, and a newer one
+    /// under the same path belongs to another window.
+    private var lastRecordSavedAt: Date?
     private let now: () -> Date
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
@@ -161,8 +180,11 @@ extension TextDocument {
 
     private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
-        return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: now(),
-                              text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding)
+        let savedAt = now()
+        lastRecordSavedAt = savedAt
+        return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
+                              text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
+                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL))
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.
@@ -170,8 +192,9 @@ extension TextDocument {
         timer?.invalidate()
         timer = nil
         lastWrite = nil
+        guard let savedAt = lastRecordSavedAt else { return }
         let store = SaveSafetyStores.recovery, path = path
-        SaveSafetyStores.queue.async { store.clear(documentPath: path) }
+        SaveSafetyStores.queue.async { store.clear(documentPath: path, onlyIfSavedAt: savedAt) }
     }
 
     /// As `stop(keepingCopy:)`, but a large kept copy (over
@@ -273,10 +296,8 @@ extension TextDocument {
         guard let r = records.first else { return }
         let rest = records.dropFirst()
         let url = resolve(r)
-        let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        // Saved since (here or on another device): nothing to offer.
-        if url != nil, !r.isNewer(thanDocumentModified: modified) {
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+        // Saved since (here or on another device) with this very text: nothing to offer.
+        if !SaveSafetyStores.recovery.settleAtLaunch(r, at: url) {
             offer(rest, from: browser)
             return
         }

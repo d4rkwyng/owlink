@@ -189,7 +189,10 @@ cp Resources/AI/licenses/Qwen-Research-License.txt "$APP/Contents/Resources/AI/l
 # the preview's cedric-asset: handler, never fetched), with their licences.
 # Versions and SHA-256s: docs/THIRD_PARTY.md.
 mkdir -p "$APP/Contents/Resources/Preview"
-ditto Resources/Preview "$APP/Contents/Resources/Preview"
+# Tracked files only; a release build also refuses a modified, untracked or
+# ignored file there (astra-453, Scripts/copy-preview.sh).
+if [ $CHECKS = 0 ]; then Scripts/copy-preview.sh "$APP/Contents/Resources/Preview" --require-clean
+else Scripts/copy-preview.sh "$APP/Contents/Resources/Preview"; fi
 # The command-line launcher ships inside the app; see Scripts/cedric.
 cp Scripts/cedric "$APP/Contents/Resources/cedric"
 chmod +x "$APP/Contents/Resources/cedric"

@@ -81,7 +81,7 @@ ios_tests_needed() {
 IOS_COREAI_PREFIXES=("ios/" "Tests/")
 IOS_COREAI_PLATFORM_RE='#if[^/]*(os\(iOS\)|canImport\(UIKit\))|#elseif[^/]*(os\(iOS\)|canImport\(UIKit\))'
 ios_coreai_needed() {
-    local base="${VERIFY_IOS_BASE:-origin/main}" head mb files f p
+    local base="${VERIFY_IOS_BASE:-origin/main}" head mb f p
     if ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
         echo "needed: $base does not resolve"; return 0
     fi
@@ -92,23 +92,36 @@ ios_coreai_needed() {
     if [ "$mb" = "$head" ]; then
         echo "needed: HEAD is on $base (nothing to diff against)"; return 0
     fi
-    if ! files="$(git diff --name-only "$base...HEAD" 2>/dev/null)"; then
-        echo "needed: git diff against $base failed"; return 0
+    # Same rules as ios_tests_needed: raw NUL-separated paths (core.quotepath=false,
+    # -z), because git's quoted form of a non-ASCII name ("ios/caf\303\251.swift")
+    # fails every prefix test and answered not-needed (astra-171); --no-renames so
+    # a move out of ios/ or Tests/ lists both paths; status checked via a file.
+    local tmp n=0
+    tmp="$(mktemp)" || { echo "needed: mktemp failed"; return 0; }
+    if ! git -c core.quotepath=false diff --no-renames --name-only -z "$base...HEAD" > "$tmp" 2>/dev/null; then
+        rm -f "$tmp"; echo "needed: git diff against $base failed"; return 0
     fi
-    while IFS= read -r f; do
-        [ -n "$f" ] || continue
+    while IFS= read -r -d '' f; do
+        n=$((n + 1))
+        case "$f" in
+            ""|\"*) rm -f "$tmp"; echo "needed: unparseable path in the diff ($f)"; return 0;;
+        esac
         for p in "${IOS_COREAI_PREFIXES[@]}"; do
-            case "$f" in "$p"*) echo "needed: $f changed"; return 0;; esac
+            case "$f" in "$p"*) rm -f "$tmp"; echo "needed: $f changed"; return 0;; esac
         done
         case "$f" in
             Sources/*.swift)
                 # The file as it is at HEAD (a deleted file has nothing to grep).
                 if git cat-file -e "HEAD:$f" 2>/dev/null \
                     && git show "HEAD:$f" | grep -qE "$IOS_COREAI_PLATFORM_RE"; then
-                    echo "needed: $f changed and has iOS-conditional code"; return 0
+                    rm -f "$tmp"; echo "needed: $f changed and has iOS-conditional code"; return 0
                 fi;;
         esac
-    done <<< "$files"
+    done < "$tmp"
+    if [ "$n" = 0 ] && [ -s "$tmp" ]; then
+        rm -f "$tmp"; echo "needed: diff output could not be parsed"; return 0
+    fi
+    rm -f "$tmp"
     echo "not-needed: no ios/ or Tests/ path and no iOS-conditional Sources file changed against $base"
     return 1
 }

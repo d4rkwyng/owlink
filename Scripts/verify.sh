@@ -48,6 +48,26 @@ cd "$(dirname "$0")/.."
 . Scripts/verify-ios-trigger.sh
 . Scripts/verify-ios-count.sh
 
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "verify.sh: not a git work tree" >&2
+    exit 2
+fi
+
+# A rerun starts with no stamp for this HEAD (astra-443): the stamp is written only
+# at the very end, so a rerun that fails (or is refused) must not leave an older
+# passing stamp for the same commit valid for the pre-push hook.
+STAMP_DIR0="$(git rev-parse --path-format=absolute --git-common-dir)/verify-stamps"
+HEAD0="$(git rev-parse HEAD)"
+if ! rm -f "$STAMP_DIR0/$HEAD0" "$STAMP_DIR0/$HEAD0.ios.log"; then
+    echo "verify.sh: could not remove the old stamp for $HEAD0 in $STAMP_DIR0. Not running." >&2
+    exit 1
+fi
+# git status failing (a corrupt index) must not read as a clean tree (astra-483).
+if ! porcelain="$(git status --porcelain --untracked-files=normal)"; then
+    echo "verify.sh: git status failed, so the tree cannot be shown clean. Not running." >&2
+    exit 1
+fi
+
 # A skip is an override that needs HK-47's OK, recorded in VERIFY_SKIP_APPROVAL.
 for skip in VERIFY_SKIP_IOS_BUILD VERIFY_SKIP_IOS_TESTS; do
     if [ "${!skip:-}" = "1" ] && [ -z "${VERIFY_SKIP_APPROVAL:-}" ]; then
@@ -69,14 +89,9 @@ if [ "$TAG_RUN" = 1 ]; then
     done
 fi
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "verify.sh: not a git work tree" >&2
-    exit 2
-fi
-
-if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+if [ -n "$porcelain" ]; then
     echo "verify.sh: working tree is not clean. Commit or stash, then rerun." >&2
-    git status --porcelain >&2
+    echo "$porcelain" >&2
     exit 1
 fi
 
