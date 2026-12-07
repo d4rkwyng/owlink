@@ -60,8 +60,11 @@ for entry in $GUARDED; do
     d="$tmp/decoy-$n"; mkdir -p "$d"
     ( cd "$d" && git init -q -b main && git config user.email t@t && git config user.name t && echo decoy > keep.txt && git add -A && git commit -q -m decoy ) || { echo "FAIL decoy setup"; exit 1; }
     head0="$(git -C "$d" rev-parse HEAD)"
-    ( cd "$d" && PATH="$tmp/bin:$PATH" timeout 30 bash "$r/Scripts/$s" $args >"$tmp/out-$n" 2>&1 ); rc=$?
+    # No `timeout` here: macOS runners have no GNU coreutils (exit 127 on CI, 2026-12-06). perl's alarm is portable.
+    ( cd "$d" && PATH="$tmp/bin:$PATH" perl -e 'alarm shift; exec @ARGV or exit 127' 30 bash "$r/Scripts/$s" $args >"$tmp/out-$n" 2>&1 ); rc=$?
     bad=""
+    # 127 = a command the check itself needs is missing: a broken harness, not a verdict on the script.
+    [ "$rc" != 127 ] || bad="$bad harness-command-not-found"
     [ "$rc" != 0 ] || bad="$bad exit0"
     grep -q "mktemp -d failed" "$tmp/out-$n" || bad="$bad no-guard-message"
     [ "$(git -C "$d" rev-parse HEAD)" = "$head0" ] || bad="$bad head-moved"
