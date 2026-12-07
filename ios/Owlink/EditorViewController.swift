@@ -3088,25 +3088,36 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             nonisolated(unsafe) let unsafeDoc = doc
             let alert = UIAlertController(title: String(localized: "Preparing to share…"),
                                           message: String(localized: "Reading the file."), preferredStyle: .alert)
-            let read = BoundedRead<Data>(timeout: Self.shareReadTimeout, onGiveUp: { coordinator.cancel() },
-                                         work: { unsafeDoc.bytesForReopen(coordinator: coordinator) },
-                                         completion: { [weak self] outcome in
+            // The alert comes up only if the read is still going after a moment,
+            // so a quick read shows no flash; `done` stops a late alert.
+            nonisolated(unsafe) var done = false
+            var read: BoundedRead<Data>!
+            read = BoundedRead<Data>(timeout: Self.shareReadTimeout, onGiveUp: { coordinator.cancel() },
+                                     work: { unsafeDoc.bytesForReopen(coordinator: coordinator) },
+                                     completion: { [weak self] outcome in
                 MainActor.assumeIsolated {
+                    done = true
                     guard let self else { return }
                     let finish = {
                         switch outcome {
                         case .value(let data): self.presentShare(data: data, directory: directory, presenter: presenter)
                         case .failed: self.showExportError(CocoaError(.fileReadUnknown))
-                        case .timedOut:
-                            self.showExportError(ShareBusyError())
+                        case .timedOut: self.showExportError(ShareBusyError())
                         case .cancelled: break
                         }
                     }
-                    if alert.presentingViewController != nil { alert.dismiss(animated: false, completion: finish) } else { finish() }
+                    func leaveAlert() {
+                        if alert.isBeingPresented { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { leaveAlert() } }
+                        else if alert.presentingViewController != nil { alert.dismiss(animated: false, completion: finish) }
+                        else { finish() }
+                    }
+                    leaveAlert()
                 }
             })
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in read.cancel() })
-            presenter.present(alert, animated: true)
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [read] _ in read?.cancel() })
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak presenter] in
+                if !done { presenter?.present(alert, animated: true) }
+            }
             read.start()
             return
         }
