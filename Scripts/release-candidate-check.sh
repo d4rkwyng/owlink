@@ -7,7 +7,10 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 RC=${RC:-$HERE/Scripts/release-candidate.sh}
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# No `set -e` here (each case reports and goes on), so a failed mktemp must stop the run: the cases
+# git-init and commit in $T, which would otherwise be the real checkout (mktemp-guard-check.sh).
+T=$(mktemp -d) && [ -n "$T" ] && [ -d "$T" ] || { echo "FAIL mktemp -d failed"; exit 1; }
+trap 'rm -rf "$T"' EXIT
 fails=0
 n_ok=0
 ok() { echo "ok: $*"; n_ok=$((n_ok+1)); }

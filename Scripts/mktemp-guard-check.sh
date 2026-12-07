@@ -42,6 +42,7 @@ updates-check.sh
 crash-check.sh|--self-test-paths
 preview-copy-check.sh
 perf-compare-check.sh
+release-candidate-check.sh
 "
 # Sourced libraries that guard mktemp themselves ("|| { ...; return 0; }"), and this script (its own first line
 # does, and running it under the stub would only hit the nested-run stop above).
