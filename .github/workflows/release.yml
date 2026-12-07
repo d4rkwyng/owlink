@@ -1,19 +1,64 @@
 name: Release
 
-# Builds a universal "Owlink.app", signs it with the owner's Developer ID
-# (hardened runtime, secure timestamp; llama.framework first, then the app),
-# notarizes and staples it, zips it, then puts that same stapled app in
-# Owlink-<version>.dmg (drag-to-install, with an /Applications alias) and
-# signs, notarizes and staples the DMG too; launch-smoke-tests both,
-# Sparkle-signs the zip (the update enclosure: docs/updates.md says why the
-# zip and not the DMG) and writes a signed appcast.xml for it, and attaches
-# Owlink-<version>.dmg (the download people use), Owlink-<version>.zip
-# and appcast.xml to the GitHub Release for the tag. Every release it makes is a DRAFT (final tags
-# too): the owner publishes it by hand. A tag with a suffix (v0.1.0-rc1) is
-# also a prerelease. Nothing is uploaded to owlink.app: the owner puts
-# appcast.xml at https://owlink.app/appcast.xml by hand after publishing.
+# Two jobs, so a bug found by the post-build gate costs a CANDIDATE and never a
+# version number (Derek 2026-12-06: no skipped versions):
 #
-# Needs these repository secrets (Settings → Secrets and variables → Actions):
+#   candidate  (workflow_dispatch with candidate_sha, version, verify_stamp)
+#     Builds universal Owlink.app from the given commit, signs it with the
+#     owner's Developer ID (hardened runtime, secure timestamp; llama.framework
+#     first, then the app), notarizes and staples it, zips it, puts the same
+#     stapled app in Owlink-<version>.dmg and signs, notarizes and staples the
+#     DMG too, launch-smoke-tests both, validates both staples, Sparkle-signs
+#     the zip (docs/updates.md says why the zip and not the DMG) and writes a
+#     signed appcast.xml whose enclosure is already
+#     releases/download/v<version>/Owlink-<version>.zip and whose item carries
+#     the CHANGELOG notes as <description> (inside the signed feed). The
+#     eligibility checks run origin/main's copy of Scripts/release-candidate.sh,
+#     never the dispatched ref's. Nothing is released and no
+#     tag is made: dmg, zip, appcast.xml, release-notes.md and
+#     candidate-manifest.txt (commit, run id, verify stamp, sha256 of each)
+#     are uploaded as the workflow artifact candidate-<version>, kept 14 days.
+#     Gate THOSE files (VM Sparkle test, UI gate, ...).
+#
+#   release  (a v* tag push, or by hand with tag and candidate_run)
+#     Attaches the candidate's files, unchanged, to a DRAFT release for the
+#     tag. It builds, signs and notarizes nothing (Scripts/release-candidate.sh
+#     attach). It finds the candidate by an EXPLICIT run id: the
+#     "candidate-run: <id>" line in the annotated tag's message, or the
+#     candidate_run input; never "the latest". It fails closed unless the
+#     tag's commit is the manifest's commit, the run is a successful candidate
+#     run of this workflow on main, the artifact has not expired ("candidate
+#     expired: re-run candidate") and every sha256 matches the manifest.
+#     There is no rebuild path: a missing, expired or mismatched candidate
+#     stops the job. Recover by dispatching a candidate for the same commit
+#     again, then re-running the release with the new run id (by hand:
+#     tag + candidate_run inputs; an existing tag's message cannot change).
+#
+# The procedure for version X.Y.Z:
+#   1. The bump commit is on origin/main: Version.swift, MARKETING_VERSION and
+#      a "## [X.Y.Z]" CHANGELOG section (rename [Unreleased] in that commit).
+#   2. Locally, on that exact commit: VERIFY_TAG=1 Scripts/verify.sh. CI can't
+#      see local stamps, so pass the stamp's key fields as verify_stamp (one
+#      line): Scripts/release-candidate.sh stamp-line <stamp file>, where the
+#      stamp file is $(git rev-parse --git-common-dir)/verify-stamps/<sha>.
+#      The candidate job refuses unless it says sha=<candidate_sha>, the
+#      commit's tree, verify_kind=tag and the iOS stages ran, and records it in
+#      the manifest.
+#   3. Dispatch this workflow: candidate_sha (full SHA, on origin/main),
+#      version (X.Y.Z, or X.Y.Z-rc1), verify_stamp. The job refuses unless the
+#      version equals Version.swift's and the iOS project's MARKETING_VERSION
+#      at that SHA and CHANGELOG.md has "## [X.Y.Z]".
+#   4. Gate the artifact. A bug means a new candidate; the version stays.
+#   5. Gate passed: from a clean detached worktree at the SAME commit (pre-push
+#      hook on), create an ANNOTATED tag whose message has the line
+#      "candidate-run: <run id>" (git tag -a vX.Y.Z <sha> -m "Owlink X.Y.Z"
+#      -m "candidate-run: <run id>") and push it. The tag job attaches the
+#      gated bytes to a draft. The owner publishes it by hand, uploads
+#      appcast.xml to https://owlink.app/appcast.xml and bumps the tap.
+# A version with a suffix (v0.1.0-rc1) is also a prerelease; its files are
+# named for the version without the suffix.
+#
+# The candidate job needs these repository secrets (Settings -> Secrets and variables -> Actions):
 #   CERT_P12_BASE64    base64 of the exported "Developer ID Application" .p12
 #   CERT_P12_PASSWORD  that .p12's password
 #   NOTARY_APPLE_ID    Apple ID used for notarization
@@ -24,9 +69,15 @@ name: Release
 #                      only to a mode-600 temp file under $RUNNER_TEMP, checked
 #                      against the committed public key before anything is
 #                      signed, and deleted in an `if: always()` step.
+# With verify_only (by hand: tag, candidate_run, verify_only=true) the release job
+# does the whole check and prints "candidate verified: run <id> commit <sha>
+# version <v>", then skips the summary, the upload and both published-release
+# guards: a dry run that cannot write a release, so it can also be run against
+# a tag whose release is already published (the guards stay in force otherwise).
+# The release job uses none of them: only the workflow's own token.
 #
-# Only this workflow (and the dispatch-only verify-sparkle-key.yml) gets
-# SPARKLE_ED_PRIVATE_KEY; it runs on tags and by hand, never on pull requests.
+# Only the candidate job (and the dispatch-only verify-sparkle-key.yml) gets
+# SPARKLE_ED_PRIVATE_KEY; it runs by hand, never on pull requests.
 #
 # The signing and notarizing steps are Scripts/release.sh, the same script
 # the owner can run locally. Same pipeline as Tankard's.
@@ -36,20 +87,40 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      candidate_sha:
+        description: "Candidate: full commit SHA (on origin/main) to build; leave empty to attach instead"
+        required: false
+      version:
+        description: "Candidate: the version, e.g. 0.7.2 or 0.8.0-rc1 (no v)"
+        required: false
+      verify_stamp:
+        description: "Candidate: key fields of the local VERIFY_TAG=1 verify stamp for that SHA, one line"
+        required: false
       tag:
-        description: "Existing tag to build and attach to (e.g. v0.1.0)"
-        required: true
+        description: "Attach: existing tag (e.g. v0.7.2) to attach a candidate to; leave empty for a candidate"
+        required: false
+      candidate_run:
+        description: "Attach: run id of the candidate run (digits)"
+        required: false
+      verify_only:
+        description: "Attach: only check the candidate (commit, run, expiry, every sha256) and print the verdict; write nothing to any release"
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
-  release:
+  candidate:
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate_sha != ''
     runs-on: macos-26   # macOS 26 SDK: the Apple Intelligence engine (FoundationModels) compiles in; tests.yml uses the same runner
     timeout-minutes: 90
     permissions:
-      contents: write  # create the release and upload Owlink-<version>.dmg/.zip
+      contents: read   # checkout, and reading the tag ref
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      TAG: v${{ inputs.version }}
+      CANDIDATE_VERSION: ${{ inputs.version }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      VERIFY_STAMP: ${{ inputs.verify_stamp }}
     steps:
       - name: Check secrets
         env:
@@ -69,103 +140,71 @@ jobs:
             exit 1
           fi
 
-      # TAG must be an existing tag, refs/tags/<TAG> exactly: by hand, the
-      # input could otherwise name a branch or a commit, be built, and have
-      # the release action create a new tag of that name for it. The build
-      # checks out refs/tags/<TAG> itself, and the next step checks that
-      # this is what HEAD is.
-      - name: Check the tag
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # The inputs are one line each and shell-safe or the job stops: they
+      # reach the script as environment variables, never pasted into it, and
+      # are matched whole ([[ =~ ]], never line by line).
+      - name: Check the candidate inputs
         run: |
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9][0-9A-Za-z._-]*$'; then
-            echo "::error::'$TAG' is not a release tag name (v<version>, e.g. v0.6.1)."
+          for v in "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP"; do
+            if [[ $v == *$'\n'* || $v == *$'\r'* ]]; then
+              echo "::error::an input contains a line break."
+              exit 1
+            fi
+          done
+          if ! [[ $CANDIDATE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$CANDIDATE_VERSION' is not a version (X.Y.Z or X.Y.Z-rc1, no v)."
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
-            echo "::error::pushed ref $GITHUB_REF is not refs/tags/$TAG."
-            exit 1
-          fi
-          # git/ref (singular) matches the whole ref name only, never a prefix.
-          if ! REF=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .ref 2>/dev/null) || [ "$REF" != "refs/tags/$TAG" ]; then
-            echo "::error::refs/tags/$TAG does not exist. Push the tag first; a branch or commit of that name is not built."
-            exit 1
-          fi
-          echo "refs/tags/$TAG exists"
-
-      # A release for TAG that is already PUBLISHED must not be changed: the
-      # upload step at the end would attach to it, or replace its assets,
-      # and change what people and the updater download from a live release
-      # (a re-run, or a run by hand, for a shipped tag). No release for the
-      # tag (HTTP 404) and a draft both pass; a published release fails the
-      # job, and so does any answer that is neither (403, 5xx, no network,
-      # a draft value that isn't a JSON true or false): when in doubt, no
-      # upload.
-      # The check runs twice with the same script (a test holds the two
-      # copies equal). Here, before the checkout, so a run for a shipped tag
-      # stops in seconds and not after an hour of signing and notarizing.
-      # And again as the last step before the upload, because the answer can
-      # change while the job builds: the owner may publish the draft in that
-      # hour. Nothing between that second check and the upload creates or
-      # changes a release, but the two checks can't close every gap: if the
-      # owner publishes in the seconds between the second check and the
-      # upload action's own lookup, the action still updates that release.
-      - name: Refuse a published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # -i puts the HTTP status line first: a 404 is told from every
-          # other failure by the status itself, never by gh's exit code.
-          # gh's own error text (stderr) goes to the log as it is. The type
-          # is checked inside the filter: gh prints the string "true" and the
-          # boolean true alike, so only a JSON boolean becomes draft=true or
-          # draft=false, and anything else (a string, null, no field) fails.
-          RC=0
-          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
-          STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
-          DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
-          if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
-            echo "no release for $TAG yet"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
-            echo "the release for $TAG is a draft"
-          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
-            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
-            exit 1
-          else
-            echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
+          if ! [[ $CANDIDATE_SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::candidate_sha must be the full 40-character lowercase commit SHA."
             exit 1
           fi
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0   # origin/main must be there for the on-main check
 
-      - name: Check the checkout is the tag
+      # The dispatched ref's own scripts never judge their own commit: the
+      # eligibility checks, the notes and the staging run origin/main's copy of
+      # release-candidate.sh (with the helpers it calls), fetched into a folder
+      # of its own; CANDIDATE_ROOT names the checkout being judged.
+      - name: Fetch origin/main's release-candidate tools
         run: |
-          WANT=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}") || { echo "::error::refs/tags/$TAG is not in the checkout."; exit 1; }
-          HAVE=$(git rev-parse HEAD)
-          [ "$WANT" = "$HAVE" ] || { echo "::error::checked out $HAVE, but refs/tags/$TAG is $WANT."; exit 1; }
-          echo "building refs/tags/$TAG at $HAVE"
+          set -euo pipefail
+          D="$RUNNER_TEMP/main-tools"
+          rm -rf "$D"; mkdir -p "$D/Scripts"
+          for f in release-candidate.sh changelog-section.sh changelog-html.py appcast-check.py; do
+            git show "refs/remotes/origin/main:Scripts/$f" > "$D/Scripts/$f"
+          done
+          chmod +x "$D/Scripts/release-candidate.sh" "$D/Scripts/changelog-section.sh"
+          echo "MAIN_RC=$D/Scripts/release-candidate.sh" >> "$GITHUB_ENV"
+
+      # On main (GitHub's compare API: behind or identical, and any gh error
+      # stops the job), and the tag, if it exists, is this commit (a 404 is the
+      # only "no tag" answer; every other failure stops the job).
+      - name: Check the candidate is on main and the tag guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$MAIN_RC" ancestry "$CANDIDATE_SHA"
+          "$MAIN_RC" tag-guard "$TAG" "$CANDIDATE_SHA"
+
+      # Version.swift, MARKETING_VERSION and CHANGELOG all say <version>, the
+      # commit is on origin/main, and the local VERIFY_TAG=1 stamp is for it.
+      - name: Check the checkout is the candidate commit and its source
+        run: CANDIDATE_ROOT="$GITHUB_WORKSPACE" "$MAIN_RC" source "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP"
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
-
       # Fails the release when CHANGELOG.md has no section for the tag, so a
       # release never ships without its list of changes.
       - name: Release notes from CHANGELOG.md
         run: |
           Scripts/changelog-section.sh --self-test
-          {
-            echo "Owlink ${TAG}: a fast, native text editor for macOS 14 Sonoma and later (universal: Intel and Apple silicon). Signed with Developer ID and notarized."
-            echo
-            BASE="${TAG#v}"; BASE="${BASE%%-*}"   # v0.1.0-rc1 -> 0.1.0
-            echo "**Download: \`Owlink-${BASE}.dmg\`.** Open it and drag Owlink onto the Applications folder beside it, then open Owlink from Applications. (Or with Homebrew: \`brew install --cask d4rkwyng/tap/owlink\`.)"
-            echo
-            Scripts/changelog-section.sh "$BASE"
-            echo
-            echo "\`Owlink-${BASE}.zip\` is the same app, for Owlink's built-in updater (Owlink › Check for Updates…); you don't need to download it. Opened from anywhere but Applications (a zip unpacked in Downloads, or the DMG itself), Owlink offers to move itself to Applications, where it can update."
-          } > "$RUNNER_TEMP/release-notes.md"
-          cat "$RUNNER_TEMP/release-notes.md"
+          mkdir -p dist
+          CANDIDATE_ROOT="$GITHUB_WORKSPACE" "$MAIN_RC" notes "$TAG" dist
+          cat dist/release-notes.md
 
       # See tests.yml: the llama.cpp binary target, cached, fetched with a
       # timeout and retries.
@@ -275,6 +314,20 @@ jobs:
           # A release gate on a disposable runner, as for the zip.
           OWLINK_RELEASE_GATE=1 Scripts/smoke-launch.sh --seconds 10 "$DMG"
 
+      # Notarization tickets, checked on the files that will ship: the app
+      # inside the zip, the DMG itself and the app inside the DMG.
+      - name: Validate the staples (zip app, DMG, DMG app)
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"; VERSION_BASE="${V%%-*}"
+          W="$RUNNER_TEMP/staple-check"; rm -rf "$W"; mkdir -p "$W/zip" "$W/dmg"
+          ditto -x -k "dist/Owlink-${VERSION_BASE}.zip" "$W/zip"
+          xcrun stapler validate "$W/zip/Owlink.app"
+          xcrun stapler validate "dist/Owlink-${VERSION_BASE}.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$W/dmg" "dist/Owlink-${VERSION_BASE}.dmg" >/dev/null
+          trap 'hdiutil detach "$W/dmg" >/dev/null 2>&1 || true' EXIT
+          xcrun stapler validate "$W/dmg/Owlink.app"
+
       # The Sparkle update (docs/updates.md): the same steps as
       # `Scripts/release.sh --appcast`, run on the zip that was just
       # notarized and smoke-tested. The private key goes to a mode-600 file
@@ -311,8 +364,11 @@ jobs:
       # Sign the zip (sign_update --ed-key-file), check its length and the
       # signature against the committed public key (Scripts/ed-verify.swift),
       # then write, sign and verify dist/appcast.xml as a new feed with this
-      # one item (Scripts/appcast-item.sh). The enclosure URL is this tag's
-      # GitHub release asset; for an rc tag that is the rc's own release.
+      # one item (Scripts/appcast-item.sh), whose <description> is the CHANGELOG
+      # section as HTML (written before the feed is signed, so the signature
+      # covers it; no link, which Sparkle would fetch unsigned). The
+      # enclosure URL is the tag's GitHub release asset (the tag does not exist
+      # yet for a candidate; it will point at these exact bytes); for an rc tag that is the rc's own release.
       # sign_update's raw output (it can echo key text on a bad key) never
       # reaches the log: stderr is dropped and failures print fixed text.
       - name: Sparkle-sign the zip and write appcast.xml
@@ -340,6 +396,7 @@ jobs:
           rm -f dist/appcast.xml
           Scripts/appcast-item.sh --out dist/appcast.xml --sign-update "$SIGN_UPDATE" \
             --version "$VERSION" --url "$ENCLOSURE" --length "$ED_LEN" --signature "$ED_SIG" \
+            --description-file dist/release-notes.html \
             -- --ed-key-file "$KEYFILE"
           SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
           echo "sha256 $SHA  $ZIP"
@@ -353,7 +410,7 @@ jobs:
             echo "- \`Owlink-${VERSION}.zip\` (the Sparkle enclosure) sha256 \`$SHA\`, ${ED_LEN} bytes"
             echo "- Sparkle edSignature \`$ED_SIG\` (verified with \`$OWLINK_SPARKLE_PUBLIC_KEY\`)"
             echo "- Enclosure: $ENCLOSURE"
-            echo "- \`appcast.xml\` (signed) is attached to the draft. Not uploaded to $OWLINK_SPARKLE_FEED_URL: do that by hand after publishing the release."
+            echo "- \`appcast.xml\` (signed, with the release-notes link) is in the candidate artifact. Nothing is uploaded to $OWLINK_SPARKLE_FEED_URL."
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The key file goes whether signing worked, failed or never ran.
@@ -361,9 +418,150 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/sparkle-key"
 
+      - name: Stage the candidate (manifest with commit, run id, stamp and sha256s)
+        run: |
+          set -euo pipefail
+          rm -rf candidate
+          "$MAIN_RC" stage dist candidate "$CANDIDATE_VERSION" "$CANDIDATE_SHA" "$VERIFY_STAMP" "$GITHUB_RUN_ID"
+          {
+            echo "### Candidate ${CANDIDATE_VERSION} at ${CANDIDATE_SHA}"
+            echo
+            echo "Run id \`$GITHUB_RUN_ID\`, artifact \`candidate-${CANDIDATE_VERSION}\` (kept 14 days). After the gate, tag the same commit with"
+            echo
+            echo "    git tag -a ${TAG} ${CANDIDATE_SHA} -m \"Owlink ${CANDIDATE_VERSION}\" -m \"candidate-run: ${GITHUB_RUN_ID}\""
+            echo
+            echo '```'
+            cat candidate/candidate-manifest.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: candidate-${{ inputs.version }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest   # attaches files; builds nothing
+    timeout-minutes: 20
+    permissions:
+      contents: write  # create the draft release and upload the candidate's files
+      actions: read    # find and download the candidate's artifact
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      # TAG must be an existing tag, refs/tags/<TAG> exactly: by hand, the
+      # input could otherwise name a branch or a commit, be built, and have
+      # the release action create a new tag of that name for it. The build
+      # checks out refs/tags/<TAG> itself, and the next step checks that
+      # this is what HEAD is.
+      - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9][0-9A-Za-z._-]*$'; then
+            echo "::error::'$TAG' is not a release tag name (v<version>, e.g. v0.6.1)."
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::pushed ref $GITHUB_REF is not refs/tags/$TAG."
+            exit 1
+          fi
+          # git/ref (singular) matches the whole ref name only, never a prefix.
+          if ! REF=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .ref 2>/dev/null) || [ "$REF" != "refs/tags/$TAG" ]; then
+            echo "::error::refs/tags/$TAG does not exist. Push the tag first; a branch or commit of that name is not built."
+            exit 1
+          fi
+          echo "refs/tags/$TAG exists"
+
+      # A release for TAG that is already PUBLISHED must not be changed: the
+      # upload step at the end would attach to it, or replace its assets,
+      # and change what people and the updater download from a live release
+      # (a re-run, or a run by hand, for a shipped tag). No release for the
+      # tag (HTTP 404) and a draft both pass; a published release fails the
+      # job, and so does any answer that is neither (403, 5xx, no network,
+      # a draft value that isn't a JSON true or false): when in doubt, no
+      # upload.
+      # The check runs twice with the same script (a test holds the two
+      # copies equal). Here, before the checkout, so a run for a shipped tag
+      # stops in seconds and not after an hour of signing and notarizing.
+      # And again as the last step before the upload, because the answer can
+      # change while the job builds: the owner may publish the draft in that
+      # hour. Nothing between that second check and the upload creates or
+      # changes a release, but the two checks can't close every gap: if the
+      # owner publishes in the seconds between the second check and the
+      # upload action's own lookup, the action still updates that release.
+      - name: Refuse a published release
+        if: ${{ !inputs.verify_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # -i puts the HTTP status line first: a 404 is told from every
+          # other failure by the status itself, never by gh's exit code.
+          # gh's own error text (stderr) goes to the log as it is. The type
+          # is checked inside the filter: gh prints the string "true" and the
+          # boolean true alike, so only a JSON boolean becomes draft=true or
+          # draft=false, and anything else (a string, null, no field) fails.
+          RC=0
+          OUT=$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'if (.draft | type) == "boolean" then "draft=\(.draft)" else "draft=not-a-boolean" end') || RC=$?
+          STATUS=$(printf '%s\n' "$OUT" | sed -n '1s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p')
+          DRAFT=$(printf '%s\n' "$OUT" | tail -n 1 | tr -d '\r')
+          if [ "$STATUS" = 404 ] && [ "$RC" -ne 0 ]; then
+            echo "no release for $TAG yet"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=true ]; then
+            echo "the release for $TAG is a draft"
+          elif [ "$STATUS" = 200 ] && [ "$RC" -eq 0 ] && [ "$DRAFT" = draft=false ]; then
+            echo "::error::The release for $TAG is already published. This workflow does not change a published release's assets: nothing was uploaded. Ship a fix as a new version."
+            exit 1
+          else
+            echo "::error::Could not tell whether the release for $TAG is published (gh exit $RC, HTTP status '${STATUS:-none}', draft '$DRAFT'). Nothing was uploaded; run the workflow again."
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Check the checkout is the tag
+        run: |
+          WANT=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}") || { echo "::error::refs/tags/$TAG is not in the checkout."; exit 1; }
+          HAVE=$(git rev-parse HEAD)
+          [ "$WANT" = "$HAVE" ] || { echo "::error::checked out $HAVE, but refs/tags/$TAG is $WANT."; exit 1; }
+          echo "building refs/tags/$TAG at $HAVE"
+
+      # The candidate, found by an explicit run id and checked against the
+      # tag's commit and its manifest (Scripts/release-candidate.sh attach):
+      # no candidate, an expired one or any mismatch fails the job; nothing is
+      # built or signed here.
+      - name: Find and verify the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: Scripts/release-candidate.sh attach "$TAG" "$CANDIDATE_RUN" candidate
+
+      # With verify_only the attach step above has already printed the verdict;
+      # nothing below it (summary, upload) runs, so no release is written.
+      - name: Summary
+        if: ${{ !inputs.verify_only }}
+        run: |
+          {
+            echo "### ${TAG}: draft from the gated candidate"
+            echo
+            echo '```'
+            cat candidate/candidate-manifest.txt
+            echo '```'
+            echo
+            echo "Not uploaded to owlink.app: publish the draft, then put \`appcast.xml\` there by hand."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # The same check as "Refuse a published release" above, again: the
       # draft may have been published while this job was building.
       - name: Refuse a published release (again, right before the upload)
+        if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -390,15 +588,16 @@ jobs:
           fi
 
       - name: Upload to the release
+        if: ${{ !inputs.verify_only }}
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3
         with:
           tag_name: ${{ env.TAG }}
           files: |
-            dist/Owlink-*.dmg
-            dist/Owlink-*.zip
-            dist/appcast.xml
+            candidate/Owlink-*.dmg
+            candidate/Owlink-*.zip
+            candidate/appcast.xml
           fail_on_unmatched_files: true
-          body_path: ${{ runner.temp }}/release-notes.md
+          body_path: candidate/release-notes.md
           # Always a draft, final tags included: nothing is public (or
           # "latest" for the cask) until the owner publishes it by hand.
           # A tag with a suffix (v0.1.0-rc1) is a test build: also a prerelease.
