@@ -818,12 +818,11 @@ import Testing
 
     /// astra-180: the Folder field must not move under a replace preview.
     @Test func folderStaysWhileAPreviewOrWriteIsUp() {
-        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: true, replacing: false))
-        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: false, replacing: true))
+        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: true, planning: false, replacing: false))
+        #expect(!ReplaceFolderPolicy.mayChangeFolder(previewing: false, planning: false, replacing: true))
     }
 
     @Test func folderMayChangeWhenIdle() {
-        #expect(ReplaceFolderPolicy.mayChangeFolder(previewing: false, replacing: false))
         #expect(ReplaceFolderPolicy.mayChangeFolder(previewing: false, planning: false, replacing: false))
     }
 

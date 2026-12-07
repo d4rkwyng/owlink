@@ -612,7 +612,7 @@ public enum ReplaceFolderPolicy {
     /// Not while a replace preview is being prepared, is up or its write
     /// runs: the plan's root is the folder it was made from, and Replace All
     /// writes there (astra-180; while preparing, astra-665).
-    public static func mayChangeFolder(previewing: Bool, planning: Bool = false, replacing: Bool) -> Bool {
+    public static func mayChangeFolder(previewing: Bool, planning: Bool, replacing: Bool) -> Bool {
         !previewing && !planning && !replacing
     }
 }

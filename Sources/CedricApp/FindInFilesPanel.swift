@@ -104,6 +104,14 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private(set) var plan: ReplacePlan?
     private var planning: PlanJob?
     var previewing: Bool { plan != nil }
+    /// Choose… for the Folder field; off with the field (mayChangeFolder).
+    private var chooser: NSButton!
+
+    /// The search fields and options may change: not while a replace preview
+    /// is being prepared, is up or is writing (the plan is tied to them).
+    private var mayChangeFields: Bool {
+        ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, planning: planning != nil, replacing: replacing)
+    }
 
     /// Points the Folder field at `path` (Find in Folder, the open sidebar
     /// folder), unless a replace preview or write is under way: the plan
@@ -112,7 +120,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     /// not, the status says why.
     @discardableResult
     func showFolder(_ path: String) -> Bool {
-        guard ReplaceFolderPolicy.mayChangeFolder(previewing: previewing, planning: planning != nil, replacing: replacing) else {
+        guard mayChangeFields else {
             status.stringValue = String(localized: "Cancel the preview to search another folder.")
             return false
         }
@@ -166,7 +174,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let close = NSButton(title: "", image: NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Close"))!,
                              target: self, action: #selector(closePanel))
         close.isBordered = false
-        let chooser = NSButton(title: String(localized: "Choose…"), target: self, action: #selector(chooseFolder))
+        chooser = NSButton(title: String(localized: "Choose…"), target: self, action: #selector(chooseFolder))
         chooser.controlSize = .small
         for f in [queryField, replaceField, folderField, includeField, excludeField] {
             f.controlSize = .small
@@ -292,15 +300,18 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         previewButton.isHidden = previewing
         previewButton.isEnabled = idle && !queryField.stringValue.isEmpty && !replacing && templateRefusal() == nil
         replaceAllButton.isHidden = !previewing
-        cancelPreviewButton.isHidden = !previewing
+        // Also while the preview is being prepared: the fields are locked then, and this is the way out.
+        cancelPreviewButton.isHidden = !previewing && planning == nil
         replaceAllButton.isEnabled = previewing && !capped && checkedCount > 0 && !replacing && templateRefusal() == nil
         cancelPreviewButton.isEnabled = !replacing
         undoButton.isHidden = !(canUndo?() ?? false) || previewing || replacing
         writeProgress.isHidden = !replacing
         summary.isHidden = !on || summary.stringValue.isEmpty
-        // A preview is tied to the fields it was made from; an undo under way locks them too.
-        for f in [queryField, replaceField, folderField, includeField, excludeField] { f.isEnabled = !previewing && !replacing }
-        for b in [regexBox, caseBox, gitIgnoreBox, findButton] { b.isEnabled = !previewing && !replacing }
+        // A preview is tied to the fields it was made from, from the moment Preview Replace
+        // starts planning (astra-665); an undo under way locks them too.
+        let editable = mayChangeFields
+        for f in [queryField, replaceField, folderField, includeField, excludeField] { f.isEnabled = editable }
+        for b in [regexBox, caseBox, gitIgnoreBox, findButton, chooser] { b?.isEnabled = editable }
         replaceBox.isEnabled = !replacing
     }
 
@@ -591,14 +602,17 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     // MARK: Search
 
     @objc func chooseFolder() {
-        guard !previewing else { NSSound.beep(); return }
+        guard mayChangeFields else { NSSound.beep(); return }
         let p = NSOpenPanel()
         p.canChooseDirectories = true
         p.canChooseFiles = false
         p.directoryURL = URL(fileURLWithPath: (folderField.stringValue as NSString).expandingTildeInPath)
         guard let w = window else { return }
         p.beginSheetModal(for: w) { [weak self] r in
-            if r == .OK, let u = p.url { self?.folderField.stringValue = u.path }
+            guard r == .OK, let u = p.url, let self else { return }
+            // A preview may have started while the sheet was open (astra-665).
+            guard self.mayChangeFields else { NSSound.beep(); return }
+            self.folderField.stringValue = u.path
         }
     }
 
