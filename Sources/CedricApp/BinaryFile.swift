@@ -164,6 +164,7 @@ extension EditorWindowController {
     /// Allow Editing: a text tab from here on.
     func allowBinaryEditing() {
         guard binary == .readOnly else { return }
+        enforceFollowRule(editable: true)
         binary = .editable
         doc.binaryEditingAllowed = true
         setEditable(true)
