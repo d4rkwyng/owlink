@@ -189,4 +189,18 @@ import Testing
             _ = try FindEngine.boundedMatches(try FindEngine.regex("a", FindOptions()), in: "aaa", isCancelled: { token.isCancelled })
         }
     }
+
+    /// `pick` goes where `next` goes, from a list already searched.
+    @Test func pickGoesToTheNextAndPreviousMatchAndWraps() throws {
+        let text = "ab ab ab" as NSString
+        let re = try FindEngine.regex("ab", FindOptions(regex: true))
+        let found = FindEngine.matches(re, in: text).map(\.range)
+        for from in 0...text.length {
+            #expect(FindEngine.pick(from: found, at: from) == FindEngine.next(re, in: text, from: from), "forward \(from)")
+            #expect(FindEngine.pick(from: found, at: from, backwards: true) == FindEngine.next(re, in: text, from: from, backwards: true), "backward \(from)")
+            #expect(FindEngine.pick(from: found, at: from, wrap: false) == FindEngine.next(re, in: text, from: from, wrap: false), "forward no wrap \(from)")
+            #expect(FindEngine.pick(from: found, at: from, backwards: true, wrap: false) == FindEngine.next(re, in: text, from: from, backwards: true, wrap: false), "backward no wrap \(from)")
+        }
+        #expect(FindEngine.pick(from: [], at: 0) == nil)
+    }
 }

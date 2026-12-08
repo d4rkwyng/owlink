@@ -114,9 +114,16 @@ public enum FindEngine {
                                       timeLimit: TimeInterval = 0.5, maxMatches: Int = 10_000,
                                       now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                       isCancelled: @Sendable () -> Bool = { false }) throws -> [NSTextCheckingResult] {
-        let deadline = now() + max(0, timeLimit)
+        try scan(regex, in: text, deadline: now() + max(0, timeLimit), cap: maxMatches, stopAtCap: false, now: now, isCancelled: isCancelled).found
+    }
+
+    /// The one scan behind the bounded searches. At `cap` matches it either
+    /// throws `tooManyMatches` or (`stopAtCap`) stops and says it did.
+    private static func scan(_ regex: NSRegularExpression, in text: String, deadline: TimeInterval, cap: Int, stopAtCap: Bool,
+                             now: () -> TimeInterval, isCancelled: @Sendable () -> Bool) throws -> (found: [NSTextCheckingResult], capped: Bool) {
         var found: [NSTextCheckingResult] = []
         var failure: FindError?
+        var capped = false
         regex.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(location: 0, length: (text as NSString).length)) { match, _, stop in
             if isCancelled() {
                 failure = .cancelled
@@ -129,19 +136,20 @@ public enum FindEngine {
                 return
             }
             guard let match, match.range.length > 0 else { return }
-            if found.count >= maxMatches {
-                failure = .tooManyMatches
+            if found.count >= cap {
+                if stopAtCap { capped = true } else { failure = .tooManyMatches }
                 stop.pointee = true
                 return
             }
             found.append(match)
         }
         if let failure { throw failure }
-        return found
+        return (found, capped)
     }
 
-    // RED stubs: what main does today (unbounded, on the calling thread).
-
+    /// How many matches the find bar counts and keeps before it says "More
+    /// than N matches", and how many a Replace All takes (past it, nothing is
+    /// replaced). Memory, not time, is what a huge count costs.
     public static let findBarMatchCap = 200_000
     public static let replaceAllMatchCap = 1_000_000
 
@@ -151,11 +159,15 @@ public enum FindEngine {
         public var capped: Bool
     }
 
+    /// The find bar's search: every non-empty match up to `cap`, within
+    /// `timeLimit`. Throws `timedOut` or `cancelled`, never a partial list
+    /// for those; a cap stops it with `capped` set and the matches so far.
     public static func boundedFind(_ regex: NSRegularExpression, in text: String, timeLimit: TimeInterval,
                                    cap: Int = findBarMatchCap,
                                    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                    isCancelled: @Sendable () -> Bool = { false }) throws -> Found {
-        Found(ranges: matches(regex, in: text as NSString).map(\.range), capped: false)
+        let r = try scan(regex, in: text, deadline: now() + max(0, timeLimit), cap: cap, stopAtCap: true, now: now, isCancelled: isCancelled)
+        return Found(ranges: r.found.map(\.range), capped: r.capped)
     }
 
     /// One Replace All: the one edit to apply and how many matches it covers.
@@ -164,21 +176,55 @@ public enum FindEngine {
         public var count: Int
     }
 
+    /// What a Replace All would write, found within `timeLimit`: one edit over
+    /// one span from the first match to the last (one undo step), a mixed
+    /// file's break kinds kept. Nil when nothing matches. Throws `timedOut`,
+    /// `tooManyMatches` (past `cap`) or `cancelled`: never a partial plan, so
+    /// a Replace All that hit a limit replaces nothing.
     public static func boundedReplaceAll(_ regex: NSRegularExpression, in text: String, template: String,
                                          options: FindOptions, lineBreaks: LineBreaks?, timeLimit: TimeInterval,
                                          cap: Int = replaceAllMatchCap,
                                          now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                          isCancelled: @Sendable () -> Bool = { false }) throws -> ReplacePlan? {
-        let ns = text as NSString
-        let found = matches(regex, in: ns)
+        let deadline = now() + max(0, timeLimit)
+        let found = try scan(regex, in: text, deadline: deadline, cap: cap, stopAtCap: false, now: now, isCancelled: isCancelled).found
         guard !found.isEmpty else { return nil }
-        let reps = found.map { replacement(for: $0, in: ns, template: template, regex: regex, options: options) }
+        let ns = text as NSString
+        var reps: [String] = []
+        reps.reserveCapacity(found.count)
+        for (n, m) in found.enumerated() {
+            if n & 0x3FF == 0 {
+                if isCancelled() { throw FindError.cancelled }
+                if now() >= deadline { throw FindError.timedOut }
+            }
+            reps.append(replacement(for: m, in: ns, template: template, regex: regex, options: options))
+        }
         let edit = LineBreaks.replaceAllEdit(in: ns, matches: found.map(\.range), replacements: reps, breaks: lineBreaks)
         return ReplacePlan(edit: edit, count: found.count)
     }
 
-    /// The words for a search that did not finish (nil: nothing to say).
-    public static func message(for error: Error) -> String? { nil }
+    /// The match to go to from `found` (all the non-empty matches, in
+    /// order): the first starting at or after `from`, or, searching
+    /// backwards, the last ending at or before it; around the document's
+    /// end when `wrap`. What `next` finds, from a list already searched.
+    public static func pick(from found: [NSRange], at location: Int, backwards: Bool = false, wrap: Bool = true) -> NSRange? {
+        if !backwards {
+            return found.first { $0.location >= location } ?? (wrap ? found.first : nil)
+        }
+        return found.last { $0.location + $0.length <= location } ?? (wrap ? found.last : nil)
+    }
+
+    /// The message for a search that did not finish (nil: nothing to say: an
+    /// empty or unfinished pattern, or a stopped search).
+    public static func message(for error: Error) -> String? {
+        guard let error = error as? FindError else { return nil }
+        switch error {
+        case .emptyPattern, .cancelled, .badTemplate: return nil
+        case .invalidPattern: return String(localized: "Invalid pattern")
+        case .timedOut: return String(localized: "The search took too long. Try a simpler expression.")
+        case .tooManyMatches: return String(localized: "Too many matches. Make the expression more specific.")
+        }
+    }
 
     /// The replacement text for one match: the template with `$1`… filled
     /// in for regex searches, the literal text otherwise.
@@ -285,12 +331,22 @@ public final class FindCancelToken: @unchecked Sendable {
     public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 }
 
-/// Where a find bar search runs. RED stub: on the calling thread, as main does today.
+/// Where a find bar search runs: its work on `queue` (never the caller's
+/// thread), its result handed to `deliverOn` (the main queue in the app), and
+/// nothing handed over once `token` is cancelled (a newer search, the bar
+/// closed). `start` returns at once.
 public enum FindJob {
     public static func start<T: Sendable>(token: FindCancelToken, on queue: DispatchQueue,
                                           deliverOn: DispatchQueue = .main,
                                           work: @escaping @Sendable () throws -> T,
                                           deliver: @escaping @Sendable (Result<T, Error>) -> Void) {
-        deliver(Result { try work() })
+        queue.async {
+            if token.isCancelled { return }
+            let result = Result { try work() }
+            deliverOn.async {
+                if token.isCancelled { return }
+                deliver(result)
+            }
+        }
     }
 }
