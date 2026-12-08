@@ -519,6 +519,7 @@ swift Scripts/ed-verify.swift "$CEDRIC_SPARKLE_PUBLIC_KEY" "$ED_SIG" "$ZIP" \
 # retry isn't refused as a duplicate.
 Scripts/appcast-item.sh --out "$APPCAST_OUT" --sign-update "$SPARKLE_SIGN_UPDATE" \
     --version "$VERSION" --url "$ENCLOSURE" --length "$ED_LEN" --signature "$ED_SIG" \
+    --notes-url "https://github.com/d4rkwyng/owlink/releases/tag/${TAG:-v$VERSION}" \
     ${CEDRIC_SPARKLE_APPCAST:+--from "$CEDRIC_SPARKLE_APPCAST"} -- "${SPARKLE_SIGN_ARGS[@]}" \
     || fail "no new $APPCAST_OUT (the one there, if any, is unchanged); fix the cause and run again"
 echo

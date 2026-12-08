@@ -68,6 +68,7 @@ import CedricCore
         defer { TestDefaults.remove(suite) }
         let coordinator = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
         let send = coordinator.automaticSend
+        send.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         let doc = UUID()
         let engineCalls = Counter()
         func pass(userAsked: Bool) async throws {
@@ -94,6 +95,7 @@ import CedricCore
         defer { TestDefaults.remove(suite) }
         let coordinator = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults)
         let send = coordinator.automaticSend
+        send.setGrammarProseOn { true }   // wired explicitly: the default is fail-closed
         let doc = UUID()
         let engineCalls = Counter()
         func pass(userAsked: Bool) async throws {
@@ -106,5 +108,50 @@ import CedricCore
         #expect(engineCalls.count == 0, "grammar Never on: an automatic grammar pass called the engine")
         try await pass(userAsked: true)
         #expect(engineCalls.count == 1, "grammar Never on: a pass the user asked for must still run")
+    }
+
+    // astra-645: the automatic grammar pass builds its gate, then awaits masking and model discovery.
+
+    private func wiredSend() -> (AutomaticSend, UUID) {
+        let send = AutomaticSend()
+        send.setGrammarProseOn { true }
+        return (send, UUID())
+    }
+
+    /// FIX (astra-645): Quiet begins AND ends (Resume Hints) after the gate was built, before it is called.
+    @Test func gateBuiltBeforeAQuietThatBeganAndEndedRefuses() async throws {
+        let (send, doc) = wiredSend()
+        let gate = try #require(send.sendGate(userAsked: false, document: doc))
+        send.setQuiet(until: Date().addingTimeInterval(3600))
+        send.setQuiet(until: nil)   // Resume Hints
+        #expect(send.grammarAllowed(for: doc), "Resume Hints: the plain gate says yes again")
+        #expect(!gate(), "Quiet began and ended since the gate was built: the pre-Quiet prose must not go out")
+    }
+
+    /// GUARD: Quiet begins after the gate was built and is still on when it is called.
+    @Test func gateBuiltBeforeAQuietThatIsStillOnRefuses() async throws {
+        let (send, doc) = wiredSend()
+        let gate = try #require(send.sendGate(userAsked: false, document: doc))
+        send.setQuiet(until: Date().addingTimeInterval(3600))
+        #expect(!gate())
+    }
+
+    /// GUARD (must-not): prose typed after Resume gets a gate built after the Quiet; it sends.
+    @Test func gateBuiltAfterAQuietThatEndedSends() async throws {
+        let (send, doc) = wiredSend()
+        send.setQuiet(until: Date().addingTimeInterval(3600))
+        send.setQuiet(until: nil)
+        let gate = try #require(send.sendGate(userAsked: false, document: doc))
+        #expect(gate())
+        let c = Counter()
+        _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c), sendAllowed: gate)
+        #expect(c.count == 1)
+    }
+
+    /// GUARD: no Quiet at all.
+    @Test func gateWithNoQuietSends() async throws {
+        let (send, doc) = wiredSend()
+        let gate = try #require(send.sendGate(userAsked: false, document: doc))
+        #expect(gate())
     }
 }

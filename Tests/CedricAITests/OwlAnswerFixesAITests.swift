@@ -3,7 +3,7 @@ import Testing
 @testable import CedricAI
 import CedricCore
 
-/// Cedric answers (Derek, iPad, 2026-12-01): the scope chip says what was read,
+/// Cedric answers (iPad, 2026-12-01): the scope chip says what was read,
 /// no verifier text, and specific citations only, through the real runners.
 extension OwlWholeDocSynthesisTests {
     // MARK: Bug 3: the chip

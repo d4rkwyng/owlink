@@ -14,6 +14,7 @@ import CedricCore
 /// Set by a main-queue block that ran while ReplaceInFiles.writing was true:
 /// the UI's run loop turned during the background writes.
 @MainActor private var replaceTickedWhileWriting = false
+@MainActor private var replacePreviewReady = false
 
 @MainActor
 extension DevChecks {
@@ -102,11 +103,32 @@ extension DevChecks {
                 type("hoot")
                 expect(panel.replaceField.stringValue == "hoot", "typed replacement reached the field", panel.replaceField.stringValue)
             },
-            { next in
-                // Return in the Replace field: search, then the preview.
-                panel.onPreviewReady = { panel.onPreviewReady = nil; next() }
+            sync {
+                // Return in the Replace field: search, then the preview, held in
+                // "Preparing preview…" so Edit › Find in Files can be tried there.
+                ReplaceInFiles.planDelayForChecks = 1.5
+                replacePreviewReady = false
+                panel.onPreviewReady = { panel.onPreviewReady = nil; replacePreviewReady = true }
                 key("\r")
             },
+            until("the preview is being prepared", timeout: 10) {
+                !panel.previewing && !panel.mayChangeFields && panel.status.stringValue == String(localized: "Preparing preview…")
+            },
+            sync {
+                // astra-688: Edit › Find in Files with a selection, while the plan
+                // is made, must leave the fields the plan is made from.
+                let ns = tab.text as NSString
+                let disk = ns.range(of: "disk")
+                expect(disk.location != NSNotFound, "the open tab has 'disk' to select", tab.text.debugDescription)
+                tab.textView.setSelectedRange(disk)
+                app.findInFilesMenu(nil)
+                expect(panel.queryField.stringValue == "owl", "Edit › Find in Files during Preparing preview… leaves the Find field (astra-688)",
+                       panel.queryField.stringValue)
+                expect(panel.folderField.stringValue == root.path, "…and the Folder field (astra-665)", panel.folderField.stringValue)
+                expect(panel.replaceField.stringValue == "hoot", "…and the Replace field", panel.replaceField.stringValue)
+            },
+            until("the preview is ready", timeout: 10) { replacePreviewReady },
+            sync { ReplaceInFiles.planDelayForChecks = 0 },
             sync {
                 let p = panel
                 expect(p.previewing, "Return in the Replace field shows the preview", p.status.stringValue)

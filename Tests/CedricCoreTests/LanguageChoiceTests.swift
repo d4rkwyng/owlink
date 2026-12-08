@@ -73,7 +73,7 @@ import Testing
     }
 }
 
-/// Markdown from typed content (Derek, 2026-11-17: his four lines stayed Plain Text).
+/// Markdown from typed content (2026-11-17: four lines stayed Plain Text).
 @Suite struct MarkdownSniffTests {
     @Test func ownersTypedMarkdown() {
         #expect(LanguageDetector.sniff("# Title\n## Sub Title\n**Test**\nTesting markdown\n") == .markdown)

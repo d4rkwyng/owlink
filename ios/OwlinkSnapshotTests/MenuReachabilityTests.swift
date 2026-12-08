@@ -2,7 +2,7 @@ import XCTest
 import UIKit
 import CedricCore
 
-/// The ••• menu is short (0.5.2 (18): Derek found it too long) and nothing
+/// The ••• menu is short (0.5.2 (18): found too long) and nothing
 /// that was reachable before it was trimmed went away. Built here, as in
 /// OverflowMenuTests, for three size classes (iPhone compact, iPad regular,
 /// iPad compact as in a split) and two kinds of document (Markdown, with

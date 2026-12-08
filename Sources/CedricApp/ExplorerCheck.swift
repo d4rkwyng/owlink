@@ -269,7 +269,7 @@ extension DevChecks {
                 let w = node("readme.md").flatMap { s.outlineView(s.outline, pasteboardWriterForItem: $0) } as? NSURL
                 expect((w as URL?)?.lastPathComponent == "readme.md" && (w as URL?)?.isFileURL == true, "a dragged row carries its file URL")
             },
-            // Move to Trash asks first (Derek, 0.6.4), VS Code style.
+            // Move to Trash asks first (0.6.4), VS Code style.
             // Several rows: the count; Cancel trashes nothing.
             sync {
                 Settings.shared.confirmMoveToTrash = true

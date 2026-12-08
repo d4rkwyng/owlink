@@ -1123,8 +1123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Closed tabs whose text couldn't be written when they closed: on
         // every save until it is (not only at quit).
         var memoryOnly: [(UUID, String, Int, Int?)] = []
+        keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))
         for c in closedTabs where c.hasBuffer {
-            keep.insert(c.id)
             if let text = closedTexts[c.id] {
                 sessionWriteSequence += 1
                 memoryOnly.append((c.id, text, sessionWriteSequence, closedTextRevision[c.id]))

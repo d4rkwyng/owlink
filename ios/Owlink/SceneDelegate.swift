@@ -798,15 +798,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                 finishReopen(false)
                 return
             }
-            // Unsaved text from a crash, newer than the file: restored if
-            // asked for at launch, else offered when the editor appears.
-            var recovery: EditorViewController.Recovery?
-            if let recovered {
-                recovery = .restore(recovered)
-            } else if !OpenDocuments.isOpen(doc.recoveryPath),
-                      let r = SaveSafetyStores.recovery.pending(documentPath: doc.recoveryPath, documentModified: doc.fileModificationDate) {
-                recovery = .offer(r)
-            }
+            // Unsaved text from a crash: restored if asked for at launch, else offered
+            // when the editor appears unless the file already holds it.
+            let recovery = EditorViewController.reopenRecovery(for: doc, recovered: recovered)
             let editor = EditorViewController(document: doc, recovery: recovery, windowID: self.windowID)
             // Open in an editor: reopened at the next launch until closed.
             LastOpenDocument.shared.remember(doc.fileURL)

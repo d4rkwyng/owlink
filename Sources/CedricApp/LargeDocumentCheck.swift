@@ -2,7 +2,7 @@ import AppKit
 import CedricCore
 
 /// CEDRIC_CHECK=large: large mode end to end, with the owl on. A file like
-/// Derek's (one 636 K-character base64 line, plus a few lines with trailing
+/// a real one (one 636 K-character base64 line, plus a few lines with trailing
 /// spaces the owl's rules would flag): large mode is on at open, the info
 /// bar shows, colouring and spell check are paused, the owl's scheduled
 /// rules never run and the AI is never fed; typing at the end stays fast;

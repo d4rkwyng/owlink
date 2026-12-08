@@ -17,6 +17,8 @@ import CedricCore
         case noCopy(String)
         case copyBeside(String)
         case resolve(String)
+        /// Another conflict version arrived after the chooser was built.
+        case versionsChanged
         var errorDescription: String? {
             switch self {
             case .noCopy(let why):
@@ -25,6 +27,8 @@ import CedricCore
                 return String(localized: "Owlink couldn’t save the other version beside the file (\(why)). Nothing was removed.")
             case .resolve(let why):
                 return String(localized: "Owlink couldn’t finish resolving the conflict (\(why)). Copies of every version are kept.")
+            case .versionsChanged:
+                return String(localized: "Another version of the file arrived while you were choosing. Nothing was removed; Owlink is asking again with every version.")
             }
         }
     }
@@ -36,6 +40,10 @@ import CedricCore
     }
 
     private let document: TextDocument
+    /// The unresolved conflict versions at `url` now (the file URLs of the versions).
+    var currentOthers: (URL) -> [URL] = { url in
+        (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).map(\.url)
+    }
     private let queue = DispatchQueue(label: "app.owlink.conflict", qos: .userInitiated)
 
     init(document: TextDocument) { self.document = document }
@@ -92,9 +100,14 @@ import CedricCore
     func resolve(_ choice: ConflictResolution.Choice, _ v: Versions, done: @escaping (Result<String?, Failure>) -> Void) {
         let doc = document
         let url = doc.fileURL
+        let known = Set(v.others.map { $0.url.standardizedFileURL.path })
+        let currentOthers = self.currentOthers
+        /// Versions that arrived after the chooser was built: they were not copied.
+        func arrived() -> Bool { currentOthers(url).contains { !known.contains($0.standardizedFileURL.path) } }
         queue.async {
             var savedName: String?
             do {
+                if arrived() { throw Failure.versionsChanged }
                 for step in ConflictResolution.steps(for: choice) {
                     switch step {
                     case .copyAllVersions, .reload:
@@ -117,6 +130,8 @@ import CedricCore
                         }
                         if let e = coordError ?? inner { throw Failure.resolve(e.localizedDescription) }
                     case .removeOtherVersions:
+                        // Removing takes every version at the URL: one that came in since is not removed unseen.
+                        if arrived() { throw Failure.versionsChanged }
                         do { try NSFileVersion.removeOtherVersionsOfItem(at: url) } catch { throw Failure.resolve(error.localizedDescription) }
                     case .markResolved:
                         // The versions fetched before removing: those are the conflict ones.

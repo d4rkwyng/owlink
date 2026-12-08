@@ -42,9 +42,10 @@ import Testing
         let url = dir.appendingPathComponent("blob.bin")
         let binary = Data([0x00, 0xFF, 0x10, 0x80, 0x00, 0x7F])
         try binary.write(to: url)
-        // What EditorDocument.write does: the guard first, then the bytes.
+        // What EditorDocument.write does: the shared checks, then the bytes.
         func save(_ text: String, blocked: Bool) throws {
-            try BinaryHeldPolicy.guardSave(binaryBlocksSave: blocked)
+            try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: url, binaryBlocksSave: blocked, confirmedReplace: false,
+                                                  editingAllowed: false, tabIsBinaryPlist: false)
             try DocumentWrite.write(Data(text.utf8), to: url)
         }
         #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("", blocked: true) }
@@ -64,12 +65,14 @@ import Testing
         return (dir, url)
     }
 
-    /// What EditorDocument.write does for a plain Save: the checks, then the bytes.
+    /// What EditorDocument.write does for a plain Save: the shared checks, then the bytes.
+    /// (astra-475: this used to be a test-local copy of write, so deleting the production
+    /// guard changed nothing here. The checks now come from `checkBeforeWrite`, which
+    /// EditorDocument.write calls, and `editorDocumentWriteGoesThroughTheSharedChecks` pins that.)
     private func save(_ text: String, over url: URL, tabFile: URL?, confirmedReplace: Bool = false,
                       editingAllowed: Bool = false, tabIsBinaryPlist: Bool = false) throws {
-        try BinaryHeldPolicy.guardSave(binaryBlocksSave: false)
-        try BinaryHeldPolicy.guardOverwrite(of: url, tabFile: tabFile, confirmedReplace: confirmedReplace,
-                                            editingAllowed: editingAllowed, tabIsBinaryPlist: tabIsBinaryPlist)
+        try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: tabFile, binaryBlocksSave: false, confirmedReplace: confirmedReplace,
+                                              editingAllowed: editingAllowed, tabIsBinaryPlist: tabIsBinaryPlist)
         try DocumentWrite.write(Data(text.utf8), to: url)
     }
 
@@ -116,5 +119,15 @@ import Testing
         let (d4, empty) = try makeFile("empty.txt", Data())
         defer { try? FileManager.default.removeItem(at: d4) }
         try save("first text", over: empty, tabFile: empty)
+    }
+    /// The production call site: `EditorDocument.write` (CedricApp, which these tests can't
+    /// import) must make its checks through `BinaryHeldPolicy.checkBeforeWrite`, the function
+    /// the tests above exercise, and must not call the pieces on its own.
+    @Test func editorDocumentWriteGoesThroughTheSharedChecks() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/EditorDocument.swift"), encoding: .utf8)
+        #expect(text.contains("BinaryHeldPolicy.checkBeforeWrite("), "EditorDocument.write must call BinaryHeldPolicy.checkBeforeWrite")
+        #expect(!text.contains("BinaryHeldPolicy.guardOverwrite("), "a direct guardOverwrite call would bypass what the tests exercise")
+        #expect(!text.contains("BinaryHeldPolicy.guardSave("), "a direct guardSave call would bypass what the tests exercise")
     }
 }

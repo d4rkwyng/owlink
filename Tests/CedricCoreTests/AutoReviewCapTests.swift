@@ -51,7 +51,7 @@ import Testing
         let wide = text(lines: 400, width: 374)
         #expect(AutoReviewCap.size(of: wide).utf8Bytes == 150_000)
         #expect(AutoReviewCap.reason(for: wide) == .bytes)
-        // Derek's log: 730 KB, 6,132 lines of at most 255 characters.
+        // A real log: 730 KB, 6,132 lines of at most 255 characters.
         #expect(AutoReviewCap.reason(utf8Bytes: 730_000, lines: 6_132) != nil)
         // Ordinary files stay under.
         #expect(AutoReviewCap.reason(for: text(lines: 400, width: 60)) == nil)
