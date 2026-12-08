@@ -29,6 +29,11 @@ final class EditorDocument {
     /// The encoding is Owlink's guess (not valid UTF-8: an 8-bit one),
     /// until the user keeps it or picks one (the encoding bar).
     var encodingGuessed = false
+    /// The user picked this encoding for the tab (Reopen with Encoding,
+    /// Keep on the guess, a conversion). Every other tab detects the
+    /// encoding again when it reads its file again (`reread`): a file
+    /// rewritten by another program may be in another one.
+    var encodingChosen = false
     /// The language and who decided it (auto-detected, picked, the file's).
     var languageChoice = LanguageChoice()
     var language: Language { languageChoice.language }
@@ -251,6 +256,14 @@ final class EditorDocument {
         try DocumentRead.read(url, encoding: encoding, shareBytes: shareBytes, forOpen: forOpen, progress: progress)
     }
 
+    /// Reads the tab's file again for a reload, a revert or a restore
+    /// (DocumentRead.reread): the tab's encoding only when the user picked
+    /// it. `wasBinary`: the tab shows a file that looked binary.
+    nonisolated static func reread(_ url: URL, encoding: TextEncoding, chosen: Bool, wasBinary: Bool = false,
+                                   shareBytes: Bool = false) throws -> DocumentRead.Reread {
+        try DocumentRead.reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary, shareBytes: shareBytes)
+    }
+
     func apply(_ d: DecodedText) {
         isBinaryPlist = d.binaryPlist != nil
         plistOriginal = d.binaryPlist.map { ($0, d.text) }
@@ -272,6 +285,7 @@ final class EditorDocument {
         isBinaryPlist = PlistFile.restoredFormat(fromRead: isBinaryPlist, savedAsBinary: st.binaryPlist == true,
                                                  hasBuffer: buffer != nil, url: fileURL)
         if st.encodingGuessed == true, st.encoding == encoding { encodingGuessed = true }
+        if st.encodingChosen == true, st.encoding == encoding { encodingChosen = true }
         guard st.mixedLineEndings == true, let written = buffer else { return buffer }
         let (text, breaks) = LineBreaks.read(written, dominant: st.lineEnding)
         lineBreaks = breaks
@@ -282,6 +296,7 @@ final class EditorDocument {
     /// The session's record of this document's format guesses (SessionTab).
     func noteFormat(in st: inout SessionTab) {
         st.encodingGuessed = encodingGuessed ? true : nil
+        st.encodingChosen = encodingChosen ? true : nil
         st.mixedLineEndings = lineBreaks != nil ? true : nil
         st.binaryPlist = isBinaryPlist ? true : nil
     }
