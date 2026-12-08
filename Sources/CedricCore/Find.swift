@@ -410,39 +410,69 @@ public enum FindJob {
     }
 }
 
-/// Which Next / Previous presses start a search. A press while a step is
-/// still searching is queued, not dropped: each press advances exactly once,
-/// the next one starting from where the one before landed.
+/// Which Next / Previous / Replace presses start a search. A press while a
+/// step is still searching is queued, not dropped: each press advances (and
+/// a Replace replaces) exactly once, the next one starting from where the
+/// one before landed.
 public struct FindStepper: Sendable {
     public enum Press: Equatable, Sendable { case start, queued }
+    /// A press: Next, Previous, or Replace (replace the selection if it is
+    /// exactly a match, then Next).
+    public enum Step: Equatable, Sendable { case next, previous, replace }
     public private(set) var running = false
-    /// Directions (`backwards`) of the presses waiting, oldest first.
-    public private(set) var queued: [Bool] = []
+    /// The presses waiting, oldest first.
+    public private(set) var pending: [Step] = []
+    /// Directions (`backwards`) of the presses waiting, oldest first (a
+    /// Replace goes forward).
+    public var queued: [Bool] { pending.map { $0 == .previous } }
     public init() {}
     /// `.start`: begin a step from the selection now. `.queued`: one is
     /// running; this one starts when it is done.
     public mutating func press(backwards: Bool) -> Press {
-        if running { queued.append(backwards); return .queued }
+        press(backwards ? .previous : .next)
+    }
+    /// A Replace press: `.start` to replace and step now, `.queued` to do
+    /// it once the running step has landed (on the match it selects).
+    public mutating func pressReplace() -> Press {
+        press(.replace)
+    }
+    private mutating func press(_ step: Step) -> Press {
+        if running { pending.append(step); return .queued }
         running = true
         return .start
     }
-    /// The running step delivered: the direction of the next queued press,
-    /// to start from the selection as it is now, or nil when none waits.
-    public mutating func finished() -> Bool? {
+    /// The running step delivered: the next queued press, to run from the
+    /// selection as it is now, or nil when none waits.
+    public mutating func finishedStep() -> Step? {
         guard running else { return nil }
-        if queued.isEmpty { running = false; return nil }
-        return queued.removeFirst()
+        if pending.isEmpty { running = false; return nil }
+        return pending.removeFirst()
+    }
+    /// As `finishedStep`, given where the running step started (`started`:
+    /// the selection and text revision once the bar's own select or replace
+    /// was done) and as the result arrives, before it selects (`now`). If
+    /// they differ, the user clicked or typed in the text while the step
+    /// searched: the presses queued behind it were made for a match the user
+    /// never saw selected where they asked, so they all go (a queued Replace
+    /// would replace it).
+    public mutating func finishedStep(started: FindOrigin, now: FindOrigin) -> Step? {
+        guard started == now else { reset(); return nil }
+        return finishedStep()
+    }
+    /// As `finishedStep`, as a direction (a Replace goes forward).
+    public mutating func finished() -> Bool? {
+        finishedStep().map { $0 == .previous }
     }
     /// The text changed under the running step, which searches again: the
     /// presses queued behind it were made for the old text and go; the
     /// step itself is still running.
     public mutating func textChanged() {
-        queued = []
+        pending = []
     }
 
     /// A search was cancelled or failed, or the text changed: the queued presses go.
     public mutating func reset() {
         running = false
-        queued = []
+        pending = []
     }
 }
