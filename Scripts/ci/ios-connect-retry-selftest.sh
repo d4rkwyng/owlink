@@ -172,6 +172,12 @@ run_case 'OwlinkCoreTests=hang OwlinkAITests=short\n\n'
 { [ "$rc" = 0 ] && has "::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests (runner never connected), OwlinkAITests (no pass line); simulator rebooted; retrying once"; } && r=ok || r="rc=$rc warn=[$(printf '%s' "$out" | grep 'INFRA RETRY')]"
 check "11 per-bundle reasons: Core (runner never connected), AI (no pass line)" "$r"
 
+# 12 (Copilot on c0fcbf2c): Core hangs AND Snapshot recovered a flake in the same call ->
+# only Core is retried (a recovered Snapshot is complete, as in passed_bundles)
+run_case 'OwlinkCoreTests=hang OwlinkSnapshotTests=recovered\n\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 2 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn"; } && r=ok || r="rc=$rc calls=$ncalls [$call2] warn=[$(printf '%s' "$out" | grep 'INFRA RETRY')]"
+check "12 hang plus a recovered Snapshot flake -> only Core retried" "$r"
+
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }
 real="${IOS_REAL_FAIL_LOG:-}"

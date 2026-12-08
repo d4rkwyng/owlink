@@ -160,7 +160,9 @@ def swift_testing_blocks(lines):
 
 def completed_bundles(lines, bundles, repo):
     done = set()
-    if SNAPSHOT in bundles and any(SNAP_PASS.search(l) for l in lines):
+    # same rule as passed_bundles: a recovered flake (suite "failed", 0 unexpected, no
+    # final failure) is complete, so a hang elsewhere does not re-run Snapshot
+    if SNAPSHOT in bundles and SNAPSHOT in passed_bundles(lines):
         done.add(SNAPSHOT)
     decl = {b: declared_names(repo, d) for b, d in SWIFT_TESTING_DIRS.items() if b in bundles}
     last = {}
