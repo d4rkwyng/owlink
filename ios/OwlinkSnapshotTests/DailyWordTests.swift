@@ -42,8 +42,13 @@ final class DailyWordTests: XCTestCase {
         expectation(forNotification: DailyWordCounter.changed, object: counter, handler: nil)
     }
 
+    /// The notification posts synchronously from commitDailyWords, so after an
+    /// explicit commit the expectation is already fulfilled; the timeout is only
+    /// a backstop. Tests drive the debounce by hand instead of waiting on the
+    /// editor's timer, which needs a free main run loop and failed on a loaded
+    /// CI simulator (ci-01).
     private func waitForChange(_ expectation: XCTestExpectation) async {
-        await fulfillment(of: [expectation], timeout: 2)
+        await fulfillment(of: [expectation], timeout: 10)
     }
 
     private func targetField(in view: UIView) -> UITextField? {
@@ -70,20 +75,37 @@ final class DailyWordTests: XCTestCase {
         update = changed(counter)
         second.textView.text = "other added"
         second.textViewDidChange(second.textView)
+        second.commitDailyWords()
         await waitForChange(update)
         XCTAssertEqual(counter.wordsToday, 3)
 
         update = changed(counter)
         first.textView.text = "old words new"
         first.textViewDidChange(first.textView)
+        first.commitDailyWords()
         await waitForChange(update)
         XCTAssertEqual(counter.wordsToday, 2)
 
         update = changed(counter)
         first.textView.text = "old"
         first.textViewDidChange(first.textView)
+        first.commitDailyWords()
         await waitForChange(update)
         XCTAssertEqual(counter.wordsToday, 0)
+    }
+
+    /// The one test that waits on the real idle timer, so the wiring in
+    /// textViewDidChange stays covered; the generous timeout makes a slow
+    /// runner a slow pass rather than a failure.
+    func testIdleTimerCommitsEdit() async throws {
+        let counter = counter()
+        let editor = editor("one two", counter: counter)
+        let update = changed(counter)
+        editor.textView.text = "one two three"
+        editor.textViewDidChange(editor.textView)
+        XCTAssertEqual(counter.wordsToday, 0)
+        await fulfillment(of: [update], timeout: 30)
+        XCTAssertEqual(counter.wordsToday, 1)
     }
 
     func testSaveCommitsPendingEditAndCloseDropsBaseline() async throws {
@@ -112,6 +134,7 @@ final class DailyWordTests: XCTestCase {
         var update = changed(counter)
         editor.textView.text = "one two three"
         editor.textViewDidChange(editor.textView)
+        editor.commitDailyWords()
         await waitForChange(update)
         XCTAssertEqual(counter.wordsToday, 1)
 
@@ -121,6 +144,7 @@ final class DailyWordTests: XCTestCase {
         update = changed(counter)
         editor.textView.text = "replacement text has four added"
         editor.textViewDidChange(editor.textView)
+        editor.commitDailyWords()
         await waitForChange(update)
         XCTAssertEqual(counter.wordsToday, 2)
     }
