@@ -244,9 +244,11 @@ extension AppDelegate: NSMenuDelegate {
     /// The file is read and diffed off the main thread (astra-583: a large
     /// file blocked every window); the tab's subtitle says so meanwhile.
     func compare(_ tab: EditorWindowController, withFileAt url: URL) {
-        let key = ObjectIdentifier(tab)
-        let ticket = compareJobs.begin(key: key, subtitle: tab.window?.subtitle ?? "")
-        tab.window?.subtitle = String(localized: "Reading “\(url.lastPathComponent)” to compare…")
+        // Keyed by the document's id, which never repeats, not the tab's address.
+        let key = tab.doc.id
+        let reading = String(localized: "Reading “\(url.lastPathComponent)” to compare…")
+        let ticket = compareJobs.begin(key: key, subtitle: tab.window?.subtitle ?? "", reading: reading)
+        tab.window?.subtitle = reading
         let name = url.lastPathComponent
         let app = WeakRef(self), tabRef = WeakRef(tab)
         let registry = compareJobs
@@ -254,8 +256,10 @@ extension AppDelegate: NSMenuDelegate {
             try EditorDocument.read(url, forOpen: true).0
         }) { outcome in
             MainActor.assumeIsolated {
-                let before = registry.finish(ticket)
-                guard let tab = tabRef.value else { return }
+                guard let tab = tabRef.value else { _ = registry.finish(ticket, current: ""); return }
+                // Put the subtitle back only if it still reads this compare's
+                // own text (Follow may have taken it over meanwhile).
+                let before = registry.finish(ticket, current: tab.window?.subtitle ?? "")
                 if let before { tab.window?.subtitle = before }
                 switch outcome {
                 case .failed(let error): tab.showError(error)

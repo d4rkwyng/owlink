@@ -10,20 +10,21 @@ import Foundation
 /// `cancel(key:)` hands the stashed subtitle back.
 public final class CompareJobs<Key: Hashable & Sendable>: @unchecked Sendable {
     public struct Ticket: Sendable { public let key: Key; public let generation: Int }
-    private struct Entry { var job: FileCompare.Job?; let original: String; let generation: Int }
+    private struct Entry { var job: FileCompare.Job?; let original: String; let reading: String; let generation: Int }
     private let lock = NSLock()
     private var entries: [Key: Entry] = [:]
     private var counter = 0
     public init() {}
 
-    /// Call before the tab's subtitle changes. Cancels this tab's pending job
-    /// (if any) and keeps that compare's original subtitle.
-    public func begin(key: Key, subtitle: String) -> Ticket {
+    /// Call before the tab's subtitle changes to `reading` (the text this
+    /// compare shows while it works). Cancels this tab's pending job (if any)
+    /// and keeps that compare's original subtitle.
+    public func begin(key: Key, subtitle: String, reading: String) -> Ticket {
         lock.lock(); defer { lock.unlock() }
         let old = entries[key]
         old?.job?.cancel()
         counter += 1
-        entries[key] = Entry(job: nil, original: old?.original ?? subtitle, generation: counter)
+        entries[key] = Entry(job: nil, original: old?.original ?? subtitle, reading: reading, generation: counter)
         return Ticket(key: key, generation: counter)
     }
 
@@ -34,13 +35,15 @@ public final class CompareJobs<Key: Hashable & Sendable>: @unchecked Sendable {
         entries[ticket.key]?.job = job
     }
 
-    /// The compare finished: the subtitle to put back, or nil when a newer
-    /// compare in the same tab has taken over (or this one was cancelled).
-    public func finish(_ ticket: Ticket) -> String? {
+    /// The compare finished; `current` is what the tab's subtitle reads now.
+    /// The subtitle to put back, or nil to leave it alone: a newer compare in
+    /// the same tab has taken over, or something else (Follow) has replaced
+    /// this compare's "Reading…" text since.
+    public func finish(_ ticket: Ticket, current: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard let e = entries[ticket.key], e.generation == ticket.generation else { return nil }
         entries[ticket.key] = nil
-        return e.original
+        return current == e.reading ? e.original : nil
     }
 
     /// Cancels the tab's pending compare; returns the subtitle to put back.

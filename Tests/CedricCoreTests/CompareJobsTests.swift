@@ -12,12 +12,12 @@ import Testing
     /// Starts a compare the way the app does: begin, then the job, then attach.
     static func start(_ reg: CompareJobs<Int>, tab: Int, subtitle: String, gate: DispatchSemaphore? = nil,
                       done: @escaping @Sendable (String?) -> Void) -> (FileCompare.Job, CompareJobs<Int>.Ticket) {
-        let t = reg.begin(key: tab, subtitle: subtitle)
+        let t = reg.begin(key: tab, subtitle: subtitle, reading: "Reading")
         let job = FileCompare.prepareInBackground(leftText: "a", read: {
             _ = gate?.wait(timeout: .now() + 2)
             return text("b")
         }, completionQueue: DispatchQueue(label: "cj\(tab)")) { _ in
-            done(reg.finish(t))
+            done(reg.finish(t, current: "Reading"))
         }
         reg.attach(job, to: t)
         return (job, t)
@@ -55,21 +55,55 @@ import Testing
 
     @Test func sameTabRecompareRestoresOriginal_FIX() throws {
         let reg = CompareJobs<Int>()
-        let t1 = reg.begin(key: 1, subtitle: "Original")
+        let t1 = reg.begin(key: 1, subtitle: "Original", reading: "Reading a")
         reg.attach(FileCompare.Job(), to: t1)
         // The tab now shows "Reading…"; the second compare captures that as its `before`.
-        let t2 = reg.begin(key: 1, subtitle: "Reading “a” to compare…")
+        let t2 = reg.begin(key: 1, subtitle: "Reading a", reading: "Reading b")
         reg.attach(FileCompare.Job(), to: t2)
-        #expect(reg.finish(t1) == nil, "a superseded compare must not restore")
-        #expect(reg.finish(t2) == "Original", "the second compare restored the first one's Reading text")
+        #expect(reg.finish(t1, current: "Reading b") == nil, "a superseded compare must not restore")
+        #expect(reg.finish(t2, current: "Reading b") == "Original", "the second compare restored the first one's Reading text")
     }
 
     @Test func plainCompareRestoresSubtitle_GUARD() throws {
         let reg = CompareJobs<Int>()
-        let t = reg.begin(key: 1, subtitle: "Original")
+        let t = reg.begin(key: 1, subtitle: "Original", reading: "Reading a")
         reg.attach(FileCompare.Job(), to: t)
-        #expect(reg.finish(t) == "Original")
-        #expect(reg.finish(t) == nil)
+        #expect(reg.finish(t, current: "Reading a") == "Original")
+        #expect(reg.finish(t, current: "Reading a") == nil)
+    }
+
+    @Test func followTakingOverSubtitleIsNotClobbered_FIX() throws {
+        let reg = CompareJobs<UUID>()
+        let tab = UUID()
+        let t = reg.begin(key: tab, subtitle: "", reading: "Reading “b.txt” to compare…")
+        reg.attach(FileCompare.Job(), to: t)
+        // Follow File starts in the tab while the compare reads.
+        #expect(reg.finish(t, current: "Following") == nil, "the compare's completion overwrote Following")
+    }
+
+    @Test func untouchedSubtitleIsRestored_GUARD() throws {
+        let reg = CompareJobs<UUID>()
+        let tab = UUID()
+        let t = reg.begin(key: tab, subtitle: "3 added", reading: "Reading “b.txt” to compare…")
+        reg.attach(FileCompare.Job(), to: t)
+        #expect(reg.finish(t, current: "Reading “b.txt” to compare…") == "3 added")
+    }
+
+    /// A tab that closed mid-compare is cancelled by its key; a later tab with
+    /// the same key (a stable id never repeats, but the registry must not
+    /// carry a stash across a close) starts from its own subtitle.
+    @Test func closedTabLeavesNoStaleStash_GUARD() throws {
+        let reg = CompareJobs<UUID>()
+        let a = UUID()
+        let t1 = reg.begin(key: a, subtitle: "Original", reading: "Reading a")
+        let j = FileCompare.Job()
+        reg.attach(j, to: t1)
+        #expect(reg.cancel(key: a) == "Original")
+        #expect(j.isCancelled)
+        let t2 = reg.begin(key: a, subtitle: "Fresh", reading: "Reading b")
+        reg.attach(FileCompare.Job(), to: t2)
+        #expect(reg.finish(t2, current: "Reading b") == "Fresh", "the stash from the closed tab was reused")
+        #expect(reg.finish(t1, current: "Reading a") == nil)
     }
 
     /// The iOS Share Cancel action now holds the read weakly. This covers the
