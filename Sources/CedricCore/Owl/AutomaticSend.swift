@@ -72,12 +72,16 @@ public final class AutomaticSend: @unchecked Sendable {
     /// What an automatic request asks again right before it goes out; nil
     /// for one the user asked for (never gated). The Mac's grammar pass
     /// (`Grammar.checkWithAI`) builds its closure here, so a test can run it.
-    public func sendGate(userAsked: Bool, document: UUID) -> (@Sendable () -> Bool)? {
+    /// `fileAllows`: read each time the gate is asked, not once at the start: false when the file's
+    /// language or name is now one the grammar pass must not check (Language changed to JSON, Save As .log).
+    public func sendGate(userAsked: Bool, document: UUID, fileAllows: (@Sendable () -> Bool)? = nil) -> (@Sendable () -> Bool)? {
         if userAsked { return nil }
         // The pass awaits masking and model discovery after this; a Quiet that began (and may have
         // ended again) since the gate was built could have had the captured text deleted.
         let began = quietEpoch
-        let gate: @Sendable () -> Bool = { [self] in quietEpoch == began && grammarAllowed(for: document) }
+        let gate: @Sendable () -> Bool = { [self] in
+            quietEpoch == began && grammarAllowed(for: document) && (fileAllows?() ?? true)
+        }
         return gate
     }
 
