@@ -2809,16 +2809,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func apply(_ p: OwlEditProposal) -> AskCedricModel.ApplyResult {
         let now = currentDocument()
         guard case .ready(let range) = p.state(text: now.text, generation: now.generation, readOnly: now.readOnly) else { return .stale }
-        guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-              let end = textView.position(from: start, offset: range.length),
-              let r = textView.textRange(from: start, to: end) else { return .refused }
-        let um = textView.undoManager
-        um?.beginUndoGrouping()
-        textView.replace(r, withText: p.replacement)
-        um?.setActionName(String(localized: "Cedric’s Edit"))
-        um?.endUndoGrouping()
+        // Through applyTextEdit (one undo step), not UITextInput's replace, which goes through
+        // shouldChangeTextIn like typing: a one-character quote replacement was auto-wrapped (astra-776).
         let placed = NSRange(location: range.location, length: (p.replacement as NSString).length)
-        textView.selectedRange = placed
+        guard applyTextEdit(TextEdit(range: range, replacement: p.replacement, selection: placed),
+                            actionName: String(localized: "Cedric’s Edit")) else { return .refused }
         revealRange(placed)
         return .applied
     }
