@@ -548,7 +548,7 @@ Batch and .reg are stateless line tokenizers; .reg is data for spelling.
 
 ## Large documents (long lines, big files)
 
-Derek's report: opening a 636,293-character file that is one line (a game
+Report: opening a 636,293-character file that is one line (a game
 add-on import string, base64-like, no newline) made Cedric sluggish and
 set the owl thinking. Measured on this M4 Pro with `CEDRIC_PERF_BIG`
 (LargeDocPerf.swift), owl on, before → after:
@@ -1922,7 +1922,7 @@ hint. The prompt asks for a minimal `replacement` whenever the problem is
 fixable; a fix is offered (Apply) only if it is anchored at the cited
 snippet, shares most of its words, is at most about three times its size,
 and, in a checkable category, makes that check pass. Fixable hints rank
-first. Derek's valid 7-line page, where Apple Intelligence claimed
+first. A valid 7-line page, where Apple Intelligence claimed
 "`<html>` is not closed", now yields no hint from either engine.
 `HintSource.displayName` turns a hint's `source` into "AI suggestion ·
 Apple Intelligence" / "AI suggestion · Qwen2.5 Coder 3B" (nil for rules).
@@ -2722,7 +2722,7 @@ faded over the caret with the text still readable, full strength once the
 caret moves away), a 2 pt press opens the popover, the bubble opens below
 and right with "Fix it" and its source line, a resize keeps him top left, a
 double-click resets him; "<html>" typed shows "HTML (auto)", Plain Text
-picked from the menu stays put through more typed and pasted HTML, Derek's
+picked from the menu stays put through more typed and pasted HTML, typed
 Markdown is detected, a pasted JSON switches at once; Swift, Markdown with
 preview and HTML in both Cedric themes; spelling marks in a Swift file
 (comment and string, not the identifier) and in Markdown (prose, not code

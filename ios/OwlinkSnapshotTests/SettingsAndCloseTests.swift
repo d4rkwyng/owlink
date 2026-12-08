@@ -4,7 +4,7 @@ import CedricCore
 
 /// Settings opens from every way in, with and without Ask Cedric, and the
 /// back chevron (Close) takes the editor away whatever it shows over itself
-/// (0.5.2 (17), Derek's iPad check). This test bundle has no app or scene,
+/// (0.5.2 (17), an iPad check). This test bundle has no app or scene,
 /// so modal presentations never finish here: the controllers around the
 /// editor are stand-ins that report what the app's would (the document
 /// browser presenting the editor's navigation controller, a sheet over

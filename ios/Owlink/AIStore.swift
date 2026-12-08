@@ -5,9 +5,9 @@ import CedricAI
 /// a server held off until its first-use notice is confirmed (as the Mac's
 /// AIStore.load).
 enum AIStore {
-    static func load() -> LocalAISettings {
-        LocalAISettings.load().applyingServerAutomaticAcknowledgement(
-            LocalAISettings.hasCurrentServerConsent(in: .standard))
+    static func load(from defaults: UserDefaults = .standard) -> LocalAISettings {
+        LocalAISettings.load(from: defaults).applyingServerAutomaticAcknowledgement(
+            LocalAISettings.hasCurrentServerConsent(in: defaults))
     }
 }
 

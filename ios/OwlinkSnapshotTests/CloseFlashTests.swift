@@ -6,7 +6,7 @@ import CedricCore
 func OWReadUserInterfaceStyleOverride(_ window: UIWindow, _ outStyle: UnsafeMutablePointer<Int>) -> Int32
 
 /// Closing a file showed the document browser dark for a moment, then
-/// light, with the phone in light mode (Derek, after build 18), and the
+/// light, with the phone in light mode (after build 18), and the
 /// browser went dark under the editor as it slid in. The theme sets the
 /// window's and its scene's interface style (so the iOS 26/27 document
 /// title follows it), and that style reaches the browser too: it was set

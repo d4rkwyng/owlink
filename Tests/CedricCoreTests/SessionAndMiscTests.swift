@@ -404,7 +404,7 @@ func tempDir() -> URL {
     }
 
     @Test func reusesTheLowestFreeNumber() {
-        // Derek's case: earlier untitled tabs closed, the next one isn't "Untitled 3".
+        // The case: earlier untitled tabs closed, the next one isn't "Untitled 3".
         #expect(UntitledNames.next(open: ["Untitled 3"]) == "Untitled")
         #expect(UntitledNames.next(open: ["Untitled", "Untitled 3"]) == "Untitled 2")
         #expect(UntitledNames.next(open: ["Untitled", "Untitled 2", "Untitled 4"]) == "Untitled 3")

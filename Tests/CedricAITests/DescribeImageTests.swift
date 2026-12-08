@@ -19,7 +19,7 @@ import CedricCore
     </svg>
     """
 
-    /// The binoculars icon Derek asked about (Lucide-style strokes), 53×53.
+    /// The binoculars icon a user asked about (Lucide-style strokes), 53×53.
     static let binoculars = OwlToolEval.docs["svg"]!.text
 
     @Test func anSVGRendersToAPaddedOpaqueBitmapOffTheMainThread() async throws {

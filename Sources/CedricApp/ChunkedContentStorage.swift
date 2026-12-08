@@ -6,7 +6,7 @@ import CedricCore
 /// ("chunks") instead of one.
 ///
 /// Why: TextKit 2 lays out a paragraph as a whole. A 636,000-character line
-/// (Derek's add-on import string) is one paragraph, so every keystroke and
+/// (a game add-on import string) is one paragraph, so every keystroke and
 /// every scroll re-typesets all of it: ~100 ms per keystroke here, with or
 /// without wrapping. Cut into chunks, TextKit only lays out the chunks near
 /// the viewport and re-lays out only the chunk being edited.

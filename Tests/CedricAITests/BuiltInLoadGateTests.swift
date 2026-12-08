@@ -63,7 +63,7 @@ private func builtIn(_ host: BuiltInModelHost) throws -> (BuiltInEngine, BuiltIn
     @Test func offByDefaultAndForOldSavedSettings() throws {
         #expect(LocalAISettings().loadModelAtLaunch == false)
         #expect(LocalAISettings.default.loadModelAtLaunch == false)
-        // Derek's saved settings, from before the key existed.
+        // Saved settings, from before the key existed.
         let old = #"{"enabled":true,"backend":"builtIn","baseURL":"http:\/\/localhost:1234\/v1","minInterval":90,"pauseDelay":5,"timeout":20,"minIdle":10,"automaticChecks":true}"#
         let s = try JSONDecoder().decode(LocalAISettings.self, from: Data(old.utf8))
         #expect(s.enabled && s.backend == .builtIn && s.automaticChecks && s.minIdle == 10)
@@ -103,13 +103,13 @@ extension BuiltInWatchdogFiringTests {
 
 @MainActor
 @Suite(.serialized) struct BuiltInLoadGateTests {
-    /// Derek's settings: built-in, automatic checks on (Apple silicon's
+    /// The default settings: built-in, automatic checks on (Apple silicon's
     /// default), the real pause (5 s), idle (10 s) and interval (90 s),
     /// "Load model at launch" left at its default.
-    static let dereks = LocalAISettings(enabled: true, backend: .builtIn, minInterval: 90, pauseDelay: 5, minIdle: 10,
+    static let savedSettings = LocalAISettings(enabled: true, backend: .builtIn, minInterval: 90, pauseDelay: 5, minIdle: 10,
                                         automaticChecks: true)
 
-    func bridge(_ host: BuiltInModelHost, clock: FakeClock, settings: LocalAISettings = dereks) async throws -> LocalAIOwlBridge {
+    func bridge(_ host: BuiltInModelHost, clock: FakeClock, settings: LocalAISettings = savedSettings) async throws -> LocalAIOwlBridge {
         let (engine, _) = try builtIn(host)
         let b = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(), clock: clock, power: FakePower(),
                                  engine: { _ in engine }, makeProvider: { _ in await engine.makeProvider(model: nil) })
@@ -128,7 +128,7 @@ extension BuiltInWatchdogFiringTests {
     }
 
     @Test func openingAFileAndIdlingNeverLoadsTheBuiltInModel() async throws {
-        #expect(Self.dereks.loadModelAtLaunch == false)
+        #expect(Self.savedSettings.loadModelAtLaunch == false)
         let rt = FakeRuntime(), clock = FakeClock()
         let host = BuiltInModelHost(runtime: rt, clock: clock)
         let b = try await bridge(host, clock: clock)
@@ -173,7 +173,7 @@ extension BuiltInWatchdogFiringTests {
     @Test func afterTheUserAsksAutomaticChecksMayUseTheModel() async throws {
         let rt = FakeRuntime(), clock = FakeClock()
         let host = BuiltInModelHost(runtime: rt, clock: clock)
-        var fast = Self.dereks
+        var fast = Self.savedSettings
         fast.minInterval = 0.1; fast.pauseDelay = 0.05; fast.minIdle = 0
         let b = try await bridge(host, clock: clock, settings: fast)
         let doc = UUID()
@@ -206,7 +206,7 @@ extension BuiltInWatchdogFiringTests {
     @Test func afterAnIdleUnloadAutomaticChecksDoNotReload() async throws {
         let rt = FakeRuntime(), clock = FakeClock()
         let host = BuiltInModelHost(runtime: rt, clock: clock)
-        var fast = Self.dereks
+        var fast = Self.savedSettings
         fast.minInterval = 0.1; fast.pauseDelay = 0.05; fast.minIdle = 0
         let b = try await bridge(host, clock: clock, settings: fast)
         let doc = UUID()
@@ -259,7 +259,7 @@ extension BuiltInWatchdogFiringTests {
         -> (rt: HangingRuntime, host: BuiltInModelHost, b: LocalAIOwlBridge) {
         let rt = HangingRuntime(hanging: false), clock = FakeClock()
         let host = BuiltInModelHost(runtime: rt, clock: clock)
-        var fast = Self.dereks
+        var fast = Self.savedSettings
         fast.minInterval = 0.1; fast.pauseDelay = 0.05; fast.minIdle = 0
         let b = try await bridge(host, clock: clock, settings: fast)
         let doc = UUID()
@@ -303,7 +303,7 @@ extension BuiltInWatchdogFiringTests {
         let host = BuiltInModelHost(runtime: rt, clock: clock)
         let b = try await bridge(host, clock: clock)
         // Settings applied and AI on, with the option off: nothing loads.
-        var again = Self.dereks
+        var again = Self.savedSettings
         again.minInterval = 60
         await b.apply(again)
         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -319,7 +319,7 @@ extension BuiltInWatchdogFiringTests {
         #expect(host.session.allowsAutomatic)
         #expect(b.automaticAllowedNow)
         // Already loaded: applying again doesn't load again.
-        await b.apply(Self.dereks)
+        await b.apply(Self.savedSettings)
         await b.apply(on)
         try? await Task.sleep(nanoseconds: 100_000_000)
         #expect(rt.attempts.value == 1)
@@ -328,7 +328,7 @@ extension BuiltInWatchdogFiringTests {
     @Test func loadAtLaunchDoesNotWaitForTheLoadAndIsWatchdogged() async throws {
         let rt = HangingRuntime(), clock = FakeClock()
         let host = BuiltInModelHost(runtime: rt, clock: clock)
-        var on = Self.dereks
+        var on = Self.savedSettings
         on.loadModelAtLaunch = true
         // The launch apply returns (the window opens) while the load hangs.
         let b = try await bridge(host, clock: clock, settings: on)

@@ -243,6 +243,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
     private var pendingRecovery: Recovery?
     var recoveryWriter: RecoveryWriter!
+    /// The Keep Mine / Use Theirs chooser is up (or queued to be).
+    var externalChoiceUp = false
     /// The document is closing (Close, or a note opened from a link).
     var closing = false
     /// The folder grants this editor reads and writes beneath (tests: a
@@ -303,6 +305,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         document.currentText = { [weak self] in self?.textView.text ?? "" }
         document.onReload = { [weak self] in self?.loadText() }
         document.onExternalChange = { [weak self] in self?.externalChange() }
+        document.onSaveHeldForConflict = { [weak self] in self?.saveHeldForConflict() }
         document.onSaveError = { [weak self] error in self?.saveFailed(error) }
         document.onEditingAllowed = { [weak self] allowed in self?.setEditLock(.documentLocked, !allowed) }
         document.onEditedChange = { [weak self] in self?.updateEdited() }

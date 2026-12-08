@@ -46,6 +46,8 @@ final class TextDocument: UIDocument {
     private(set) var onDiskUTF16Length: Int?
     private(set) var savesInFlight = 0
     private(set) var diskStateStale = false
+    /// Two saves were in flight at once (see `save`).
+    private var overlappedSaves = false
     /// A disk comparison is safe only while the snapshot is current.
     var cleanCheckAllowed: Bool {
         savesInFlight == 0 && !diskStateStale && !externalChangePending && !documentState.contains(.inConflict)
@@ -94,6 +96,17 @@ final class TextDocument: UIDocument {
     /// chosen: autosave writes nothing, whatever "Save automatically" is now
     /// (it can be switched on from a second window while the alert is open).
     var autosaveSuspended = false
+    /// Called on the main queue when an explicit Save was held because the Keep Mine / Use Theirs
+    /// choice is pending: the editor brings the chooser forward. Nothing was written or saved.
+    var onSaveHeldForConflict: (() -> Void)?
+    #if DEBUG
+    /// Tests only (debug builds): replaces the encoding of the text a save writes.
+    var testEncodeHook: ((String) throws -> Data)?
+    /// Tests only (debug builds): runs on the writing queue just before the bytes are written.
+    var testBeforeWrite: (() -> Void)?
+    /// Tests only (debug builds): runs on the main queue after a save has finished, before the saves that waited for it run.
+    var testBeforeWaitingSaves: (() -> Void)?
+    #endif
     /// The document for a note opened from a link (`expecting`: the file it
     /// was checked to be, nil for any).
     static func linkedNote(at url: URL, expecting: Beneath.FileID?) -> TextDocument {
@@ -169,6 +182,9 @@ final class TextDocument: UIDocument {
     /// Pure: no save bookkeeping (Share… sends exactly this).
     func serialized(_ text: String) throws -> Data {
         // Mixed line endings: LineBreaks writes each remaining break as it was.
+        #if DEBUG
+        if let hook = testEncodeHook { return try hook(text) }
+        #endif
         guard let data = TextCodec.encodeDocument(text, encoding: encoding, lineEnding: lineEnding,
                                                   lineBreaks: mixedLineEndings ? lineBreaks : nil) else {
             throw OpenError.unencodable(encoding)
@@ -288,7 +304,12 @@ final class TextDocument: UIDocument {
     /// Nothing is lost: the editor keeps a recovery copy while there are
     /// unsaved changes, and closing asks Save / Don't Save / Cancel.
     override func autosave(completionHandler: ((Bool) -> Void)? = nil) {
+        // A pending Keep Mine / Use Theirs choice holds autosave (astra-51): the other version
+        // on disk is not ours to replace before the person chooses. The text stays unsaved
+        // (the Edited mark, the recovery copy) and is written after Keep Mine.
         guard !autosaveSuspended,
+              SaveGate.decide(trigger: .autosave, conflictPending: externalChangePending,
+                              saveInFlight: savesInFlight > 0) != .holdForConflict,
               SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
                                         blockedUntilEdited: saveBlockedUntilEdited) else {
             completionHandler?(true)
@@ -302,6 +323,14 @@ final class TextDocument: UIDocument {
             }
         }
     }
+
+    #if DEBUG
+    override func writeContents(_ contents: Any, to url: URL, for saveOperation: UIDocument.SaveOperation,
+                                originalContentsURL: URL?) throws {
+        testBeforeWrite?()
+        try super.writeContents(contents, to: url, for: saveOperation, originalContentsURL: originalContentsURL)
+    }
+    #endif
 
     /// The private copy of the file as opened, if one was kept.
     func openedBytes() -> Data? { SaveSafetyStores.revert.load(id: openedCopyID) }
@@ -326,8 +355,37 @@ final class TextDocument: UIDocument {
 
     func discardOpenedCopy() { SaveSafetyStores.revert.clear(id: openedCopyID) }
 
+    /// Saves that arrived while one was writing (fable-07). They run as one more save of the
+    /// latest text once the one in flight is done, and report that save's result. A nil url means
+    /// the document's own file (.forOverwriting to fileURL): it follows the file if it moved meanwhile.
+    private var waitingSaves: [(url: URL?, operation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
+                                done: ((Bool) -> Void)?)] = []
+
     override func save(to url: URL, for saveOperation: UIDocument.SaveOperation, completionHandler: ((Bool) -> Void)? = nil) {
-        let isAutosave = autosaveInProgress
+        startSave(to: url, for: saveOperation, trigger: autosaveInProgress ? .autosave : .explicit,
+                  completionHandler: completionHandler)
+    }
+
+    private func startSave(to url: URL, for saveOperation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
+                           completionHandler: ((Bool) -> Void)?) {
+        let isAutosave = trigger == .autosave
+        switch SaveGate.decide(trigger: trigger, conflictPending: externalChangePending, saveInFlight: savesInFlight > 0) {
+        case .holdForConflict:
+            if isAutosave {
+                // Not an error, and not saved: the text stays unsaved (Edited mark, recovery copy).
+                completionHandler?(true)
+            } else {
+                completionHandler?(false)
+                DispatchQueue.main.async { self.onSaveHeldForConflict?() }
+            }
+            return
+        case .waitForInFlight:
+            let own = saveOperation == .forOverwriting && url == fileURL
+            waitingSaves.append((own ? nil : url, saveOperation, trigger, completionHandler))
+            return
+        case .write:
+            break
+        }
         // Nothing changed from what is on disk (an edit undone, a format
         // change undone): the file isn't written at all.
         if saveOperation == .forOverwriting, url == fileURL, cleanCheckAllowed,
@@ -339,12 +397,19 @@ final class TextDocument: UIDocument {
             notifyEdited()
             return
         }
+        // A save started while another is still writing shares the one `writing` slot: neither completion can
+        // say what the disk holds (the first can see the second's state, and the second may fail), so the
+        // snapshot is distrusted and the next save writes.
+        if savesInFlight > 0 { overlappedSaves = true }
         writing = nil
         if saveOperation == .forOverwriting, url == fileURL { backUpBeforeWrite(isAutosave: isAutosave) }
         savesInFlight += 1
         super.save(to: url, for: saveOperation) { ok in
             self.savesInFlight = max(0, self.savesInFlight - 1)
-            if ok {
+            if self.overlappedSaves || !ok {
+                if self.savesInFlight == 0 { self.overlappedSaves = false }
+                if url == self.fileURL { self.markDiskStateStale() }
+            } else if ok {
                 if !self.hasUnsavedChanges { self.firstUnsavedEdit = nil }
                 if let w = self.writing, url == self.fileURL {
                     self.onDisk = w.state
@@ -363,8 +428,53 @@ final class TextDocument: UIDocument {
             completionHandler?(ok)
             if ok { self.onSaved?() }
             self.notifyEdited()
+            self.runWaitingSaves()
         }
     }
+
+    /// After a save: the saves that waited for it run as one save of the text as it is now.
+    private func runWaitingSaves() {
+        let waiting = waitingSaves
+        waitingSaves = []
+        guard !waiting.isEmpty else { return }
+        #if DEBUG
+        testBeforeWaitingSaves?()
+        #endif
+        guard let trigger = SaveGate.resave(after: waiting.map(\.trigger), conflictPending: externalChangePending) else {
+            // A choice is pending: nothing writes. Autosaves report as a hold does; a waiting
+            // explicit Save is refused and the chooser comes forward.
+            for w in waiting { w.done?(w.trigger == .autosave) }
+            if waiting.contains(where: { $0.trigger == .explicit }) {
+                DispatchQueue.main.async { self.onSaveHeldForConflict?() }
+            }
+            return
+        }
+        // Own-file saves merge into one save to the CURRENT fileURL; any other target runs on its own.
+        let own = waiting.filter { $0.url == nil }
+        let others = waiting.filter { $0.url != nil }
+        if !own.isEmpty {
+            let ownTrigger = SaveGate.resave(after: own.map(\.trigger), conflictPending: externalChangePending) ?? trigger
+            startSave(to: fileURL, for: .forOverwriting, trigger: ownTrigger) { ok in
+                for w in own { w.done?(ok) }
+            }
+        }
+        for w in others {
+            if let u = w.url { startSave(to: u, for: w.operation, trigger: w.trigger, completionHandler: w.done) }
+        }
+    }
+
+    #if DEBUG
+    /// Check builds only: the Nth write of this document (1-based, in order) fails
+    /// as a full disk does, after `contents(forType:)` ran.
+    nonisolated(unsafe) var testFailWrite: (@Sendable (Int) -> Bool)?
+    nonisolated(unsafe) private var testWriteCalls = 0
+    override func writeContents(_ contents: Any, andAttributes additionalFileAttributes: [AnyHashable: Any]?,
+                                safelyTo url: URL, for saveOperation: UIDocument.SaveOperation) throws {
+        testWriteCalls += 1
+        if testFailWrite?(testWriteCalls) == true { throw CocoaError(.fileWriteOutOfSpace) }
+        try super.writeContents(contents, andAttributes: additionalFileAttributes, safelyTo: url, for: saveOperation)
+    }
+    #endif
 
     /// Keep the last disk bytes for Restore Previous Version before writing.
     private func backUpBeforeWrite(isAutosave: Bool) {
@@ -465,6 +575,8 @@ final class TextDocument: UIDocument {
         externalChangePending = false
         markDiskStateStale()
         updateChangeCount(.done)
+        // The held text is written now, not at UIKit's next timer.
+        if saveAutomatically() { autosave() }
     }
 
     var displayName: String { fileURL.lastPathComponent }

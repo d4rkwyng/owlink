@@ -142,8 +142,11 @@ extension AppDelegate: NSMenuDelegate {
         panel.buffers = { [weak self] urls in self?.openBuffers(for: urls) ?? [:] }
         if replace { panel.replaceMode = true }
         guard let tab = currentTab ?? tabs.last else { return }
-        // A replace preview keeps the fields it was made from.
-        if !panel.previewing {
+        // A replace preview keeps the fields it was made from, from the moment
+        // it starts being prepared (astra-688: the Find field was filled with
+        // the selection during "Preparing preview…", so Replace All replaced
+        // another query than the one the field showed).
+        if panel.mayChangeFields {
             // The open folder (sidebar), else the tab's file's folder.
             if let dir = FolderSidebar.shared?.rootURL ?? tab.doc.fileURL?.deletingLastPathComponent() {
                 panel.showFolder(dir.path)

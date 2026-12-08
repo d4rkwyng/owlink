@@ -98,6 +98,9 @@ public actor OwlScheduler {
         var lastEdit: TimeInterval
         var lastFire: TimeInterval?
         var askedGeneration: Int?
+        /// Quiet began after `context` was fed: it may no longer be the text in the editor, so
+        /// nothing automatic sends it. A fresh `contextChanged` (or an asked-for check) clears it.
+        var stale = false
         var timer: Task<Void, Never>?
         var inflight: Task<Void, Never>?
     }
@@ -114,6 +117,8 @@ public actor OwlScheduler {
     /// May this document be sent on its own now? (`AutomaticSend.allowed`.)
     /// Read when a request is about to go out. Not consulted for `checkNow`.
     let sendAllowed: @Sendable (UUID) -> Bool
+    /// How many times Quiet has begun (`AutomaticSend.quietEpoch`). A request captures it when it starts.
+    let quietEpoch: @Sendable () -> Int
 
     var docs: [UUID: Doc] = [:]
     /// Documents in large mode: ignored until unmarked.
@@ -131,6 +136,7 @@ public actor OwlScheduler {
                 onOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
                 sendAllowed: @escaping @Sendable (UUID) -> Bool,
+                quietEpoch: @escaping @Sendable () -> Int = { 0 },
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config
@@ -139,6 +145,7 @@ public actor OwlScheduler {
         self.onOutcome = onOutcome
         self.onStart = onStart
         self.sendAllowed = sendAllowed
+        self.quietEpoch = quietEpoch
         self.deliver = deliver
     }
 
@@ -161,6 +168,7 @@ public actor OwlScheduler {
                 doc.inflight = nil
             }
             doc.context = context
+            doc.stale = false
             doc.timer?.cancel()
             doc.timer = nil
             docs[id] = doc
@@ -169,6 +177,7 @@ public actor OwlScheduler {
         if var doc = docs[id] {
             let isEdit = context.editGeneration != doc.context.editGeneration
             doc.context = context
+            doc.stale = false
             if isEdit {
                 doc.lastEdit = now
                 doc.inflight?.cancel()
@@ -184,6 +193,19 @@ public actor OwlScheduler {
 
     /// Typing must pause this long.
     private var idleDelay: TimeInterval { max(config.pauseDelay, config.minIdle) }
+
+    /// Quiet for 1 Hour began. The app feeds no context during Quiet, so every context held
+    /// now (and any timer armed with it) can be out of date by the time Quiet ends: cancel the
+    /// timers and mark each document stale. Nothing automatic sends a stale document; the
+    /// context the app re-feeds on Resume (or the next edit) replaces it. A request already
+    /// in flight was sent before Quiet and is left alone.
+    public func quietBegan() {
+        for id in Array(docs.keys) {
+            docs[id]?.timer?.cancel()
+            docs[id]?.timer = nil
+            docs[id]?.stale = true
+        }
+    }
 
     /// Large mode on: forget the document (cancelling anything in flight)
     /// and ignore its contexts until it's unmarked.
@@ -285,6 +307,13 @@ public actor OwlScheduler {
         doc.timer?.cancel()
         doc.timer = nil
         doc.context = context
+        // An asked-for snapshot taken while automatic sends are closed (Quiet, Not in This
+        // File, automatic off) stays stale for the automatic path: it is sent once, because
+        // the user asked, and never again by a timer. Only a context the app feeds later (on
+        // Resume, or the next edit) may go out automatically. astra-691: Ask AI Now during
+        // Quiet, Hints: Rules (interrupting it), the text deleted, Resume (nothing fed while
+        // AI hints are paused), Rules + AI: the kept snapshot was re-armed and sent.
+        doc.stale = !sendAllowed(id)
         docs[id] = doc
         start(id, userAsked: true)
         return true
@@ -297,7 +326,7 @@ public actor OwlScheduler {
     public func gate(for id: UUID) -> Gate {
         if largeDocuments.contains(id) { return .largeDocument }
         if autoReviewCapped.contains(id) { return .autoReviewCapped }
-        guard let doc = docs[id] else { return .unknownDocument }
+        guard let doc = docs[id], !doc.stale else { return .unknownDocument }
         if !HintPrompt.hasEnoughText(doc.context.text) { return .tooShort }
         let now = clock.now
         if !appActive { return .inactive }
@@ -355,19 +384,28 @@ public actor OwlScheduler {
         guard var doc = docs[id], HintPrompt.hasEnoughText(doc.context.text) else { return }
         // The last look before text leaves: Quiet may have begun since the
         // request was queued. Asked-for requests go through.
-        guard userAsked || sendAllowed(id) else { return }
+        guard userAsked || (sendAllowed(id) && !doc.stale) else { return }
         let context = doc.context
         doc.lastFire = clock.now
         doc.askedGeneration = context.editGeneration
         requestCount += 1
         onStart?(context)
         let provider = self.provider, clock = self.clock, timeout = config.timeout
-        doc.inflight = BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
+        // An automatic request carries its gate, so a retry inside the provider asks it again.
+        let sendAllowed = self.sendAllowed
+        var gate: SendGate.Check?
+        var same: SendGate.Check?
+        if !userAsked {
+            gate = SendGate.Check { sendAllowed(id) }
+            let epochNow = quietEpoch, began = quietEpoch()
+            same = SendGate.Check { epochNow() == began }
+        }
+        doc.inflight = SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
                 let result = await Self.race(provider: provider, context: context, clock: clock, timeout: timeout)
                 await self?.finish(context, result)
             }
-        }
+        } } }
         docs[id] = doc
     }
 

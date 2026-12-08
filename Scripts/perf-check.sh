@@ -1,7 +1,7 @@
 #!/bin/bash
-# Big-document performance check: Derek's kind of file (one 636,293-character
+# Big-document performance check: A real-world kind of file (one 636,293-character
 # base64 line, no newline: a game add-on import string) and a 6 MB
-# many-line file. Generates them (his own file is never committed), opens
+# many-line file. Generates them (the original file is never committed), opens
 # each with CEDRIC_PERF_BIG (LargeDocPerf.swift) with the owl on, and fails
 # when a number is over its threshold:
 #

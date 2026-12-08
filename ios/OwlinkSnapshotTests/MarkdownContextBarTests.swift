@@ -57,7 +57,7 @@ final class MarkdownContextBarTests: XCTestCase {
         XCTAssertNil(swift.textView.inputAccessoryView)
     }
 
-    /// Derek, iOS 0.6.3 (19): two Markdown preview toggles at once. The
+    /// iOS 0.6.3 (19): two Markdown preview toggles at once. The
     /// nav-bar eye is the one; the bottom bar has none, and the ••• menu
     /// keeps its Preview submenu for when the nav bar collapses.
     func testExactlyOnePreviewToggleOnScreen() throws {

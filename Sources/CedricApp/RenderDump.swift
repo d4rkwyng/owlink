@@ -69,7 +69,7 @@ enum RenderDump {
     // MARK: Render check
 
     /// `CEDRIC_RENDER_CHECK=/out/dir` (Scripts/render-check.sh): for every
-    /// theme, a new tab at 900×670 (Derek's window), the owl turned on the
+    /// theme, a new tab at 900×670 (a typical window), the owl turned on the
     /// way the menu does it, text typed with key events, then the WHOLE
     /// window is rendered from its CALayer tree and with cacheDisplay on
     /// the frame view (never a view on its own, which is how the checks

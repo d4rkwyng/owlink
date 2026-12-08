@@ -1,4 +1,5 @@
 import Foundation
+import CedricCore
 
 /// One model as the server lists it, enriched where the backend says more.
 public struct LocalModelInfo: Sendable, Equatable {
@@ -409,30 +410,38 @@ public struct LocalModelClient: Sendable {
 
     /// One non-streaming chat completion. `jsonSchema`, when given, is sent
     /// as `response_format` (LM Studio and Ollama both honour json_schema);
-    /// a 400 from a server that doesn't is retried once without it.
+    /// a 400 from a server that doesn't is retried once without it, unless
+    /// `SendGate` (an automatic request's gate) now says no; then the 400 is thrown.
     public func chat(model: String, messages: [ChatMessage], maxTokens: Int,
                      temperature: Double = 0, jsonSchema: [String: Any]? = nil,
                      clock: any OwlClock = SystemClock()) async throws -> ChatResult {
+        // Text the secret rule flags goes out as a placeholder, the same one in both bodies; what comes back has them put back.
+        let secrets = SecretMask.Session()
         let withSchema = try chatRequest(model: model, messages: messages, maxTokens: maxTokens,
-                                         temperature: temperature, jsonSchema: jsonSchema)
+                                         temperature: temperature, jsonSchema: jsonSchema, secrets: secrets)
         let plain = jsonSchema == nil ? nil
-            : try chatRequest(model: model, messages: messages, maxTokens: maxTokens, temperature: temperature, jsonSchema: nil)
-        return try await withDeadline {
+            : try chatRequest(model: model, messages: messages, maxTokens: maxTokens, temperature: temperature, jsonSchema: nil, secrets: secrets)
+        var result = try await withDeadline {
             let pin = try await checkLocal()
+            // The name lookup is a wait: asked again right before the POST (an automatic request's gate; none: always yes).
+            guard SendGate.allowed() else { throw LocalAIError.cancelled }
             let start = clock.now
             do {
                 return try await chatOnce(pin.apply(withSchema), start: start, clock: clock)
-            } catch LocalAIError.http(400) where plain != nil {
+            } catch LocalAIError.http(400) where plain != nil && SendGate.mayRetry() {
+                // Asked again: Quiet, Never or automatic-off may have begun since the first POST, and Quiet may have begun and ended.
                 return try await chatOnce(pin.apply(plain!), start: start, clock: clock)
             }
         }
+        result.content = secrets.restore(result.content)
+        return result
     }
 
     private func chatRequest(model: String, messages: [ChatMessage], maxTokens: Int,
-                             temperature: Double, jsonSchema: [String: Any]?) throws -> URLRequest {
+                             temperature: Double, jsonSchema: [String: Any]?, secrets: SecretMask.Session) throws -> URLRequest {
         var body: [String: Any] = [
             "model": model,
-            "messages": messages.map { ["role": $0.role, "content": $0.content] },
+            "messages": messages.map { ["role": $0.role, "content": secrets.mask($0.content)] },
             "max_tokens": maxTokens,
             "temperature": temperature,
             "stream": false,

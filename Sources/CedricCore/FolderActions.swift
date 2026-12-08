@@ -141,7 +141,7 @@ public final class FolderRoot: @unchecked Sendable {
     }
 }
 
-/// Move to Trash in the folder sidebar (0.6.4, Derek): asks first, as VS
+/// Move to Trash in the folder sidebar (0.6.4): asks first, as VS
 /// Code does, unless "Don't ask again" was checked (Settings › General
 /// turns the question back on). Undo works either way.
 public enum FolderTrashPrompt {
