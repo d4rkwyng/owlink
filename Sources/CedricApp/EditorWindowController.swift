@@ -1542,6 +1542,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // at a folder): say so rather than keep it quiet. The text
             // stays; Reload shows the error, Keep Mine keeps this text.
             if !doc.changedOnDisk { doc.changedOnDisk = true; showDiskBar() }
+            // The text on screen is the only copy of what the file held: never clean,
+            // and its buffer is scheduled now (astra-586). `fileCameBack` may just have cleared the missing-only flag.
+            let plan = DiskLossGuard.afterFailedReload(isDirty: doc.isDirty)
+            if plan.markUnsaved, !doc.isDirty { doc.markDirtyFromSession() }
+            if plan.schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
             return
         }
         hideDiskBar()
