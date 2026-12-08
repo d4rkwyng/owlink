@@ -63,4 +63,23 @@ public enum DocumentRead {
         if maybe, !decoded.looksBinary, PlistFile.hasMagic(url) { decoded.looksBinary = true }
         return (decoded, read.stamp)
     }
+
+    /// A tab's file read again for a reload, a revert or a clean restore.
+    public struct Reread: Sendable {
+        public var decoded: DecodedText
+        public var stamp: DiskStamp?
+        public var formatChanged: Bool
+        public init(decoded: DecodedText, stamp: DiskStamp?, formatChanged: Bool) {
+            self.decoded = decoded
+            self.stamp = stamp
+            self.formatChanged = formatChanged
+        }
+    }
+
+    /// RED stub: the behaviour of main (reads as the tab's encoding).
+    public static func reread(_ url: URL, encoding: TextEncoding?, chosen: Bool, wasBinary: Bool = false,
+                              shareBytes: Bool = false) throws -> Reread {
+        let (d, stamp) = try read(url, encoding: encoding, shareBytes: shareBytes)
+        return Reread(decoded: d, stamp: stamp, formatChanged: false)
+    }
 }
