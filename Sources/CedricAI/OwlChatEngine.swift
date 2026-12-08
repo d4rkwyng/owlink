@@ -915,6 +915,8 @@ extension LocalModelClient {
             return try await withThrowingTaskGroup(of: OpenAIStreamAccumulator?.self) { group in
                 group.addTask { [request] in
                     let pin = try await checkLocal()
+                    // The name lookup is a wait: asked again right before the POST (an automatic request's gate; none: always yes).
+                    guard SendGate.allowed() else { throw LocalAIError.cancelled }
                     return try await stream(pin.apply(request), watch: watch, onText: onText)
                 }
                 // Wakes at least every quarter of the idle limit, so a stall

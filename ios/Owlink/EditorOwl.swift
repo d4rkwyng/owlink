@@ -25,6 +25,7 @@ final class EditorOwl {
     private var dismissed = Set<String>()
     private var task: Task<Void, Never>?
     private var aiTask: Task<Void, Never>?
+    private var aiTaskIsAutomatic = false
     private var lastAICheck = Date.distantPast
     var onChange: (() -> Void)?
     /// For the "Check with Cedric" result when nothing was found.
@@ -72,6 +73,7 @@ final class EditorOwl {
     /// on and automatic, no more often than its interval.
     func schedule(_ snap: @escaping () -> Snapshot) {
         task?.cancel()
+        cancelAutomaticIfNotAllowed()   // every settings change and edit comes through here
         guard AppSettings.owlHints else { if !hints.isEmpty { hints = []; onChange?() }; return }
         task = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
@@ -92,9 +94,13 @@ final class EditorOwl {
     /// "Check with Cedric": the AI engine now, whatever the interval.
     func askAI(_ snap: @escaping () -> Snapshot, quiet: Bool = false) {
         aiTask?.cancel()
+        aiTaskIsAutomatic = quiet
+        // An automatic request carries its gate: asked again before its POST and before a retry.
+        let defaults = self.defaults
+        let gate: SendGate.Check? = quiet ? SendGate.Check { Self.automaticAllowed(defaults: defaults) } : nil
         // Asked for (Check with Cedric) may load the built-in model; the
         // automatic check only uses one already in memory (0.5.3).
-        aiTask = BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
+        aiTask = SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
             guard !Task.isCancelled, let self else { return }
             let s = snap()
             if quiet && s.autoReviewCapped { return }
@@ -132,7 +138,7 @@ final class EditorOwl {
             guard !Task.isCancelled else { return }
             if found.isEmpty, !quiet { self.onNote?(String(localized: "Cedric found nothing to point out.")) }
             self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: provider.name)
-        } }
+        } } }
     }
 
     static func window(_ s: Snapshot, documentID: UUID) -> OwlContextWindow {
@@ -188,8 +194,21 @@ final class EditorOwl {
     }
 
     /// Automatic checks were turned off (or the owl's hints were): an automatic AI request already
-    /// under way is cancelled. (Not yet: filled in by the fix.)
-    func cancelAutomaticIfNotAllowed() { }
+    /// under way is cancelled (a request the user asked for is not).
+    func cancelAutomaticIfNotAllowed() {
+        guard aiTaskIsAutomatic, !Self.automaticAllowed(defaults: defaults) else { return }
+        aiTask?.cancel()
+        aiTask = nil
+        aiTaskIsAutomatic = false
+    }
+
+    /// Whether an automatic AI request may go out right now: the owl's hints are on, and Cedric AI is on
+    /// and set to automatic checks (with the server notice acknowledged). Read live: also asked by the
+    /// request's gate right before its POST and before a retry.
+    nonisolated static func automaticAllowed(defaults: UserDefaults) -> Bool {
+        let ai = AIStore.load(from: defaults)
+        return AppSettings.owlHints && ai.isUsable && ai.automaticChecks
+    }
 
     func cancel() { task?.cancel(); aiTask?.cancel() }
 

@@ -150,6 +150,17 @@ final class EditorGrammar {
         return ProseDetector.languageAllows(tab.doc.language, fileName: tab.doc.fileURL?.lastPathComponent)
     }
 
+    /// The file's current language and name (`mayCheck`'s file part), read at the moment of asking.
+    var fileStillAllowsGrammar: Bool {
+        guard let tab else { return false }
+        return ProseDetector.languageAllows(tab.doc.language, fileName: tab.doc.fileURL?.lastPathComponent)
+    }
+
+    /// Runs `body` on the main thread (from any thread; directly when already there).
+    nonisolated static func onMain<T: Sendable>(_ body: @Sendable () -> T) -> T {
+        Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
+    }
+
     /// After a "not prose" verdict: the length then, and when. The next
     /// pass waits until the text has grown or shrunk by `recheckChars`
     /// or `recheckAfter` seconds have passed, so typing in a log or a
@@ -303,7 +314,11 @@ final class EditorGrammar {
         // This File (`AutomaticSend`). Asked for: always.
         let send = OwlHub.shared.coordinator.automaticSend, docID = tab.doc.id
         guard send.mayStart(userAsked: userAsked, document: docID) else { done?(0); return }
-        let gate = send.sendGate(userAsked: userAsked, document: docID)
+        // The language and file name are read again each time the gate is asked: they can change while
+        // the pass waits (masking, server discovery, the name lookup).
+        let gate = send.sendGate(userAsked: userAsked, document: docID, fileAllows: { [weak self] in
+            Self.onMain { MainActor.assumeIsolated { self?.fileStillAllowsGrammar ?? false } }
+        })
         let window = tab.owlContextWindow()
         let ctx = window.context
         let generation = tab.doc.changeCount
