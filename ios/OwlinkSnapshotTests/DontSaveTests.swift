@@ -102,4 +102,80 @@ final class DontSaveTests: XCTestCase {
         editor.document.close { _ in closed = true }
         spin { closed }
     }
+
+    // MARK: astra-774: closing from the "isn't saved" alert must not write the file
+
+    private func recordText(_ url: URL) -> String? {
+        SaveSafetyStores.flush()
+        return SaveSafetyStores.recovery.read(documentPath: url.standardizedFileURL.path)?.text
+    }
+
+    /// FIX: the last save failed (the banner is up), Save Automatically is off, and Close is taken in the
+    /// "isn't saved" alert: the file stays as it was and the recovery copy keeps the edits, as the alert says.
+    func testCloseFromTheNotSavedAlertLeavesTheFileAndKeepsTheRecoveryCopy() throws {
+        let original = "original owls\n"
+        AppSettings.saveAutomatically = false
+        let (editor, nav, url) = try openEdited(original)
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.saveFailed(CocoaError(.fileWriteOutOfSpace))
+        XCTAssertFalse(editor.saveErrorBanner.isHidden, "the save-error banner is up")
+        editor.closeDocument()
+        let alert = try closeAlert(nav)
+        try tap("Close", in: alert)
+        spin { dismissed }
+        XCTAssertTrue(dismissed, "the editor closed")
+        XCTAssertEqual(try Data(contentsOf: url), Data(original.utf8), "the file's bytes are unchanged")
+        XCTAssertEqual(recordText(url), "DISCARDED original owls\n", "the recovery copy keeps the edits")
+    }
+
+    /// LOCK-IN: Don't Save leaves the file untouched and keeps no recovery copy (the edits were discarded on purpose).
+    func testDontSaveKeepsNoRecoveryCopyAndLeavesTheFile() throws {
+        let original = "original owls\n"
+        AppSettings.saveAutomatically = false
+        let (editor, nav, url) = try openEdited(original)
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.closeDocument()
+        try tap("Don’t Save", in: try closeAlert(nav))
+        spin { dismissed }
+        XCTAssertTrue(dismissed, "the editor closed")
+        XCTAssertEqual(try Data(contentsOf: url), Data(original.utf8), "the file's bytes are unchanged")
+        XCTAssertNil(recordText(url), "no recovery copy after Don't Save")
+    }
+
+    /// LOCK-IN: a plain close with no unsaved changes writes nothing (bytes and modification date unchanged).
+    private func plainCloseWritesNothing(saveAutomatically: Bool) throws {
+        AppSettings.saveAutomatically = saveAutomatically
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("untouched\n".utf8).write(to: url)
+        let old = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        let doc = TextDocument(fileURL: url)
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.closeDocument()
+        spin { dismissed }
+        XCTAssertTrue(dismissed, "the editor closed")
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(try Data(contentsOf: url), Data("untouched\n".utf8))
+        let mtime = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        XCTAssertEqual(mtime.timeIntervalSince1970, old.timeIntervalSince1970, accuracy: 0.001, "the file was not rewritten")
+    }
+
+    func testPlainCloseWritesNothingWithSaveAutomaticallyOff() throws { try plainCloseWritesNothing(saveAutomatically: false) }
+    func testPlainCloseWritesNothingWithSaveAutomaticallyOn() throws { try plainCloseWritesNothing(saveAutomatically: true) }
 }
