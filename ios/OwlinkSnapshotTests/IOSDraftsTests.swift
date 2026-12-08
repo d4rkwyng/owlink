@@ -298,4 +298,97 @@ final class IOSDraftsTests: XCTestCase {
         editor.textView.undoManager?.undo()
         XCTAssertEqual(editor.textView.text, "abcX")
     }
+
+    // MARK: astra-771: closing an iPad window right after typing
+
+    /// A window's root that "presents" the editor's navigation controller, as the browser does.
+    private final class CloseRoot: UIViewController {
+        var shown: UIViewController?
+        override var presentedViewController: UIViewController? { shown }
+    }
+
+    /// What the store and the file hold once the real scene close has run and the queues have drained.
+    private struct CloseOutcome { var record: String?; var file: String }
+
+    /// Opens a real document on a temp file with Save Automatically off, types edit 1 (its recovery record is
+    /// written at once) and edit 2 inside the 3 s throttle, optionally lets the throttle pass, then runs the scene
+    /// delegate's close (`windowGone`, all `sceneDidDisconnect` does; a test host has no UIScene), releases the editor (UIKit keeps the document object alive after typing), and waits up to 5 s for any pending
+    /// write to land.
+    private func closeTheWindow(afterThrottle: Bool) throws -> CloseOutcome {
+        let saveSetting = AppSettings.defaults.object(forKey: AppSettings.Key.saveAutomatically)
+        AppSettings.saveAutomatically = false
+        cleanup.append {
+            if let saveSetting { AppSettings.defaults.set(saveSetting, forKey: AppSettings.Key.saveAutomatically) }
+            else { AppSettings.defaults.removeObject(forKey: AppSettings.Key.saveAutomatically) }
+        }
+        let url = try tempFile("start\n")
+        let path = url.standardizedFileURL.path
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        var delegate: SceneDelegate? = SceneDelegate()
+        var window: UIWindow? = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        weak var weakEditor: EditorViewController?
+        autoreleasepool {
+            var doc: TextDocument? = TextDocument(fileURL: url)
+            var opened: Bool?
+            doc?.open { opened = $0 }
+            spin { opened != nil }
+            XCTAssertEqual(opened, true)
+            var editor: EditorViewController? = EditorViewController(document: doc!, readModeOnOpen: false)
+            weakEditor = editor
+            let nav = UINavigationController(rootViewController: editor!)
+            let root = CloseRoot()
+            root.shown = nav
+            window?.rootViewController = root
+            window?.makeKeyAndVisible()
+            window?.layoutIfNeeded()
+            delegate?.window = window
+            editor?.loadViewIfNeeded()
+            editor?.replaceAllText(with: "start\nedit one\n")
+            SaveSafetyStores.flush()
+            XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "start\nedit one\n",
+                           "edit 1's record is written at once")
+            if afterThrottle {
+                // The control: the throttle passes before edit 2, so its write goes straight out.
+                RunLoop.main.run(until: Date().addingTimeInterval(3.5))
+            }
+            editor?.replaceAllText(with: "start\nedit one\nedit two\n")
+            if !afterThrottle {
+                XCTAssertTrue(editor?.recoveryWriter.isWaiting == true, "edit 2 waits on the throttle")
+            }
+            // The close: the scene goes, then its editor is released.
+            delegate?.windowGone(sessionID: UUID().uuidString)
+            window?.isHidden = true
+            window?.rootViewController = nil
+            nav.viewControllers = []
+            root.shown = nil
+            editor = nil
+            doc = nil
+        }
+        delegate = nil
+        window = nil
+        // Let the run loop and the recovery queue drain so any pending write would land.
+        spin(until: { weakEditor == nil }, seconds: 5)
+        XCTAssertNil(weakEditor, "the editor was released")
+        RunLoop.main.run(until: Date().addingTimeInterval(5))
+        SaveSafetyStores.flush()
+        return CloseOutcome(record: SaveSafetyStores.recovery.read(documentPath: path)?.text,
+                            file: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
+    }
+
+    /// FIX: edit 2 typed inside the throttle window is in the recovery record after the window closes. On main
+    /// the record holds only edit 1, and the file holds neither (Save Automatically is off): real loss.
+    func testClosingTheWindowKeepsTheEditWaitingOnTheThrottle() throws {
+        let out = try closeTheWindow(afterThrottle: false)
+        XCTAssertFalse(out.file.contains("edit two"), "Save Automatically is off: the file is not written (file: \(out.file.debugDescription))")
+        XCTAssertTrue(out.record?.contains("edit two") == true,
+                      "edit 2 lost: record=\(String(describing: out.record).debugDescription) file=\(out.file.debugDescription)")
+    }
+
+    /// CONTROL: when the throttle has passed before edit 2, the same close leaves edit 2 in the record, so the
+    /// harness reads the real store.
+    func testControlEditAfterTheThrottleIsInTheRecordAfterClose() throws {
+        let out = try closeTheWindow(afterThrottle: true)
+        XCTAssertTrue(out.record?.contains("edit two") == true, "record=\(String(describing: out.record).debugDescription)")
+        XCTAssertFalse(out.file.contains("edit two"), "file: \(out.file.debugDescription)")
+    }
 }
