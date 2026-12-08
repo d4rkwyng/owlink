@@ -42,6 +42,11 @@ for b in "$@"; do
         # short: the bundle's own suites and tests print and the run "passes", but
         # without the bundle's own pass line (2-digit count): name attribution would
         # call it done; the fail-closed check must not (HK-47 2026-12-08)
+        # flaky: a real XCTest failure on iteration 1 that passed on iteration 2
+        # (run 48078377347), then the bundle's normal pass output
+        flaky) cat "$FAKE_DATA/snapshot-recovered.txt" "$FAKE_DATA/$f" ;;
+        # compile: a compiler diagnostic in the log (a real build error)
+        compile) echo "/Users/runner/work/owlink/owlink/ios/Owlink/Foo.swift:12:5: error: cannot find 'x' in scope"; cat "$FAKE_DATA/$f" ;;
         short) sed -E 's/Test run with [0-9]+ tests/Test run with 15 tests/' "$FAKE_DATA/$f" ;;
         fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
     esac
@@ -125,6 +130,17 @@ check "8b Core without its pass line is retried with the hung bundle, not counte
 run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=short\n'
 { [ "$rc" != 0 ] && [ "$ncalls" = 2 ] && has "failing closed"; } && r=ok || r="rc=$rc calls=$ncalls"
 check "8c retry exits 0 without the Core pass line -> non-zero, fails closed" "$r"
+
+# 9 (live proof run 48078377347): a hang plus an XCTest failure that RECOVERED on
+# its retry iteration ("file:line: error: -[...]" then "passed") -> still retried
+run_case 'OwlinkCoreTests=hang OwlinkSnapshotTests=flaky\n\n'
+{ [ "$rc" = 0 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn"; } && r=ok || r="rc=$rc [$call2] $(printf '%s' "$out" | grep 'not retried')"
+check "9 hang plus a recovered XCTest failure line -> retried (not a build error)" "$r"
+
+# 9b: a hang plus a compiler diagnostic -> NOT retried
+run_case 'OwlinkCoreTests=hang OwlinkSnapshotTests=compile\n'
+{ [ "$rc" != 0 ] && [ "$ncalls" = 1 ] && has "not retried (NO build error"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "9b hang plus a compiler error line -> NOT retried" "$r"
 
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }

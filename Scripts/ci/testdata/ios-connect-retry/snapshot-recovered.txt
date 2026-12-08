@@ -1,0 +1,5 @@
+Test Case '-[OwlinkSnapshotTests.BinaryPlistSafetyTests testShareSheetSendsTheOriginalPlistUnderItsName]' started (Iteration 1 of 3).
+/Users/runner/work/owlink/owlink/ios/OwlinkSnapshotTests/BinaryPlistSafetyTests.swift:137: error: -[OwlinkSnapshotTests.BinaryPlistSafetyTests testShareSheetSendsTheOriginalPlistUnderItsName] : XCTUnwrap failed: expected non-nil value of type "UIActivityViewController" - no share sheet
+Test Case '-[OwlinkSnapshotTests.BinaryPlistSafetyTests testShareSheetSendsTheOriginalPlistUnderItsName]' failed (27.558 seconds).
+Test Case '-[OwlinkSnapshotTests.BinaryPlistSafetyTests testShareSheetSendsTheOriginalPlistUnderItsName]' started (Iteration 2 of 3).
+Test Case '-[OwlinkSnapshotTests.BinaryPlistSafetyTests testShareSheetSendsTheOriginalPlistUnderItsName]' passed (24.887 seconds).

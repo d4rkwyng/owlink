@@ -200,7 +200,12 @@ def classify(argv):
     if any("::error::ios-test silent" in l for l in lines):
         print("NO the silence watchdog fired")
         return 0
-    if any(("BUILD FAILED" in l or ": error:" in l) for l in lines):
+    # A build error: "** BUILD FAILED **" or a compiler diagnostic. XCTest prints
+    # assertion failures as "file:line: error: -[Class test] : ...", which is a
+    # test failure (judged by final_failures, recovered if a later iteration
+    # passed), not a build error: the tools-07 live proof (run 48078377347) was
+    # refused by a recovered XCTUnwrap line.
+    if any("BUILD FAILED" in l or (": error:" in l and ": error: -[" not in l) for l in lines):
         print("NO build error in the log")
         return 0
     # backstop (T3-M4 review): a Swift Testing run that itself ended "failed" is a real
