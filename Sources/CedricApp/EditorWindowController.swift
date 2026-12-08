@@ -285,6 +285,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Next / Previous presses, one step searching at a time (FindStepper).
     var findStepper = FindStepper()
     var findDebounce: DispatchWorkItem?
+    /// Bookmark All Matches' search running off the main thread (EditingFeatures.swift).
+    var bookmarkToken: FindCancelToken?
     /// Watches this tab's file for changes by other processes (FileWatch.swift).
     var fileWatch: FileChangeWatch?
     var fileWatchClosed = false
@@ -1744,6 +1746,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A search or Replace All still running would hold the shared find queue to its time limit.
+        cancelFind()
+        cancelBookmarkSearch()
         filterLinesTask?.cancel()
         wikiHideCompletion()
         if let o = wiki.observer { NotificationCenter.default.removeObserver(o); wiki.observer = nil }
@@ -1969,7 +1974,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         window?.makeFirstResponder(findBar.findField)
         findBar.findField.selectText(nil)
         _ = refreshReplaceState()
-        runFind(.incremental)
+        runFind(.incremental(from: findOrigin()))
     }
 
     func hideFindBar() {
@@ -2007,8 +2012,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     /// What a finished search does with its matches.
     private enum FindAction {
-        /// Typing in the bar: count, and select the first match at or after the selection start.
-        case incremental
+        /// Typing in the bar: count, and select the first match at or after
+        /// the selection start, only if the selection and the text are still
+        /// as they were at the keystroke (`from`; FindDelivery.incrementalSelection).
+        case incremental(from: FindOrigin)
         /// Next / Previous: count, and go to the match after (or before) the selection.
         case step(backwards: Bool)
     }
@@ -2016,7 +2023,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Searches run off the main thread, one at a time (a new one cancels
     /// the one running), each within a time limit and a match cap
     /// (FindEngine.boundedFind), through FindJob.
-    private static let findQueue = DispatchQueue(label: "owlink.find", qos: .userInitiated)
+    static let findQueue = DispatchQueue(label: "owlink.find", qos: .userInitiated)
+
+    /// The selection and the text's revision now: where a search the user
+    /// asks for starts from.
+    private func findOrigin() -> FindOrigin {
+        FindOrigin(selection: textView.selectedRange(), revision: doc.textRevision)
+    }
 
     /// Stops the search or Replace All running, and any waiting out a typing pause.
     func cancelFind() {
@@ -2035,7 +2048,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// in typing, so a pattern is not run for every keystroke.
     private func findChanged() {
         _ = refreshReplaceState()
-        runFind(.incremental, after: 0.15)
+        // The origin is taken now, at the keystroke, not after the pause:
+        // a click or a key in the text meanwhile means no selection.
+        runFind(.incremental(from: findOrigin()), after: 0.15)
     }
 
     private func runFind(_ action: FindAction, after pause: TimeInterval = 0) {
@@ -2049,41 +2064,47 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         DispatchQueue.main.asyncAfter(deadline: .now() + pause, execute: item)
     }
 
-    private func startFind(_ action: FindAction) {
+    /// `origin`: where the user asked from, kept by a search started again
+    /// because the text changed (nil: the selection and text now).
+    private func startFind(_ action: FindAction, from origin: FindOrigin? = nil) {
         guard let re = currentRegex(), let storage = textView.textStorage else { findStepper.reset(); return }
         // A step goes from the selection as it is now (a press, or the
         // result of the press before it), not as it is when the result arrives.
         let sel = textView.selectedRange()
-        let origin: Int = {
+        let searchFrom: Int = {
             if case .step(let backwards) = action { return backwards ? sel.location : sel.location + sel.length }
             return 0
         }()
         // An immutable copy: the text may change while the search runs.
         let text = NSString(string: storage.string) as String
         let limit = FindEngine.timeLimit(forLength: storage.length)
+        // Where this search starts: a user click or edit before it arrives drops the presses queued behind it.
+        let started = origin ?? findOrigin()
         let token = FindCancelToken()
         findToken = token
         FindJob.start(token: token, on: Self.findQueue, work: {
             let found = try FindEngine.boundedFind(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
             guard case .step(let backwards) = action else { return (found: found, target: nil as NSRange?) }
             // Past a capped list the next match was never listed: search on from the origin.
-            let target = try FindEngine.boundedStep(re, in: text, found: found, from: origin, backwards: backwards,
+            let target = try FindEngine.boundedStep(re, in: text, found: found, from: searchFrom, backwards: backwards,
                                                     timeLimit: limit, isCancelled: { token.isCancelled })
             return (found: found, target: target)
         }, deliver: { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, self.findToken === token else { return }
                 self.findToken = nil
-                self.finishFind(action, text: text, result: result)
+                self.finishFind(action, text: text, started: started, result: result)
             }
         })
     }
 
-    private func finishFind(_ action: FindAction, text: String, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
-        // Edited while it searched: the ranges may not fit. Search again.
+    private func finishFind(_ action: FindAction, text: String, started: FindOrigin, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
+        // Edited while it searched: the ranges may not fit. Search again
+        // (an incremental search keeps its origin, so it only counts now).
         guard let storage = textView.textStorage, NSString(string: storage.string).isEqual(to: text) else {
             findStepper.textChanged()
-            startFind(action)
+            // The user's change since the start still counts at delivery: no selection then.
+            startFind(action, from: started)
             return
         }
         let canReplace = templateRefusal() == nil
@@ -2099,15 +2120,30 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 findBar.status.stringValue = found.capped ? String(localized: "More than \(n.formatted()) matches")
                     : n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches")
             }
-            let sel = textView.selectedRange()
             switch action {
-            case .incremental:
-                // Incremental: select the first match at or after the selection start.
-                if let r = FindEngine.pick(from: found.ranges, at: sel.location) { select(r) }
+            case .incremental(let started):
+                // The first match at or after the selection start, unless the
+                // user has gone back to the text since typing in the bar.
+                if let r = FindDelivery.incrementalSelection(from: found.ranges, started: started, now: findOrigin()) { select(r) }
             case .step:
-                if let r = target { select(r) } else { NSSound.beep() }
-                // Presses made meanwhile go on from here, one at a time.
-                if let next = findStepper.finished() { startFind(.step(backwards: next)) }
+                // Read before select(): a change since `started` is the user's, not the bar's.
+                let now = findOrigin()
+                switch FindDelivery.stepOutcome(target: target, started: started, now: now) {
+                case .select(let r): select(r)
+                case .notFound: NSSound.beep()
+                case .moved(let why):
+                    // The user clicked or typed meanwhile: their selection stays (as for typing in the bar).
+                    if canReplace { findBar.status.stringValue = why }
+                    NSSound.beep()
+                }
+                // Presses made meanwhile go on from here, one at a time, unless the
+                // user clicked or typed in the text while this step searched.
+                switch findStepper.finishedStep(started: started, now: now) {
+                case .next?: startFind(.step(backwards: false))
+                case .previous?: startFind(.step(backwards: true))
+                case .replace?: replaceSelectionAndStep()
+                case nil: break
+                }
             }
         }
     }
@@ -2127,8 +2163,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         colorizer.scheduleViewport()
     }
 
+    /// Replace: a press while a step is still searching waits for it, as
+    /// Next and Previous do, and then replaces the match that step selected:
+    /// each press replaces one match, once (a press that ran at once found
+    /// only the caret after the last replacement and replaced nothing).
     private func replaceOne() {
-        guard refreshReplaceState(), let re = currentRegex() else { NSSound.beep(); return }
+        guard refreshReplaceState(), currentRegex() != nil else { NSSound.beep(); return }
+        guard findStepper.pressReplace() == .start else { return }
+        cancelSearchJobs()
+        replaceSelectionAndStep()
+    }
+
+    /// Replaces the selection if it is exactly a match, then goes to the next.
+    private func replaceSelectionAndStep() {
+        guard refreshReplaceState(), let re = currentRegex() else { findStepper.reset(); NSSound.beep(); return }
         let ns = textView.string as NSString
         let sel = textView.selectedRange()
         // Replace the selection if it is a match, then move to the next.
@@ -2140,9 +2188,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 textView.setSelectedRange(NSRange(location: sel.location + (rep as NSString).length, length: 0))
             }
         }
-        // One search: the next match, and the count (a second would cancel the first).
-        cancelFind()
-        _ = findStepper.press(backwards: false)
+        // One search: the next match, and the count (the stepper is running for this press).
         startFind(.step(backwards: false))
     }
 
@@ -2166,7 +2212,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             MainActor.assumeIsolated {
                 guard let self, self.findToken === token else { return }
                 self.findToken = nil
-                self.finishReplaceAll(text: text, result: result)
+                self.finishReplaceAll(text: text, breaks: breaks, result: result)
             }
         })
     }
@@ -2174,7 +2220,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Replace All's result. A search that hit its time or match limit, or a
     /// text that changed meanwhile, replaces nothing (the bar says so); a
     /// complete result is applied as one undo step.
-    private func finishReplaceAll(text: String, result: Result<FindEngine.ReplacePlan?, Error>) {
+    private func finishReplaceAll(text: String, breaks: LineBreaks?, result: Result<FindEngine.ReplacePlan?, Error>) {
         switch result {
         case .failure(let error):
             findBar.status.stringValue = FindEngine.replaceAllMessage(for: error) ?? ""
@@ -2185,7 +2231,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 NSSound.beep()
                 return
             }
-            guard let storage = textView.textStorage, NSString(string: storage.string).isEqual(to: text) else {
+            // The same text and the same line breaks: a reload that changed only the break
+            // kinds leaves the text equal, and the plan would write the old kinds back.
+            guard let storage = textView.textStorage,
+                  FindDelivery.replaceAllApplies(startText: text, startBreaks: breaks,
+                                                 nowText: NSString(string: storage.string), nowBreaks: doc.lineBreaks) else {
                 findBar.status.stringValue = String(localized: "The text changed, so nothing was replaced. Try Replace All again.")
                 NSSound.beep()
                 return

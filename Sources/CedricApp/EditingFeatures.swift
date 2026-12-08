@@ -525,28 +525,63 @@ extension EditorWindowController {
     }
 
     func clearBookmarks() {
+        cancelBookmarkSearch()
         editing.bookmarks.removeAll()
         bookmarksChanged()
     }
 
     /// Bookmarks every line with a match: the find bar's search when it is
     /// open and has one, else the selection or the word under the caret.
-    /// Returns how many lines were bookmarked.
-    @discardableResult
-    func bookmarkAllMatches() -> Int {
-        let ns = textView.string as NSString
-        var ranges: [NSRange] = []
+    /// The find bar's search runs off the main thread on a copy of the text,
+    /// within the find bar's time limit and match cap (as on iOS): one that
+    /// takes too long or matches too often bookmarks nothing and says why in
+    /// the bar, and so does one whose text changed meanwhile.
+    func bookmarkAllMatches() {
+        // Every Bookmark All (either path) first stops an older search, so it cannot land after this one.
+        cancelBookmarkSearch()
         if isFindBarOpen, !findBar.findField.stringValue.isEmpty,
-           let re = try? FindEngine.regex(findBar.findField.stringValue, findBar.options) {
-            ranges = FindEngine.matches(re, in: ns).map(\.range)
-        } else if let needle = Occurrences.needle(selection: textView.selectedRange(), in: ns) {
-            ranges = Occurrences.findAll(needle, in: ns)
+           let re = try? FindEngine.regex(findBar.findField.stringValue, findBar.options),
+           let storage = textView.textStorage {
+            // An immutable copy: the text may change while the search runs.
+            let text = NSString(string: storage.string) as String
+            let limit = FindEngine.timeLimit(forLength: storage.length)
+            let revision = doc.textRevision
+            let token = FindCancelToken()
+            bookmarkToken = token
+            FindJob.start(token: token, on: Self.findQueue, work: {
+                try FindDelivery.bookmarkSearch(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
+            }, deliver: { [weak self] result in
+                MainActor.assumeIsolated {
+                    guard let self, self.bookmarkToken === token else { return }
+                    self.bookmarkToken = nil
+                    switch FindDelivery.bookmarkOutcome(result, textUnchanged: self.doc.textRevision == revision) {
+                    case .bookmark(let ranges):
+                        self.bookmark(matches: ranges)
+                    case .refused(let why):
+                        if let why { self.findBar.status.stringValue = why }
+                        NSSound.beep()
+                    }
+                }
+            })
+            return
         }
-        guard !ranges.isEmpty else { NSSound.beep(); return 0 }
+        let ns = textView.string as NSString
+        guard let needle = Occurrences.needle(selection: textView.selectedRange(), in: ns) else { NSSound.beep(); return }
+        bookmark(matches: Occurrences.findAll(needle, in: ns))
+    }
+
+    /// Stops a Bookmark All Matches search still running (nothing is bookmarked).
+    func cancelBookmarkSearch() {
+        bookmarkToken?.cancel()
+        bookmarkToken = nil
+    }
+
+    /// Bookmarks the lines `ranges` start on (in the current text); none: a beep.
+    private func bookmark(matches ranges: [NSRange]) {
+        guard !ranges.isEmpty else { NSSound.beep(); return }
         let lines = Set(ranges.map { lineIndex.line(containing: $0.location) })
         editing.bookmarks.insert(contentsOf: lines)
         bookmarksChanged()
-        return lines.count
     }
 
     private func bookmarksChanged() {
