@@ -126,7 +126,8 @@ final class DontSaveTests: XCTestCase {
         try tap("Close", in: alert)
         spin { dismissed }
         XCTAssertTrue(dismissed, "the editor closed")
-        XCTAssertEqual(try Data(contentsOf: url), Data(original.utf8), "the file's bytes are unchanged")
+        XCTAssertTrue(editor.document.documentState.contains(.closed), "the close ran (the document is closed)")
+        XCTAssertEqual(Array(try Data(contentsOf: url)), Array(original.utf8), "the file is byte-identical (14 bytes)")
         XCTAssertEqual(recordText(url), "DISCARDED original owls\n", "the recovery copy keeps the edits")
     }
 
@@ -178,4 +179,18 @@ final class DontSaveTests: XCTestCase {
 
     func testPlainCloseWritesNothingWithSaveAutomaticallyOff() throws { try plainCloseWritesNothing(saveAutomatically: false) }
     func testPlainCloseWritesNothingWithSaveAutomaticallyOn() throws { try plainCloseWritesNothing(saveAutomatically: true) }
+
+    /// LOCK-IN: with Save Automatically on, a normal close still saves the edits to the file.
+    func testNormalCloseWithSaveAutomaticallyOnStillSavesTheFile() throws {
+        AppSettings.saveAutomatically = true
+        let (editor, _, url) = try openEdited("original owls\n")
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.closeDocument()
+        spin { dismissed }
+        XCTAssertTrue(dismissed, "the editor closed")
+        XCTAssertTrue(editor.document.documentState.contains(.closed), "the document is closed")
+        XCTAssertEqual(String(decoding: try Data(contentsOf: url), as: UTF8.self), "DISCARDED original owls\n")
+    }
 }

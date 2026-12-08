@@ -35,6 +35,8 @@ extension EditorViewController {
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
             a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
+                // The alert says the text is kept as a recovery copy: closing must not write the file.
+                self?.document.closeWithoutSaving = true
                 self?.finishClose(saveFirst: false)
             })
             // Over a sheet the editor shows (Ask Cedric, Settings), if any.

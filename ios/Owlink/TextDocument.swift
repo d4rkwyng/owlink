@@ -97,6 +97,9 @@ final class TextDocument: UIDocument {
     /// chosen: autosave writes nothing, whatever "Save automatically" is now
     /// (it can be switched on from a second window while the alert is open).
     var autosaveSuspended = false
+    /// Close was taken from the "isn't saved" alert: nothing is written for any trigger, including UIKit's
+    /// close-time save, which arrives as an explicit save. The recovery copy keeps the text.
+    var closeWithoutSaving = false
     /// Called on the main queue when an explicit Save was held because the Keep Mine / Use Theirs
     /// choice is pending: the editor brings the chooser forward. Nothing was written or saved.
     var onSaveHeldForConflict: (() -> Void)?
@@ -370,6 +373,13 @@ final class TextDocument: UIDocument {
     private func startSave(to url: URL, for saveOperation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
                            completionHandler: ((Bool) -> Void)?) {
         let isAutosave = trigger == .autosave
+        // The root cause of astra-774: UIKit's close-time save reaches here as `.explicit`, past the Save
+        // Automatically gate in `autosave`, so Close from the "isn't saved" alert wrote the file and left
+        // nothing unsaved for the recovery copy to keep. While this is set no trigger writes anything.
+        if closeWithoutSaving {
+            completionHandler?(true)
+            return
+        }
         switch SaveGate.decide(trigger: trigger, conflictPending: externalChangePending, saveInFlight: savesInFlight > 0) {
         case .holdForConflict:
             if isAutosave {
