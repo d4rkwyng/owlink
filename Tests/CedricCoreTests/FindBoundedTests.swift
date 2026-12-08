@@ -80,6 +80,8 @@ import Testing
         let back = DispatchQueue(label: "test.find.back")
         let gate = DispatchSemaphore(value: 0)
         let done = DispatchSemaphore(value: 0)
+        let backKey = DispatchSpecificKey<Bool>()
+        back.setSpecific(key: backKey, value: true)
         final class Box: @unchecked Sendable { var workThread: Thread?; var sawGate = false; var got: Int?; var deliveredOnBack = false }
         let box = Box()
         FindJob.start(token: FindCancelToken(), on: work, deliverOn: back, work: { () -> Int in
@@ -89,8 +91,7 @@ import Testing
             return 7
         }, deliver: { r in
             box.got = try? r.get()
-            dispatchPrecondition(condition: .onQueue(back))
-            box.deliveredOnBack = true
+            box.deliveredOnBack = DispatchQueue.getSpecific(key: backKey) == true
             done.signal()
         })
         gate.signal()
