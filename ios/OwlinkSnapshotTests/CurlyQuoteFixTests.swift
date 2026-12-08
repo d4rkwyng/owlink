@@ -10,15 +10,22 @@ import CedricCore
 final class CurlyQuoteFixTests: XCTestCase {
     private var windows: [UIWindow] = []
     private var oldHints: Any?
+    private var oldAutoClose: Any?
 
     override func setUp() async throws {
         oldHints = UserDefaults.standard.object(forKey: AppSettings.Key.owlHints)
         UserDefaults.standard.removeObject(forKey: AppSettings.Key.owlHints)
+        // The typing rules the editor applies to a one-character replacement read this; set it, don't inherit it.
+        oldAutoClose = AppSettings.defaults.object(forKey: AppSettings.Key.autoCloseBrackets)
+        AppSettings.autoCloseBrackets = true
     }
 
     override func tearDown() async throws {
         for window in windows { window.isHidden = true; window.rootViewController = nil }
         windows = []
+        if let oldAutoClose { AppSettings.defaults.set(oldAutoClose, forKey: AppSettings.Key.autoCloseBrackets) } else {
+            AppSettings.defaults.removeObject(forKey: AppSettings.Key.autoCloseBrackets)
+        }
         if let oldHints { UserDefaults.standard.set(oldHints, forKey: AppSettings.Key.owlHints) } else {
             UserDefaults.standard.removeObject(forKey: AppSettings.Key.owlHints)
         }
@@ -35,6 +42,7 @@ final class CurlyQuoteFixTests: XCTestCase {
         window.rootViewController = UINavigationController(rootViewController: editor)
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
+        editor.textView.becomeFirstResponder()
         windows.append(window)
         return editor
     }
