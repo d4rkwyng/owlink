@@ -2028,6 +2028,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     private func finishFind(_ action: FindAction, text: String, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
         // Edited while it searched: the ranges may not fit. Search again.
         guard let storage = textView.textStorage, NSString(string: storage.string).isEqual(to: text) else {
+            findStepper.textChanged()
             startFind(action)
             return
         }

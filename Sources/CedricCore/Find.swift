@@ -433,6 +433,13 @@ public struct FindStepper: Sendable {
         if queued.isEmpty { running = false; return nil }
         return queued.removeFirst()
     }
+    /// The text changed under the running step, which searches again: the
+    /// presses queued behind it were made for the old text and go; the
+    /// step itself is still running.
+    public mutating func textChanged() {
+        queued = []
+    }
+
     /// A search was cancelled or failed, or the text changed: the queued presses go.
     public mutating func reset() {
         running = false

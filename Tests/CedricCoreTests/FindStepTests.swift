@@ -143,6 +143,33 @@ import Testing
         #expect(s.press(backwards: false) == .start)
     }
 
+    /// FIX: two presses queued behind a running step, then the text changes
+    /// (the step searches again): the queued presses are dropped, the step stays running.
+    @Test func aTextChangeDropsTheQueuedPresses() {
+        var s = FindStepper()
+        #expect(s.press(backwards: false) == .start)
+        #expect(s.press(backwards: false) == .queued)
+        #expect(s.press(backwards: true) == .queued)
+        s.textChanged()
+        #expect(s.queued.isEmpty)
+        #expect(s.running, "the restarted step is still the one running")
+        #expect(s.press(backwards: false) == .queued, "a press now waits for it, not a second search")
+        #expect(s.finished() == false, "only that press runs after it")
+        #expect(s.finished() == nil)
+    }
+
+    /// GUARD: with no text change the queued presses all run, in order.
+    @Test func withoutATextChangeQueuedPressesStillRun() {
+        var s = FindStepper()
+        #expect(s.press(backwards: false) == .start)
+        #expect(s.press(backwards: false) == .queued)
+        #expect(s.press(backwards: true) == .queued)
+        #expect(s.finished() == false)
+        #expect(s.finished() == true)
+        #expect(s.finished() == nil)
+        #expect(!s.running)
+    }
+
     // MARK: Replace All
 
     /// FIX: past the 1,000,000 cap, the bar says nothing was replaced.
