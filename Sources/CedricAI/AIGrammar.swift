@@ -35,7 +35,12 @@ public enum AIGrammar {
             capped = ns.substring(to: n)
         }
         if let allowed = sendAllowed, !allowed() { return [] }
-        let turn = try await engine.turn(messages(text: capped, model: engine.scoreKey, server: engine.usesServer), tools: [], toolbox: nil, maxTokens: 500) { _ in }
+        // The client asks the same gate again after its name lookup, right before the POST (and before a retry).
+        let check = sendAllowed.map { SendGate.Check($0) }
+        let wire = messages(text: capped, model: engine.scoreKey, server: engine.usesServer)
+        let turn = try await SendGate.$current.withValue(check) {
+            try await engine.turn(wire, tools: [], toolbox: nil, maxTokens: 500) { _ in }
+        }
         guard case .answer(let raw) = turn else { return [] }
         return parse(raw, text: capped as NSString)
     }
