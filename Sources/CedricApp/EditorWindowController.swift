@@ -274,6 +274,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var keptLineBreaks: (range: NSRange, kinds: [LineEnding])?
     /// "Changed on disk — Reload / Keep Mine" (DiskChange.swift), built when first needed.
     var diskBar: NoticeBar?
+    /// The Changed on disk bar is up because the file is now another kind (a clean tab's reload asked first).
+    var diskFormatChanged = false
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
@@ -1246,6 +1248,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
         doc.encoding = enc
         doc.encodingGuessed = false
+        doc.encodingChosen = true
         markConverted()
         refreshFileNotices()
     }
@@ -1269,6 +1272,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(mod)
             // Picked: no longer a guess, and the encoding bar's question is answered.
             doc.encodingGuessed = false
+            doc.encodingChosen = true
             // A hex tab: Open as Text shows the held text, which must follow the new encoding.
             if case .held(let cached) = binary {
                 binary = .held(BinaryHeldPolicy.heldText(afterReopening: d.text, current: cached))
@@ -1517,16 +1521,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // A held binary file may not have a real encoding yet (0.6.1:
             // open skipped the decode). Detect this version's format, as
             // reloadClean's held branch already applies "its own format".
-            let enc: TextEncoding? = { if case .held = binary { return nil }; return doc.encoding }()
-            reloadClean(try? EditorDocument.read(url, encoding: enc), prepared: nil)
+            reloadClean(try? rereadForReload(url, shareBytes: false), prepared: nil)
             return
         }
         let known = doc.diskStamp
-        let encoding: TextEncoding? = { if case .held = binary { return nil }; return doc.encoding }()
+        let (encoding, chosen, wasBinary) = rereadSettings()
+        let held: Bool = { if case .held = binary { return true }; return false }()
         catchUpReads += 1
         DispatchQueue.global(qos: .userInitiated).async {
-            let read = try? EditorDocument.read(url, encoding: encoding, shareBytes: true)
-            let prepared = read.flatMap { $0.0.looksBinary ? nil : PreparedText(lineIndex: LineIndex($0.0.text as NSString, expectedLineCount: $0.0.newlineCount.map { $0 + 1 }), fingerprint: nil) }
+            let read: DocumentRead.Reread? = held
+                ? (try? EditorDocument.read(url, encoding: nil, shareBytes: true)).map { DocumentRead.Reread(decoded: $0.0, stamp: $0.1, formatChanged: false) }
+                : try? EditorDocument.reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary, shareBytes: true)
+            let prepared = read.flatMap { $0.decoded.looksBinary ? nil : PreparedText(lineIndex: LineIndex($0.decoded.text as NSString, expectedLineCount: $0.decoded.newlineCount.map { $0 + 1 }), fingerprint: nil) }
             let result = read
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -1549,9 +1555,35 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         showDiskBar()
     }
 
-    /// A clean tab takes the file as read (nil: it couldn't be).
-    private func reloadClean(_ read: (DecodedText, DiskStamp?)?, prepared: PreparedText?) {
-        guard let (d, newMod) = read else {
+    /// What reading this tab's file again starts from: its encoding, whether
+    /// the user picked it, and whether the tab shows a binary file the user
+    /// let through. A held binary file has no real encoding yet: it
+    /// detects, as a fresh open.
+    private func rereadSettings() -> (TextEncoding, Bool, Bool) {
+        if case .held = binary { return (doc.encoding, false, false) }
+        return (doc.encoding, doc.encodingChosen, binary != nil)
+    }
+
+    private func rereadForReload(_ url: URL, shareBytes: Bool) throws -> DocumentRead.Reread {
+        let (encoding, chosen, wasBinary) = rereadSettings()
+        if case .held = binary {
+            let (d, s) = try EditorDocument.read(url, encoding: nil, shareBytes: shareBytes)
+            return DocumentRead.Reread(decoded: d, stamp: s, formatChanged: false)
+        }
+        return try EditorDocument.reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary, shareBytes: shareBytes)
+    }
+
+    /// A clean tab takes the file as read (nil: it couldn't be). A file
+    /// that is now another kind (another encoding family, or looks binary
+    /// when it didn't) is not taken silently: the Changed on disk bar,
+    /// whose Reload takes it (reloadFromDisk detects the encoding again).
+    private func reloadClean(_ read: DocumentRead.Reread?, prepared: PreparedText?) {
+        if let read, read.formatChanged {
+            diskFormatChanged = true
+            changedUnderEdits()
+            return
+        }
+        guard let (d, newMod) = read.map({ ($0.decoded, $0.stamp) }) else {
             // Changed into something that can't be read (a link pointed
             // at a folder): say so rather than keep it quiet. The text
             // stays; Reload shows the error, Keep Mine keeps this text.
@@ -1595,7 +1627,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func reloadFromDisk() -> Bool {
         guard let url = doc.fileURL, let storage = textView.textStorage else { return false }
         do {
-            let (d, mod) = try EditorDocument.read(url, encoding: doc.encoding)
+            // The file may have been rewritten in another encoding: detect it
+            // again unless the user picked this tab's (Revert, Reload, the bar).
+            let r = try rereadForReload(url, shareBytes: false)
+            let (d, mod) = (r.decoded, r.stamp)
             let all = NSRange(location: 0, length: storage.length)
             let formatBefore = doc.format
             textView.breakUndoCoalescing()

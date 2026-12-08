@@ -65,6 +65,7 @@ extension EditorWindowController {
     /// Keep: the guessed encoding is the user's now (no longer "guessed").
     func keepGuessedEncoding() {
         doc.encodingGuessed = false
+        doc.encodingChosen = true
         encodingNoticeKept = true
         refreshFileNotices()
         updateStatus()

@@ -161,7 +161,8 @@ extension AppDelegate {
         let doc = EditorDocument(id: st.id, fileURL: url, untitledName: name)
         doc.indentation = st.indentation
         let fromBuffer = text != nil
-        if text == nil, let url, let (d, mod) = try? EditorDocument.read(url, encoding: st.encoding) {
+        if text == nil, let url, let r = try? EditorDocument.reread(url, encoding: st.encoding, chosen: st.encodingChosen == true) {
+            let (d, mod) = (r.decoded, r.stamp)
             doc.apply(d)
             doc.noteDisk(mod)
             text = d.text

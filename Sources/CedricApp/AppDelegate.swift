@@ -1535,7 +1535,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var binary = false
         // The text goes into the tab's storage and is let go (shareBytes: no second copy of a big file).
         let fromBuffer = text != nil
-        if text == nil, let url = doc.fileURL, let (d, mod) = try? EditorDocument.read(url, encoding: st.encoding, shareBytes: true) {
+        if text == nil, let url = doc.fileURL, let r = try? EditorDocument.reread(url, encoding: st.encoding, chosen: st.encodingChosen == true, shareBytes: true) {
+            // Detected again unless picked: the file may have been rewritten
+            // in another encoding since the session was saved. A clean tab
+            // has no earlier text to protect, so no bar.
+            let (d, mod) = (r.decoded, r.stamp)
             doc.apply(d)
             doc.noteDisk(mod)
             text = d.text

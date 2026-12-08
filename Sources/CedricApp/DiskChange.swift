@@ -168,7 +168,7 @@ extension EditorWindowController {
             stack.insertArrangedSubview(bar, at: 0)
             diskBar = bar
         }
-        bar.show(String(localized: "“\(doc.displayName)” changed on disk. Your unsaved edits are still here."), buttons: [
+        bar.show(DiskChangeNotice.text(name: doc.displayName, dirty: doc.isDirty, formatChanged: diskFormatChanged), buttons: [
             (String(localized: "Reload"), { [weak self] in self?.reloadFromDisk() }),
             (String(localized: "Keep Mine"), { [weak self] in self?.keepMineOverDisk() }),
         ])
@@ -234,6 +234,7 @@ extension EditorWindowController {
 
     func hideDiskBar() {
         diskBar?.isHidden = true
+        diskFormatChanged = false
     }
 
     /// Keep Mine: the next ⌘S writes this tab's text without asking.
