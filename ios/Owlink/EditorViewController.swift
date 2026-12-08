@@ -2596,6 +2596,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // Ask is about the text: Focus Preview ends.
         if focusOn { exitFocusPreview() }
         if askIsOpen { return }
+        // A conversation whose sheet went away without Done must not keep running unseen.
+        askModel?.stop()
         let model = AskCedricModel(fileName: document.displayName, language: document.language.language)
         model.apply = { [weak self] proposal in self?.apply(proposal) ?? .refused }
         model.documentNow = { [weak self] in self?.currentDocument() ?? AskCedricModel.DocumentNow(text: "", generation: 0, readOnly: true, large: false, lines: LineIndex()) }
@@ -3602,7 +3604,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
 extension EditorViewController: UISheetPresentationControllerDelegate {
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if presentationController.presentedViewController === askSheet { askSheet = nil }
+        if presentationController.presentedViewController === askSheet {
+            // Swiped away: the same stop Done uses, so a running review stops sending.
+            askModel?.stop()
+            askSheet = nil
+        }
     }
 }
 
