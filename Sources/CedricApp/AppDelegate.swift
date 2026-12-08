@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// What went wrong at launch reading the last session (shown on the
     /// front tab: `noteRecoveryProblem`).
     private var recoveryProblems: [String] = []
+    private var recoveryProblemButtons: [(String, () -> Void)] = []
     /// When the last session save started (system uptime).
     private var lastSessionSave: TimeInterval = -.infinity
     /// A first save after a quiet spell is waiting for the first frame.
@@ -1483,17 +1484,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Something launch couldn't recover: on stderr, and on the front tab
     /// once launch is done (after the notices restored tabs show).
-    func noteRecoveryProblem(_ text: String) {
+    func noteRecoveryProblem(_ text: String, buttons: [(String, () -> Void)] = []) {
         FileHandle.standardError.write(Data("session: recovery problem: \(text)\n".utf8))
         recoveryProblems.append(text)
+        recoveryProblemButtons += buttons
         guard recoveryProblems.count == 1 else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let all = self.recoveryProblems.joined(separator: " ")
             self.recoveryProblems = []
+            let buttons = self.recoveryProblemButtons
+            self.recoveryProblemButtons = []
             guard let tab = self.currentTab ?? self.tabs.last else { return }
             let shown = tab.noticeBar.flatMap { $0.isHidden ? nil : $0.label.stringValue }
-            tab.showNotice(shown.map { $0 + " " + all } ?? all, buttons: [])
+            tab.showNotice(shown.map { $0 + " " + all } ?? all, buttons: buttons)
         }
     }
 

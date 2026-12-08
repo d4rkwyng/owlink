@@ -45,6 +45,10 @@ public enum KeepOverDisk {
         // The file is no longer what the sheet asked about (saved again from
         // another window, say): the answer was for a different file.
         if DiskStamp.changed(known: shown, current: now) { return .askAgain }
+        // The file the sheet asked about is gone (renamed or deleted from
+        // another window): a nil stamp reads as "unchanged", and writing now
+        // would recreate the old path (astra-597). Ask again.
+        if shown?.modified != nil, now == nil { return .askAgain }
         // Explicit choice: written even when the tab is clean (a failed reload
         // left the old text on screen), which `CleanSave` would skip.
         return .write(expecting: shown)
@@ -93,5 +97,61 @@ extension BinaryHeldPolicy {
         // Open as Text shows `held`: after a Reopen it must be the new decode,
         // or a save writes the old encoding's text in the new encoding.
         reopened
+    }
+}
+
+/// A tab whose text differs from its file on disk, or whose file is missing
+/// or unreadable, is never clean and always has a session buffer scheduled
+/// (astra-586, 595): the text on screen may be the only copy.
+public enum DiskLossGuard {
+    public struct Plan: Equatable, Sendable {
+        /// The tab must count as unsaved (so quit and the session write its buffer).
+        public let markUnsaved: Bool
+        /// The change must schedule a session save now, not at the next edit.
+        public let schedulesSessionSave: Bool
+    }
+
+    /// A clean tab's file changed on disk and reading it failed (a folder or
+    /// an unreadable file now at the path): the text on screen stays, and it
+    /// is the only copy.
+    public static func afterFailedReload(isDirty: Bool) -> Plan {
+        Plan(markUnsaved: true, schedulesSessionSave: true)
+    }
+
+    /// Keep Mine over a changed file: the tab is unsaved until the next save.
+    public static func afterKeepMine() -> Plan {
+        Plan(markUnsaved: true, schedulesSessionSave: true)
+    }
+}
+
+extension ClosedTabRestore {
+    /// What Reopen Closed Tab does with the read of a closed tab's buffer.
+    public enum BufferAction: Equatable, Sendable {
+        /// Reopen with this text; the buffer file holds it.
+        case reopen(String)
+        /// Leave the buffer held and the entry on the list: the text is
+        /// not lost, only not readable now (it may come back).
+        case holdAndKeepEntry(why: String)
+    }
+
+    /// "Remove from Reopen list" on the notice for a held closed tab (astra-614):
+    /// only that entry leaves the list; no buffer file is touched (it stays held,
+    /// and normal pruning deals with it if it ever comes back). Never timed.
+    public struct EntryRemoval: Equatable, Sendable {
+        public let remaining: [SessionTab]
+        /// Always false: removing an entry never deletes a buffer file.
+        public let deletesBufferFile: Bool
+    }
+
+    public static func removeEntry(_ id: UUID, from closed: [SessionTab]) -> EntryRemoval {
+        EntryRemoval(remaining: closed.filter { $0.id != id }, deletesBufferFile: false)
+    }
+
+    public static func action(forBufferRead r: SessionStore.BufferRead) -> BufferAction {
+        switch r {
+        case .text(let t): return .reopen(t)
+        case .missing: return .holdAndKeepEntry(why: "the buffer file isn’t there right now")
+        case .unreadable(let why): return .holdAndKeepEntry(why: why)
+        }
     }
 }

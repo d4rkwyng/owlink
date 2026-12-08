@@ -139,7 +139,7 @@ extension EditorWindowController {
     func write(toKeeping url: URL, shown: (exact: DiskStamp.Exact, stamp: DiskStamp)?) -> Bool {
         let now = DiskStamp.Exact.of(url)
         switch doc.keepOverDiskAction(shown: shown?.stamp, now: now?.stamp) {
-        case .askAgain: askSaveConflict(url); return false
+        case .askAgain: askSaveConflict(doc.fileURL ?? url); return false
         case .skip: return true
         case .write(let expecting): return write(to: url, expecting: expecting, seen: shown?.exact)
         }
@@ -242,6 +242,8 @@ extension EditorWindowController {
         doc.changedOnDisk = false
         doc.markKeptMineOverDisk()
         hideDiskBar()
+        // Unsaved now: its text needs a session buffer without waiting for the next edit (astra-595).
+        if DiskLossGuard.afterKeepMine().schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
         window?.makeFirstResponder(textView)
     }
 
