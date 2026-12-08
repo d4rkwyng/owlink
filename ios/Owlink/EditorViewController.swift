@@ -994,16 +994,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// changes the UTF-16 offsets after it). An edit applied through
     /// applyTextEdit is noted there and returns false; one it declines is
     /// left to the system and noted here.
-    /// Set around Fix it's and Ask Cedric's own `replace`, which goes through
-    /// `shouldChangeTextIn` like typing does.
-    private var isApplyingProgrammaticEdit = false
-
-    private func replaceProgrammatically(_ range: UITextRange, with text: String) {
-        isApplyingProgrammaticEdit = true
-        defer { isApplyingProgrammaticEdit = false }
-        textView.replace(range, withText: text)
-    }
-
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
         let allowed = systemAppliesTextChange(textView, range: range, replacement: replacement)
         if allowed, textView === self.textView, range.location != NSNotFound,
@@ -1016,9 +1006,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// True: the system makes the edit as typed. False: it was applied
     /// here (applyTextEdit) or isn't made.
     private func systemAppliesTextChange(_ textView: UITextView, range: NSRange, replacement: String) -> Bool {
-        // A fix or an applied proposal replaces text in code: it is not typing,
-        // so no auto-pair, wrap or auto-indent acts on it (astra-776).
-        guard !isApplyingProgrammaticEdit else { return true }
         guard textView === self.textView, textView.isEditable, editGate.isEditable,
               textView.markedTextRange == nil else { return true }
         let text = textView.textStorage.string as NSString
@@ -2501,15 +2488,21 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         guard editableOrSay() else { return }
         guard let fix = owl.fix(in: textView.textStorage.string as NSString),
-              let start = textView.position(from: textView.beginningOfDocument, offset: fix.range.location),
-              let end = textView.position(from: start, offset: fix.range.length),
-              let range = textView.textRange(from: start, to: end) else {
+              fix.range.location >= 0, NSMaxRange(fix.range) <= textView.textStorage.length else {
             toast(String(localized: "The text changed since Cedric looked. Try again in a moment."))
             owl.dismissCurrent()
             return
         }
-        // Through UITextInput, so it is one undoable edit.
-        replaceProgrammatically(range, with: fix.replacement)
+        // Through applyTextEdit (one undo step), not UITextInput's replace: that goes through
+        // shouldChangeTextIn like typing, and a fix of one quote character was auto-wrapped (astra-776).
+        let caret = textView.selectedRange
+        let newLength = (fix.replacement as NSString).length
+        let end = NSMaxRange(fix.range)
+        let moved: Int = caret.location >= end ? caret.location + newLength - fix.range.length
+            : (caret.location > fix.range.location ? fix.range.location + newLength : caret.location)
+        applyTextEdit(TextEdit(range: fix.range, replacement: fix.replacement,
+                               selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
+                      actionName: shown.hint.title)
         bubbleOpen = false
         owl.dismissCurrent()
     }
@@ -2821,7 +2814,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
               let r = textView.textRange(from: start, to: end) else { return .refused }
         let um = textView.undoManager
         um?.beginUndoGrouping()
-        replaceProgrammatically(r, with: p.replacement)
+        textView.replace(r, withText: p.replacement)
         um?.setActionName(String(localized: "Cedric’s Edit"))
         um?.endUndoGrouping()
         let placed = NSRange(location: range.location, length: (p.replacement as NSString).length)
