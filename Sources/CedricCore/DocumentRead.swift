@@ -148,6 +148,9 @@ public enum DiskChangeNotice {
         if !dirty, formatChanged {
             return String(localized: "“\(name)” changed on disk and is now a different kind of file.")
         }
+        // The unsaved-edits sentence only where there are unsaved edits (a
+        // clean tab whose file could not be read again has none).
+        if !dirty { return String(localized: "“\(name)” changed on disk.") }
         return String(localized: "“\(name)” changed on disk. Your unsaved edits are still here.")
     }
 }

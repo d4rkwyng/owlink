@@ -97,4 +97,13 @@ import Testing
             #expect(t == "“a.txt” changed on disk. Your unsaved edits are still here.")
         }
     }
+
+    /// FIX: a clean tab whose file changed and could not be read again (not
+    /// another kind of file): no unsaved edits to promise.
+    @Test func barTextForACleanTabWhoseRereadFailedHasNoEditsPromise() {
+        let t = DiskChangeNotice.text(name: "a.txt", dirty: false, formatChanged: false)
+        #expect(t.contains("a.txt"))
+        #expect(t.contains("changed on disk"))
+        #expect(!t.contains("unsaved edits"))
+    }
 }
