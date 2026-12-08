@@ -157,6 +157,7 @@ final class EditorGrammar {
     }
 
     /// Runs `body` on the main thread (from any thread; directly when already there).
+    /// The main thread must never block waiting on an AI request; that would deadlock here.
     nonisolated static func onMain<T: Sendable>(_ body: @Sendable () -> T) -> T {
         Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
     }
