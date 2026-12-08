@@ -8,6 +8,11 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **An automatic AI request now asks again after the lookup of your AI server's name, right before it is sent.** Quiet for 1 Hour, "Not in This File", turning automatic checks off, and (for grammar) "Check grammar in prose" and "Don't show this again" were asked just before the lookup of a server named by a host name rather than an IP address, not after it, so a request whose lookup was already under way when you changed one of them could still be sent. Hint requests, the automatic grammar check and the retry without the response format now ask the same question again once the lookup is done, and send nothing if the answer is no. A request you asked for (Ask, Fix it, Ask AI Now) is not asked.
+- **On the Mac, an automatic AI grammar check no longer sends prose from a file that has become a type it must not check.** The file's language and name were read when the check started; if you changed the language to JSON (or saved the file as `notes.log`) while the check waited on your AI server's list of models, the check still sent the text. The language and file name are now read again each time the check asks whether it may send.
+- **iPhone and iPad: turning off automatic checks (or the owl's hints) now stops an automatic AI request that is already under way.** The request kept going, and when your AI server rejected it (HTTP 400) it was sent a second time without the response format, with no check of the setting. An automatic request is now cancelled when the setting is turned off (or on the next edit), and it asks the setting again before it is sent and before that second send. A check you ask for with Check with Cedric is not cancelled.
+
 ## [0.7.2] - 2026-12-07
 
 ### Fixed

@@ -57,7 +57,7 @@ final class AutomaticAICancelTests: XCTestCase {
 
     private func settings(automatic: Bool, in d: UserDefaults) {
         LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: automatic).save(to: d)
-        d.set(true, forKey: LocalAISettings.serverAutomaticChecksAcknowledgedKey)
+        LocalAISettings.recordServerConsent(in: d)   // the server notice was confirmed
     }
 
     private func wait(_ what: String, _ cond: () -> Bool) async {
@@ -102,7 +102,7 @@ final class AutomaticAICancelTests: XCTestCase {
         let owl = EditorOwl(); owl.defaults = d
         let probe = Probe()
         let off = LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: false)
-        owl.providerOverride = { _ in GateProvider(probe: probe, beforeAsk: { off.save(to: d) }) }   // switched off before the POST
+        owl.providerOverride = { _ in GateProvider(probe: probe, beforeAsk: { off.save(to: UserDefaults(suiteName: name)!) }) }   // switched off before the POST
         owl.askAI({ self.snapshot(self.longText) }, quiet: true)
         await wait("the provider ran", { probe.started })
         XCTAssertEqual(probe.gate, false, "the gate must read the setting now, not when the request began")
