@@ -153,6 +153,7 @@ public enum OwlChunkedReviewRunner {
         var skipped: [OwlChunkedReview.Part] = []
         var stopped = false
         var errorMessage: String?
+        var secretsHidden = false
         for (index, part) in plan.parts.enumerated() {
             do {
                 try Task.checkCancellation()
@@ -164,6 +165,7 @@ public enum OwlChunkedReviewRunner {
                 }
                 let r = partRequest(base, first: part.first, last: part.last)
                 let outcome = try await OwlChatRunner.run(r, engine: engine, model: model) { _ in }
+                if outcome.secretsHidden { secretsHidden = true }
                 // A part's answer is about its own lines only. A part that
                 // finished is kept, even if Stop came as it did.
                 let kept = OwlCitations.filter(outcome.modelAnswer, allowed: IndexSet(integersIn: part.first...part.last),
@@ -249,10 +251,12 @@ public enum OwlChunkedReviewRunner {
             }
             // Nothing here proposed an edit: "I changed …" never stands.
             text = OwlProposalWording.guardClaims(text, proposals: 0)
+            if secretsHidden { text += (text.isEmpty ? "" : "\n\n") + OwlChatOutcome.secretHiddenNote }
             if stopped { text += (text.isEmpty ? "" : "\n\n") + String(localized: "Stopped.") }
             if let error { text += (text.isEmpty ? "" : "\n\n") + error }
             var outcome = OwlChatOutcome(answer: text, proposals: [], toolCalls: 0, rounds: 0)
             outcome.sections = sections
+            outcome.secretsHidden = secretsHidden
             return outcome
         }
         var result = Result(outcome: finished(body, stopped: stopped, error: errorMessage), stopped: stopped,
@@ -566,7 +570,8 @@ public enum OwlChunkedReviewRunner {
             try Task.checkCancellation()
             guard case .answer(let answer) = turn else { return "" }
             let text = OwlChatRunner.stripThinking(answer)
-            return text.isEmpty ? OwlChatRunner.stripThinking(streamed.value) : text
+            // Text the secret rule flags never reaches the answer shown.
+            return SecretMask.Session().mask(text.isEmpty ? OwlChatRunner.stripThinking(streamed.value) : text)
         }
 
         func length(_ notes: [OwlChatSection]) -> Int { notes.reduce(0) { $0 + ($1.text as NSString).length } }

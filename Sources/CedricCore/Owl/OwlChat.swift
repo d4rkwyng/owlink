@@ -1113,6 +1113,12 @@ public enum OwlTools {
             guard case .string(let find)? = a["find"], case .string(let replace)? = a["replace"] else {
                 return fail("propose_edit needs find (the exact text to change), replace and reason")
             }
+            // A span the secret rule flags (or a placeholder for one) stays as it is: the edit may keep it where it is
+            // in `find`, never add one where find has none.
+            if SecretMask.matches(in: replace).contains(where: { !find.contains((replace as NSString).substring(with: $0.range)) })
+                || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
+                return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
+            }
             switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s) {
             case .failure(.empty): return fail("find is empty; copy the exact text to change from the document")
             case .failure(.tooLong): return fail("too long: find at most \(maxFindLength) characters, replace at most \(maxReplaceLength); propose a smaller change")

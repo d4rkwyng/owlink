@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **Text that Owlink's own secret rule flags (tokens, keys) is now replaced with a placeholder before it is sent to an AI server.** In 0.7.2 and earlier, automatic hints, AI grammar and Ask (selection, whole document, and lines the model reads with its tools) sent such text to your AI server as it stood, and an Ask answer could print it back. Each such span is now sent as `[secret-1]`, `[secret-2]` and so on (the same secret keeps its number within one request; a private key is replaced from its BEGIN line to its END line). A hint, grammar result or edit that names a placeholder gets the original text back, so a change keeps the original bytes of what it touches, and an edit that would put a flagged token or a placeholder where the text it replaces has none is refused. An answer shown in Ask also shows a placeholder in place of any such text, as it streams and as stored, and ends with a line saying text was hidden. This is pattern-based and best effort: it covers the shapes the secret rule lists, and nothing else.
+
 ## [0.7.2] - 2026-12-07
 
 ### Fixed
