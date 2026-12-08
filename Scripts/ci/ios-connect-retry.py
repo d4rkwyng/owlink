@@ -39,13 +39,13 @@ SNAPSHOT = "OwlinkSnapshotTests"
 HUNG = "hung before establishing connection"
 
 RUN_START = re.compile(r"◇ Test run started\.")
-RUN_END = re.compile(r"━ Test run with \d+ tests?\b.*\b(passed|failed)\b")
+RUN_END = re.compile(r"Test run with \d+ tests?\b.*\b(passed|failed)\b")  # any prefix: '━' on pass, '✘' on fail
 NAMES = re.compile(r"◇ (?:Suite (\w+) started|Test (\w+)\(\) started)")
-ST_PASS = re.compile(r"✔ Test (\w+\(\)) passed")
-ST_FAIL = re.compile(r"✘ Test (\w+\(\)) (?:failed after|recorded an issue)")
+ST_PASS = re.compile(r"✔ Test (\w+\([^)]*\)) passed")
+ST_FAIL = re.compile(r"✘ Test (\w+\([^)]*\)) (?:failed after|recorded an issue)")
 X_PASS = re.compile(r"Test Case '(-\[[^\]]+\])' passed")
 X_FAIL = re.compile(r"Test Case '(-\[[^\]]+\])' failed")
-FAILING_ENTRY = re.compile(r"^\s+(?:\w+\.)?(\w+\(\))\s*$")
+FAILING_ENTRY = re.compile(r"^\s+(?:\w+\.)?(\w+\([^)]*\))\s*$")
 SNAP_PASS = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' passed")
 
 
@@ -171,6 +171,11 @@ def classify(argv):
         return 0
     if any(("BUILD FAILED" in l or ": error:" in l) for l in lines):
         print("NO build error in the log")
+        return 0
+    # backstop (T3-M4 review): a Swift Testing run that itself ended "failed" is a real
+    # failure even if no per-test line matched (parameterised names, new output formats)
+    if any(b["end"] == "failed" for b in swift_testing_blocks(lines)):
+        print("NO a Swift Testing run ended 'failed'")
         return 0
     bad = final_failures(lines)
     if bad:
