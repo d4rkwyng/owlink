@@ -27,10 +27,22 @@ bd="${IOS_BUILD_DIR:-build}"
 all="OwlinkCoreTests OwlinkAITests OwlinkSnapshotTests"
 mkdir -p "$bd"
 
+# Fail closed (HK-47 2026-12-08): success needs each bundle's OWN pass line
+# across the first run and any retry, whatever the exit codes say.
+require_all_passed() {
+    local r
+    r="$(python3 -I "$here/ios-connect-retry.py" passed "$@")" && { echo "ios-test: $r"; return 0; }
+    echo "::error::ios-test: exit status was 0 but not every bundle has its own pass line ($r); failing closed"
+    return 1
+}
+
 # shellcheck disable=SC2086 # $all is a word list on purpose
 "$runner" "$bd/ios-tests.xcresult" $all 2>&1 | tee "$bd/ios-tests.log"
 rc=${PIPESTATUS[0]}
-[ "$rc" -eq 0 ] && exit 0
+if [ "$rc" -eq 0 ]; then
+    require_all_passed --log "$bd/ios-tests.log" && exit 0
+    exit 1
+fi
 
 verdict="$(python3 -I "$here/ios-connect-retry.py" classify --log "$bd/ios-tests.log" \
     --xcresult "$bd/ios-tests.xcresult" --repo "$repo")"
@@ -63,7 +75,11 @@ fi
 # shellcheck disable=SC2086 # $missing is a word list on purpose
 "$runner" "$bd/ios-tests-retry.xcresult" $missing 2>&1 | tee "$bd/ios-tests-retry.log"
 rc2=${PIPESTATUS[0]}
-[ "$rc2" -eq 0 ] && { echo "ios-test: $missing passed on the retry"; exit 0; }
+if [ "$rc2" -eq 0 ]; then
+    echo "ios-test: $missing passed on the retry"
+    require_all_passed --log "$bd/ios-tests.log" --log "$bd/ios-tests-retry.log" && exit 0
+    exit 1
+fi
 
 if grep -q "hung before establishing connection" "$bd/ios-tests-retry.log"; then
     echo "::error::ios-test: $missing runner never connected twice (retry exit $rc2)"

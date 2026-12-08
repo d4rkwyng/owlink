@@ -39,6 +39,10 @@ for b in "$@"; do
     case "$o" in
         pass) cat "$FAKE_DATA/$f" ;;
         hang) hang=1 ;;
+        # short: the bundle's own suites and tests print and the run "passes", but
+        # without the bundle's own pass line (2-digit count): name attribution would
+        # call it done; the fail-closed check must not (HK-47 2026-12-08)
+        short) sed -E 's/Test run with [0-9]+ tests/Test run with 15 tests/' "$FAKE_DATA/$f" ;;
         fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
     esac
 done
@@ -105,13 +109,32 @@ run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=fail\n'
 { [ "$rc" = 1 ] && [ "$ncalls" = 2 ] && has "::error::ios-test: OwlinkCoreTests failed on the retry" && ! has "never connected twice"; } && r=ok || r="rc=$rc calls=$ncalls"
 check "6 hang, then a real failure on the retry -> fails (not 'never connected twice')" "$r"
 
+# 8 (HK-47 2026-12-08, fail closed): exit status 0 but Core has no own pass line
+# (its names print, so attribution would call it done) -> non-zero, no retry
+run_case 'OwlinkCoreTests=short\n'
+{ [ "$rc" != 0 ] && [ "$ncalls" = 1 ] && has "failing closed" && has "MISSING OwlinkCoreTests"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "8 exit 0 but no Core pass line (attribution says done) -> non-zero, fails closed" "$r"
+
+# 8b: hang on AI, Core 'short' in the same first run -> Core is NOT counted done:
+# both are retried; if the retry passes properly the job passes
+run_case 'OwlinkCoreTests=short OwlinkAITests=hang\n\n'
+{ [ "$rc" = 0 ] && [ "$call2" = "OwlinkCoreTests OwlinkAITests" ]; } && r=ok || r="rc=$rc [$call2]"
+check "8b Core without its pass line is retried with the hung bundle, not counted done" "$r"
+
+# 8c: the retry exits 0 but still prints no Core pass line -> non-zero
+run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=short\n'
+{ [ "$rc" != 0 ] && [ "$ncalls" = 2 ] && has "failing closed"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "8c retry exits 0 without the Core pass line -> non-zero, fails closed" "$r"
+
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }
 real="${IOS_REAL_FAIL_LOG:-}"
 if [ -n "$real" ] && [ -f "$real" ]; then
     v="$(cls --log "$real")"
-    [ "$v" = "RETRY OwlinkCoreTests" ] && r=ok || r="got [$v]"
-    check "7 classifier on the real failing log (run 48068125904) -> RETRY OwlinkCoreTests" "$r"
+    # Core never ran; AI crashed and restarted, so its only run line is a 30-test one,
+    # not its own pass line: both are retried (fail closed, HK-47 2026-12-08)
+    [ "$v" = "RETRY OwlinkCoreTests OwlinkAITests" ] && r=ok || r="got [$v]"
+    check "7 classifier on the real failing log (run 48068125904) -> RETRY OwlinkCoreTests OwlinkAITests" "$r"
 fi
 
 echo "$bad failure(s)"

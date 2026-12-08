@@ -4,6 +4,9 @@
   ios-connect-retry.py classify --log LOG [--log LOG ...] [--xcresult DIR]
                                 [--repo ROOT] [--bundles "A B C"]
   ios-connect-retry.py sim-udid NAME OS        (reads `simctl list devices -j` on stdin)
+  ios-connect-retry.py passed --log LOG [--log LOG ...]
+                             exit 0 only if Core, AI and Snapshot each have their
+                             OWN pass line (fail closed; HK-47 2026-12-08)
 
 classify prints ONE line and exits 0:
   DONE                       every bundle has its pass marker in the log
@@ -47,6 +50,34 @@ X_PASS = re.compile(r"Test Case '(-\[[^\]]+\])' passed")
 X_FAIL = re.compile(r"Test Case '(-\[[^\]]+\])' failed")
 FAILING_ENTRY = re.compile(r"^\s+(?:\w+\.)?(\w+\([^)]*\))\s*$")
 SNAP_PASS = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' passed")
+# Own pass lines (HK-47 2026-12-08, fail closed; the same lines land-pr2.sh checks). A bundle
+# counts as PASSED only with its own line; name attribution (completed_bundles) only
+# decides what to retry.
+PASS_LINES = {
+    "OwlinkCoreTests": re.compile(r"Test run with [0-9]{4} tests in [0-9]+ suites passed"),
+    "OwlinkAITests": re.compile(r"Test run with [0-9]{3} tests in [0-9]+ suites passed"),
+    "OwlinkSnapshotTests": re.compile(r"Executed [0-9]{3,} tests, with [0-9]+ failures? \(0 unexpected\)"),
+}
+
+
+def passed_bundles(lines):
+    """bundles whose own pass line is in the log (Snapshot also needs its xctest suite line)"""
+    got = {b for b, rx in PASS_LINES.items() if any(rx.search(l) for l in lines)}
+    if "OwlinkSnapshotTests" in got and not any(SNAP_PASS.search(l) for l in lines):
+        got.discard("OwlinkSnapshotTests")
+    return got
+
+
+def passed(argv):
+    """passed --log LOG [--log LOG ...]: exit 0 only if all three bundles have their own pass line"""
+    logs = [argv[i + 1] for i in range(0, len(argv) - 1, 2) if argv[i] == "--log"]
+    got = passed_bundles(read(logs)) if logs else set()
+    missing = [b for b in DEFAULT_BUNDLES if b not in got]
+    if missing:
+        print("MISSING " + " ".join(missing))
+        return 1
+    print("ALL PASSED " + " ".join(DEFAULT_BUNDLES))
+    return 0
 
 
 def read(paths):
@@ -158,7 +189,7 @@ def classify(argv):
             return 0
         i += 2
     lines = read(logs)
-    done = completed_bundles(lines, bundles, repo)
+    done = completed_bundles(lines, bundles, repo) & passed_bundles(lines)
     missing = [b for b in bundles if b not in done]
     if not missing:
         print("DONE")
@@ -204,10 +235,11 @@ def sim_udid(argv):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("classify", "sim-udid"):
+    cmds = {"classify": classify, "sim-udid": sim_udid, "passed": passed}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         return 2
-    return classify(sys.argv[2:]) if sys.argv[1] == "classify" else sim_udid(sys.argv[2:])
+    return cmds[sys.argv[1]](sys.argv[2:])
 
 
 if __name__ == "__main__":
