@@ -40,13 +40,26 @@ public final class FileTail: @unchecked Sendable {
     /// as `©`, or a CR rewritten as `X\n` as a CRLF, stamped as the file),
     /// and no slice of a whole read is kept alive until the next append.
     private var heldCount: UInt64 = 0
-    private var stopped = false
+    /// Set by `stop()` from any thread without waiting on `queue`: a reset read
+    /// of a whole replacement file can run there for as long as a slow mount
+    /// takes, and Stop Follow waited for it on the main thread (astra-590).
+    private let stopLock = NSLock()
+    private var stoppedFlag = false
+    private var stopped: Bool {
+        get { stopLock.lock(); defer { stopLock.unlock() }; return stoppedFlag }
+        set { stopLock.lock(); stoppedFlag = newValue; stopLock.unlock() }
+    }
     /// The last reset showed lossy text: appends after it aren't the
     /// file's bytes either, until the next faithful reset.
     private var lossy = false
     /// Tests only: how many of the next reset reads fail (as a read error
     /// would), on this tail alone.
     private var failingResetReads = 0
+    #if DEBUG
+    /// Tests only (debug builds): runs on `queue` just before a reset read, to
+    /// stand in for a slow one. A hook that blocks must use a timed wait.
+    var resetReadHook: (@Sendable () -> Void)?
+    #endif
     /// A truncation or replacement was seen and its reset read failed:
     /// the next check resets whatever the size is then. 0.5.4 before
     /// review 3 forgot it, so a file truncated and grown past the old
@@ -240,9 +253,13 @@ public final class FileTail: @unchecked Sendable {
         fingerprintModified = stamp.modified
     }
 
+    /// Stops following. Returns at once, whatever `queue` is busy with (a
+    /// reset read of a big file on a slow mount): no event is delivered after
+    /// it returns, and the descriptor and timer are released on `queue` as soon
+    /// as that read is done (`isWatching` turns false then).
     public func stop() {
-        queue.sync {
-            stopped = true
+        stopped = true
+        queue.async { [self] in
             source?.cancel(); source = nil
             retry?.cancel(); retry = nil
         }
@@ -349,12 +366,17 @@ public final class FileTail: @unchecked Sendable {
             let data: Data
             do {
                 if failingResetReads > 0 { failingResetReads -= 1; throw CocoaError(.fileReadUnknown) }
+                #if DEBUG
+                resetReadHook?()
+                #endif
                 data = try fh.readToEnd() ?? Data()
             } catch {
                 // Still to do, however the file looks at the next check.
                 resetPending = true
                 return
             }
+            // Stopped while the read ran: nothing of it is shown or kept.
+            guard !stopped else { return }
             resetPending = false
             // The new file is the one followed only once it is read: had
             // its identity been taken before a failed read, the next check
@@ -526,6 +548,7 @@ public final class FileTail: @unchecked Sendable {
 
     private func emit(_ e: Event, shown: UInt64?, _ stamp: DiskStamp, lineEnding: LineEnding?, breaks: LineBreaks?,
                       encoding: TextEncoding? = nil) {
+        guard !stopped else { return }
         lossy = shown == nil
         let h = handler, s = Shown(bytes: shown, stamp: stamp.showing(shown), lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)

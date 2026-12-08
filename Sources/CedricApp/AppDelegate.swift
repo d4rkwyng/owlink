@@ -539,6 +539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         tab.onChange = { [weak self] _ in self?.scheduleSessionSave() }
         tab.onClose = { [weak self] t in
             self?.releaseWaiters(for: t.doc.id)
+            // A compare still reading for this tab is dropped with it.
+            _ = self?.compareJobs.cancel(key: t.doc.id)
             guard let self, !self.terminating else { return }
             let last = self.isClosingLastDocument(t.window)
             self.tabs.removeAll { $0 === t }
@@ -931,6 +933,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// open Compare windows (EditorTools.swift).
     var findInFiles: FindInFilesPanel?
     var compareWindows: [CompareWindowController] = []
+    /// Compare With > Choose File… while it reads and diffs (FileCompare).
+    let compareJobs = CompareJobs<UUID>()
 
     // MARK: Session
 
