@@ -23,7 +23,7 @@ extension DevChecks {
         OwlController.assumeVisible = true
         let system = EditorGrammar.checker
         let fake = FakeGrammarChecker()
-        let email = "Hi Sam,\n\nWe saw a elephant at the zoo today. Their going too the store tomorrow and we was late.\n\nThanks,\nDerek\n"
+        let email = "Hi Sam,\n\nWe saw a elephant at the zoo today. Their going too the store tomorrow and we was late.\n\nThanks,\nAlex\n"
         let tab = app.open(write("email.txt", ""))!
         sized(tab)
         let tv = tab.textView

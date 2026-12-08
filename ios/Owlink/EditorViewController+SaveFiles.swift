@@ -4,7 +4,23 @@ import CedricCore
 extension EditorViewController {
     @objc func saveDocument() {
         document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
-            if !ok { self?.saveFailed(nil) }
+            // A Save held for the pending Keep Mine / Use Theirs choice is not a failure.
+            if !ok, self?.document.externalChangePending != true { self?.saveFailed(nil) }
+        }
+    }
+
+    /// Save was tapped while Keep Mine / Use Theirs is pending: nothing was written or shown as saved.
+    func saveHeldForConflict() {
+        guard !closing, document.externalChangePending else { return }
+        toast(String(localized: "Choose a version first: Keep Mine or Use Theirs."))
+        guard !externalChoiceUp else { return }
+        externalChoiceUp = true
+        // Re-ask exactly as the first ask did: copy the CURRENT text and the disk version again, so
+        // Use Theirs is offered only if this text has a copy (astra-05) and the message says whether
+        // the other version has one.
+        let kept = DocumentCopies.keepUnsaved(textView.text, of: document)
+        DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] diskKept in
+            self?.askExternalChange(unsavedKept: kept, diskKept: diskKept)
         }
     }
 
@@ -555,6 +571,9 @@ extension EditorViewController {
         resolver.resolve(choice, v) { [weak self] result in
             guard let self else { return }
             switch result {
+            case .failure(.versionsChanged):
+                // A version arrived meanwhile: nothing was removed. Start over so every version is copied and listed.
+                self.endConflict()
             case .failure(let f):
                 // Ask again: every version is still there (or copied).
                 self.askConflict(resolver, v, note: f.localizedDescription)
@@ -598,20 +617,33 @@ extension EditorViewController {
         // A text over the copy cap is refused: then Use Theirs would discard
         // it with no copy anywhere (astra-05), so it isn't offered.
         let kept = DocumentCopies.keepUnsaved(textView.text, of: document)
-        DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] _ in
-            self?.askExternalChange(unsavedKept: kept)
+        DocumentCopies.keepDisk(of: document, kind: .externalVersion) { [weak self] diskKept in
+            self?.askExternalChange(unsavedKept: kept, diskKept: diskKept)
         }
     }
 
-    private func askExternalChange(unsavedKept: Bool) {
-        guard !closing else { return }
-        let message = unsavedKept
+    /// What the Keep Mine / Use Theirs alert says about the copies it made.
+    static func externalChangeMessage(unsavedKept: Bool, diskKept: Bool) -> String {
+        if !diskKept {
+            // Their text could not be copied (too large, or the copy failed): Keep Mine would overwrite the only one.
+            return unsavedKept
+                ? String(localized: "You have unsaved changes here. Owlink couldn’t keep a copy of the other version, so Keep Mine would replace it with no copy anywhere. Use Theirs shows the other one; your text is kept in Restore Previous Version for 7 days.")
+                : String(localized: "You have unsaved changes here, but Owlink couldn’t keep a copy of either version (too large, or the copy failed). Keep Mine would replace the other version with no copy anywhere; Use Theirs isn’t offered because it would discard your text.")
+        }
+        return unsavedKept
             ? String(localized: "You have unsaved changes here. Keep Mine saves your version over the other one; Use Theirs shows the other one. Both are kept in Restore Previous Version for 7 days.")
             : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
+    }
+
+    private func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
+        guard !closing else { return }
+        externalChoiceUp = true
+        let message = Self.externalChangeMessage(unsavedKept: unsavedKept, diskKept: diskKept)
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
                                   message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
+            self.externalChoiceUp = false
             self.document.keepMineAfterExternalChange()
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
@@ -620,6 +652,7 @@ extension EditorViewController {
         if unsavedKept {
             a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
                 guard let self else { return }
+                self.externalChoiceUp = false
                 self.recoveryWriter.clear()
                 self.document.revertAfterChoice { [weak self] reloaded in
                     self?.setEditLock(.externalChange, false)

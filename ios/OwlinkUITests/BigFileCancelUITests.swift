@@ -32,6 +32,8 @@ final class BigFileCancelUITests: XCTestCase {
     }
 
     /// Documents/<name> in the app's data container (the newest, if several).
+    private struct DocumentNeverArrived: Error {}
+
     private func documentsFile(_ name: String, waitForSize: Bool, minBytes: Int) throws -> URL {
         let udid = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_UDID"], "SIMULATOR_UDID is not set")
         let home = try XCTUnwrap(ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"], "SIMULATOR_HOST_HOME is not set")
@@ -56,7 +58,9 @@ final class BigFileCancelUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        throw XCTSkip("no complete Documents/\(name) in \(apps.path)")
+        // A skip here hid a file that never arrived (or never reached full size) as a pass: fail.
+        XCTFail("no complete Documents/\(name) in \(apps.path) after 60 s")
+        throw DocumentNeverArrived()
     }
 
     private struct Snapshot: Equatable, CustomStringConvertible {

@@ -1185,6 +1185,14 @@ public enum ClosedTabs {
     public static let unsavedLimit = 100
     public static let keepDays = 30
 
+    /// The buffer files the session save must keep for closed tabs: every closed
+    /// tab that still holds unsaved text. AppDelegate.saveSession passes this
+    /// (with the open tabs' ids) to `SessionStore.pruneBuffers(keeping:)`, which
+    /// deletes every other buffer (astra-243).
+    public static func bufferIDsToKeep(_ closed: [SessionTab]) -> Set<UUID> {
+        Set(closed.filter(\.hasBuffer).map(\.id))
+    }
+
     /// `list` without the tabs closed more than `keepDays` before `now`
     /// (and their unsaved text, which the caller deletes). A tab with no
     /// closing date (saved by 0.2.0 or older) gets `now`, so it goes

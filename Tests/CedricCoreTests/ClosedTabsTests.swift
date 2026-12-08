@@ -123,10 +123,38 @@ import Testing
         let closed = tab("Untitled 2", dirty: true)
         try store.writeBuffer(closed.id, text: "closed but kept")
         try store.save(Session(windows: [], closedTabs: [closed]))
-        // Pruning keeps what the caller keeps: the closed tab's buffer.
-        store.pruneBuffers(keeping: [closed.id])
+        // Pruning keeps what the save keeps for closed tabs (ClosedTabs.bufferIDsToKeep, the
+        // function AppDelegate.saveSession uses): the closed tab's buffer.
+        store.pruneBuffers(keeping: ClosedTabs.bufferIDsToKeep([closed]))
         let loaded = try #require(store.load())
         #expect(loaded.closedTabs == [closed])
         #expect(store.readBuffer(closed.id) == "closed but kept")
+    }
+    /// astra-243: the session save prunes every buffer file not in its keep set. A closed
+    /// tab that still holds unsaved text must be in it (Reopen Closed Tab restores that
+    /// text); a closed tab with no buffer and an unreferenced file must not.
+    @Test func pruningWithTheSaveKeepSetKeepsClosedUnsavedTextAndDropsOrphans() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cedric-closed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(directory: dir)
+        let unsaved = tab("Untitled 7", dirty: true), clean = tab("Untitled 8", dirty: false), orphan = UUID()
+        try store.writeBuffer(unsaved.id, text: "closed, unsaved")
+        try store.writeBuffer(orphan, text: "belongs to no tab")
+        try store.save(Session(windows: [], closedTabs: [unsaved, clean]))
+        let keep = ClosedTabs.bufferIDsToKeep([unsaved, clean])
+        #expect(keep == [unsaved.id], "only the closed tab that holds unsaved text")
+        store.pruneBuffers(keeping: keep)
+        #expect(store.readBuffer(unsaved.id) == "closed, unsaved", "the closed tab's unsaved text survives the prune")
+        #expect(store.readBuffer(orphan) == nil, "a buffer no tab refers to is deleted")
+    }
+
+    /// The production call site: AppDelegate.saveSession (CedricApp, not importable here) must
+    /// take its closed-tab keep set from `ClosedTabs.bufferIDsToKeep`, the function tested
+    /// above, instead of building the set by hand where no test sees it.
+    @Test func saveSessionTakesItsClosedTabKeepSetFromTheTestedFunction() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/AppDelegate.swift"), encoding: .utf8)
+        #expect(text.contains("keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))"), "saveSession must use ClosedTabs.bufferIDsToKeep")
+        #expect(!text.contains("keep.insert(c.id)"), "a hand-built closed-tab keep set bypasses the tested function")
     }
 }

@@ -388,7 +388,7 @@ private func model(_ paths: [String]) -> FolderNode {
     }
 }
 
-/// Derek 0.6.4: Move to Trash asks first unless "Don't ask again" was
+/// 0.6.4: Move to Trash asks first unless "Don't ask again" was
 /// checked; the menu title carries an ellipsis while it asks.
 @Suite struct FolderTrashPromptTests {
     @Test func theQuestionNamesOneItemOrCountsSeveral() {

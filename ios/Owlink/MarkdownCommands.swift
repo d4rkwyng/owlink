@@ -68,7 +68,9 @@ extension EditorViewController {
         let previousSelection = textView.selectedRange
         let previousIndentation = lineIndentation
         let original = storage.string as NSString
-        let changesText = edits.contains { original.substring(with: $0.range) != $0.replacement }
+        // Exact UTF-16, not Swift's canonical equality: "é" and "e" + combining acute are equal strings of
+        // different length, and the inverse below counts the replacement's UTF-16 length.
+        let changesText = edits.contains { !original.substring(with: $0.range).utf16.elementsEqual($0.replacement.utf16) }
         let previousBookmarks = bookmarks
         var marks = explicitMarks
         if marks == nil, changesText, !bookmarks.isEmpty {

@@ -191,7 +191,7 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
     /// document's folder (macOS 15), the folder-by-folder fallback copies
     /// into a plain "images", missing (made) or already there, with the
     /// exact bytes and name. Runs on every kernel: one without containment
-    /// takes the fallback for real, one with it is told to (Derek, 0.6:
+    /// takes the fallback for real, one with it is told to (0.6:
     /// this was the refusal test, `noContainment`, before the fallback).
     @Test func withoutKernelContainmentTheFallbackCopiesIntoAPlainImagesFolder() throws {
         let (d, doc, outside) = try layout()
@@ -225,7 +225,7 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
     /// A store keeps the path it was opened with: one opened on the kernel
     /// path stays on it after the fallback is forced. Both stage in the
     /// held "images" (r6: the kernel path staged in the document's folder
-    /// before the handle-based publish; Derek, 0.6: this was the forced
+    /// before the handle-based publish; 0.6: this was the forced
     /// post-open refusal test before the fallback).
     @Test(.enabled(if: ImageStore.containmentEnforced, needsContainment)) func aStoreKeepsThePathItWasOpenedWith() throws {
         let (d, doc, outside) = try layout()

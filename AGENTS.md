@@ -15,7 +15,7 @@ Emergency override (logs itself): `VERIFY_PUSH_OVERRIDE=<reason> git push ...`
 
 ## Review
 
-Two review rounds, then stop and ask Derek. A must-fix finding needs evidence: a failing test, a repro command, or a cited code path.
+Two review rounds, then stop and ask the maintainer. A must-fix finding needs evidence: a failing test, a repro command, or a cited code path.
 
 ## Tests
 

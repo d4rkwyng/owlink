@@ -1,0 +1,301 @@
+import XCTest
+import UIKit
+import CedricCore
+
+/// iPhone/iPad recovery drafts, saves and iCloud conflicts (batch C, fix/ios-drafts-10):
+/// astra-12/553 (Keep Both), 51 (autosave under the chooser), 553 (backup disclosure),
+/// 188/450 (a close deletes another draft), 550 (retry after a failed second save),
+/// 547 (Undo after a canonically-equal Replace All).
+@MainActor
+final class IOSDraftsTests: XCTestCase {
+    private var windows: [UIWindow] = []
+    private var cleanup: [() -> Void] = []
+
+    override func tearDown() async throws {
+        for w in windows { w.isHidden = true; w.rootViewController = nil }
+        windows = []
+        cleanup.forEach { $0() }
+        cleanup = []
+    }
+
+    private func spin(until done: () -> Bool, seconds: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+
+    private func tempFile(_ text: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data(text.utf8).write(to: url)
+        cleanup.append { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func openDocument(_ text: String) throws -> (TextDocument, URL) {
+        let url = try tempFile(text)
+        let doc = TextDocument(fileURL: url)
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        cleanup.append { doc.close(completionHandler: nil) }
+        return (doc, url)
+    }
+
+    // MARK: astra-12, astra-553: Keep Both while another version arrives
+
+    /// FIX: a version that arrived after the chooser was built stops the choice
+    /// before anything is removed; the caller asks again with every version.
+    func testKeepBothRefusesWhenAnotherVersionArrivedMeanwhile() throws {
+        let (doc, url) = try openDocument("mine\n")
+        let resolver = ConflictResolver(document: doc)
+        let late = FileManager.default.temporaryDirectory.appendingPathComponent("late-version-" + UUID().uuidString)
+        resolver.currentOthers = { _ in [late] }
+        var result: Result<String?, ConflictResolver.Failure>?
+        resolver.resolve(.keepBoth, ConflictResolver.Versions(current: nil, others: [])) { result = $0 }
+        spin { result != nil }
+        guard case .failure(.versionsChanged)? = result else {
+            return XCTFail("expected versionsChanged, got \(String(describing: result)) for \(url.lastPathComponent)")
+        }
+    }
+
+    /// GUARD: with no new version the choice goes through.
+    func testKeepBothGoesThroughWhenNothingArrived() throws {
+        let (doc, _) = try openDocument("mine\n")
+        let resolver = ConflictResolver(document: doc)
+        resolver.currentOthers = { _ in [] }
+        var result: Result<String?, ConflictResolver.Failure>?
+        resolver.resolve(.keepBoth, ConflictResolver.Versions(current: nil, others: [])) { result = $0 }
+        spin { result != nil }
+        guard case .success? = result else { return XCTFail("expected success, got \(String(describing: result))") }
+    }
+
+    // MARK: astra-51: autosave while Keep Mine / Use Theirs is up
+
+    private func documentWithPendingChooser() throws -> (TextDocument, URL) {
+        let (doc, url) = try openDocument("theirs\n")
+        var text = "mine\n"
+        doc.currentText = { text }
+        doc.saveAutomatically = { true }
+        doc.updateChangeCount(.done)
+        text = "mine\n"
+        var asked = false
+        doc.onExternalChange = { asked = true }
+        // The file changed elsewhere while there are unsaved edits.
+        doc.revert(toContentsOf: url, completionHandler: nil)
+        spin { asked }
+        XCTAssertTrue(asked)
+        XCTAssertTrue(doc.externalChangePending)
+        return (doc, url)
+    }
+
+    /// FIX: autosave must not write while the chooser is up.
+    func testAutosaveWritesNothingWhileTheChooserIsUp() throws {
+        let (doc, url) = try documentWithPendingChooser()
+        var done = false
+        doc.autosave { _ in done = true }
+        spin { done }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "theirs\n", "the other app's text is still the file")
+    }
+
+    /// GUARD: after Keep Mine, autosave writes the kept text.
+    func testAutosaveWritesAfterKeepMine() throws {
+        let (doc, url) = try documentWithPendingChooser()
+        doc.keepMineAfterExternalChange()
+        var done = false
+        doc.autosave { _ in done = true }
+        spin { done }
+        spin(until: { (try? String(contentsOf: url, encoding: .utf8)) == "mine\n" }, seconds: 5)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "mine\n")
+    }
+
+    // MARK: astra-553: the alert must not promise a copy that wasn't made
+
+    /// FIX
+    func testChooserDoesNotPromiseACopyOfTheOtherVersionThatFailed() {
+        let kept = EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: true)
+        let failed = EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: false)
+        XCTAssertNotEqual(kept, failed)
+        XCTAssertFalse(failed.contains("Both are kept"), failed)
+        XCTAssertTrue(failed.contains("no copy") || failed.contains("couldn’t"), failed)
+    }
+
+    /// GUARD
+    func testChooserSaysBothAreKeptWhenBothWere() {
+        XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: true).contains("Both are kept"))
+    }
+
+    // MARK: astra-611: all four copy outcomes
+
+    /// FIX: when the other version was not copied, no combination says both are kept, and each says it was not copied.
+    func testChooserMessageNeverClaimsOtherVersionKeptWhenDiskCopyFailed() {
+        for unsavedKept in [true, false] {
+            let m = EditorViewController.externalChangeMessage(unsavedKept: unsavedKept, diskKept: false)
+            XCTAssertFalse(m.contains("Both are kept"), m)
+            XCTAssertFalse(m.contains("other one, which is kept in Restore Previous Version"), m)
+            XCTAssertTrue(m.contains("couldn’t keep a copy"), m)
+            XCTAssertTrue(m.contains("no copy anywhere"), m)
+        }
+    }
+
+    /// GUARD: when the other version was copied, the alert keeps saying it is in Restore Previous Version.
+    func testChooserMessageSaysOtherVersionKeptWhenDiskCopyWorked() {
+        XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: true)
+            .contains("Both are kept in Restore Previous Version"))
+        XCTAssertTrue(EditorViewController.externalChangeMessage(unsavedKept: false, diskKept: true)
+            .contains("the other one, which is kept in Restore Previous Version"))
+    }
+
+    /// GUARD: the UI-gate seam is off unless asked for exactly.
+    func testForceKeepDiskFailureSeamNeedsTheArgument() {
+        XCTAssertFalse(DocumentCopies.forceKeepDiskFailure([]))
+        XCTAssertFalse(DocumentCopies.forceKeepDiskFailure(["-OwlinkForceKeepDiskFailure", "NO"]))
+        XCTAssertTrue(DocumentCopies.forceKeepDiskFailure(["-OwlinkForceKeepDiskFailure", "YES"]))
+    }
+
+    // MARK: astra-188, astra-450: a close deletes another draft
+
+    private func draft(for path: String, text: String) -> RecoveryRecord {
+        RecoveryRecord(documentPath: path, displayName: "x.txt", bookmark: nil, savedAt: Date(), text: text,
+                       encoding: .utf8, lineEnding: .lf)
+    }
+
+    /// FIX: a clean document that never wrote a draft doesn't delete the one under its path.
+    func testCleanCloseKeepsADraftItDidNotWrite() throws {
+        let (doc, _) = try openDocument("clean\n")
+        let path = doc.recoveryPath
+        try SaveSafetyStores.recovery.write(draft(for: path, text: "someone else's draft"))
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        let writer = RecoveryWriter(document: doc, snapshot: { "" })
+        writer.stop(keepingCopy: false)
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "someone else's draft")
+    }
+
+    /// GUARD: a writer that wrote a draft removes it on a clean close.
+    func testCloseRemovesTheDraftTheWriterWrote() throws {
+        let (doc, _) = try openDocument("clean\n")
+        let path = doc.recoveryPath
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        doc.currentText = { "edited\n" }
+        doc.updateChangeCount(.done)
+        let writer = RecoveryWriter(document: doc, snapshot: { "edited\n" })
+        writer.writeNow()
+        SaveSafetyStores.flush()
+        XCTAssertNotNil(SaveSafetyStores.recovery.read(documentPath: path), "the writer wrote its draft")
+        writer.stop(keepingCopy: false)
+        SaveSafetyStores.flush()
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: path))
+    }
+
+    /// FIX: window A's clean close must not delete the newer draft window B wrote for the same path.
+    func testCloseKeepsANewerDraftAnotherWindowWrote() throws {
+        let (doc, _) = try openDocument("clean\n")
+        let path = doc.recoveryPath
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        doc.currentText = { "edited\n" }
+        doc.updateChangeCount(.done)
+        let a = RecoveryWriter(document: doc, snapshot: { "A text" }, now: { Date(timeIntervalSince1970: 1_000) })
+        let b = RecoveryWriter(document: doc, snapshot: { "B text, newer" }, now: { Date(timeIntervalSince1970: 2_000) })
+        a.writeNow()
+        SaveSafetyStores.flush()
+        b.writeNow()
+        SaveSafetyStores.flush()
+        a.stop(keepingCopy: false)
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "B text, newer")
+    }
+
+    // MARK: astra-647: reopen with a draft older than the rewritten file
+
+    /// FIX: a crash draft, the file rewritten later with other text, then the reopen the scene delegate runs:
+    /// the editor starts in the offer state with the draft, and the stored record is intact until a choice.
+    /// Pins the reopen decision (`EditorViewController.reopenRecovery`, the one call SceneDelegate makes) and the
+    /// record; the offer alert itself is not driven here.
+    func testReopenOffersADraftOlderThanTheRewrittenFile() throws {
+        let (doc, _) = try openDocument("file rewritten elsewhere\n")
+        let path = doc.recoveryPath
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        var d = draft(for: path, text: "my unsaved draft\n")
+        d.savedAt = Date(timeIntervalSinceNow: -3600)
+        try SaveSafetyStores.recovery.write(d)
+        let recovery = EditorViewController.reopenRecovery(for: doc, recovered: nil)
+        guard case .offer(let offered)? = recovery else { return XCTFail("expected an offer, got \(String(describing: recovery))") }
+        XCTAssertEqual(offered.text, "my unsaved draft\n")
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "my unsaved draft\n", "intact before any choice")
+    }
+
+    // MARK: astra-550: Retry after a failed second save
+
+    private func saveBoth(_ doc: TextDocument, first: String, second: String, failSecondWrite: Bool) -> (Bool?, Bool?) {
+        var text = first
+        doc.currentText = { text }
+        doc.updateChangeCount(.done)
+        if failSecondWrite { doc.testFailWrite = { $0 == 2 } }
+        var r1: Bool?, r2: Bool?
+        doc.save(to: doc.fileURL, for: .forOverwriting) { r1 = $0 }
+        text = second
+        doc.save(to: doc.fileURL, for: .forOverwriting) { r2 = $0 }
+        spin { r1 != nil && r2 != nil }
+        return (r1, r2)
+    }
+
+    /// FIX: the second write failed; Retry writes the second text.
+    func testRetryAfterAFailedSecondSaveWritesTheSecondText() throws {
+        let (doc, url) = try openDocument("orig\n")
+        let (r1, r2) = saveBoth(doc, first: "one\n", second: "two\n", failSecondWrite: true)
+        XCTAssertEqual(r1, true)
+        XCTAssertEqual(r2, false, "the second write failed")
+        XCTAssertTrue(doc.hasUnsavedChanges, "the text is still unsaved")
+        doc.testFailWrite = nil
+        var retried: Bool?
+        doc.save(to: doc.fileURL, for: .forOverwriting) { retried = $0 }
+        spin { retried != nil }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "two\n", "Retry wrote the text the failed save was for")
+    }
+
+    /// GUARD: two saves that both succeed leave the second text on disk.
+    func testTwoOverlappingSavesBothSucceed() throws {
+        let (doc, url) = try openDocument("orig\n")
+        let (r1, r2) = saveBoth(doc, first: "one\n", second: "two\n", failSecondWrite: false)
+        XCTAssertEqual(r1, true)
+        XCTAssertEqual(r2, true)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "two\n")
+    }
+
+    // MARK: astra-547: Undo after a canonically-equal Replace All
+
+    private func editor(text: String) throws -> EditorViewController {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        try doc.load(fromContents: Data(text.utf8), ofType: nil)
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return editor
+    }
+
+    /// FIX: precomposed "é" replaced by "e" + combining acute (equal as Swift strings, not as UTF-16):
+    /// the replacement happens, and Undo puts the original back without eating "X".
+    func testUndoOfCanonicallyEqualReplacementKeepsTheNextCharacter() throws {
+        let original = "\u{E9}X"
+        let editor = try editor(text: original)
+        let ok = editor.applyTextEdits([(NSRange(location: 0, length: 1), "e\u{301}")], selection: NSRange(location: 2, length: 0),
+                                       actionName: "Replace All")
+        XCTAssertTrue(ok)
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
+    }
+
+    /// GUARD: an ordinary replacement undoes cleanly.
+    func testUndoOfOrdinaryReplacement() throws {
+        let editor = try editor(text: "abcX")
+        XCTAssertTrue(editor.applyTextEdits([(NSRange(location: 0, length: 3), "Z")], selection: NSRange(location: 1, length: 0),
+                                            actionName: "Replace All"))
+        XCTAssertEqual(editor.textView.text, "ZX")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, "abcX")
+    }
+}

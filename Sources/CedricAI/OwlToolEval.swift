@@ -67,7 +67,7 @@ public enum OwlToolEval {
         for i in 1...12 { html += "  <section>\n    <h2>Loaf \(i)</h2>\n    <p>Price: \(i + 2) euros</p>\n  </section>\n" }
         html += "  <footer>Contact: hello@example.com</footer>\n</body>\n</html>\n"
         d["html"] = ("html", "index.html", html)
-        // The binoculars icon from Derek's question (Lucide-style strokes).
+        // The binoculars icon from a user's question (Lucide-style strokes).
         let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" width="53" height="53" viewBox="0 0 24 24"
              fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

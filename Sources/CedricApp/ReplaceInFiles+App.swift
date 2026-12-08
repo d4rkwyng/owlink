@@ -26,6 +26,8 @@ enum ReplaceInFiles {
     nonisolated static let queue = DispatchQueue(label: "owlink.replace-in-files.write", qos: .userInitiated)
     /// The checks slow each file of each stage down, to see the app while it writes.
     static var writeDelayForChecks: TimeInterval = 0
+    /// The checks hold "Preparing preview…" this long, to act on the panel while a plan is made.
+    static var planDelayForChecks: TimeInterval = 0
     /// Whether the last Replace All wrote on the main thread (the checks).
     static var lastWriteOnMain: Bool?
     /// Whether the last undo read and wrote on the main thread (the checks).

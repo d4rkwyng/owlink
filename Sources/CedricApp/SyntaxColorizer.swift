@@ -4,7 +4,7 @@ import CedricCore
 /// Colours the text view from the highlight engine: only the lines near
 /// the viewport (the visible range plus a margin), as foreground-colour
 /// attributes on the text storage. (v0 used TextKit 2 rendering attributes;
-/// typed text was invisible on screen in Derek's test build, so colouring
+/// typed text was invisible on screen in a test build, so colouring
 /// now goes through the ordinary attribute path that TextKit 2 re-lays out
 /// and redraws like any edit. Attribute changes made directly on the
 /// storage are not registered with undo.) Tracks which lines are coloured so

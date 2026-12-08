@@ -356,7 +356,7 @@ extension DevChecks {
                 expect(a.previewPane?.detachButton.accessibilityLabel() == "Attach", "its header now has Attach",
                        a.previewPane?.detachButton.accessibilityLabel() ?? "-")
                 if let i = item() { _ = app.validateMenuItem(i); expect(i.title == "Attach Preview", "the menu says Attach Preview", i.title) }
-                // Derek: detaching puts the preview window in focus.
+                // Detaching puts the preview window in focus.
                 expectDetachedInFront(a, app, "Markdown, the header's Detach")
             },
             { next in

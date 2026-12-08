@@ -143,6 +143,7 @@ public final class LocalAIOwlBridge {
                 Task { @MainActor in self?.setThinking(ctx.documentID, true, token: token) }
             },
             sendAllowed: sendAllowed,
+            quietEpoch: { gate.quietEpoch },
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }
@@ -298,6 +299,12 @@ public final class LocalAIOwlBridge {
         // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
         guard !isQuiet() || asked.contains(context.documentID) else { return }
         Task { await s.contextChanged(context) }
+    }
+
+    /// Quiet began: the scheduler drops the contexts and timers it holds (`OwlScheduler.quietBegan`).
+    public func quietBegan() {
+        guard let s = scheduler else { return }
+        Task { await s.quietBegan() }
     }
 
     /// Whether the editor should pass this document's edits and scrolls

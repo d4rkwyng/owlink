@@ -9,7 +9,9 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 S="${OWLINK_SCRIPTS_ROOT:-$here}"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+# Fail closed: an empty $tmp would turn "$tmp/x" into "/x" (astra-202 family).
+tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not continuing (astra-202 family)"; exit 1; }
+trap 'rm -rf "$tmp"' EXIT
 fails=0
 want() { # name want-rc got-rc
     if [ "$3" = "$2" ]; then echo "ok   $1 (exit $3)"; else echo "FAIL $1 (exit $3, want $2)"; fails=$((fails+1)); fi

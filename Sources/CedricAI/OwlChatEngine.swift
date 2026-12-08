@@ -18,6 +18,16 @@ public enum OwlChatMessage: Sendable, Equatable {
     case toolResult(callID: String, name: String, content: String)
 }
 
+extension OwlChatMessage {
+    /// Text the secret rule flags is in this message.
+    var containsSecret: Bool {
+        switch self {
+        case .system(let t), .user(let t), .assistant(let t), .toolResult(_, _, let t): return SecretMask.containsSecret(t)
+        case .toolCalls(let calls): return calls.contains { SecretMask.containsSecret($0.arguments.jsonString) }
+        }
+    }
+}
+
 /// What one model turn produced.
 public enum OwlTurn: Sendable, Equatable {
     case answer(String)
@@ -533,6 +543,13 @@ public struct OwlChatOutcome: Sendable, Equatable {
     /// A whole-document answer's per-part notes (`OwlChunkedReviewRunner`),
     /// shown collapsed below `answer`.
     public var sections: [OwlChatSection] = []
+    /// A token or key was replaced with a placeholder, in what was sent to a server or in what is shown.
+    public var secretsHidden = false
+
+    /// The line an answer ends with when `secretsHidden`.
+    public static var secretHiddenNote: String {
+        String(localized: "Text that looks like a token or key was hidden: [secret-N] stands for it.")
+    }
 
     /// The model's own words: `answer` without the coverage note.
     public var modelAnswer: String {
@@ -575,6 +592,13 @@ public enum OwlChatRunner {
         onEvent(.phase(.thinking))
         let wrote = Flag()
         let streamed = TextBuffer()
+        // What shows on screen never holds text the secret rule flags: it is a [secret-N] placeholder (`SecretMask`).
+        let shownSecrets = SecretMask.Session()
+        let shownFilter = SecretMask.StreamFilter(session: shownSecrets)
+        let emit: @Sendable (String) -> Void = { piece in
+            let out = shownFilter.feed(piece)
+            if !out.isEmpty { onEvent(.text(out)) }
+        }
         // Said before the answer, from what the model has seen by its
         // first word (the tools run before it writes).
         let note = TextBuffer()
@@ -594,7 +618,7 @@ public enum OwlChatRunner {
             }
             streamed.append(t)
             let shown = gate.feed(t, allowed: citable(), documentLines: req.snapshot.countedLines)
-            if !shown.isEmpty { onEvent(.text(OwlCitations.hidingFlags(shown))) }
+            if !shown.isEmpty { emit(OwlCitations.hidingFlags(shown)) }
         }
         var rounds = 0
         var answer = ""
@@ -635,7 +659,9 @@ public enum OwlChatRunner {
             break
         }
         let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
-        if !rest.isEmpty { onEvent(.text(OwlCitations.hidingFlags(rest))) }
+        if !rest.isEmpty { emit(OwlCitations.hidingFlags(rest)) }
+        let held = shownFilter.finish()
+        if !held.isEmpty { onEvent(.text(held)) }
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
@@ -687,6 +713,12 @@ public enum OwlChatRunner {
                                        ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""],
                                        codeDocument: !req.prose).text
         }
+        // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
+        shown = shownSecrets.mask(shown)
+        let hidden = shownSecrets.didMask || (engine.usesServer && messages.contains { $0.containsSecret })
+        if hidden, req.reviewPartHeader == nil {
+            shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.secretHiddenNote
+        }
         // The coverage note shown while it streamed stays with the answer;
         // an engine that wrote nothing through onText still gets it.
         var said: String?
@@ -697,8 +729,10 @@ public enum OwlChatRunner {
             said = note.value.trimmingCharacters(in: .newlines)
             shown = note.value + shown
         }
-        return OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said,
-                               absenceRetried: retried)
+        var outcome = OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said,
+                                     absenceRetried: retried)
+        outcome.secretsHidden = hidden
+        return outcome
     }
 
     /// What an answer may quote or take numbers from: the document, and
@@ -853,18 +887,24 @@ public struct ServerChatEngine: OwlChatEngine {
                      onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
         let wire = Self.render(messages)
         let toolJSON: [Any]? = tools.isEmpty ? nil : tools.map(Self.toolJSON)
+        // Text the secret rule flags goes out as a placeholder; a tool call or answer that names one gets the original text back
+        // here (an edit keeps the bytes of the span it touches), and the Ask view masks what it shows (`OwlChatRunner`).
+        let secrets = SecretMask.Session()
         let acc: OpenAIStreamAccumulator
         do {
-            acc = try await client.chatStream(model: model, messages: wire, tools: toolJSON, maxTokens: maxTokens, onText: onText)
+            acc = try await client.chatStream(model: model, messages: wire, tools: toolJSON, maxTokens: maxTokens, secrets: secrets, onText: onText)
         } catch LocalAIError.http(400) where toolJSON != nil {
             // A server or model without tool support: ask without tools.
-            acc = try await client.chatStream(model: model, messages: wire, tools: nil, maxTokens: maxTokens, onText: onText)
+            acc = try await client.chatStream(model: model, messages: wire, tools: nil, maxTokens: maxTokens, secrets: secrets, onText: onText)
         }
-        if !acc.toolCalls.isEmpty, !tools.isEmpty { return .toolCalls(acc.toolCalls) }
+        let content = secrets.restore(acc.content)
+        if !acc.toolCalls.isEmpty, !tools.isEmpty {
+            return .toolCalls(acc.toolCalls.map { var c = $0; c.arguments = secrets.restoreJSON(c.arguments); return c })
+        }
         // Small models sometimes write the call as text: accept our envelope.
-        if !tools.isEmpty, case .toolCalls(let c)? = EnvelopeStreamParser.parse(acc.content),
-           acc.content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") { return .toolCalls(c) }
-        return .answer(acc.content)
+        if !tools.isEmpty, case .toolCalls(let c)? = EnvelopeStreamParser.parse(content),
+           content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") { return .toolCalls(c) }
+        return .answer(content)
     }
 
     static func render(_ messages: [OwlChatMessage]) -> [Any] {
@@ -896,9 +936,11 @@ extension LocalModelClient {
     /// addresses only (`checkLocal`), redirects stay on the host and port
     /// (`RedirectGuard`), and the streamed total is capped at
     /// `maxResponseBytes`.
+    /// Text the secret rule flags is replaced with a placeholder from `secrets` before the body is built.
     public func chatStream(model: String, messages: [Any], tools: [Any]?, maxTokens: Int, temperature: Double = 0,
+                           secrets: SecretMask.Session = SecretMask.Session(),
                            onText: @escaping @Sendable (String) -> Void) async throws -> OpenAIStreamAccumulator {
-        var body: [String: Any] = ["model": model, "messages": messages, "max_tokens": maxTokens,
+        var body: [String: Any] = ["model": model, "messages": secrets.maskJSON(messages), "max_tokens": maxTokens,
                                    "temperature": temperature, "stream": true]
         if let tools { body["tools"] = tools }
         var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"))
@@ -915,6 +957,8 @@ extension LocalModelClient {
             return try await withThrowingTaskGroup(of: OpenAIStreamAccumulator?.self) { group in
                 group.addTask { [request] in
                     let pin = try await checkLocal()
+                    // The name lookup is a wait: asked again right before the POST (an automatic request's gate; none: always yes).
+                    guard SendGate.allowed() else { throw LocalAIError.cancelled }
                     return try await stream(pin.apply(request), watch: watch, onText: onText)
                 }
                 // Wakes at least every quarter of the idle limit, so a stall
