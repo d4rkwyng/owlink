@@ -97,10 +97,32 @@ enum OwlRulesCheck {
                 }
                 tab.owl?.present(again, context: ctx)
                 OwlCheck.after(0.4) {
-                    guard let b2 = tab.owl?.bubble, let fix = button(b2, String(localized: "Fix it")) else { check(false, "Fix it"); OwlCheck.finish(out); return }
-                    click(fix)
-                    check(tab.text.hasSuffix("- [ ] call Mum\nFix the bug\n"), "Fix it removed the second “the”")
-                    step3(tab, out: out)
+                    guard let b2 = tab.owl?.bubble, let stale = button(b2, String(localized: "Fix it")) else { check(false, "Fix it"); OwlCheck.finish(out); return }
+                    // astra-635: two lines go in ABOVE the hint, then Fix it: the text stays, the bubble
+                    // stays open and says why (it used to close with nothing done).
+                    tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    AICheck.type(window, "a\nb\n")
+                    let moved = tab.text
+                    check(moved.hasPrefix("a\nb\n"), "two lines typed above the hint")
+                    click(stale)
+                    check(tab.text == moved, "a stale Fix it changed nothing")
+                    check(tab.owl?.bubble != nil && tab.owl?.presentedHint?.hint.title == String(localized: "The text changed since this tip. Cedric will check again."),
+                          "the bubble stays open and says the text changed (\(tab.owl?.presentedHint?.hint.title ?? "no bubble"))")
+                    if let ok = tab.owl?.bubble.flatMap({ button($0, String(localized: "OK")) }) { click(ok) }
+                    // The control: a fresh hint, no edit in between, still applies, and one ⌘Z restores it.
+                    let ctx2 = tab.owlContextWindow().context
+                    guard let fresh = RulesHintProvider().check(ctx2, facts: tab.owlFacts(wholeDocument: true)).first(where: { $0.id == RulesHintProvider.duplicateWordID }) else {
+                        check(false, "the doubled word is still there"); OwlCheck.finish(out); return
+                    }
+                    tab.owl?.present(fresh, context: ctx2)
+                    OwlCheck.after(0.4) {
+                        guard let b3 = tab.owl?.bubble, let fix = button(b3, String(localized: "Fix it")) else { check(false, "Fix it (control)"); OwlCheck.finish(out); return }
+                        click(fix)
+                        check(tab.text.hasSuffix("- [ ] call Mum\nFix the bug\n"), "Fix it removed the second “the”")
+                        OwlCheck.key(window, "z", code: 6, [.command])
+                        check(tab.text == moved, "one ⌘Z restores the doubled word")
+                        step3(tab, out: out)
+                    }
                 }
             }
         }
