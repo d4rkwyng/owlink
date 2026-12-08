@@ -270,6 +270,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var keptLineBreaks: (range: NSRange, kinds: [LineEnding])?
     /// "Changed on disk — Reload / Keep Mine" (DiskChange.swift), built when first needed.
     var diskBar: NoticeBar?
+    /// The Changed on disk bar is up because the file is now another kind (a clean tab's reload asked first).
+    var diskFormatChanged = false
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
@@ -1552,6 +1554,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// whose Reload takes it (reloadFromDisk detects the encoding again).
     private func reloadClean(_ read: DocumentRead.Reread?, prepared: PreparedText?) {
         if let read, read.formatChanged {
+            diskFormatChanged = true
             changedUnderEdits()
             return
         }

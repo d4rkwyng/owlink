@@ -285,7 +285,7 @@ final class EditorDocument {
         isBinaryPlist = PlistFile.restoredFormat(fromRead: isBinaryPlist, savedAsBinary: st.binaryPlist == true,
                                                  hasBuffer: buffer != nil, url: fileURL)
         if st.encodingGuessed == true, st.encoding == encoding { encodingGuessed = true }
-        if st.encodingChosen == true, st.encoding == encoding { encodingChosen = true }
+        if st.encodingChosen == true, DocumentRead.keepsPick(stored: st.encoding, now: encoding) { encodingChosen = true }
         guard st.mixedLineEndings == true, let written = buffer else { return buffer }
         let (text, breaks) = LineBreaks.read(written, dominant: st.lineEnding)
         lineBreaks = breaks
