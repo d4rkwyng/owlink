@@ -310,13 +310,13 @@ final class IOSDraftsTests: XCTestCase {
     /// What the store and the file hold once the real scene close has run and the queues have drained.
     private struct CloseOutcome { var record: String?; var file: String }
 
-    /// Opens a real document on a temp file with Save Automatically off, types edit 1 (its recovery record is
+    /// Opens a real document on a temp file with Save Automatically off (or on), types edit 1 (its recovery record is
     /// written at once) and edit 2 inside the 3 s throttle, optionally lets the throttle pass, then runs the scene
     /// delegate's close (`windowGone`, all `sceneDidDisconnect` does; a test host has no UIScene), releases the editor (UIKit keeps the document object alive after typing), and waits up to 5 s for any pending
     /// write to land.
-    private func closeTheWindow(afterThrottle: Bool) throws -> CloseOutcome {
+    private func closeTheWindow(afterThrottle: Bool, saveAutomatically: Bool = false) throws -> CloseOutcome {
         let saveSetting = AppSettings.defaults.object(forKey: AppSettings.Key.saveAutomatically)
-        AppSettings.saveAutomatically = false
+        AppSettings.saveAutomatically = saveAutomatically
         cleanup.append {
             if let saveSetting { AppSettings.defaults.set(saveSetting, forKey: AppSettings.Key.saveAutomatically) }
             else { AppSettings.defaults.removeObject(forKey: AppSettings.Key.saveAutomatically) }
@@ -375,13 +375,23 @@ final class IOSDraftsTests: XCTestCase {
                             file: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
     }
 
-    /// FIX: edit 2 typed inside the throttle window is in the recovery record after the window closes. On main
-    /// the record holds only edit 1, and the file holds neither (Save Automatically is off): real loss.
+    /// FIX (Save Automatically off): edit 2 typed inside the throttle window is in the recovery record after the
+    /// window closes, and the file is untouched ("start\n": the person chose not to have it written). On main the
+    /// record holds only edit 1 and the file holds neither: real loss.
     func testClosingTheWindowKeepsTheEditWaitingOnTheThrottle() throws {
         let out = try closeTheWindow(afterThrottle: false)
-        XCTAssertFalse(out.file.contains("edit two"), "Save Automatically is off: the file is not written (file: \(out.file.debugDescription))")
+        XCTAssertEqual(out.file, "start\n", "Save Automatically is off: the file is not written")
         XCTAssertTrue(out.record?.contains("edit two") == true,
                       "edit 2 lost: record=\(String(describing: out.record).debugDescription) file=\(out.file.debugDescription)")
+    }
+
+    /// FIX (Save Automatically on): the window close saves the file too, and the record has edit 2.
+    func testClosingTheWindowSavesTheFileWhenSaveAutomaticallyIsOn() throws {
+        let out = try closeTheWindow(afterThrottle: false, saveAutomatically: true)
+        XCTAssertTrue(out.record?.contains("edit two") == true,
+                      "record lacks edit 2: record=\(String(describing: out.record).debugDescription)")
+        XCTAssertTrue(out.file.contains("edit two"),
+                      "file lacks edit 2: record=\(String(describing: out.record).debugDescription) file=\(out.file.debugDescription)")
     }
 
     /// CONTROL: when the throttle has passed before edit 2, the same close leaves edit 2 in the record, so the
