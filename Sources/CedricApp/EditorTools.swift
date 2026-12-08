@@ -244,18 +244,19 @@ extension AppDelegate: NSMenuDelegate {
     /// The file is read and diffed off the main thread (astra-583: a large
     /// file blocked every window); the tab's subtitle says so meanwhile.
     func compare(_ tab: EditorWindowController, withFileAt url: URL) {
-        compareJob?.cancel()
-        let before = tab.window?.subtitle ?? ""
+        let key = ObjectIdentifier(tab)
+        let ticket = compareJobs.begin(key: key, subtitle: tab.window?.subtitle ?? "")
         tab.window?.subtitle = String(localized: "Reading “\(url.lastPathComponent)” to compare…")
         let name = url.lastPathComponent
         let app = WeakRef(self), tabRef = WeakRef(tab)
-        compareJob = FileCompare.prepareInBackground(leftText: tab.text, read: {
+        let registry = compareJobs
+        let job = FileCompare.prepareInBackground(leftText: tab.text, read: {
             try EditorDocument.read(url, forOpen: true).0
         }) { outcome in
             MainActor.assumeIsolated {
-                app.value?.compareJob = nil
+                let before = registry.finish(ticket)
                 guard let tab = tabRef.value else { return }
-                tab.window?.subtitle = before
+                if let before { tab.window?.subtitle = before }
                 switch outcome {
                 case .failed(let error): tab.showError(error)
                 case .cancelled: break
@@ -269,6 +270,7 @@ extension AppDelegate: NSMenuDelegate {
                 }
             }
         }
+        compareJobs.attach(job, to: ticket)
     }
 
     func showCompare(_ left: EditorWindowController, _ right: EditorWindowController) {

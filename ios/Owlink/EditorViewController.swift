@@ -3117,7 +3117,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                     leaveAlert()
                 }
             })
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [read] _ in read?.cancel() })
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak read] _ in read?.cancel() })
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak presenter] in
                 if !done { presenter?.present(alert, animated: true) }
             }
