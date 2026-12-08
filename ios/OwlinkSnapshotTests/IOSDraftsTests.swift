@@ -401,4 +401,45 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertTrue(out.record?.contains("edit two") == true, "record=\(String(describing: out.record).debugDescription)")
         XCTAssertFalse(out.file.contains("edit two"), "file: \(out.file.debugDescription)")
     }
+
+    // MARK: astra-773: an autosave after the editor is gone
+
+    /// FIX: the editor is released without `flushForWindowClose` or `closeDocument` (UIKit still holds the dirty
+    /// document and autosaves it), Save Automatically is on. The document's text callback must not answer ""
+    /// for the gone editor: the file is never written empty.
+    func testAutosaveAfterTheEditorIsReleasedNeverWritesAnEmptyFile() throws {
+        let saveSetting = AppSettings.defaults.object(forKey: AppSettings.Key.saveAutomatically)
+        AppSettings.saveAutomatically = true
+        cleanup.append {
+            if let saveSetting { AppSettings.defaults.set(saveSetting, forKey: AppSettings.Key.saveAutomatically) }
+            else { AppSettings.defaults.removeObject(forKey: AppSettings.Key.saveAutomatically) }
+        }
+        let url = try tempFile("start\n")
+        let path = url.standardizedFileURL.path
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        let doc = TextDocument(fileURL: url)
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        cleanup.append { doc.close(completionHandler: nil) }
+        weak var weakEditor: EditorViewController?
+        autoreleasepool {
+            let editor = EditorViewController(document: doc, readModeOnOpen: false)
+            weakEditor = editor
+            editor.loadViewIfNeeded()
+            editor.replaceAllText(with: "start\nedit\n")
+            XCTAssertTrue(doc.hasUnsavedChanges)
+        }
+        spin(until: { weakEditor == nil }, seconds: 5)
+        XCTAssertNil(weakEditor, "the editor was released")
+        var finished: Bool?
+        doc.autosave { finished = $0 }
+        spin(until: { finished != nil }, seconds: 10)
+        XCTAssertNotNil(finished, "autosave finished")
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        let file = (try? String(contentsOf: url, encoding: .utf8)) ?? "<unreadable>"
+        XCTAssertFalse(file.isEmpty, "autosave after the editor was released wrote an empty file")
+        XCTAssertTrue(file.hasPrefix("start"), "file: \(file.debugDescription)")
+    }
 }
