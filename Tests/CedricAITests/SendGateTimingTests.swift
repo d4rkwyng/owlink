@@ -158,7 +158,8 @@ import CedricCore
         send.setGrammarProseOn { true }
         let doc = UUID()
         let kind = Switch()   // on: the file is still a type grammar may check
-        let gate = try #require(send.sendGate(userAsked: false, document: doc, fileAllows: { kind.isOn }))
+        let built = send.sendGate(userAsked: false, document: doc, fileAllows: { kind.isOn })
+        let gate: @Sendable () -> Bool = { built?() ?? false }
         #expect(gate(), "plain prose: allowed")
         kind.turnOff()        // status bar Language -> JSON, or Save As notes.log
         #expect(!gate(), "the file is no longer a type the grammar pass may check")
@@ -168,14 +169,14 @@ import CedricCore
         #expect(n.count == 0, "the engine was called \(n.count) time(s) for a file that is now excluded")
     }
 
-    @Test func guardGrammarGateWithAnUnchangedFileStillAllows() throws {
+    @Test func guardGrammarGateWithAnUnchangedFileStillAllows() {
         let (defaults, suite) = TestDefaults.make("cedric-tests-")
         defer { TestDefaults.remove(suite) }
         let send = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults).automaticSend
         send.setGrammarProseOn { true }
         let doc = UUID()
-        #expect(try #require(send.sendGate(userAsked: false, document: doc, fileAllows: { true }))())
-        #expect(try #require(send.sendGate(userAsked: false, document: doc))(), "no live check given: as before")
-        #expect(send.sendGate(userAsked: true, document: doc, fileAllows: { false }) == nil, "asked for: never gated")
+        #expect(send.sendGate(userAsked: false, document: doc, fileAllows: { true })?() == true)
+        #expect(send.sendGate(userAsked: false, document: doc)?() == true, "no live check given: as before")
+        #expect(send.sendGate(userAsked: true, document: doc, fileAllows: { false }) == nil as (@Sendable () -> Bool)?, "asked for: never gated")
     }
 }
