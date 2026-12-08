@@ -64,7 +64,8 @@ final class HexPane: NSView {
     }
 
     /// The file changed on disk: the new bytes, the same place.
-    func reload() { hex.reload() }
+    @discardableResult
+    func reload() -> DiskStamp? { hex.reload() }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -240,10 +241,13 @@ final class HexView: NSView, NSUserInterfaceValidations {
     func goTo(_ offset: Int64) { viewport.goTo(offset); changed() }
 
     /// The file changed on disk: the new length and bytes, the same place.
-    func reload() {
-        do { try source.reopen() } catch { notice = error.localizedDescription; return }
+    @discardableResult
+    func reload() -> DiskStamp? {
+        let stamp: DiskStamp
+        do { stamp = try DiskReloadPolicy.refreshHeld(source).stamp } catch { notice = error.localizedDescription; return nil }
         viewport.setLength(source.length)
         changed()
+        return stamp
     }
 
     // MARK: Input

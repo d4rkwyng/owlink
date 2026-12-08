@@ -267,6 +267,14 @@ extension AppDelegate {
     func showCompare(host: EditorWindowController, leftName: String, leftText: String, rightName: String, rightText: String) {
         let c = CompareWindowController(leftName: leftName, leftText: leftText, rightName: rightName, rightText: rightText,
                                         palette: host.palette)
+        showCompare(c, host: host)
+    }
+
+    func showCompare(host: EditorWindowController, leftName: String, rightName: String, prepared: FileCompare.Prepared) {
+        showCompare(CompareWindowController(leftName: leftName, rightName: rightName, prepared: prepared, palette: host.palette), host: host)
+    }
+
+    private func showCompare(_ c: CompareWindowController, host: EditorWindowController) {
         compareWindows.append(c)
         c.onClose = { [weak self] c in self?.compareWindows.removeAll { $0 === c } }
         if let w = c.window {
