@@ -27,7 +27,7 @@ n=$(($(wc -l < "$FAKE_CALLS") + 1))
 echo "$*" >> "$FAKE_CALLS"
 plan="$(sed -n "${n}p" "$FAKE_PLAN")"
 mkdir -p "$result"
-hang=0; fail=0
+hang=0; fail=0; nhang=0
 for b in "$@"; do
     o=pass
     for kv in $plan; do [ "${kv%%=*}" = "$b" ] && o="${kv#*=}"; done
@@ -38,20 +38,30 @@ for b in "$@"; do
     esac
     case "$o" in
         pass) cat "$FAKE_DATA/$f" ;;
-        hang) hang=1 ;;
+        hang) hang=1; nhang=$((nhang + 1)) ;;
         # short: the bundle's own suites and tests print and the run "passes", but
         # without the bundle's own pass line (2-digit count): name attribution would
         # call it done; the fail-closed check must not (HK-47 2026-12-08)
         # flaky: a real XCTest failure on iteration 1 that passed on iteration 2
         # (run 48078377347), then the bundle's normal pass output
         flaky) cat "$FAKE_DATA/snapshot-recovered.txt" "$FAKE_DATA/$f" ;;
+        # recovered: the real Snapshot excerpt of run 48085420464: flake iteration 1 failed,
+        # iteration 2 passed, suite 'failed', "Executed 661 tests, with 1 failure (0 unexpected)"
+        recovered) cat "$FAKE_DATA/snapshot-recovered-real.txt" ;;
+        # recovered-last-failed: the same excerpt but the last iteration failed (a real failure)
+        # recovered-unexpected: the same excerpt but xctest says "(1 unexpected)"
+        # recovered-noexec: the same excerpt without its Executed line (truncated log)
+        recovered-last-failed) sed -E "s/(testPageScriptRunsOnlyWhenJavaScriptIsAllowed\]' )passed/\1failed/" "$FAKE_DATA/snapshot-recovered-real.txt" ;;
+        recovered-unexpected) sed -E 's/with 1 failure \(0 unexpected\)/with 1 failure (1 unexpected)/' "$FAKE_DATA/snapshot-recovered-real.txt" ;;
+        recovered-noexec) grep -v 'Executed 661 tests' "$FAKE_DATA/snapshot-recovered-real.txt" ;;
         # compile: a compiler diagnostic in the log (a real build error)
         compile) echo "/Users/runner/work/owlink/owlink/ios/Owlink/Foo.swift:12:5: error: cannot find 'x' in scope"; cat "$FAKE_DATA/$f" ;;
         short) sed -E 's/Test run with [0-9]+ tests/Test run with 15 tests/' "$FAKE_DATA/$f" ;;
         fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
     esac
 done
-[ "$hang" = 1 ] && cat "$FAKE_DATA/hang-tail.txt"
+# one hang report per hung bundle, as xcodebuild prints
+i=0; while [ "$i" -lt "$nhang" ]; do cat "$FAKE_DATA/hang-tail.txt"; i=$((i + 1)); done
 [ "$hang$fail" = 00 ] && exit 0
 echo "** TEST EXECUTE FAILED **"
 exit 65
@@ -74,7 +84,7 @@ run_case() { # plan lines (printf format) -> sets rc, out, calls
 }
 has() { case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 all="OwlinkCoreTests OwlinkAITests OwlinkSnapshotTests"
-warn="::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests runner never connected; simulator rebooted; retrying once"
+warn="::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests (runner never connected); simulator rebooted; retrying once"
 
 # 1: never connects, every time -> retried exactly once, then fails clearly
 run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=hang\n'
@@ -91,7 +101,7 @@ check "2 hang then pass -> exit 0, INFRA RETRY warning (log and summary), only t
 # 2b: two bundles never connect -> both rerun, named in the warning
 run_case 'OwlinkCoreTests=hang OwlinkAITests=hang\n\n'
 { [ "$rc" = 0 ] && [ "$call2" = "OwlinkCoreTests OwlinkAITests" ] \
-    && has "::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests OwlinkAITests runner never connected"; } && r=ok || r="rc=$rc [$call2]"
+    && has "::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests (runner never connected), OwlinkAITests (runner never connected); simulator rebooted"; } && r=ok || r="rc=$rc [$call2]"
 check "2b two bundles never connect -> both (and only they) rerun" "$r"
 
 # 3: a real test failure, no connection line -> not retried, fails with the old status
@@ -142,11 +152,31 @@ run_case 'OwlinkCoreTests=hang OwlinkSnapshotTests=compile\n'
 { [ "$rc" != 0 ] && [ "$ncalls" = 1 ] && has "not retried (NO build error"; } && r=ok || r="rc=$rc calls=$ncalls"
 check "9b hang plus a compiler error line -> NOT retried" "$r"
 
+# 10 (HK-47 2026-12-08): NO hang; Snapshot recovers a flake (iteration 1 failed, 2 passed;
+# xctest prints the suite 'failed' and "1 failure (0 unexpected)"); the run exits 0 and
+# main is green -> must pass, no retry
+run_case 'OwlinkSnapshotTests=recovered\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && ! has "failing closed"; } && r=ok || r="rc=$rc calls=$ncalls verdict=[$(printf '%s' "$out" | grep -E 'MISSING|ALL PASSED')]"
+check "10 no hang, Snapshot recovered a flake (real excerpt) -> exit 0, no retry" "$r"
+
+# 10b-d: the same excerpt, but fail closed
+for v in last-failed unexpected noexec; do
+    run_case "OwlinkSnapshotTests=recovered-$v\\n"
+    { [ "$rc" != 0 ] && [ "$ncalls" = 1 ] && has "failing closed" && has "MISSING OwlinkSnapshotTests"; } && r=ok || r="rc=$rc calls=$ncalls"
+    check "10 $v (no hang) -> non-zero, fails closed" "$r"
+done
+
+# 11 (HK-47 2026-12-08): truthful reason per bundle. Core hangs (never connected), Snapshot
+# ran but has no pass line ('short' 2-digit run for AI stands in: AI ran, no own line)
+run_case 'OwlinkCoreTests=hang OwlinkAITests=short\n\n'
+{ [ "$rc" = 0 ] && has "::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests (runner never connected), OwlinkAITests (no pass line); simulator rebooted; retrying once"; } && r=ok || r="rc=$rc warn=[$(printf '%s' "$out" | grep 'INFRA RETRY')]"
+check "11 per-bundle reasons: Core (runner never connected), AI (no pass line)" "$r"
+
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }
 real="${IOS_REAL_FAIL_LOG:-}"
 if [ -n "$real" ] && [ -f "$real" ]; then
-    v="$(cls --log "$real")"
+    v="$(cls --log "$real" | sed -n 1p)"
     # Core never ran; AI crashed and restarted, so its only run line is a 30-test one,
     # not its own pass line: both are retried (fail closed, HK-47 2026-12-08)
     [ "$v" = "RETRY OwlinkCoreTests OwlinkAITests" ] && r=ok || r="got [$v]"

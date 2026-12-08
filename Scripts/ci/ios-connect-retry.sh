@@ -44,8 +44,10 @@ if [ "$rc" -eq 0 ]; then
     exit 1
 fi
 
-verdict="$(python3 -I "$here/ios-connect-retry.py" classify --log "$bd/ios-tests.log" \
+verdict_all="$(python3 -I "$here/ios-connect-retry.py" classify --log "$bd/ios-tests.log" \
     --xcresult "$bd/ios-tests.xcresult" --repo "$repo")"
+verdict="$(printf '%s\n' "$verdict_all" | sed -n 1p)"
+why="$(printf '%s\n' "$verdict_all" | sed -n 's/^WHY //p')"
 case "$verdict" in
     "RETRY "*) missing="${verdict#RETRY }" ;;
     *)
@@ -54,7 +56,8 @@ case "$verdict" in
         ;;
 esac
 
-msg="ios-test INFRA RETRY (tools-07): $missing runner never connected; simulator rebooted; retrying once"
+[ -n "$why" ] || why="$missing (not complete)"
+msg="ios-test INFRA RETRY (tools-07): $why; simulator rebooted; retrying once"
 echo "::warning::$msg"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 

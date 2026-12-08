@@ -6,13 +6,15 @@
   ios-connect-retry.py sim-udid NAME OS        (reads `simctl list devices -j` on stdin)
   ios-connect-retry.py passed --log LOG [--log LOG ...]
                              exit 0 only if Core, AI and Snapshot each have their
-                             OWN pass line (fail closed; HK-47 2026-12-08)
+                             OWN pass line (fail closed; HK-47 2026-12-08). Snapshot
+                             may have recovered a flake (see passed_bundles).
 
 classify prints ONE line and exits 0:
   DONE                       every bundle has its pass marker in the log
   RETRY <bundle> [<bundle>]  the NO-CONNECTION case: the log says "hung before
                              establishing connection", nothing failed, and these
-                             bundles did not complete
+                             bundles did not complete; a second line
+                             "WHY <bundle> (<reason>), ..." says why per bundle
   NO <reason>                anything else: do not retry, fail as before
 
 NO-CONNECTION means ALL of: the log has "hung before establishing connection";
@@ -50,6 +52,8 @@ X_PASS = re.compile(r"Test Case '(-\[[^\]]+\])' passed")
 X_FAIL = re.compile(r"Test Case '(-\[[^\]]+\])' failed")
 FAILING_ENTRY = re.compile(r"^\s+(?:\w+\.)?(\w+\([^)]*\))\s*$")
 SNAP_PASS = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' passed")
+SNAP_END_FAILED = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' failed")
+SNAP_STARTED = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' started|\[OwlinkSnapshotTests\.")
 # Own pass lines (HK-47 2026-12-08, fail closed; the same lines land-pr2.sh checks). A bundle
 # counts as PASSED only with its own line; name attribution (completed_bundles) only
 # decides what to retry.
@@ -61,10 +65,23 @@ PASS_LINES = {
 
 
 def passed_bundles(lines):
-    """bundles whose own pass line is in the log (Snapshot also needs its xctest suite line)"""
+    """bundles whose own pass line is in the log.
+
+    Snapshot also needs its xctest suite line. A suite that ended 'passed' counts.
+    A suite that ended 'failed' counts only as a RECOVERED flake (xcodebuild
+    -retry-tests-on-failure: iteration 1 failed, a later one passed; xctest still
+    prints the suite 'failed' and "with 1 failure (0 unexpected)"): the Executed
+    line (0 unexpected) is present, at least one failed iteration was logged, and
+    no test has a FINAL failure (final_failures: its last iteration failed).
+    Same rule as t3-m4 ios-bundle-check.sh. Anything else stays missing.
+    """
     got = {b for b, rx in PASS_LINES.items() if any(rx.search(l) for l in lines)}
-    if "OwlinkSnapshotTests" in got and not any(SNAP_PASS.search(l) for l in lines):
-        got.discard("OwlinkSnapshotTests")
+    if SNAPSHOT in got and not any(SNAP_PASS.search(l) for l in lines):
+        recovered = (any(SNAP_END_FAILED.search(l) for l in lines)
+                     and any(X_FAIL.search(l) for l in lines)
+                     and not [t for t in final_failures(lines) if t.startswith("-[")])
+        if not recovered:
+            got.discard(SNAPSHOT)
     return got
 
 
@@ -159,6 +176,37 @@ def completed_bundles(lines, bundles, repo):
     return done
 
 
+def retry_reasons(lines, missing, repo):
+    """{bundle: reason} for each incomplete bundle. 'runner never connected' only for a
+    bundle that printed nothing at all while the log has a hang line for it (one hang
+    line per inactive bundle); a bundle that ran but lacks its own pass line is 'no
+    pass line'; a bundle the log cannot attribute is 'not complete'."""
+    hangs = sum(1 for l in lines if HUNG in l)
+    decl = {b: declared_names(repo, d) for b, d in SWIFT_TESTING_DIRS.items()}
+    active = set()
+    unattributed = False
+    if any(SNAP_STARTED.search(l) for l in lines):
+        active.add(SNAPSHOT)
+    for blk in swift_testing_blocks(lines):
+        votes = {b: len(blk["names"] & n) for b, n in decl.items()}
+        best = max(votes.values(), default=0)
+        winners = [b for b, v in votes.items() if v == best and v > 0]
+        if len(winners) == 1:
+            active.add(winners[0])
+        else:
+            unattributed = True
+    inactive = [b for b in missing if b not in active]
+    out = {}
+    for b in missing:
+        if b in active:
+            out[b] = "no pass line"
+        elif hangs >= len(inactive) and not (unattributed and b in SWIFT_TESTING_DIRS):
+            out[b] = "runner never connected"
+        else:
+            out[b] = "not complete"
+    return out
+
+
 def xcresult_failed(path):
     """failedTests from the result bundle: int, or None when absent or unreadable."""
     if not path or not os.path.isdir(path):
@@ -222,6 +270,8 @@ def classify(argv):
         print("NO result bundle reports %d failed tests" % n)
         return 0
     print("RETRY " + " ".join(missing))
+    why = retry_reasons(lines, missing, repo)
+    print("WHY " + ", ".join("%s (%s)" % (b, why[b]) for b in missing))
     return 0
 
 
