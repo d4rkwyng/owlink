@@ -353,13 +353,48 @@ extension EditorWindowController {
 
     var isFollowing: Bool { tail != nil }
 
+    func showFollowStopped(_ why: FollowStop) {
+        let bar = noticeBar(\.followStoppedBar, symbol: "info.circle")
+        bar.show(why.message, buttons: [(String(localized: "OK"), { [weak bar] in bar?.isHidden = true })])
+        bar.setAccessibilityLabel(bar.label.stringValue)
+        bar.isHidden = false
+    }
+
+    /// Stops following (no catch-up read: the caller does that when it wants one).
+    func stopFollow() {
+        guard let t = tail else { return }
+        t.stop()
+        tail = nil
+        // Typing comes back only as far as the file and the binary state allow
+        // (a held or read-only binary tab stays read-only until Allow Editing).
+        setEditable(editableApartFromFile)
+        window?.subtitle = ""
+        recheckWriteAccess()
+    }
+
+    /// The one Follow File rule (FileTail.stillValid), asked before the tab's
+    /// file, encoding or read-only state changes: Follow stops if the tail
+    /// would no longer match the tab, never after the change. `rereads`: the
+    /// change re-reads the whole file (Reopen with Encoding), which a running
+    /// tail can't share. A catch-up read follows once the change is done.
+    /// The user is told why (a bar, as the other file notices: FileNotices.swift),
+    /// so a stop doesn't look like Follow broke.
+    func enforceFollowRule(url: URL? = nil, encoding: TextEncoding? = nil, editable: Bool = false, rereads: Bool = false,
+                           encodingChange: FollowStop = .reopenedInEncoding) {
+        guard let t = tail else { return }
+        let now = FollowBasis(url: url ?? doc.fileURL ?? t.url, encoding: encoding ?? doc.encoding, editable: editable)
+        let reason = t.stopReason(for: now, urlChange: followURLChange, encodingChange: encodingChange)
+        guard rereads || reason != nil else { return }
+        stopFollow()
+        showFollowStopped(reason ?? encodingChange)
+        // After the change has landed (a Save As has not yet noted the new
+        // file's stamp when the URL is set).
+        DispatchQueue.main.async { [weak self] in self?.reloadIfChangedOnDisk(inBackground: true) }
+    }
+
     func toggleFollow() {
-        if let t = tail {
-            t.stop()
-            tail = nil
-            setEditable(true)
-            window?.subtitle = ""
-            recheckWriteAccess()
+        if tail != nil {
+            stopFollow()
             // The tab's stamp counts only the bytes Follow showed: bytes it
             // held back (half a character, a trailing CR) or never got to
             // show differ from it, so ⌘S asks rather than writing over
