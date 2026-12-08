@@ -214,6 +214,65 @@ public enum FindEngine {
         return found.last { $0.location + $0.length <= location } ?? (wrap ? found.last : nil)
     }
 
+    /// Next / Previous from `from`, given the bar's search (`found`, which
+    /// may have stopped at its cap). Inside the listed part, and for a list
+    /// that is complete, it is `pick`. Past a capped list's last match, the
+    /// matches there were never listed: the step searches on from where the
+    /// list ended (the same match order, within `timeLimit`), then wraps to
+    /// the list's first match (Next), or, for Previous from the top, to the
+    /// file's true last match. Throws `timedOut` or `cancelled`.
+    public static func boundedStep(_ regex: NSRegularExpression, in text: String, found: Found, from: Int,
+                                   backwards: Bool, timeLimit: TimeInterval,
+                                   now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                   isCancelled: @Sendable () -> Bool = { false }) throws -> NSRange? {
+        let listed = pick(from: found.ranges, at: from, backwards: backwards, wrap: false)
+        guard found.capped, let last = found.ranges.last else {
+            return listed ?? pick(from: found.ranges, at: from, backwards: backwards)
+        }
+        let length = (text as NSString).length
+        let tail = min(NSMaxRange(last), length)
+        let deadline = now() + max(0, timeLimit)
+        if !backwards {
+            if let listed { return listed }
+            let start = min(max(from, tail), length)
+            if let m = try scanRange(regex, text, NSRange(location: start, length: length - start), last: false,
+                                     deadline: deadline, now: now, isCancelled: isCancelled) { return m }
+            return found.ranges.first
+        }
+        if let listed, from <= tail { return listed }
+        let end = listed == nil ? length : min(max(from, tail), length)
+        if let m = try scanRange(regex, text, NSRange(location: tail, length: end - tail), last: true,
+                                 deadline: deadline, now: now, isCancelled: isCancelled) { return m }
+        return listed ?? found.ranges.last
+    }
+
+    /// The first (or `last`) non-empty match inside `range`, as a scan of the
+    /// whole text would see it, within the deadline.
+    private static func scanRange(_ regex: NSRegularExpression, _ text: String, _ range: NSRange, last wantLast: Bool,
+                                  deadline: TimeInterval, now: () -> TimeInterval,
+                                  isCancelled: @Sendable () -> Bool) throws -> NSRange? {
+        var result: NSRange?
+        var failure: FindError?
+        regex.enumerateMatches(in: text, options: [.reportProgress, .withoutAnchoringBounds, .withTransparentBounds], range: range) { match, _, stop in
+            if isCancelled() { failure = .cancelled; stop.pointee = true; return }
+            if now() >= deadline { failure = .timedOut; stop.pointee = true; return }
+            guard let r = match?.range, r.length > 0 else { return }
+            result = r
+            if !wantLast { stop.pointee = true }
+        }
+        if let failure { throw failure }
+        return result
+    }
+
+    /// The message for a Replace All that did not finish: as `message`, but
+    /// past the match cap it says that nothing was replaced.
+    public static func replaceAllMessage(for error: Error) -> String? {
+        if let e = error as? FindError, e == .tooManyMatches {
+            return String(localized: "Too many matches, so nothing was replaced. Make the expression more specific.")
+        }
+        return message(for: error)
+    }
+
     /// The message for a search that did not finish (nil: nothing to say: an
     /// empty or unfinished pattern, or a stopped search).
     public static func message(for error: Error) -> String? {
@@ -348,5 +407,35 @@ public enum FindJob {
                 deliver(result)
             }
         }
+    }
+}
+
+/// Which Next / Previous presses start a search. A press while a step is
+/// still searching is queued, not dropped: each press advances exactly once,
+/// the next one starting from where the one before landed.
+public struct FindStepper: Sendable {
+    public enum Press: Equatable, Sendable { case start, queued }
+    public private(set) var running = false
+    /// Directions (`backwards`) of the presses waiting, oldest first.
+    public private(set) var queued: [Bool] = []
+    public init() {}
+    /// `.start`: begin a step from the selection now. `.queued`: one is
+    /// running; this one starts when it is done.
+    public mutating func press(backwards: Bool) -> Press {
+        if running { queued.append(backwards); return .queued }
+        running = true
+        return .start
+    }
+    /// The running step delivered: the direction of the next queued press,
+    /// to start from the selection as it is now, or nil when none waits.
+    public mutating func finished() -> Bool? {
+        guard running else { return nil }
+        if queued.isEmpty { running = false; return nil }
+        return queued.removeFirst()
+    }
+    /// A search was cancelled or failed, or the text changed: the queued presses go.
+    public mutating func reset() {
+        running = false
+        queued = []
     }
 }

@@ -276,6 +276,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// The find bar's search or Replace All now running off the main
     /// thread (Find section), and the typing pause it waits out first.
     var findToken: FindCancelToken?
+    /// Next / Previous presses, one step searching at a time (FindStepper).
+    var findStepper = FindStepper()
     var findDebounce: DispatchWorkItem?
     /// Watches this tab's file for changes by other processes (FileWatch.swift).
     var fileWatch: FileChangeWatch?
@@ -1948,6 +1950,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     /// Stops the search or Replace All running, and any waiting out a typing pause.
     func cancelFind() {
+        cancelSearchJobs()
+        findStepper.reset()
+    }
+
+    private func cancelSearchJobs() {
         findDebounce?.cancel()
         findDebounce = nil
         findToken?.cancel()
@@ -1973,14 +1980,26 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func startFind(_ action: FindAction) {
-        guard let re = currentRegex(), let storage = textView.textStorage else { return }
+        guard let re = currentRegex(), let storage = textView.textStorage else { findStepper.reset(); return }
+        // A step goes from the selection as it is now (a press, or the
+        // result of the press before it), not as it is when the result arrives.
+        let sel = textView.selectedRange()
+        let origin: Int = {
+            if case .step(let backwards) = action { return backwards ? sel.location : sel.location + sel.length }
+            return 0
+        }()
         // An immutable copy: the text may change while the search runs.
         let text = NSString(string: storage.string) as String
         let limit = FindEngine.timeLimit(forLength: storage.length)
         let token = FindCancelToken()
         findToken = token
         FindJob.start(token: token, on: Self.findQueue, work: {
-            try FindEngine.boundedFind(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
+            let found = try FindEngine.boundedFind(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
+            guard case .step(let backwards) = action else { return (found: found, target: nil as NSRange?) }
+            // Past a capped list the next match was never listed: search on from the origin.
+            let target = try FindEngine.boundedStep(re, in: text, found: found, from: origin, backwards: backwards,
+                                                    timeLimit: limit, isCancelled: { token.isCancelled })
+            return (found: found, target: target)
         }, deliver: { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, self.findToken === token else { return }
@@ -1990,10 +2009,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         })
     }
 
-    private func finishFind(_ action: FindAction, text: String, result: Result<FindEngine.Found, Error>) {
+    private func finishFind(_ action: FindAction, text: String, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
         // Edited while it searched: the ranges may not fit. Search again.
         guard let storage = textView.textStorage, NSString(string: storage.string).isEqual(to: text) else {
-            runFind(action)
+            startFind(action)
             return
         }
         let canReplace = templateRefusal() == nil
@@ -2002,7 +2021,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // A search that gave up says why in the bar; the text and the selection stay as they were.
             if canReplace { findBar.status.stringValue = FindEngine.message(for: error) ?? "" }
             if case .step = action { NSSound.beep() }
-        case .success(let found):
+            findStepper.reset()
+        case .success(let (found, target)):
             let n = found.ranges.count
             if canReplace {
                 findBar.status.stringValue = found.capped ? String(localized: "More than \(n.formatted()) matches")
@@ -2013,16 +2033,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             case .incremental:
                 // Incremental: select the first match at or after the selection start.
                 if let r = FindEngine.pick(from: found.ranges, at: sel.location) { select(r) }
-            case .step(let backwards):
-                let from = backwards ? sel.location : sel.location + sel.length
-                if let r = FindEngine.pick(from: found.ranges, at: from, backwards: backwards) { select(r) } else { NSSound.beep() }
+            case .step:
+                if let r = target { select(r) } else { NSSound.beep() }
+                // Presses made meanwhile go on from here, one at a time.
+                if let next = findStepper.finished() { startFind(.step(backwards: next)) }
             }
         }
     }
 
     func find(backwards: Bool) {
         if findBar.isHidden || findBar.findField.stringValue.isEmpty { showFindBar(replace: false); return }
-        runFind(.step(backwards: backwards))
+        if findStepper.press(backwards: backwards) == .start {
+            cancelSearchJobs()
+            startFind(.step(backwards: backwards))
+        }
     }
 
     private func select(_ r: NSRange) {
@@ -2046,7 +2070,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             }
         }
         // One search: the next match, and the count (a second would cancel the first).
-        runFind(.step(backwards: false))
+        cancelFind()
+        _ = findStepper.press(backwards: false)
+        startFind(.step(backwards: false))
     }
 
     private func replaceAll() {
@@ -2080,7 +2106,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     private func finishReplaceAll(text: String, result: Result<FindEngine.ReplacePlan?, Error>) {
         switch result {
         case .failure(let error):
-            findBar.status.stringValue = FindEngine.message(for: error) ?? ""
+            findBar.status.stringValue = FindEngine.replaceAllMessage(for: error) ?? ""
             NSSound.beep()
         case .success(let plan):
             guard let plan else {
