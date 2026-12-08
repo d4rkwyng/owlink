@@ -117,7 +117,12 @@ public enum DocumentRead {
             // A picked 8-bit encoding over bytes that are also valid UTF-8
             // is the user's own choice (Reopen with Encoding), not a rewrite.
             let pickedOverUTF8 = family(of: encoding) == .eightBit && family(of: detected.encoding) == .utf8
-            let changed = kindChanged || !(sameFamily || pickedOverUTF8)
+            // A picked UTF-16 byte order over a file whose BOM now names the
+            // other one: read as the pick, every unit is swapped (astra-742).
+            // A BOM-less guess is no evidence against the pick.
+            let otherByteOrder = sameFamily && family(of: encoding) == .utf16
+                && !detected.encoding.bom.isEmpty && detected.encoding.base != encoding.base
+            let changed = kindChanged || otherByteOrder || !(sameFamily || pickedOverUTF8)
             if changed { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
             let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
             return Reread(decoded: d, stamp: s, formatChanged: false)
