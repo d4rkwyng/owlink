@@ -61,82 +61,13 @@ extension RulesHintProvider {
 
     // MARK: Secrets
 
-    /// Shapes that are almost never anything but a credential. Built in
-    /// pieces so this file doesn't look like one to a scanner.
-    static let secretPatterns: [(String, NSRegularExpression)] = {
-        let dash = String(repeating: "-", count: 5)
-        let raw: [(String, String)] = [
-            (String(localized: "a private key"), dash + "BEGIN ([A-Z]+ )?PRIVATE" + " KEY" + dash),
-            (String(localized: "an AWS access key"), "\\b(AK" + "IA|AS" + "IA)[0-9A-Z]{16}\\b"),
-            (String(localized: "a GitHub token"), "\\bgh[pousr]" + "_[A-Za-z0-9]{36,}\\b"),
-            (String(localized: "a GitHub token"), "\\bgithub" + "_pat_[A-Za-z0-9_]{60,}"),
-            (String(localized: "a Slack token"), "\\bxox[baprs]" + "-[0-9]{6,}-[0-9A-Za-z-]{10,}"),
-            (String(localized: "a Stripe live key"), "\\b[sr]k" + "_live_[0-9A-Za-z]{20,}"),
-            // sk-ant-…, sk-proj-… (hyphens and underscores in the key), or
-            // a plain sk- and letters and digits only; either way checked
-            // for a random-looking mix below (not "sk-learn-model-…").
-            (Self.apiKeyKind, "\\bsk-(ant|proj|svcacct|admin)-[A-Za-z0-9_-]{32,}"),
-            (Self.apiKeyKind, "\\bsk-[A-Za-z0-9]{32,}\\b"),
-            // 0.3.0, from gitleaks' default rules: a fixed prefix and length.
-            (String(localized: "a Google API key"), "\\bAI" + "za[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])"),
-            (String(localized: "a GitLab token"), "\\bgl" + "pat-[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])"),
-            (String(localized: "an npm token"), "\\bnp" + "m_[A-Za-z0-9]{36}\\b"),
-            (String(localized: "a Slack webhook"), "https://hooks\\.sl" + "ack\\.com/(services|workflows|triggers)/[A-Za-z0-9+/_-]{30,}"),
-            (Self.urlPasswordKind, "\\b[A-Za-z][A-Za-z0-9+.-]{1,20}://([^\\s:/?#@'\"`<>]{1,64}):([^\\s/?#@'\"`<>]{1,128})@[A-Za-z0-9_.-]+"),
-        ]
-        return raw.compactMap { name, p in (try? NSRegularExpression(pattern: p)).map { (name, $0) } }
-    }()
+    /// The shapes live in `SecretMask`, which is also what masks them
+    /// before text goes to an AI server.
+    static let urlPasswordKind = SecretMask.urlPasswordKind
 
-    static let apiKeyKind = String(localized: "an OpenAI or Anthropic API key")
-    static let urlPasswordKind = String(localized: "a password in a URL")
-
-    /// Placeholder passwords in docs and samples: `user:password@`,
-    /// `${DB_PASS}`, `<pass>`, `****`, `%s`, `changeme`; or the user name
-    /// again (`postgres:postgres@`, a local default).
-    static let placeholderPasswords: Set<String> = ["password", "passwd", "pass", "pw", "pwd", "secret", "changeme", "change_me", "example",
-                                                    "xxx", "xxxx", "xxxxx", "xxxxxx", "test", "testing", "foo", "bar", "baz", "token", "apikey",
-                                                    "api_key", "your_password", "yourpassword", "mypassword", "my_password", "<password>",
-                                                    "redacted", "hidden", "dummy", "fake", "sample", "placeholder", "admin", "root", "guest",
-                                                    "anonymous", "user", "username", "secretpassword", "p@ssw0rd", "s3cret", "pa55word"]
-
-    static func isRealURLPassword(user: String, password: String) -> Bool {
-        let p = password.lowercased()
-        if p.count < 4 || p == user.lowercased() || placeholderPasswords.contains(p) { return false }
-        if p.contains("$") || p.contains("{") || p.contains("%") || p.contains("*") || p.contains("<") || p.contains("[") || p.contains("…") { return false }
-        if Set(p).count <= 2 { return false }   // xxxx, ****, 1111
-        if p.hasPrefix("your") || p.hasPrefix("my") || p.hasSuffix("password") || p.hasSuffix("pass") || p.hasSuffix("secret") { return false }
-        if ["user", "username", "login", "name", "u", "x"].contains(user.lowercased()) { return false }
-        return true
-    }
-
-    /// A generated key mixes upper case, lower case and digits; a slug or
-    /// a sentence of words doesn't.
-    static func looksRandom(_ s: Substring) -> Bool {
-        var upper = 0, lower = 0, digit = 0
-        for u in s.unicodeScalars {
-            if ("A"..."Z").contains(u) { upper += 1 } else if ("a"..."z").contains(u) { lower += 1 } else if ("0"..."9").contains(u) { digit += 1 }
-        }
-        return upper >= 2 && lower >= 2 && digit >= 2
-    }
-
+    /// The first flagged span in `s`.
     static func secret(_ s: String) -> (kind: String, range: NSRange)? {
-        let ns = s as NSString
-        let all = NSRange(location: 0, length: ns.length)
-        var best: (String, NSRange)?
-        for (name, re) in secretPatterns {
-            for m in re.matches(in: s, range: all) {
-                if name == apiKeyKind, !looksRandom(ns.substring(with: m.range).dropFirst(3)) { continue }
-                if name == urlPasswordKind {
-                    guard isRealURLPassword(user: ns.substring(with: m.range(at: 1)), password: ns.substring(with: m.range(at: 2))) else { continue }
-                    // Only the password is the secret.
-                    if best == nil || m.range.location < best!.1.location { best = (name, m.range(at: 2)) }
-                    break
-                }
-                if best == nil || m.range.location < best!.1.location { best = (name, m.range) }
-                break
-            }
-        }
-        return best
+        SecretMask.firstMatch(in: s).map { ($0.kind, $0.range) }
     }
 
     /// Fix it for a secret (0.3.0): the secret replaced with a placeholder,
