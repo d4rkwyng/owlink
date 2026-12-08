@@ -1,0 +1,21 @@
+Test Suite 'All tests' started at 2026-12-08 12:58:40.088.
+Test Suite 'All tests' passed at 2026-12-08 12:58:40.090.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64-apple-ios17.0-simulator
+◇ Suite OwlMotionTests started.
+◇ Suite EditedFingerprintTests started.
+◇ Suite OwlProposalMarkerTests started.
+◇ Suite OwlRecentReplayTests started.
+◇ Suite PreviewAnchorTests started.
+◇ Suite ScriptVerdictScopeTests started.
+◇ Suite ExternalLinkGateTests started.
+◇ Suite IdentityRuleTests started.
+◇ Suite DocumentTypesTests started.
+◇ Suite FolderIndexRefreshTests started.
+◇ Suite GitIgnoreTests started.
+◇ Suite StreamingParsersTests started.
+◇ Suite MarkdownListsFenceTests started.
+◇ Suite OwlCitationsTests started.
+━ Test run with 2315 tests in 282 suites passed after 193.418 seconds with 1 known issue.

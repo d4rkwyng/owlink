@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Scripts/ci/ios-connect-retry.py: decision logic for the ios-test connect retry (tools-07).
+
+  ios-connect-retry.py classify --log LOG [--log LOG ...] [--xcresult DIR]
+                                [--repo ROOT] [--bundles "A B C"]
+  ios-connect-retry.py sim-udid NAME OS        (reads `simctl list devices -j` on stdin)
+
+classify prints ONE line and exits 0:
+  DONE                       every bundle has its pass marker in the log
+  RETRY <bundle> [<bundle>]  the NO-CONNECTION case: the log says "hung before
+                             establishing connection", nothing failed, and these
+                             bundles did not complete
+  NO <reason>                anything else: do not retry, fail as before
+
+NO-CONNECTION means ALL of: the log has "hung before establishing connection";
+no watchdog "::error::ios-test silent" line; no build failure; no test whose
+last event is a failure (a test that failed once and passed on the
+-retry-tests-on-failure repetition is recovered); the result bundle, if given
+and readable, reports failedTests == 0; and at least one bundle is incomplete.
+
+A bundle is complete when its own pass marker is in the log:
+  OwlinkSnapshotTests  Test Suite 'OwlinkSnapshotTests.xctest' passed
+  OwlinkCoreTests      the LAST Swift Testing run (block between "Test run
+  OwlinkAITests        started" lines) that belongs to it ends in
+                       "Test run with N tests ... passed". The log does not name
+                       the bundle, so a run belongs to the bundle whose test
+                       directory declares most of the suite and test names the
+                       run printed (Tests/CedricCoreTests, Tests/CedricAITests).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+DEFAULT_BUNDLES = ["OwlinkCoreTests", "OwlinkAITests", "OwlinkSnapshotTests"]
+SWIFT_TESTING_DIRS = {"OwlinkCoreTests": "Tests/CedricCoreTests", "OwlinkAITests": "Tests/CedricAITests"}
+SNAPSHOT = "OwlinkSnapshotTests"
+HUNG = "hung before establishing connection"
+
+RUN_START = re.compile(r"◇ Test run started\.")
+RUN_END = re.compile(r"━ Test run with \d+ tests?\b.*\b(passed|failed)\b")
+NAMES = re.compile(r"◇ (?:Suite (\w+) started|Test (\w+)\(\) started)")
+ST_PASS = re.compile(r"✔ Test (\w+\(\)) passed")
+ST_FAIL = re.compile(r"✘ Test (\w+\(\)) (?:failed after|recorded an issue)")
+X_PASS = re.compile(r"Test Case '(-\[[^\]]+\])' passed")
+X_FAIL = re.compile(r"Test Case '(-\[[^\]]+\])' failed")
+FAILING_ENTRY = re.compile(r"^\s+(?:\w+\.)?(\w+\(\))\s*$")
+SNAP_PASS = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' passed")
+
+
+def read(paths):
+    out = []
+    for p in paths:
+        with open(p, errors="replace") as f:
+            out.extend(l.rstrip("\n") for l in f)
+    return out
+
+
+def final_failures(lines):
+    """Tests whose last event is a failure (or a listed failing test that never passed)."""
+    status = {}
+    ever_passed = set()
+    listed = []
+    in_list = False
+    for l in lines:
+        for rx, ok in ((ST_PASS, True), (X_PASS, True), (ST_FAIL, False), (X_FAIL, False)):
+            for m in rx.finditer(l):
+                status[m.group(1)] = ok
+                if ok:
+                    ever_passed.add(m.group(1))
+        if l.startswith("Failing tests:"):
+            in_list = True
+            continue
+        if in_list:
+            m = FAILING_ENTRY.match(l)
+            if m:
+                listed.append(m.group(1))
+            elif l.strip():
+                in_list = False
+    bad = sorted(t for t, ok in status.items() if not ok)
+    bad += sorted(t for t in set(listed) if t not in ever_passed and t not in bad)
+    return bad
+
+
+def declared_names(repo, rel):
+    names = set()
+    root = os.path.join(repo, rel)
+    for dp, _, fs in os.walk(root):
+        for fn in fs:
+            if fn.endswith(".swift"):
+                with open(os.path.join(dp, fn), errors="replace") as f:
+                    txt = f.read()
+                names.update(re.findall(r"\b(?:struct|class|enum|actor)\s+(\w+)", txt))
+                names.update(re.findall(r"\bfunc\s+(\w+)\s*\(", txt))
+    return names
+
+
+def swift_testing_blocks(lines):
+    blocks = []
+    for l in lines:
+        if RUN_START.search(l):
+            blocks.append({"names": set(), "end": None})
+        elif blocks:
+            for m in NAMES.finditer(l):
+                blocks[-1]["names"].add(m.group(1) or m.group(2))
+            m = RUN_END.search(l)
+            if m and blocks[-1]["end"] is None:
+                blocks[-1]["end"] = m.group(1)
+    return blocks
+
+
+def completed_bundles(lines, bundles, repo):
+    done = set()
+    if SNAPSHOT in bundles and any(SNAP_PASS.search(l) for l in lines):
+        done.add(SNAPSHOT)
+    decl = {b: declared_names(repo, d) for b, d in SWIFT_TESTING_DIRS.items() if b in bundles}
+    last = {}
+    for blk in swift_testing_blocks(lines):
+        votes = {b: len(blk["names"] & n) for b, n in decl.items()}
+        best = max(votes.values(), default=0)
+        winners = [b for b, v in votes.items() if v == best and v > 0]
+        if len(winners) == 1:
+            last[winners[0]] = blk["end"]
+    for b, end in last.items():
+        if end == "passed":
+            done.add(b)
+    return done
+
+
+def xcresult_failed(path):
+    """failedTests from the result bundle: int, or None when absent or unreadable."""
+    if not path or not os.path.isdir(path):
+        return None
+    try:
+        r = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path, "--compact"],
+                           capture_output=True, text=True, timeout=120)
+        return int(json.loads(r.stdout).get("failedTests"))
+    except Exception:
+        return None
+
+
+def classify(argv):
+    logs, xc, repo, bundles = [], None, os.getcwd(), list(DEFAULT_BUNDLES)
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--log":
+            logs.append(argv[i + 1])
+        elif a == "--xcresult":
+            xc = argv[i + 1]
+        elif a == "--repo":
+            repo = argv[i + 1]
+        elif a == "--bundles":
+            bundles = argv[i + 1].split()
+        else:
+            print("NO usage: bad argument " + a)
+            return 0
+        i += 2
+    lines = read(logs)
+    done = completed_bundles(lines, bundles, repo)
+    missing = [b for b in bundles if b not in done]
+    if not missing:
+        print("DONE")
+        return 0
+    if not any(HUNG in l for l in lines):
+        print("NO no 'hung before establishing connection' line (bundles not complete: %s)" % " ".join(missing))
+        return 0
+    if any("::error::ios-test silent" in l for l in lines):
+        print("NO the silence watchdog fired")
+        return 0
+    if any(("BUILD FAILED" in l or ": error:" in l) for l in lines):
+        print("NO build error in the log")
+        return 0
+    bad = final_failures(lines)
+    if bad:
+        print("NO test failures: " + ", ".join(bad[:5]))
+        return 0
+    n = xcresult_failed(xc)
+    if n:
+        print("NO result bundle reports %d failed tests" % n)
+        return 0
+    print("RETRY " + " ".join(missing))
+    return 0
+
+
+def sim_udid(argv):
+    name, os_ver = argv[0], argv[1]
+    data = json.load(sys.stdin)
+    want = "iOS-" + os_ver.replace(".", "-")
+    for runtime, devs in data.get("devices", {}).items():
+        if not runtime.endswith(want):
+            continue
+        for d in devs:
+            if d.get("name") == name and d.get("isAvailable", True):
+                print(d["udid"])
+                return 0
+    return 1
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("classify", "sim-udid"):
+        print(__doc__)
+        return 2
+    return classify(sys.argv[2:]) if sys.argv[1] == "classify" else sim_udid(sys.argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

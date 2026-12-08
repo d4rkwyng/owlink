@@ -1,0 +1,118 @@
+#!/bin/bash
+# Scripts/ci/ios-connect-retry-selftest.sh: tests ios-connect-retry.sh with a
+# FAKE runner standing in for xcodebuild. The runner prints canned excerpts of
+# real ios-test logs (testdata/ios-connect-retry/, from CI run 48068125904 and
+# the green run 48063324584) and exits 65 when a bundle fails. Exit 0 when
+# every case behaved. IOS_DRIVER overrides the script under test (the RED run
+# points it at a no-retry copy of the old step).
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+driver="${IOS_DRIVER:-$here/ios-connect-retry.sh}"
+data="$here/testdata/ios-connect-retry"
+repo="$(cd "$here/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/ios-retry-selftest.XXXXXX")" || exit 2
+trap 'rm -rf "$tmp"' EXIT
+bad=0
+check() { # name, ok-condition result
+    if [ "$2" = ok ]; then echo "PASS: $1"; else echo "FAIL: $1 ($2)"; bad=$((bad + 1)); fi
+}
+
+# The fake xcodebuild runner. Called like the real one: RUNNER RESULT BUNDLE...
+# FAKE_PLAN has one line per call: "Bundle=pass|hang|fail ..." (a bundle not
+# named passes). Every call is appended to $FAKE_CALLS.
+cat > "$tmp/runner.sh" <<'RUNNER'
+#!/bin/bash
+result="$1"; shift
+n=$(($(wc -l < "$FAKE_CALLS") + 1))
+echo "$*" >> "$FAKE_CALLS"
+plan="$(sed -n "${n}p" "$FAKE_PLAN")"
+mkdir -p "$result"
+hang=0; fail=0
+for b in "$@"; do
+    o=pass
+    for kv in $plan; do [ "${kv%%=*}" = "$b" ] && o="${kv#*=}"; done
+    case "$b" in
+        OwlinkCoreTests) f=core-pass.txt ;;
+        OwlinkAITests) f=ai-pass.txt ;;
+        OwlinkSnapshotTests) f=snapshot-pass.txt ;;
+    esac
+    case "$o" in
+        pass) cat "$FAKE_DATA/$f" ;;
+        hang) hang=1 ;;
+        fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
+    esac
+done
+[ "$hang" = 1 ] && cat "$FAKE_DATA/hang-tail.txt"
+[ "$hang$fail" = 00 ] && exit 0
+echo "** TEST EXECUTE FAILED **"
+exit 65
+RUNNER
+chmod +x "$tmp/runner.sh"
+
+run_case() { # plan lines (printf format) -> sets rc, out, calls
+    local d="$tmp/c$RANDOM"
+    mkdir -p "$d"
+    : > "$d/calls"
+    printf '%b' "$1" > "$d/plan"
+    out="$(FAKE_PLAN="$d/plan" FAKE_CALLS="$d/calls" FAKE_DATA="$data" \
+        IOS_RUNNER="$tmp/runner.sh" IOS_SIM_REBOOT="echo SIM-REBOOT" IOS_REPO="$repo" IOS_BUILD_DIR="$d/build" \
+        GITHUB_STEP_SUMMARY="$d/summary" "$driver" 2>&1)"
+    rc=$?
+    ncalls=$(wc -l < "$d/calls" | tr -d ' ')
+    call1="$(sed -n 1p "$d/calls")"
+    call2="$(sed -n 2p "$d/calls")"
+    summary="$(cat "$d/summary" 2>/dev/null)"
+}
+has() { case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
+all="OwlinkCoreTests OwlinkAITests OwlinkSnapshotTests"
+warn="::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests runner never connected; simulator rebooted; retrying once"
+
+# 1: never connects, every time -> retried exactly once, then fails clearly
+run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=hang\n'
+{ [ "$rc" = 1 ] && [ "$ncalls" = 2 ] && [ "$call1" = "$all" ] && [ "$call2" = OwlinkCoreTests ] \
+    && has "$warn" && has "SIM-REBOOT" && has "::error::ios-test: OwlinkCoreTests runner never connected twice"; } && r=ok || r="rc=$rc calls=$ncalls [$call1] [$call2]"
+check "1 never connects twice -> one retry, then ::error:: 'runner never connected twice'" "$r"
+
+# 2: never connects first, passes on retry -> pass, warning printed, only the missing bundle rerun
+run_case 'OwlinkCoreTests=hang\n\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 2 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn" \
+    && [ "$summary" = "${warn#::warning::}" ]; } && r=ok || r="rc=$rc calls=$ncalls [$call2] summary=[$summary]"
+check "2 hang then pass -> exit 0, INFRA RETRY warning (log and summary), only the missing bundle rerun" "$r"
+
+# 2b: two bundles never connect -> both rerun, named in the warning
+run_case 'OwlinkCoreTests=hang OwlinkAITests=hang\n\n'
+{ [ "$rc" = 0 ] && [ "$call2" = "OwlinkCoreTests OwlinkAITests" ] \
+    && has "::warning::ios-test INFRA RETRY (tools-07): OwlinkCoreTests OwlinkAITests runner never connected"; } && r=ok || r="rc=$rc [$call2]"
+check "2b two bundles never connect -> both (and only they) rerun" "$r"
+
+# 3: a real test failure, no connection line -> not retried, fails with the old status
+run_case 'OwlinkAITests=fail\n'
+{ [ "$rc" = 65 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && ! has "SIM-REBOOT"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "3 real failure (exit 65, no connection line) -> NOT retried, status 65" "$r"
+
+# 4: connection hang AND a real failure in the same log -> not retried
+run_case 'OwlinkCoreTests=hang OwlinkAITests=fail\n'
+{ [ "$rc" = 65 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && has "not retried (NO test failures"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "4 hang plus a real failure -> NOT retried" "$r"
+
+# 5: everything passes first time -> no retry
+run_case '\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && [ -z "$summary" ]; } && r=ok || r="rc=$rc calls=$ncalls"
+check "5 all bundles pass first time -> no retry, no warning" "$r"
+
+# 6: retry fails for a real reason -> fails, says so
+run_case 'OwlinkCoreTests=hang\nOwlinkCoreTests=fail\n'
+{ [ "$rc" = 1 ] && [ "$ncalls" = 2 ] && has "::error::ios-test: OwlinkCoreTests failed on the retry" && ! has "never connected twice"; } && r=ok || r="rc=$rc calls=$ncalls"
+check "6 hang, then a real failure on the retry -> fails (not 'never connected twice')" "$r"
+
+# 7: the classifier alone, on the unedited real logs
+cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }
+real="${IOS_REAL_FAIL_LOG:-}"
+if [ -n "$real" ] && [ -f "$real" ]; then
+    v="$(cls --log "$real")"
+    [ "$v" = "RETRY OwlinkCoreTests" ] && r=ok || r="got [$v]"
+    check "7 classifier on the real failing log (run 48068125904) -> RETRY OwlinkCoreTests" "$r"
+fi
+
+echo "$bad failure(s)"
+[ "$bad" -eq 0 ]
