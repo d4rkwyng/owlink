@@ -40,13 +40,26 @@ public final class FileTail: @unchecked Sendable {
     /// as `©`, or a CR rewritten as `X\n` as a CRLF, stamped as the file),
     /// and no slice of a whole read is kept alive until the next append.
     private var heldCount: UInt64 = 0
-    private var stopped = false
+    /// Set by `stop()` from any thread without waiting on `queue`: a reset read
+    /// of a whole replacement file can run there for as long as a slow mount
+    /// takes, and Stop Follow waited for it on the main thread (astra-590).
+    private let stopLock = NSLock()
+    private var stoppedFlag = false
+    private var stopped: Bool {
+        get { stopLock.lock(); defer { stopLock.unlock() }; return stoppedFlag }
+        set { stopLock.lock(); stoppedFlag = newValue; stopLock.unlock() }
+    }
     /// The last reset showed lossy text: appends after it aren't the
     /// file's bytes either, until the next faithful reset.
     private var lossy = false
     /// Tests only: how many of the next reset reads fail (as a read error
     /// would), on this tail alone.
     private var failingResetReads = 0
+    #if DEBUG
+    /// Tests only (debug builds): runs on `queue` just before a reset read, to
+    /// stand in for a slow one. A hook that blocks must use a timed wait.
+    var resetReadHook: (@Sendable () -> Void)?
+    #endif
     /// A truncation or replacement was seen and its reset read failed:
     /// the next check resets whatever the size is then. 0.5.4 before
     /// review 3 forgot it, so a file truncated and grown past the old
@@ -171,6 +184,23 @@ public final class FileTail: @unchecked Sendable {
         return (fh, st)
     }
 
+    /// What this tail was started against, as the tab had it then: the tab
+    /// was read-only (Follow makes it so).
+    public var basis: FollowBasis { FollowBasis(url: url, encoding: encoding, editable: false) }
+
+    /// The one rule for Follow File: the tail's reads stand for the tab only
+    /// while the tab still has the file, the encoding and the read-only state
+    /// the tail started with. The app asks this before any of them changes
+    /// and stops Follow when it says no.
+    /// The encoding is compared by its base: a reset that finds a BOM (or
+    /// none) changes the tab's UTF-8 variant, and the tail decodes both alike.
+    public func stillValid(for now: FollowBasis) -> Bool {
+        let started = basis
+        return now.url.standardizedFileURL.path == started.url.standardizedFileURL.path
+            && now.encoding.base == started.encoding.base
+            && now.editable == started.editable
+    }
+
     deinit { source?.cancel(); retry?.cancel() }
 
     public func start() {
@@ -223,9 +253,13 @@ public final class FileTail: @unchecked Sendable {
         fingerprintModified = stamp.modified
     }
 
+    /// Stops following. Returns at once, whatever `queue` is busy with (a
+    /// reset read of a big file on a slow mount): no event is delivered after
+    /// it returns, and the descriptor and timer are released on `queue` as soon
+    /// as that read is done (`isWatching` turns false then).
     public func stop() {
-        queue.sync {
-            stopped = true
+        stopped = true
+        queue.async { [self] in
             source?.cancel(); source = nil
             retry?.cancel(); retry = nil
         }
@@ -332,12 +366,17 @@ public final class FileTail: @unchecked Sendable {
             let data: Data
             do {
                 if failingResetReads > 0 { failingResetReads -= 1; throw CocoaError(.fileReadUnknown) }
+                #if DEBUG
+                resetReadHook?()
+                #endif
                 data = try fh.readToEnd() ?? Data()
             } catch {
                 // Still to do, however the file looks at the next check.
                 resetPending = true
                 return
             }
+            // Stopped while the read ran: nothing of it is shown or kept.
+            guard !stopped else { return }
             resetPending = false
             // The new file is the one followed only once it is read: had
             // its identity been taken before a failed read, the next check
@@ -509,9 +548,62 @@ public final class FileTail: @unchecked Sendable {
 
     private func emit(_ e: Event, shown: UInt64?, _ stamp: DiskStamp, lineEnding: LineEnding?, breaks: LineBreaks?,
                       encoding: TextEncoding? = nil) {
+        guard !stopped else { return }
         lossy = shown == nil
         let h = handler, s = Shown(bytes: shown, stamp: stamp.showing(shown), lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)
         callbackQueue.async { h(e, s) }
+    }
+}
+
+/// Why Follow stopped, as the notice tells the user (the tab says which of
+/// these it was; FileTail.stopReason maps a changed basis field to one).
+public enum FollowStop: Equatable, Sendable {
+    case savedElsewhere, movedOrRenamed, reopenedInEncoding, encodingChanged, madeEditable
+
+    public var message: String {
+        switch self {
+        case .savedElsewhere: return String(localized: "Follow stopped: the file was saved elsewhere.")
+        case .movedOrRenamed: return String(localized: "Follow stopped: the file was moved or renamed.")
+        case .reopenedInEncoding: return String(localized: "Follow stopped: the file was reopened in another encoding.")
+        case .encodingChanged: return String(localized: "Follow stopped: the encoding was changed.")
+        case .madeEditable: return String(localized: "Follow stopped: the tab was made editable.")
+        }
+    }
+}
+
+extension FileTail {
+    /// Which change made `stillValid(for: now)` false, nil if none did. The
+    /// file's URL changing is `urlChange` (a Save As or a rename: only the
+    /// caller knows), the encoding's is `encodingChange` (a reopen or a
+    /// save-as-encoding).
+    public func stopReason(for now: FollowBasis, urlChange: FollowStop = .movedOrRenamed,
+                           encodingChange: FollowStop = .reopenedInEncoding) -> FollowStop? {
+        guard !stillValid(for: now) else { return nil }
+        let started = basis
+        if now.url.standardizedFileURL.path != started.url.standardizedFileURL.path { return urlChange }
+        if now.encoding.base != started.encoding.base { return encodingChange }
+        return .madeEditable
+    }
+}
+
+/// The three things a followed tab's text depends on (see FileTail.stillValid).
+public struct FollowBasis: Equatable, Sendable {
+    public var url: URL
+    public var encoding: TextEncoding
+    /// Typing is allowed in the tab.
+    public var editable: Bool
+    public init(url: URL, encoding: TextEncoding, editable: Bool) {
+        self.url = url; self.encoding = encoding; self.editable = editable
+    }
+}
+
+/// Save as Encoding on a followed tab: whether the conversion goes ahead,
+/// and so whether Follow's "the encoding was changed" stop applies. A refused
+/// conversion changes nothing, so it must stop nothing.
+public enum FollowConversion {
+    /// True when the conversion is accepted (the text survives `encoding`).
+    public static func stopsFollow(text: String, converting encoding: TextEncoding) -> Bool {
+        TextCodec.canEncode(text, as: encoding)
     }
 }

@@ -130,7 +130,8 @@ final class BinaryPlistSafetyTests: XCTestCase {
         windows.append(window)
         XCTAssertFalse(editor.editGate.isEditable)
         editor.shareDocumentCopy()
-        for _ in 0..<50 where editor.presentedViewController == nil {
+        // A binary file's share is read off the main thread behind a short "Preparing to share" alert (astra-566).
+        for _ in 0..<50 where !(editor.presentedViewController is UIActivityViewController) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         }
         let activity = try XCTUnwrap(editor.presentedViewController as? UIActivityViewController, "no share sheet")

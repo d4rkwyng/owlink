@@ -9,9 +9,15 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
     let diffView: DiffView
     var onClose: ((CompareWindowController) -> Void)?
 
-    init(leftName: String, leftText: String, rightName: String, rightText: String, palette: EditorPalette) {
+    convenience init(leftName: String, leftText: String, rightName: String, rightText: String, palette: EditorPalette) {
         let a = LineDiff.lines(leftText), b = LineDiff.lines(rightText)
-        let rows = LineDiff.rows(LineDiff.diff(a, b))
+        self.init(leftName: leftName, rightName: rightName,
+                  prepared: FileCompare.Prepared(left: a, right: b, rows: LineDiff.rows(LineDiff.diff(a, b))), palette: palette)
+    }
+
+    /// The comparison already made (FileCompare), so nothing is diffed here.
+    init(leftName: String, rightName: String, prepared: FileCompare.Prepared, palette: EditorPalette) {
+        let a = prepared.left, b = prepared.right, rows = prepared.rows
         diffView = DiffView(left: a, right: b, rows: rows, palette: palette)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)

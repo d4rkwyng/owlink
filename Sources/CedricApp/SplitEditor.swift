@@ -105,7 +105,8 @@ extension EditorWindowController {
     /// Read-only or not, in both panes (binary files, Follow File). A
     /// read-only file stays read-only until Allow Editing (ReadOnlyFile.swift).
     func setEditable(_ on: Bool) {
-        let editable = on && !fileBlocksTyping
+        // Never while following: the tail's text is the file's, not the user's.
+        let editable = on && tail == nil && !fileBlocksTyping
         panes.forEach { $0.textView.isEditable = editable }
     }
 

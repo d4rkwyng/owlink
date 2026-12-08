@@ -241,23 +241,40 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     /// The tab's text against a file on disk, read as the editor would open it.
+    /// The file is read and diffed off the main thread (astra-583: a large
+    /// file blocked every window); the tab's subtitle says so meanwhile.
     func compare(_ tab: EditorWindowController, withFileAt url: URL) {
-        let decoded: DecodedText
-        do {
-            decoded = try EditorDocument.read(url, forOpen: true).0
-        } catch {
-            tab.showError(error)
-            return
+        // Keyed by the document's id, which never repeats, not the tab's address.
+        let key = tab.doc.id
+        let reading = String(localized: "Reading “\(url.lastPathComponent)” to compare…")
+        let ticket = compareJobs.begin(key: key, subtitle: tab.window?.subtitle ?? "", reading: reading)
+        tab.window?.subtitle = reading
+        let name = url.lastPathComponent
+        let app = WeakRef(self), tabRef = WeakRef(tab)
+        let registry = compareJobs
+        let job = FileCompare.prepareInBackground(leftText: tab.text, read: {
+            try EditorDocument.read(url, forOpen: true).0
+        }) { outcome in
+            MainActor.assumeIsolated {
+                guard let tab = tabRef.value else { _ = registry.finish(ticket, current: ""); return }
+                // Put the subtitle back only if it still reads this compare's
+                // own text (Follow may have taken it over meanwhile).
+                let before = registry.finish(ticket, current: tab.window?.subtitle ?? "")
+                if let before { tab.window?.subtitle = before }
+                switch outcome {
+                case .failed(let error): tab.showError(error)
+                case .cancelled: break
+                case .binary:
+                    let a = NSAlert()
+                    a.messageText = String(localized: "“\(name)” is a binary file.")
+                    a.informativeText = String(localized: "Only text files can be compared.")
+                    if let w = tab.window { a.beginSheetModal(for: w) } else { a.runModal() }
+                case .ready(let prepared):
+                    app.value?.showCompare(host: tab, leftName: tab.doc.displayName, rightName: name, prepared: prepared)
+                }
+            }
         }
-        guard !decoded.looksBinary else {
-            let a = NSAlert()
-            a.messageText = String(localized: "“\(url.lastPathComponent)” is a binary file.")
-            a.informativeText = String(localized: "Only text files can be compared.")
-            if let w = tab.window { a.beginSheetModal(for: w) } else { a.runModal() }
-            return
-        }
-        showCompare(host: tab, leftName: tab.doc.displayName, leftText: tab.text,
-                    rightName: url.lastPathComponent, rightText: decoded.text)
+        compareJobs.attach(job, to: ticket)
     }
 
     func showCompare(_ left: EditorWindowController, _ right: EditorWindowController) {
@@ -353,13 +370,48 @@ extension EditorWindowController {
 
     var isFollowing: Bool { tail != nil }
 
+    func showFollowStopped(_ why: FollowStop) {
+        let bar = noticeBar(\.followStoppedBar, symbol: "info.circle")
+        bar.show(why.message, buttons: [(String(localized: "OK"), { [weak bar] in bar?.isHidden = true })])
+        bar.setAccessibilityLabel(bar.label.stringValue)
+        bar.isHidden = false
+    }
+
+    /// Stops following (no catch-up read: the caller does that when it wants one).
+    func stopFollow() {
+        guard let t = tail else { return }
+        t.stop()
+        tail = nil
+        // Typing comes back only as far as the file and the binary state allow
+        // (a held or read-only binary tab stays read-only until Allow Editing).
+        setEditable(editableApartFromFile)
+        window?.subtitle = ""
+        recheckWriteAccess()
+    }
+
+    /// The one Follow File rule (FileTail.stillValid), asked before the tab's
+    /// file, encoding or read-only state changes: Follow stops if the tail
+    /// would no longer match the tab, never after the change. `rereads`: the
+    /// change re-reads the whole file (Reopen with Encoding), which a running
+    /// tail can't share. A catch-up read follows once the change is done.
+    /// The user is told why (a bar, as the other file notices: FileNotices.swift),
+    /// so a stop doesn't look like Follow broke.
+    func enforceFollowRule(url: URL? = nil, encoding: TextEncoding? = nil, editable: Bool = false, rereads: Bool = false,
+                           encodingChange: FollowStop = .reopenedInEncoding) {
+        guard let t = tail else { return }
+        let now = FollowBasis(url: url ?? doc.fileURL ?? t.url, encoding: encoding ?? doc.encoding, editable: editable)
+        let reason = t.stopReason(for: now, urlChange: followURLChange, encodingChange: encodingChange)
+        guard rereads || reason != nil else { return }
+        stopFollow()
+        showFollowStopped(reason ?? encodingChange)
+        // After the change has landed (a Save As has not yet noted the new
+        // file's stamp when the URL is set).
+        DispatchQueue.main.async { [weak self] in self?.reloadIfChangedOnDisk(inBackground: true) }
+    }
+
     func toggleFollow() {
-        if let t = tail {
-            t.stop()
-            tail = nil
-            setEditable(true)
-            window?.subtitle = ""
-            recheckWriteAccess()
+        if tail != nil {
+            stopFollow()
             // The tab's stamp counts only the bytes Follow showed: bytes it
             // held back (half a character, a trailing CR) or never got to
             // show differ from it, so ⌘S asks rather than writing over
