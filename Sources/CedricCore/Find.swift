@@ -140,6 +140,46 @@ public enum FindEngine {
         return found
     }
 
+    // RED stubs: what main does today (unbounded, on the calling thread).
+
+    public static let findBarMatchCap = 200_000
+    public static let replaceAllMatchCap = 1_000_000
+
+    /// Matches found by a search that may stop early at a cap (`capped`).
+    public struct Found: Sendable {
+        public var ranges: [NSRange]
+        public var capped: Bool
+    }
+
+    public static func boundedFind(_ regex: NSRegularExpression, in text: String, timeLimit: TimeInterval,
+                                   cap: Int = findBarMatchCap,
+                                   now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                   isCancelled: @Sendable () -> Bool = { false }) throws -> Found {
+        Found(ranges: matches(regex, in: text as NSString).map(\.range), capped: false)
+    }
+
+    /// One Replace All: the one edit to apply and how many matches it covers.
+    public struct ReplacePlan: Sendable {
+        public var edit: LineBreaks.ReplaceAllEdit
+        public var count: Int
+    }
+
+    public static func boundedReplaceAll(_ regex: NSRegularExpression, in text: String, template: String,
+                                         options: FindOptions, lineBreaks: LineBreaks?, timeLimit: TimeInterval,
+                                         cap: Int = replaceAllMatchCap,
+                                         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                         isCancelled: @Sendable () -> Bool = { false }) throws -> ReplacePlan? {
+        let ns = text as NSString
+        let found = matches(regex, in: ns)
+        guard !found.isEmpty else { return nil }
+        let reps = found.map { replacement(for: $0, in: ns, template: template, regex: regex, options: options) }
+        let edit = LineBreaks.replaceAllEdit(in: ns, matches: found.map(\.range), replacements: reps, breaks: lineBreaks)
+        return ReplacePlan(edit: edit, count: found.count)
+    }
+
+    /// The words for a search that did not finish (nil: nothing to say).
+    public static func message(for error: Error) -> String? { nil }
+
     /// The replacement text for one match: the template with `$1`… filled
     /// in for regex searches, the literal text otherwise.
     public static func replacement(for match: NSTextCheckingResult, in text: NSString, template: String,
@@ -233,5 +273,24 @@ public enum FindEngine {
             out.replaceCharacters(in: m.range, with: replacement(for: m, in: ns, template: template, regex: re, options: options))
         }
         return (out as String, found.count)
+    }
+}
+
+/// A flag a search checks while it runs, set from another thread to stop it.
+public final class FindCancelToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    public init() {}
+    public func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+}
+
+/// Where a find bar search runs. RED stub: on the calling thread, as main does today.
+public enum FindJob {
+    public static func start<T: Sendable>(token: FindCancelToken, on queue: DispatchQueue,
+                                          deliverOn: DispatchQueue = .main,
+                                          work: @escaping @Sendable () throws -> T,
+                                          deliver: @escaping @Sendable (Result<T, Error>) -> Void) {
+        deliver(Result { try work() })
     }
 }
