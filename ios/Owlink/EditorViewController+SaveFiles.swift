@@ -362,6 +362,19 @@ extension EditorViewController {
         recoveryWriter.writeNow()
     }
 
+    /// The window is going (iPad scene disconnect) while the app keeps running: the recovery copy of the
+    /// text still waiting on its throttle is stored now, and autosave runs (it writes the file only
+    /// with Save Automatically on). Skipped when the editor is already closing itself.
+    func flushForWindowClose() {
+        guard !closing else { return }
+        // The editor is released right after this, and the document's text callback reads the editor's
+        // text view ("" once it is gone): any save from here on writes this text, never an empty file.
+        let text = textView.text ?? ""
+        document.currentText = { text }
+        recoveryWriter?.writeNow()
+        document.autosave(completionHandler: nil)
+    }
+
     /// iOS may end a suspended app: today's count is kept before that.
     @objc func resignedActive() {
         commitDailyWords()

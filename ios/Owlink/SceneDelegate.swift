@@ -142,6 +142,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// What `sceneDidDisconnect` does (a test host has no `UIScene` to hand it).
     func windowGone(sessionID: String) {
+        // Unsaved typing goes to its recovery copy (and the file, when Save Automatically is on) first.
+        EditorCommandRouting.editor(presentedBy: window?.rootViewController)?.flushForWindowClose()
         OpenDocuments.registry.removeAll(window: sessionID)
         // Its documents' detached previews go blank (or follow another
         // window that has the document open).
