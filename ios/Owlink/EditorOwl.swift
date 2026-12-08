@@ -34,6 +34,8 @@ final class EditorOwl {
     var onReconsentNeeded: (() -> Void)?
     /// Where the saved AI settings and consent live (a test passes a suite).
     var defaults: UserDefaults = .standard
+    /// A test supplies the provider instead of the engine registry.
+    var providerOverride: (@MainActor (LocalAISettings) async -> (any OwlHintProvider)?)?
     private var reconsentAsked = false
 
     /// Asks the editor for the re-consent prompt if it is due, and says
@@ -78,7 +80,7 @@ final class EditorOwl {
             let window = Self.window(s, documentID: self.documentID)
             let found = self.rules.check(window.context, facts: s.facts)
             self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: "rules")
-            let ai = AIStore.load()
+            let ai = AIStore.load(from: self.defaults)
             if ai.isUsable, ai.automaticChecks, !s.autoReviewCapped, Date().timeIntervalSince(self.lastAICheck) >= ai.minInterval {
                 self.askAI(snap, quiet: true)
             } else if ai.isUsable, !ai.automaticChecks {
@@ -102,7 +104,7 @@ final class EditorOwl {
                 return
             }
             self.lastAICheck = Date()
-            var settings = AIStore.load()
+            var settings = AIStore.load(from: self.defaults)
             if quiet && (!settings.isUsable || !settings.automaticChecks) { return }
             if !settings.isUsable {
                 // Asked for: use whatever is ready, as Ask Cedric does.
@@ -113,12 +115,19 @@ final class EditorOwl {
                 }
                 settings = ready
             }
-            let engine = AIEngines.engine(for: settings)
-            guard engine.isAvailable, let provider = await engine.makeProvider(model: settings.model) else {
-                if !quiet { self.onNote?(engine.unavailableReason ?? String(localized: "The AI engine isn’t ready.")) }
-                return
+            let provider: any OwlHintProvider
+            if let make = self.providerOverride {
+                guard let p = await make(settings) else { return }
+                provider = p
+            } else {
+                let engine = AIEngines.engine(for: settings)
+                guard engine.isAvailable, let p = await engine.makeProvider(model: settings.model) else {
+                    if !quiet { self.onNote?(engine.unavailableReason ?? String(localized: "The AI engine isn’t ready.")) }
+                    return
+                }
+                provider = p
             }
-            if quiet && AIStore.load() != settings { return }
+            if quiet && AIStore.load(from: self.defaults) != settings { return }
             let found = await provider.hints(for: window.context)
             guard !Task.isCancelled else { return }
             if found.isEmpty, !quiet { self.onNote?(String(localized: "Cedric found nothing to point out.")) }
@@ -177,6 +186,10 @@ final class EditorOwl {
         guard NSMaxRange(abs) <= text.length, text.substring(with: abs) == v.seen else { return nil }
         return (abs, rep)
     }
+
+    /// Automatic checks were turned off (or the owl's hints were): an automatic AI request already
+    /// under way is cancelled. (Not yet: filled in by the fix.)
+    func cancelAutomaticIfNotAllowed() { }
 
     func cancel() { task?.cancel(); aiTask?.cancel() }
 
