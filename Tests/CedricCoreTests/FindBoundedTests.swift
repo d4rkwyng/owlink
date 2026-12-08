@@ -7,8 +7,10 @@ import Testing
 /// ends in a clear state (a message in the bar), never a hang, and Replace
 /// All never applies a partial result.
 @Suite struct FindBoundedTests {
-    /// 26 a's and no b: `(a+)+b` backtracks for seconds when it runs unbounded.
-    let catastrophic = String(repeating: "a", count: 26)
+    /// 22 a's and no b: `(a+)+b` backtracks about four million steps, with ICU
+    /// reporting progress every few thousand of them. (Kept small so that the
+    /// unbounded code, which the test run on main exercises, still finishes.)
+    let catastrophic = String(repeating: "a", count: 22)
     let pathological = FindOptions(regex: true)
 
     /// A clock that advances 1 s per look, so a time limit is reached after a
