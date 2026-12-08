@@ -26,7 +26,20 @@ fails=0
 check() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (got $1, want $2)"; fails=$((fails+1)); fi; }
 
 # 1. target sets
-ci_set="$(grep -E '^\s*-only-testing:' "$workflow" | grep -oE 'only-testing:[A-Za-z]+' | cut -d: -f2 | sort -u | tr '\n' ' ')"
+# Since tools-07 the ios-test step runs Scripts/ci/ios-connect-retry.sh, whose `all=` line names the
+# bundles (and ios-connect-retry.py's DEFAULT_BUNDLES must match it). Read the set from there when the
+# workflow calls it; otherwise from the workflow's -only-testing lines. Fails closed: an empty set never matches.
+ci_driver="$root/Scripts/ci/ios-connect-retry.sh"
+ci_py="$root/Scripts/ci/ios-connect-retry.py"
+if grep -q 'Scripts/ci/ios-connect-retry.sh' "$workflow"; then
+    ci_set="$(grep -E '^all="' "$ci_driver" 2>/dev/null | head -1 | cut -d'"' -f2 | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ')"
+    py_set="$(grep -E '^DEFAULT_BUNDLES = ' "$ci_py" 2>/dev/null | grep -oE '"[A-Za-z]+"' | tr -d '"' | sort -u | tr '\n' ' ')"
+    if [ "$py_set" = "$ci_set" ]; then same=0; else same=1; fi
+    check "$same" 0 "ios-connect-retry.py DEFAULT_BUNDLES == the driver's bundles (py: $py_set; driver: $ci_set)"
+else
+    ci_set="$(grep -E '^\s*-only-testing:' "$workflow" | grep -oE 'only-testing:[A-Za-z]+' | cut -d: -f2 | sort -u | tr '\n' ' ')"
+fi
+[ -n "$ci_set" ] || ci_set="<none found>"
 if [ -f "$count_sh" ]; then
     # shellcheck source=verify-ios-count.sh
     . "$count_sh"
