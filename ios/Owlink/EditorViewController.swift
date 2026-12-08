@@ -994,6 +994,16 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// changes the UTF-16 offsets after it). An edit applied through
     /// applyTextEdit is noted there and returns false; one it declines is
     /// left to the system and noted here.
+    /// Set around Fix it's and Ask Cedric's own `replace`, which goes through
+    /// `shouldChangeTextIn` like typing does.
+    private var isApplyingProgrammaticEdit = false
+
+    private func replaceProgrammatically(_ range: UITextRange, with text: String) {
+        isApplyingProgrammaticEdit = true
+        defer { isApplyingProgrammaticEdit = false }
+        textView.replace(range, withText: text)
+    }
+
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
         let allowed = systemAppliesTextChange(textView, range: range, replacement: replacement)
         if allowed, textView === self.textView, range.location != NSNotFound,
@@ -1006,6 +1016,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// True: the system makes the edit as typed. False: it was applied
     /// here (applyTextEdit) or isn't made.
     private func systemAppliesTextChange(_ textView: UITextView, range: NSRange, replacement: String) -> Bool {
+        // A fix or an applied proposal replaces text in code: it is not typing,
+        // so no auto-pair, wrap or auto-indent acts on it (astra-776).
+        guard !isApplyingProgrammaticEdit else { return true }
         guard textView === self.textView, textView.isEditable, editGate.isEditable,
               textView.markedTextRange == nil else { return true }
         let text = textView.textStorage.string as NSString
@@ -2496,7 +2509,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return
         }
         // Through UITextInput, so it is one undoable edit.
-        textView.replace(range, withText: fix.replacement)
+        replaceProgrammatically(range, with: fix.replacement)
         bubbleOpen = false
         owl.dismissCurrent()
     }
@@ -2808,7 +2821,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
               let r = textView.textRange(from: start, to: end) else { return .refused }
         let um = textView.undoManager
         um?.beginUndoGrouping()
-        textView.replace(r, withText: p.replacement)
+        replaceProgrammatically(r, with: p.replacement)
         um?.setActionName(String(localized: "Cedric’s Edit"))
         um?.endUndoGrouping()
         let placed = NSRange(location: range.location, length: (p.replacement as NSString).length)
