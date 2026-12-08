@@ -27,24 +27,35 @@ public final class HexSource: @unchecked Sendable {
     deinit { close(fd) }
 
     private static func openRegular(_ url: URL) throws -> (Int32, Int64) {
+        let (fd, st) = try openStat(url)
+        return (fd, Int64(st.st_size))
+    }
+
+    private static func openStat(_ url: URL) throws -> (Int32, stat) {
         let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { throw TextCodec.readError(url, errno) }
         var st = stat()
         guard fstat(fd, &st) == 0 else { let e = errno; close(fd); throw TextCodec.readError(url, e) }
         guard st.st_mode & S_IFMT == S_IFREG else { close(fd); throw TextCodec.notRegularFile(url) }
-        return (fd, Int64(st.st_size))
+        return (fd, st)
     }
 
     /// Opens the file again (it was replaced or changed): the new length,
     /// no stale page. On failure the old descriptor stays.
-    public func reopen() throws {
-        let (new, len) = try Self.openRegular(url)
+    /// Returns the stamp of the file now opened, from the new descriptor.
+    @discardableResult
+    public func reopen() throws -> DiskStamp {
+        let (new, st) = try Self.openStat(url)
         close(fd)
         fd = new
-        length = len
+        length = Int64(st.st_size)
         pageStart = -1
         page = []
+        return DiskStamp(st)
     }
+
+    /// Tests only: how many bytes `read` has taken from the file.
+    private(set) var bytesRead = 0
 
     public var rowCount: Int64 { (length + Int64(Self.bytesPerRow) - 1) / Int64(Self.bytesPerRow) }
 
@@ -77,6 +88,7 @@ public final class HexSource: @unchecked Sendable {
             done += n
         }
         if done < count { buffer.removeSubrange(done...) }
+        bytesRead += done
         return buffer
     }
 

@@ -65,6 +65,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// The encoding was Owlink's guess (not valid UTF-8) and the user
     /// hadn't kept it or picked one. Only `true` is stored.
     public var encodingGuessed: Bool?
+    public var encodingChosen: Bool?
     /// The file mixed line endings and saving kept each one (LineBreaks):
     /// the buffer holds the text with those breaks written in, read back
     /// against `lineEnding` (the most common kind), never from the file.

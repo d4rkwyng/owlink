@@ -168,7 +168,7 @@ extension EditorWindowController {
             stack.insertArrangedSubview(bar, at: 0)
             diskBar = bar
         }
-        bar.show(String(localized: "“\(doc.displayName)” changed on disk. Your unsaved edits are still here."), buttons: [
+        bar.show(DiskChangeNotice.text(name: doc.displayName, dirty: doc.isDirty, formatChanged: diskFormatChanged), buttons: [
             (String(localized: "Reload"), { [weak self] in self?.reloadFromDisk() }),
             (String(localized: "Keep Mine"), { [weak self] in self?.keepMineOverDisk() }),
         ])
@@ -234,6 +234,7 @@ extension EditorWindowController {
 
     func hideDiskBar() {
         diskBar?.isHidden = true
+        diskFormatChanged = false
     }
 
     /// Keep Mine: the next ⌘S writes this tab's text without asking.
@@ -267,6 +268,14 @@ extension AppDelegate {
     func showCompare(host: EditorWindowController, leftName: String, leftText: String, rightName: String, rightText: String) {
         let c = CompareWindowController(leftName: leftName, leftText: leftText, rightName: rightName, rightText: rightText,
                                         palette: host.palette)
+        showCompare(c, host: host)
+    }
+
+    func showCompare(host: EditorWindowController, leftName: String, rightName: String, prepared: FileCompare.Prepared) {
+        showCompare(CompareWindowController(leftName: leftName, rightName: rightName, prepared: prepared, palette: host.palette), host: host)
+    }
+
+    private func showCompare(_ c: CompareWindowController, host: EditorWindowController) {
         compareWindows.append(c)
         c.onClose = { [weak self] c in self?.compareWindows.removeAll { $0 === c } }
         if let w = c.window {

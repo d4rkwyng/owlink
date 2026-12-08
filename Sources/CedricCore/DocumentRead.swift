@@ -63,4 +63,94 @@ public enum DocumentRead {
         if maybe, !decoded.looksBinary, PlistFile.hasMagic(url) { decoded.looksBinary = true }
         return (decoded, read.stamp)
     }
+
+    /// An encoding's family: what a rewrite can change without the
+    /// user's text meaning something else. An 8-bit guess is one family
+    /// (Latin-1 against Windows-1252 is a different guess, not a rewrite).
+    enum EncodingFamily { case utf8, utf16, eightBit }
+
+    static func family(of encoding: TextEncoding) -> EncodingFamily {
+        switch encoding.base {
+        case .utf8: return .utf8
+        case .utf16LE, .utf16BE: return .utf16
+        default: return .eightBit
+        }
+    }
+
+    /// A tab's file read again for a reload, a revert or a clean restore.
+    /// `formatChanged`: the bytes now on disk are another kind of file than
+    /// the tab shows (another encoding family, or `looksBinary` flipped),
+    /// which an automatic reload leaves to the user (the disk-changed bar).
+    public struct Reread: Sendable {
+        public var decoded: DecodedText
+        public var stamp: DiskStamp?
+        public var formatChanged: Bool
+        public init(decoded: DecodedText, stamp: DiskStamp?, formatChanged: Bool) {
+            self.decoded = decoded
+            self.stamp = stamp
+            self.formatChanged = formatChanged
+        }
+    }
+
+    /// Reads `url` again for a tab that shows it as `encoding`.
+    /// `chosen`: the user picked that encoding for the tab (Reopen with
+    /// Encoding, Keep, a conversion): read as that, always. Otherwise the
+    /// encoding is detected again, as for a fresh open, because the file
+    /// may have been rewritten by another program in another encoding
+    /// (decoding new bytes in the old one gave mojibake shown as a clean
+    /// tab, and the next save wrote it). A guess among the 8-bit
+    /// encodings stays the tab's own while the file is still 8-bit.
+    /// `wasBinary`: the tab shows a file that looked binary.
+    public static func reread(_ url: URL, encoding: TextEncoding?, chosen: Bool, wasBinary: Bool = false,
+                              shareBytes: Bool = false) throws -> Reread {
+        guard let encoding else {
+            let (d, stamp) = try read(url, encoding: nil, shareBytes: shareBytes)
+            return Reread(decoded: d, stamp: stamp, formatChanged: false)
+        }
+        // The file is detected again either way: a picked encoding decides
+        // how the text is read, not whether the file is still the kind of
+        // file the tab shows.
+        let (detected, stamp) = try read(url, encoding: nil, shareBytes: shareBytes)
+        let sameFamily = family(of: detected.encoding) == family(of: encoding)
+        let kindChanged = detected.looksBinary != wasBinary
+        if chosen {
+            // A picked 8-bit encoding over bytes that are also valid UTF-8
+            // is the user's own choice (Reopen with Encoding), not a rewrite.
+            let pickedOverUTF8 = family(of: encoding) == .eightBit && family(of: detected.encoding) == .utf8
+            let changed = kindChanged || !(sameFamily || pickedOverUTF8)
+            if changed { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
+            let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
+            return Reread(decoded: d, stamp: s, formatChanged: false)
+        }
+        let changed = !sameFamily || kindChanged
+        if sameFamily, family(of: encoding) == .eightBit {
+            // Still 8-bit: keep the tab's guess (the file's own text may
+            // have changed what a guess would pick).
+            let (d, stamp) = try read(url, encoding: encoding, shareBytes: shareBytes)
+            return Reread(decoded: d, stamp: stamp, formatChanged: kindChanged)
+        }
+        return Reread(decoded: detected, stamp: stamp, formatChanged: changed)
+    }
+
+    /// Whether a restored tab keeps "the user picked this encoding".
+    /// Compared by base: a file that gained or lost a UTF-8 BOM is read as
+    /// it is now (`read`), and is still the encoding the user picked.
+    public static func keepsPick(stored: TextEncoding, now: TextEncoding) -> Bool {
+        stored.base == now.base
+    }
+}
+
+/// The Changed on disk bar's text. A clean tab has no unsaved edits to
+/// promise: its file became another kind (another encoding family, or
+/// binary where it was text, or the reverse) and Reload takes it.
+public enum DiskChangeNotice {
+    public static func text(name: String, dirty: Bool, formatChanged: Bool) -> String {
+        if !dirty, formatChanged {
+            return String(localized: "“\(name)” changed on disk and is now a different kind of file.")
+        }
+        // The unsaved-edits sentence only where there are unsaved edits (a
+        // clean tab whose file could not be read again has none).
+        if !dirty { return String(localized: "“\(name)” changed on disk.") }
+        return String(localized: "“\(name)” changed on disk. Your unsaved edits are still here.")
+    }
 }

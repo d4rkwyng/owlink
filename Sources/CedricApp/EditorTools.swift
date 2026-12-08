@@ -241,23 +241,40 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     /// The tab's text against a file on disk, read as the editor would open it.
+    /// The file is read and diffed off the main thread (astra-583: a large
+    /// file blocked every window); the tab's subtitle says so meanwhile.
     func compare(_ tab: EditorWindowController, withFileAt url: URL) {
-        let decoded: DecodedText
-        do {
-            decoded = try EditorDocument.read(url, forOpen: true).0
-        } catch {
-            tab.showError(error)
-            return
+        // Keyed by the document's id, which never repeats, not the tab's address.
+        let key = tab.doc.id
+        let reading = String(localized: "Reading “\(url.lastPathComponent)” to compare…")
+        let ticket = compareJobs.begin(key: key, subtitle: tab.window?.subtitle ?? "", reading: reading)
+        tab.window?.subtitle = reading
+        let name = url.lastPathComponent
+        let app = WeakRef(self), tabRef = WeakRef(tab)
+        let registry = compareJobs
+        let job = FileCompare.prepareInBackground(leftText: tab.text, read: {
+            try EditorDocument.read(url, forOpen: true).0
+        }) { outcome in
+            MainActor.assumeIsolated {
+                guard let tab = tabRef.value else { _ = registry.finish(ticket, current: ""); return }
+                // Put the subtitle back only if it still reads this compare's
+                // own text (Follow may have taken it over meanwhile).
+                let before = registry.finish(ticket, current: tab.window?.subtitle ?? "")
+                if let before { tab.window?.subtitle = before }
+                switch outcome {
+                case .failed(let error): tab.showError(error)
+                case .cancelled: break
+                case .binary:
+                    let a = NSAlert()
+                    a.messageText = String(localized: "“\(name)” is a binary file.")
+                    a.informativeText = String(localized: "Only text files can be compared.")
+                    if let w = tab.window { a.beginSheetModal(for: w) } else { a.runModal() }
+                case .ready(let prepared):
+                    app.value?.showCompare(host: tab, leftName: tab.doc.displayName, rightName: name, prepared: prepared)
+                }
+            }
         }
-        guard !decoded.looksBinary else {
-            let a = NSAlert()
-            a.messageText = String(localized: "“\(url.lastPathComponent)” is a binary file.")
-            a.informativeText = String(localized: "Only text files can be compared.")
-            if let w = tab.window { a.beginSheetModal(for: w) } else { a.runModal() }
-            return
-        }
-        showCompare(host: tab, leftName: tab.doc.displayName, leftText: tab.text,
-                    rightName: url.lastPathComponent, rightText: decoded.text)
+        compareJobs.attach(job, to: ticket)
     }
 
     func showCompare(_ left: EditorWindowController, _ right: EditorWindowController) {
