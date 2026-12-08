@@ -145,7 +145,9 @@ import Testing
 
     /// The save is the harm (HK-47): a tab reloads a file another program
     /// rewrote in another encoding, and is saved with no edit. The bytes on
-    /// disk must be the new file's bytes, in the new encoding.
+    /// disk must be the new file's bytes, in the new encoding. (GUARD: the
+    /// no-edit round trip is lossless even on the old code; the harm shows
+    /// once the text is edited, see the next test.)
     @Test func saveAfterReloadWritesTheNewFilesBytes() throws {
         let url = try temp(utf16LE("hi\n"))
         defer { try? FileManager.default.removeItem(at: url) }
@@ -159,17 +161,17 @@ import Testing
         #expect(saved == newBytes)
     }
 
-    /// The same, from a guessed 8-bit tab and a file fixed to UTF-8 with a
-    /// non-ASCII letter, then one more edit: valid UTF-8 end to end.
+    /// From a guessed 8-bit tab and a file fixed to UTF-8 with a non-ASCII
+    /// letter, then one more edit: valid UTF-8 end to end (not Latin-1 mixed in).
     @Test func saveAfterReloadAndEditStaysOneEncoding() throws {
         let url = try temp(Array("caf".utf8) + [0xE9, 0x0A, 0x93, 0x0A])
         defer { try? FileManager.default.removeItem(at: url) }
         let (first, _) = try DocumentRead.read(url)
         try Data("café\n".utf8).write(to: url)
         let d = try DocumentRead.reread(url, encoding: first.encoding, chosen: false).decoded
-        let saved = try #require(TextCodec.encodeDocument(d.text, encoding: d.encoding, lineEnding: d.lineEnding,
+        let saved = try #require(TextCodec.encodeDocument(d.text + "é", encoding: d.encoding, lineEnding: d.lineEnding,
                                                           lineBreaks: d.mixedLineEndings ? d.lineBreaks : nil))
-        #expect(saved == Data("café\n".utf8))
+        #expect(saved == Data("café\né".utf8))
     }
 
     /// GUARD: a file that was not rewritten saves back byte for byte.
