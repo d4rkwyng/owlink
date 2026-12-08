@@ -738,7 +738,7 @@ public final class SessionStore: @unchecked Sendable {
                 // tab follows it to the copy (never the original file). The
                 // stamps were the original's.
                 if let p = paths[id], let old = s.windows[w].tabs[t].path, old != p {
-                    s.windows[w].tabs[t].path = p
+                    s.windows[w].tabs[t].path = p.isEmpty ? nil : p
                     s.windows[w].tabs[t].fileModified = nil
                     s.windows[w].tabs[t].fileSize = nil
                     s.windows[w].tabs[t].fileID = nil
@@ -792,7 +792,7 @@ public final class SessionStore: @unchecked Sendable {
     static func followingSaveAs(_ tab: SessionTab, journaledPath: String?) -> SessionTab {
         guard let p = journaledPath, let old = tab.path, old != p else { return tab }
         var t = tab
-        t.path = p
+        t.path = p.isEmpty ? nil : p
         t.fileModified = nil
         t.fileSize = nil
         t.fileID = nil
@@ -941,20 +941,44 @@ public final class SessionStore: @unchecked Sendable {
         // Journaled before the buffer exists, so a buffer is never on
         // disk unnamed by both the session and the journal, nor written
         // for a reopened tab the session still lists as closed.
+        let priorPath = pendingPaths[id]
         try journal(id, reopened: open, path: path)
-        try writeDurably(Data(text.utf8), to: bufferURL(id))
+        do {
+            try writeDurably(Data(text.utf8), to: bufferURL(id))
+        } catch {
+            // The text never reached the buffer: the journal must not name
+            // this path for whatever buffer is there still (astra-588).
+            unjournalPath(id, restoring: priorPath)
+            throw error
+        }
         if let sequence { writtenSequence[id] = max(writtenSequence[id] ?? Int.min, sequence) }
     }
 
     /// File › Reopen Closed Tab brought `id` back: journaled at once, so
     /// it reopens after a crash even if nothing is written for it before
     /// the next commit (its closing date could expire it meanwhile).
-    public func noteReopened(_ id: UUID) throws {
+    /// `detached`: the draft came back untitled because its file is open in
+    /// another tab; the journal says so (an empty path), so a replay never
+    /// points two tabs at one file (astra-594).
+    public func noteReopened(_ id: UUID, detached: Bool = false) throws {
         lock.lock(); defer { lock.unlock() }
         guard committedClosed.contains(id), journalStale || !pendingReopened.contains(id) else { return }
         try ensureDirectory()
         try injectedFailure()
-        try journal(id, reopened: true, path: nil)
+        try journal(id, reopened: true, path: detached ? "" : nil)
+    }
+
+    /// Puts `id`'s journaled path back to `prior` after a write the journal
+    /// was written for failed. Best effort: if this write fails too, the
+    /// journal stays as it was.
+    private func unjournalPath(_ id: UUID, restoring prior: String?) {
+        guard pendingPaths[id] != prior else { return }
+        var paths = pendingPaths
+        paths[id] = prior
+        let main = hold == nil || journalAbsentAtLaunch
+        guard let data = try? encodeJournal(pending, reopened: pendingReopened, paths: paths, numbered: hold == nil),
+              (try? writeDurably(data, to: main ? journalFile : heldJournalFile)) != nil else { return }
+        pendingPaths = paths
     }
 
     private func journal(_ id: UUID, reopened: Bool, path: String?) throws {

@@ -118,16 +118,26 @@ extension AppDelegate {
         if let kept = closedTexts[st.id] {
             text = kept
         } else if st.hasBuffer {
-            switch store.readBufferResult(st.id) {
-            case .text(let t): text = t; onDisk = true; store.releaseBuffer(st.id)
-            case .missing: store.releaseBuffer(st.id)
-            case .unreadable(let why):
+            let read = store.readBufferResult(st.id)
+            switch ClosedTabRestore.action(forBufferRead: read) {
+            case .reopen(let t): text = t; onDisk = true; store.releaseBuffer(st.id)
+            case .holdAndKeepEntry(let why):
+                // Missing or unreadable: held and the entry kept, so a prune never
+                // deletes the buffer if it comes back (astra-287).
                 store.holdBuffer(st.id)
                 closedTabsPassedOver.insert(st.id)
                 let name = st.untitledName ?? st.path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "Untitled")
                 let older = closedTabs.contains { !closedTabsPassedOver.contains($0.id) }
                     ? " " + String(localized: "Reopen Closed Tab again brings back the tab closed before it.") : ""
-                noteRecoveryProblem(String(localized: "Owlink couldn’t read the unsaved text of “\(name)” (\(why)), so it didn’t reopen it. It is kept as \(store.bufferURL(st.id).path) and stays in File › Reopen Closed Tab.") + older)
+                noteRecoveryProblem(String(localized: "Owlink couldn’t read the unsaved text of “\(name)” (\(why)), so it didn’t reopen it. It is kept as \(store.bufferURL(st.id).path) and stays in File › Reopen Closed Tab.") + older,
+                                   buttons: read == .missing ? [(String(localized: "Remove from Reopen list"), { [weak self] in
+                                       // Only this entry leaves the list; no buffer file is touched, nothing expires (astra-614).
+                                       guard let self else { return }
+                                       self.closedTabs = ClosedTabRestore.removeEntry(st.id, from: self.closedTabs).remaining
+                                       self.closedTabsPassedOver.remove(st.id)
+                                       self.dropClosedText(st.id)
+                                       self.saveSession()
+                                   })] : [])
                 NSSound.beep()
                 return
             }
@@ -187,10 +197,10 @@ extension AppDelegate {
         // If that write fails, the last commit still lists it closed under
         // its old date until a commit works: the tab says so, with Save As.
         if sessionSaving {
-            let store = self.store, id = st.id
+            let store = self.store, id = st.id, detached = url == nil && st.path != nil
             var failure: Error?
             sessionQueue.sync {
-                do { try store.noteReopened(id) } catch { failure = error }
+                do { try store.noteReopened(id, detached: detached) } catch { failure = error }
             }
             if let failure {
                 FileHandle.standardError.write(Data("session: reopened tab not journaled: \(failure)\n".utf8))
