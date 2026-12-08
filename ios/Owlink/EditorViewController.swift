@@ -302,7 +302,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         setUpNavigation()
         colorizer = SyntaxColorizer(textView: textView, language: document.language.language)
         colorizer.lineIndex = { [weak self] in self?.lineIndex ?? LineIndex() }
-        document.currentText = { [weak self] in self?.textView.text ?? "" }
+        document.currentText = { [weak self] in self?.textView.text }
         document.onReload = { [weak self] in self?.loadText() }
         document.onExternalChange = { [weak self] in self?.externalChange() }
         document.onSaveHeldForConflict = { [weak self] in self?.saveHeldForConflict() }

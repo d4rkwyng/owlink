@@ -74,8 +74,9 @@ final class TextDocument: UIDocument {
     private var revertChosen = false
     /// Keep Mine / Use Theirs is being asked.
     private(set) var externalChangePending = false
-    /// Set by the editor: returns its current text before a save.
-    var currentText: (() -> String)?
+    /// Set by the editor: returns its current text before a save, or nil once the editor is gone
+    /// (the document then writes its own `text`, never an empty file).
+    var currentText: (() -> String?)?
     private(set) var firstUnsavedEdit: Date?
     /// Called on the main queue when `hasUnsavedChanges` may have changed
     /// (an edit, a save, a revert): the editor's "Edited" mark.
