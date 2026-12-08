@@ -1235,14 +1235,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             if doc.encodingGuessed { keepGuessedEncoding() }
             return
         }
-        enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
-        if !TextCodec.canEncode(textView.string, as: enc) {
+        if !FollowConversion.stopsFollow(text: textView.string, converting: enc) {
             let a = NSAlert()
             a.messageText = String(localized: "Some characters can’t be represented in \(enc.displayName).")
             a.informativeText = String(localized: "Keep the current encoding, or remove those characters first.")
             a.beginSheetModal(for: window!)
             return
         }
+        // Only an accepted conversion ends Follow: a refused one changed nothing.
+        enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
         doc.encoding = enc
         doc.encodingGuessed = false
         markConverted()

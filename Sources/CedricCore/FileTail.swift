@@ -574,3 +574,13 @@ public struct FollowBasis: Equatable, Sendable {
         self.url = url; self.encoding = encoding; self.editable = editable
     }
 }
+
+/// Save as Encoding on a followed tab: whether the conversion goes ahead,
+/// and so whether Follow's "the encoding was changed" stop applies. A refused
+/// conversion changes nothing, so it must stop nothing.
+public enum FollowConversion {
+    /// True when the conversion is accepted (the text survives `encoding`).
+    public static func stopsFollow(text: String, converting encoding: TextEncoding) -> Bool {
+        TextCodec.canEncode(text, as: encoding)
+    }
+}
