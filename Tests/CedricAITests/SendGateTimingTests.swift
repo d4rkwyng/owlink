@@ -152,9 +152,7 @@ import CedricCore
     }
 
     @Test func grammarGateReadsTheCurrentLanguageNotTheOneCapturedAtStart() async throws {
-        let (defaults, suite) = TestDefaults.make("cedric-tests-")
-        defer { TestDefaults.remove(suite) }
-        let send = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults).automaticSend
+        let send = AutomaticSend()
         send.setGrammarProseOn { true }
         let doc = UUID()
         let kind = Switch()   // on: the file is still a type grammar may check
@@ -170,13 +168,11 @@ import CedricCore
     }
 
     @Test func guardGrammarGateWithAnUnchangedFileStillAllows() {
-        let (defaults, suite) = TestDefaults.make("cedric-tests-")
-        defer { TestDefaults.remove(suite) }
-        let send = OwlCoordinator(registry: OwlProviderRegistry(), defaults: defaults).automaticSend
+        let send = AutomaticSend()
         send.setGrammarProseOn { true }
         let doc = UUID()
         #expect(send.sendGate(userAsked: false, document: doc, fileAllows: { true })?() == true)
         #expect(send.sendGate(userAsked: false, document: doc)?() == true, "no live check given: as before")
-        #expect(send.sendGate(userAsked: true, document: doc, fileAllows: { false }) == nil as (@Sendable () -> Bool)?, "asked for: never gated")
+        #expect(send.sendGate(userAsked: true, document: doc, fileAllows: { false }) == nil, "asked for: never gated")
     }
 }
