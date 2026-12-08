@@ -54,6 +54,81 @@ import Testing
         #expect(r.decoded.encoding == .utf16LE)
     }
 
+    func utf16BE(_ s: String) -> [UInt8] {
+        [0xFE, 0xFF] + s.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }
+    }
+
+    /// FIX (astra-742): a tab reopened as UTF-16 LE; another program
+    /// rewrites the file as UTF-16 BE with its BOM (FE FF), same text. The
+    /// picked byte order read the bytes swapped and a clean reload took
+    /// the mojibake silently: the reread must ask (the bar), and what it
+    /// read must be the file's text.
+    @Test func chosenLEPickRewrittenAsBEWithBOM() throws {
+        let url = try temp(utf16LE("héllo\n"))
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(utf16BE("héllo\n")).write(to: url)
+        let r = try DocumentRead.reread(url, encoding: .utf16LE, chosen: true)
+        #expect(r.formatChanged, "picked UTF-16 LE, file now UTF-16 BE with a BOM: the bar, not a silent reload")
+        #expect(r.decoded.text == "héllo\n", "the file's text, not its bytes swapped")
+    }
+
+    /// FIX (astra-742, mirror): picked UTF-16 BE, rewritten as LE (FF FE).
+    @Test func chosenBEPickRewrittenAsLEWithBOM() throws {
+        let url = try temp(utf16BE("héllo\n"))
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(utf16LE("héllo\n")).write(to: url)
+        let r = try DocumentRead.reread(url, encoding: .utf16BE, chosen: true)
+        #expect(r.formatChanged, "picked UTF-16 BE, file now UTF-16 LE with a BOM: the bar, not a silent reload")
+        #expect(r.decoded.text == "héllo\n", "the file's text, not its bytes swapped")
+    }
+
+    /// GUARD: picked BE, rewritten in the same byte order: silent, as LE.
+    @Test func chosenBEStaysSilentOnSameOrderRewrite() throws {
+        let url = try temp(utf16BE("hi\n"))
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(utf16BE("hello wörld\n")).write(to: url)
+        let r = try DocumentRead.reread(url, encoding: .utf16BE, chosen: true)
+        #expect(!r.formatChanged)
+        #expect(r.decoded.text == "hello wörld\n")
+        #expect(r.decoded.encoding == .utf16BE)
+    }
+
+    /// GUARD (#158): a picked UTF-8 tab whose file gains a BOM reloads
+    /// silently as UTF-8 (with the BOM), no bar.
+    @Test func chosenUTF8PickKeptWhenBOMAdded() throws {
+        let url = try temp(Array("café\n".utf8))
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data([0xEF, 0xBB, 0xBF] + Array("café\n".utf8)).write(to: url)
+        let r = try DocumentRead.reread(url, encoding: .utf8, chosen: true)
+        #expect(!r.formatChanged)
+        #expect(r.decoded.text == "café\n")
+        #expect(r.decoded.encoding == .utf8BOM)
+    }
+
+    /// GUARD: a UTF-16 BE tab the user did not pick re-detects: the file
+    /// rewritten as LE with a BOM reads as LE, silently.
+    @Test func unchosenUTF16TabRedetectsByteOrder() throws {
+        let url = try temp(utf16BE("héllo\n"))
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(utf16LE("héllo\n")).write(to: url)
+        let r = try DocumentRead.reread(url, encoding: .utf16BE, chosen: false)
+        #expect(!r.formatChanged)
+        #expect(r.decoded.text == "héllo\n")
+        #expect(r.decoded.encoding == .utf16LE)
+    }
+
+    /// GUARD: picked BE over a BOM-less file the heuristic calls LE (the
+    /// user overrode a guess): no BOM says otherwise, so no bar.
+    @Test func chosenBEOverBOMlessLEGuessStaysSilent() throws {
+        let bytes = Array(utf16LE("hello\n").dropFirst(2))
+        let url = try temp(bytes)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(TextCodec.detectEncoding(Data(bytes)) == .utf16LENoBOM, "precondition: the heuristic says LE")
+        let r = try DocumentRead.reread(url, encoding: .utf16BE, chosen: true)
+        #expect(!r.formatChanged)
+        #expect(r.decoded.encoding == .utf16BENoBOM)
+    }
+
     /// GUARD: a picked 8-bit encoding over bytes that are also valid UTF-8
     /// (the user reopened it that way on purpose) is not a rewrite.
     @Test func chosenEightBitOverUTF8BytesStaysSilent() throws {
