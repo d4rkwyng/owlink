@@ -179,7 +179,9 @@ enum OwlCheck {
     /// plain keys the first responder. With no key window (locked screen)
     /// the menu can't route a key equivalent, so the check performs the
     /// menu item that matches it, on the first of the window's responder
-    /// chain or the app delegate that handles it.
+    /// chain or the app delegate that handles it. ⇧⌘ always takes that menu
+    /// path: a synthesized ⇧⌘Z reaches the responder as plain ⌘Z (undo) in the
+    /// macOS 15 VM, so redo would never run.
     static func key(_ w: NSWindow, _ chars: String, code: UInt16, _ mods: NSEvent.ModifierFlags) {
         for t in [NSEvent.EventType.keyDown, .keyUp] {
             guard let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -187,7 +189,7 @@ enum OwlCheck {
                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { continue }
             if t == .keyDown, !mods.contains(.command) {
                 w.sendEvent(e)
-            } else if t == .keyDown, NSApp.keyWindow == nil {
+            } else if t == .keyDown, NSApp.keyWindow == nil || mods == [.command, .shift] {
                 guard let item = menuItem(NSApp.mainMenu, chars, mods), let action = item.action else {
                     check(false, "menu item for ⌘\(chars)"); continue
                 }
