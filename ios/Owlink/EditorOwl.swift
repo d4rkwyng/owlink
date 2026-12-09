@@ -91,6 +91,16 @@ final class EditorOwl {
         }
     }
 
+    /// The document is large (very long line or size) and the owl is paused for speed: the pending rules
+    /// pass, an automatic AI request under way and the hints already shown are dropped, and nothing new is
+    /// scheduled. A request the user asked for is not cancelled.
+    func pauseForLargeDocument() {
+        task?.cancel()
+        task = nil
+        if aiTaskIsAutomatic { aiTask?.cancel(); aiTask = nil; aiTaskIsAutomatic = false }
+        if !hints.isEmpty { hints = []; current = 0; onChange?() }
+    }
+
     /// "Check with Cedric": the AI engine now, whatever the interval.
     func askAI(_ snap: @escaping () -> Snapshot, quiet: Bool = false) {
         aiTask?.cancel()
