@@ -684,7 +684,11 @@ enum OwlChatCheck {
                 // What a title-bar drag ends with (a real drag can't be
                 // posted in process: the window server moves the window).
                 let f = chat.panel.frame
-                let to = NSPoint(x: f.minX - 40, y: f.minY + 30)
+                // Kept inside the screen's visible frame: AppKit clamps a panel
+                // dragged off it, which made the old target unreachable on a 900pt screen.
+                let vf = (chat.panel.screen ?? NSScreen.main)?.visibleFrame ?? f
+                let to = NSPoint(x: min(max(f.minX - 40, vf.minX), vf.maxX - f.width),
+                                 y: min(max(f.minY + 30, vf.minY), vf.maxY - f.height))
                 chat.panel.setFrameOrigin(to)
                 after(0.1) {
                     check(chat.movedByUser, "moving the panel counts as the user's place")
