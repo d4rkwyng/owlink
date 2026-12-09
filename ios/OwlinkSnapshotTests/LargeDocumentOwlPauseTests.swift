@@ -28,6 +28,36 @@ final class LargeDocumentOwlPauseTests: XCTestCase {
         func bump() { lock.withLock { n += 1 } }
     }
 
+    private final class Latch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _arrived = false, _released = false
+        var arrived: Bool { lock.withLock { _arrived } }
+        var released: Bool { lock.withLock { _released } }
+        func arrive() { lock.withLock { _arrived = true } }
+        func release() { lock.withLock { _released = true } }
+    }
+
+    private final class GateResult: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _gate: Bool?
+        var gate: Bool? { lock.withLock { _gate } }
+        var finished: Bool { gate != nil }
+        func set(_ g: Bool) { lock.withLock { _gate = g } }
+    }
+
+    /// Waits at a latch (ignoring cancellation, like a slow server), then asks the send gate as the POST would.
+    private struct LatchedProvider: OwlHintProvider {
+        let latch: Latch
+        let result: GateResult
+        var name: String { "latched" }
+        func hints(for context: OwlContext) async -> [OwlHint] {
+            latch.arrive()
+            while !latch.released { try? await Task.sleep(nanoseconds: 20_000_000) }
+            result.set(SendGate.allowed())
+            return []
+        }
+    }
+
     private struct CountingProvider: OwlHintProvider {
         let counter: Counter
         var name: String { "counting" }
@@ -58,7 +88,7 @@ final class LargeDocumentOwlPauseTests: XCTestCase {
     }
 
     private func automaticAI(in d: UserDefaults) {
-        LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: true).save(to: d)
+        LocalAISettings(enabled: true, backend: .ollama, model: "m", minInterval: 0, automaticChecks: true).save(to: d)
         LocalAISettings.recordServerConsent(in: d)
     }
 
@@ -97,9 +127,60 @@ final class LargeDocumentOwlPauseTests: XCTestCase {
         let counter = Counter()
         let e = try editor(longLine: 5_000, writingMode: false, defaults: d, counter: counter)
         XCTAssertNil(e.writingLargeReason)
-        edit(e)
-        await wait("the automatic AI request goes out", { counter.count == 1 })
+        await wait("the request scheduled when the document loaded goes out", { counter.count == 1 })
+        let before = counter.count
+        edit(e)   // a new edit, after the load-time request
+        await wait("the edit schedules a NEW automatic request", { counter.count == before + 1 })
         await wait("the offline rules run", { !e.owl.hints.isEmpty })
+        e.owl.cancel()
+    }
+
+    /// Replacing the whole text with a document that is not large (a reload) turns the automatic owl back on.
+    func testReplacingTheTextOutOfLargeModeTurnsTheAutomaticOwlBackOn() async throws {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        automaticAI(in: d)
+        let counter = Counter()
+        let e = try editor(longLine: 30_000, writingMode: false, defaults: d, counter: counter)
+        XCTAssertEqual(e.writingLargeReason, .longLine)
+        edit(e)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(counter.count, 0, "paused while large")
+        try e.document.load(fromContents: Data(text(longLine: 5_000).utf8), ofType: nil)
+        e.document.onReload?()   // the text is replaced (reload from disk)
+        XCTAssertNil(e.writingLargeReason, "the new text is not large")
+        await wait("the owl is scheduled again after the replace", { counter.count == 1 })
+        e.owl.cancel()
+    }
+
+    /// An automatic request already under way when the document turns large must not post, even when the
+    /// engine does not honour cancellation: its send gate reads the live large-mode state.
+    func testAutomaticRequestHeldPastItsStartDoesNotPostOnceTheDocumentTurnsLarge() async throws {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        automaticAI(in: d)
+        let latch = Latch()
+        let result = GateResult()
+        let url = folder.appendingPathComponent("notes.md")
+        let body = text(longLine: 1_000)
+        try Data(body.utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        try doc.load(fromContents: Data(body.utf8), ofType: nil)
+        let e = EditorViewController(document: doc, readModeOnOpen: false)
+        e.owl.defaults = d
+        e.owl.providerOverride = { _ in LatchedProvider(latch: latch, result: result) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: e)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        await wait("the automatic request is under way, held at the latch", { latch.arrived })
+        // The document turns large: a pasted 30,000-character line.
+        let ns = e.textView.textStorage
+        ns.replaceCharacters(in: NSRange(location: ns.length, length: 0), with: String(repeating: "word ", count: 6_000))
+        XCTAssertEqual(e.writingLargeReason, .longLine)
+        edit(e)
+        latch.release()
+        await wait("the held request finished", { result.finished })
+        XCTAssertEqual(result.gate, false, "the send gate refuses once the document is large")
         e.owl.cancel()
     }
 
