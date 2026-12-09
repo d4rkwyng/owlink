@@ -73,6 +73,13 @@ CEDRIC_SESSION_DIR="$WORK/session-chat" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SA
 CEDRIC_OPEN="$WORK/Sum.swift" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_CHAT=1 CEDRIC_OWL_TOOLS=1 \
 CEDRIC_AI=1 CEDRIC_AI_FAKE=0.3 CEDRIC_OWL_CHAT_FAKE_DELAY=0.12 CEDRIC_AI_AUTO=0 CEDRIC_AI_DEFAULTS="$SUITE" \
 CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/chat" CEDRIC_OWL_CHECK_CHAT=1 "$BIN" || status=1
+# A buffer replaced under Ask Cedric (OwlReloadCheck.swift): a card goes on a
+# reload (clean tab, one undo step), and an Ask in flight drops its proposals.
+printf 'func total(_ items: [Int]) -> Int {\n    var t = 0\n    for i in items { t += i }\n    return t\n}\n' > "$WORK/Reload.swift"
+CEDRIC_SESSION_DIR="$WORK/session-reload" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 \
+CEDRIC_OPEN="$WORK/Reload.swift" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_CHAT=1 CEDRIC_OWL_TOOLS=1 \
+CEDRIC_AI=1 CEDRIC_AI_FAKE=0.3 CEDRIC_OWL_CHAT_FAKE_DELAY=0.12 CEDRIC_AI_AUTO=0 CEDRIC_AI_DEFAULTS="$SUITE" \
+CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/reload" CEDRIC_OWL_CHECK_CHAT=reload "$BIN" || status=1
 # Ask Cedric's default follows the engine: off with none ready
 # (CEDRIC_ASK_ENGINE=0; the owl offers to set one up), on with one (the
 # fake), where the owl's first item is Ask about this file… and the
