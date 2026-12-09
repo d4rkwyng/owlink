@@ -41,6 +41,9 @@ jobs:
           perl -v | head -2
           Scripts/ci/silence-watchdog-selftest.sh
 
+      - name: ios-test connect-retry self-test (Scripts/ci)
+        run: Scripts/ci/ios-connect-retry-selftest.sh
+
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
 
@@ -184,7 +187,7 @@ jobs:
     # SDK) lacks. Xcode 27.2 (iOS 27.2 SDK and simulator) matches the fleet
     # Mac Studio (actions/runner-images, xcode-27 readme).
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 70   # was 60: the Tests step may now run a connect retry
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -256,26 +259,17 @@ jobs:
       # result-bundle upload below still run. The raw log is kept as an artifact.
       # Healthy runs of this step took 18-29 min (2026-12-03); the steps before
       # it about 9-15 min, so the job limit is 60.
+      # The xcodebuild command (flags, watchdog) now lives in
+      # Scripts/ci/ios-test-run.sh, unchanged. Scripts/ci/ios-connect-retry.sh
+      # runs it for all three bundles and, ONLY when the log says "The test
+      # runner hung before establishing connection" with no test failure, no
+      # watchdog kill and no build error (tools-07), reboots the simulator and
+      # reruns just the bundles that never completed, once. The retry's
+      # result is build/ios-tests-retry.xcresult/.log. Anything else fails
+      # exactly as before. Decision rule: Scripts/ci/ios-connect-retry.py.
       - name: Tests (OwlinkCoreTests, OwlinkAITests and OwlinkSnapshotTests)
-        timeout-minutes: 40
-        run: |
-          set -o pipefail
-          Scripts/ci/silence-watchdog.sh \
-            --first-test-limit 1200 \
-            --evidence-dir build/ios-watchdog \
-            --evidence-cmd Scripts/ci/ios-sim-evidence.sh \
-            600 -- \
-          xcodebuild test-without-building \
-            -project ios/Owlink.xcodeproj -scheme Owlink \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
-            -derivedDataPath build/dd \
-            -resultBundlePath build/ios-tests.xcresult \
-            -only-testing:OwlinkCoreTests -only-testing:OwlinkAITests -only-testing:OwlinkSnapshotTests \
-            -retry-tests-on-failure -test-iterations 3 \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 420 \
-            -maximum-test-execution-time-allowance 420 \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/ios-tests.log
+        timeout-minutes: 50   # was 40: room for the one connect retry (a single bundle plus a simulator boot)
+        run: Scripts/ci/ios-connect-retry.sh
 
       # Retries keep one slow runner from failing the job, but a test that
       # needed one is still a flake. List them as warnings and in the job
@@ -283,11 +277,16 @@ jobs:
       - name: List tests that needed a retry
         if: always()
         run: |
-          [ -d build/ios-tests.xcresult ] || { echo "no result bundle"; exit 0; }
-          xcrun xcresulttool get test-results tests --path build/ios-tests.xcresult > build/ios-tests.json || exit 0
+          # the first run's bundle and, after a connect retry (tools-07), the retry's
+          found=0
+          for n in ios-tests ios-tests-retry; do
+            [ -d "build/$n.xcresult" ] || continue
+            found=1
+            xcrun xcresulttool get test-results tests --path "build/$n.xcresult" > "build/$n.json" || rm -f "build/$n.json"
+          done
+          [ "$found" = 1 ] || { echo "no result bundle"; exit 0; }
           python3 - <<'PY'
-          import json, os
-          data = json.load(open("build/ios-tests.json"))
+          import glob, json, os
           retried = []
           def walk(node, path):
               kind = node.get("nodeType")
@@ -299,8 +298,9 @@ jobs:
                   return
               for child in node.get("children", []):
                   walk(child, path + "/" + name if kind in ("Unit test bundle", "UI test bundle", "Test Suite") else path)
-          for node in data.get("testNodes", []):
-              walk(node, "")
+          for jf in sorted(glob.glob("build/ios-tests*.json")):
+              for node in json.load(open(jf)).get("testNodes", []):
+                  walk(node, "")
           lines = [f"- `{p.lstrip('/')}`: {n} runs, final {r}" for p, n, r in retried]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write(f"### Tests that needed a retry: {len(retried)}\n" + ("\n".join(lines) or "none") + "\n")
@@ -316,6 +316,8 @@ jobs:
           path: |
             build/ios-tests.xcresult
             build/ios-tests.log
+            build/ios-tests-retry.xcresult
+            build/ios-tests-retry.log
           retention-days: 7
           if-no-files-found: ignore
 

@@ -98,7 +98,12 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
                  range: r.range, replacement: r.replacement)
         }
         tidyHints(c, facts: facts, text: text, lines: lines) { hint($0, $1, $2, $3, range: $4, replacement: $5) }
-        if Self.mayTidyWhitespace(c), ec?.trimTrailingWhitespace != false, let r = trailing(text, lines: lines, markdown: c.language == "markdown",
+        // A window of a longer file that doesn't end in "\n" was cut mid-line
+        // (the 8 KB cap): its last line is not a whole line, so its trailing
+        // spaces may be the middle of one. Not offered a trim there.
+        let cutLast = !(facts.isWholeDocument && c.isWholeDocument) && text.length > 0 && text.character(at: text.length - 1) != 10
+        if Self.mayTidyWhitespace(c), ec?.trimTrailingWhitespace != false,
+           let r = trailing(text, lines: lines, markdown: c.language == "markdown", dropLast: cutLast,
                                                          keep: c.language == Language.powershell.rawValue ? Self.powerShellHereStrings(text) : []) {
             hint(Self.trailingID, .fix, String(localized: "\(r.count) lines end in spaces. Trim?"),
                  String(localized: "Removes spaces and tabs at the ends of lines."), range: r.range, replacement: r.replacement)
@@ -338,9 +343,9 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
     /// same paragraph are a hard line break, so those stay.
     /// Lines starting inside a `keep` range (a PowerShell here-string's
     /// body) are left as they are.
-    func trailing(_ s: NSString, lines: [NSRange], markdown: Bool = false, keep: [NSRange] = []) -> Rewrite? {
+    func trailing(_ s: NSString, lines: [NSRange], markdown: Bool = false, dropLast: Bool = false, keep: [NSRange] = []) -> Rewrite? {
         let ends = Set(lines.map(\.location))
-        let rw = Self.rewrite(s, lines) { r in
+        let rw = Self.rewrite(s, dropLast ? Array(lines.dropLast()) : lines) { r in
             if !keep.isEmpty, keep.contains(where: { NSLocationInRange(r.location, $0) }) { return nil }
             var e = NSMaxRange(r)
             while e > r.location, s.character(at: e - 1) == 32 || s.character(at: e - 1) == 9 { e -= 1 }

@@ -1,0 +1,15 @@
+Test Suite 'All tests' started at 2026-12-08 13:02:45.078.
+Test Suite 'OwlinkSnapshotTests.xctest' started at 2026-12-08 13:02:45.080.
+Test Suite 'AskChunkedReviewTests' started at 2026-12-08 13:02:45.080.
+Test Case '-[OwlinkSnapshotTests.AskChunkedReviewTests testStopBeforeFirstPartShowsStoppedNote]' started (Iteration 1 of 3).
+Test Case '-[OwlinkSnapshotTests.AskChunkedReviewTests testStopBeforeFirstPartShowsStoppedNote]' passed (0.121 seconds).
+Test Case '-[OwlinkSnapshotTests.AskChunkedReviewTests testTypingDotsCycleThroughAllThree]' started (Iteration 1 of 3).
+Test Case '-[OwlinkSnapshotTests.AskChunkedReviewTests testTypingDotsCycleThroughAllThree]' passed (0.002 seconds).
+Test Case '-[OwlinkSnapshotTests.AskChunkedReviewTests testWholeDocumentReviewShowsProgressAndMergedAnswer]' started (Iteration 1 of 3).
+Resolve Package Graph
+
+Test Suite 'WritingModeTests' passed at 2026-12-08 13:11:29.386.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 4.708 (4.716) seconds
+Test Suite 'OwlinkSnapshotTests.xctest' passed at 2026-12-08 13:11:29.386.
+	 Executed 660 tests, with 0 failures (0 unexpected) in 520.152 (524.307) seconds
+Test Suite 'All tests' passed at 2026-12-08 13:11:29.388.

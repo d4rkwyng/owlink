@@ -1,0 +1,16 @@
+
+2026-12-08 13:51:02.802 xcodebuild[12228:36174] [MT] IDETestOperationsObserverDebug: 1653.894 elapsed -- Testing started completed.
+2026-12-08 13:51:02.802 xcodebuild[12228:36174] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-08 13:51:02.802 xcodebuild[12228:36174] [MT] IDETestOperationsObserverDebug: 1653.894 sec, +1653.894 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/owlink/owlink/build/ios-tests.xcresult
+
+Testing failed:
+	xctest (12769) encountered an error (The test runner hung before establishing connection.)
+
+** TEST EXECUTE FAILED **
+
+Resolve Package Graph
+Testing started
+##[error]Process completed with exit code 65.

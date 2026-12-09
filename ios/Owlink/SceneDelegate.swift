@@ -137,10 +137,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The window went away: its documents are no longer open in it.
     func sceneDidDisconnect(_ scene: UIScene) {
-        OpenDocuments.registry.removeAll(window: scene.session.persistentIdentifier)
+        windowGone(sessionID: scene.session.persistentIdentifier)
+    }
+
+    /// What `sceneDidDisconnect` does (a test host has no `UIScene` to hand it).
+    func windowGone(sessionID: String) {
+        // Unsaved typing goes to its recovery copy (and the file, when Save Automatically is on) first.
+        EditorCommandRouting.editor(presentedBy: window?.rootViewController)?.flushForWindowClose()
+        OpenDocuments.registry.removeAll(window: sessionID)
         // Its documents' detached previews go blank (or follow another
         // window that has the document open).
-        DetachedPreviews.editorWindowGone(scene.session.persistentIdentifier)
+        DetachedPreviews.editorWindowGone(sessionID)
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import CedricCore
+import CedricAI
 
 /// Settings opens from every way in, with and without Ask Cedric, and the
 /// back chevron (Close) takes the editor away whatever it shows over itself
@@ -9,6 +10,27 @@ import CedricCore
 /// editor are stand-ins that report what the app's would (the document
 /// browser presenting the editor's navigation controller, a sheet over
 /// it). The real round trips are UI tests (OwlinkUITests).
+/// A server-style engine for the dismissal tests: every turn takes a moment
+/// and ends when cancelled; it counts the requests it was sent.
+private actor DismissProbeEngine: OwlChatEngine {
+    nonisolated let title = "Dismiss probe"
+    nonisolated let scoreKey = "fake"
+    nonisolated let contextBudget = 6_000
+    nonisolated var usesServer: Bool { true }
+    private var turns = 0
+    private var cancelled = false
+
+    func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+              onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+        turns += 1
+        do { try await Task.sleep(for: .milliseconds(60)) } catch { cancelled = true; throw error }
+        return .answer("ok")
+    }
+
+    func turnCount() -> Int { turns }
+    func sawCancel() -> Bool { cancelled }
+}
+
 @MainActor
 final class SettingsAndCloseTests: XCTestCase {
     /// Stands in for a controller in the presentation chain.
@@ -1460,6 +1482,74 @@ final class SettingsAndCloseTests: XCTestCase {
         XCTAssertTrue(editor.askIsOpen)
         editor.askCedric()
         XCTAssertTrue(editor.askModel === first, "a second Ask Cedric replaced the open conversation")
+    }
+
+
+    // MARK: Ask Cedric going away without Done (astra-758)
+
+    /// A long whole-document review on a server engine, running in the
+    /// editor's own Ask model.
+    private func startLongAsk(_ editor: EditorViewController, engine: DismissProbeEngine) async throws -> AskCedricModel {
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        let text = (1...2000).map { "Line \($0): some text in this document" }.joined(separator: "\n")
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 0) }
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        model.refreshScope()
+        model.selectScope(.wholeDocument)
+        model.ask("What does this document say?")
+        let deadline = Date().addingTimeInterval(10)
+        while await engine.turnCount() < 1, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let first = await engine.turnCount()
+        XCTAssertGreaterThanOrEqual(first, 1, "the review never reached the engine")
+        XCTAssertTrue(model.running)
+        return model
+    }
+
+    private func askSheetHost(_ editor: EditorViewController) throws -> UIViewController {
+        // `askSheet` is private and weak; read it the way the tests cannot otherwise.
+        let value = Mirror(reflecting: editor).children.first { $0.label == "askSheet" }?.value
+        return try XCTUnwrap(value as? UIViewController, "no Ask sheet was presented")
+    }
+
+    /// Swiping the sheet down stops what it was doing: the model, the
+    /// engine's request, and the chunks still to come.
+    func testSwipeDismissStopsTheAskModel() async throws {
+        let (_, editor) = editor()
+        let engine = DismissProbeEngine()
+        let model = try await startLongAsk(editor, engine: engine)
+        defer { model.stop() }
+        let host = try askSheetHost(editor)
+        // What UIKit calls after an interactive dismiss.
+        editor.presentationControllerDidDismiss(try XCTUnwrap(host.presentationController))
+        try await Task.sleep(for: .milliseconds(100))
+        let atDismiss = await engine.turnCount()
+        try await Task.sleep(for: .milliseconds(500))
+        let later = await engine.turnCount()
+        let cancelled = await engine.sawCancel()
+        print("astra-758 A: requests at dismissal+100ms \(atDismiss), 500ms later \(later), engine saw cancel \(cancelled), model.running \(model.running)")
+        XCTAssertFalse(model.running, "the swiped-away Ask model is still running")
+        XCTAssertTrue(cancelled, "the engine never saw a cancel after the swipe")
+        XCTAssertEqual(later, atDismiss, "more chunks were sent after the swipe")
+    }
+
+    /// Opening Ask Cedric again after the sheet went away stops the old
+    /// model (without Done) rather than leaving it running unseen.
+    func testAskAgainStopsTheOldModel() async throws {
+        let (_, editor) = editor()
+        let engine = DismissProbeEngine()
+        let old = try await startLongAsk(editor, engine: engine)
+        defer { old.stop() }
+        let host = try askSheetHost(editor)
+        // The sheet's view is gone (viewDidDisappear), nothing else.
+        (host as? AskSheetHost)?.onGone?()
+        editor.askCedric()
+        XCTAssertFalse(editor.askModel === old, "no new model was built")
+        try await Task.sleep(for: .milliseconds(300))
+        let cancelled = await engine.sawCancel()
+        XCTAssertFalse(old.running, "the replaced Ask model is still running")
+        XCTAssertTrue(cancelled, "the engine never saw a cancel for the replaced model")
     }
 
     // MARK: Close
