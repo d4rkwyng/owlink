@@ -9,6 +9,7 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Fixed
+- **iOS: in very long-line documents the owl could still check text automatically, and send it to a configured server, while the app said it was paused. It now pauses as stated.**
 - **iOS: fixing a single curly quote wrapped it in straight quotes instead of replacing it.**
 - **Cedric's "lines end in spaces" fix could remove spaces between words in a long file; it now only trims real line ends.**
 - **On the Mac, when a Cedric tip's text has changed, Fix it now says so instead of doing nothing.**

@@ -19,6 +19,15 @@ final class EditorOwl {
     }
 
     let documentID = UUID()
+
+    /// Whether the document is in large mode (the owl paused for speed). Read by an automatic request's
+    /// gate off the main actor, right before its POST and before a retry, so it is lock-protected.
+    final class LargeModeFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var on = false
+        var isOn: Bool { get { lock.withLock { on } } set { lock.withLock { on = newValue } } }
+    }
+    let largeMode = LargeModeFlag()
     private let rules = RulesHintProvider()
     private(set) var hints: [Shown] = []
     private(set) var current = 0
@@ -72,6 +81,7 @@ final class EditorOwl {
     /// The offline rules, 0.8 s after the last edit; then the AI, if it is
     /// on and automatic, no more often than its interval.
     func schedule(_ snap: @escaping () -> Snapshot) {
+        largeMode.isOn = false
         task?.cancel()
         cancelAutomaticIfNotAllowed()   // every settings change and edit comes through here
         guard AppSettings.owlHints else { if !hints.isEmpty { hints = []; onChange?() }; return }
@@ -91,13 +101,25 @@ final class EditorOwl {
         }
     }
 
+    /// The document is large (very long line or size) and the owl is paused for speed: the pending rules
+    /// pass, an automatic AI request under way and the hints already shown are dropped, and nothing new is
+    /// scheduled. A request the user asked for is not cancelled.
+    func pauseForLargeDocument() {
+        largeMode.isOn = true
+        task?.cancel()
+        task = nil
+        if aiTaskIsAutomatic { aiTask?.cancel(); aiTask = nil; aiTaskIsAutomatic = false }
+        if !hints.isEmpty { hints = []; current = 0; onChange?() }
+    }
+
     /// "Check with Cedric": the AI engine now, whatever the interval.
     func askAI(_ snap: @escaping () -> Snapshot, quiet: Bool = false) {
         aiTask?.cancel()
         aiTaskIsAutomatic = quiet
         // An automatic request carries its gate: asked again before its POST and before a retry.
         let defaults = self.defaults
-        let gate: SendGate.Check? = quiet ? SendGate.Check { Self.automaticAllowed(defaults: defaults) } : nil
+        let largeMode = self.largeMode
+        let gate: SendGate.Check? = quiet ? SendGate.Check { !largeMode.isOn && Self.automaticAllowed(defaults: defaults) } : nil
         // Asked for (Check with Cedric) may load the built-in model; the
         // automatic check only uses one already in memory (0.5.3).
         aiTask = SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
