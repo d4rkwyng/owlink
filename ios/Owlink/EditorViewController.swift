@@ -2488,15 +2488,21 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         guard editableOrSay() else { return }
         guard let fix = owl.fix(in: textView.textStorage.string as NSString),
-              let start = textView.position(from: textView.beginningOfDocument, offset: fix.range.location),
-              let end = textView.position(from: start, offset: fix.range.length),
-              let range = textView.textRange(from: start, to: end) else {
+              fix.range.location >= 0, NSMaxRange(fix.range) <= textView.textStorage.length else {
             toast(String(localized: "The text changed since Cedric looked. Try again in a moment."))
             owl.dismissCurrent()
             return
         }
-        // Through UITextInput, so it is one undoable edit.
-        textView.replace(range, withText: fix.replacement)
+        // Through applyTextEdit (one undo step), not UITextInput's replace: that goes through
+        // shouldChangeTextIn like typing, and a fix of one quote character was auto-wrapped (astra-776).
+        let caret = textView.selectedRange
+        let newLength = (fix.replacement as NSString).length
+        let end = NSMaxRange(fix.range)
+        let moved: Int = caret.location >= end ? caret.location + newLength - fix.range.length
+            : (caret.location > fix.range.location ? fix.range.location + newLength : caret.location)
+        applyTextEdit(TextEdit(range: fix.range, replacement: fix.replacement,
+                               selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
+                      actionName: shown.hint.title)
         bubbleOpen = false
         owl.dismissCurrent()
     }
@@ -2803,16 +2809,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func apply(_ p: OwlEditProposal) -> AskCedricModel.ApplyResult {
         let now = currentDocument()
         guard case .ready(let range) = p.state(text: now.text, generation: now.generation, readOnly: now.readOnly) else { return .stale }
-        guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-              let end = textView.position(from: start, offset: range.length),
-              let r = textView.textRange(from: start, to: end) else { return .refused }
-        let um = textView.undoManager
-        um?.beginUndoGrouping()
-        textView.replace(r, withText: p.replacement)
-        um?.setActionName(String(localized: "Cedric’s Edit"))
-        um?.endUndoGrouping()
+        // Through applyTextEdit (one undo step), not UITextInput's replace, which goes through
+        // shouldChangeTextIn like typing: a one-character quote replacement was auto-wrapped (astra-776).
         let placed = NSRange(location: range.location, length: (p.replacement as NSString).length)
-        textView.selectedRange = placed
+        guard applyTextEdit(TextEdit(range: range, replacement: p.replacement, selection: placed),
+                            actionName: String(localized: "Cedric’s Edit")) else { return .refused }
         revealRange(placed)
         return .applied
     }

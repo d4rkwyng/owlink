@@ -9,6 +9,9 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Fixed
+- **iOS: fixing a single curly quote wrapped it in straight quotes instead of replacing it.**
+- **Cedric's "lines end in spaces" fix could remove spaces between words in a long file; it now only trims real line ends.**
+- **On the Mac, when a Cedric tip's text has changed, Fix it now says so instead of doing nothing.**
 - **iOS: closing a document from the "isn't saved" alert no longer writes to the file; it keeps the recovery copy, as the alert says.**
 - **iOS: a save after an editor closed could have written an empty file; it now keeps the document's last text.**
 - **iOS: closing an iPad window right after typing could lose the last few seconds of edits. Owlink now keeps them before the window closes (in the recovery copy, and in the file when Save Automatically is on).**

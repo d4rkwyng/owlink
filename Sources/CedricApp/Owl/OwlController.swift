@@ -705,6 +705,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
     // MARK: Notices
 
     static let builtInUnhealthyID = "cedric.builtin-unhealthy"
+    static let staleTipID = "cedric.stale-tip"
 
     /// A notice in the owl's bubble (not an alert: it takes no focus and
     /// blocks nothing). OK, or the close button, dismisses it.
@@ -998,12 +999,19 @@ final class OwlController: NSObject, NSPopoverDelegate {
     /// computed from is still there.
     @discardableResult
     func applyPresented() -> Bool {
-        defer { hideBubble() }
+        // Closes the bubble when done, except when it now says the text changed.
+        var keepOpen = false
+        defer { if !keepOpen { hideBubble() } }
         guard let p = presented, let range = p.range, let expected = p.expected, let rep = p.hint.replacement,
               let tv = tab?.textView, let storage = tv.textStorage else { return false }
         let ns = tv.string as NSString
         guard RulesHintProvider.stillApplies(p.hint, range: range, expected: expected, in: ns) else {
+            // Not a silent no-op: say so, keep the bubble open, and let the owl look again.
             NSSound.beep()
+            keepOpen = true
+            showNotice(id: Self.staleTipID, title: String(localized: "The text changed since this tip. Cedric will check again."),
+                       detail: "")
+            if let tab { OwlHub.shared.activity(in: tab) }
             return false
         }
         let edit = OwlEdit.minimal(in: ns, range: range, replacement: rep)
