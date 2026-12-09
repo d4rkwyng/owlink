@@ -177,6 +177,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// The request in flight: a new one cancels it (`OwlAskLifecycle`).
     let lifecycle = OwlAskLifecycle()
     private(set) var running = false
+    /// The tab's buffer replacements when the request began: proposals of an answer that arrives after another are dropped.
+    private var askBufferReplacements = 0
     /// The tool phase (searching) while nothing has been written yet.
     private var waitingSearching = false
     private var chunkedReviewRunning = false
@@ -840,6 +842,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         render()
         tab.contextBar?.refreshStates()
         asks += 1
+        askBufferReplacements = tab.doc.bufferReplacements
         streamed = ""
         flushes = 0
         updateButtons()
@@ -1133,6 +1136,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     private func finish(_ outcome: OwlChatOutcome?, error: String?, stopped: Bool = false, failed: Bool = false) {
         guard running else { return }
+        var outcome = outcome
+        let droppedProposals = !(outcome?.proposals.isEmpty ?? true)
+            && !OwlBufferReplacement.proposalsSurvive(startGeneration: askBufferReplacements,
+                                                      currentGeneration: tab?.doc.bufferReplacements ?? askBufferReplacements)
+        if droppedProposals { outcome?.proposals = [] }
         stopTypingIndicator(renderAfter: false)
         typingTimer?.invalidate()
         typingTimer = nil
@@ -1170,6 +1178,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     OwlChatStore.shared.append(OwlChatEntry(role: .note, text: text), to: id)
                 }
             }
+            if droppedProposals { OwlChatStore.shared.append(OwlChatEntry(role: .note, text: OwlBufferReplacement.droppedNote), to: id) }
             if let note = pendingInlineNote {
                 OwlChatStore.shared.append(OwlChatEntry(role: .note, text: note), to: id)
                 pendingInlineNote = nil

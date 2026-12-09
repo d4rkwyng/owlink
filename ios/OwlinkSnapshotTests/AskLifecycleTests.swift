@@ -59,6 +59,31 @@ private actor ProposingEngine: OwlChatEngine {
     }
 }
 
+/// Waits on a latch, then proposes one edit like `ProposingEngine`.
+private actor LatchedProposingEngine: OwlChatEngine {
+    nonisolated let title = "Latched proposing engine"
+    nonisolated let scoreKey: String
+    nonisolated let contextBudget = 6_000
+    private var started = false
+    private var released = false
+    init(scoreKey: String) { self.scoreKey = scoreKey }
+
+    func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+              onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+        started = true
+        while !released { try await Task.sleep(for: .milliseconds(5)) }
+        let results = messages.filter { if case .toolResult = $0 { return true }; return false }
+        if results.isEmpty, tools.contains(where: { $0.name == .proposeEdit }) {
+            return .toolCalls([OwlToolCall(id: "e", name: "propose_edit", arguments: .object([
+                "find": .string("A secnod line."), "replace": .string("A second line."), "reason": .string("Fixed the typo")]))])
+        }
+        return .answer("Fixed the typo.")
+    }
+
+    func release() { released = true }
+    func hasStarted() -> Bool { started }
+}
+
 @MainActor
 final class AskLifecycleTests: XCTestCase {
     private func model(_ engine: IntentEngine, text: String = "Some notes.\nA second line.\n") -> AskCedricModel {
@@ -226,6 +251,32 @@ final class AskLifecycleTests: XCTestCase {
                                apply: {}, skip: {}, showAll: {}, askAgain: {}, noteWidth: { _ in })
         XCTAssertEqual(view.reason, "Proposed fix: the typo")
         XCTAssertTrue(view.label.hasPrefix(view.title + ", " + OwlProposalWording.badge + ": Proposed fix: the typo"), view.label)
+    }
+
+    /// An Ask in flight while the buffer is replaced (a reload) must not put its proposals up afterwards:
+    /// they were made for the old text. The answer shows a note instead (astra-796).
+    func testAskInFlightDropsItsProposalsWhenTheBufferIsReplaced() async throws {
+        let gate = OwlToolGate.bundled()
+        let key = try XCTUnwrap(gate.scores.keys.first(where: { gate.allowsTools($0) }))
+        let engine = LatchedProposingEngine(scoreKey: key)
+        let text = "Some notes.\nA secnod line.\n"
+        let m = AskCedricModel(fileName: "notes.md", language: .markdown)
+        m.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, fileName: "notes.md", language: "markdown") }
+        m.documentNow = {
+            AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false, lines: LineIndex(text as NSString))
+        }
+        m.settingsProvider = { LocalAISettings(enabled: true, backend: .ollama, model: "test") }
+        m.makeEngine = { _ in engine }
+        m.ask("Please correct the second line.")
+        await waitFor { await engine.hasStarted() }
+        m.documentReplaced()
+        await engine.release()
+        await m.task?.value
+        try? await Task.sleep(for: .milliseconds(120))
+        let cards = m.entries.flatMap(\.cards)
+        XCTAssertTrue(cards.isEmpty, "cards from an Ask that began before the replacement: \(cards.count)")
+        let note = "The text was replaced while Cedric was answering; ask again."
+        XCTAssertTrue(m.entries.contains { $0.role == .note && $0.text == note }, "\(m.entries.map { "\($0.role): \($0.text)" })")
     }
 
     private var windows: [UIWindow] = []

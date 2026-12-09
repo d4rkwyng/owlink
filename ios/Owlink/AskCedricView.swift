@@ -90,6 +90,8 @@ final class AskCedricModel: ObservableObject {
     private var afterCapConfirmation: (() -> Void)?
     private var recheck: Task<Void, Never>?
     private var scopeRefresh: Task<Void, Never>?
+    /// How many times the buffer was replaced (`documentReplaced`): an Ask that began before one drops its proposals.
+    private var bufferReplacements = 0
     private var lastQuestion = ""
     private var lastAction: OwlQuickAction?
     private var lastInlineSelection: (range: NSRange, text: String)?
@@ -405,6 +407,7 @@ final class AskCedricModel: ObservableObject {
         verdictStream = nil
         streamedRenders = []
         let prose = self.prose
+        let startReplacements = bufferReplacements
         // The user asked: this request may load the built-in model
         // (BuiltInLoadIntent, 0.5.3). The task and all it starts inherit it.
         task = BuiltInLoad.$intent.withValue(.userAsked) { Task { [weak self] in
@@ -471,7 +474,10 @@ final class AskCedricModel: ObservableObject {
                 }
                 try? await Task.sleep(for: .milliseconds(50))   // let queued text land first
                 guard self.requestID == id else { return }
-                self.publish(answer: outcome.answer, proposals: outcome.proposals, into: answerID)
+                let keep = OwlBufferReplacement.proposalsSurvive(startGeneration: startReplacements,
+                                                                 currentGeneration: self.bufferReplacements)
+                self.publish(answer: outcome.answer, proposals: keep ? outcome.proposals : [], into: answerID)
+                if !keep, !outcome.proposals.isEmpty { self.entries.append(Entry(role: .note, text: OwlBufferReplacement.droppedNote)) }
             } catch is CancellationError {
                 if self.requestID == id { self.finish(error: String(localized: "Stopped.")) }
             } catch {
@@ -611,6 +617,7 @@ final class AskCedricModel: ObservableObject {
 
     /// The buffer was replaced (a reload). The proposals were for the previous text.
     func documentReplaced() {
+        bufferReplacements += 1
         recheck?.cancel()
         var list = entries
         var changed = false
