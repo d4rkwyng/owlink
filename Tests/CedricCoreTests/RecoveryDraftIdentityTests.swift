@@ -246,13 +246,69 @@ import Testing
         }
     }
 
-    /// astra-647 (2), GUARD: a record from before identities (none stored) may restore into the file at its path.
-    @Test func recordWithoutIdentityMayRestoreIntoItsPath() throws {
+    // MARK: astra-829: an unknown identity fails closed (RULE CHANGE: a record with no identity used to be
+    // restorable into the file at its path and overwritten in place; it is now neither)
+
+    /// astra-829 RED 2: a record from before identities (none stored) and no bookmark cannot be restored into any file.
+    /// (RULE FLIP: this test used to expect `true`, "may restore into the file at its path".)
+    @Test func recordWithoutIdentityOrBookmarkIsNeverRestoredIntoAFile() throws {
         let a = dir.appendingPathComponent("notes.txt")
         try Data("A text".utf8).write(to: a)
         let r = try record(for: a, text: "A draft", savedAt: Date(), bookmark: false)
         #expect(r.fileIdentity == nil)
+        #expect(r.bookmark == nil)
+        #expect(!r.canRestore(into: a))
+    }
+
+    /// astra-829, GUARD: no identity but a bookmark that leads to this URL: restorable.
+    @Test func recordWithoutIdentityButWithAResolvingBookmarkMayRestore() throws {
+        let a = dir.appendingPathComponent("notes.txt")
+        try Data("A text".utf8).write(to: a)
+        var r = try record(for: a, text: "A draft", savedAt: Date())
+        r.fileIdentity = nil
+        #expect(r.bookmark != nil)
         #expect(r.canRestore(into: a))
+        let other = dir.appendingPathComponent("other.txt")
+        try Data("other".utf8).write(to: other)
+        #expect(!r.canRestore(into: other), "a bookmark to a different path is no leave to restore here")
+    }
+
+    /// astra-829 RED 1: a 0.7.1 draft (no identity) and a DIFFERENT file at the path: typing in the new file
+    /// keeps the legacy draft, set aside and listed, not overwritten in place.
+    @Test func typingInAnotherFileKeepsALegacyDraftWithNoIdentity() throws {
+        for withBookmark in [false, true] {
+            let sub = dir.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let a = sub.appendingPathComponent("notes.txt")
+            try Data("A text".utf8).write(to: a)
+            var legacy = try record(for: a, text: "legacy A draft", savedAt: Date(timeIntervalSinceNow: 60), bookmark: withBookmark)
+            legacy.fileIdentity = nil
+            let s = RecoveryStore(directory: sub.appendingPathComponent("rec"))
+            try s.write(legacy)
+            try FileManager.default.moveItem(at: a, to: sub.appendingPathComponent("archive.txt"))
+            try Data("B text".utf8).write(to: a)
+            let b = try record(for: a, text: "B draft, typed", savedAt: Date(timeIntervalSinceNow: 120))
+            #expect(b.fileIdentity != nil)
+            try s.write(b)
+            #expect(s.read(documentPath: a.standardizedFileURL.path)?.text == "B draft, typed", "bookmark \(withBookmark)")
+            #expect(s.foreignDrafts().map(\.record.text) == ["legacy A draft"], "bookmark \(withBookmark): the legacy draft is set aside and listed")
+            #expect(s.all().map(\.text) == ["B draft, typed"], "bookmark \(withBookmark): and not offered inline")
+        }
+    }
+
+    /// astra-829, GUARD: two records that both have no identity (the file is gone, the writer goes on) replace each
+    /// other in place: no pile of set-aside files every few seconds.
+    @Test func successiveRecordsWithNoIdentityReplaceEachOther() throws {
+        let gone = dir.appendingPathComponent("gone.txt")
+        let s = store()
+        func rec(_ t: String, _ at: TimeInterval) -> RecoveryRecord {
+            RecoveryRecord(documentPath: gone.standardizedFileURL.path, displayName: "gone.txt", bookmark: nil,
+                           savedAt: Date(timeIntervalSinceNow: at), text: t, encoding: .utf8, lineEnding: .lf)
+        }
+        try s.write(rec("one", 10))
+        try s.write(rec("two", 20))
+        #expect(s.read(documentPath: gone.standardizedFileURL.path)?.text == "two")
+        #expect(s.foreignDrafts().isEmpty)
     }
 
     /// GUARD (new API): discarding a set-aside draft deletes that file only; B's live draft stays.

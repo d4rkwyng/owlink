@@ -56,6 +56,8 @@ final class TextDocument: UIDocument {
     private var writing: (state: DiskState, breaks: LineBreaks?, bytes: Data?)?
     /// The bytes as read or last written, unless over the copy store's cap.
     private var bytesOnDisk: Data?
+    /// Keep Mine was chosen and the next write must first confirm a copy of what is on disk.
+    private var keepMineNeedsCopy = false
     private var readHistory = ReadHistory()
     private var autosaveInProgress = false
     var language = LanguageChoice()
@@ -413,7 +415,23 @@ final class TextDocument: UIDocument {
         // snapshot is distrusted and the next save writes.
         if savesInFlight > 0 { overlappedSaves = true }
         writing = nil
-        if saveOperation == .forOverwriting, url == fileURL { backUpBeforeWrite(isAutosave: isAutosave) }
+        if saveOperation == .forOverwriting, url == fileURL {
+            // Keep Mine replaces a version nobody confirmed a copy of: the copy is made and checked first, or
+            // nothing is written and the person is asked again, now told there is no copy (astra-621).
+            if keepMineNeedsCopy {
+                guard confirmedCopyOfDisk() else {
+                    keepMineNeedsCopy = false
+                    externalChangePending = true
+                    bytesOnDisk = nil
+                    completionHandler?(false)
+                    if let onExternalChange { DispatchQueue.main.async(execute: onExternalChange) }
+                    return
+                }
+                keepMineNeedsCopy = false
+            } else {
+                backUpBeforeWrite(isAutosave: isAutosave)
+            }
+        }
         savesInFlight += 1
         super.save(to: url, for: saveOperation) { ok in
             self.savesInFlight = max(0, self.savesInFlight - 1)
@@ -490,8 +508,28 @@ final class TextDocument: UIDocument {
     /// The file's bytes as they are now, if they fit the safety-copy cap (a larger file is not read here).
     private func currentDiskBytesIfCopyable() -> Data? {
         var st = stat()
-        guard stat(fileURL.path, &st) == 0, st.st_size <= off_t(SafetyCopyStore.maxBytes) else { return nil }
+        guard stat(fileURL.path, &st) == 0, st.st_size <= off_t(SaveSafetyStores.copies.maxBytes) else { return nil }
         return bytesForReopen()
+    }
+
+    /// Copies what the file holds now to the safety copies and returns true only once that copy is on disk.
+    /// A missing file has nothing to lose (true); anything else that stops the copy (a stat or read error, a
+    /// file over the cap, a failed write) is false.
+    private func confirmedCopyOfDisk() -> Bool {
+        var st = stat()
+        guard stat(fileURL.path, &st) == 0 else { return errno == ENOENT }
+        let store = SaveSafetyStores.copies
+        guard st.st_size <= off_t(store.maxBytes), let data = bytesForReopen() else { return false }
+        let copy = SafetyCopy(documentPath: recoveryPath, displayName: displayName, kind: .original, savedAt: Date(),
+                              sourceDate: fileModificationDate, pinned: nil)
+        do {
+            try store.keep(data, as: copy)
+            readHistory.hasCopy = true
+            return true
+        } catch {
+            NSLog("Owlink couldn't keep a copy before Keep Mine: %@", error.localizedDescription)
+            return false
+        }
     }
 
     /// Keep the last disk bytes for Restore Previous Version before writing.
@@ -593,7 +631,10 @@ final class TextDocument: UIDocument {
     }
 
     /// Keep Mine: the edits stay unsaved, and the next save replaces theirs.
-    func keepMineAfterExternalChange() {
+    /// `copyDeclined`: the alert said no copy of the other version exists (it could not be made) and the person
+    /// chose Keep Mine anyway; otherwise the save first copies what is on disk and writes nothing if it cannot.
+    func keepMineAfterExternalChange(copyDeclined: Bool = false) {
+        keepMineNeedsCopy = !copyDeclined
         externalChangePending = false
         markDiskStateStale()
         updateChangeCount(.done)

@@ -145,11 +145,17 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     }
 
     /// Whether a launch Restore may put this draft into the file at `url`: the file is the one the draft
-    /// was made for (its device and inode), or the record predates identities. Another file at the same
+    /// was made for (its device and inode). Another file at the same
     /// path, including one that replaced it atomically, is not: the text is offered for Copy Text instead (astra-647).
     public func canRestore(into url: URL) -> Bool {
-        guard let fileIdentity else { return true }
-        return RecoveryRecord.identity(of: url) == fileIdentity
+        if let fileIdentity { return RecoveryRecord.identity(of: url) == fileIdentity }
+        // No identity (a 0.7.1 draft): unknown, so only a bookmark that leads to this very path allows it (astra-829).
+        guard let bookmark else { return false }
+        var stale = false
+        guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
+                                    bookmarkDataIsStale: &stale) else { return false }
+        func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
+        return key(target) == key(url)
     }
 
     /// What the launch scan does with a record.
@@ -283,11 +289,16 @@ public struct RecoveryStore: Sendable {
         }
     }
 
-    /// Both records say which file they were made for (device and inode) and it is not the same one: the
-    /// same path now holds another file (moved away, or replaced), so the live draft is that file's (astra-559).
+    /// The records are not known to be for the same file (device and inode differ, or only one has one): the
+    /// same path may now hold another file (moved away, or replaced), so the live draft is that file's (astra-559).
     private static func otherFile(_ live: RecoveryRecord, than new: RecoveryRecord) -> Bool {
-        guard let a = live.fileIdentity, let b = new.fileIdentity else { return false }
-        return a != b
+        // No identity is unknown, not the same (astra-829): a draft from before identities is kept, set aside,
+        // when a record that has one arrives. Only two unknowns replace each other (a writer whose file is gone).
+        switch (live.fileIdentity, new.fileIdentity) {
+        case (nil, nil): return false
+        case (let a?, let b?): return a != b
+        default: return true
+        }
     }
 
     /// Absent only for a confirmed ENOENT; any other lstat error is not

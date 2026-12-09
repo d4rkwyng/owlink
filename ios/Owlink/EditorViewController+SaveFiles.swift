@@ -659,7 +659,7 @@ extension EditorViewController {
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.externalChoiceUp = false
-            self.document.keepMineAfterExternalChange()
+            self.document.keepMineAfterExternalChange(copyDeclined: !diskKept)
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })

@@ -150,6 +150,80 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertTrue(r.copies.contains("second external version\n"), "the overwritten version has a copy: \(r.copies)")
     }
 
+    // MARK: astra-621 (extended): Keep Mine with no confirmed copy of the version on disk aborts the save
+
+    private enum NoCopyRoute { case grewPastTheCap, readFails, keepThrows }
+
+    /// The chooser is up; `route` makes the copy of the file's current version impossible; Keep Mine, then a save.
+    /// Returns the disk bytes afterwards, whether the save reported failure, how often the chooser was asked,
+    /// and whether the choice is pending again.
+    private func keepMineWithNoCopy(_ route: NoCopyRoute, declineCopy: Bool = false)
+        throws -> (disk: Data, expected: Data, saveOK: Bool?, asked: Int, pending: Bool) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-621b-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = SaveSafetyStores.copies
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"), maxBytes: 64)
+        let (doc, url) = try documentWithPendingChooser()
+        var asked = 0
+        doc.onExternalChange = { asked += 1 }
+        var expected = Data("second external version\n".utf8)
+        switch route {
+        case .grewPastTheCap:
+            expected = Data(String(repeating: "grown past the cap ", count: 20).utf8)
+            try expected.write(to: url)
+        case .readFails:
+            try expected.write(to: url)
+            XCTAssertEqual(chmod(url.path, 0), 0)
+            cleanup.append { chmod(url.path, 0o644) }
+        case .keepThrows:
+            try expected.write(to: url)
+            // The copies folder cannot be made: a file sits where it should go.
+            let blocker = folder.appendingPathComponent("blocker")
+            try Data("x".utf8).write(to: blocker)
+            SaveSafetyStores.copies = SafetyCopyStore(directory: blocker.appendingPathComponent("copies"), maxBytes: 64)
+        }
+        doc.keepMineAfterExternalChange(copyDeclined: declineCopy)
+        var result: Bool?
+        doc.save(to: url, for: .forOverwriting) { result = $0 }
+        spin(until: { result != nil }, seconds: 5)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        SaveSafetyStores.flush()
+        chmod(url.path, 0o644)
+        return (try Data(contentsOf: url), expected, result, asked, doc.externalChangePending)
+    }
+
+    private func assertAborted(_ r: (disk: Data, expected: Data, saveOK: Bool?, asked: Int, pending: Bool),
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(r.disk, r.expected, "the file on disk is unchanged", file: file, line: line)
+        XCTAssertEqual(r.saveOK, false, "the save was refused", file: file, line: line)
+        XCTAssertTrue(r.pending, "the choice is asked again", file: file, line: line)
+        XCTAssertEqual(r.asked, 1, "the chooser was raised again", file: file, line: line)
+    }
+
+    /// FIX route 1: after the chooser, the file grows past the copy cap; Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheFileGrewPastTheCopyCap() throws {
+        assertAborted(try keepMineWithNoCopy(.grewPastTheCap))
+    }
+
+    /// FIX route 2: the file can be seen but not read; Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheFileCannotBeRead() throws {
+        assertAborted(try keepMineWithNoCopy(.readFails))
+    }
+
+    /// FIX route 3: the copy cannot be written (keep throws); Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheCopyCannotBeWritten() throws {
+        assertAborted(try keepMineWithNoCopy(.keepThrows))
+    }
+
+    /// GUARD: the person was told no copy exists (the alert's "couldn't keep a copy" wording) and chose Keep Mine anyway:
+    /// the save goes through.
+    func testKeepMineGoesThroughWhenTheCopyWasDeclinedKnowingly() throws {
+        let r = try keepMineWithNoCopy(.keepThrows, declineCopy: true)
+        XCTAssertEqual(r.saveOK, true)
+        XCTAssertEqual(String(decoding: r.disk, as: UTF8.self), "mine\n")
+    }
+
     // MARK: astra-553: the alert must not promise a copy that wasn't made
 
     /// FIX
