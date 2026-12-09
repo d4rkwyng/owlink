@@ -13,13 +13,18 @@ import Testing
     static func start(_ reg: CompareJobs<Int>, tab: Int, subtitle: String, gate: DispatchSemaphore? = nil,
                       done: @escaping @Sendable (String?) -> Void) -> (FileCompare.Job, CompareJobs<Int>.Ticket) {
         let t = reg.begin(key: tab, subtitle: subtitle, reading: "Reading")
+        // The app attaches on the main thread, with completion on .main, so finish() always runs
+        // after attach(). Hold the completion queue until attach is done to match (flake-17).
+        let q = DispatchQueue(label: "cj\(tab)")
+        q.suspend()
         let job = FileCompare.prepareInBackground(leftText: "a", read: {
             _ = gate?.wait(timeout: .now() + 2)
             return text("b")
-        }, completionQueue: DispatchQueue(label: "cj\(tab)")) { _ in
+        }, completionQueue: q) { _ in
             done(reg.finish(t, current: "Reading"))
         }
         reg.attach(job, to: t)
+        q.resume()
         return (job, t)
     }
 
