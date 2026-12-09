@@ -5,6 +5,9 @@
 # repos. RC=<script> runs the same cases against another copy of the script
 # (to show a case fails against an older one). Needs an OpenSSL 3+ (Ed25519).
 set -uo pipefail
+# astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
+# make those git commands act on the caller's repo instead. Scripts/verify-git-env-check.sh holds this to account.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 RC=${RC:-$HERE/Scripts/release-candidate.sh}
 # No `set -e` here (each case reports and goes on), so a failed mktemp must stop the run: the cases
