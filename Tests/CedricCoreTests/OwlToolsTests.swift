@@ -56,7 +56,7 @@ import Testing
         #expect(OwlTools.run(call("get_selection"), on: snap()).text == "(nothing selected)")
         let ns = Self.doc as NSString
         let sel = OwlTools.run(call("get_selection"), on: snap(ns.range(of: "Intro line.")))
-        #expect(sel.text == "Selected text (lines 3-3):\n3| Intro line.")
+        #expect(sel.text == "Selected lines 3-3 (whole lines):\n3| Intro line.")
     }
 
     @Test func proposeEditReturnsAProposalAgainstTheSnapshot() {

@@ -203,6 +203,20 @@ final class AskScopeTests: XCTestCase {
         XCTAssertEqual(turns.count, 1)
     }
 
+    /// astra-301: a word in the middle of a line selects the whole line; the chip and the scope menu say lines.
+    func testChipNamesLinesWhenAWordInTheMiddleOfALineIsSelected() throws {
+        let text = "first LEFT-PRIVATE line\nGamma MIDWORD delta RIGHT-PRIVATE tail\nlast line\n"
+        let word = (text as NSString).range(of: "MIDWORD")
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: word) }
+        model.refreshScope()
+        XCTAssertEqual(model.scope, .selection)
+        XCTAssertTrue(model.scopeLabel.contains("Selected lines"), model.scopeLabel)
+        XCTAssertTrue(OwlChatScope.selection.title.contains("Selected lines"), OwlChatScope.selection.title)
+        let ctx = try XCTUnwrap(OwlChatContext.build(model.makeSnapshot(), scope: .selection, budget: 5_000))
+        XCTAssertEqual(ctx.numbered, "2| Gamma MIDWORD delta RIGHT-PRIVATE tail")
+    }
+
     func testDefaultsAndPickedScopeFollowSelection() throws {
         var selection = NSRange(location: 0, length: 0)
         let model = AskCedricModel(fileName: nil, language: .plain)

@@ -91,7 +91,7 @@ import Testing
         let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, selection: NSRange(location: 5, length: 6), visible: NSRange(location: 0, length: 23))
         let sel = OwlChatContext.build(s, scope: .selection, budget: 1000)!
         #expect(sel.numbered == "2| two\n3| three")
-        #expect(sel.label == "Selection (2 lines)")
+        #expect(sel.label == "Selected lines (2)")
         let vis = OwlChatContext.build(s, scope: .visible, budget: 20)!
         #expect(vis.firstLine == 1 && vis.truncated)
         #expect(vis.numbered.hasPrefix("1| one"))

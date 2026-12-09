@@ -199,7 +199,7 @@ public enum OwlChatScope: String, Sendable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .selection: return String(localized: "Selection")
+        case .selection: return String(localized: "Selected lines")
         case .visible: return String(localized: "Visible text")
         case .wholeDocument: return String(localized: "Whole document")
         }
@@ -228,12 +228,16 @@ public struct OwlChatContext: Sendable, Equatable {
                               truncated: first > 1 || last < s.countedLines)
     }
 
-    /// "Selection (12 lines)", for the chip.
+    /// "Selected lines (12)" for a selection (it sends the whole lines the selection touches, so the chip says lines), else
+    /// "Visible text (12 lines)", for the chip.
     public var label: String {
         if scope == .wholeDocument, truncated {
             return String(localized: "Lines \(firstLine)–\(lastLine) of \(totalLines) (trimmed to fit)")
         }
         let n = lastLine - firstLine + 1
+        if scope == .selection {
+            return "\(scope.title) (\(n)\(truncated ? ", " + String(localized: "trimmed") : ""))"
+        }
         let lines = n == 1 ? String(localized: "1 line") : String(localized: "\(n) lines")
         return "\(scope.title) (\(lines)\(truncated ? ", " + String(localized: "trimmed") : ""))"
     }
@@ -739,7 +743,7 @@ public enum OwlTools {
         let str: OwlJSON = .object(["type": .string("string")])
         switch name {
         case .getSelection:
-            return OwlToolSpec(name: name, description: "The user's selected text, with line numbers.", parameters: obj([:], required: []))
+            return OwlToolSpec(name: name, description: "The whole lines the user's selection touches (not only the selected characters), with line numbers.", parameters: obj([:], required: []))
         case .getLines:
             return OwlToolSpec(name: name, description: "Lines start to end of the document (1-based, at most 120), with line numbers.",
                                parameters: obj(["start": int, "end": int], required: ["start", "end"]))
@@ -1065,13 +1069,13 @@ public enum OwlTools {
         let a = call.arguments
         switch name {
         case .getSelection:
-            guard s.hasSelection else { return OwlToolResult(text: "(nothing selected)", proposal: nil, summary: String(localized: "Looked at the selection"), ok: true) }
+            guard s.hasSelection else { return OwlToolResult(text: "(nothing selected)", proposal: nil, summary: String(localized: "Looked at the selected lines"), ok: true) }
             let span = s.lineSpan(s.selection)
             let text = s.substring(s.selection)
             let body = text.count <= 1500
-                ? "Selected text (lines \(span.first)-\(span.last)):\n" + s.numbered(lines: span.first, span.last)
-                : "Selected text (lines \(span.first)-\(span.last)), first part:\n" + s.numbered(lines: span.first, min(span.last, span.first + maxLines - 1))
-            return OwlToolResult(text: cap(body), proposal: nil, summary: String(localized: "Looked at the selection"), ok: true,
+                ? "Selected lines \(span.first)-\(span.last) (whole lines):\n" + s.numbered(lines: span.first, span.last)
+                : "Selected lines \(span.first)-\(span.last) (whole lines), first part:\n" + s.numbered(lines: span.first, min(span.last, span.first + maxLines - 1))
+            return OwlToolResult(text: cap(body), proposal: nil, summary: String(localized: "Looked at the selected lines"), ok: true,
                                  rows: IndexSet(integersIn: span.first...max(span.first, span.last)))
         case .getLines:
             guard let start = a["start"]?.int else { return fail("get_lines needs start and end") }
