@@ -273,6 +273,38 @@ import Testing
         #expect(!r.canRestore(into: other), "a bookmark to a different path is no leave to restore here")
     }
 
+    /// astra-829 / Copilot finding, RED: a bookmark follows the path when its file is gone, so it RESOLVES to a different
+    /// file there (host evidence, scratch/fix-073-dataloss/pkg/bm/bm.out: every replace case resolves to the same path with
+    /// stale = true; an untouched file is stale = false). A draft with no identity must not be restored into it.
+    @Test func recordWithoutIdentityIsNotRestoredIntoAFileThatReplacedItsFile() throws {
+        enum How: CaseIterable { case deleteAndRecreate, renameOver, replaceItem, moveAwayAndNew }
+        for how in How.allCases {
+            let sub = dir.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let a = sub.appendingPathComponent("notes.txt")
+            try Data("A text".utf8).write(to: a)
+            var r = try record(for: a, text: "A draft", savedAt: Date())
+            r.fileIdentity = nil
+            #expect(r.canRestore(into: a), "\(how): the untouched file is restorable (guard)")
+            let tmp = sub.appendingPathComponent("tmp.txt")
+            switch how {
+            case .deleteAndRecreate:
+                try FileManager.default.removeItem(at: a)
+                try Data("B text".utf8).write(to: a)
+            case .renameOver:
+                try Data("B text".utf8).write(to: tmp)
+                #expect(rename(tmp.path, a.path) == 0)
+            case .replaceItem:
+                try Data("B text".utf8).write(to: tmp)
+                _ = try FileManager.default.replaceItemAt(a, withItemAt: tmp)
+            case .moveAwayAndNew:
+                try FileManager.default.moveItem(at: a, to: sub.appendingPathComponent("moved.txt"))
+                try Data("B text".utf8).write(to: a)
+            }
+            #expect(!r.canRestore(into: a), "\(how): a different file now sits at the path")
+        }
+    }
+
     /// astra-829 RED 1: a 0.7.1 draft (no identity) and a DIFFERENT file at the path: typing in the new file
     /// keeps the legacy draft, set aside and listed, not overwritten in place.
     @Test func typingInAnotherFileKeepsALegacyDraftWithNoIdentity() throws {

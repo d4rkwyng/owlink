@@ -153,11 +153,14 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     /// path, including one that replaced it atomically, is not: the text is offered for Copy Text instead (astra-647).
     public func canRestore(into url: URL) -> Bool {
         if let fileIdentity { return RecoveryRecord.identity(of: url) == fileIdentity }
-        // No identity (a 0.7.1 draft): unknown, so only a bookmark that leads to this very path allows it (astra-829).
+        // No identity (a 0.7.1 draft): unknown, so only a bookmark that leads to this very path, and is not stale,
+        // allows it (astra-829). A bookmark whose file was deleted and recreated, replaced by a rename or moved away
+        // still resolves to the path, but to the other file there, and says stale; any doubt (stale, cannot resolve,
+        // no bookmark) means no restore: the text is offered for Copy Text instead.
         guard let bookmark else { return false }
         var stale = false
         guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
-                                    bookmarkDataIsStale: &stale) else { return false }
+                                    bookmarkDataIsStale: &stale), !stale else { return false }
         func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
         return key(target) == key(url)
     }
