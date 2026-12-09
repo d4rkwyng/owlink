@@ -487,9 +487,20 @@ final class TextDocument: UIDocument {
     }
     #endif
 
+    /// The file's bytes as they are now, if they fit the safety-copy cap (a larger file is not read here).
+    private func currentDiskBytesIfCopyable() -> Data? {
+        var st = stat()
+        guard stat(fileURL.path, &st) == 0, st.st_size <= off_t(SafetyCopyStore.maxBytes) else { return nil }
+        return bytesForReopen()
+    }
+
     /// Keep the last disk bytes for Restore Previous Version before writing.
     private func backUpBeforeWrite(isAutosave: Bool) {
-        guard let data = bytesOnDisk else { return }
+        // No snapshot (Keep Mine drops it, a failed save does): read what the file holds now, so the
+        // version about to be replaced is copied even if it arrived after the one the chooser copied (astra-621).
+        let fresh = bytesOnDisk == nil
+        guard let data = bytesOnDisk ?? currentDiskBytesIfCopyable() else { return }
+        let throttled = isAutosave && !fresh
         let path = recoveryPath, name = displayName, modified = fileModificationDate
         let history = readHistory
         SaveSafetyStores.queue.async {
@@ -508,7 +519,7 @@ final class TextDocument: UIDocument {
                 return
             }
             let now = Date()
-            guard SaveHistory.shouldKeep(bytesOnDisk: data, newestKept: newestBytes, isAutosave: isAutosave,
+            guard SaveHistory.shouldKeep(bytesOnDisk: data, newestKept: newestBytes, isAutosave: throttled,
                                          newestSavedAt: newest?.savedAt, now: now, firstSinceRead: firstSinceRead) else { return }
             let copy = SafetyCopy(documentPath: path, displayName: name, kind: .original, savedAt: now,
                                   sourceDate: modified, pinned: firstSinceRead ? true : nil)

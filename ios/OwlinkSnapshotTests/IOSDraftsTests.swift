@@ -109,6 +109,47 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "mine\n")
     }
 
+    // MARK: astra-621: Keep Mine after a second external change
+
+    /// The chooser is up for "theirs"; the file changes again (`atomic`: replaced, as iCloud does);
+    /// Keep Mine saves. Returns the bytes of every safety copy kept for the document afterwards.
+    private func keepMineAfterSecondExternalChange(atomic: Bool) throws -> (file: String, copies: [String]) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-621-" + UUID().uuidString)
+        let original = SaveSafetyStores.copies
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"))
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        let (doc, url) = try documentWithPendingChooser()
+        // A second change arrives while the chooser is up: this version was never copied by anyone.
+        try Data("second external version\n".utf8).write(to: url, options: atomic ? .atomic : [])
+        var second = false
+        doc.revert(toContentsOf: url) { _ in second = true }
+        spin { second }
+        XCTAssertTrue(doc.externalChangePending, "still asking")
+        doc.keepMineAfterExternalChange()
+        var done = false
+        doc.autosave { _ in done = true }
+        spin { done }
+        spin(until: { (try? String(contentsOf: url, encoding: .utf8)) == "mine\n" }, seconds: 5)
+        SaveSafetyStores.flush()
+        let copies = SaveSafetyStores.copies.all().compactMap { SaveSafetyStores.copies.data(for: $0) }
+            .map { String(decoding: $0, as: UTF8.self) }
+        return (try String(contentsOf: url, encoding: .utf8), copies)
+    }
+
+    /// FIX: Keep Mine replaces the file; the version on disk at that moment (the second one) is copied first.
+    func testKeepMineCopiesASecondExternalVersionBeforeOverwriting() throws {
+        let r = try keepMineAfterSecondExternalChange(atomic: false)
+        XCTAssertEqual(r.file, "mine\n", "Keep Mine wrote the kept text")
+        XCTAssertTrue(r.copies.contains("second external version\n"), "the overwritten version has a copy: \(r.copies)")
+    }
+
+    /// FIX: the same when the second change replaced the file atomically (new inode).
+    func testKeepMineCopiesAnAtomicallyReplacedSecondVersionBeforeOverwriting() throws {
+        let r = try keepMineAfterSecondExternalChange(atomic: true)
+        XCTAssertEqual(r.file, "mine\n", "Keep Mine wrote the kept text")
+        XCTAssertTrue(r.copies.contains("second external version\n"), "the overwritten version has a copy: \(r.copies)")
+    }
+
     // MARK: astra-553: the alert must not promise a copy that wasn't made
 
     /// FIX
