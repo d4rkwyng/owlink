@@ -800,9 +800,13 @@ struct AskCedricView: View {
         .background(c.background.ignoresSafeArea())
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
         .environment(\.openURL, OpenURLAction { [onJumpToLine] url in
-            guard let line = LineCitations.line(from: url) else { return .systemAction }
-            onJumpToLine?(line)
-            return .handled
+            switch LineCitations.decision(for: url) {
+            case .jumpToLine(let line):
+                onJumpToLine?(line)
+                return .handled
+            case .discard:
+                return .discarded
+            }
         })
         .presentationBackground(c.background)
         .onReceive(NotificationCenter.default.publisher(for: AppSettings.changed)) { _ in theme = AppSettings.theme }

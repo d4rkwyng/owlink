@@ -282,6 +282,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         transcript.setAccessibilityLabel(String(localized: "Conversation"))
         // "Section notes" under a whole-document answer opens and closes.
         transcript.delegate = self
+        // The model's text never becomes a link on its own.
+        transcript.isAutomaticLinkDetectionEnabled = false
+        transcript.isAutomaticDataDetectionEnabled = false
         transcript.linkTextAttributes = [.foregroundColor: NSColor.secondaryLabelColor, .cursor: NSCursor.pointingHand]
         let tScroll = NSScrollView()
         tScroll.documentView = transcript
@@ -665,8 +668,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-        guard let url, url.scheme == Self.sectionsLinkScheme, let index = url.host.flatMap(Int.init) else { return false }
-        toggleSectionNotes(index)
+        if let url, url.scheme == Self.sectionsLinkScheme, let index = url.host.flatMap(Int.init) {
+            toggleSectionNotes(index)
+            return true
+        }
+        // Any other link in the transcript is the model's: it is opened only if the decision says so.
         return true
     }
 

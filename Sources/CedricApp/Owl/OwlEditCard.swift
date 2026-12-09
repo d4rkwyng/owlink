@@ -86,6 +86,9 @@ final class OwlEditCard: NSStackView {
 
         diffView.isEditable = false
         diffView.isSelectable = true
+        // The proposed text is the model's: it never becomes a link on its own.
+        diffView.isAutomaticLinkDetectionEnabled = false
+        diffView.isAutomaticDataDetectionEnabled = false
         diffView.isRichText = true
         diffView.font = Self.bodyFont
         diffView.isVerticallyResizable = true
