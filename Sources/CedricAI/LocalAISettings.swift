@@ -298,9 +298,12 @@ public enum LocalEndpointPolicy {
 }
 
 extension LocalEndpointPolicy {
-    /// A redirect stays on the same scheme-allowed host (and port).
+    /// A redirect stays on the same scheme-allowed host (and port), and never
+    /// drops from https to http: that would resend the request body (the
+    /// document's text) in cleartext.
     public static func allowsRedirect(from: URL, to: URL) -> Bool {
         guard isAllowed(to), let a = from.host?.lowercased(), let b = to.host?.lowercased(), a == b else { return false }
+        if from.scheme?.lowercased() == "https", to.scheme?.lowercased() != "https" { return false }
         return from.port == to.port
     }
 
