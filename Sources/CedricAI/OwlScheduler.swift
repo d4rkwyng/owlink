@@ -198,7 +198,9 @@ public actor OwlScheduler {
     /// now (and any timer armed with it) can be out of date by the time Quiet ends: cancel the
     /// timers and mark each document stale. Nothing automatic sends a stale document; the
     /// context the app re-feeds on Resume (or the next edit) replaces it. A request already
-    /// in flight was sent before Quiet and is left alone.
+    /// in flight is left alone here: it may still be waiting on the server's name lookup, and
+    /// the client asks the gate and the Quiet epoch again right before the POST (`SendGate.mayRetry`),
+    /// so one that has not gone out yet is dropped.
     public func quietBegan() {
         for id in Array(docs.keys) {
             docs[id]?.timer?.cancel()
