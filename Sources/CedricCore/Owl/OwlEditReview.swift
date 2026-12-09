@@ -69,7 +69,10 @@ extension OwlEditProposal {
                 states.append(p.state(text: text, generation: generation))
             case .text:
                 let hits: [NSRange]
-                if let found = cache[p.original] {
+                if p.scopeText != nil {
+                    hits = p.textHits(in: text, generation: generation)
+                    searches += 1
+                } else if let found = cache[p.original] {
                     hits = found
                 } else {
                     hits = occurrences(of: p.original, in: text, limit: 2)

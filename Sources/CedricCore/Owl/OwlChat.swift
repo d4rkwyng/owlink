@@ -463,6 +463,10 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// (the status-bar language changed) makes the verdict stale, as an
     /// edit does.
     public var checkedAs: OwlEditValidation.Target?
+    /// A selection Ask: the selected lines' text and range when it was proposed. Apply searches for `original`
+    /// only inside where that text is now (never elsewhere); nil for the other scopes.
+    public var scopeText: String?
+    public var scopeRange: NSRange?
 
     public init(range: NSRange, original: String, replacement: String, reason: String,
                 firstLine: Int, lastLine: Int, generation: Int, anchor: Anchor = .lines) {
@@ -605,13 +609,32 @@ public struct OwlEditProposal: Sendable, Equatable {
         if readOnly { return .readOnly }
         switch anchor {
         case .text:
-            let hits = Self.occurrences(of: original, in: text)
+            let hits = textHits(in: text, generation: generation)
             return hits.count == 1 ? validated(.ready(hits[0])) : .stale
         case .lines:
             guard generation == self.generation, NSMaxRange(range) <= text.length,
                   text.substring(with: range) == original else { return .stale }
             return validated(.ready(range))
         }
+    }
+
+    /// What a stale card says: its own wording when the proposal is confined to a selection.
+    public static let staleMessage = String(localized: "Text changed or isn’t unique; ask again.")
+    public static let staleSelectionMessage = String(localized: "The selected text changed or now appears more than once; ask again.")
+    public var staleText: String { scopeText == nil ? Self.staleMessage : Self.staleSelectionMessage }
+
+    /// Where `original` is in the live text (at most two hits). A selection proposal looks only inside the
+    /// selected text, found again (once) when the document has changed; none when that text is gone or repeated.
+    public func textHits(in text: NSString, generation: Int) -> [NSRange] {
+        guard let scopeText, let scopeRange else { return Self.occurrences(of: original, in: text) }
+        var window = scopeRange
+        if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
+            let found = Self.occurrences(of: scopeText, in: text)
+            guard found.count == 1, let w = found.first else { return [] }
+            window = w
+        }
+        let inside = text.substring(with: window) as NSString
+        return Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
     }
 
     /// A ready state, unless the validation failed (then Apply stays off).
@@ -753,6 +776,10 @@ public enum OwlTools {
     /// small model chooses among few (Apple's TN3193: 3–5 tools at most)
     /// and a document's text can't talk the model into an edit nobody
     /// asked for. The tool eval offers the same set (`OwlToolEval`).
+    /// Tools whose result holds text or facts from the whole document: not offered when the scope is a selection.
+    public static let readsOutsideTheSelection: Set<OwlToolName> = [.getLines, .searchDocument, .getOutline, .documentStats,
+                                                                    .checkDocument, .readSection, .describeImage]
+
     public static func typedTools(question: String, snapshot s: OwlDocumentSnapshot) -> [OwlToolName] {
         let q = question.lowercased()
         let words = Set(q.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })

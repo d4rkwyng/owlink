@@ -1176,7 +1176,7 @@ struct AskEditCard: View {
                     .accessibilityIdentifier("ask.showAll")
             }
             if case .stale = card.state {
-                Text(String(localized: "Text changed or isn’t unique; ask again.")).font(.footnote).foregroundStyle(.orange)
+                Text(card.proposal.staleText).font(.footnote).foregroundStyle(.orange)
                 Button(String(localized: "Ask Again"), action: askAgain).font(.footnote)
             } else if case .readOnly = card.state {
                 Text(String(localized: "This document is read-only, so the change can’t be applied.")).font(.footnote).foregroundStyle(.orange)

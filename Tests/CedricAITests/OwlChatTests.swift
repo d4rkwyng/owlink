@@ -114,7 +114,8 @@ import CedricCore
         #expect(p.replacement == "    // Cedric: checked\n    var t = 0")
         #expect(p.generation == 7)
         #expect(ev.all.contains(.proposal(p)))
-        #expect(ev.all.contains { if case .tool(.getLines, _) = $0 { return true }; return false })
+        // A selection Ask reads its text with get_selection, not get_lines (astra-786).
+        #expect(ev.all.contains { if case .tool(.getSelection, _) = $0 { return true }; return false })
     }
 
     /// The model says "I added…" before anyone pressed Apply: the stored

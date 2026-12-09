@@ -77,6 +77,8 @@ public final class OwlToolbox: @unchecked Sendable {
     /// The open document's picture, rendered only when asked for.
     public let imageSource: (any OwlImageSource)?
     private let inlineSelection: String?
+    /// A selection Ask: propose_edit may change only text inside this range.
+    private let confinedTo: NSRange?
     private let lock = NSLock()
     private var calls = 0
     private var _proposals: [OwlEditProposal] = []
@@ -87,9 +89,13 @@ public final class OwlToolbox: @unchecked Sendable {
     public static let maxCalls = OwlTools.maxRounds * OwlTools.maxCallsPerRound
 
     public init(snapshot: OwlDocumentSnapshot, allowed: Set<OwlToolName>, imageSource: (any OwlImageSource)? = nil,
-                inlineSelection: String? = nil, script: (any OwlScriptSyntaxChecker)? = JSCSyntaxChecker(),
+                inlineSelection: String? = nil, confinedTo: NSRange? = nil,
+                script: (any OwlScriptSyntaxChecker)? = JSCSyntaxChecker(),
                 onEvent: @escaping @Sendable (OwlChatEvent) -> Void = { _ in }) {
-        self.gate = OwlEditGate(script: script)
+        var g = OwlEditGate(script: script)
+        g.positionsOnly = confinedTo != nil
+        self.gate = g
+        self.confinedTo = confinedTo
         self.snapshot = snapshot
         self.allowed = allowed
         self.imageSource = imageSource
@@ -159,6 +165,19 @@ public final class OwlToolbox: @unchecked Sendable {
            p.original != inlineSelection || p.range != snapshot.selection {
             r = OwlToolResult(text: "error: find must be exactly the selected text",
                               proposal: nil, summary: String(localized: "edit outside the selection refused"), ok: false)
+        }
+        if let p = r.proposal, let box = confinedTo {
+            let inside = p.range.location >= box.location && NSMaxRange(p.range) <= NSMaxRange(box) && NSMaxRange(box) <= snapshot.length
+            if inside {
+                // Apply later finds this text again by search; it must stay inside the same selected text.
+                var q = p
+                q.scopeText = (snapshot.text as NSString).substring(with: box)
+                q.scopeRange = box
+                r.proposal = q
+            } else {
+                r = OwlToolResult(text: "error: find must be text inside the selection",
+                                  proposal: nil, summary: String(localized: "edit outside the selection refused"), ok: false)
+            }
         }
         if let p = r.proposal, let other = proposals.first(where: { $0.overlaps(p) }) {
             let same = other.original == p.original && other.replacement == p.replacement
@@ -307,7 +326,8 @@ public struct OwlChatRequest: Sendable {
                                          "will", "would", "should", "could", "its", "it's", "than", "then", "them", "they", "count", "number"]
 
     public func digest(budget: Int) -> Digest? {
-        guard reviewPartHeader == nil, !useTools, action == nil, contextIsPartial, budget >= 300 else { return nil }
+        // A selection Ask shows what the chip says and nothing else: no outline, no matching lines from the rest of the file.
+        guard reviewPartHeader == nil, !useTools, action == nil, context.scope != .selection, contextIsPartial, budget >= 300 else { return nil }
         let s = snapshot
         var parts: [String] = []
         var lines = IndexSet()
@@ -357,7 +377,8 @@ public struct OwlChatRequest: Sendable {
     /// within `budget` UTF-16 units; nil otherwise (or no room).
     public func checks(budget: Int) -> String? {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
-        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80))
+        let lines: ClosedRange<Int>? = context.scope == .selection ? context.firstLine...max(context.firstLine, context.lastLine) : nil
+        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80), onlyLines: lines)
         return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
     }
 
@@ -525,6 +546,13 @@ public struct OwlChatRequest: Sendable {
     public var tools: [OwlToolName] {
         var t = useTools ? (action?.tools ?? OwlTools.typedTools(question: question, snapshot: snapshot)) : []
         if imageSource != nil, action == nil || action == .explain || action == .summarise { t.append(.describeImage) }
+        // A selection Ask offers no tool that returns text from outside the selection (astra-786).
+        // A tool that read lines (get_lines) is replaced by get_selection: the selected text again, nothing else.
+        if context.scope == .selection {
+            let hadLines = t.contains(.getLines)
+            t.removeAll { OwlTools.readsOutsideTheSelection.contains($0) }
+            if hadLines, !t.contains(.getSelection) { t.insert(.getSelection, at: 0) }
+        }
         return t
     }
 }
@@ -573,7 +601,8 @@ public enum OwlChatRunner {
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
-                                 inlineSelection: req.inlineSelection, onEvent: onEvent)
+                                 inlineSelection: req.inlineSelection,
+                                 confinedTo: req.context.scope == .selection ? req.context.range : nil, onEvent: onEvent)
         let additions = req.contextAdditions(engineBudget: engine.contextBudget)
         let checks = additions.checks
         let digest = additions.digest

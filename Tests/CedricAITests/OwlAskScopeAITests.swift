@@ -96,6 +96,221 @@ import CedricCore
         #expect(o.coverageNote == note && o.modelAnswer == "Each has 60.")
     }
 
+    /// Records every message of the first turn, not just the last user one.
+    final class AllMessagesProbe: OwlChatEngine, @unchecked Sendable {
+        var title: String { "all" }; var scoreKey: String { "all" }; var contextBudget: Int { 5_000 }
+        var sent: [String] = []
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            if sent.isEmpty { sent = m.map { "\($0)" } }
+            onText("ok")
+            return .answer("ok")
+        }
+    }
+
+    /// Asking about a selection sends the selection, not the headings of the rest of the document.
+    @Test func selectionAskSendsNoOutlineOrOutsideLines() async throws {
+        let ns = Self.doc as NSString
+        let start = ns.range(of: "- NES game 3").location
+        let sel = NSRange(location: start, length: NSMaxRange(ns.range(of: "- NES game 5")) - start)
+        let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, selection: sel,
+                                    visible: NSRange(location: 0, length: ns.length), fileName: "games.md", language: "markdown")
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let r = OwlChatRequest(question: "How many games per system?", context: ctx, snapshot: s, useTools: false, prose: true)
+        let probe = AllMessagesProbe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        let all = probe.sent.joined(separator: "\n")
+        #expect(all.contains("NES game 3"))
+        #expect(!all.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        let outside = ["## SNES", "## Genesis", "## NES", "# Games"]
+        let leaked = outside.filter { all.contains($0) }
+        #expect(leaked.isEmpty, "headings outside the selection were sent: \(leaked)")
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
+    }
+
+    @Test func visibleAskStillSendsTheOutline() async throws {
+        let probe = AllMessagesProbe()
+        _ = try await OwlChatRunner.run(Self.request("How many games per system?"), engine: probe) { _ in }
+        let all = probe.sent.joined(separator: "\n")
+        #expect(all.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(all.contains("## Genesis"))
+    }
+
+    static func selectionSnapshot(grammar: [GrammarIssue] = []) -> OwlDocumentSnapshot {
+        let ns = doc as NSString
+        let start = ns.range(of: "- NES game 3").location
+        let sel = NSRange(location: start, length: NSMaxRange(ns.range(of: "- NES game 5")) - start)
+        return OwlDocumentSnapshot(text: doc, generation: 1, selection: sel, visible: NSRange(location: 0, length: ns.length),
+                                   fileName: "games.md", language: "markdown", grammar: grammar)
+    }
+
+    /// A selection Ask offers no tool that returns text from outside the selection (astra-786).
+    @Test func selectionAskOffersNoDocumentReadingTools() throws {
+        let s = Self.selectionSnapshot()
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let question = "What problems are in the Genesis section? How many games are there? Please fix the typos."
+        let typed = OwlChatRequest(question: question, context: ctx, snapshot: s, useTools: true, prose: true)
+        let rewrite = OwlChatRequest(question: "Rewrite", action: .rewrite, context: ctx, snapshot: s, useTools: true, prose: true)
+        let explain = OwlChatRequest(question: "Explain", action: .explain, context: ctx, snapshot: s, useTools: true, prose: true)
+        let reading: Set<OwlToolName> = [.getLines, .searchDocument, .getOutline, .documentStats, .checkDocument, .readSection, .describeImage]
+        for (name, r) in [("typed", typed), ("rewrite", rewrite), ("explain", explain)] {
+            let offered = Set(r.tools)
+            let leaked = offered.intersection(reading)
+            #expect(leaked.isEmpty, "\(name) offers \(leaked.map(\.rawValue).sorted())")
+        }
+        #expect(typed.tools.contains(.getSelection))
+        #expect(typed.tools.contains(.proposeEdit))
+        #expect(rewrite.tools.contains(.getSelection) && rewrite.tools.contains(.proposeEdit))
+    }
+
+    /// Control: the visible and whole-document scopes keep their tools.
+    @Test func visibleAskStillOffersTheTools() throws {
+        let s = Self.snap()
+        let ctx = try #require(OwlChatContext.build(s, scope: .visible, budget: 5_000))
+        let r = OwlChatRequest(question: "How many games per system?", context: ctx, snapshot: s, useTools: true, prose: true)
+        #expect(r.tools.contains(.getLines) && r.tools.contains(.getOutline) && r.tools.contains(.searchDocument))
+        let w = try #require(OwlChatContext.build(s, scope: .wholeDocument, budget: 50_000))
+        let rw = OwlChatRequest(question: "Explain", action: .explain, context: w, snapshot: s, useTools: true, prose: true)
+        #expect(rw.tools.contains(.getLines) && rw.tools.contains(.getOutline))
+    }
+
+    /// The offline checks for a selection Ask list only findings inside the selection.
+    @Test func selectionAskChecksHoldNothingFromOutside() throws {
+        let ns = Self.doc as NSString
+        let outsideAt = ns.range(of: "- Genesis game 7").location
+        let insideAt = ns.range(of: "- NES game 4").location
+        let outside = GrammarIssue(range: NSRange(location: outsideAt, length: 7), original: "OUTSIDEWORD", description: "outside finding", corrections: [])
+        let inside = GrammarIssue(range: NSRange(location: insideAt, length: 5), original: "INSIDEWORD", description: "inside finding", corrections: [])
+        let s = Self.selectionSnapshot(grammar: [outside, inside])
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let r = OwlChatRequest(question: "What problems does this have?", context: ctx, snapshot: s, useTools: false, prose: true)
+        let list = try #require(r.checks(budget: 2_000))
+        #expect(list.contains("INSIDEWORD"))
+        #expect(!list.contains("OUTSIDEWORD"), "a finding outside the selection was sent")
+        #expect(!list.contains("outside finding"))
+    }
+
+    /// Control: a visible-scope Ask still gets the checks, digest and findings of the whole document.
+    @Test func visibleAskStillGetsTheChecks() throws {
+        let ns = Self.doc as NSString
+        let at = ns.range(of: "- NES game 4").location
+        let g = GrammarIssue(range: NSRange(location: at, length: 5), original: "SOMEWORD", description: "a finding", corrections: [])
+        let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, visible: NSRange(location: 0, length: 120), fileName: "games.md",
+                                    language: "markdown", grammar: [g])
+        let ctx = try #require(OwlChatContext.build(s, scope: .visible, budget: 5_000))
+        let r = OwlChatRequest(question: "What problems does this have?", context: ctx, snapshot: s, useTools: false, prose: true)
+        let list = try #require(r.checks(budget: 2_000))
+        #expect(list.contains("SOMEWORD"))
+        #expect(r.digest(budget: 2_000) != nil)
+    }
+
+    /// Makes one propose_edit call for `find`, then records every tool result it is shown.
+    final class EditProbe: OwlChatEngine, @unchecked Sendable {
+        var title: String { "edit" }; var scoreKey: String { "edit" }; var contextBudget: Int { 5_000 }
+        let find: String
+        var replace = "- changed"
+        var results: [String] = []
+        var turns = 0
+        init(find: String) { self.find = find }
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            turns += 1
+            for case .toolResult(_, _, let content) in m { results.append(content) }
+            if turns == 1, tools.contains(where: { $0.name == .proposeEdit }) {
+                let args: OwlJSON = .object(["find": .string(find), "replace": .string(replace), "reason": .string("test")])
+                return .toolCalls([OwlToolCall(name: "propose_edit", arguments: args)])
+            }
+            onText("done")
+            return .answer("done")
+        }
+    }
+
+    func selectionEdit(find: String, replace: String = "- changed", snapshot: OwlDocumentSnapshot? = nil) async throws -> (proposals: Int, results: [String]) {
+        let s = snapshot ?? Self.selectionSnapshot()
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let r = OwlChatRequest(question: "Please fix the typo.", context: ctx, snapshot: s, useTools: true, prose: true)
+        let probe = EditProbe(find: find)
+        probe.replace = replace
+        let o = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        return (o.proposals.count, probe.results)
+    }
+
+    /// propose_edit in selection scope: text outside the selection is refused, not proposed.
+    @Test func selectionEditOutsideTheSelectionIsRefused() async throws {
+        let out = try await selectionEdit(find: "- Genesis game 7")
+        #expect(out.proposals == 0, "an edit outside the selection was proposed")
+    }
+
+    /// Lock-in: no tool result in selection scope quotes text from outside the selection.
+    @Test func selectionEditResultsQuoteNothingFromOutside() async throws {
+        let outside = try await selectionEdit(find: "- Genesis game 7")
+        let missing = try await selectionEdit(find: "- NOPE game 99")
+        let all = (outside.results + missing.results).joined(separator: "\n")
+        #expect(!all.contains("Genesis"))
+        #expect(!all.contains("SNES"))
+        #expect(!all.isEmpty)
+    }
+
+    /// A parse failure told to the model in selection scope holds line numbers only: no tag name or token from the rest of the file.
+    @Test func selectionEditParseFeedbackQuotesNoOutsideText() async throws {
+        let xml = "<root>\n<outsideTagName>\n<a>x</a>\n</outsideTagName>\n</root>\n"
+        let ns = xml as NSString
+        let sel = ns.range(of: "<a>x</a>")
+        let s = OwlDocumentSnapshot(text: xml, generation: 1, selection: sel, visible: NSRange(location: 0, length: ns.length),
+                                    fileName: "data.xml", language: "xml")
+        let out = try await selectionEdit(find: "<a>x</a>", replace: "<a>x", snapshot: s)
+        let all = out.results.joined(separator: "\n")
+        #expect(all.contains("parse"), "the model is told the change does not parse: \(all)")
+        #expect(!all.contains("outsideTagName"), "a tag name from outside the selection was quoted: \(all)")
+    }
+
+    /// Control: an edit inside the selection still works.
+    @Test func selectionEditInsideTheSelectionStillWorks() async throws {
+        let out = try await selectionEdit(find: "- NES game 4\n")
+        #expect(out.proposals == 1)
+    }
+
+    func selectionProposal(find: String) async throws -> OwlEditProposal {
+        let s = Self.selectionSnapshot()
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let r = OwlChatRequest(question: "Please fix the typo.", context: ctx, snapshot: s, useTools: true, prose: true)
+        let o = try await OwlChatRunner.run(r, engine: EditProbe(find: find)) { _ in }
+        return try #require(o.proposals.first)
+    }
+
+    /// Apply after the user typed above the selection: the edit lands on the moved text inside the selection.
+    @Test func selectionProposalFollowsTypingAboveTheSelection() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        let typed = "A new first line\n" + Self.doc
+        let ns = typed as NSString
+        guard case .ready(let range) = p.state(text: ns, generation: 2) else { Issue.record("not ready after typing above"); return }
+        #expect(ns.substring(with: range) == "- NES game 4\n")
+        let sel = ns.range(of: "- NES game 3")
+        let selEnd = NSMaxRange(ns.range(of: "- NES game 5"))
+        #expect(range.location >= sel.location && NSMaxRange(range) <= selEnd, "the edit landed outside the moved selection")
+    }
+
+    /// Apply after the selection's own text changed and the find text now exists only outside it: refused.
+    @Test func selectionProposalRefusesWhenFindIsOnlyOutsideNow() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        var typed = Self.doc.replacingOccurrences(of: "- NES game 4\n", with: "- something else\n")
+        typed += "- NES game 4\n"
+        let state = p.state(text: typed as NSString, generation: 2)
+        #expect(state == .stale, "Apply would have landed outside the selection: \(state)")
+    }
+
+    /// The card (Mac and iOS) reads `staleText`: a selection proposal says its own thing, others keep the old wording.
+    @Test func staleCardWordingForASelectionProposal() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        #expect(p.staleText == "The selected text changed or now appears more than once; ask again.")
+        let plain = OwlEditProposal(range: NSRange(location: 0, length: 1), original: "a", replacement: "b", reason: "",
+                                    firstLine: 1, lastLine: 1, generation: 1, anchor: .text)
+        #expect(plain.staleText == "Text changed or isn’t unique; ask again.")
+        // The state the card shows it for: the selected text repeated.
+        let twice = Self.doc + Self.doc
+        #expect(p.state(text: twice as NSString, generation: 2) == .stale)
+    }
+
     @Test func gatedRunnerCountsTheToolsItUsed() async throws {
         let probe = Probe(call: OwlToolCall(name: "get_lines", arguments: .object(["start": .number(21), "end": .number(40)])))
         let o = try await OwlChatRunner.run(Self.request(useTools: true), engine: probe) { _ in }
