@@ -2,6 +2,9 @@
 # Scripts/verify-ios-trigger-check.sh: checks ios_tests_needed (verify.sh stage 6)
 # in a throwaway repo with a fake origin/main.
 set -u
+# astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
+# make those git commands act on the caller's repo instead. Scripts/verify-git-env-check.sh holds this to account.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=verify-ios-trigger.sh
 . "$here/verify-ios-trigger.sh"

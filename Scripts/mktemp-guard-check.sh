@@ -18,6 +18,9 @@
 # OWLINK_SCRIPTS_ROOT=<dir> points the check at another checkout, to show it
 # failing against the unguarded scripts.
 set -u
+# astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
+# make those git commands act on the caller's repo instead. Scripts/verify-git-env-check.sh holds this to account.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 # An unguarded script run under the stub can fall through into gate-tests.sh, which runs this check
 # again: stop that recursion (it is itself a failure of the guard being checked).
 if [ -n "${MKTEMP_GUARD_NESTED:-}" ]; then echo "FAIL mktemp-guard-check: nested run (an unguarded script ran gate-tests under the failing mktemp stub); stopping"; exit 1; fi
@@ -33,6 +36,7 @@ verify-ios-trigger-check.sh
 verify-stamp-check.sh
 verify-ios-count-check.sh
 prepush-hook-check.sh
+verify-git-env-check.sh
 ios-gate-check.sh
 perf-gate-check.sh
 launch-gate-check.sh
