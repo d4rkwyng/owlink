@@ -101,9 +101,20 @@ enum OwlRulesCheck {
                     // astra-635: two lines go in ABOVE the hint, then Fix it: the text stays, the bubble
                     // stays open and says why (it used to close with nothing done).
                     tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
-                    AICheck.type(window, "a\nb\n")
+                    // 6 characters, not the hint range's 4 (" the"): a shift of the range's own length
+                    // (or a multiple of the hint text's period) could leave equal text under the OLD range,
+                    // and Fix it would then rightly apply, hiding the stale-hint path.
+                    // The range and text the owl presented (context-local range, as present() reads it).
+                    let hintRange = OwlCoordinator.documentRange(again, context: ctx) ?? again.range
+                    let hintText = again.range.flatMap { NSMaxRange($0) <= (ctx.text as NSString).length ? (ctx.text as NSString).substring(with: $0) : nil }
+                    AICheck.type(window, "a\nbcd\n")
                     let moved = tab.text
-                    check(moved.hasPrefix("a\nb\n"), "two lines typed above the hint")
+                    check(moved.hasPrefix("a\nbcd\n"), "two lines typed above the hint")
+                    // Precondition: the text under the hint's OLD range must now differ from what the hint was
+                    // computed from, or this step cannot tell a stale hint from a fresh one.
+                    check(hintRange != nil && hintText != nil && NSMaxRange(hintRange!) <= (moved as NSString).length
+                          && (moved as NSString).substring(with: hintRange!) != hintText!,
+                          "the shift leaves different text under the hint's old range (was \(String(describing: hintText)))")
                     click(stale)
                     check(tab.text == moved, "a stale Fix it changed nothing")
                     check(tab.owl?.bubble != nil && tab.owl?.presentedHint?.hint.title == String(localized: "The text changed since this tip. Cedric will check again."),
