@@ -219,9 +219,15 @@ final class IOSDraftsTests: XCTestCase {
     /// GUARD: the person was told no copy exists (the alert's "couldn't keep a copy" wording) and chose Keep Mine anyway:
     /// the save goes through.
     func testKeepMineGoesThroughWhenTheCopyWasDeclinedKnowingly() throws {
+        // What the person reads before choosing Keep Mine (EditorViewController+SaveFiles.swift externalChangeMessage):
+        // that no copy of the other version will be kept.
+        let wording = EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: false)
+        XCTAssertTrue(wording.contains("Keep Mine would replace it with no copy anywhere"), wording)
+        XCTAssertFalse(wording.contains("Both are kept"), wording)
         let r = try keepMineWithNoCopy(.keepThrows, declineCopy: true)
         XCTAssertEqual(r.saveOK, true)
         XCTAssertEqual(String(decoding: r.disk, as: UTF8.self), "mine\n")
+        XCTAssertTrue(SaveSafetyStores.copies.all().isEmpty, "no copy of the other version was kept, as the wording said")
     }
 
     // MARK: astra-553: the alert must not promise a copy that wasn't made

@@ -130,6 +130,8 @@ extension EditorViewController {
 @MainActor final class RecoveryWriter {
     private weak var document: TextDocument?
     private let path: String
+    /// Marks the drafts this writer makes: it alone replaces them in place (astra-829).
+    private let token = UUID().uuidString
     private let snapshot: () -> String
     private var timer: Timer?
     private var lastWrite: Date?
@@ -197,7 +199,7 @@ extension EditorViewController {
         lastRecordSavedAt = savedAt
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
-                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL))
+                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token)
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.

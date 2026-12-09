@@ -94,10 +94,14 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     public var lineEnding: LineEnding
     /// The file's device and inode when the draft was written (`identity(of:)`); nil in older records.
     public var fileIdentity: String?
+    /// Which writer (one editor, one session) wrote this draft; nil in older records. A draft is replaced in place
+    /// without a check only by the writer that wrote it (astra-829).
+    public var writerToken: String?
 
     public init(documentPath: String, displayName: String, bookmark: Data?, savedAt: Date, text: String,
-                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil) {
+                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil, writerToken: String? = nil) {
         self.fileIdentity = fileIdentity
+        self.writerToken = writerToken
         self.documentPath = documentPath
         self.displayName = displayName
         self.bookmark = bookmark
@@ -292,13 +296,13 @@ public struct RecoveryStore: Sendable {
     /// The records are not known to be for the same file (device and inode differ, or only one has one): the
     /// same path may now hold another file (moved away, or replaced), so the live draft is that file's (astra-559).
     private static func otherFile(_ live: RecoveryRecord, than new: RecoveryRecord) -> Bool {
-        // No identity is unknown, not the same (astra-829): a draft from before identities is kept, set aside,
-        // when a record that has one arrives. Only two unknowns replace each other (a writer whose file is gone).
-        switch (live.fileIdentity, new.fileIdentity) {
-        case (nil, nil): return false
-        case (let a?, let b?): return a != b
-        default: return true
-        }
+        // The writer that wrote the live draft replaces it in place, whatever the file's identity says (its file may
+        // have been rewritten, or be gone): nothing piles up. Any other writer needs identities that are known and equal;
+        // no identity is unknown, not the same (astra-829), so that draft is set aside (once: after it the live
+        // draft is the new writer's own).
+        if let t = live.writerToken, t == new.writerToken { return false }
+        if let a = live.fileIdentity, let b = new.fileIdentity { return a != b }
+        return true
     }
 
     /// Absent only for a confirmed ENOENT; any other lstat error is not

@@ -296,19 +296,42 @@ import Testing
         }
     }
 
-    /// astra-829, GUARD: two records that both have no identity (the file is gone, the writer goes on) replace each
-    /// other in place: no pile of set-aside files every few seconds.
-    @Test func successiveRecordsWithNoIdentityReplaceEachOther() throws {
-        let gone = dir.appendingPathComponent("gone.txt")
+    private func nilIdentityRecord(_ path: URL, text: String, at: TimeInterval, writer: String?) -> RecoveryRecord {
+        RecoveryRecord(documentPath: path.standardizedFileURL.path, displayName: path.lastPathComponent, bookmark: nil,
+                       savedAt: Date(timeIntervalSinceNow: at), text: text, encoding: .utf8, lineEnding: .lf,
+                       fileIdentity: nil, writerToken: writer)
+    }
+
+    /// astra-829 (HK-47 ruling), RED: a legacy draft with no identity, and a writer whose own identity is nil
+    /// (its stat failed): the first write keeps the legacy draft, set aside, not overwritten in place.
+    @Test func aWriterWithNoIdentityKeepsALegacyDraftWithNoIdentity() throws {
+        let path = dir.appendingPathComponent("gone.txt")
         let s = store()
-        func rec(_ t: String, _ at: TimeInterval) -> RecoveryRecord {
-            RecoveryRecord(documentPath: gone.standardizedFileURL.path, displayName: "gone.txt", bookmark: nil,
-                           savedAt: Date(timeIntervalSinceNow: at), text: t, encoding: .utf8, lineEnding: .lf)
-        }
-        try s.write(rec("one", 10))
-        try s.write(rec("two", 20))
-        #expect(s.read(documentPath: gone.standardizedFileURL.path)?.text == "two")
-        #expect(s.foreignDrafts().isEmpty)
+        try s.write(nilIdentityRecord(path, text: "legacy draft", at: 10, writer: nil))
+        try s.write(nilIdentityRecord(path, text: "writer one", at: 20, writer: "writer-1"))
+        #expect(s.read(documentPath: path.standardizedFileURL.path)?.text == "writer one")
+        #expect(s.foreignDrafts().map(\.record.text) == ["legacy draft"])
+    }
+
+    /// astra-829 (HK-47 ruling), GUARD: the same writer writing again and again with a nil identity replaces its own
+    /// draft in place, so no further foreign files pile up (the one legacy draft is set aside once).
+    @Test func theSameWriterWithNoIdentityDoesNotPileUpForeignFiles() throws {
+        let path = dir.appendingPathComponent("gone.txt")
+        let s = store()
+        try s.write(nilIdentityRecord(path, text: "legacy draft", at: 10, writer: nil))
+        for i in 1...5 { try s.write(nilIdentityRecord(path, text: "writer one, write \(i)", at: 20 + Double(i), writer: "writer-1")) }
+        #expect(s.read(documentPath: path.standardizedFileURL.path)?.text == "writer one, write 5")
+        #expect(s.foreignDrafts().map(\.record.text) == ["legacy draft"], "set aside once, then nothing piles up")
+    }
+
+    /// astra-829 (HK-47 ruling), RED: another writer's nil-identity draft is not overwritten in place either.
+    @Test func aDifferentWriterWithNoIdentityDoesNotOverwriteInPlace() throws {
+        let path = dir.appendingPathComponent("gone.txt")
+        let s = store()
+        try s.write(nilIdentityRecord(path, text: "writer one", at: 10, writer: "writer-1"))
+        try s.write(nilIdentityRecord(path, text: "writer two", at: 20, writer: "writer-2"))
+        #expect(s.read(documentPath: path.standardizedFileURL.path)?.text == "writer two")
+        #expect(s.foreignDrafts().map(\.record.text) == ["writer one"])
     }
 
     /// GUARD (new API): discarding a set-aside draft deletes that file only; B's live draft stays.
