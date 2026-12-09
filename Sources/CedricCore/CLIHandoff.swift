@@ -36,13 +36,17 @@ public enum CLIHandoff {
         public let device: UInt64
         public let inode: UInt64
         public let data: Data?
+        /// `read` was asked for and the whole file could not be read (an I/O error, or fewer bytes than the
+        /// file's size): `data` is nil and the file must be kept, never treated as empty text (astra-596).
+        public let readFailed: Bool
     }
 
     /// The checked hand-off for `path`, or nil (refused). The file is
     /// opened with O_NOFOLLOW and checked on the descriptor (fstat), so
     /// what is read is what was checked.
     public static func inspect(_ path: String, kind: Kind, tempDirs: [String] = [NSTemporaryDirectory()],
-                               uid: uid_t = getuid(), read: Bool = false, maxBytes: Int = 64 << 20) -> Handoff? {
+                               uid: uid_t = getuid(), read: Bool = false, maxBytes: Int = 64 << 20,
+                               reader: (FileHandle) throws -> Data? = { try $0.readToEnd() }) -> Handoff? {
         // Absolute by its first byte; split at the last "/" byte (a text
         // test takes a slash before a combining mark for part of a name).
         let bytes = Array(path.utf8)
@@ -74,15 +78,21 @@ public enum CLIHandoff {
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1, st.st_uid == uid else { return nil }
         var data: Data?
+        var readFailed = false
         if read {
             guard st.st_size <= maxBytes else { return nil }
             let h = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-            data = (try? h.readToEnd()) ?? Data()
+            // A read error is not an empty file: only exactly st_size bytes count as what the script wrote.
+            if let got = try? reader(h) ?? Data(), got.count == Int(st.st_size) {
+                data = got
+            } else {
+                readFailed = true
+            }
         }
         // Named under the allowed folder's resolved path; `remove` deletes
         // it only while that name is still this inode.
         let file = (dir == "/" ? "" : dir) + "/" + name
-        return Handoff(url: URL(fileURLWithPath: file), device: UInt64(st.st_dev), inode: UInt64(st.st_ino), data: data)
+        return Handoff(url: URL(fileURLWithPath: file), device: UInt64(st.st_dev), inode: UInt64(st.st_ino), data: data, readFailed: readFailed)
     }
 
     /// The canonical file URL for `path`, or nil (refused).
