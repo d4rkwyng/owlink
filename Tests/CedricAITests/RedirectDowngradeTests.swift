@@ -3,87 +3,66 @@ import Foundation
 @testable import CedricAI
 import CedricCore
 
-/// An https endpoint (default port) that answers every POST with a 307 or 308 to the same host over http, as a
-/// misconfigured or hostile server would. Records every request it is given, by scheme.
-final class DowngradeStubProtocol: URLProtocol, @unchecked Sendable {
-    struct Seen: Sendable { let scheme: String; let method: String; let body: String }
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var seen: [String: [Seen]] = [:]
-    nonisolated(unsafe) private static var status: [String: Int] = [:]
-
-    static func arm(host: String, status code: Int) { lock.withLock { seen[host] = []; status[host] = code } }
-    static func requests(host: String) -> [Seen] { lock.withLock { seen[host] ?? [] } }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        guard let url = request.url, let host = url.host else { return }
-        var data = request.httpBody ?? Data()
-        if let s = request.httpBodyStream {
-            s.open(); defer { s.close() }
-            var buf = [UInt8](repeating: 0, count: 4096)
-            while s.hasBytesAvailable { let n = s.read(&buf, maxLength: buf.count); if n <= 0 { break }; data.append(contentsOf: buf[0..<n]) }
-        }
-        let code = Self.lock.withLock { () -> Int in
-            Self.seen[host, default: []].append(Seen(scheme: url.scheme ?? "", method: request.httpMethod ?? "", body: String(decoding: data, as: UTF8.self)))
-            return Self.status[host] ?? 307
-        }
-        if url.scheme == "https" {
-            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-            comps.scheme = "http"
-            var next = URLRequest(url: comps.url!)
-            next.httpMethod = request.httpMethod
-            next.httpBody = data
-            let resp = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Location": comps.url!.absoluteString])!
-            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: resp)
-            // Whatever the session decides, this request is over: a followed redirect starts its own.
-            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocolDidFinishLoading(self)
-        } else {
-            let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
-            client?.urlProtocol(self, didReceive: ok, cacheStoragePolicy: .notAllowed)
-            let json = #"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#
-            client?.urlProtocol(self, didLoad: Data(json.utf8))
-            client?.urlProtocolDidFinishLoading(self)
-        }
-    }
-    override func stopLoading() {}
-}
-
+/// astra-784: an https AI server that answers a POST with a 307 or 308 to the same host and port
+/// over plain http must not get the request body (the document's text) resent in cleartext.
+/// Driven through the shared `StubServer` (its `Response.location`), not a second URLProtocol.
 @Suite struct RedirectDowngradeTests {
     static let marker = "REDIRECT-PROBE-BODY"
+    static let okJSON = #"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#
 
-    private func client(host: String) -> LocalModelClient {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.protocolClasses = [DowngradeStubProtocol.self]
-        return LocalModelClient(baseURL: URL(string: "https://\(host)/v1")!, session: URLSession(configuration: cfg)).withoutRealDeadline()
+    /// Each request's scheme and body, as the server saw them.
+    final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [(scheme: String, body: String)] = []
+        func add(_ scheme: String, _ body: String) { lock.withLock { items.append((scheme, body)) } }
+        var all: [(scheme: String, body: String)] { lock.withLock { items } }
     }
 
-    private func check(host: String, code: Int) {
-        let seen = DowngradeStubProtocol.requests(host: host)
-        #expect(seen.filter { $0.scheme == "https" }.count == 1, "exactly one POST reaches the https endpoint (\(code)): \(seen.map(\.scheme))")
-        #expect(seen.first?.body.contains(Self.marker) == true, "that one carries the body")
-        #expect(seen.filter { $0.scheme == "http" }.isEmpty, "nothing, and no body, reaches http (\(code)): \(seen.map(\.scheme))")
+    /// The server: https on its port redirects with `code` to http on the same host and port;
+    /// http answers 200, so a followed redirect would succeed and be seen.
+    private func arm(code: Int) -> (StubServer, Seen) {
+        let server = StubServer(), seen = Seen()
+        server.route("/v1/chat/completions") { request, body in
+            let scheme = request.url?.scheme ?? ""
+            seen.add(scheme, String(decoding: body ?? Data(), as: UTF8.self))
+            guard scheme == "https", let url = request.url,
+                  var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return StubServer.Response(status: 200, body: Data(Self.okJSON.utf8))
+            }
+            c.scheme = "http"
+            return StubServer.Response(status: code, body: Data(), location: c.url!)
+        }
+        return (server, seen)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [(307, "10.73.0.1"), (308, "10.73.0.2")])
-    func chatIsNotResentOverHttp(code: Int, host: String) async {
-        DowngradeStubProtocol.arm(host: host, status: code)
+    private func client(_ server: StubServer) -> LocalModelClient {
+        LocalModelClient(baseURL: URL(string: "https://localhost:\(server.port)/v1")!, session: server.session).withoutRealDeadline()
+    }
+
+    private func check(_ seen: Seen, code: Int) {
+        let all = seen.all
+        #expect(all.filter { $0.scheme == "https" }.count == 1, "exactly one POST reaches the https endpoint (\(code)): \(all.map(\.scheme))")
+        #expect(all.first?.body.contains(Self.marker) == true, "that one carries the body")
+        #expect(all.filter { $0.scheme == "http" }.isEmpty, "nothing, and no body, reaches http (\(code)): \(all.map(\.scheme))")
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
+    func chatIsNotResentOverHttp(code: Int) async {
+        let (server, seen) = arm(code: code)
         var failed = false
-        do { _ = try await client(host: host).chat(model: "m", messages: [ChatMessage(role: "user", content: Self.marker)], maxTokens: 8) } catch { failed = true }
+        do { _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: Self.marker)], maxTokens: 8) } catch { failed = true }
         #expect(failed, "the refused redirect fails the request (\(code))")
-        check(host: host, code: code)
+        check(seen, code: code)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [(307, "10.73.0.3"), (308, "10.73.0.4")])
-    func chatStreamIsNotResentOverHttp(code: Int, host: String) async {
-        DowngradeStubProtocol.arm(host: host, status: code)
+    @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
+    func chatStreamIsNotResentOverHttp(code: Int) async {
+        let (server, seen) = arm(code: code)
         var failed = false
         do {
-            _ = try await client(host: host).chatStream(model: "m", messages: [["role": "user", "content": Self.marker]], tools: nil, maxTokens: 8) { _ in }
+            _ = try await client(server).chatStream(model: "m", messages: [["role": "user", "content": Self.marker]], tools: nil, maxTokens: 8) { _ in }
         } catch { failed = true }
         #expect(failed, "the refused redirect fails the stream (\(code))")
-        check(host: host, code: code)
+        check(seen, code: code)
     }
 }
