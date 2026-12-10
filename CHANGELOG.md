@@ -57,6 +57,8 @@ Merged since the last release; ships in the next update.
 - Automatic checks could reach a server you didn't confirm, and earlier questions could be sent to a different server than the one you asked them at. Turning off Ask Cedric or automatic checks could fail to stop a request already under way, or one started right after (for example while Owlink was still finding the server's model, or if you quit straight after); with a custom server address that isn't valid, the automatic-checks switch could not be turned off. The script-check panel's question box could send to your server with Ask Cedric off. Planned for the next update.
 - On iOS, a link in an Ask answer that looks like a line reference could open a web address instead; tapping it could send its text to another site. Planned for the next update.
 - After Revert to Saved, Reload, or Use Theirs, a suggestion Cedric made for the earlier text could still be applied to the new text. Planned for the next update.
+- On the Mac, Fix it on a suggestion that spans several lines (for example removing trailing spaces) could lose the bookmarks on those lines, and Undo might not bring them back. Your text is not affected. Planned for a later update.
+- Replace in Files can still change a file another app has open (for example a PDF whose signature is not at the start of the file); close it in the other app first.
 
 ## [0.7.2] - 2026-12-07
 
