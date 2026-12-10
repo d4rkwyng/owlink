@@ -137,6 +137,38 @@ final class KeepMineSaveFailureUITests: XCTestCase {
         XCTAssertFalse(draftsWithMarker(file, since: started).isEmpty, "the recovery draft is kept after Close")
     }
 
+    /// FIX (astra-836, g73 re-find): a close whose save fails must not close silently. No Keep Mine, no autosave yet:
+    /// the file stops being writable right after typing, then the tab is closed. The failed save during the close stops
+    /// the close and the "isn’t saved" prompt shows (the text stays in a recovery draft either way).
+    func testCloseWhoseSaveFailsStopsAndAsks() throws {
+        let started = Date()
+        let app = launch(forceCopyFailure: false)
+        let file = try documentFile()
+        let tv = app.textViews["editor.text"]
+        XCTAssertTrue(tv.waitForExistence(timeout: 20))
+        let edit = app.navigationBars.buttons["editor.edit"]
+        if edit.waitForExistence(timeout: 5), edit.label == "Edit" { edit.tap() }
+        tv.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        tv.typeText(marker)
+        let before = diskText(file)
+        XCTAssertEqual(chmod(file.path, 0), 0)
+        addTeardownBlock { chmod(file.path, 0o644) }
+        continueAfterFailure = true
+        closeTab(app)
+        let ask = app.alerts.firstMatch
+        let asked = ask.waitForExistence(timeout: 40)
+        print("SF2 close prompt: \(asked) \(asked ? ask.label : "-") \(asked ? ask.buttons.allElementsBoundByIndex.map { $0.label } : [])")
+        XCTAssertTrue(asked, "a close whose save fails stops and asks")
+        if asked {
+            XCTAssertTrue(ask.label.contains("isn’t saved"), "the prompt says the file isn’t saved: \(ask.label)")
+            XCTAssertTrue(app.textViews["editor.text"].exists, "the tab is still open behind the prompt")
+        }
+        chmod(file.path, 0o644)
+        XCTAssertEqual(diskText(file), before, "the file on disk is untouched")
+        XCTAssertFalse(draftsWithMarker(file, since: started).isEmpty, "a recovery draft holds the typed text")
+        if asked { ask.buttons["Close"].tap() }
+    }
+
     /// GUARD: a normal close after a successful save shows no prompt, and the text reaches the file.
     func testNormalCloseAfterEditingShowsNoPromptAndSaves() throws {
         let app = launch(forceCopyFailure: false)
