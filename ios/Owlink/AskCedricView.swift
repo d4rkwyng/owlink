@@ -458,7 +458,9 @@ final class AskCedricModel: ObservableObject {
                 }
             }
             var made = madeEngine
-            if made == nil, let s = self.settingsProvider() { made = await self.makeEngine(s) }
+            // The gate's baseline is what was read BEFORE the engine was made (making it waits on the server).
+            let startedWith = self.settingsProvider()
+            if made == nil, let s = startedWith { made = await self.makeEngine(s) }
             // Abandoned for a newer question while the engine was made.
             guard self.requestID == id else { return }
             guard let engine = made else {
@@ -496,7 +498,7 @@ final class AskCedricModel: ObservableObject {
                                      scanHasHigh: scan?.hasHigh ?? false, scanTruncated: scan?.truncated ?? false)
                 if action == .scriptSafety { req.scanFindings = self.lastScan }
             }
-            req.askGate = self.askGate()
+            req.askGate = self.askGate(startedWith: startedWith)
             if await self.runChunkedReview(req, engine: engine, request: id) { return }
             guard self.requestID == id else { return }
             if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
@@ -526,8 +528,8 @@ final class AskCedricModel: ObservableObject {
 
     /// Asked before every POST of this turn (astra-833): the AI still on, and the saved server still the one the turn began with.
     /// The settings are re-read each time (as `EditorOwl.automaticAllowed` does before an automatic send).
-    private func askGate() -> OwlAskTurnGate? {
-        guard let started = settingsProvider() else { return nil }
+    private func askGate(startedWith started: LocalAISettings?) -> OwlAskTurnGate? {
+        guard let started else { return nil }
         nonisolated(unsafe) let provider = settingsProvider
         return OwlAskTurnGate.forAsk(started: started, askAllowed: { true }, current: { provider() },
                                  hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: .standard) })
