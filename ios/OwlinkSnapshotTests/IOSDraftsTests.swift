@@ -483,4 +483,52 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertFalse(file.isEmpty, "autosave after the editor was released wrote an empty file")
         XCTAssertTrue(file.hasPrefix("start"), "file: \(file.debugDescription)")
     }
+
+    // MARK: astra-559/650/647: the alerts for a draft whose file is not at its path
+
+    /// Presents `alert` in a window and returns whether UIKit took it.
+    private func present(_ alert: UIAlertController) -> Bool {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        windows.append(window)
+        root.present(alert, animated: false)
+        spin(until: { root.presentedViewController === alert }, seconds: 3)
+        return root.presentedViewController === alert
+    }
+
+    private func recordFor(_ url: URL, text: String) -> RecoveryRecord {
+        RecoveryRecord(documentPath: url.standardizedFileURL.path, displayName: url.lastPathComponent, bookmark: nil,
+                       savedAt: Date(timeIntervalSince1970: 1_700_000_000), text: text, encoding: .utf8, lineEnding: .lf)
+    }
+
+    /// FIX (driven): the set-aside draft's alert is built and presented, says whose text it is, and has the three answers.
+    func testSetAsideDraftAlertIsShownWithItsWording() throws {
+        let url = try tempFile("B\n")
+        let d = RecoveryStore.SetAsideDraft(url: url, record: recordFor(url, text: "A's unsaved text"))
+        let alert = RecoveryOffer.setAsideAlert(for: d) {}
+        XCTAssertTrue(present(alert), "the alert is presented")
+        XCTAssertEqual(alert.title, "Unsaved text from a file that was at this path")
+        let m = try XCTUnwrap(alert.message)
+        XCTAssertTrue(m.hasPrefix("Owlink kept unsaved text from \(url.lastPathComponent) (last copied "), m)
+        XCTAssertTrue(m.contains("A different file is there now, so it was not restored into it."), m)
+        XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Later", "Copy Text"])
+    }
+
+    /// FIX (driven): a file at the path that is not the draft's: the reworded alert; no file there: the old "Couldn’t find".
+    func testNotFoundAlertSaysWhetherAFileIsAtThePath() throws {
+        let there = try tempFile("another file\n")
+        let rewritten = RecoveryOffer.notFoundAlert(for: recordFor(there, text: "x")) {}
+        XCTAssertTrue(present(rewritten), "the alert is presented")
+        XCTAssertEqual(rewritten.title, "Unsaved text from a file that was at this path")
+        XCTAssertTrue(try XCTUnwrap(rewritten.message).hasPrefix("A different file (or a rewritten copy of \(there.lastPathComponent)) is at that path now"))
+        XCTAssertEqual(rewritten.actions.map(\.title), ["Discard", "Copy Text"])
+
+        let gone = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let missing = RecoveryOffer.notFoundAlert(for: recordFor(gone, text: "x")) {}
+        XCTAssertTrue(present(missing), "the alert is presented")
+        XCTAssertEqual(missing.title, "Couldn’t find \(gone.lastPathComponent)")
+        XCTAssertEqual(missing.message, "Copy the unsaved text to the clipboard, to paste it into another document?")
+    }
 }

@@ -78,4 +78,28 @@ final class LaunchLeftoverTests: XCTestCase {
         try assertNoRestoreTarget(.atomicRename)
     }
 
+    // BEGIN-PKG-ONLY (the alert builder does not exist at the base)
+    /// astra-650b: what the person sees at launch for such a draft: the "different file" wording, Discard / Copy Text.
+    func testLaunchLeftoverOfAReplacedFileShowsTheDifferentFileWording() throws {
+        for how in [Replace.deleteAndRecreate, .atomicRename] {
+            let (r, p, _) = try leftover(replacedBy: how)
+            XCTAssertNil(RecoveryOffer.resolve(r))
+            let alert = RecoveryOffer.notFoundAlert(for: r) {}
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+            let root = UIViewController()
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            windows.append(window)
+            root.present(alert, animated: false)
+            let deadline = Date().addingTimeInterval(3)
+            while root.presentedViewController !== alert, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            XCTAssertTrue(root.presentedViewController === alert, "\(how): the alert is presented")
+            XCTAssertEqual(alert.title, "Unsaved text from a file that was at this path")
+            XCTAssertTrue(try XCTUnwrap(alert.message).hasPrefix("A different file (or a rewritten copy of \(p.lastPathComponent)) is at that path now"),
+                          "\(how): \(alert.message ?? "nil")")
+            XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Copy Text"])
+            window.isHidden = true
+        }
+    }
+    // END-PKG-ONLY
 }

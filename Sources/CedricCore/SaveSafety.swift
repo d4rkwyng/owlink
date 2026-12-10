@@ -445,6 +445,11 @@ public struct RecoveryStore: Sendable {
     public struct SetAsideDraft: Equatable, Sendable {
         public let url: URL
         public let record: RecoveryRecord
+
+        public init(url: URL, record: RecoveryRecord) {
+            self.url = url
+            self.record = record
+        }
     }
 
     /// The readable drafts set aside as `foreign-` (their file was moved or replaced, astra-559/650), newest

@@ -340,6 +340,11 @@ extension EditorViewController {
     private static func offerSetAside(_ drafts: ArraySlice<RecoveryStore.SetAsideDraft>, from browser: DocumentBrowserViewController) {
         guard let d = drafts.first else { return }
         let rest = drafts.dropFirst()
+        browser.present(setAsideAlert(for: d) { offerSetAside(rest, from: browser) }, animated: true)
+    }
+
+    /// The alert for one set-aside draft; `next` runs after any of its three answers.
+    static func setAsideAlert(for d: RecoveryStore.SetAsideDraft, next: @escaping () -> Void) -> UIAlertController {
         let store = SaveSafetyStores.recovery
         let f = DateFormatter()
         f.dateStyle = .medium
@@ -352,18 +357,16 @@ extension EditorViewController {
             preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in
             store.discard(d)
-            offerSetAside(rest, from: browser)
+            next()
         })
-        a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in
-            offerSetAside(rest, from: browser)
-        })
+        a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in next() })
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
             UIPasteboard.general.string = d.record.text
             store.discard(d)
-            offerSetAside(rest, from: browser)
+            next()
         })
         a.preferredAction = a.actions.last
-        browser.present(a, animated: true)
+        return a
     }
 
     /// "Owlink closed with unsaved changes in X. Restore?"
@@ -396,6 +399,10 @@ extension EditorViewController {
 
     /// The document can't be found: the text can still be copied.
     private static func notFound(_ r: RecoveryRecord, from browser: UIViewController, then: @escaping () -> Void) {
+        browser.present(notFoundAlert(for: r, then: then), animated: true)
+    }
+
+    static func notFoundAlert(for r: RecoveryRecord, then: @escaping () -> Void) -> UIAlertController {
         // A file is at the path but it is not the one the draft was made for: not a missing file.
         let elsewhere = FileManager.default.fileExists(atPath: r.documentPath)
         let a = UIAlertController(title: elsewhere ? String(localized: "Unsaved text from a file that was at this path")
@@ -413,6 +420,6 @@ extension EditorViewController {
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             then()
         })
-        browser.present(a, animated: true)
+        return a
     }
 }
