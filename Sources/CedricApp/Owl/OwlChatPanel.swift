@@ -29,9 +29,20 @@ final class OwlChatStore {
         if engineTitleSettings == settings, let engineTitle { return engineTitle }
         return OwlChatEngines.displayTitle(settings: settings)
     }
-    func append(_ e: OwlChatEntry, to id: UUID) { histories[id, default: []].append(e) }
+    /// Every question and answer is tagged with where it goes (`OwlChatDestination`), so a later request to another
+    /// engine or server does not carry it. A question that follows one asked elsewhere gets a note first.
+    func append(_ e: OwlChatEntry, to id: UUID) {
+        histories[id] = OwlChatDestination.appending(e, to: histories[id] ?? [], current: AskCedricEngine.currentDestination())
+    }
+    /// The engine that answers is known only after the question was added: its destination is the one that counts.
+    func retagLast(_ destination: String, in id: UUID) {
+        guard let h = histories[id] else { return }
+        histories[id] = OwlChatDestination.retagTrailing(h, to: destination)
+    }
     func replaceLast(_ e: OwlChatEntry, in id: UUID) {
         guard var h = histories[id], !h.isEmpty else { return }
+        var e = e
+        if e.destination == nil { e.destination = h[h.count - 1].destination }
         h[h.count - 1] = e
         histories[id] = h
     }
@@ -139,6 +150,12 @@ enum AskCedricEngine {
     }
 
     static var isAvailable: Bool { settings() != nil }
+
+    /// Where a question asked now goes (`OwlChatDestination`); nil when no engine is set up.
+    static func currentDestination() -> String? {
+        if fakeDelay != nil { return OwlChatDestination.device("fake") }
+        return settings().map(OwlChatDestination.of)
+    }
 
     /// Where Ask Cedric's text goes, for the wording that says so.
     static func privacy(autoChecks: Bool = false, autoGrammar: Bool) -> AIPrivacyWording {
@@ -864,6 +881,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             // Abandoned (a newer question, Stop, closed) while the engine was made.
             guard self.lifecycle.isCurrent(ticket) else { return }
             self.showEngineTitle(engine)
+            if let id = self.docID { OwlChatStore.shared.retagLast(engine.destination, in: id) }
             let tools = OwlChatStore.shared.useTools(engine)
             if inline, action == .rewrite, (!tools || !OwlChatStore.shared.gate.allowsTools(engine.scoreKey)) {
                 self.finish(ticket, nil, error: String(localized: "This model is not enabled for proposed edits."))

@@ -269,6 +269,17 @@ public struct ReconsentSheetGate: Sendable {
 /// Keeps the provider on-device or on the LAN. Anything that resolves to a
 /// public hostname or address is refused before a request is built.
 public enum LocalEndpointPolicy {
+    /// One server's identity: the scheme, the lower-cased host and the port, with the scheme's default port (80,
+    /// 443) filled in when the URL has none; the path and anything after it do not count. Shared with astra-465's
+    /// consent key.
+    public static func destinationKey(_ url: URL) -> String {
+        let scheme = (url.scheme ?? "").lowercased()
+        var host = (url.host ?? "").lowercased()
+        if host.contains(":") && !host.hasPrefix("[") { host = "[\(host)]" }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
     public static func isAllowed(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host?.lowercased(), !host.isEmpty else { return false }

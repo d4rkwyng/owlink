@@ -527,7 +527,7 @@ public enum OwlChunkedReviewRunner {
         let system = OwlPrompts.chatSystem(toolsOn: false, server: engine.usesServer, partial: !complete,
                                            cite: false, platform: platform)
         func messages(_ instruction: String, _ history: [OwlChatEntry]) -> [OwlChatMessage] {
-            [.system(system)] + OwlPrompts.chatHistoryMessages(history) + [.user(instruction)]
+            [.system(system)] + OwlPrompts.chatHistoryMessages(history, destination: engine.destination) + [.user(instruction)]
         }
         // Every call is measured as sent: fences, labels and history included.
         func fits(_ instruction: String, _ history: [OwlChatEntry] = []) -> Bool { size(messages(instruction, history)) <= limit }
@@ -619,7 +619,7 @@ public enum OwlChunkedReviewRunner {
         // Citable: the lines the notes sent cite, and those named in the
         // conversation sent with it (and a typed question).
         var allowed = evidence(notes)
-        allowed.formUnion(OwlPrompts.historyCitations(history))
+        allowed.formUnion(OwlPrompts.historyCitations(history, destination: engine.destination))
         if request.action == nil { allowed.formUnion(OwlCitations.lines(in: request.question)) }
         return OwlCitations.filter(answer, allowed: allowed, documentLines: request.snapshot.countedLines).text
     }

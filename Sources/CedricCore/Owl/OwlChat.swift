@@ -1334,9 +1334,15 @@ public struct OwlChatEntry: Sendable, Equatable {
     /// A whole-document answer's per-part notes, below the answer and
     /// collapsed (never sent back to the model as history).
     public var sections: [OwlChatSection]
+    /// Where this entry's text was sent or came from (`OwlChatDestination`): an on-device engine, or one server's
+    /// scheme, host and port. Only a request to the same destination carries the entry as history; nil (no tag)
+    /// is never sent to a server.
+    public var destination: String?
 
-    public init(role: Role, text: String, proposals: [OwlEditProposal] = [], sections: [OwlChatSection] = []) {
+    public init(role: Role, text: String, proposals: [OwlEditProposal] = [], sections: [OwlChatSection] = [],
+                destination: String? = nil) {
         self.role = role; self.text = text; self.proposals = proposals; self.sections = sections
+        self.destination = destination
     }
 
     public init(role: Role, text: String, proposal: OwlEditProposal?) {

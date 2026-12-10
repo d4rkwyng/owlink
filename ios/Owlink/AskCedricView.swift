@@ -25,6 +25,9 @@ final class AskCedricModel: ObservableObject {
         var role: OwlChatEntry.Role
         var text: String
         var cards: [Card] = []
+        /// Where this question or answer was sent (`OwlChatDestination`); the history sent with a later request has
+        /// only the entries asked at that request's destination.
+        var destination: String?
     }
 
     /// The live document, for Apply / Skip. Tools still read the snapshot
@@ -157,8 +160,32 @@ final class AskCedricModel: ObservableObject {
                                   builtInInstalled: !BuiltInEngine().installedModels.isEmpty)
     }
 
+    /// Adds a question or an answer tagged with where it goes. A question that follows one asked elsewhere gets a note
+    /// first: the earlier conversation stays visible but is not sent.
+    private func addTagged(_ entry: Entry) {
+        var entry = entry
+        if entry.destination == nil { entry.destination = OwlChatDestination.appendTag(role: entry.role, current: nil) }
+        // The settings are read only to word the note, and only when an earlier question was asked somewhere.
+        if entry.role == .user,
+           let previous = entries.last(where: { $0.role == .user || $0.role == .owl }),
+           let prior = previous.destination, prior != OwlChatDestination.pending,
+           let current = settingsProvider().map(OwlChatDestination.of),
+           let note = OwlChatDestination.dividerNote(previous: prior, current: current) {
+            entries.append(Entry(role: .note, text: note))
+        }
+        entries.append(entry)
+    }
+
+    /// The engine that answers is known only now: its destination is the one the pending question and answer carry
+    /// (`OwlChatDestination.retagTrailing`, as on the Mac).
+    private func retagPending(_ destination: String) {
+        let mapped = entries.map { OwlChatEntry(role: $0.role, text: "", destination: $0.destination) }
+        let tagged = OwlChatDestination.retagTrailing(mapped, to: destination)
+        for i in entries.indices { entries[i].destination = tagged[i].destination }
+    }
+
     private var history: [OwlChatEntry] {
-        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text) }
+        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination) }
     }
 
     func refreshScope() {
@@ -234,7 +261,7 @@ final class AskCedricModel: ObservableObject {
         if action == nil, inlineSelection == nil, OwlSpellingIntent.isSpellingRequest(q) {
             abandonRunning()
             question = ""
-            entries.append(Entry(role: .user, text: q))
+            addTagged(Entry(role: .user, text: q))
             let note = routeSpelling() == .opened ? Self.spellingRoutedNote : OwlSpellingIntent.notCheckedNote
             entries.append(Entry(role: .note, text: note))
             return
@@ -254,7 +281,7 @@ final class AskCedricModel: ObservableObject {
         refreshScope(snap)
         let scope: OwlChatScope = inlineSelection == nil ? self.scope : .selection
         let history = self.history
-        entries.append(Entry(role: .user, text: shown))
+        addTagged(Entry(role: .user, text: shown))
         begin(q, action: action, snapshot: snap, scope: scope, history: history, inlineSelection: inlineSelection)
     }
 
@@ -273,7 +300,7 @@ final class AskCedricModel: ObservableObject {
         let question = String(localized: "Check this script for risks.")
         // The question is shown once; the model's history is what came before.
         let history = self.history
-        entries.append(Entry(role: .user, text: question))
+        addTagged(Entry(role: .user, text: question))
         self.question = ""
         running = true
         lastQuestion = question
@@ -391,7 +418,7 @@ final class AskCedricModel: ObservableObject {
                        history: [OwlChatEntry], inlineSelection: NSRange?, scan: ScanRequest? = nil,
                        engine madeEngine: (any OwlChatEngine)? = nil) {
         let answer = Entry(role: .owl, text: "")
-        entries.append(answer)
+        addTagged(answer)
         question = ""
         running = true
         // A script check already counted this request (its scan ran first).
@@ -432,6 +459,7 @@ final class AskCedricModel: ObservableObject {
                 return
             }
             self.rememberEngine(engine)
+            self.retagPending(engine.destination)
             let tools = self.gate.allowsTools(engine.scoreKey)
             if inlineSelection != nil, action == .rewrite, !tools {
                 self.finish(error: String(localized: "This model is not enabled for proposed edits."))

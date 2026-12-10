@@ -60,10 +60,19 @@ public protocol OwlChatEngine: Sendable {
     /// The text goes to a server the user set up (LM Studio, Ollama,
     /// another Mac), not a model running in Cedric or macOS.
     var usesServer: Bool { get }
+    /// Where this engine sends text (`OwlChatDestination`): the earlier Q&A in a chat goes only to the destination it
+    /// was asked at.
+    var destination: String { get }
 }
 
 extension OwlChatEngine {
     public var usesServer: Bool { false }
+    /// An engine that does not name its destination: a server is its own (never one an entry was tagged with), an
+    /// on-device engine is the one its score key names.
+    public var destination: String {
+        usesServer ? "server:unidentified:\(scoreKey)"
+                   : OwlChatDestination.device(String(scoreKey.split(separator: ":").first ?? "unknown"))
+    }
 }
 
 /// Runs tool calls against the frozen snapshot: the allowed subset only,
@@ -613,7 +622,7 @@ public enum OwlChatRunner {
         }
         var messages = OwlPrompts.chatMessages(question: req.prompt, context: req.context,
                                                language: Language(rawValue: req.snapshot.language)?.displayName ?? req.snapshot.language,
-                                               fileName: req.snapshot.fileName, history: req.history,
+                                               fileName: req.snapshot.fileName, history: req.history, destination: engine.destination,
                                                toolsOn: !specs.isEmpty, model: model, server: engine.usesServer,
                                                canDescribeImage: req.tools.contains(.describeImage),
                                                totalLines: req.snapshot.countedLines, digest: digest?.text, checks: checks,
@@ -911,6 +920,7 @@ public struct ServerChatEngine: OwlChatEngine {
         _ = await contexts.refresh(client: client, model: model, kind: kind)
     }
     public var usesServer: Bool { true }
+    public var destination: String { OwlChatDestination.server(client.baseURL) }
 
     public func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                      onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
