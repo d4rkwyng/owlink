@@ -345,7 +345,7 @@ final class TextDocument: UIDocument {
     /// not saved, and Close closed the tab without asking. Report it like any failed save: the editor's strip says
     /// so (and keeps a recovery copy), and Close asks first. Not when the save was held for a conflict (the chooser
     /// is asking) or the text is not unsaved.
-    private func reportAutosaveFailureIfSilent() {
+    func reportAutosaveFailureIfSilent() {
         guard hasUnsavedChanges, !externalChangePending, !closeWithoutSaving, !saveErrorReported else { return }
         saveErrorReported = true
         onSaveError?(SaveFailure())

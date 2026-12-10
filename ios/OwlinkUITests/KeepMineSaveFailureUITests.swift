@@ -201,5 +201,7 @@ final class KeepMineSaveFailureUITests: XCTestCase {
         XCTAssertTrue(again.waitForExistence(timeout: 30), "the chooser came back")
         XCTAssertTrue(again.staticTexts.allElementsBoundByIndex.map { $0.label }.joined().contains("couldn’t keep a copy"), "no-copy wording")
         XCTAssertFalse(diskText(file).contains(marker), "nothing was written over the file")
+        // An aborted Keep Mine is not a failed save: no error strip next to the chooser (reportAutosaveFailureIfSilent).
+        XCTAssertFalse(app.descendants(matching: .any)["editor.saveError"].firstMatch.exists, "no failed-save strip while the chooser is up")
     }
 }

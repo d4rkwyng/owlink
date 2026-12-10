@@ -216,6 +216,68 @@ final class IOSDraftsTests: XCTestCase {
         assertAborted(try keepMineWithNoCopy(.keepThrows))
     }
 
+    // MARK: astra-836: the silent-autosave-failure report must not fire where another prompt already speaks
+
+    /// GUARD (`!externalChangePending` in TextDocument.reportAutosaveFailureIfSilent): Keep Mine's autosave aborts
+    /// because the file grew past the copy cap, so the choice is pending again and the chooser is asked again. That
+    /// is not a failed save to report (no strip, so no "isn't saved" prompt on Close), and the chooser's other
+    /// option still works: Use Theirs reloads the other version.
+    func testAbortedKeepMineIsNotReportedAsAFailedSaveAndUseTheirsStillWorks() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-836a-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = SaveSafetyStores.copies
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"), maxBytes: 64)
+        let (doc, url) = try documentWithPendingChooser()
+        var asked = 0, failures = 0
+        doc.onExternalChange = { asked += 1 }
+        doc.onSaveError = { if $0 is TextDocument.SaveFailure { failures += 1 } }
+        let theirs = String(repeating: "grown past the cap ", count: 20)
+        try Data(theirs.utf8).write(to: url)
+        doc.keepMineAfterExternalChange()   // autosaves: the copy cannot be made, so nothing is written
+        spin(until: { asked == 1 }, seconds: 8)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(asked, 1, "the chooser is asked again")
+        XCTAssertTrue(doc.externalChangePending, "the choice is pending again")
+        XCTAssertEqual(failures, 0, "an aborted Keep Mine is not reported as a failed save")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), theirs, "nothing was written over the other version")
+        var reloaded: Bool?
+        doc.revertAfterChoice { reloaded = $0 }
+        spin(until: { reloaded != nil }, seconds: 8)
+        XCTAssertEqual(reloaded, true, "Use Theirs reloads")
+        XCTAssertEqual(doc.text, theirs, "Use Theirs shows the other version")
+        XCTAssertFalse(doc.externalChangePending)
+        XCTAssertEqual(failures, 0, "still no failed-save report after Use Theirs")
+    }
+
+    /// GUARD (`!closeWithoutSaving`): a silent autosave failure on a document with unsaved text is reported (control, one
+    /// document), except once the person chose Close from the "isn't saved" prompt (a second document with
+    /// `closeWithoutSaving` set): closing must not complain again. Drives `reportAutosaveFailureIfSilent` directly
+    /// (visibility only: UIKit's silent `ok == false` is not reproducible in-process on a file we can chmod).
+    func testSilentAutosaveFailureIsReportedUnlessTheCloseWithoutSavingWasChosen() throws {
+        func unsavedDocument() throws -> (TextDocument, () -> Int) {
+            let (doc, _) = try openDocument("theirs\n")
+            doc.currentText = { "mine\n" }
+            doc.updateChangeCount(.done)
+            XCTAssertTrue(doc.hasUnsavedChanges)
+            var failures = 0
+            doc.onSaveError = { if $0 is TextDocument.SaveFailure { failures += 1 } }
+            return (doc, { failures })
+        }
+        let (a, aFailures) = try unsavedDocument()
+        a.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(aFailures(), 1, "control: the silent failure with unsaved text is reported")
+        let (b, bFailures) = try unsavedDocument()
+        b.closeWithoutSaving = true
+        b.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(bFailures(), 0, "after Close was chosen from the prompt, nothing is reported")
+        // GUARD: nothing unsaved, nothing to report.
+        let (c, cFailures) = try unsavedDocument()
+        c.updateChangeCount(.cleared)
+        c.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(cFailures(), 0, "a clean document reports nothing")
+    }
+
     /// GUARD: the person was told no copy exists (the alert's "couldn't keep a copy" wording) and chose Keep Mine anyway:
     /// the save goes through.
     func testKeepMineGoesThroughWhenTheCopyWasDeclinedKnowingly() throws {
