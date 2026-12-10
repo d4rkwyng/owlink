@@ -195,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // that is still running finish, for at most two seconds, then the quit goes on.
         if AISettingsSection.applier.isBusy {
             Task { @MainActor in
-                _ = await AISettingsSection.applier.idle(timeout: 2)
+                _ = await AISettingsSection.applier.idle(timeout: SettingsQuit.engineSwitchWaitSeconds)
                 sender.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater

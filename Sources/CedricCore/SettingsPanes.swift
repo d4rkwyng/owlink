@@ -62,6 +62,12 @@ public enum MenuToggleSetting: String, CaseIterable, Sendable {
     func take() -> Bool { if used { return false }; used = true; return true }
 }
 
+/// How long a quit waits for an AI engine switch that is still running before it goes on (seconds).
+/// The quit path in AppDelegate reads this; a test pins the value.
+public enum SettingsQuit {
+    public static let engineSwitchWaitSeconds: TimeInterval = 2
+}
+
 /// Runs `work` for submitted values one at a time, in order; values
 /// submitted while one runs are coalesced to the newest. Settings that
 /// apply instantly (Cedric's AI engine) use it so a burst of changes
