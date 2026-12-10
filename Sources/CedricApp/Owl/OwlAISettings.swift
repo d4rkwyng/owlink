@@ -554,7 +554,8 @@ final class AISettingsSection: NSObject {
     }
 
     /// Any control: validate, and if the result is new, apply it. An invalid
-    /// address applies only a turn-off; every other control snaps back.
+    /// address applies only what reduces sending (an off, a longer interval);
+    /// every other control snaps back.
     @objc private func changed(_ sender: Any?) {
         if (sender as? NSPopUpButton) === modelPopup, settings.backend == .builtIn {
             // An installed model (or Automatic) is a choice; one that isn't
@@ -578,7 +579,7 @@ final class AISettingsSection: NSObject {
             adopt(next)
             status("")
             if settings != before { apply() }
-        case .disable(let next):
+        case .reduce(let next):
             adopt(next)
             rejectAddress()
             if settings != before { apply() }
@@ -599,7 +600,7 @@ final class AISettingsSection: NSObject {
         switch settings.readControls(draft()) {
         case .apply(let next):
             adopt(next)
-        case .disable, .invalidAddress:
+        case .reduce, .invalidAddress:
             rejectAddress()
             refresh()
             return

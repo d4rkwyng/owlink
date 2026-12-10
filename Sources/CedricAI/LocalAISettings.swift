@@ -487,27 +487,30 @@ extension LocalAISettings {
     }
 
     /// What `readControls` decided. An address that isn't on this Mac or the
-    /// LAN never changes the saved settings, except turning AI off: that
-    /// always applies, so a bad address can't leave the engine running.
+    /// LAN never changes where text goes, but any change that only REDUCES
+    /// sending (AI off, automatic checks off, a longer interval) still
+    /// applies: "off" always works, whatever the address text says.
     public enum ControlRead: Sendable, Equatable {
         /// Address is local, or this engine has none. Apply `settings`.
         case apply(LocalAISettings)
-        /// Address is not local, and the user turned AI off. Apply this
-        /// (enabled false; backend, address, model and schedule unchanged).
-        case disable(LocalAISettings)
-        /// Address is not local and this is not turning AI off. Apply nothing.
+        /// Address is not local, and the draft reduces sending. Apply this:
+        /// only the reductions; backend, address and model stay as saved,
+        /// and the address is still rejected.
+        case reduce(LocalAISettings)
+        /// Address is not local and nothing in the draft only reduces sending. Apply nothing.
         case invalidAddress
     }
 
     /// Validates the address before changing anything.
     public func readControls(_ draft: ControlDraft) -> ControlRead {
         if draft.backend == .custom, Self.parseEndpoint(draft.addressText) == nil {
-            if enabled, !draft.enabled {
-                var off = self
-                off.enabled = false
-                return .disable(off)
-            }
-            return .invalidAddress
+            // Only reductions of what is sent; turning anything on, or changing the
+            // target (backend, address, model), needs a valid address.
+            var reduced = self
+            if enabled, !draft.enabled { reduced.enabled = false }
+            if automaticChecks, !draft.automaticChecks { reduced.automaticChecks = false }
+            if draft.minInterval > minInterval { reduced.minInterval = draft.minInterval }
+            return reduced == self ? .invalidAddress : .reduce(reduced)
         }
         let switchedToServer = draft.backend != backend && draft.backend.usesServer
         var next = self
