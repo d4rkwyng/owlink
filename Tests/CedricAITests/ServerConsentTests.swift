@@ -139,6 +139,42 @@ import CedricCore
         #expect(sB.baseURL == rig.b.baseURL)
     }
 
+    /// The saved address at upgrade and the later one differ only by case or the default port: same
+    /// server, so the carried-over consent holds with no re-ask.
+    @Test func migrationNormalizesCaseAndDefaultPortOfTheSavedAddress() {
+        let (defaults, suite) = TestDefaults.make("cedric-tests-")
+        defer { TestDefaults.remove(suite) }
+        let legacy = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "https://Host")!, model: "m",
+                                     minInterval: 90, pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: true)
+        legacy.save(to: defaults)
+        defaults.set(LocalAISettings.currentServerConsentVersion, forKey: LocalAISettings.serverConsentVersionKey)
+        LocalAISettings.migrateServerConsent(in: defaults)
+        #expect(LocalAISettings.hasServerConsent(for: URL(string: "https://host:443/v1")!, in: defaults))
+        #expect(LocalAISettings.hasServerConsent(for: URL(string: "HTTPS://HOST/v1/x")!, in: defaults))
+        #expect(!LocalAISettings.hasServerConsent(for: URL(string: "https://host:8443/v1")!, in: defaults), "another port is another server")
+        #expect(!LocalAISettings.hasServerConsent(for: URL(string: "http://host/v1")!, in: defaults), "another scheme is another server")
+    }
+
+    /// The same, through the bridge: consent saved for `http://LOCALHOST:port`, the address later reads
+    /// `http://localhost:port/v1`; no re-ask and the automatic check is sent.
+    @Test(.timeLimit(.minutes(1))) func aCarriedOverConsentHoldsWhenTheAddressDiffersOnlyByCase() async {
+        let rig = Rig()
+        defer { rig.finish() }
+        let port = rig.a.port
+        let atUpgrade = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://LOCALHOST:\(port)")!,
+                                        model: "m", minInterval: 90, pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: true)
+        atUpgrade.save(to: rig.defaults)
+        rig.defaults.set(LocalAISettings.currentServerConsentVersion, forKey: LocalAISettings.serverConsentVersionKey)
+        let later = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://localhost:\(port)/v1")!,
+                                    model: "m", minInterval: 90, pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: true)
+        LocalAISettings.migrateServerConsent(in: rig.defaults)   // the upgrade runs while the old address is saved
+        later.save(to: rig.defaults)
+        await rig.bridge.apply(later)
+        await rig.edit()
+        #expect(rig.asked.isEmpty, "no re-ask for the same server: \(rig.asked.count)")
+        #expect(rig.posts(rig.a) >= 1, "the automatic check is allowed: \(rig.posts(rig.a)) POST(s)")
+    }
+
     /// GUARD: engines without a server need no consent.
     @Test func anOnDeviceEngineNeedsNoConsent() async {
         let rig = Rig()
