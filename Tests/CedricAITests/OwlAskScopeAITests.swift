@@ -169,13 +169,20 @@ import CedricCore
         #expect(d?.text.contains("WHICH MATCH") == true && d?.text.contains("124| ## Genesis") == true)
     }
 
-    /// Guard: a selection trimmed to the budget keeps today's behaviour (the digest).
-    @Test func truncatedSelectionAskKeepsTheDigest() {
+    /// A selection trimmed to the budget also sends nothing from outside it: the digest sends text, and
+    /// a trimmed selection still promises only part of the selection.
+    @Test func truncatedSelectionAskWithNoToolsGetsNoDigest() async throws {
         let r = Self.selectionRequest("How many games for Genesis?", lines: 3, 100, budget: 400)
         #expect(r.context.scope == .selection && r.context.truncated)
-        let d = r.digest(budget: 2_000)
-        #expect(d?.hasOutline == true)
-        #expect(d?.text.contains("124| ## Genesis") == true)
+        #expect(r.digest(budget: 2_000) == nil)
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
+        let probe = Probe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        #expect(probe.offered == [[]])
+        #expect(probe.user.contains("3| - NES game 1"))
+        #expect(!probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(!probe.user.contains("WHICH MATCH"))
+        #expect(!probe.user.contains("124| ## Genesis"))
     }
 
     @Test func wholeDocumentAnswerHasNoNote() async throws {

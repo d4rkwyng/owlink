@@ -308,9 +308,10 @@ public struct OwlChatRequest: Sendable {
 
     public func digest(budget: Int) -> Digest? {
         guard reviewPartHeader == nil, !useTools, action == nil, contextIsPartial, budget >= 300 else { return nil }
-        // A selection shown whole is all the user chose to send (the chip says so): no outline of the rest
-        // and no matching lines from outside it. Same rule as coverageNote. A trimmed selection keeps the digest.
-        if context.scope == .selection, !context.truncated { return nil }
+        // A selection Ask sends only the selection (the chip says so): no outline of the rest and no matching
+        // lines from outside it. The digest sends text, and even a selection trimmed to fit still promises
+        // only part of the selection, so there is no exception for a truncated one.
+        if context.scope == .selection { return nil }
         let s = snapshot
         var parts: [String] = []
         var lines = IndexSet()

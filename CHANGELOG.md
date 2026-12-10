@@ -9,7 +9,7 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Fixed
-- **Privacy: a selection Ask could also send the outline of the whole document and the lines from outside your selection that best match your question, to models without tools (0.7.0-0.7.2).** The chip said "Selection (1 line)", but a model without tools (Apple Intelligence, small built-in models) could also be given the document's outline and its best-matching lines from elsewhere in the file. A selection Ask now sends only the selection, unless the selection itself had to be trimmed to fit.
+- **Privacy: a selection Ask could also send the outline of the whole document and the lines from outside your selection that best match your question, to models without tools (0.7.0-0.7.2).** The chip said "Selection (1 line)", but a model without tools (Apple Intelligence, small built-in models) could also be given the document's outline and its best-matching lines from elsewhere in the file. A selection Ask now sends only the selection.
 - **The note under an answer about hidden tokens and keys now says what it covers.** It said "Text that looks like a token or key was hidden"; it now says "Some text that looks like a token or key was replaced with [secret-N]. This only catches common formats; other secrets may still be sent." The patterns it matches are unchanged.
 - **iOS: in very long-line documents the owl could still check text automatically, and send it to a configured server, while the app said it was paused. It now pauses as stated.**
 - **iOS: fixing a single curly quote wrapped it in straight quotes instead of replacing it.**
