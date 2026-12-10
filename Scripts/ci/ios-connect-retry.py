@@ -210,13 +210,20 @@ def retry_reasons(lines, missing, repo):
 
 
 def xcresult_failed(path):
-    """failedTests from the result bundle: int, or None when absent or unreadable."""
+    """failedTests from the result bundle: int, or None when absent or unreadable.
+
+    The runner hang itself is recorded as a failed test (testFailures entry "xctest (N)
+    encountered an error", failureText "The test runner hung before establishing
+    connection.", run 48514517569). That is the infra failure classify is judging, not a
+    test failing, so those entries are not counted; any other failure still is."""
     if not path or not os.path.isdir(path):
         return None
     try:
         r = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path, "--compact"],
                            capture_output=True, text=True, timeout=120)
-        return int(json.loads(r.stdout).get("failedTests"))
+        d = json.loads(r.stdout)
+        hang_reports = sum(1 for f in d.get("testFailures") or [] if HUNG in (f.get("failureText") or ""))
+        return max(int(d.get("failedTests")) - hang_reports, 0)
     except Exception:
         return None
 
