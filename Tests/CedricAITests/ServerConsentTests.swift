@@ -44,7 +44,7 @@ import CedricCore
                     .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
                 }
             }
-            let (a, b, clock, defaults) = (self.a, self.b, self.clock, self.defaults)
+            let (a, b, clock, suite) = (self.a, self.b, self.clock, self.suite)
             bridge = LocalAIOwlBridge(
                 registry: OwlProviderRegistry(), automaticSend: send, clock: clock, power: power,
                 makeProvider: { s in
@@ -52,7 +52,7 @@ import CedricCore
                     let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
                     return LocalModelHintProvider(client: client, model: "m", clock: clock)
                 },
-                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: defaults) })
+                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: UserDefaults(suiteName: suite)!) })
             let send = self.send, bridge = self.bridge
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
             bridge.onConsentNeeded = { [unowned self] s in asked.append(s) }
