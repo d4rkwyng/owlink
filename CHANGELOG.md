@@ -52,6 +52,12 @@ Merged since the last release; ships in the next update.
 - **iOS: Keep Mine now stops and asks again, instead of replacing the other version with no copy, when the copy can't be made.** If the file on disk could not be copied right before Keep Mine saved (it had grown too large, could not be read, or the copy could not be written), Keep Mine replaced it anyway although the question had said a copy was kept. It now writes nothing and shows the question again, saying that no copy exists; choosing Keep Mine then is a knowing choice.
 - **iOS: after Keep Mine on a file that could not be written, the tab could close with no warning although the text was not saved.** The editor now says the save failed, keeps a recovery copy, and asks before closing.
 
+### Known issues
+- When you ask about a selection or the visible text, Cedric can still use text from outside it. A model with tools can read other lines (listed as "Looked at lines…"), and if its answer says something isn't in the document, it can run one more search of the whole document, which is not listed. And the last two questions and answers in the conversation (up to 1,200 characters each) are sent along with a new question. With an AI server, this text goes to that server. Planned for the next update.
+- Automatic checks could reach a server you didn't confirm, and earlier questions could be sent to a different server than the one you asked them at. Turning off Ask Cedric or automatic checks could fail to stop a request already under way, or one started right after (for example while Owlink was still finding the server's model, or if you quit straight after); with a custom server address that isn't valid, the automatic-checks switch could not be turned off. The script-check panel's question box could send to your server with Ask Cedric off. Planned for the next update.
+- On iOS, a link in an Ask answer that looks like a line reference could open a web address instead; tapping it could send its text to another site. Planned for the next update.
+- After Revert to Saved, Reload, or Use Theirs, a suggestion Cedric made for the earlier text could still be applied to the new text. Planned for the next update.
+
 ## [0.7.2] - 2026-12-07
 
 ### Fixed
