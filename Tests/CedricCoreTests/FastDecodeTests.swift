@@ -393,6 +393,20 @@ import Testing
         same([0xFF, 0xFE, 0x00, 0x00], "BOM alone")
     }
 
+    /// astra-869: FF FE 00 00 61 00 is six bytes, so not UTF-32 (whole four-byte
+    /// units only, `hasUTF32BOM`): UTF-16LE with a BOM, "\0a". Saved as the
+    /// document it was read as (TextCodec.encodeDocument, TextCodec.swift:869,
+    /// which EditorDocument.encoded calls), it is byte-identical.
+    @Test func utf16LEWithLeadingNULRoundTrips() throws {
+        let bytes = Data([0xFF, 0xFE, 0x00, 0x00, 0x61, 0x00])
+        #expect(!TextCodec.hasUTF32BOM(bytes))
+        let d = try #require(TextCodec.decode(bytes))
+        #expect(d.encoding == .utf16LE)
+        #expect(d.text == "\u{0}a")
+        let out = TextCodec.encodeDocument(d.text, encoding: d.encoding, lineEnding: d.lineEnding, lineBreaks: d.lineBreaks)
+        #expect(out == bytes, "saved back unchanged")
+    }
+
     /// Random bytes biased towards the interesting ones: the new decode
     /// always agrees with the old.
     ///
