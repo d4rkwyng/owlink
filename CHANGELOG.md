@@ -58,7 +58,7 @@ Merged since the last release; ships in the next update.
 - On iOS, a link in an Ask answer that looks like a line reference could open a web address instead; tapping it could send its text to another site. Planned for the next update.
 - After Revert to Saved, Reload, or Use Theirs, a suggestion Cedric made for the earlier text could still be applied to the new text. Planned for the next update.
 - On the Mac, Fix it on a suggestion that spans several lines (for example removing trailing spaces) could lose the bookmarks on those lines, and Undo might not bring them back. Your text is not affected. Planned for a later update.
-- Replace in Files can still change a file another app has open (for example a PDF whose signature is not at the start of the file); close it in the other app first.
+- Replace in Files can still change a binary file whose type marker is not at the start of the file (for example some PDFs), which can damage it. Check the Preview Replace list and uncheck such files before replacing; Undo Replace puts the last replace back.
 
 ## [0.7.2] - 2026-12-07
 
