@@ -275,13 +275,13 @@ private func model(_ paths: [String]) -> FolderNode {
     }
 
     /// A burst of `count` events over 500 folders, plus one subtree; the best
-    /// of 3 coalesce times.
+    /// of 5 coalesce times.
     private func timeCoalesce(_ count: Int) -> (seconds: TimeInterval, out: [FolderEvent]) {
         var events: [FolderEvent] = []
         for i in 0..<count { events.append(.folder("/r/d\(i % 500)")) }
         events.append(.subtree("/r/d1"))
         var best = TimeInterval.infinity, out: [FolderEvent] = []
-        for _ in 0..<3 {
+        for _ in 0..<5 {
             let t0 = Date()
             out = FolderEvents.coalesce(events)
             best = min(best, Date().timeIntervalSince(t0))
@@ -290,18 +290,19 @@ private func model(_ paths: [String]) -> FolderNode {
     }
 
     /// CI: how coalescing scales, not how fast the runner is (a 1 s wall-clock
-    /// bound failed at 1.07 s on a shared runner). 20,000 events are 10x the
-    /// work of 2,000, so a linear coalesce takes about 10x as long; the bound
-    /// is 40x, which a quadratic one (100x) still fails. The 2,000 time is
-    /// floored at 1 ms so timer noise on a very fast small run isn't a ratio.
+    /// bound failed at 1.07 s on a shared runner). 100,000 events are 10x the
+    /// work of 10,000, so a linear coalesce takes about 10x as long; the bound
+    /// is 40x, which a quadratic one (100x) still fails. The base is big enough
+    /// to time reliably (a 2,000-event base took 9 ms, so one lucky quiet run
+    /// against a loaded large run read 87x, flake-15) and floored at 10 ms.
     @Test func aBurstOfThousandsCoalescesLinearly() {
-        let small = timeCoalesce(2_000)
-        let large = timeCoalesce(20_000)
+        let small = timeCoalesce(10_000)
+        let large = timeCoalesce(100_000)
         #expect(small.out.count == 500)
         #expect(large.out.count == 500)
-        let base = max(small.seconds, 0.001)
+        let base = max(small.seconds, 0.01)
         #expect(large.seconds <= base * 40,
-                "2,000 events took \(small.seconds) s, 20,000 took \(large.seconds) s (\(large.seconds / base)x, limit 40x)")
+                "10,000 events took \(small.seconds) s, 100,000 took \(large.seconds) s (\(large.seconds / base)x, limit 40x)")
     }
 
     /// Local perf only (OWLINK_PERF=1): the absolute time for 20,000 events.
