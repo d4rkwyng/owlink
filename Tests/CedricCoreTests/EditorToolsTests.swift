@@ -21,6 +21,8 @@ import Testing
     @Test func removeDuplicates() throws {
         #expect(try t(.removeDuplicateLines, "a\nb\na\nc\nb\n") == "a\nb\nc\n")
         #expect(try t(.removeDuplicateLines, "a\nA") == "a\nA")
+        // NFC "é" and NFD "e" + acute are different scalars; only a true repeat goes.
+        #expect(try t(.removeDuplicateLines, "caf\u{E9}\ncafe\u{301}\ncaf\u{E9}\n") == "caf\u{E9}\ncafe\u{301}\n")
     }
 
     @Test func trimTrailing() throws {
