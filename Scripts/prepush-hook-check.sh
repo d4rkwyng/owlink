@@ -4,6 +4,9 @@
 # another commit fails; a branch push of an unstamped HEAD fails; a skipped iOS
 # stage in the stamp fails without its *_skip_approval= line and passes with it.
 set -u
+# astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
+# make those git commands act on the caller's repo instead. Scripts/verify-git-env-check.sh holds this to account.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 hook="$(cd "$(dirname "$0")/.." && pwd)/.githooks/pre-push"
 # Fail closed: an empty temp dir would leave `cd ""` in the caller's checkout (astra-202 family).
 tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not continuing (astra-202 family)"; exit 1; }
