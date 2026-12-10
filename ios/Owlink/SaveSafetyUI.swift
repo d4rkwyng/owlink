@@ -306,7 +306,10 @@ extension EditorViewController {
     }
 
     private static func offer(_ records: ArraySlice<RecoveryRecord>, from browser: DocumentBrowserViewController) {
-        guard let r = records.first else { return }
+        guard let r = records.first else {
+            offerSetAside(SaveSafetyStores.recovery.foreignDrafts()[...], from: browser)
+            return
+        }
         let rest = records.dropFirst()
         let url = resolve(r)
         // Saved since (here or on another device) with this very text: nothing to offer.
@@ -332,6 +335,37 @@ extension EditorViewController {
         browser.present(a, animated: true)
     }
 
+    /// Drafts set aside because another file now sits at their path (astra-559/650): never restored into
+    /// that file; the text can be copied, or kept for later.
+    private static func offerSetAside(_ drafts: ArraySlice<RecoveryStore.SetAsideDraft>, from browser: DocumentBrowserViewController) {
+        guard let d = drafts.first else { return }
+        let rest = drafts.dropFirst()
+        let store = SaveSafetyStores.recovery
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        f.doesRelativeDateFormatting = true
+        let name = d.record.displayName
+        let a = UIAlertController(
+            title: String(localized: "Unsaved text from a file that was at this path"),
+            message: String(localized: "Owlink kept unsaved text from \(name) (last copied \(f.string(from: d.record.savedAt))). A different file is there now, so it was not restored into it. Copy the text to paste it somewhere?"),
+            preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in
+            store.discard(d)
+            offerSetAside(rest, from: browser)
+        })
+        a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in
+            offerSetAside(rest, from: browser)
+        })
+        a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
+            UIPasteboard.general.string = d.record.text
+            store.discard(d)
+            offerSetAside(rest, from: browser)
+        })
+        a.preferredAction = a.actions.last
+        browser.present(a, animated: true)
+    }
+
     /// "Owlink closed with unsaved changes in X. Restore?"
     static func alert(for r: RecoveryRecord, done: @escaping (Bool) -> Void) -> UIAlertController {
         let f = DateFormatter()
@@ -346,22 +380,29 @@ extension EditorViewController {
         return a
     }
 
-    private static func resolve(_ r: RecoveryRecord) -> URL? {
+    /// Where Restore may put the draft: the file the draft was made for. Another file at the same path
+    /// is not a target (astra-647); with none, the offer is Copy Text.
+    static func resolve(_ r: RecoveryRecord) -> URL? {
         if let b = r.bookmark {
             var stale = false
             if let u = try? URL(resolvingBookmarkData: b, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
                 _ = u.startAccessingSecurityScopedResource()
-                if FileManager.default.fileExists(atPath: u.path) { return u }
+                if FileManager.default.fileExists(atPath: u.path), r.canRestore(into: u) { return u }
             }
         }
         let u = URL(fileURLWithPath: r.documentPath)
-        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+        return FileManager.default.fileExists(atPath: u.path) && r.canRestore(into: u) ? u : nil
     }
 
     /// The document can't be found: the text can still be copied.
     private static func notFound(_ r: RecoveryRecord, from browser: UIViewController, then: @escaping () -> Void) {
-        let a = UIAlertController(title: String(localized: "Couldn’t find \(r.displayName)"),
-                                  message: String(localized: "Copy the unsaved text to the clipboard, to paste it into another document?"),
+        // A file is at the path but it is not the one the draft was made for: not a missing file.
+        let elsewhere = FileManager.default.fileExists(atPath: r.documentPath)
+        let a = UIAlertController(title: elsewhere ? String(localized: "Unsaved text from a file that was at this path")
+                                                   : String(localized: "Couldn’t find \(r.displayName)"),
+                                  message: elsewhere
+                                    ? String(localized: "A different file (or a rewritten copy of \(r.displayName)) is at that path now, so the text was not restored into it. Copy the unsaved text to the clipboard, to paste it into another document?")
+                                    : String(localized: "Copy the unsaved text to the clipboard, to paste it into another document?"),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
