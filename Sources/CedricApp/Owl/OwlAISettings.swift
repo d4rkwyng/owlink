@@ -19,6 +19,10 @@ import CedricAI
 enum AIStore {
     static let env = DevEnvironment.values
     static var defaults: UserDefaults { env["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard }
+    /// The same defaults, readable from any thread (the consent record is asked for right before an automatic POST).
+    nonisolated static func defaultsAnyThread() -> UserDefaults {
+        DevEnvironment.values["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
     /// The stored approval is for the current notice wording (not the old Bool).
     static func hasServerConsent(for url: URL) -> Bool { LocalAISettings.hasServerConsent(for: url, in: defaults) }
 

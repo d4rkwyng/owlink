@@ -343,7 +343,7 @@ final class EditorGrammar {
                 // An automatic pass also asks the consent record for the server it will POST to (never a flag, never the
                 // address saved when the pass began); a pass the user asked for is not held.
                 let consent: SendGate.Consent? = userAsked ? nil : SendGate.Consent { url in
-                    LocalAISettings.hasServerConsent(for: url, in: AIStore.defaults)
+                    LocalAISettings.hasServerConsent(for: url, in: AIStore.defaultsAnyThread())
                 }
                 results = (try? await AIGrammar.check(masked, engine: engine, sendAllowed: gate, consent: consent)) ?? []
             }

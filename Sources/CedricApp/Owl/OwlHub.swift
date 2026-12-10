@@ -28,7 +28,7 @@ final class OwlHub {
     private init() {
         coordinator = OwlCoordinator(registry: registry)
         ai = LocalAIOwlBridge(registry: registry, automaticSend: coordinator.automaticSend, makeProvider: AIStore.makeProvider,
-                               serverConsent: { s in LocalAISettings.hasServerConsent(for: s.baseURL, in: AIStore.defaults) })
+                               serverConsent: { s in LocalAISettings.hasServerConsent(for: s.baseURL, in: AIStore.defaultsAnyThread()) })
         // Dev/test knobs, not saved.
         if let v = env["CEDRIC_OWL_INTERVAL"].flatMap(Double.init) { coordinator.queryInterval = v }
         if let v = env["CEDRIC_OWL_PAUSE"].flatMap(Double.init) { coordinator.typingPause = v }
