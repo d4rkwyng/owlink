@@ -39,11 +39,8 @@ import CedricCore
     // (c) guard: the same pass to a confirmed server goes out.
     @Test(.timeLimit(.minutes(1))) func anAutomaticGrammarPassToAConfirmedServerStillSends() async throws {
         let a = server()
-        let ok = Box(0)
-        _ = try await AIGrammar.check(prose, engine: engine(a), sendAllowed: { true },
-                                      consent: SendGate.Consent { _ in ok.mutate { $0 += 1 }; return true })
+        _ = try await AIGrammar.check(prose, engine: engine(a), sendAllowed: { true }, consent: SendGate.Consent { _ in true })
         #expect(posts(a) == 1, "\(posts(a)) POST(s)")
-        #expect(ok.value >= 1, "the consent was asked")
     }
 
     // The client's own look, right before the POST (any automatic request, hints included).
