@@ -158,7 +158,8 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
 
         init(provider: (any OwlHintProvider)?) {
             let box = factoryBox
-            bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in box.mutate { $0 += 1 }; return provider })
+            bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in box.mutate { $0 += 1 }; return provider },
+                                      serverConsent: { _ in true })
             bridge.onThinking = { [unowned self] id, on in thinking.append((id, on)) }
             bridge.onHints = { [unowned self] c, h in hints.append((c, h)) }
         }

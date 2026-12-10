@@ -24,7 +24,7 @@ public final class LocalAIOwlBridge {
     public typealias EngineResolver = @MainActor (LocalAISettings) -> any AIEngine
 
     public let registry: OwlProviderRegistry
-    public private(set) var settings: LocalAISettings = .default
+    public private(set) var settings: LocalAISettings = .default { didSet { refreshConsent() } }
     /// The registered provider's name ("local:<model>"), nil while off.
     public private(set) var providerName: String?
     public private(set) var scheduler: OwlScheduler?
@@ -47,6 +47,7 @@ public final class LocalAIOwlBridge {
     public var onStateChange: (() -> Void)?
 
     private let makeProvider: ProviderFactory
+    private let serverConsent: @MainActor (LocalAISettings) -> Bool
     private let resolveEngine: EngineResolver
     private let clock: any OwlClock
     private let power: any PowerSource
@@ -62,16 +63,46 @@ public final class LocalAIOwlBridge {
     public init(registry: OwlProviderRegistry, automaticSend: AutomaticSend,
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
-                makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) }) {
+                makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) },
+                serverConsent: @escaping @MainActor (LocalAISettings) -> Bool = { _ in false }) {
         self.registry = registry
         self.automaticSend = automaticSend
         self.resolveEngine = engine
         self.clock = clock
         self.power = power
         self.makeProvider = makeProvider
+        self.serverConsent = serverConsent
     }
 
     public var isActive: Bool { scheduler != nil }
+
+    /// Automatic checks on a server the user has not confirmed (`LocalAISettings.hasServerConsent`)
+    /// are held: nothing is sent on its own, and nothing is kept to send later. Called once per
+    /// server when that happens, so the app can ask. A check the user asks for is not held. The
+    /// default consent check refuses; the app injects the real one.
+    public var onConsentNeeded: ((LocalAISettings) -> Void)?
+    private let consentFlag = ConsentFlag()
+    private var consentAsked: String?
+
+    /// The current engine needs no confirmation (no server) or its server was confirmed.
+    public var consentOK: Bool { !settings.backend.usesServer || serverConsent(settings) }
+
+    private func refreshConsent() { consentFlag.set(consentOK) }
+
+    private func askConsentIfNeeded() {
+        guard settings.enabled, settings.automaticChecks, settings.backend.usesServer, !consentOK else { return }
+        let key = LocalEndpointPolicy.destinationKey(settings.baseURL)
+        guard consentAsked != key else { return }
+        consentAsked = key
+        onConsentNeeded?(settings)
+    }
+
+    /// The user answered the notice (or settings that decide consent changed): ask the gate again.
+    public func consentChanged() {
+        consentAsked = nil
+        refreshConsent()
+        onStateChange?()
+    }
 
     /// "Quiet for 1 hour" is on: no automatic context goes to the engine
     /// (a LAN server would otherwise still receive the text). The app wires
@@ -101,6 +132,7 @@ public final class LocalAIOwlBridge {
             // on or off, timings): everything derived from the bridge, such as
             // the automatic-send gate, must refresh now, not at the next launch.
             onStateChange?()
+            askConsentIfNeeded()
             return
         }
         applyToken += 1
@@ -129,7 +161,8 @@ public final class LocalAIOwlBridge {
         // Typed on its own: inline, `Optional.map` with a nested closure and `??` inside
         // this long initialiser made the type checker give up.
         let gate = automaticSend
-        let sendAllowed: @Sendable (UUID) -> Bool = { id in gate.allowed(for: id) }
+        let consent = consentFlag
+        let sendAllowed: @Sendable (UUID) -> Bool = { id in consent.value && gate.allowed(for: id) }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -166,6 +199,7 @@ public final class LocalAIOwlBridge {
         if !active { Task { await sched.setAppActive(false) } }
         preloadIfWanted()
         onStateChange?()
+        askConsentIfNeeded()
     }
 
     /// Quiet, Never and "Not in This File" (`OwlCoordinator.automaticSend`):
@@ -216,6 +250,9 @@ public final class LocalAIOwlBridge {
     public func statusLine(now: Date = Date(), autoReviewCapped: Bool = false) -> String? {
         guard let engine = engineTitle, scheduler != nil else { return nil }
         if paused { return "\(engine) · paused" }
+        if settings.enabled, settings.automaticChecks, settings.backend.usesServer, !consentOK {
+            return "Automatic checks are waiting for you to allow \(settings.baseURL.host ?? settings.baseURL.absoluteString)"
+        }
         if engineUnhealthy { return "\(engine) · didn’t finish loading · automatic AI is off" }
         if lastCheck == nil, isAutomatic, !autoReviewCapped, !automaticAllowedNow {
             return "\(engine) · automatic hints start after you ask Cedric"
@@ -289,7 +326,7 @@ public final class LocalAIOwlBridge {
     /// automatic checks are on. The app gives this to `AutomaticSend` from
     /// `onStateChange`, which fires on every settings change.
     public var sendsAutomatically: Bool {
-        isActive && isAutomatic && (requested?.enabled ?? true) && (requested?.automaticChecks ?? true)
+        isActive && isAutomatic && consentOK && (requested?.enabled ?? true) && (requested?.automaticChecks ?? true)
     }
 
     /// The newest settings the user asked for through `commitSettings`, possibly still waiting
@@ -308,6 +345,7 @@ public final class LocalAIOwlBridge {
     /// not automatic); otherwise typing costs nothing here.
     public func contextChanged(_ context: OwlContext) {
         guard let s = scheduler, !paused, !largeDocuments.contains(context.documentID) else { return }
+        askConsentIfNeeded()
         guard wantsContext(for: context.documentID) else { return }
         // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
         guard !isQuiet() || asked.contains(context.documentID) else { return }
@@ -415,4 +453,12 @@ extension LocalAIOwlBridge {
         noteRequested(s)
         runner.submit(s)
     }
+}
+
+/// The consent answer the scheduler's send gate reads from its own actor.
+final class ConsentFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ok = true
+    var value: Bool { lock.withLock { ok } }
+    func set(_ v: Bool) { lock.withLock { ok = v } }
 }

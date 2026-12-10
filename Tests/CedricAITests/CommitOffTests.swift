@@ -45,7 +45,8 @@ import CedricCore
             let hold = hold, provider = provider, disk = disk
             send.setGrammarProseOn { true }
             bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send,
-                                      makeProvider: { _ in await hold.wait(); return provider })
+                                      makeProvider: { _ in await hold.wait(); return provider },
+                                      serverConsent: { _ in true })
             let bridge = bridge, send = send
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
             // As OwlHub.applyAISettings: save, then the engine switch.

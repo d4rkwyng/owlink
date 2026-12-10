@@ -20,7 +20,7 @@ enum AIStore {
     static let env = DevEnvironment.values
     static var defaults: UserDefaults { env["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard }
     /// The stored approval is for the current notice wording (not the old Bool).
-    static var hasServerConsent: Bool { LocalAISettings.hasCurrentServerConsent(in: defaults) }
+    static func hasServerConsent(for url: URL) -> Bool { LocalAISettings.hasServerConsent(for: url, in: defaults) }
 
     static func load() -> LocalAISettings {
         var s = LocalAISettings.load(from: defaults)
@@ -35,7 +35,7 @@ enum AIStore {
         if let v = env["CEDRIC_AI_AUTO"] {
             s.automaticChecks = v == "1"
         } else {
-            s = s.applyingServerAutomaticAcknowledgement(hasServerConsent)
+            s = s.applyingServerAutomaticAcknowledgement(hasServerConsent(for: s.baseURL))
         }
         return s
     }
@@ -505,7 +505,8 @@ final class AISettingsSection: NSObject {
         alert.addButton(withTitle: String(localized: "Cancel"))
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { self?.refresh(); return }
-            LocalAISettings.recordServerConsent(in: AIStore.defaults)
+            LocalAISettings.recordServerConsent(in: AIStore.defaults, for: self.settings.baseURL)
+            OwlHub.shared.ai.consentChanged()
             self.settings.automaticChecks = true
             self.apply()
             self.refresh()
@@ -568,7 +569,7 @@ final class AISettingsSection: NSObject {
         if !settings.automaticChecks, controls.backend == settings.backend,
            LocalAISettings.shouldShowAutomaticServerNotice(backend: controls.backend,
                                                            automaticChecks: controls.automaticChecks,
-                                                           acknowledged: AIStore.hasServerConsent) {
+                                                           acknowledged: AIStore.hasServerConsent(for: settings.baseURL)) {
             automaticBox.state = .off
             showAutomaticServerNotice()
             return

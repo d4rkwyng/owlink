@@ -29,7 +29,8 @@ import CedricCore
             let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
             let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
             bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send, clock: clock, power: power,
-                                      makeProvider: { _ in provider })
+                                      makeProvider: { _ in provider },
+                                      serverConsent: { _ in true })
             let send = self.send, bridge = self.bridge
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
             saved = LocalAISettings(enabled: true, backend: .custom, baseURL: server.baseURL, model: "m",
