@@ -14,9 +14,10 @@ import Testing
         return u
     }
 
+    /// One writer for every record these tests make: only the writer that wrote a draft replaces it in place (astra-829).
     func record(_ path: String = "/docs/a.txt", text: String = "hello", at date: Date = Date()) -> RecoveryRecord {
         RecoveryRecord(documentPath: path, displayName: (path as NSString).lastPathComponent, bookmark: Data([1, 2, 3]),
-                       savedAt: date, text: text, encoding: .utf16LE, lineEnding: .crlf)
+                       savedAt: date, text: text, encoding: .utf16LE, lineEnding: .crlf, writerToken: "test-writer")
     }
 
     func mode(_ u: URL) -> Int? {

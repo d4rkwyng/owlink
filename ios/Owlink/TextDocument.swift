@@ -56,6 +56,8 @@ final class TextDocument: UIDocument {
     private var writing: (state: DiskState, breaks: LineBreaks?, bytes: Data?)?
     /// The bytes as read or last written, unless over the copy store's cap.
     private var bytesOnDisk: Data?
+    /// Keep Mine was chosen and the next write must first confirm a copy of what is on disk.
+    private var keepMineNeedsCopy = false
     private var readHistory = ReadHistory()
     private var autosaveInProgress = false
     var language = LanguageChoice()
@@ -320,12 +322,33 @@ final class TextDocument: UIDocument {
             return
         }
         autosaveInProgress = true
+        saveErrorReported = false
         super.autosave { ok in
             DispatchQueue.main.async {
                 self.autosaveInProgress = false
+                if !ok { self.reportAutosaveFailureIfSilent() }
                 completionHandler?(ok)
             }
         }
+    }
+
+    /// A save error was reported (handleError) since the last autosave began.
+    private var saveErrorReported = false
+
+    /// What the editor shows when UIKit's autosave gives up without saying why.
+    struct SaveFailure: LocalizedError {
+        var errorDescription: String? { String(localized: "The file can’t be written.") }
+    }
+
+    /// UIKit's autosave can return false without ever calling `save(to:)` or `handleError` (the file cannot be
+    /// written, e.g. its permissions were taken away after Keep Mine: astra-836). Nothing then said the text was
+    /// not saved, and Close closed the tab without asking. Report it like any failed save: the editor's strip says
+    /// so (and keeps a recovery copy), and Close asks first. Not when the save was held for a conflict (the chooser
+    /// is asking) or the text is not unsaved.
+    func reportAutosaveFailureIfSilent() {
+        guard hasUnsavedChanges, !externalChangePending, !closeWithoutSaving, !saveErrorReported else { return }
+        saveErrorReported = true
+        onSaveError?(SaveFailure())
     }
 
     #if DEBUG
@@ -413,7 +436,23 @@ final class TextDocument: UIDocument {
         // snapshot is distrusted and the next save writes.
         if savesInFlight > 0 { overlappedSaves = true }
         writing = nil
-        if saveOperation == .forOverwriting, url == fileURL { backUpBeforeWrite(isAutosave: isAutosave) }
+        if saveOperation == .forOverwriting, url == fileURL {
+            // Keep Mine replaces a version nobody confirmed a copy of: the copy is made and checked first, or
+            // nothing is written and the person is asked again, now told there is no copy (astra-621).
+            if keepMineNeedsCopy {
+                guard confirmedCopyOfDisk() else {
+                    keepMineNeedsCopy = false
+                    externalChangePending = true
+                    bytesOnDisk = nil
+                    completionHandler?(false)
+                    if let onExternalChange { DispatchQueue.main.async(execute: onExternalChange) }
+                    return
+                }
+                keepMineNeedsCopy = false
+            } else {
+                backUpBeforeWrite(isAutosave: isAutosave)
+            }
+        }
         savesInFlight += 1
         super.save(to: url, for: saveOperation) { ok in
             self.savesInFlight = max(0, self.savesInFlight - 1)
@@ -487,9 +526,40 @@ final class TextDocument: UIDocument {
     }
     #endif
 
+    /// The file's bytes as they are now, if they fit the safety-copy cap (a larger file is not read here).
+    private func currentDiskBytesIfCopyable() -> Data? {
+        var st = stat()
+        guard stat(fileURL.path, &st) == 0, st.st_size <= off_t(SaveSafetyStores.copies.maxBytes) else { return nil }
+        return bytesForReopen()
+    }
+
+    /// Copies what the file holds now to the safety copies and returns true only once that copy is on disk.
+    /// A missing file has nothing to lose (true); anything else that stops the copy (a stat or read error, a
+    /// file over the cap, a failed write) is false.
+    private func confirmedCopyOfDisk() -> Bool {
+        var st = stat()
+        guard stat(fileURL.path, &st) == 0 else { return errno == ENOENT }
+        let store = SaveSafetyStores.copies
+        guard st.st_size <= off_t(store.maxBytes), let data = bytesForReopen() else { return false }
+        let copy = SafetyCopy(documentPath: recoveryPath, displayName: displayName, kind: .original, savedAt: Date(),
+                              sourceDate: fileModificationDate, pinned: nil)
+        do {
+            try store.keep(data, as: copy)
+            readHistory.hasCopy = true
+            return true
+        } catch {
+            NSLog("Owlink couldn't keep a copy before Keep Mine: %@", error.localizedDescription)
+            return false
+        }
+    }
+
     /// Keep the last disk bytes for Restore Previous Version before writing.
     private func backUpBeforeWrite(isAutosave: Bool) {
-        guard let data = bytesOnDisk else { return }
+        // No snapshot (Keep Mine drops it, a failed save does): read what the file holds now, so the
+        // version about to be replaced is copied even if it arrived after the one the chooser copied (astra-621).
+        let fresh = bytesOnDisk == nil
+        guard let data = bytesOnDisk ?? currentDiskBytesIfCopyable() else { return }
+        let throttled = isAutosave && !fresh
         let path = recoveryPath, name = displayName, modified = fileModificationDate
         let history = readHistory
         SaveSafetyStores.queue.async {
@@ -508,7 +578,7 @@ final class TextDocument: UIDocument {
                 return
             }
             let now = Date()
-            guard SaveHistory.shouldKeep(bytesOnDisk: data, newestKept: newestBytes, isAutosave: isAutosave,
+            guard SaveHistory.shouldKeep(bytesOnDisk: data, newestKept: newestBytes, isAutosave: throttled,
                                          newestSavedAt: newest?.savedAt, now: now, firstSinceRead: firstSinceRead) else { return }
             let copy = SafetyCopy(documentPath: path, displayName: name, kind: .original, savedAt: now,
                                   sourceDate: modified, pinned: firstSinceRead ? true : nil)
@@ -530,6 +600,7 @@ final class TextDocument: UIDocument {
     /// Save (and revert) errors: UIDocument's default only logs them. The
     /// editor shows them; nothing is presented modally.
     override func handleError(_ error: Error, userInteractionPermitted: Bool) {
+        saveErrorReported = true
         if case OpenError.unencodable = error { saveBlockedUntilEdited = true }
         let report = onSaveError
         DispatchQueue.main.async { report?(error) }
@@ -582,7 +653,10 @@ final class TextDocument: UIDocument {
     }
 
     /// Keep Mine: the edits stay unsaved, and the next save replaces theirs.
-    func keepMineAfterExternalChange() {
+    /// `copyDeclined`: the alert said no copy of the other version exists (it could not be made) and the person
+    /// chose Keep Mine anyway; otherwise the save first copies what is on disk and writes nothing if it cannot.
+    func keepMineAfterExternalChange(copyDeclined: Bool = false) {
+        keepMineNeedsCopy = !copyDeclined
         externalChangePending = false
         markDiskStateStale()
         updateChangeCount(.done)

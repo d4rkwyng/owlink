@@ -635,7 +635,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let all = NSMutableAttributedString()
         let h = OwlChatStore.shared.history(id)
         if h.isEmpty {
-            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric sees only what the chip above says, and nothing leaves this Mac or your network.") + "\n",
+            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric starts with what the chip above says, and can look up other lines, listed below as ‘Looked at lines…’. Nothing leaves this Mac or your network.") + "\n",
                                           attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         for (index, entry) in h.enumerated() {
@@ -872,14 +872,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                                tools: tools, server: engine.usesServer, prose: prose,
                                                imageSource: picture, scan: scan, inline: inline)
             }
-            // The chip can still say Selection after the user has clicked away.
-            var usedScope = scope
-            var ctx = context(for: usedScope)
-            if ctx == nil, usedScope == .selection, !snap.hasSelection, !inline {
-                usedScope = .wholeDocument
-                ctx = context(for: usedScope)
-            }
-            guard let ctx else {
+            // The chip can still say Selection after the user has clicked away: that ends in the error below
+            // (the chip stays, the user chooses again), never in a silent switch to the whole document.
+            let usedScope = scope
+            guard let ctx = context(for: usedScope) else {
                 self.finish(ticket, nil, error: String(localized: "The selected text is no longer available."))
                 return
             }

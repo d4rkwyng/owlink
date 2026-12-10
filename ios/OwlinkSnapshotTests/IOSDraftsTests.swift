@@ -109,6 +109,189 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "mine\n")
     }
 
+    // MARK: astra-621: Keep Mine after a second external change
+
+    /// The chooser is up for "theirs"; the file changes again (`atomic`: replaced, as iCloud does);
+    /// Keep Mine saves. Returns the bytes of every safety copy kept for the document afterwards.
+    private func keepMineAfterSecondExternalChange(atomic: Bool) throws -> (file: String, copies: [String]) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-621-" + UUID().uuidString)
+        let original = SaveSafetyStores.copies
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"))
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        let (doc, url) = try documentWithPendingChooser()
+        // A second change arrives while the chooser is up: this version was never copied by anyone.
+        try Data("second external version\n".utf8).write(to: url, options: atomic ? .atomic : [])
+        var second = false
+        doc.revert(toContentsOf: url) { _ in second = true }
+        spin { second }
+        XCTAssertTrue(doc.externalChangePending, "still asking")
+        doc.keepMineAfterExternalChange()
+        var done = false
+        doc.autosave { _ in done = true }
+        spin { done }
+        spin(until: { (try? String(contentsOf: url, encoding: .utf8)) == "mine\n" }, seconds: 5)
+        SaveSafetyStores.flush()
+        let copies = SaveSafetyStores.copies.all().compactMap { SaveSafetyStores.copies.data(for: $0) }
+            .map { String(decoding: $0, as: UTF8.self) }
+        return (try String(contentsOf: url, encoding: .utf8), copies)
+    }
+
+    /// FIX: Keep Mine replaces the file; the version on disk at that moment (the second one) is copied first.
+    func testKeepMineCopiesASecondExternalVersionBeforeOverwriting() throws {
+        let r = try keepMineAfterSecondExternalChange(atomic: false)
+        XCTAssertEqual(r.file, "mine\n", "Keep Mine wrote the kept text")
+        XCTAssertTrue(r.copies.contains("second external version\n"), "the overwritten version has a copy: \(r.copies)")
+    }
+
+    /// FIX: the same when the second change replaced the file atomically (new inode).
+    func testKeepMineCopiesAnAtomicallyReplacedSecondVersionBeforeOverwriting() throws {
+        let r = try keepMineAfterSecondExternalChange(atomic: true)
+        XCTAssertEqual(r.file, "mine\n", "Keep Mine wrote the kept text")
+        XCTAssertTrue(r.copies.contains("second external version\n"), "the overwritten version has a copy: \(r.copies)")
+    }
+
+    // MARK: astra-621 (extended): Keep Mine with no confirmed copy of the version on disk aborts the save
+
+    private enum NoCopyRoute { case grewPastTheCap, readFails, keepThrows }
+
+    /// The chooser is up; `route` makes the copy of the file's current version impossible; Keep Mine, then a save.
+    /// Returns the disk bytes afterwards, whether the save reported failure, how often the chooser was asked,
+    /// and whether the choice is pending again.
+    private func keepMineWithNoCopy(_ route: NoCopyRoute, declineCopy: Bool = false)
+        throws -> (disk: Data, expected: Data, saveOK: Bool?, asked: Int, pending: Bool) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-621b-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = SaveSafetyStores.copies
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"), maxBytes: 64)
+        let (doc, url) = try documentWithPendingChooser()
+        var asked = 0
+        doc.onExternalChange = { asked += 1 }
+        var expected = Data("second external version\n".utf8)
+        switch route {
+        case .grewPastTheCap:
+            expected = Data(String(repeating: "grown past the cap ", count: 20).utf8)
+            try expected.write(to: url)
+        case .readFails:
+            try expected.write(to: url)
+            XCTAssertEqual(chmod(url.path, 0), 0)
+            cleanup.append { chmod(url.path, 0o644) }
+        case .keepThrows:
+            try expected.write(to: url)
+            // The copies folder cannot be made: a file sits where it should go.
+            let blocker = folder.appendingPathComponent("blocker")
+            try Data("x".utf8).write(to: blocker)
+            SaveSafetyStores.copies = SafetyCopyStore(directory: blocker.appendingPathComponent("copies"), maxBytes: 64)
+        }
+        doc.keepMineAfterExternalChange(copyDeclined: declineCopy)
+        var result: Bool?
+        doc.save(to: url, for: .forOverwriting) { result = $0 }
+        spin(until: { result != nil }, seconds: 5)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        SaveSafetyStores.flush()
+        chmod(url.path, 0o644)
+        return (try Data(contentsOf: url), expected, result, asked, doc.externalChangePending)
+    }
+
+    private func assertAborted(_ r: (disk: Data, expected: Data, saveOK: Bool?, asked: Int, pending: Bool),
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(r.disk, r.expected, "the file on disk is unchanged", file: file, line: line)
+        XCTAssertEqual(r.saveOK, false, "the save was refused", file: file, line: line)
+        XCTAssertTrue(r.pending, "the choice is asked again", file: file, line: line)
+        XCTAssertEqual(r.asked, 1, "the chooser was raised again", file: file, line: line)
+    }
+
+    /// FIX route 1: after the chooser, the file grows past the copy cap; Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheFileGrewPastTheCopyCap() throws {
+        assertAborted(try keepMineWithNoCopy(.grewPastTheCap))
+    }
+
+    /// FIX route 2: the file can be seen but not read; Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheFileCannotBeRead() throws {
+        assertAborted(try keepMineWithNoCopy(.readFails))
+    }
+
+    /// FIX route 3: the copy cannot be written (keep throws); Keep Mine must not overwrite it uncopied.
+    func testKeepMineAbortsWhenTheCopyCannotBeWritten() throws {
+        assertAborted(try keepMineWithNoCopy(.keepThrows))
+    }
+
+    // MARK: astra-836: the silent-autosave-failure report must not fire where another prompt already speaks
+
+    /// GUARD (`!externalChangePending` in TextDocument.reportAutosaveFailureIfSilent): Keep Mine's autosave aborts
+    /// because the file grew past the copy cap, so the choice is pending again and the chooser is asked again. That
+    /// is not a failed save to report (no strip, so no "isn't saved" prompt on Close), and the chooser's other
+    /// option still works: Use Theirs reloads the other version.
+    func testAbortedKeepMineIsNotReportedAsAFailedSaveAndUseTheirsStillWorks() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-836a-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = SaveSafetyStores.copies
+        cleanup.append { SaveSafetyStores.copies = original; try? FileManager.default.removeItem(at: folder) }
+        SaveSafetyStores.copies = SafetyCopyStore(directory: folder.appendingPathComponent("copies"), maxBytes: 64)
+        let (doc, url) = try documentWithPendingChooser()
+        var asked = 0, failures = 0
+        doc.onExternalChange = { asked += 1 }
+        doc.onSaveError = { if $0 is TextDocument.SaveFailure { failures += 1 } }
+        let theirs = String(repeating: "grown past the cap ", count: 20)
+        try Data(theirs.utf8).write(to: url)
+        doc.keepMineAfterExternalChange()   // autosaves: the copy cannot be made, so nothing is written
+        spin(until: { asked == 1 }, seconds: 8)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(asked, 1, "the chooser is asked again")
+        XCTAssertTrue(doc.externalChangePending, "the choice is pending again")
+        XCTAssertEqual(failures, 0, "an aborted Keep Mine is not reported as a failed save")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), theirs, "nothing was written over the other version")
+        var reloaded: Bool?
+        doc.revertAfterChoice { reloaded = $0 }
+        spin(until: { reloaded != nil }, seconds: 8)
+        XCTAssertEqual(reloaded, true, "Use Theirs reloads")
+        XCTAssertEqual(doc.text, theirs, "Use Theirs shows the other version")
+        XCTAssertFalse(doc.externalChangePending)
+        XCTAssertEqual(failures, 0, "still no failed-save report after Use Theirs")
+    }
+
+    /// GUARD (`!closeWithoutSaving`): a silent autosave failure on a document with unsaved text is reported (control, one
+    /// document), except once the person chose Close from the "isn't saved" prompt (a second document with
+    /// `closeWithoutSaving` set): closing must not complain again. Drives `reportAutosaveFailureIfSilent` directly
+    /// (visibility only: UIKit's silent `ok == false` is not reproducible in-process on a file we can chmod).
+    func testSilentAutosaveFailureIsReportedUnlessTheCloseWithoutSavingWasChosen() throws {
+        func unsavedDocument() throws -> (TextDocument, () -> Int) {
+            let (doc, _) = try openDocument("theirs\n")
+            doc.currentText = { "mine\n" }
+            doc.updateChangeCount(.done)
+            XCTAssertTrue(doc.hasUnsavedChanges)
+            var failures = 0
+            doc.onSaveError = { if $0 is TextDocument.SaveFailure { failures += 1 } }
+            return (doc, { failures })
+        }
+        let (a, aFailures) = try unsavedDocument()
+        a.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(aFailures(), 1, "control: the silent failure with unsaved text is reported")
+        let (b, bFailures) = try unsavedDocument()
+        b.closeWithoutSaving = true
+        b.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(bFailures(), 0, "after Close was chosen from the prompt, nothing is reported")
+        // GUARD: nothing unsaved, nothing to report.
+        let (c, cFailures) = try unsavedDocument()
+        c.updateChangeCount(.cleared)
+        c.reportAutosaveFailureIfSilent()
+        XCTAssertEqual(cFailures(), 0, "a clean document reports nothing")
+    }
+
+    /// GUARD: the person was told no copy exists (the alert's "couldn't keep a copy" wording) and chose Keep Mine anyway:
+    /// the save goes through.
+    func testKeepMineGoesThroughWhenTheCopyWasDeclinedKnowingly() throws {
+        // What the person reads before choosing Keep Mine (EditorViewController+SaveFiles.swift externalChangeMessage):
+        // that no copy of the other version will be kept.
+        let wording = EditorViewController.externalChangeMessage(unsavedKept: true, diskKept: false)
+        XCTAssertTrue(wording.contains("Keep Mine would replace it with no copy anywhere"), wording)
+        XCTAssertFalse(wording.contains("Both are kept"), wording)
+        let r = try keepMineWithNoCopy(.keepThrows, declineCopy: true)
+        XCTAssertEqual(r.saveOK, true)
+        XCTAssertEqual(String(decoding: r.disk, as: UTF8.self), "mine\n")
+        XCTAssertTrue(SaveSafetyStores.copies.all().isEmpty, "no copy of the other version was kept, as the wording said")
+    }
+
     // MARK: astra-553: the alert must not promise a copy that wasn't made
 
     /// FIX
@@ -441,5 +624,53 @@ final class IOSDraftsTests: XCTestCase {
         let file = (try? String(contentsOf: url, encoding: .utf8)) ?? "<unreadable>"
         XCTAssertFalse(file.isEmpty, "autosave after the editor was released wrote an empty file")
         XCTAssertTrue(file.hasPrefix("start"), "file: \(file.debugDescription)")
+    }
+
+    // MARK: astra-559/650/647: the alerts for a draft whose file is not at its path
+
+    /// Presents `alert` in a window and returns whether UIKit took it.
+    private func present(_ alert: UIAlertController) -> Bool {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        windows.append(window)
+        root.present(alert, animated: false)
+        spin(until: { root.presentedViewController === alert }, seconds: 3)
+        return root.presentedViewController === alert
+    }
+
+    private func recordFor(_ url: URL, text: String) -> RecoveryRecord {
+        RecoveryRecord(documentPath: url.standardizedFileURL.path, displayName: url.lastPathComponent, bookmark: nil,
+                       savedAt: Date(timeIntervalSince1970: 1_700_000_000), text: text, encoding: .utf8, lineEnding: .lf)
+    }
+
+    /// FIX (driven): the set-aside draft's alert is built and presented, says whose text it is, and has the three answers.
+    func testSetAsideDraftAlertIsShownWithItsWording() throws {
+        let url = try tempFile("B\n")
+        let d = RecoveryStore.SetAsideDraft(url: url, record: recordFor(url, text: "A's unsaved text"))
+        let alert = RecoveryOffer.setAsideAlert(for: d) {}
+        XCTAssertTrue(present(alert), "the alert is presented")
+        XCTAssertEqual(alert.title, "Unsaved text from a file that was at this path")
+        let m = try XCTUnwrap(alert.message)
+        XCTAssertTrue(m.hasPrefix("Owlink kept unsaved text from \(url.lastPathComponent) (last copied "), m)
+        XCTAssertTrue(m.contains("A different file is there now, so it was not restored into it."), m)
+        XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Later", "Copy Text"])
+    }
+
+    /// FIX (driven): a file at the path that is not the draft's: the reworded alert; no file there: the old "Couldn’t find".
+    func testNotFoundAlertSaysWhetherAFileIsAtThePath() throws {
+        let there = try tempFile("another file\n")
+        let rewritten = RecoveryOffer.notFoundAlert(for: recordFor(there, text: "x")) {}
+        XCTAssertTrue(present(rewritten), "the alert is presented")
+        XCTAssertEqual(rewritten.title, "Unsaved text from a file that was at this path")
+        XCTAssertTrue(try XCTUnwrap(rewritten.message).hasPrefix("A different file (or a rewritten copy of \(there.lastPathComponent)) is at that path now"))
+        XCTAssertEqual(rewritten.actions.map(\.title), ["Discard", "Copy Text"])
+
+        let gone = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let missing = RecoveryOffer.notFoundAlert(for: recordFor(gone, text: "x")) {}
+        XCTAssertTrue(present(missing), "the alert is presented")
+        XCTAssertEqual(missing.title, "Couldn’t find \(gone.lastPathComponent)")
+        XCTAssertEqual(missing.message, "Copy the unsaved text to the clipboard, to paste it into another document?")
     }
 }
