@@ -43,6 +43,16 @@ import CedricCore
         #expect(result.error?.contains("waiting for you to allow 192.168.1.6") == true, "\(result.error ?? "no error")")
     }
 
+    /// Ask Cedric is unticked after the last part: the combine call is not sent, and the parts' notes are what is shown.
+    @Test(.timeLimit(.minutes(1))) func turningAskOffBeforeTheCombineCallSendsNoCombineCall() async throws {
+        var (engine, req, plan) = try setup()
+        let e = engine, parts = plan.parts.count
+        req.askGate = OwlAskTurnGate { e.calls >= parts ? "Stopped: Ask Cedric was turned off." : nil }
+        let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, describeError: describe) { _, _ in }
+        #expect(engine.calls == parts, "\(engine.calls) request(s) for \(parts) parts: a combine call was sent after the off")
+        #expect(result.outcome.answer.contains("Stopped: Ask Cedric was turned off."), "\(result.outcome.answer)")
+    }
+
     /// GUARD: with nothing changed every part and the combine call are sent.
     @Test(.timeLimit(.minutes(1))) func anUnchangedReviewSendsEveryPart() async throws {
         var (engine, req, plan) = try setup()
