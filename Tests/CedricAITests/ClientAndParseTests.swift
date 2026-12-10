@@ -119,6 +119,34 @@ import CedricCore
         #expect(!LocalEndpointPolicy.allowsRedirect(from: base, to: URL(string: "http://studio.local:9999/v1")!), "another port")
     }
 
+    @Test func redirectNeverDowngradesHttpsToHttp() {
+        let secure = URL(string: "https://10.0.0.5:1234/v1/chat/completions")!
+        // The downgrade would resend the POST body in cleartext.
+        let downgrade = URL(string: "http://10.0.0.5:1234/v1/chat/completions")!
+        #expect(!LocalEndpointPolicy.allowsRedirect(from: secure, to: downgrade), "https to http on the same host and port")
+        // Controls: same scheme stays allowed, http to https is an upgrade, another host is still refused.
+        #expect(LocalEndpointPolicy.allowsRedirect(from: secure, to: URL(string: "https://10.0.0.5:1234/v1/other")!))
+        #expect(LocalEndpointPolicy.allowsRedirect(from: downgrade, to: secure), "http to https is an upgrade")
+        #expect(!LocalEndpointPolicy.allowsRedirect(from: secure, to: URL(string: "https://10.0.0.6:1234/v1")!), "another host")
+    }
+
+    @Test func redirectGuardRefusesAnHttpsToHttpRedirect() async {
+        // The guard's decision is the whole of what the session does: nil means no new request, so no body is sent.
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: URLRequest(url: URL(string: "https://10.0.0.5:1234/v1/chat/completions")!))
+        let resp = HTTPURLResponse(url: URL(string: "https://10.0.0.5:1234/v1/chat/completions")!, statusCode: 307,
+                                   httpVersion: nil, headerFields: nil)!
+        let g = LocalModelClient.RedirectGuard()
+        let down = await g.urlSession(session, task: task, willPerformHTTPRedirection: resp,
+                                      newRequest: URLRequest(url: URL(string: "http://10.0.0.5:1234/v1/chat/completions")!))
+        #expect(down == nil, "a 307 from https to http gets no request")
+        let same = await g.urlSession(session, task: task, willPerformHTTPRedirection: resp,
+                                      newRequest: URLRequest(url: URL(string: "https://10.0.0.5:1234/v1/other")!))
+        #expect(same != nil)
+        task.cancel()
+        session.invalidateAndCancel()
+    }
+
     @Test func privateAddresses() async {
         for a in ["127.0.0.1", "10.1.2.3", "192.168.0.1", "172.16.0.1", "172.31.255.255", "169.254.1.1", "100.64.0.1", "100.127.1.1",
                   "::1", "fd00::1", "fe80::1", "::ffff:192.168.1.1"] {
