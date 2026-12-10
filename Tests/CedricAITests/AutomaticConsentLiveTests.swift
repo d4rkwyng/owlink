@@ -82,7 +82,7 @@ import CedricCore
                 makeProvider: { _ in
                     LocalModelHintProvider(client: LocalModelClient(baseURL: a.baseURL, session: a.session).withoutRealDeadline(), model: "m", clock: clock)
                 },
-                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: UserDefaults(suiteName: suite)!) })
+                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: TestDefaults.defaults(suite)) })
             let send = self.send, bridge = self.bridge
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
         }

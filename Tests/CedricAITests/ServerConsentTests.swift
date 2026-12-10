@@ -52,7 +52,7 @@ import CedricCore
                     let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
                     return LocalModelHintProvider(client: client, model: "m", clock: clock)
                 },
-                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: UserDefaults(suiteName: suite)!) })
+                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: TestDefaults.defaults(suite)) })
             let send = self.send, bridge = self.bridge
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
             bridge.onConsentNeeded = { [unowned self] s in asked.append(s) }
