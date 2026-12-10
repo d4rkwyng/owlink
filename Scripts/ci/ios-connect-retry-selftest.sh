@@ -189,5 +189,38 @@ if [ -n "$real" ] && [ -f "$real" ]; then
     check "7 classifier on the real failing log (run 48068125904) -> RETRY OwlinkCoreTests OwlinkAITests" "$r"
 fi
 
+# 13 (tools-07 follow-up, CI run 48514517569 / PR #171): the real runner hang. Snapshot (680/680)
+# and AI passed; Core never connected. The result bundle counts the hang report itself as ONE
+# failed test ("xctest (10345) encountered an error", failureText "The test runner hung before
+# establishing connection."). That is the infra failure, not a test failing: still RETRY Core.
+# A fake xcrun serves the real `xcresulttool get test-results summary` fields (trimmed).
+mkdir -p "$tmp/bin" "$tmp/xc.xcresult"
+cat > "$tmp/bin/xcrun" <<'XCRUN'
+#!/bin/bash
+[ "$1 $2 $3 $4 $5 $7" = "xcresulttool get test-results summary --path --compact" ] || exit 64
+cat "$FAKE_SUMMARY"
+XCRUN
+chmod +x "$tmp/bin/xcrun"
+xcls() { PATH="$tmp/bin:$PATH" FAKE_SUMMARY="$1" python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" \
+    --log "$data/real-hang-core.log" --xcresult "$tmp/xc.xcresult"; }
+v="$(xcls "$data/real-hang-core.summary.json")"
+[ "$(printf '%s\n' "$v" | sed -n 1p)" = "RETRY OwlinkCoreTests" ] && r=ok || r="got [$v]"
+check "13 real hang: result bundle's only failed test is the hang report -> RETRY OwlinkCoreTests" "$r"
+
+# 13b (guard): the same hang, but the result bundle ALSO holds a real failed test -> NO retry
+python3 -I - "$data/real-hang-core.summary.json" "$tmp/real-failure.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["failedTests"] = 2
+d["testFailures"].append({"failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\")",
+    "targetName": "OwlinkSnapshotTests", "testIdentifier": 2,
+    "testIdentifierString": "WritingModeTests/testWholeTextReplacementLeavesLargeMode()",
+    "testName": "testWholeTextReplacementLeavesLargeMode()"})
+json.dump(d, open(sys.argv[2], "w"))
+PY
+v="$(xcls "$tmp/real-failure.json")"
+case "$v" in "NO result bundle reports"*) r=ok ;; *) r="got [$v]" ;; esac
+check "13b same hang plus a real failed test in the result bundle -> NO retry" "$r"
+
 echo "$bad failure(s)"
 [ "$bad" -eq 0 ]
