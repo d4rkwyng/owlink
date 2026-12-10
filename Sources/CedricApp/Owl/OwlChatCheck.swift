@@ -431,8 +431,9 @@ enum OwlChatCheck {
                     let before = tab.text
                     let ok = chat.applyProposal(nil)
                     check(!ok && tab.text == before, "Apply refuses a stale proposal")
-                    check(chat.cards.first?.askAgainButton.isHidden == false && chat.cards.first?.staleLabel.stringValue == OwlEditCard.staleText,
-                          "the card says it changed and offers Ask Again")
+                    check(chat.cards.first?.askAgainButton.isHidden == false, "the stale card offers Ask Again")
+                    // A proposal of a selection Ask says so in its own words (astra-786), else the generic ones.
+                    check(chat.cards.first?.staleLabel.stringValue == p.staleText, "the card says it changed (\(p.staleText))")
                     OwlCheck.snapshot(chat.panel, "\(out)/chat-3-stale.png") {
                         chat.discardProposal(nil)
                         cancel(tab, chat, out: out)
