@@ -62,6 +62,8 @@ public actor OwlScheduler {
 
     public enum Gate: Sendable, Equatable {
         case fire
+        /// Automatic checks are off in the config: only `checkNow` starts a request.
+        case automaticOff
         case typing(remaining: TimeInterval)
         case throttled(remaining: TimeInterval)
         case inactive
@@ -329,6 +331,7 @@ public actor OwlScheduler {
         if largeDocuments.contains(id) { return .largeDocument }
         if autoReviewCapped.contains(id) { return .autoReviewCapped }
         guard let doc = docs[id], !doc.stale else { return .unknownDocument }
+        if !config.automatic { return .automaticOff }
         if !HintPrompt.hasEnoughText(doc.context.text) { return .tooShort }
         let now = clock.now
         if !appActive { return .inactive }
@@ -374,7 +377,7 @@ public actor OwlScheduler {
         case .typing(let r), .throttled(let r): arm(id, after: r)
         case .power: arm(id, after: config.minInterval)   // re-check the battery later
         case .needsExplicitLoad: gatedAutomatic += 1
-        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped, .sendNotAllowed: break
+        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped, .sendNotAllowed, .automaticOff: break
         }
         return g
     }
@@ -386,7 +389,7 @@ public actor OwlScheduler {
         guard var doc = docs[id], HintPrompt.hasEnoughText(doc.context.text) else { return }
         // The last look before text leaves: Quiet may have begun since the
         // request was queued. Asked-for requests go through.
-        guard userAsked || (sendAllowed(id) && !doc.stale) else { return }
+        guard userAsked || (config.automatic && sendAllowed(id) && !doc.stale) else { return }
         let context = doc.context
         doc.lastFire = clock.now
         doc.askedGeneration = context.editGeneration
