@@ -89,6 +89,8 @@ public final class LocalAIOwlBridge {
     /// `apply` wins over an earlier one still waiting on model discovery.
     public func apply(_ new: LocalAISettings) async {
         let previous = settings
+        // The newest request has reached its turn: from here `settings` carries it.
+        if requested == new { requested = nil }
         // Only a running provider is kept: with none (no model yet), the same
         // settings again are a retry, e.g. after the first model download.
         if new.enabled, previous.enabled, scheduler != nil, Self.sameEngine(previous, new) {
@@ -286,7 +288,18 @@ public final class LocalAIOwlBridge {
     /// Whether automatic checks may send at all: a provider is running and
     /// automatic checks are on. The app gives this to `AutomaticSend` from
     /// `onStateChange`, which fires on every settings change.
-    public var sendsAutomatically: Bool { isActive && isAutomatic }
+    public var sendsAutomatically: Bool {
+        isActive && isAutomatic && (requested?.enabled ?? true) && (requested?.automaticChecks ?? true)
+    }
+
+    /// The newest settings the user asked for through `commitSettings`, possibly still waiting
+    /// behind an engine switch. It can only close the automatic gate, never open it: an off is
+    /// honoured at once, an on waits for the engine.
+    private var requested: LocalAISettings?
+    fileprivate func noteRequested(_ s: LocalAISettings) {
+        requested = s
+        onStateChange?()
+    }
 
     /// An edit (new generation) or a scroll (new visible text). No-op while
     /// off or paused. With automatic checks off nothing is scheduled, and
@@ -388,5 +401,18 @@ public final class LocalAIOwlBridge {
         guard let s = scheduler else { return }
         let a = appActive && !paused
         Task { await s.setAppActive(a) }
+    }
+}
+
+// MARK: Settings commit
+
+extension LocalAIOwlBridge {
+    /// A Settings change, made now. `save` writes it to disk and the gate learns of it before
+    /// this returns; only the engine switch (`runner`) is queued.
+    public func commitSettings(_ s: LocalAISettings, save: @escaping (LocalAISettings) -> Void,
+                               runner: LatestOnlyRunner<LocalAISettings>) {
+        save(s)
+        noteRequested(s)
+        runner.submit(s)
     }
 }

@@ -592,7 +592,8 @@ final class AISettingsSection: NSObject {
     /// Saves and hands the settings to the engine (in order, newest wins).
     private func apply() {
         applyCount += 1
-        Self.applier.submit(settings)
+        // Saved and told to the automatic-send gate now; only the engine switch waits its turn.
+        OwlHub.shared.ai.commitSettings(settings, save: AIStore.save, runner: Self.applier)
     }
 
     @objc func test() {
