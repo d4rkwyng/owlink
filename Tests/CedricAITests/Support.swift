@@ -93,14 +93,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let body = request.httpBody ?? request.httpBodyStream.map(Self.drain)
         let response = server.handle(request, body: body)
         let box = UncheckedRef(self)
-        // A local, not `self.request` inside the Tasks: Swift 6.3.3's region checker
-        // crashes on that implicit self capture ("pattern … does not understand").
-        let req = request
         // At .high, like the timing tests (`.timely`, OffPool.swift): the
         // stub's own clock must not wait behind other tests' CPU work, or a
         // dribble looks like a stall.
         if let clock = response.clock {
-            work = Task(priority: .high) { await Self.play(response, on: clock, request: req, box: box) }
+            work = Task(priority: .high) { await Self.play(response, on: clock, request: request, box: box) }
             return
         }
         work = Task(priority: .high) {
@@ -108,7 +105,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
                 do { try await Task.sleep(nanoseconds: UInt64(response.delay * 1e9)) } catch { return }
             }
             let proto = box.value
-            let http = HTTPURLResponse(url: req.url!, statusCode: response.status,
+            let http = HTTPURLResponse(url: request.url!, statusCode: response.status,
                                        httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
             proto.client?.urlProtocol(proto, didReceive: http, cacheStoragePolicy: .notAllowed)
             if !response.body.isEmpty { proto.client?.urlProtocol(proto, didLoad: response.body) }
