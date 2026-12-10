@@ -322,12 +322,33 @@ final class TextDocument: UIDocument {
             return
         }
         autosaveInProgress = true
+        saveErrorReported = false
         super.autosave { ok in
             DispatchQueue.main.async {
                 self.autosaveInProgress = false
+                if !ok { self.reportAutosaveFailureIfSilent() }
                 completionHandler?(ok)
             }
         }
+    }
+
+    /// A save error was reported (handleError) since the last autosave began.
+    private var saveErrorReported = false
+
+    /// What the editor shows when UIKit's autosave gives up without saying why.
+    struct SaveFailure: LocalizedError {
+        var errorDescription: String? { String(localized: "The file can’t be written.") }
+    }
+
+    /// UIKit's autosave can return false without ever calling `save(to:)` or `handleError` (the file cannot be
+    /// written, e.g. its permissions were taken away after Keep Mine: astra-836). Nothing then said the text was
+    /// not saved, and Close closed the tab without asking. Report it like any failed save: the editor's strip says
+    /// so (and keeps a recovery copy), and Close asks first. Not when the save was held for a conflict (the chooser
+    /// is asking) or the text is not unsaved.
+    func reportAutosaveFailureIfSilent() {
+        guard hasUnsavedChanges, !externalChangePending, !closeWithoutSaving, !saveErrorReported else { return }
+        saveErrorReported = true
+        onSaveError?(SaveFailure())
     }
 
     #if DEBUG
@@ -579,6 +600,7 @@ final class TextDocument: UIDocument {
     /// Save (and revert) errors: UIDocument's default only logs them. The
     /// editor shows them; nothing is presented modally.
     override func handleError(_ error: Error, userInteractionPermitted: Bool) {
+        saveErrorReported = true
         if case OpenError.unencodable = error { saveBlockedUntilEdited = true }
         let report = onSaveError
         DispatchQueue.main.async { report?(error) }

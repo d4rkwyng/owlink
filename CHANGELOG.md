@@ -47,6 +47,7 @@ Merged since the last release; ships in the next update.
 - **On the Mac, a read error on text piped to `cedric` is no longer read as empty text.** The piped text's temp file is kept instead of being deleted after an empty tab.
 - **iOS: a draft from another window or an older version could overwrite, or be overwritten by, the draft of a different file at the same path.** A recovery draft with no saved file identity (written by an older version, or when the file's identity could not be read) was replaced in place by whichever draft came next for that path. Now only the window that wrote a draft replaces it; another window's draft is set aside and kept. Restore also no longer puts such a draft into a file that replaced the original (deleted and recreated, or swapped in by another app): it is offered as text to copy instead.
 - **iOS: Keep Mine now stops and asks again, instead of replacing the other version with no copy, when the copy can't be made.** If the file on disk could not be copied right before Keep Mine saved (it had grown too large, could not be read, or the copy could not be written), Keep Mine replaced it anyway although the question had said a copy was kept. It now writes nothing and shows the question again, saying that no copy exists; choosing Keep Mine then is a knowing choice.
+- **iOS: after Keep Mine on a file that could not be written, the tab could close with no warning although the text was not saved.** The editor now says the save failed, keeps a recovery copy, and asks before closing.
 
 ## [0.7.2] - 2026-12-07
 
