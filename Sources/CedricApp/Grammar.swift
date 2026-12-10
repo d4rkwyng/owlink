@@ -340,7 +340,12 @@ final class EditorGrammar {
             var results: [GrammarResult] = []
             if let engine = await OwlChatStore.shared.engine() {
                 // Asked again here, right before the request goes out.
-                results = (try? await AIGrammar.check(masked, engine: engine, sendAllowed: gate)) ?? []
+                // An automatic pass also asks the consent record for the server it will POST to (never a flag, never the
+                // address saved when the pass began); a pass the user asked for is not held.
+                let consent: SendGate.Consent? = userAsked ? nil : SendGate.Consent { url in
+                    LocalAISettings.hasServerConsent(for: url, in: AIStore.defaults)
+                }
+                results = (try? await AIGrammar.check(masked, engine: engine, sendAllowed: gate, consent: consent)) ?? []
             }
             guard let self else { return }
             self.aiRunning = false

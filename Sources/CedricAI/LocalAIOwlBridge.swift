@@ -47,7 +47,7 @@ public final class LocalAIOwlBridge {
     public var onStateChange: (() -> Void)?
 
     private let makeProvider: ProviderFactory
-    private let serverConsent: @MainActor (LocalAISettings) -> Bool
+    private let serverConsent: @Sendable (LocalAISettings) -> Bool
     private let resolveEngine: EngineResolver
     private let clock: any OwlClock
     private let power: any PowerSource
@@ -64,7 +64,7 @@ public final class LocalAIOwlBridge {
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
                 makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) },
-                serverConsent: @escaping @MainActor (LocalAISettings) -> Bool = { _ in false }) {
+                serverConsent: @escaping @Sendable (LocalAISettings) -> Bool = { _ in false }) {
         self.registry = registry
         self.automaticSend = automaticSend
         self.resolveEngine = engine
@@ -163,6 +163,15 @@ public final class LocalAIOwlBridge {
         let gate = automaticSend
         let consent = consentFlag
         let sendAllowed: @Sendable (UUID) -> Bool = { id in consent.value && gate.allowed(for: id) }
+        // One rule for every automatic send: the client asks the consent RECORD for the address it is about to POST to,
+        // right before the POST, so it does not matter when `consent` (a flag) was last refreshed.
+        let own = new, record = serverConsent
+        let consentCheck = SendGate.Consent { url in
+            guard own.backend.usesServer else { return true }
+            var s = own
+            s.baseURL = url
+            return record(s)
+        }
         let sched = OwlScheduler(
             provider: provider,
             config: Self.schedulerConfig(new),
@@ -179,6 +188,7 @@ public final class LocalAIOwlBridge {
             },
             sendAllowed: sendAllowed,
             quietEpoch: { gate.quietEpoch },
+            consent: consentCheck,
             deliver: { [weak self] ctx, hints in
                 await MainActor.run {
                     guard let self, token == self.applyToken, !self.paused else { return }

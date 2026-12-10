@@ -42,5 +42,5 @@ public enum SendGate {
     public static func mayRetry() -> Bool { allowed() && (sameQuiet?.ask() ?? true) }
 
     /// `mayRetry`, and for an automatic request: the server it is about to POST to is one the user confirmed.
-    public static func mayPost(to url: URL) -> Bool { mayRetry() }
+    public static func mayPost(to url: URL) -> Bool { mayRetry() && (consent?.ask(url) ?? true) }
 }

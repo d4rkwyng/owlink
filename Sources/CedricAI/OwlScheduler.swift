@@ -119,6 +119,8 @@ public actor OwlScheduler {
     /// May this document be sent on its own now? (`AutomaticSend.allowed`.)
     /// Read when a request is about to go out. Not consulted for `checkNow`.
     let sendAllowed: @Sendable (UUID) -> Bool
+    /// Asked by the client with the address it is about to POST to, for an automatic request only (G70-1).
+    let consent: SendGate.Consent?
     /// How many times Quiet has begun (`AutomaticSend.quietEpoch`). A request captures it when it starts.
     let quietEpoch: @Sendable () -> Int
 
@@ -139,6 +141,7 @@ public actor OwlScheduler {
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
                 sendAllowed: @escaping @Sendable (UUID) -> Bool,
                 quietEpoch: @escaping @Sendable () -> Int = { 0 },
+                consent: SendGate.Consent? = nil,
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config
@@ -147,6 +150,7 @@ public actor OwlScheduler {
         self.onOutcome = onOutcome
         self.onStart = onStart
         self.sendAllowed = sendAllowed
+        self.consent = consent
         self.quietEpoch = quietEpoch
         self.deliver = deliver
     }
@@ -405,12 +409,13 @@ public actor OwlScheduler {
             let epochNow = quietEpoch, began = quietEpoch()
             same = SendGate.Check { epochNow() == began }
         }
-        doc.inflight = SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
+        let consentCheck: SendGate.Consent? = userAsked ? nil : consent
+        doc.inflight = SendGate.$consent.withValue(consentCheck) { SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
                 let result = await Self.race(provider: provider, context: context, clock: clock, timeout: timeout)
                 await self?.finish(context, result)
             }
-        } } }
+        } } } }
         docs[id] = doc
     }
 
