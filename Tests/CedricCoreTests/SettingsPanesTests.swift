@@ -3,6 +3,11 @@ import Testing
 @testable import CedricCore
 
 @Suite struct SettingsPanesTests {
+    /// GUARD (astra-295a): the quit waits at most 2 s for an engine switch; AppDelegate reads this constant.
+    @Test func theShippedQuitWaitForAnEngineSwitchIsTwoSeconds() {
+        #expect(SettingsQuit.engineSwitchWaitSeconds == 2)
+    }
+
     @Test func fourTabsInToolbarOrder() {
         #expect(SettingsPane.allCases == [.general, .editor, .writing, .cedric])
         #expect(Set(SettingsPane.allCases.map(\.symbolName)).count == 4)
