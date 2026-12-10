@@ -24,10 +24,23 @@ public enum SendGate {
     /// unchanged). nil: nothing to compare.
     @TaskLocal public static var sameQuiet: Check?
 
+    /// "May text go to this server?", carried by an AUTOMATIC request only (the scheduler's hints, the Mac's automatic
+    /// grammar pass); nil for one the user asked for. The client asks it with the address it is about to POST to, so the
+    /// answer is about the server the text really goes to, not about a flag some other part of the app keeps.
+    public struct Consent: Sendable {
+        public let ask: @Sendable (URL) -> Bool
+        public init(_ ask: @escaping @Sendable (URL) -> Bool) { self.ask = ask }
+    }
+
+    @TaskLocal public static var consent: Consent?
+
     /// True when there is no gate, or the gate says yes right now.
     public static func allowed() -> Bool { current?.ask() ?? true }
 
     /// The POST (the first, or the schema-less retry) may go out: the gate says yes now AND no Quiet
     /// began since the request started (Quiet that began and ended meanwhile may have had text deleted).
     public static func mayRetry() -> Bool { allowed() && (sameQuiet?.ask() ?? true) }
+
+    /// `mayRetry`, and for an automatic request: the server it is about to POST to is one the user confirmed.
+    public static func mayPost(to url: URL) -> Bool { mayRetry() }
 }

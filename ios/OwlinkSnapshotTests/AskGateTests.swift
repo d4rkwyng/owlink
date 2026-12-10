@@ -36,7 +36,7 @@ private final class Saved: @unchecked Sendable {
 /// must stop it before the next send.
 @MainActor
 final class AskGateTests: XCTestCase {
-    private func run(_ change: @escaping @Sendable (Saved) -> Void) async throws -> (turns: Int, m: AskCedricModel) {
+    private func run(_ change: @escaping @Sendable (Saved) -> Void, duringEngine: (@Sendable (Saved) -> Void)? = nil) async throws -> (turns: Int, m: AskCedricModel) {
         let gate = OwlToolGate.bundled()
         let key = try XCTUnwrap(gate.scores.keys.first(where: { gate.allowsTools($0) }))
         let a = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://studio.local:1234/v1")!, model: "m")
@@ -49,7 +49,7 @@ final class AskGateTests: XCTestCase {
             AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false, lines: LineIndex(text as NSString))
         }
         m.settingsProvider = { saved.value }
-        m.makeEngine = { _ in engine }
+        m.makeEngine = { _ in duringEngine?(saved); return engine }
         m.ask("What does line 1 say?")
         let deadline = Date().addingTimeInterval(10)
         while m.running, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
@@ -68,6 +68,15 @@ final class AskGateTests: XCTestCase {
             $0.value = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://other.local:1234/v1")!, model: "m")
         }
         XCTAssertEqual(turns, 1, "round 2 was sent to the old server after the address moved")
+        XCTAssertTrue(m.entries.contains { $0.text.hasPrefix("Stopped:") }, "\(m.entries.map(\.text))")
+    }
+
+    /// G70-2: the server moves while the engine is being made (its model list is asked for); the gate must see it.
+    func testMovingTheSavedServerWhileTheEngineIsMadeStopsTheTurnBeforeItSends() async throws {
+        let (turns, m) = try await run({ _ in }, duringEngine: {
+            $0.value = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://other.local:1234/v1")!, model: "m")
+        })
+        XCTAssertEqual(turns, 0, "the turn was sent after the address moved during the engine's creation")
         XCTAssertTrue(m.entries.contains { $0.text.hasPrefix("Stopped:") }, "\(m.entries.map(\.text))")
     }
 }

@@ -25,7 +25,8 @@ public enum AIGrammar {
     /// `sendAllowed` (automatic passes only; nil for one the user asked for):
     /// asked right before the request goes out, and a no sends nothing.
     public static func check(_ text: String, engine: any OwlChatEngine,
-                             sendAllowed: (@Sendable () -> Bool)? = nil) async throws -> [GrammarResult] {
+                             sendAllowed: (@Sendable () -> Bool)? = nil,
+                             consent: SendGate.Consent? = nil) async throws -> [GrammarResult] {
         let bounded = HintPrompt.capped(text)
         let ns = bounded as NSString
         var capped = bounded

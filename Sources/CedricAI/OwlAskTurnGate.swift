@@ -32,6 +32,14 @@ public struct OwlAskTurnGate: Sendable {
         }
     }
 
+    /// Builds the engine for an Ask and returns it with the settings the turn started with (the gate's baseline).
+    /// `settings` is read around the engine's creation (`make` may wait on the server for its model list).
+    public static func makeEngine<E>(settings read: () -> LocalAISettings?,
+                                     make: () async -> E?) async -> (engine: E?, started: LocalAISettings?) {
+        let engine = await make()
+        return (engine, read())
+    }
+
     /// Runs `body` (one engine turn) if the gate allows it now; the client asks the gate again after its name lookup,
     /// right before the POST, and before its retry without tools.
     static func guarded<T>(_ gate: OwlAskTurnGate?, _ body: () async throws -> T) async throws -> T {

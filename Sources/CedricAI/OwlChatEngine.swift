@@ -63,10 +63,13 @@ public protocol OwlChatEngine: Sendable {
     /// Where this engine sends text (`OwlChatDestination`): the earlier Q&A in a chat goes only to the destination it
     /// was asked at.
     var destination: String { get }
+    /// The address this engine POSTs to, when it is a server (nil: on-device, or an engine that does not say).
+    var serverBaseURL: URL? { get }
 }
 
 extension OwlChatEngine {
     public var usesServer: Bool { false }
+    public var serverBaseURL: URL? { nil }
     /// An engine that does not name its destination: a server is its own (never one an entry was tagged with), an
     /// on-device engine is the one its score key names.
     public var destination: String {
@@ -931,6 +934,7 @@ public struct ServerChatEngine: OwlChatEngine {
     }
     public var usesServer: Bool { true }
     public var destination: String { OwlChatDestination.server(client.baseURL) }
+    public var serverBaseURL: URL? { client.baseURL }
 
     public func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                      onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
@@ -1007,7 +1011,7 @@ extension LocalModelClient {
                 group.addTask { [request] in
                     let pin = try await checkLocal()
                     // The name lookup is a wait: asked again right before the POST, with the Quiet epoch (see `LocalModelClient.chat`).
-                    guard SendGate.mayRetry() else { throw LocalAIError.cancelled }
+                    guard SendGate.mayPost(to: baseURL) else { throw LocalAIError.cancelled }
                     return try await stream(pin.apply(request), watch: watch, onText: onText)
                 }
                 // Wakes at least every quarter of the idle limit, so a stall

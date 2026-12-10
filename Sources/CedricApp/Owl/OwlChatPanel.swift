@@ -933,7 +933,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         // (BuiltInLoadIntent). Everything it starts inherits that.
         BuiltInLoad.$intent.withValue(.userAsked) { lifecycle.start { @MainActor [weak self, snap, history] ticket in
             guard let self, self.lifecycle.isCurrent(ticket) else { return }
-            guard let engine = await OwlChatStore.shared.engine() else {
+            let made = await OwlAskTurnGate.makeEngine(settings: { AskCedricEngine.settings() },
+                                                       make: { await OwlChatStore.shared.engine() })
+            guard let engine = made.engine else {
                 self.finish(ticket, nil, error: String(localized: "No AI engine is ready. Set one up in Cedric › Cedric AI Settings…"))
                 return
             }
@@ -1005,7 +1007,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                      inlineSelection: inline ? inlineClip?.text : nil,
                                      inlineSelectionNote: inlineClip?.note)
             if action == .scriptSafety { req.scanFindings = self.lastScan }
-            req.askGate = Self.askGate(startedWith: AskCedricEngine.settings())
+            req.askGate = Self.askGate(startedWith: made.started)
             if let plan = OwlChunkedReviewRunner.plan(req, engine: engine) {
                 guard self.lifecycle.isCurrent(ticket), !Task.isCancelled else { return }
                 self.chunkedReviewRunning = true
