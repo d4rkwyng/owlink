@@ -496,6 +496,7 @@ final class AskCedricModel: ObservableObject {
                                      scanHasHigh: scan?.hasHigh ?? false, scanTruncated: scan?.truncated ?? false)
                 if action == .scriptSafety { req.scanFindings = self.lastScan }
             }
+            req.askGate = self.askGate()
             if await self.runChunkedReview(req, engine: engine, request: id) { return }
             guard self.requestID == id else { return }
             if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
@@ -515,10 +516,21 @@ final class AskCedricModel: ObservableObject {
                 if !keep, !outcome.proposals.isEmpty { self.entries.append(Entry(role: .note, text: OwlBufferReplacement.droppedNote)) }
             } catch is CancellationError {
                 if self.requestID == id { self.finish(error: String(localized: "Stopped.")) }
+            } catch let stopped as OwlAskStopped {
+                if self.requestID == id { self.finish(error: stopped.reason) }
             } catch {
                 if self.requestID == id { self.finish(error: AIStatus.describe(error)) }
             }
         } }
+    }
+
+    /// Asked before every POST of this turn (astra-833): the AI still on, and the saved server still the one the turn began with.
+    /// The settings are re-read each time (as `EditorOwl.automaticAllowed` does before an automatic send).
+    private func askGate() -> OwlAskTurnGate? {
+        guard let started = settingsProvider() else { return nil }
+        nonisolated(unsafe) let provider = settingsProvider
+        return OwlAskTurnGate.forAsk(started: started, askAllowed: { true }, current: { provider() },
+                                 hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: .standard) })
     }
 
     /// The answer and its cards, into the request's own entry. While there

@@ -236,7 +236,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         panel.tabbingMode = .disallowed
         super.init()
         build()
+        askOffObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.askSettingChanged() }
+        }
     }
+
+    private var askOffObserver: NSObjectProtocol?
 
     var docID: UUID? { tab?.doc.id }
 
@@ -1000,6 +1005,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                      inlineSelection: inline ? inlineClip?.text : nil,
                                      inlineSelectionNote: inlineClip?.note)
             if action == .scriptSafety { req.scanFindings = self.lastScan }
+            req.askGate = Self.askGate(startedWith: AskCedricEngine.settings())
             if let plan = OwlChunkedReviewRunner.plan(req, engine: engine) {
                 guard self.lifecycle.isCurrent(ticket), !Task.isCancelled else { return }
                 self.chunkedReviewRunning = true
@@ -1060,10 +1066,43 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         } }
     }
 
+    /// Asked before every POST of an Ask turn (astra-833): Ask Cedric still on, and the saved server still the one it began with.
+    static func askGate(startedWith started: LocalAISettings?) -> OwlAskTurnGate? {
+        guard let started else { return nil }
+        let off = String(localized: "Stopped: Ask Cedric was turned off.")
+        if AskCedricEngine.fakeDelay != nil { return OwlAskTurnGate { Settings.askCedricOffNow ? off : nil } }
+        let env = DevEnvironment.values
+        let suite = env["CEDRIC_AI_DEFAULTS"]
+        let enabled = env["CEDRIC_AI"].map { $0 == "1" }
+        let url = env["CEDRIC_AI_URL"].flatMap(LocalAISettings.parseEndpoint)
+        return OwlAskTurnGate.forAsk(
+            started: started, askAllowed: { !Settings.askCedricOffNow },
+            current: {
+                var s = LocalAISettings.load(from: Self.askDefaults(suite))
+                if let enabled { s.enabled = enabled }
+                if let url { s.backend = .custom; s.baseURL = url }
+                return s.enabled ? s : nil   // the AI itself turned off: Ask has no engine
+            },
+            hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: Self.askDefaults(suite)) })
+    }
+
+    /// The AI settings' defaults, from any thread (the gate reads them as it is asked).
+    nonisolated static func askDefaults(_ suite: String?) -> UserDefaults {
+        suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    /// Ask Cedric was unticked: an answer still coming stops now, before anything more is sent.
+    private func askSettingChanged() {
+        guard running, Settings.askCedricOffNow else { return }
+        lifecycle.cancel()
+        finish(nil, error: String(localized: "Stopped: Ask Cedric was turned off."), stopped: true)
+    }
+
     nonisolated static func describe(_ e: Error) -> String {
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
+        case let stopped as OwlAskStopped: return stopped.reason
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
         case BuiltInError.notInstalled: return String(localized: "No model downloaded yet: download one in Settings › Cedric.")

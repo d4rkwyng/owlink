@@ -292,6 +292,8 @@ public struct OwlChatRequest: Sendable {
     public var inlineSelectionNote: String?
     /// A review part is merged and guarded after all parts have run.
     public var reviewPartHeader: String? = nil
+    /// Asked before every POST of this turn (astra-833). nil: not gated.
+    public var askGate: OwlAskTurnGate? = nil
 
     public init(question: String, action: OwlQuickAction? = nil, context: OwlChatContext, snapshot: OwlDocumentSnapshot,
                 history: [OwlChatEntry] = [], useTools: Bool, prose: Bool, maxTokens: Int = 700, scan: String? = nil,
@@ -666,8 +668,10 @@ public enum OwlChatRunner {
             try Task.checkCancellation()
             let offer = correcting ? specs.filter { $0.name == .proposeEdit } : rounds < OwlTools.maxRounds ? specs : []
             if offer.isEmpty, rounds > 0 { messages.append(.user("Answer now, without tools.")) }
-            let turn = try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
-                                             maxTokens: req.maxTokens, onText: onText)
+            let turn = try await OwlAskTurnGate.guarded(req.askGate) {
+                try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
+                                      maxTokens: req.maxTokens, onText: onText)
+            }
             switch turn {
             case .answer(let a):
                 answer = a
@@ -820,7 +824,13 @@ public enum OwlChatRunner {
         retry.append(.user(OwlAbsence.retryPrompt(terms: usedTerms, result: r.text, all: exact)))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
-        let turn = try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+        // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
+        let turn: OwlTurn
+        do {
+            turn = try await OwlAskTurnGate.guarded(req.askGate) {
+                try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+            }
+        } catch is OwlAskStopped { return nil }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
     }

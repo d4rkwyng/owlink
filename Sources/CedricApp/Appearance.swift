@@ -152,6 +152,12 @@ final class Settings {
     nonisolated static var checkGrammarNow: Bool {
         UserDefaults.standard.object(forKey: "checkGrammarInProse") as? Bool ?? true
     }
+    /// Ask Cedric is switched off right now (Settings or CEDRIC_OWL_CHAT=0), readable from any thread: an Ask turn asks
+    /// before every POST. Only an explicit off counts; "not set" stays whatever it was when the turn began.
+    nonisolated static var askCedricOffNow: Bool {
+        if let v = DevEnvironment.values["CEDRIC_OWL_CHAT"] { return v != "1" }
+        return UserDefaults.standard.object(forKey: "owlChat") as? Bool == false
+    }
     var checkGrammar: Bool {
         get { Self.checkGrammarNow }
         set { defaults.set(newValue, forKey: "checkGrammarInProse"); changed() }

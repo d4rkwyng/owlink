@@ -565,7 +565,9 @@ public enum OwlChunkedReviewRunner {
             guard size(sent) <= limit else { throw noRoom }
             stage(.combining(step: counter.next()))
             let streamed = TextBuffer()
-            let turn = try await engine.turn(sent, tools: [], toolbox: nil, maxTokens: request.maxTokens) { streamed.append($0) }
+            let turn = try await OwlAskTurnGate.guarded(request.askGate) {
+                try await engine.turn(sent, tools: [], toolbox: nil, maxTokens: request.maxTokens) { streamed.append($0) }
+            }
             // Cancelled while it ran: whatever came back is dropped.
             try Task.checkCancellation()
             guard case .answer(let answer) = turn else { return "" }
