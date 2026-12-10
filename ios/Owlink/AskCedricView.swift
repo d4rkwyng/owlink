@@ -266,6 +266,13 @@ final class AskCedricModel: ObservableObject {
             entries.append(Entry(role: .note, text: note))
             return
         }
+        // The scope on screen is Selection but nothing is selected any more: never widen to the whole
+        // document unasked (astra-228, as on the Mac). The chip is brought up to date, nothing is sent.
+        if inlineSelection == nil, scope == .selection, !makeSnapshot().hasSelection {
+            entries.append(Entry(role: .note, text: String(localized: "The selection was cleared, so nothing was sent. Select the text again, or ask again to use the whole document.")))
+            refreshScope()
+            return
+        }
         guard confirmedCap({ [weak self] in self?.ask(q, action: action, inlineSelection: inlineSelection) }) else { return }
         // A new question doesn't wait behind the last: that one is abandoned.
         abandonRunning()

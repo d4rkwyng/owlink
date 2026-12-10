@@ -148,7 +148,7 @@ public enum OwlPrompts {
     /// `digest`: a digest of the rest of the document follows the shown
     /// text (`OwlChatRequest.digest`, for a model without tools).
     public static func chatSystem(toolsOn: Bool, server: Bool = false, digest: Bool = false, checks: Bool = false,
-                                  canEdit: Bool = false, partial: Bool = true,
+                                  canEdit: Bool = false, partial: Bool = true, selectionScope: Bool = false,
                                   cite: Bool = true, platform: Platform = .current) -> String {
         var s = persona(server: server, platform: platform) + "\n\n" + chatTaskText(cite: cite) + "\n\n" + untrustedDocument + " " + chatInjection
         if checks, !toolsOn {
@@ -163,7 +163,9 @@ public enum OwlPrompts {
                 + "whole document, and count from the outline. Never answer as if you had seen lines you haven't."
         } else if toolsOn {
             s += "\n\nYou can call tools to read the document" + (canEdit ? " or to propose an edit" : "") + ". "
-            if partial {
+            if selectionScope {
+                s += "The user chose a selection: the tools read only the selected lines, and anything outside the selection is hidden. "
+            } else if partial {
                 s += "You usually see only part of the document: the \"Shown:\" line gives the lines you see and how many it has in all. "
                     + "Before saying something isn't in the document, call search_document (or get_lines) to look at the rest. "
             }
@@ -251,7 +253,8 @@ public enum OwlPrompts {
                                     digest: String? = nil, checks: String? = nil, canEdit: Bool = true) -> [OwlChatMessage] {
         let partial = context.truncated || (totalLines.map { context.firstLine > 1 || context.lastLine < $0 } ?? false)
         var out: [OwlChatMessage] = [.system(chatSystem(toolsOn: toolsOn, server: server, digest: digest != nil,
-                                                       checks: checks != nil, canEdit: canEdit, partial: partial))]
+                                                       checks: checks != nil, canEdit: canEdit, partial: partial,
+                                                       selectionScope: context.scope == .selection))]
         out += chatHistoryMessages(history, destination: destination)
         var user = "Language: \(language)\n"
         if let fileName {
@@ -265,7 +268,9 @@ public enum OwlPrompts {
         if let digest { user += digest + "\n\n" }
         if let checks { user += checks + "\n\n" }
         user += question
-        if partial, toolsOn, let total = totalLines, let n = namedLine(in: question, outside: context.firstLine...max(context.firstLine, context.lastLine), of: total) {
+        if context.scope == .selection {
+            // Nothing sends the engine outside the selection (astra-227).
+        } else if partial, toolsOn, let total = totalLines, let n = namedLine(in: question, outside: context.firstLine...max(context.firstLine, context.lastLine), of: total) {
             // A question that names a line (cedric-use-04): the one move that is right, said outright. A small model
             // otherwise searches for the words ("line 30", "price") instead of reading the line.
             user += "\n(The question names line \(n), which you don't see: call get_lines for it.)"

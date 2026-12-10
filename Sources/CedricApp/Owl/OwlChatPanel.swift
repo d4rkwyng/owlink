@@ -787,12 +787,45 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         }
     }
 
+    /// The Ask Cedric setting (Settings › Ask Cedric).
+    private var askEnabled: Bool { Settings.shared.owlChat }
+
+    /// The chip said Selection but nothing is selected any more: ask once
+    /// before the whole document goes to the engine. Cancel is the default
+    /// (Return); only the other button runs `proceed`.
+    private func confirmWidening(then proceed: @escaping @MainActor () -> Void) {
+        guard panel.attachedSheet == nil else { NSSound.beep(); return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = String(localized: "Ask about the whole document?")
+        alert.informativeText = String(localized: "The scope was Selection, but nothing is selected now. Nothing has been sent. Cedric can see the whole document instead, or you can cancel and select the text first.")
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let ask = alert.addButton(withTitle: String(localized: "Ask About Whole Document"))
+        cancel.keyEquivalent = "\r"
+        ask.keyEquivalent = ""
+        alert.beginSheetModal(for: panel) { response in
+            MainActor.assumeIsolated {
+                if response == .alertSecondButtonReturn { proceed() }
+            }
+        }
+    }
+
+    /// Ask Cedric is off: say so in the transcript; nothing was sent.
+    private func refuseAskOff() {
+        guard let id = docID else { return }
+        OwlChatStore.shared.append(OwlChatEntry(role: .note, text: String(localized: "Ask Cedric is turned off, so nothing was sent. Turn it on in Settings to ask questions.")), to: id)
+        render()
+    }
+
     @objc func send(_ sender: Any?) {
         let q = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        input.stringValue = ""
         // A spelling request goes to the offline Fix Typos (OwlSpellingRoute.swift).
-        if OwlSpellingIntent.isSpellingRequest(q), let tab, let id = docID {
+        let spelling = OwlSpellingIntent.isSpellingRequest(q)
+        // With Ask Cedric off, nothing is sent; the typed question stays in the field.
+        if !spelling, !askEnabled { refuseAskOff(); return }
+        input.stringValue = ""
+        if spelling, let tab, let id = docID {
             // Like ask(): a new request stops the running one first, or its
             // finish() would replace this Fix Typos note and show its cards.
             if running { abandon() }
@@ -817,15 +850,37 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// `scan` is the script check's findings.
     func ask(question: String, action: OwlQuickAction?, selection: NSRange? = nil, scope forced: OwlChatScope? = nil,
              scan: String? = nil, scanHasHigh: Bool = false, scanTruncated: Bool = false, showQuestion: Bool = true,
-             inline: Bool = false) {
+             inline: Bool = false, wideningConfirmed: Bool = false) {
         guard let tab, docID != nil else { return }
+        // Every way in (typed question, quick action, Ask Again, script check)
+        // ends here. With Ask Cedric off, nothing is sent (astra-229). A
+        // Selection request with nothing selected any more is never widened
+        // to the whole document unasked (astra-228): the user is asked first.
+        let hasSelection = (selection ?? tab.textView.selectedRange()).length > 0
+        let scope: OwlChatScope
+        switch OwlAskGate.decide(askEnabled: askEnabled, scope: forced ?? selectedScope, hasSelection: hasSelection,
+                                 inline: inline, wideningConfirmed: wideningConfirmed) {
+        case .refuseAskOff:
+            refuseAskOff()
+            return
+        case .confirmWiden:
+            confirmWidening { [weak self] in
+                self?.ask(question: question, action: action, selection: selection, scope: forced, scan: scan,
+                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline,
+                          wideningConfirmed: true)
+            }
+            return
+        case .send(let s):
+            scope = s
+        }
         // Over the auto-review cap: asked for, so it may run, once the
         // user has confirmed (the size, and that auto-review is off). The
         // whole-file chunked review starts only from here.
         guard !tab.autoReviewCapped || tab.autoReviewAskConfirmed else {
             tab.confirmAskingCedric(over: panel) { [weak self] in
                 self?.ask(question: question, action: action, selection: selection, scope: forced, scan: scan,
-                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline)
+                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline,
+                          wideningConfirmed: wideningConfirmed)
             }
             return
         }
@@ -853,7 +908,6 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let originalSelection = inline ? snap.selection : nil
         let originalSelectionText = originalSelection.map(snap.substring)
         lastRequest = (question, action, inline, originalSelection, originalSelectionText)
-        let scope = forced ?? selectedScope
         let prose = isProse
         var history = OwlChatStore.shared.history(id)
         if !showQuestion, history.last?.role == .scan { history.removeLast() }
@@ -900,13 +954,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                                imageSource: picture, scan: scan, inline: inline)
             }
             // The chip can still say Selection after the user has clicked away.
-            var usedScope = scope
-            var ctx = context(for: usedScope)
-            if ctx == nil, usedScope == .selection, !snap.hasSelection, !inline {
-                usedScope = .wholeDocument
-                ctx = context(for: usedScope)
-            }
-            guard let ctx else {
+            let usedScope = scope
+            guard let ctx = context(for: usedScope) else {
                 self.finish(ticket, nil, error: String(localized: "The selected text is no longer available."))
                 return
             }

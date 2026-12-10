@@ -103,6 +103,32 @@ final class AskScopeTests: XCTestCase {
         XCTAssertEqual(finalTurns.count, 2)
     }
 
+    /// astra-228 on iOS: the chip says Selection, the selection is cleared, then a question is asked.
+    /// The request is not widened to the whole document: nothing reaches the engine.
+    func testClearedSelectionIsNotWidenedToTheWholeDocument() async throws {
+        let text = "Before selected words after. The quarterly budget is SECRETFIGURE-4711."
+        var selection = (text as NSString).range(of: "selected words")
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: selection) }
+        let engine = RecordingInlineEngine()
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        model.refreshScope()
+        XCTAssertEqual(model.scope, .selection)
+        selection = NSRange(location: 0, length: 0)
+        model.ask("What is the quarterly budget?")
+        if model.running {
+            let finished = expectation(description: "answer")
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            await fulfillment(of: [finished], timeout: 10)
+            withExtendedLifetime(completion) {}
+        }
+        let turns = await engine.recordedTurns()
+        XCTAssertEqual(turns.count, 0, "a cleared selection must not send the whole document")
+        XCTAssertTrue(model.entries.contains { $0.role == .note })
+        XCTAssertFalse(model.entries.contains { $0.role == .user })
+    }
+
     func testInlineAskShowsTruncationNote() async throws {
         let text = Array(repeating: String(repeating: "selected ", count: 70), count: 20).joined(separator: "\n")
         let selection = NSRange(location: 0, length: (text as NSString).length)
