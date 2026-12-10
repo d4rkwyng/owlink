@@ -308,6 +308,9 @@ public struct OwlChatRequest: Sendable {
 
     public func digest(budget: Int) -> Digest? {
         guard reviewPartHeader == nil, !useTools, action == nil, contextIsPartial, budget >= 300 else { return nil }
+        // A selection shown whole is all the user chose to send (the chip says so): no outline of the rest
+        // and no matching lines from outside it. Same rule as coverageNote. A trimmed selection keeps the digest.
+        if context.scope == .selection, !context.truncated { return nil }
         let s = snapshot
         var parts: [String] = []
         var lines = IndexSet()
@@ -548,7 +551,7 @@ public struct OwlChatOutcome: Sendable, Equatable {
 
     /// The line an answer ends with when `secretsHidden`.
     public static var secretHiddenNote: String {
-        String(localized: "Text that looks like a token or key was hidden: [secret-N] stands for it.")
+        String(localized: "Some text that looks like a token or key was replaced with [secret-N]. This only catches common formats; other secrets may still be sent.")
     }
 
     /// The model's own words: `answer` without the coverage note.
