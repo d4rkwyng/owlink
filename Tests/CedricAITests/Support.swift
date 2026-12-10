@@ -24,6 +24,10 @@ final class StubServer: @unchecked Sendable {
         /// all (`StreamClock.hear`). So the clock can't move on while the
         /// reader is still parsing (and touching on) the chunk before.
         var heard: [Int: String] = [:]
+        /// A redirect: answered at once with `status` (a 3xx) and this
+        /// Location, the body resent as a misconfigured or hostile server
+        /// would ask (astra-784's https to http tests).
+        var location: URL? = nil
     }
     typealias Handler = @Sendable (URLRequest, Data?) -> Response
 
@@ -92,6 +96,18 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         let body = request.httpBody ?? request.httpBodyStream.map(Self.drain)
         let response = server.handle(request, body: body)
+        if let to = response.location, let from = request.url {
+            var next = URLRequest(url: to)
+            next.httpMethod = request.httpMethod
+            next.httpBody = body
+            let r = HTTPURLResponse(url: from, statusCode: response.status, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Location": to.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: r)
+            // Whatever the session decides, this request is over: a followed redirect starts its own.
+            client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let box = UncheckedRef(self)
         // At .high, like the timing tests (`.timely`, OffPool.swift): the
         // stub's own clock must not wait behind other tests' CPU work, or a
