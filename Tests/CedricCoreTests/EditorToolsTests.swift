@@ -18,6 +18,32 @@ import Testing
         #expect(try t(.sortNumeric, "b\n1 x\na\n1 y") == "1 x\n1 y\nb\na")
     }
 
+    @Test func sortNumericScientificExponent() throws {
+        // 1e3 is 1000, so it sorts after 2 and 500.
+        #expect(try t(.sortNumeric, "1e3 x\n500 y\n2 z") == "2 z\n500 y\n1e3 x")
+        #expect(try t(.sortNumeric, "1001\n1e3\n999") == "999\n1e3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1E3\n999") == "999\n1E3\n1001")
+        #expect(try t(.sortNumeric, "0.1\n1e-2\n0.001") == "0.001\n1e-2\n0.1")
+        #expect(try t(.sortNumeric, "26\n2.5e1\n24") == "24\n2.5e1\n26")
+        // Optional plus on the exponent. A trailing carriage return still counts.
+        #expect(try t(.sortNumeric, "1001\n1e+3\n999") == "999\n1e+3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1e3\r\n999") == "999\n1e3\r\n1001")
+        // Lines with no number stay in their original order after the numbered lines.
+        #expect(try t(.sortNumeric, "zeta\n1e3 x\nnone\n2 z") == "2 z\n1e3 x\nzeta\nnone")
+    }
+
+    @Test func sortNumericIgnoresExponentWithoutDigits() throws {
+        // No digit right after e/E (and an optional sign): the letter is not an exponent.
+        #expect(try t(.sortNumeric, "1.5\n1 elephant\n0.5") == "0.5\n1 elephant\n1.5")
+        #expect(try t(.sortNumeric, "3\n2e\n1") == "1\n2e\n3")
+        #expect(try t(.sortNumeric, "3\n2e+\n1") == "1\n2e+\n3")
+        #expect(try t(.sortNumeric, "4\n3east\n2") == "2\n3east\n4")
+        // A carriage return is not an exponent digit.
+        #expect(try t(.sortNumeric, "3\n2e\r\n1") == "1\n2e\r\n3")
+        // The same lines stay numbered, so they still sort ahead of lines with no number.
+        #expect(try t(.sortNumeric, "none\n2\n1 elephant\nalso\n2e\n2e+\n3east") == "1 elephant\n2\n2e\n2e+\n3east\nnone\nalso")
+    }
+
     @Test func removeDuplicates() throws {
         #expect(try t(.removeDuplicateLines, "a\nb\na\nc\nb\n") == "a\nb\nc\n")
         #expect(try t(.removeDuplicateLines, "a\nA") == "a\nA")
