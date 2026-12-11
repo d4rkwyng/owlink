@@ -61,6 +61,43 @@ import Testing
         #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
     }
 
+    /// ΟΔΥΣΣΕΑΣ: the capital sigma that ends the word is final sigma, and
+    /// the one before it (still inside the word) stays medial.
+    @Test func titleCaseUsesFinalSigmaAtTheEndOfAGreekWord() throws {
+        #expect(try t(.titleCase, "\u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{0391}\u{03A3}")
+                == "\u{039F}\u{03B4}\u{03C5}\u{03C3}\u{03C3}\u{03B5}\u{03B1}\u{03C2}")
+    }
+
+    /// A capital sigma that is not the first letter becomes final sigma
+    /// when the next character ends the word.
+    @Test func titleCaseFinalSigmaBeforeAWordBoundary() throws {
+        #expect(try t(.titleCase, "\u{0391}\u{03A3} ") == "\u{0391}\u{03C2} ")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3},") == "\u{0391}\u{03C2},")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\n") == "\u{0391}\u{03C2}\n")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\r") == "\u{0391}\u{03C2}\r")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}") == "\u{0391}\u{03C2}")
+    }
+
+    /// Final sigma is only for a non-initial capital sigma at the end of
+    /// its word. These stay as they are.
+    @Test func titleCaseKeepsSigmaMedialOrCapitalInsideAWord() throws {
+        // Middle of a word.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{0391}") == "\u{0391}\u{03C3}\u{03B1}")
+        // A one-letter word is the first letter, so it stays capital.
+        #expect(try t(.titleCase, "\u{03A3}") == "\u{03A3}")
+        #expect(try t(.titleCase, " \u{03A3} ") == " \u{03A3} ")
+        // The first letter of a longer word stays capital too.
+        #expect(try t(.titleCase, "\u{03A3}\u{0391}") == "\u{03A3}\u{03B1}")
+        // An apostrophe and a letter (or a number) keep the same word going.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'\u{0391}") == "\u{0391}\u{03C3}'\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{2019}\u{0391}") == "\u{0391}\u{03C3}\u{2019}\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'2") == "\u{0391}\u{03C3}'2")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}2") == "\u{0391}\u{03C3}2")
+        // Non-Greek words are unchanged, including the existing title-case phrase.
+        #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
+        #expect(try t(.titleCase, "DOGS") == "Dogs")
+    }
+
     @Test func jsonPrettyAndMinify() throws {
         let src = #"{"b":1,"a":[1, 2.50, {"x":null}],"e":{}, "s":"q\"\u00e9/"}"#
         let pretty = try t(.jsonPrettyPrint, src)
