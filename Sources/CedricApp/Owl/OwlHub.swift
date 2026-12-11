@@ -57,6 +57,13 @@ final class OwlHub {
         ai.onConsentNeeded = { [weak self] s in self?.presentServerConsent(s) }
         OwlView.statusProvider = { OwlHub.shared.ai.statusLine() }
         appActiveChanged()
+        // Checks only (a release build drops CEDRIC_*): a run that is about the owl, not the consent
+        // notice, records the app's own approval for the server it will use, in its own check suite,
+        // before the AI is applied (the notice would otherwise open at launch).
+        let suite = env["CEDRIC_AI_DEFAULTS"] ?? ""
+        if env["CEDRIC_AI_GRANT_CONSENT"] == "1", CheckIsolation.isCheckSuiteName(suite) || suite.hasPrefix("cedric-owl-check-") {
+            LocalAISettings.recordServerConsent(in: AIStore.defaults, for: AIStore.load().baseURL)
+        }
         let saved = AIStore.load()
         if saved.enabled { Task { @MainActor in await self.ai.apply(saved) } }
     }
@@ -113,6 +120,7 @@ final class OwlHub {
     /// Confirm, nothing is sent on its own and the owl's status line says why. Cancel leaves it held.
     private func presentServerConsent(_ s: LocalAISettings) {
         guard let server = s.consentServerName else { return }
+        Self.consentPromptsShown += 1
         let alert = NSAlert()
         alert.messageText = LocalAISettings.consentTitle(server: server)
         alert.informativeText = LocalAISettings.consentMessage(server: server)
@@ -128,6 +136,9 @@ final class OwlHub {
         if let window = NSApp.keyWindow ?? NSApp.mainWindow { alert.beginSheetModal(for: window) { r in MainActor.assumeIsolated { finish(r) } } }
         else { finish(alert.runModal()) }
     }
+
+    /// How many automatic-checks consent prompts (the server notice and the one-time re-consent prompt) were opened (checks).
+    static var consentPromptsShown = 0
 
     /// The one-time re-consent prompt is on screen (one at a time, app-wide).
     private var reconsentShowing = false
@@ -145,6 +156,7 @@ final class OwlHub {
               let server = AIStore.load().consentServerName ?? LocalAISettings.load(from: AIStore.defaults).consentServerName
         else { return }
         reconsentShowing = true
+        Self.consentPromptsShown += 1
         let alert = NSAlert()
         alert.messageText = LocalAISettings.consentTitle(server: server)
         alert.informativeText = LocalAISettings.consentMessage(server: server) + "\n\n"

@@ -205,6 +205,7 @@ enum OwlHistoryCapCheck {
                     check(requests == 0, "opening, typing and pausing started no AI request (\(requests))")
                     check(hub.ai.lastCheck == nil && hub.ai.thinking.isEmpty, "no check ran, the owl never thought")
                     check(EditorWindowController.autoReviewAlertsShown == 0, "and no confirmation popped up on its own")
+                    check(OwlHub.consentPromptsShown == 0, "and no automatic-checks consent prompt was shown (\(OwlHub.consentPromptsShown))")
                     note(tab, owl: owl, window: window, out: out)
                 }
             }
