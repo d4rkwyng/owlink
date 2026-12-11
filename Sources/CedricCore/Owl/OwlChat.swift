@@ -585,7 +585,8 @@ public struct OwlEditProposal: Sendable, Equatable {
     }
 
     /// Where `needle` occurs in `text` (overlapping matches count), at most
-    /// `limit` of them: two are enough to know it isn't unique.
+    /// `limit` of them: two are enough to know it isn't unique. A hit that
+    /// splits a grapheme cluster does not count, and the search keeps going.
     public static func occurrences(of needle: String, in text: NSString, limit: Int = 2) -> [NSRange] {
         let n = (needle as NSString).length
         guard n > 0, n <= text.length else { return [] }
@@ -594,7 +595,11 @@ public struct OwlEditProposal: Sendable, Equatable {
         while out.count < limit, at + n <= text.length {
             let r = text.range(of: needle, options: .literal, range: NSRange(location: at, length: text.length - at))
             if r.location == NSNotFound { break }
-            out.append(r)
+            // `.literal` can land inside a composed character (e + U+0301).
+            // Count the hit only when it already sits on grapheme boundaries.
+            if text.rangeOfComposedCharacterSequences(for: r) == r {
+                out.append(r)
+            }
             at = r.location + 1
         }
         return out
@@ -775,10 +780,14 @@ public enum OwlTools {
     }
 
     /// The question asks for a change to the text ("Rewrite line 3",
-    /// "Can you fix the typo?", "In helper10, change the multiplier…"):
+    /// "Can you fix the typo?", "In helper10, change the multiplier…",
+    /// "Translate this paragraph", "Format this as a table",
+    /// "clean up the second paragraph"):
     /// some clause starts with an edit verb, after polite fillers ("please",
     /// "could you", "I want you to"). A question about the text ("Is line 3
-    /// correct?", "What would you change?", "How do I fix it?") is not one.
+    /// correct?", "What would you change?", "How do I fix it?") is not one,
+    /// and neither is translating or formatting a phrase the question itself
+    /// gives ("Translate 'good morning' into French", "Format of the dates?").
     /// Only then is propose_edit offered, so a question can't turn into an
     /// edit, and the document's text can't ask for one either.
     public static func asksForChange(_ question: String) -> Bool {
@@ -787,9 +796,22 @@ public enum OwlTools {
             let words = clause.components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'’")).inverted)
                 .filter { !$0.isEmpty }
             guard let verb = words.first(where: { !changeFillers.contains($0) }) else { continue }
-            if editVerbs.contains(verb) { return true }
+            if editVerbs.contains(verb), (verb != "translate" && verb != "format") || pointsAtOpenText(words) { return true }
         }
         return false
+    }
+
+    /// "translate" and "format" edit the open text when the clause points at
+    /// it ("this", "paragraph", "line", "heading"). A phrase supplied in the
+    /// question ("translate 'good morning' into French", "translate hello",
+    /// "format of the dates") does not. Quotes stay stuck to the words they
+    /// wrap, so they are not a pointer.
+    private static func pointsAtOpenText(_ words: [String]) -> Bool {
+        let points: Set<String> = ["this", "that", "it", "these", "those", "paragraph", "paragraphs", "line", "lines",
+                                   "sentence", "sentences", "heading", "headings", "section", "sections", "text",
+                                   "document", "selection", "title", "intro", "passage", "note", "notes", "file",
+                                   "page", "word", "words", "list", "table", "column", "columns", "block"]
+        return words.contains { points.contains($0) }
     }
 
     /// Words before the verb of a request ("please could you just …").
@@ -801,7 +823,8 @@ public enum OwlTools {
                                          "add", "insert", "remove", "delete", "make", "convert", "shorten", "lengthen", "reword",
                                          "rephrase", "simplify", "improve", "reformat", "capitalize", "capitalise", "swap", "sort",
                                          "tidy", "polish", "proofread", "tighten", "trim", "condense", "expand",
-                                         "turn", "set", "move", "put", "uncomment", "indent", "spell", "punctuate"]
+                                         "turn", "set", "move", "put", "uncomment", "indent", "spell", "punctuate",
+                                         "translate", "format", "wrap", "merge", "split", "bold", "clean"]
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {
