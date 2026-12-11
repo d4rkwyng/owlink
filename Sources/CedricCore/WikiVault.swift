@@ -364,7 +364,8 @@ public final class WikiVault: @unchecked Sendable {
 
     /// The lines under heading `fragment` (to the next heading of its level
     /// or higher), or the paragraph ending in `^block`; else the whole text
-    /// without its frontmatter.
+    /// without its frontmatter. A heading is ATX (`# Title`) or setext
+    /// (one text line over a line of `=` or `-`).
     public static func section(of text: String, fragment: String?) -> String {
         var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines.removeSubrange(0...end) }
@@ -382,20 +383,47 @@ public final class WikiVault: @unchecked Sendable {
             }
             return block.joined(separator: "\n")
         }
-        func heading(_ l: String) -> (Int, String)? {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            let level = t.prefix(while: { $0 == "#" }).count
-            guard (1...6).contains(level), t.dropFirst(level).first == " " else { return nil }
-            return (level, t.dropFirst(level).trimmingCharacters(in: .whitespaces))
+        // Setext text is one non-blank line: not ATX, not a list item
+        // (`- `, `* `, `+ `, or a digit-dot) and not a `>` quote. The next
+        // line is only `=` (level 1) or only `-` (level 2), at least one
+        // character, with optional trailing spaces.
+        func heading(at i: Int) -> (level: Int, title: String, span: Int)? {
+            let t = lines[i].trimmingCharacters(in: .whitespaces)
+            let marks = t.prefix(while: { $0 == "#" }).count
+            if (1...6).contains(marks), t.dropFirst(marks).first == " " {
+                return (marks, t.dropFirst(marks).trimmingCharacters(in: .whitespaces), 1)
+            }
+            guard !t.isEmpty, i + 1 < lines.count, !excludedSetextText(t), let level = setextLevel(lines[i + 1]) else { return nil }
+            return (level, t, 2)
+        }
+        func excludedSetextText(_ t: String) -> Bool {
+            if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("+ ") || t.hasPrefix(">") { return true }
+            var sawDigit = false
+            for c in t {
+                if c.isASCII, c.isNumber { sawDigit = true; continue }
+                return sawDigit && c == "."
+            }
+            return false
+        }
+        func setextLevel(_ line: String) -> Int? {
+            var core = Substring(line)
+            while core.last == " " { core = core.dropLast() }
+            guard let mark = core.first, mark == "=" || mark == "-", core.allSatisfy({ $0 == mark }) else { return nil }
+            return mark == "=" ? 1 : 2
         }
         let want = fragment.lowercased()
-        guard let k = lines.firstIndex(where: { heading($0).map { $0.1.lowercased() == want } ?? false }), let (level, _) = heading(lines[k]) else {
+        guard let k = lines.indices.first(where: { heading(at: $0)?.title.lowercased() == want }),
+              let found = heading(at: k) else {
             return lines.joined(separator: "\n")
         }
-        var end = k + 1
+        var end = k + found.span
         while end < lines.count {
-            if let (l, _) = heading(lines[end]), l <= level { break }
-            end += 1
+            if let next = heading(at: end) {
+                if next.level <= found.level { break }
+                end += next.span
+            } else {
+                end += 1
+            }
         }
         return lines[k..<end].joined(separator: "\n")
     }
