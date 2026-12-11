@@ -33,6 +33,30 @@ public enum Occurrences {
         return CharacterSet.alphanumerics.contains(s)
     }
 
+    /// Word character at UTF-16 `index`, reading a surrogate pair as one
+    /// scalar. An emoji is not a word character; a non-BMP letter is.
+    /// A unit that is not half of a pair (including "_") uses `isWordUnit`,
+    /// so walking a word still does not split on a non-BMP letter.
+    private static func isWordCharacter(at index: Int, in text: NSString) -> Bool {
+        let n = text.length
+        guard index >= 0, index < n else { return false }
+        let u = text.character(at: index)
+        if UTF16.isTrailSurrogate(u), index > 0 {
+            let lead = text.character(at: index - 1)
+            if UTF16.isLeadSurrogate(lead),
+               let s = Unicode.Scalar(0x10000 + ((UInt32(lead) - 0xD800) << 10) + (UInt32(u) - 0xDC00)) {
+                return CharacterSet.alphanumerics.contains(s)
+            }
+        } else if UTF16.isLeadSurrogate(u), index + 1 < n {
+            let trail = text.character(at: index + 1)
+            if UTF16.isTrailSurrogate(trail),
+               let s = Unicode.Scalar(0x10000 + ((UInt32(u) - 0xD800) << 10) + (UInt32(trail) - 0xDC00)) {
+                return CharacterSet.alphanumerics.contains(s)
+            }
+        }
+        return isWordUnit(u)
+    }
+
     /// The word touching `offset` (the caret may sit just after it), at
     /// most `maxLength` units long, or nil.
     public static func word(at offset: Int, in text: NSString, maxLength: Int = 128) -> NSRange? {
@@ -62,8 +86,8 @@ public enum Occurrences {
         // A selected whole word matches whole words only (a double-click on
         // "id" shouldn't light up every "width").
         let whole = s.utf16.allSatisfy(isWordUnit)
-            && (selection.location == 0 || !isWordUnit(text.character(at: selection.location - 1)))
-            && (NSMaxRange(selection) == text.length || !isWordUnit(text.character(at: NSMaxRange(selection))))
+            && (selection.location == 0 || !isWordCharacter(at: selection.location - 1, in: text))
+            && (NSMaxRange(selection) == text.length || !isWordCharacter(at: NSMaxRange(selection), in: text))
         return Needle(s, wholeWord: whole)
     }
 
@@ -103,7 +127,7 @@ public enum Occurrences {
     }
 
     static func isWholeWord(_ r: NSRange, in text: NSString) -> Bool {
-        (r.location == 0 || !isWordUnit(text.character(at: r.location - 1)))
-            && (NSMaxRange(r) >= text.length || !isWordUnit(text.character(at: NSMaxRange(r))))
+        (r.location == 0 || !isWordCharacter(at: r.location - 1, in: text))
+            && (NSMaxRange(r) >= text.length || !isWordCharacter(at: NSMaxRange(r), in: text))
     }
 }
