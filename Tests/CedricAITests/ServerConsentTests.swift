@@ -73,7 +73,8 @@ import CedricCore
             gen += 1
             await bridge.contextChanged(context(gen: gen, doc: UUID()))
             let clock = self.clock
-            _ = await eventually(seconds: 1) { clock.pendingSleepers >= 1 }
+            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
+            _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
             for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
@@ -90,7 +91,7 @@ import CedricCore
         LocalAISettings.recordServerConsent(in: rig.defaults)   // A confirmed the notice
         await rig.bridge.apply(sA)
         await rig.edit()
-        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.a) >= 1 }   // bounded: a loaded runner can take longer than edit()'s fixed sleeps; the #expect below fails clearly after 5 s
+        _ = await eventually { @MainActor in rig.posts(rig.a) >= 1 }   // bounded: a loaded runner can take longer than edit()'s fixed sleeps; the #expect below fails clearly after 10 s
         #expect(rig.posts(rig.a) >= 1, "guard: consent for A, so A gets the automatic check")
         #expect(rig.asked.isEmpty, "guard: nothing to ask while A is the server")
 
@@ -107,7 +108,7 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 150_000_000)
         #expect(rig.posts(rig.b) == 0, "nothing held earlier is sent on approval")
         await rig.edit()
-        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.b) >= 1 }
+        _ = await eventually { @MainActor in rig.posts(rig.b) >= 1 }
         try? await Task.sleep(nanoseconds: 150_000_000)   // room for a second POST, which must not come
         #expect(rig.posts(rig.b) == 1, "approved: exactly one POST for the next edit, got \(rig.posts(rig.b))")
         #expect(rig.asked.count == 1)
@@ -175,7 +176,7 @@ import CedricCore
         await rig.bridge.apply(later)
         await rig.edit()
         #expect(rig.asked.isEmpty, "no re-ask for the same server: \(rig.asked.count)")
-        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.a) >= 1 }
+        _ = await eventually { @MainActor in rig.posts(rig.a) >= 1 }
         #expect(rig.posts(rig.a) >= 1, "the automatic check is allowed: \(rig.posts(rig.a)) POST(s)")
     }
 

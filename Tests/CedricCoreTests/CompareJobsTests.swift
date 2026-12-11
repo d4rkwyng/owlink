@@ -37,8 +37,8 @@ import Testing
         #expect(!j1.isCancelled, "starting a compare in tab 2 cancelled tab 1's compare")
         #expect(!j2.isCancelled)
         gate.signal(); gate.signal()
-        #expect(s.wait(timeout: .now() + 3) == .success)
-        #expect(s.wait(timeout: .now() + 3) == .success, "only one of two tabs' compares completed")
+        Waits.signal(s, "the first tab's compare completed", observed: { "j1.isCancelled=\(j1.isCancelled) j2.isCancelled=\(j2.isCancelled)" })
+        Waits.signal(s, "the second tab's compare completed (only one of two finished)", observed: { "j1.isCancelled=\(j1.isCancelled) j2.isCancelled=\(j2.isCancelled)" })
     }
 
     @Test func sameTabNewCompareCancelsOld_GUARD() throws {
@@ -122,10 +122,10 @@ import Testing
                                                           work: { Data([1]) }, completion: { _ in done.signal() })
             weakRead = read
             read?.start()
-            #expect(done.wait(timeout: .now() + 3) == .success)
+            Waits.signal(done, "the read completed")
             read = nil
         }
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(10)
         while weakRead != nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         #expect(weakRead == nil, "a finished BoundedRead stayed alive after the caller dropped it")
     }

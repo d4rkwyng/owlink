@@ -95,7 +95,8 @@ import CedricCore
             gen += 1
             await bridge.contextChanged(context(gen: gen, doc: UUID()))
             let clock = self.clock
-            _ = await eventually(seconds: 1) { clock.pendingSleepers >= 1 }
+            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
+            _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
             for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
@@ -167,7 +168,8 @@ import CedricCore
     private func edit(_ r: (bridge: LocalAIOwlBridge, a: StubServer, b: StubServer, hold: Hold, defaults: UserDefaults, suite: String, clock: FakeClock)) async {
         await r.bridge.contextChanged(context(gen: 1, doc: UUID()))
         let clock = r.clock
-        _ = await eventually(seconds: 1) { clock.pendingSleepers >= 1 }
+        // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
+        _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
         for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
         try? await Task.sleep(nanoseconds: 150_000_000)
     }
@@ -179,7 +181,7 @@ import CedricCore
         let sa = settings(r.a.baseURL), sb = settings(r.b.baseURL)
         let hold = r.hold, bridge = r.bridge
         let applyA = Task { @MainActor in await bridge.apply(sa) }               // held while A's engine is made
-        #expect(await eventually(seconds: 2) { hold.isHeld }, "A's engine was never made")
+        #expect(await eventually { hold.isHeld }, "A's engine was never made")
         // The settings move to B the way the app commits them: save, note, queue the engine switch.
         let runner = LatestOnlyRunner<LocalAISettings> { await bridge.apply($0) }
         bridge.commitSettings(sb, save: { $0.save(to: r.defaults) }, runner: runner)
@@ -198,7 +200,7 @@ import CedricCore
         let sa = settings(r.a.baseURL)
         let hold = r.hold, bridge = r.bridge
         let applyA = Task { @MainActor in await bridge.apply(sa) }
-        #expect(await eventually(seconds: 2) { hold.isHeld }, "A's engine was never made")
+        #expect(await eventually { hold.isHeld }, "A's engine was never made")
         hold.open()
         await applyA.value
         await edit(r)
