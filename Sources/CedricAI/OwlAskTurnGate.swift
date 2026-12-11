@@ -56,7 +56,7 @@ public struct OwlAskTurnGate: Sendable {
     /// Builds the engine for an Ask and returns it with the settings the turn started with (the gate's baseline).
     /// `settings` is read BEFORE the engine is made (`make` may wait on the server for its model list; a server saved
     /// meanwhile must be seen by the gate, not become its baseline).
-    public static func makeEngine<E>(settings read: () -> LocalAISettings?,
+    public static func makeEngine<E: Sendable>(settings read: () -> LocalAISettings?,
                                      make: () async -> E?,
                                      isolation: isolated (any Actor)? = #isolation) async -> (engine: E?, started: LocalAISettings?) {
         let started = read()

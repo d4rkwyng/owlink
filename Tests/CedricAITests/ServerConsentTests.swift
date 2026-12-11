@@ -90,6 +90,7 @@ import CedricCore
         LocalAISettings.recordServerConsent(in: rig.defaults)   // A confirmed the notice
         await rig.bridge.apply(sA)
         await rig.edit()
+        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.a) >= 1 }   // bounded: a loaded runner can take longer than edit()'s fixed sleeps; the #expect below fails clearly after 5 s
         #expect(rig.posts(rig.a) >= 1, "guard: consent for A, so A gets the automatic check")
         #expect(rig.asked.isEmpty, "guard: nothing to ask while A is the server")
 
@@ -106,6 +107,8 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 150_000_000)
         #expect(rig.posts(rig.b) == 0, "nothing held earlier is sent on approval")
         await rig.edit()
+        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.b) >= 1 }
+        try? await Task.sleep(nanoseconds: 150_000_000)   // room for a second POST, which must not come
         #expect(rig.posts(rig.b) == 1, "approved: exactly one POST for the next edit, got \(rig.posts(rig.b))")
         #expect(rig.asked.count == 1)
     }
@@ -172,6 +175,7 @@ import CedricCore
         await rig.bridge.apply(later)
         await rig.edit()
         #expect(rig.asked.isEmpty, "no re-ask for the same server: \(rig.asked.count)")
+        _ = await eventually(seconds: 5) { @MainActor in rig.posts(rig.a) >= 1 }
         #expect(rig.posts(rig.a) >= 1, "the automatic check is allowed: \(rig.posts(rig.a)) POST(s)")
     }
 
