@@ -281,6 +281,7 @@ public final class FileSearch: @unchecked Sendable {
             }
             return false
         }
-        return fnmatch(pattern, s, 0) == 0
+        // FNM_PATHNAME: `*`, `?`, and `[...]` never match a "/".
+        return fnmatch(pattern, s, FNM_PATHNAME) == 0
     }
 }
