@@ -76,9 +76,11 @@ public enum TextTools {
         case .sortDescending: return mapLines(text) { $0.sorted { $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedDescending } }
         case .sortNumeric: return mapLines(text, sortNumeric)
         case .removeDuplicateLines:
+            // String equality is canonical equivalence, so an NFC line and
+            // its NFD spelling would count as one. Dedup on the exact scalars.
             return mapLines(text) { lines in
-                var seen = Set<String>()
-                return lines.filter { seen.insert($0).inserted }
+                var seen = Set<[Unicode.Scalar]>()
+                return lines.filter { seen.insert(Array($0.unicodeScalars)).inserted }
             }
         case .trimTrailingWhitespace:
             return mapLines(text) { $0.map(trimTrailing) }
