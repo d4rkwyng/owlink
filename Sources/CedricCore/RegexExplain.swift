@@ -281,7 +281,9 @@ public enum RegexExplain {
                 first = false
                 if c[i] == "\\", i + 1 < c.count {
                     let e = c[i + 1]
-                    items.append(Self.classNames[e].map { String(localized: String.LocalizationValue($0)) } ?? "“\(e)”")
+                    // Inside a class, \b is the backspace character (U+0008), not a word boundary.
+                    let name: String? = e == "b" ? "a backspace (U+0008)" : Self.classNames[e]
+                    items.append(name.map { String(localized: String.LocalizationValue($0)) } ?? "“\(e)”")
                     i += 2
                 } else if c[i] == "[", peek(1) == ":" {
                     // POSIX [:alpha:]
