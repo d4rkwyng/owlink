@@ -63,14 +63,23 @@ public enum LineOperations {
     /// take that line (as when whole lines are selected by dragging).
     public static func lineBlock(_ sel: NSRange, in text: NSString) -> NSRange {
         var end = NSMaxRange(sel)
-        if sel.length > 0, end > sel.location, end <= text.length, text.character(at: end - 1) == 10 { end -= 1 }
+        if sel.length > 0, end > sel.location, end <= text.length, isLineBreak(text, before: end) { end -= 1 }
         let first = text.lineRange(for: NSRange(location: min(sel.location, text.length), length: 0))
         let last = text.lineRange(for: NSRange(location: min(max(end, sel.location), text.length), length: 0))
         return NSRange(location: first.location, length: NSMaxRange(last) - first.location)
     }
 
     private static func endsWithNewline(_ r: NSRange, _ text: NSString) -> Bool {
-        r.length > 0 && text.character(at: NSMaxRange(r) - 1) == 10
+        r.length > 0 && isLineBreak(text, before: NSMaxRange(r))
+    }
+
+    /// LF, CR, NEL, U+2028 or U+2029, the breaks `NSString.lineRange` uses.
+    /// A CR followed by LF is not a break on its own: CRLF is one break, and
+    /// a selection that stops between them is still on that line.
+    private static func isLineBreak(_ text: NSString, before end: Int) -> Bool {
+        let unit = text.character(at: end - 1)
+        if unit == 13, end < text.length, text.character(at: end) == 10 { return false }
+        return unit == 10 || unit == 13 || unit == 0x85 || unit == 0x2028 || unit == 0x2029
     }
 
     /// Copies the selected lines below themselves; the selection moves to
