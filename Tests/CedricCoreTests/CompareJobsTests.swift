@@ -31,6 +31,7 @@ import Testing
     @Test func twoTabsBothComplete_FIX() throws {
         let reg = CompareJobs<Int>()
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal(); gate.signal() }   // flake-25: never leave a reader parked on the global pool
         let s = DispatchSemaphore(value: 0)
         let (j1, _) = Self.start(reg, tab: 1, subtitle: "one", gate: gate) { _ in s.signal() }
         let (j2, _) = Self.start(reg, tab: 2, subtitle: "two", gate: gate) { _ in s.signal() }
@@ -43,7 +44,9 @@ import Testing
 
     @Test func sameTabNewCompareCancelsOld_GUARD() throws {
         let reg = CompareJobs<Int>()
-        let (j1, _) = Self.start(reg, tab: 1, subtitle: "one", gate: DispatchSemaphore(value: 0)) { _ in }
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the reader parked on the global pool
+        let (j1, _) = Self.start(reg, tab: 1, subtitle: "one", gate: gate) { _ in }
         let (j2, _) = Self.start(reg, tab: 1, subtitle: "Reading", gate: nil) { _ in }
         #expect(j1.isCancelled)
         #expect(!j2.isCancelled)
@@ -51,7 +54,9 @@ import Testing
 
     @Test func cancelRestoresSubtitle_FIX() throws {
         let reg = CompareJobs<Int>()
-        let (j, _) = Self.start(reg, tab: 1, subtitle: "Original", gate: DispatchSemaphore(value: 0)) { _ in }
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the reader parked on the global pool
+        let (j, _) = Self.start(reg, tab: 1, subtitle: "Original", gate: gate) { _ in }
         let restored = reg.cancel(key: 1)
         #expect(j.isCancelled)
         #expect(restored == "Original", "a cancelled compare left the subtitle as it was")
