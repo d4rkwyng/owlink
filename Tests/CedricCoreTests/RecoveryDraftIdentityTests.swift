@@ -88,15 +88,17 @@ import Testing
         #expect(s.pending(for: a, documentModified: nil)?.text == "A draft")
     }
 
-    /// GUARD: a record with no bookmark is matched by path, as before.
-    @Test func recordWithoutBookmarkIsMatchedByPath() throws {
+    /// astra-878 (RULE CHANGE, like astra-829): a record with no identity and no bookmark is no longer matched
+    /// by path; it is not offered for the file at its path (its text stays on the launch list for Copy Text).
+    @Test func recordWithoutBookmarkIsNotMatchedByPath() throws {
         let a = dir.appendingPathComponent("notes.txt")
         try Data("A text".utf8).write(to: a)
         let r = try record(for: a, text: "A draft", savedAt: Date(timeIntervalSinceNow: 60), bookmark: false)
         let s = store()
         try s.write(r)
         #expect(r.fileMatch(for: a) == .unknown)
-        #expect(s.pending(for: a, documentModified: nil)?.text == "A draft")
+        #expect(s.pending(for: a, documentModified: nil) == nil)
+        #expect(s.all().map(\.text) == ["A draft"], "kept")
     }
 
     // MARK: shared fixture: file A's draft, then another file B at A's path (astra-559, 650, 647)

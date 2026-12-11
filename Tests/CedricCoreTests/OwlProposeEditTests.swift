@@ -64,6 +64,19 @@ import Testing
         #expect(long?.reason.count == OwlTools.maxReasonLength)
     }
 
+    /// "cafe" inside "cafe" + combining acute sits in the middle of one
+    /// grapheme, so it is not a hit. The whole cluster still is.
+    @Test func aFindInsideAGraphemeClusterIsNotAHit() throws {
+        let accented = "cafe\u{301} au lait"
+        func refusal(_ find: String, _ replace: String = "tea") -> OwlEditProposal.Refusal? {
+            if case .failure(let r) = OwlEditProposal.anchored(find: find, replace: replace, in: snap(accented)) { return r }
+            return nil
+        }
+        #expect(refusal("cafe") == .notFound)
+        let whole = try OwlEditProposal.anchored(find: "cafe\u{301}", replace: "tea", in: snap(accented)).get()
+        #expect(whole.range == NSRange(location: 0, length: 5))
+    }
+
     @Test func toolTakesATypedFindReplaceReason() {
         let spec = OwlTools.spec(.proposeEdit)
         #expect(spec.parameters["required"] == .array([.string("find"), .string("replace"), .string("reason")]))
