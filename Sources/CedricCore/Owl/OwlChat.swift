@@ -1073,7 +1073,7 @@ public enum OwlTools {
             guard !regex || q.count <= maxRegexLength else { return fail("regular expression too long (at most \(maxRegexLength) characters)") }
             let re: NSRegularExpression
             do {
-                re = try NSRegularExpression(pattern: regex ? q : NSRegularExpression.escapedPattern(for: q), options: [.caseInsensitive])
+                re = try NSRegularExpression(pattern: regex ? q : NSRegularExpression.escapedPattern(for: q), options: [.caseInsensitive, .anchorsMatchLines])
             } catch { return fail("not a valid regular expression") }
             let ns = s.text as NSString
             var lines: [Int] = []

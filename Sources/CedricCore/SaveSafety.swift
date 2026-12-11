@@ -128,11 +128,13 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
 
     /// Whether the document at a URL is the file this record was made for.
     public enum FileMatch: Equatable, Sendable {
-        /// The record's bookmark leads to this very file.
+        /// The record's file identity matches, or its fresh (not stale) bookmark leads to this very path.
         case same
-        /// The bookmark leads to another file: the file at the old path is a different one.
+        /// The record's identity or bookmark leads to another file: the file at the old path is a different one.
         case different
-        /// No bookmark, or it no longer resolves: the path is all there is.
+        /// Not known to be the same file: no identity and no bookmark, a bookmark that no longer resolves, or a
+        /// stale one (the file it was made for was replaced or moved, and it follows the path). Never offered for
+        /// restore, like `canRestore` (astra-829, astra-878).
         case unknown
     }
 
@@ -145,7 +147,10 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
         guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
                                     bookmarkDataIsStale: &stale) else { return .unknown }
         func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
-        return key(target) == key(url) ? .same : .different
+        if key(target) != key(url) { return .different }
+        // A stale bookmark that still resolves to this path may lead to a different file there (deleted and
+        // recreated, renamed over): not known to be the same (astra-878; same rule as canRestore).
+        return stale ? .unknown : .same
     }
 
     /// Whether a launch Restore may put this draft into the file at `url`: the file is the one the draft
@@ -427,21 +432,23 @@ public struct RecoveryStore: Sendable {
         return r
     }
 
-    /// The record for the file at `url`: found by its path, but not offered for
-    /// a different file that now sits at that path.
+    /// The record for the file at `url`: found by its path, but offered only for a file known to be the one the
+    /// draft was made for (`fileMatch == .same`, the rule of `canRestore`). A different file at the path, or one
+    /// not known to be the same (no identity and no fresh bookmark), is not offered; the record is kept.
     public func pending(for url: URL, documentModified: Date?) -> RecoveryRecord? {
         guard let r = pending(documentPath: url.standardizedFileURL.path, documentModified: documentModified),
-              r.fileMatch(for: url) != .different else { return nil }
+              r.fileMatch(for: url) == .same else { return nil }
         return r
     }
 
     /// Reopening the last document: the draft to offer for the file at `url`, whose text the
     /// reopen has already loaded (nil: it could not be read or decoded).
-    /// A record of another file at the path is left alone. Otherwise the record's own disposition decides
+    /// A record of another file at the path, or of one not known to be this file (no identity and no fresh
+    /// bookmark: astra-878), is left alone and kept: the launch scan offers its text for Copy Text. Otherwise the record's own disposition decides
     /// (`launchDisposition`): a draft whose text differs is offered whatever the dates say, one the file
     /// already holds is cleared quietly, and unknown text (nil) is offered and kept.
     public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?) -> RecoveryRecord? {
-        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) != .different else { return nil }
+        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) == .same else { return nil }
         guard r.launchDisposition(documentModified: documentModified, diskText: loadedText) == .clear else { return r }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return nil
