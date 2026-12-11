@@ -776,29 +776,31 @@ public enum OwlTools {
 
     /// The question asks for a change to the text ("Rewrite line 3",
     /// "Can you fix the typo?", "In helper10, change the multiplier…",
-    /// "Translate this paragraph", "clean up the second paragraph"):
+    /// "Translate this paragraph", "Format this as a table",
+    /// "clean up the second paragraph"):
     /// some clause starts with an edit verb, after polite fillers ("please",
     /// "could you", "I want you to"). A question about the text ("Is line 3
     /// correct?", "What would you change?", "How do I fix it?") is not one,
-    /// and neither is translating a phrase the question itself gives
-    /// ("Translate 'good morning' into French"). Only then is propose_edit
-    /// offered, so a question can't turn into an edit, and the document's
-    /// text can't ask for one either.
+    /// and neither is translating or formatting a phrase the question itself
+    /// gives ("Translate 'good morning' into French", "Format of the dates?").
+    /// Only then is propose_edit offered, so a question can't turn into an
+    /// edit, and the document's text can't ask for one either.
     public static func asksForChange(_ question: String) -> Bool {
         let clauses = question.lowercased().components(separatedBy: CharacterSet(charactersIn: ".,;:!?\n()"))
         for clause in clauses {
             let words = clause.components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'’")).inverted)
                 .filter { !$0.isEmpty }
             guard let verb = words.first(where: { !changeFillers.contains($0) }) else { continue }
-            if editVerbs.contains(verb), verb != "translate" || pointsAtOpenText(words) { return true }
+            if editVerbs.contains(verb), (verb != "translate" && verb != "format") || pointsAtOpenText(words) { return true }
         }
         return false
     }
 
-    /// "translate" edits the open text when the clause points at it ("this",
-    /// "paragraph", "line", "heading"). A phrase supplied in the question
-    /// ("translate 'good morning' into French", "translate hello") does not:
-    /// the quotes stay stuck to those words, so they are not a pointer.
+    /// "translate" and "format" edit the open text when the clause points at
+    /// it ("this", "paragraph", "line", "heading"). A phrase supplied in the
+    /// question ("translate 'good morning' into French", "translate hello",
+    /// "format of the dates") does not. Quotes stay stuck to the words they
+    /// wrap, so they are not a pointer.
     private static func pointsAtOpenText(_ words: [String]) -> Bool {
         let points: Set<String> = ["this", "that", "it", "these", "those", "paragraph", "paragraphs", "line", "lines",
                                    "sentence", "sentences", "heading", "headings", "section", "sections", "text",
@@ -817,7 +819,7 @@ public enum OwlTools {
                                          "rephrase", "simplify", "improve", "reformat", "capitalize", "capitalise", "swap", "sort",
                                          "tidy", "polish", "proofread", "tighten", "trim", "condense", "expand",
                                          "turn", "set", "move", "put", "uncomment", "indent", "spell", "punctuate",
-                                         "translate", "format", "wrap", "number", "merge", "split", "quote", "bold", "clean"]
+                                         "translate", "format", "wrap", "merge", "split", "bold", "clean"]
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {
