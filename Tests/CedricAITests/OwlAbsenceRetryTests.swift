@@ -219,6 +219,43 @@ import CedricCore
         #expect(!prompt.contains("32| Our policy"))
     }
 
+    /// cedric-use-07: a docker-compose file, 24 lines; `db:` block on lines 14-20, its image on line 15.
+    static let composeDoc: String = {
+        var s = "version: \"3.9\"\n# Stack for the demo app.\n# Edit with care.\nservices:\n  api:\n    build: ./api\n    ports:\n      - \"8080:80\"\n"
+        s += "    image: example/api:4.2\n    restart: always\n    depends_on:\n      - db\n    environment:\n"
+        s += "      LOG: info\n  db:\n    image: postgres:16\n    restart: always\n    volumes:\n      - data:/var/lib/postgresql/data\n"
+        s += "    environment:\n      POSTGRES_USER: demo\nvolumes:\n  data: {}\n"
+        return s
+    }()
+
+    /// The generic words ("service", "image") never sit on one line, but the question names the `db` block.
+    @Test func theDbServiceImageIsFoundWhenTheAndSearchEmpties() async throws {
+        let engine = Scripted(first: "The document does not mention the db service or its image.",
+                              second: "The db service uses postgres:16 (line 16).")
+        let out = try await OwlChatRunner.run(Self.request("Which image does the db service use?", visible: 12, doc: Self.composeDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        #expect(out.absenceRetried)
+        guard case .user(let prompt)? = engine.turns.dropFirst().first?.last else { Issue.record("no retry prompt"); return }
+        #expect(prompt.contains("15|   db:"))
+        #expect(prompt.contains("16|     image: postgres:16"))
+        #expect(out.modelAnswer.contains("postgres:16"))
+        #expect(out.toolCalls == 0)
+    }
+
+    /// Guard: a fact about a service that is not in the document still gives "not in the document".
+    @Test func anAbsentServiceStillGivesNotInTheDocument() async throws {
+        let said = "The document does not mention the cache service or its image."
+        let engine = Scripted(first: said)
+        let out = try await OwlChatRunner.run(Self.request("Which image does the cache service use?", visible: 12, doc: Self.composeDoc), engine: engine) { _ in }
+        #expect(engine.turns.count == 1)
+        #expect(!out.absenceRetried)
+        #expect(out.modelAnswer == said)
+        // A short word the document never has as a whole word is no anchor either.
+        let e2 = Scripted(first: "The document does not mention the xq service.")
+        let o2 = try await OwlChatRunner.run(Self.request("Which image does the xq service use?", visible: 12, doc: Self.composeDoc), engine: e2) { _ in }
+        #expect(e2.turns.count == 1 && !o2.absenceRetried)
+    }
+
     @Test func aHitOutsideTheShownLinesGetsOneRetryWithoutTools() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")
         let events = Locked<[OwlChatEvent]>([])

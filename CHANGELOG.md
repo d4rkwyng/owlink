@@ -9,6 +9,7 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Fixed
+- **Ask: "Which image does the db service use?" no longer ends in "not in the document" when the `db:` block is there.** When the words of a question never sit on one line, Ask now also looks up the block the question names by a short key (like `db`) before an answer that denies the fact stands.
 - **iPhone and iPad: reopening your last document could offer to restore an unsaved copy into a different file.** If the copy came from an older Owlink (it has no record of which file it was made for), or the file at that path had been deleted and recreated, Owlink offered "Restore" for whatever file was there now, and Save Automatically then wrote the old text over it. Owlink now offers the copy only for the file it was made for. Otherwise the text is kept, and at the next launch you can copy it with Copy Text.
 
 ## [0.7.3] - 2026-12-10
