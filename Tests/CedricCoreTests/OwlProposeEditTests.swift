@@ -64,6 +64,19 @@ import Testing
         #expect(long?.reason.count == OwlTools.maxReasonLength)
     }
 
+    /// "cafe" inside "cafe" + combining acute sits in the middle of one
+    /// grapheme, so it is not a hit. The whole cluster still is.
+    @Test func aFindInsideAGraphemeClusterIsNotAHit() throws {
+        let accented = "cafe\u{301} au lait"
+        func refusal(_ find: String, _ replace: String = "tea") -> OwlEditProposal.Refusal? {
+            if case .failure(let r) = OwlEditProposal.anchored(find: find, replace: replace, in: snap(accented)) { return r }
+            return nil
+        }
+        #expect(refusal("cafe") == .notFound)
+        let whole = try OwlEditProposal.anchored(find: "cafe\u{301}", replace: "tea", in: snap(accented)).get()
+        #expect(whole.range == NSRange(location: 0, length: 5))
+    }
+
     @Test func toolTakesATypedFindReplaceReason() {
         let spec = OwlTools.spec(.proposeEdit)
         #expect(spec.parameters["required"] == .array([.string("find"), .string("replace"), .string("reason")]))
@@ -88,6 +101,21 @@ import Testing
         for q in ["Is the sentence on line 3 correct?", "What would you change on line 9?", "How do I fix this error?",
                   "What does the comment on line 3 mean?", "Summarise it", "Translate 'good morning' into French.",
                   "Does line 3 need fixing?", "Which edits did I make yesterday?", "Why is this wrong?", ""] {
+            #expect(!OwlTools.asksForChange(q), "\(q)")
+        }
+    }
+
+    @Test func moreEditRequestsAreOffered() {
+        for q in ["Translate this paragraph to French", "Format this as a table",
+                  "Can you clean up the second paragraph?", "Wrap the lines at 80 columns",
+                  "Merge the first two paragraphs", "Split this long paragraph into two",
+                  "Bold the section headings"] {
+            #expect(OwlTools.asksForChange(q), "\(q)")
+        }
+        for q in ["What does format mean here?", "Is this translated correctly?",
+                  "Which numbers are on line 3?",
+                  "Number of words in this note?", "Format of the dates?",
+                  "Quote the sentence about pricing"] {
             #expect(!OwlTools.asksForChange(q), "\(q)")
         }
     }
