@@ -55,4 +55,11 @@ import Testing
     @Test func astra20KeepsLinesWithoutNumbersLastInOriginalOrder() {
         #expect(TextTools.sortNumeric(["zeta", "10", "alpha", "none"]) == ["10", "zeta", "alpha", "none"])
     }
+
+    @Test func astra20bExponentKeysKeepDoubleOrder() {
+        #expect(TextTools.sortNumeric(["1001", "1e3", "999"]) == ["999", "1e3", "1001"])
+        #expect(TextTools.sortNumeric(["1001", "1e+3", "999"]) == ["999", "1e+3", "1001"])
+        // 1e3 is 1000, so it stays ahead of an integer past 2^53.
+        #expect(TextTools.sortNumeric(["9007199254740993", "1e3"]) == ["1e3", "9007199254740993"])
+    }
 }

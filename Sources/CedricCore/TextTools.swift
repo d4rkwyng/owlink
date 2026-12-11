@@ -167,8 +167,9 @@ public enum TextTools {
     }
 
     /// Optional sign, then digits with "," or "_" separators, and no ".".
-    /// `nil` when the leading number is missing or has a decimal point, so
-    /// those lines keep Double order.
+    /// `nil` when the leading number is missing, has a decimal point, or
+    /// has an exponent `leadingNumber` would consume (e or E, an optional
+    /// sign, and digits), so those lines keep Double order.
     private static func plainInteger(_ s: String) -> PlainInteger? {
         let t = s.drop { $0 == " " || $0 == "\t" }
         var i = t.startIndex
@@ -186,7 +187,16 @@ public enum TextTools {
             else { break }
             i = t.index(after: i)
         }
-        guard seenDigit, i == t.endIndex || t[i] != "." else { return nil }
+        guard seenDigit else { return nil }
+        if i < t.endIndex, t[i] == "." { return nil }
+        // Same exponent grammar as leadingNumber: e/E, optional sign, digits.
+        if i < t.endIndex, t[i] == "e" || t[i] == "E" {
+            var exp = t.index(after: i)
+            if exp < t.endIndex, t[exp] == "+" || t[exp] == "-" { exp = t.index(after: exp) }
+            let expDigits = exp
+            while exp < t.endIndex, t[exp].isASCII, t[exp].isNumber { exp = t.index(after: exp) }
+            if exp > expDigits { return nil }
+        }
         let digits = t[start..<i].filter { $0 != "," && $0 != "_" }.drop { $0 == "0" }
         return PlainInteger(negative: negative, digits: String(digits))
     }
@@ -207,7 +217,7 @@ public enum TextTools {
     /// Lines with a leading number first, by value; then the rest, as they were.
     /// Two plain integers compare by sign, then by digit length, then
     /// lexicographically, so a value past 2^53 does not collapse to a Double.
-    /// A decimal, or an integer next to one, still uses Double.
+    /// A decimal, an exponent, or an integer next to either, still uses Double.
     static func sortNumeric(_ lines: [String]) -> [String] {
         let keyed = lines.enumerated().map { ($0.offset, $0.element, leadingNumber($0.element), plainInteger($0.element)) }
         return keyed.sorted { a, b in
