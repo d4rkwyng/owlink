@@ -194,7 +194,8 @@ public enum LineOperations {
             }
         } else if let pair = syntax.block {
             let start = pair.start, end = pair.end
-            let trimmed = content.trimmingCharacters(in: .whitespaces)
+            // Space and tab only, matching isBlank. Unicode spaces are content.
+            let trimmed = content.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
             guard !trimmed.isEmpty else { return nil }
             let indent = String(content.prefix { $0 == " " || $0 == "\t" })
             let trailing = String(content.reversed().prefix { $0 == " " || $0 == "\t" })
