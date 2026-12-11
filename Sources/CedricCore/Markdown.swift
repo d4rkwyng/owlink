@@ -367,8 +367,11 @@ final class MarkdownRenderer {
 
     /// Obsidian `%%comments%%`, inline or across lines, taken out (lines
     /// kept, emptied, so data-line numbers still match the source); not
-    /// inside fenced code or code spans.
+    /// inside fenced code, indented code, or code spans. Indented code is
+    /// whatever `renderBlocks` would put in a code block: four columns at a
+    /// block boundary, including after a list or quote marker is removed.
     func stripComments(_ lines: inout [String], from start: Int) {
+        let indented = indentedCodeLines(lines, from: start)
         var fence: String?
         var inComment = false
         for k in start..<lines.count {
@@ -379,7 +382,12 @@ final class MarkdownRenderer {
                     if trimmed.hasPrefix(f), trimmed.drop(while: { $0 == f.first }).allSatisfy(\.isWhitespace) { fence = nil }
                     continue
                 }
+                // %% on this line is text. An indented fence opener is code,
+                // so it must not open a fence the block renderer would not see.
+                if indented[k] { continue }
                 if let f = fenceMarker(trimmed) { fence = f; continue }
+            } else if indented[k] {
+                continue
             }
             guard inComment || line.contains("%%") else { continue }
             var out = ""
@@ -406,6 +414,190 @@ final class MarkdownRenderer {
             chars = []
             lines[k] = out.allSatisfy(\.isWhitespace) && !line.allSatisfy(\.isWhitespace) ? "" : out
         }
+    }
+
+    /// Source lines `renderBlocks` would render as indented code. A line
+    /// counts only at a block boundary (not inside a paragraph, fence, or
+    /// HTML block), after list and quote markers are removed the way the
+    /// renderer removes them. `%%` on those lines is literal text.
+    func indentedCodeLines(_ lines: [String], from start: Int) -> [Bool] {
+        var mask = [Bool](repeating: false, count: lines.count)
+        guard start < lines.count else { return mask }
+        markIndentedCode(Array(lines[start...]), origin: Array(start..<lines.count), depth: 0, into: &mask)
+        return mask
+    }
+
+    /// `depth` matches `nesting` in `renderBlocks`: at `maxNesting` a list
+    /// or quote is not parsed further, so nothing inside it is indented code.
+    func markIndentedCode(_ text: [String], origin: [Int], depth: Int, into mask: inout [Bool]) {
+        let end = text.count
+        var i = 0
+        while i < end {
+            let line = text[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = leadingSpaces(line)
+            if trimmed.isEmpty { i += 1; continue }
+
+            if indent <= 3, let fence = fenceMarker(trimmed) {
+                var j = i + 1
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    if leadingSpaces(text[j]) <= 3, t.hasPrefix(fence), t.allSatisfy({ $0 == fence.first }) { break }
+                    j += 1
+                }
+                i = min(end, j + 1)
+                continue
+            }
+
+            if options.math, indent <= 3, let (_, next) = displayMath(text[...], from: i, end: end) {
+                i = next
+                continue
+            }
+
+            // Same check as `renderBlocks`: four columns, and only when this
+            // line is the start of a block (a paragraph already consumed a
+            // continuation, and a list or quote already took its own lines).
+            if indent >= 4 {
+                var j = i
+                while j < end, leadingSpaces(text[j]) >= 4 || text[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                    if leadingSpaces(text[j]) >= 4, !text[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                        mask[origin[j]] = true
+                    }
+                    j += 1
+                }
+                i = j
+                continue
+            }
+
+            if trimmed.hasPrefix("#") {
+                let level = trimmed.prefix { $0 == "#" }.count
+                let rest = trimmed.dropFirst(level)
+                if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
+                    i += 1
+                    continue
+                }
+            }
+
+            if isThematicBreak(trimmed) { i += 1; continue }
+
+            if trimmed.hasPrefix(">") {
+                var innerText: [String] = []
+                var innerOrigin: [Int] = []
+                var j = i
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    guard t.hasPrefix(">") else { break }
+                    let rest = t.dropFirst()
+                    if rest.first == " " || rest.first == "\t" {
+                        innerText.append(dropColumns(rest, 1, from: leadingSpaces(text[j]) + 1))
+                    } else {
+                        innerText.append(String(rest))
+                    }
+                    innerOrigin.append(origin[j])
+                    j += 1
+                }
+                if depth < Self.maxNesting {
+                    markIndentedCode(innerText, origin: innerOrigin, depth: depth + 1, into: &mask)
+                }
+                i = j
+                continue
+            }
+
+            if let marker = listMarker(line) {
+                i = markListCode(text, origin: origin, from: i, first: marker, depth: depth, into: &mask)
+                continue
+            }
+
+            if indent <= 3, let kind = htmlBlockKind(trimmed) {
+                var j = i
+                if kind <= 5 {
+                    while j < end, !htmlBlockEnds(kind, text[j]) { j += 1 }
+                    j = min(j + 1, end)
+                } else {
+                    while j < end, !text[j].trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+                }
+                i = j
+                continue
+            }
+
+            if trimmed.contains("|"), i + 1 < end, isTableDelimiter(text[i + 1]) {
+                var j = i + 2
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    if t.isEmpty || !t.contains("|") { break }
+                    j += 1
+                }
+                i = j
+                continue
+            }
+
+            var j = i + 1
+            while j < end {
+                let t = text[j].trimmingCharacters(in: .whitespaces)
+                if t.isEmpty { break }
+                if !t.isEmpty, t.allSatisfy({ $0 == "=" }) { j += 1; break }
+                if t.count >= 1, t.allSatisfy({ $0 == "-" }), leadingSpaces(text[j]) <= 3 { j += 1; break }
+                if leadingSpaces(text[j]) <= 3,
+                   fenceMarker(t) != nil || t.hasPrefix("#") || t.hasPrefix(">") || isThematicBreak(t) || listMarker(text[j]) != nil
+                    || isHTMLBlockStart(t) {
+                    break
+                }
+                j += 1
+            }
+            i = j
+        }
+    }
+
+    /// Walks one list the way `renderList` does, then looks for indented
+    /// code in each item after the marker's columns are removed.
+    func markListCode(_ text: [String], origin: [Int], from start: Int, first: ListMarker, depth: Int, into mask: inout [Bool]) -> Int {
+        var i = start
+        let end = text.count
+        while i < end, let m = listMarker(text[i]), m.ordered == first.ordered, m.bullet == first.bullet {
+            var itemText = [dropLeading(text[i], m.contentIndent)]
+            var itemOrigin = [origin[i]]
+            var j = i + 1
+            var sawBlank = false
+            while j < end {
+                let l = text[j]
+                if isBlank(l) {
+                    sawBlank = true
+                    itemText.append("")
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                if leadingSpaces(l) >= m.contentIndent {
+                    sawBlank = false
+                    itemText.append(dropColumns(l, m.contentIndent))
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                if sawBlank { break }
+                let t = l.trimmingCharacters(in: .whitespaces)
+                if listMarker(l) == nil, !t.hasPrefix("#"), !t.hasPrefix(">"), fenceMarker(t) == nil {
+                    itemText.append(t)
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                break
+            }
+            while itemText.last == "" {
+                itemText.removeLast()
+                itemOrigin.removeLast()
+            }
+            if depth < Self.maxNesting {
+                markIndentedCode(itemText, origin: itemOrigin, depth: depth + 1, into: &mask)
+            }
+            i = j
+            while i < end, text[i].trimmingCharacters(in: .whitespaces).isEmpty,
+                  i + 1 < end, let next = listMarker(text[i + 1]), next.ordered == first.ordered, next.bullet == first.bullet {
+                i += 1
+            }
+        }
+        return i
     }
 
     /// An Obsidian callout's first line, `[!type]` with an optional `-`
