@@ -27,7 +27,7 @@ final class OwlEditCard: NSStackView {
     private(set) var state: OwlEditProposal.ApplyState = .stale
 
     /// "Text changed or isn’t unique; ask again."
-    static let staleText = String(localized: "Text changed or isn’t unique; ask again.")
+    static let staleText = OwlEditProposal.staleMessage
     static let readOnlyText = String(localized: "This document is read-only, so the change can’t be applied.")
 
     private let diffRowTexts: [String]
@@ -86,6 +86,9 @@ final class OwlEditCard: NSStackView {
 
         diffView.isEditable = false
         diffView.isSelectable = true
+        // The proposed text is the model's: it never becomes a link on its own.
+        diffView.isAutomaticLinkDetectionEnabled = false
+        diffView.isAutomaticDataDetectionEnabled = false
         diffView.isRichText = true
         diffView.font = Self.bodyFont
         diffView.isVerticallyResizable = true
@@ -296,7 +299,7 @@ final class OwlEditCard: NSStackView {
             askAgainButton.isHidden = true
         case .stale:
             ready = false
-            staleLabel.stringValue = Self.staleText
+            staleLabel.stringValue = proposal.staleText
             staleLabel.isHidden = false
             askAgainButton.isHidden = false
         case .readOnly:

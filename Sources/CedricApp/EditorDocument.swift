@@ -57,6 +57,9 @@ final class EditorDocument {
     /// Edits since open (a generation: grammar results, owl proposals
     /// and session buffer writes compare it). Unsaved is `edited`'s call.
     private(set) var changeCount = 0
+    /// How many times the whole buffer was replaced (`noteBufferReplacement`): an Ask that began before one
+    /// drops its proposals when its answer arrives. Typing does not count.
+    private(set) var bufferReplacements = 0
     /// Unsaved edits: the text against the text at the last save or open,
     /// plus format changes and session/missing buffers (EditedState).
     private var edited = EditedState()
@@ -176,6 +179,7 @@ final class EditorDocument {
     /// proposal cannot match the new text by its stored offset. A clean
     /// document stays clean: this is not a user edit.
     func noteBufferReplacement() {
+        bufferReplacements += 1
         changeCount = OwlBufferReplacement.generation(after: changeCount)
         textRevision &+= 1
         rebaseIfClean()

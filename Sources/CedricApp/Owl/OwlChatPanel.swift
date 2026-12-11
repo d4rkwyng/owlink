@@ -29,9 +29,20 @@ final class OwlChatStore {
         if engineTitleSettings == settings, let engineTitle { return engineTitle }
         return OwlChatEngines.displayTitle(settings: settings)
     }
-    func append(_ e: OwlChatEntry, to id: UUID) { histories[id, default: []].append(e) }
+    /// Every question and answer is tagged with where it goes (`OwlChatDestination`), so a later request to another
+    /// engine or server does not carry it. A question that follows one asked elsewhere gets a note first.
+    func append(_ e: OwlChatEntry, to id: UUID) {
+        histories[id] = OwlChatDestination.appending(e, to: histories[id] ?? [], current: AskCedricEngine.currentDestination())
+    }
+    /// The engine that answers is known only after the question was added: its destination is the one that counts.
+    func retagLast(_ destination: String, in id: UUID) {
+        guard let h = histories[id] else { return }
+        histories[id] = OwlChatDestination.retagTrailing(h, to: destination)
+    }
     func replaceLast(_ e: OwlChatEntry, in id: UUID) {
         guard var h = histories[id], !h.isEmpty else { return }
+        var e = e
+        if e.destination == nil { e.destination = h[h.count - 1].destination }
         h[h.count - 1] = e
         histories[id] = h
     }
@@ -140,6 +151,12 @@ enum AskCedricEngine {
 
     static var isAvailable: Bool { settings() != nil }
 
+    /// Where a question asked now goes (`OwlChatDestination`); nil when no engine is set up.
+    static func currentDestination() -> String? {
+        if fakeDelay != nil { return OwlChatDestination.device("fake") }
+        return settings().map(OwlChatDestination.of)
+    }
+
     /// Where Ask Cedric's text goes, for the wording that says so.
     static func privacy(autoChecks: Bool = false, autoGrammar: Bool) -> AIPrivacyWording {
         let engine: AIPrivacyWording.Engine
@@ -177,6 +194,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// The request in flight: a new one cancels it (`OwlAskLifecycle`).
     let lifecycle = OwlAskLifecycle()
     private(set) var running = false
+    /// The tab's buffer replacements when the request began: proposals of an answer that arrives after another are dropped.
+    private var askBufferReplacements = 0
     /// The tool phase (searching) while nothing has been written yet.
     private var waitingSearching = false
     private var chunkedReviewRunning = false
@@ -217,7 +236,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         panel.tabbingMode = .disallowed
         super.init()
         build()
+        askOffObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.askSettingChanged() }
+        }
     }
+
+    private var askOffObserver: NSObjectProtocol?
 
     var docID: UUID? { tab?.doc.id }
 
@@ -280,6 +304,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         transcript.setAccessibilityLabel(String(localized: "Conversation"))
         // "Section notes" under a whole-document answer opens and closes.
         transcript.delegate = self
+        // The model's text never becomes a link on its own.
+        transcript.isAutomaticLinkDetectionEnabled = false
+        transcript.isAutomaticDataDetectionEnabled = false
         transcript.linkTextAttributes = [.foregroundColor: NSColor.secondaryLabelColor, .cursor: NSCursor.pointingHand]
         let tScroll = NSScrollView()
         tScroll.documentView = transcript
@@ -663,8 +690,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-        guard let url, url.scheme == Self.sectionsLinkScheme, let index = url.host.flatMap(Int.init) else { return false }
-        toggleSectionNotes(index)
+        if let url, url.scheme == Self.sectionsLinkScheme, let index = url.host.flatMap(Int.init) {
+            toggleSectionNotes(index)
+            return true
+        }
+        // Any other link in the transcript is the model's: it is opened only if the decision says so.
         return true
     }
 
@@ -762,12 +792,45 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         }
     }
 
+    /// The Ask Cedric setting (Settings › Ask Cedric).
+    private var askEnabled: Bool { Settings.shared.owlChat }
+
+    /// The chip said Selection but nothing is selected any more: ask once
+    /// before the whole document goes to the engine. Cancel is the default
+    /// (Return); only the other button runs `proceed`.
+    private func confirmWidening(then proceed: @escaping @MainActor () -> Void) {
+        guard panel.attachedSheet == nil else { NSSound.beep(); return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = String(localized: "Ask about the whole document?")
+        alert.informativeText = String(localized: "The scope was Selection, but nothing is selected now. Nothing has been sent. Cedric can see the whole document instead, or you can cancel and select the text first.")
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let ask = alert.addButton(withTitle: String(localized: "Ask About Whole Document"))
+        cancel.keyEquivalent = "\r"
+        ask.keyEquivalent = ""
+        alert.beginSheetModal(for: panel) { response in
+            MainActor.assumeIsolated {
+                if response == .alertSecondButtonReturn { proceed() }
+            }
+        }
+    }
+
+    /// Ask Cedric is off: say so in the transcript; nothing was sent.
+    private func refuseAskOff() {
+        guard let id = docID else { return }
+        OwlChatStore.shared.append(OwlChatEntry(role: .note, text: String(localized: "Ask Cedric is turned off, so nothing was sent. Turn it on in Settings to ask questions.")), to: id)
+        render()
+    }
+
     @objc func send(_ sender: Any?) {
         let q = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        input.stringValue = ""
         // A spelling request goes to the offline Fix Typos (OwlSpellingRoute.swift).
-        if OwlSpellingIntent.isSpellingRequest(q), let tab, let id = docID {
+        let spelling = OwlSpellingIntent.isSpellingRequest(q)
+        // With Ask Cedric off, nothing is sent; the typed question stays in the field.
+        if !spelling, !askEnabled { refuseAskOff(); return }
+        input.stringValue = ""
+        if spelling, let tab, let id = docID {
             // Like ask(): a new request stops the running one first, or its
             // finish() would replace this Fix Typos note and show its cards.
             if running { abandon() }
@@ -792,15 +855,37 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// `scan` is the script check's findings.
     func ask(question: String, action: OwlQuickAction?, selection: NSRange? = nil, scope forced: OwlChatScope? = nil,
              scan: String? = nil, scanHasHigh: Bool = false, scanTruncated: Bool = false, showQuestion: Bool = true,
-             inline: Bool = false) {
+             inline: Bool = false, wideningConfirmed: Bool = false) {
         guard let tab, docID != nil else { return }
+        // Every way in (typed question, quick action, Ask Again, script check)
+        // ends here. With Ask Cedric off, nothing is sent (astra-229). A
+        // Selection request with nothing selected any more is never widened
+        // to the whole document unasked (astra-228): the user is asked first.
+        let hasSelection = (selection ?? tab.textView.selectedRange()).length > 0
+        let scope: OwlChatScope
+        switch OwlAskGate.decide(askEnabled: askEnabled, scope: forced ?? selectedScope, hasSelection: hasSelection,
+                                 inline: inline, wideningConfirmed: wideningConfirmed) {
+        case .refuseAskOff:
+            refuseAskOff()
+            return
+        case .confirmWiden:
+            confirmWidening { [weak self] in
+                self?.ask(question: question, action: action, selection: selection, scope: forced, scan: scan,
+                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline,
+                          wideningConfirmed: true)
+            }
+            return
+        case .send(let s):
+            scope = s
+        }
         // Over the auto-review cap: asked for, so it may run, once the
         // user has confirmed (the size, and that auto-review is off). The
         // whole-file chunked review starts only from here.
         guard !tab.autoReviewCapped || tab.autoReviewAskConfirmed else {
             tab.confirmAskingCedric(over: panel) { [weak self] in
                 self?.ask(question: question, action: action, selection: selection, scope: forced, scan: scan,
-                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline)
+                          scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline,
+                          wideningConfirmed: wideningConfirmed)
             }
             return
         }
@@ -828,7 +913,6 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let originalSelection = inline ? snap.selection : nil
         let originalSelectionText = originalSelection.map(snap.substring)
         lastRequest = (question, action, inline, originalSelection, originalSelectionText)
-        let scope = forced ?? selectedScope
         let prose = isProse
         var history = OwlChatStore.shared.history(id)
         if !showQuestion, history.last?.role == .scan { history.removeLast() }
@@ -840,6 +924,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         render()
         tab.contextBar?.refreshStates()
         asks += 1
+        askBufferReplacements = tab.doc.bufferReplacements
         streamed = ""
         flushes = 0
         updateButtons()
@@ -848,13 +933,16 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         // (BuiltInLoadIntent). Everything it starts inherits that.
         BuiltInLoad.$intent.withValue(.userAsked) { lifecycle.start { @MainActor [weak self, snap, history] ticket in
             guard let self, self.lifecycle.isCurrent(ticket) else { return }
-            guard let engine = await OwlChatStore.shared.engine() else {
+            let made = await OwlAskTurnGate.makeEngine(settings: { AskCedricEngine.settings() },
+                                                       make: { await OwlChatStore.shared.engine() })
+            guard let engine = made.engine else {
                 self.finish(ticket, nil, error: String(localized: "No AI engine is ready. Set one up in Cedric › Cedric AI Settings…"))
                 return
             }
             // Abandoned (a newer question, Stop, closed) while the engine was made.
             guard self.lifecycle.isCurrent(ticket) else { return }
             self.showEngineTitle(engine)
+            if let id = self.docID { OwlChatStore.shared.retagLast(engine.destination, in: id) }
             let tools = OwlChatStore.shared.useTools(engine)
             if inline, action == .rewrite, (!tools || !OwlChatStore.shared.gate.allowsTools(engine.scoreKey)) {
                 self.finish(ticket, nil, error: String(localized: "This model is not enabled for proposed edits."))
@@ -920,6 +1008,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                      inlineSelection: inline ? inlineClip?.text : nil,
                                      inlineSelectionNote: inlineClip?.note)
             if action == .scriptSafety { req.scanFindings = self.lastScan }
+            req.askGate = Self.askGate(startedWith: made.started)
             if let plan = OwlChunkedReviewRunner.plan(req, engine: engine) {
                 guard self.lifecycle.isCurrent(ticket), !Task.isCancelled else { return }
                 self.chunkedReviewRunning = true
@@ -980,10 +1069,45 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         } }
     }
 
+    /// Asked before every POST of an Ask turn (astra-833): Ask Cedric still on, and the saved server still the one it began with.
+    static func askGate(startedWith started: LocalAISettings?) -> OwlAskTurnGate? {
+        guard let started else { return nil }
+        let off = String(localized: "Stopped: Ask Cedric was turned off.")
+        if AskCedricEngine.fakeDelay != nil { return OwlAskTurnGate { Settings.askCedricOffNow ? off : nil } }
+        let env = DevEnvironment.values
+        let suite = env["CEDRIC_AI_DEFAULTS"]
+        let enabled = env["CEDRIC_AI"].map { $0 == "1" }
+        let url = env["CEDRIC_AI_URL"].flatMap(LocalAISettings.parseEndpoint)
+        return OwlAskTurnGate.forSaved(
+            started: started, askAllowed: { !Settings.askCedricOffNow },
+            saved: {
+                var s = LocalAISettings.load(from: Self.askDefaults(suite))
+                if let enabled { s.enabled = enabled }
+                if let url { s.backend = .custom; s.baseURL = url }
+                return s
+            },
+            appleAvailable: { AppleChatEngine.isAvailable },
+            builtInInstalled: { !BuiltInEngine().installedModels.isEmpty },
+            hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: Self.askDefaults(suite)) })
+    }
+
+    /// The AI settings' defaults, from any thread (the gate reads them as it is asked).
+    nonisolated static func askDefaults(_ suite: String?) -> UserDefaults {
+        suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    /// Ask Cedric was unticked: an answer still coming stops now, before anything more is sent.
+    private func askSettingChanged() {
+        guard running, Settings.askCedricOffNow else { return }
+        lifecycle.cancel()
+        finish(nil, error: String(localized: "Stopped: Ask Cedric was turned off."), stopped: true)
+    }
+
     nonisolated static func describe(_ e: Error) -> String {
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
+        case let stopped as OwlAskStopped: return stopped.reason
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
         case BuiltInError.notInstalled: return String(localized: "No model downloaded yet: download one in Settings › Cedric.")
@@ -1129,6 +1253,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     private func finish(_ outcome: OwlChatOutcome?, error: String?, stopped: Bool = false, failed: Bool = false) {
         guard running else { return }
+        var outcome = outcome
+        let droppedProposals = !(outcome?.proposals.isEmpty ?? true)
+            && !OwlBufferReplacement.proposalsSurvive(startGeneration: askBufferReplacements,
+                                                      currentGeneration: tab?.doc.bufferReplacements ?? askBufferReplacements)
+        if droppedProposals { outcome?.proposals = [] }
         stopTypingIndicator(renderAfter: false)
         typingTimer?.invalidate()
         typingTimer = nil
@@ -1166,6 +1295,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     OwlChatStore.shared.append(OwlChatEntry(role: .note, text: text), to: id)
                 }
             }
+            if droppedProposals { OwlChatStore.shared.append(OwlChatEntry(role: .note, text: OwlBufferReplacement.droppedNote), to: id) }
             if let note = pendingInlineNote {
                 OwlChatStore.shared.append(OwlChatEntry(role: .note, text: note), to: id)
                 pendingInlineNote = nil

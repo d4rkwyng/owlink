@@ -103,6 +103,32 @@ final class AskScopeTests: XCTestCase {
         XCTAssertEqual(finalTurns.count, 2)
     }
 
+    /// astra-228 on iOS: the chip says Selection, the selection is cleared, then a question is asked.
+    /// The request is not widened to the whole document: nothing reaches the engine.
+    func testClearedSelectionIsNotWidenedToTheWholeDocument() async throws {
+        let text = "Before selected words after. The quarterly budget is SECRETFIGURE-4711."
+        var selection = (text as NSString).range(of: "selected words")
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: selection) }
+        let engine = RecordingInlineEngine()
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        model.refreshScope()
+        XCTAssertEqual(model.scope, .selection)
+        selection = NSRange(location: 0, length: 0)
+        model.ask("What is the quarterly budget?")
+        if model.running {
+            let finished = expectation(description: "answer")
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            await fulfillment(of: [finished], timeout: 10)
+            withExtendedLifetime(completion) {}
+        }
+        let turns = await engine.recordedTurns()
+        XCTAssertEqual(turns.count, 0, "a cleared selection must not send the whole document")
+        XCTAssertTrue(model.entries.contains { $0.role == .note })
+        XCTAssertFalse(model.entries.contains { $0.role == .user })
+    }
+
     func testInlineAskShowsTruncationNote() async throws {
         let text = Array(repeating: String(repeating: "selected ", count: 70), count: 20).joined(separator: "\n")
         let selection = NSRange(location: 0, length: (text as NSString).length)
@@ -201,6 +227,46 @@ final class AskScopeTests: XCTestCase {
         XCTAssertEqual(model.entries.last?.text, String(localized: "Ask Cedric is not available for this selection."))
         let turns = await engine.recordedTurns()
         XCTAssertEqual(turns.count, 1)
+    }
+
+    /// astra-301: a word in the middle of a line sends only that word; the chip and the scope menu say Selection.
+    /// What the engine actually receives (every message of every turn) holds the word and nothing else of the document.
+    func testChipSaysSelectionAndOnlyTheWordIsSentWhenAWordInTheMiddleOfALineIsSelected() async throws {
+        let text = "first LEFT-PRIVATE line\nGamma MIDWORD delta RIGHT-PRIVATE tail\nlast PRIVATE line\n"
+        let word = (text as NSString).range(of: "MIDWORD")
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: word) }
+        model.refreshScope()
+        XCTAssertEqual(model.scope, .selection)
+        XCTAssertEqual(model.scopeLabel, "Selection (1 line)")
+        XCTAssertEqual(OwlChatScope.selection.title, "Selection")
+        let ctx = try XCTUnwrap(OwlChatContext.build(model.makeSnapshot(), scope: .selection, budget: 5_000))
+        XCTAssertEqual(ctx.numbered, "2| MIDWORD")
+
+        let engine = RecordingInlineEngine()
+        model.documentNow = {
+            AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false,
+                                       lines: LineIndex(text as NSString))
+        }
+        model.settingsProvider = { LocalAISettings(enabled: true, backend: .ollama, model: "test") }
+        model.makeEngine = { _ in engine }
+        model.ask("What does this say?")
+        let finished = expectation(description: "answered")
+        let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 10)
+        withExtendedLifetime(completion) {}
+        let turns = await engine.recordedTurns()
+        XCTAssertFalse(turns.isEmpty, "the engine was never asked")
+        let sent = turns.flatMap { $0 }.map { m -> String in
+            switch m {
+            case .system(let t), .user(let t), .assistant(let t), .toolResult(_, _, let t): return t
+            case .toolCalls(let calls): return calls.map { $0.arguments.jsonString }.joined(separator: "\n")
+            }
+        }.joined(separator: "\n")
+        XCTAssertTrue(sent.contains("MIDWORD"), "the selected word was not sent")
+        for outside in ["Gamma", "delta", "RIGHT-PRIVATE", "LEFT-PRIVATE", "last PRIVATE"] {
+            XCTAssertFalse(sent.contains(outside), "\(outside) from outside the selection reached the engine")
+        }
     }
 
     func testDefaultsAndPickedScopeFollowSelection() throws {

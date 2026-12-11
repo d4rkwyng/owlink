@@ -6,8 +6,9 @@ import CedricAI
 /// AIStore.load).
 enum AIStore {
     static func load(from defaults: UserDefaults = .standard) -> LocalAISettings {
-        LocalAISettings.load(from: defaults).applyingServerAutomaticAcknowledgement(
-            LocalAISettings.hasCurrentServerConsent(in: defaults))
+        let saved = LocalAISettings.load(from: defaults)
+        return saved.applyingServerAutomaticAcknowledgement(
+            LocalAISettings.hasServerConsent(for: saved.baseURL, in: defaults))
     }
 }
 

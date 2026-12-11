@@ -423,12 +423,13 @@ public struct LocalModelClient: Sendable {
             : try chatRequest(model: model, messages: messages, maxTokens: maxTokens, temperature: temperature, jsonSchema: nil, secrets: secrets)
         var result = try await withDeadline {
             let pin = try await checkLocal()
-            // The name lookup is a wait: asked again right before the POST (an automatic request's gate; none: always yes).
-            guard SendGate.allowed() else { throw LocalAIError.cancelled }
+            // The name lookup is a wait: asked again right before the POST, as before a retry: the gate says yes now and
+            // no Quiet began since the request started (one that began and ended meanwhile may have had text deleted).
+            guard SendGate.mayPost(to: baseURL) else { throw LocalAIError.cancelled }
             let start = clock.now
             do {
                 return try await chatOnce(pin.apply(withSchema), start: start, clock: clock)
-            } catch LocalAIError.http(400) where plain != nil && SendGate.mayRetry() {
+            } catch LocalAIError.http(400) where plain != nil && SendGate.mayPost(to: baseURL) {
                 // Asked again: Quiet, Never or automatic-off may have begun since the first POST, and Quiet may have begun and ended.
                 return try await chatOnce(pin.apply(plain!), start: start, clock: clock)
             }

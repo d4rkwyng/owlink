@@ -90,7 +90,12 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
 
     /// Records approval of the current notice.
     public static func recordServerConsent(in defaults: UserDefaults) {
-        defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
+        let saved = load(from: defaults, defaultBackend: .builtIn)
+        if saved.backend.usesServer { recordServerConsent(in: defaults, for: saved.baseURL) }
+        else {
+            migrateServerConsent(in: defaults)
+            defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
+        }
     }
 
     // MARK: One-time re-consent prompt
@@ -107,10 +112,12 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     /// is not approved, and the prompt has not been shown for it. A fresh
     /// install never has automatic checks on for a server, so it never asks.
     public static func reconsentPromptNeeded(in defaults: UserDefaults) -> Bool {
-        guard !hasCurrentServerConsent(in: defaults),
-              defaults.integer(forKey: reconsentPromptShownVersionKey) < currentServerConsentVersion else { return false }
+        migrateServerConsent(in: defaults)
         let saved = load(from: defaults, defaultBackend: .builtIn)
-        return saved.enabled && saved.backend.usesServer && saved.automaticChecks
+        guard saved.enabled, saved.backend.usesServer, saved.automaticChecks,
+              !hasServerConsent(for: saved.baseURL, in: defaults) else { return false }
+        let shown = defaults.stringArray(forKey: reconsentPromptShownDestinationsKey) ?? []
+        return !shown.contains(LocalEndpointPolicy.destinationKey(saved.baseURL))
     }
 
     /// "Not now": the prompt is spent for this notice version, and automatic
@@ -120,6 +127,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         var saved = load(from: defaults, defaultBackend: .builtIn)
         saved.automaticChecks = false
         saved.save(to: defaults)
+        if saved.backend.usesServer { recordReconsentPromptShown(in: defaults, for: saved.baseURL) }
         defaults.set(currentServerConsentVersion, forKey: reconsentPromptShownVersionKey)
     }
 
@@ -269,6 +277,17 @@ public struct ReconsentSheetGate: Sendable {
 /// Keeps the provider on-device or on the LAN. Anything that resolves to a
 /// public hostname or address is refused before a request is built.
 public enum LocalEndpointPolicy {
+    /// One server's identity: the scheme, the lower-cased host and the port, with the scheme's default port (80,
+    /// 443) filled in when the URL has none; the path and anything after it do not count. Shared with astra-465's
+    /// consent key.
+    public static func destinationKey(_ url: URL) -> String {
+        let scheme = (url.scheme ?? "").lowercased()
+        var host = (url.host ?? "").lowercased()
+        if host.contains(":") && !host.hasPrefix("[") { host = "[\(host)]" }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
     public static func isAllowed(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host?.lowercased(), !host.isEmpty else { return false }
@@ -487,27 +506,30 @@ extension LocalAISettings {
     }
 
     /// What `readControls` decided. An address that isn't on this Mac or the
-    /// LAN never changes the saved settings, except turning AI off: that
-    /// always applies, so a bad address can't leave the engine running.
+    /// LAN never changes where text goes, but any change that only REDUCES
+    /// sending (AI off, automatic checks off, a longer interval) still
+    /// applies: "off" always works, whatever the address text says.
     public enum ControlRead: Sendable, Equatable {
         /// Address is local, or this engine has none. Apply `settings`.
         case apply(LocalAISettings)
-        /// Address is not local, and the user turned AI off. Apply this
-        /// (enabled false; backend, address, model and schedule unchanged).
-        case disable(LocalAISettings)
-        /// Address is not local and this is not turning AI off. Apply nothing.
+        /// Address is not local, and the draft reduces sending. Apply this:
+        /// only the reductions; backend, address and model stay as saved,
+        /// and the address is still rejected.
+        case reduce(LocalAISettings)
+        /// Address is not local and nothing in the draft only reduces sending. Apply nothing.
         case invalidAddress
     }
 
     /// Validates the address before changing anything.
     public func readControls(_ draft: ControlDraft) -> ControlRead {
         if draft.backend == .custom, Self.parseEndpoint(draft.addressText) == nil {
-            if enabled, !draft.enabled {
-                var off = self
-                off.enabled = false
-                return .disable(off)
-            }
-            return .invalidAddress
+            // Only reductions of what is sent; turning anything on, or changing the
+            // target (backend, address, model), needs a valid address.
+            var reduced = self
+            if enabled, !draft.enabled { reduced.enabled = false }
+            if automaticChecks, !draft.automaticChecks { reduced.automaticChecks = false }
+            if draft.minInterval > minInterval { reduced.minInterval = draft.minInterval }
+            return reduced == self ? .invalidAddress : .reduce(reduced)
         }
         let switchedToServer = draft.backend != backend && draft.backend.usesServer
         var next = self
@@ -521,5 +543,60 @@ extension LocalAISettings {
         next.automaticChecks = switchedToServer ? false : draft.automaticChecks
         if let v = draft.loadModelAtLaunch { next.loadModelAtLaunch = v }
         return .apply(next)
+    }
+}
+
+// MARK: Consent per server (astra-465)
+
+extension LocalAISettings {
+    /// The servers (`LocalEndpointPolicy.destinationKey`) the user confirmed the automatic-checks notice for.
+    public static let serverConsentDestinationsKey = "CedricServerAutomaticChecksConsentDestinations"
+    /// The servers the one-time re-consent prompt was spent for ("Not now").
+    public static let reconsentPromptShownDestinationsKey = "CedricServerAutomaticChecksPromptShownDestinations"
+
+    /// The old consent was one global value. It carries over to the server saved right now and to
+    /// no other: every other server asks. Runs once (the list's presence marks it done); every
+    /// reader calls it first, so it cannot be skipped.
+    public static func migrateServerConsent(in defaults: UserDefaults) {
+        let saved = load(from: defaults, defaultBackend: .builtIn)
+        if defaults.object(forKey: serverConsentDestinationsKey) == nil {
+            var list: [String] = []
+            if hasCurrentServerConsent(in: defaults), saved.backend.usesServer {
+                list = [LocalEndpointPolicy.destinationKey(saved.baseURL)]
+            }
+            defaults.set(list, forKey: serverConsentDestinationsKey)
+        }
+        if defaults.object(forKey: reconsentPromptShownDestinationsKey) == nil {
+            var list: [String] = []
+            if defaults.integer(forKey: reconsentPromptShownVersionKey) >= currentServerConsentVersion, saved.backend.usesServer {
+                list = [LocalEndpointPolicy.destinationKey(saved.baseURL)]
+            }
+            defaults.set(list, forKey: reconsentPromptShownDestinationsKey)
+        }
+    }
+
+    /// The user confirmed the notice for this server (and the notice's current version).
+    public static func hasServerConsent(for url: URL, in defaults: UserDefaults) -> Bool {
+        migrateServerConsent(in: defaults)
+        guard hasCurrentServerConsent(in: defaults) else { return false }
+        return (defaults.stringArray(forKey: serverConsentDestinationsKey) ?? [])
+            .contains(LocalEndpointPolicy.destinationKey(url))
+    }
+
+    public static func recordServerConsent(in defaults: UserDefaults, for url: URL) {
+        migrateServerConsent(in: defaults)
+        var list = defaults.stringArray(forKey: serverConsentDestinationsKey) ?? []
+        let key = LocalEndpointPolicy.destinationKey(url)
+        if !list.contains(key) { list.append(key) }
+        defaults.set(list, forKey: serverConsentDestinationsKey)
+        defaults.set(currentServerConsentVersion, forKey: serverConsentVersionKey)
+    }
+
+    static func recordReconsentPromptShown(in defaults: UserDefaults, for url: URL) {
+        migrateServerConsent(in: defaults)
+        var list = defaults.stringArray(forKey: reconsentPromptShownDestinationsKey) ?? []
+        let key = LocalEndpointPolicy.destinationKey(url)
+        if !list.contains(key) { list.append(key) }
+        defaults.set(list, forKey: reconsentPromptShownDestinationsKey)
     }
 }

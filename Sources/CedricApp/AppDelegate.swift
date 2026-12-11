@@ -191,6 +191,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Closing the last window already saved (quitAfterLastClose / a
         // last-window terminate started from windowShouldClose).
         if !terminating, !prepareToQuit() { return .terminateCancel }
+        // An AI settings change is already saved when it is made; this only lets an engine switch
+        // that is still running finish, for at most two seconds, then the quit goes on.
+        if AISettingsSection.applier.isBusy {
+            Task { @MainActor in
+                _ = await AISettingsSection.applier.idle(timeout: SettingsQuit.engineSwitchWaitSeconds)
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         return .terminateNow
     }
 

@@ -60,10 +60,22 @@ public protocol OwlChatEngine: Sendable {
     /// The text goes to a server the user set up (LM Studio, Ollama,
     /// another Mac), not a model running in Cedric or macOS.
     var usesServer: Bool { get }
+    /// Where this engine sends text (`OwlChatDestination`): the earlier Q&A in a chat goes only to the destination it
+    /// was asked at.
+    var destination: String { get }
+    /// The address this engine POSTs to, when it is a server (nil: on-device, or an engine that does not say).
+    var serverBaseURL: URL? { get }
 }
 
 extension OwlChatEngine {
     public var usesServer: Bool { false }
+    public var serverBaseURL: URL? { nil }
+    /// An engine that does not name its destination: a server is its own (never one an entry was tagged with), an
+    /// on-device engine is the one its score key names.
+    public var destination: String {
+        usesServer ? "server:unidentified:\(scoreKey)"
+                   : OwlChatDestination.device(String(scoreKey.split(separator: ":").first ?? "unknown"))
+    }
 }
 
 /// Runs tool calls against the frozen snapshot: the allowed subset only,
@@ -77,6 +89,8 @@ public final class OwlToolbox: @unchecked Sendable {
     /// The open document's picture, rendered only when asked for.
     public let imageSource: (any OwlImageSource)?
     private let inlineSelection: String?
+    /// A selection Ask: propose_edit may change only text inside this range.
+    private let confinedTo: NSRange?
     private let lock = NSLock()
     private var calls = 0
     private var _proposals: [OwlEditProposal] = []
@@ -87,9 +101,13 @@ public final class OwlToolbox: @unchecked Sendable {
     public static let maxCalls = OwlTools.maxRounds * OwlTools.maxCallsPerRound
 
     public init(snapshot: OwlDocumentSnapshot, allowed: Set<OwlToolName>, imageSource: (any OwlImageSource)? = nil,
-                inlineSelection: String? = nil, script: (any OwlScriptSyntaxChecker)? = JSCSyntaxChecker(),
+                inlineSelection: String? = nil, confinedTo: NSRange? = nil,
+                script: (any OwlScriptSyntaxChecker)? = JSCSyntaxChecker(),
                 onEvent: @escaping @Sendable (OwlChatEvent) -> Void = { _ in }) {
-        self.gate = OwlEditGate(script: script)
+        var g = OwlEditGate(script: script)
+        g.positionsOnly = confinedTo != nil
+        self.gate = g
+        self.confinedTo = confinedTo
         self.snapshot = snapshot
         self.allowed = allowed
         self.imageSource = imageSource
@@ -159,6 +177,18 @@ public final class OwlToolbox: @unchecked Sendable {
            p.original != inlineSelection || p.range != snapshot.selection {
             r = OwlToolResult(text: "error: find must be exactly the selected text",
                               proposal: nil, summary: String(localized: "edit outside the selection refused"), ok: false)
+        }
+        if let p = r.proposal, let box = confinedTo {
+            let inside = p.range.location >= box.location && NSMaxRange(p.range) <= NSMaxRange(box) && NSMaxRange(box) <= snapshot.length
+            if inside {
+                // Apply later finds this text again by search; it must stay inside the same selected text.
+                var q = p
+                q.confine(to: box, in: snapshot.text as NSString)
+                r.proposal = q
+            } else {
+                r = OwlToolResult(text: "error: find must be text inside the selection",
+                                  proposal: nil, summary: String(localized: "edit outside the selection refused"), ok: false)
+            }
         }
         if let p = r.proposal, let other = proposals.first(where: { $0.overlaps(p) }) {
             let same = other.original == p.original && other.replacement == p.replacement
@@ -264,6 +294,8 @@ public struct OwlChatRequest: Sendable {
     public var inlineSelectionNote: String?
     /// A review part is merged and guarded after all parts have run.
     public var reviewPartHeader: String? = nil
+    /// Asked before every POST of this turn (astra-833). nil: not gated.
+    public var askGate: OwlAskTurnGate? = nil
 
     public init(question: String, action: OwlQuickAction? = nil, context: OwlChatContext, snapshot: OwlDocumentSnapshot,
                 history: [OwlChatEntry] = [], useTools: Bool, prose: Bool, maxTokens: Int = 700, scan: String? = nil,
@@ -363,7 +395,17 @@ public struct OwlChatRequest: Sendable {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
-        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80), onlyLines: bounded)
+        var report = OwlChecks.run(snapshot)
+        if context.scope == .selection {
+            // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
+            // unselected part (and quote it), so such a line's findings are dropped. A fully selected line keeps them.
+            let first = snapshot.lines.contentRange(ofLine: context.firstLine - 1)
+            let last = snapshot.lines.contentRange(ofLine: context.lastLine - 1)
+            let partFirst = context.range.location > first.location
+            let partLast = NSMaxRange(context.range) < NSMaxRange(last)
+            report.findings.removeAll { (partFirst && $0.line == context.firstLine) || (partLast && $0.line == context.lastLine) }
+        }
+        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded)
         return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
     }
 
@@ -531,6 +573,13 @@ public struct OwlChatRequest: Sendable {
     public var tools: [OwlToolName] {
         var t = useTools ? (action?.tools ?? OwlTools.typedTools(question: question, snapshot: snapshot)) : []
         if imageSource != nil, action == nil || action == .explain || action == .summarise { t.append(.describeImage) }
+        // A selection Ask offers no tool that returns text from outside the selection (astra-786).
+        // A tool that read lines (get_lines) is replaced by get_selection: the selected text again, nothing else.
+        if context.scope == .selection {
+            let hadLines = t.contains(.getLines)
+            t.removeAll { OwlTools.readsOutsideTheSelection.contains($0) }
+            if hadLines, !t.contains(.getSelection) { t.insert(.getSelection, at: 0) }
+        }
         return t
     }
 }
@@ -579,7 +628,8 @@ public enum OwlChatRunner {
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
-                                 inlineSelection: req.inlineSelection, onEvent: onEvent)
+                                 inlineSelection: req.inlineSelection,
+                                 confinedTo: req.context.scope == .selection ? req.context.range : nil, onEvent: onEvent)
         let additions = req.contextAdditions(engineBudget: engine.contextBudget)
         let checks = additions.checks
         let digest = additions.digest
@@ -590,7 +640,7 @@ public enum OwlChatRunner {
         }
         var messages = OwlPrompts.chatMessages(question: req.prompt, context: req.context,
                                                language: Language(rawValue: req.snapshot.language)?.displayName ?? req.snapshot.language,
-                                               fileName: req.snapshot.fileName, history: req.history,
+                                               fileName: req.snapshot.fileName, history: req.history, destination: engine.destination,
                                                toolsOn: !specs.isEmpty, model: model, server: engine.usesServer,
                                                canDescribeImage: req.tools.contains(.describeImage),
                                                totalLines: req.snapshot.countedLines, digest: digest?.text, checks: checks,
@@ -634,8 +684,10 @@ public enum OwlChatRunner {
             try Task.checkCancellation()
             let offer = correcting ? specs.filter { $0.name == .proposeEdit } : rounds < OwlTools.maxRounds ? specs : []
             if offer.isEmpty, rounds > 0 { messages.append(.user("Answer now, without tools.")) }
-            let turn = try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
-                                             maxTokens: req.maxTokens, onText: onText)
+            let turn = try await OwlAskTurnGate.guarded(req.askGate) {
+                try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
+                                      maxTokens: req.maxTokens, onText: onText)
+            }
             switch turn {
             case .answer(let a):
                 answer = a
@@ -681,9 +733,17 @@ public enum OwlChatRunner {
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
            // no card (Apply would delete the rest).
-           OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
-                                         reason: "", in: req.snapshot) {
+           // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
+           // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
+           // stands for part of the selection only, and the user asked about all of it.
+           !(req.context.scope == .selection && req.context.truncated),
+           req.context.scope == .selection
+               ? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: req.context.range, in: req.snapshot)
+               : OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+           var p = req.context.scope == .selection
+               ? OwlEditProposal.replacing(req.context.range, with: stripLineNumbers(block), reason: "", in: req.snapshot)
+               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
+                                       reason: "", in: req.snapshot) {
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
             proposals = [p]
@@ -788,7 +848,13 @@ public enum OwlChatRunner {
         retry.append(.user(OwlAbsence.retryPrompt(terms: usedTerms, result: r.text, all: exact)))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
-        let turn = try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+        // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
+        let turn: OwlTurn
+        do {
+            turn = try await OwlAskTurnGate.guarded(req.askGate) {
+                try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+            }
+        } catch is OwlAskStopped { return nil }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
     }
@@ -888,6 +954,8 @@ public struct ServerChatEngine: OwlChatEngine {
         _ = await contexts.refresh(client: client, model: model, kind: kind)
     }
     public var usesServer: Bool { true }
+    public var destination: String { OwlChatDestination.server(client.baseURL) }
+    public var serverBaseURL: URL? { client.baseURL }
 
     public func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                      onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
@@ -963,8 +1031,8 @@ extension LocalModelClient {
             return try await withThrowingTaskGroup(of: OpenAIStreamAccumulator?.self) { group in
                 group.addTask { [request] in
                     let pin = try await checkLocal()
-                    // The name lookup is a wait: asked again right before the POST (an automatic request's gate; none: always yes).
-                    guard SendGate.allowed() else { throw LocalAIError.cancelled }
+                    // The name lookup is a wait: asked again right before the POST, with the Quiet epoch (see `LocalModelClient.chat`).
+                    guard SendGate.mayPost(to: baseURL) else { throw LocalAIError.cancelled }
                     return try await stream(pin.apply(request), watch: watch, onText: onText)
                 }
                 // Wakes at least every quarter of the idle limit, so a stall

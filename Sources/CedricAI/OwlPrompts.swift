@@ -148,7 +148,7 @@ public enum OwlPrompts {
     /// `digest`: a digest of the rest of the document follows the shown
     /// text (`OwlChatRequest.digest`, for a model without tools).
     public static func chatSystem(toolsOn: Bool, server: Bool = false, digest: Bool = false, checks: Bool = false,
-                                  canEdit: Bool = false, partial: Bool = true,
+                                  canEdit: Bool = false, partial: Bool = true, selectionScope: Bool = false,
                                   cite: Bool = true, platform: Platform = .current) -> String {
         var s = persona(server: server, platform: platform) + "\n\n" + chatTaskText(cite: cite) + "\n\n" + untrustedDocument + " " + chatInjection
         if checks, !toolsOn {
@@ -163,7 +163,9 @@ public enum OwlPrompts {
                 + "whole document, and count from the outline. Never answer as if you had seen lines you haven't."
         } else if toolsOn {
             s += "\n\nYou can call tools to read the document" + (canEdit ? " or to propose an edit" : "") + ". "
-            if partial {
+            if selectionScope {
+                s += "The user chose a selection: the tools read only the selected text, and anything outside the selection is hidden. "
+            } else if partial {
                 s += "You usually see only part of the document: the \"Shown:\" line gives the lines you see and how many it has in all. "
                     + "Before saying something isn't in the document, call search_document (or get_lines) to look at the rest. "
             }
@@ -245,13 +247,15 @@ public enum OwlPrompts {
     /// `totalLines`: the document's line count, so the model knows the
     /// shown lines are only part of it.
     public static func chatMessages(question: String, context: OwlChatContext, language: String, fileName: String?,
-                                    history: [OwlChatEntry], toolsOn: Bool, model: String, server: Bool = false,
+                                    history: [OwlChatEntry], destination: String = OwlChatDestination.unspecified,
+                                    toolsOn: Bool, model: String, server: Bool = false,
                                     canDescribeImage: Bool = false, totalLines: Int? = nil,
                                     digest: String? = nil, checks: String? = nil, canEdit: Bool = true) -> [OwlChatMessage] {
         let partial = context.truncated || (totalLines.map { context.firstLine > 1 || context.lastLine < $0 } ?? false)
         var out: [OwlChatMessage] = [.system(chatSystem(toolsOn: toolsOn, server: server, digest: digest != nil,
-                                                       checks: checks != nil, canEdit: canEdit, partial: partial))]
-        out += chatHistoryMessages(history)
+                                                       checks: checks != nil, canEdit: canEdit, partial: partial,
+                                                       selectionScope: context.scope == .selection))]
+        out += chatHistoryMessages(history, destination: destination)
         var user = "Language: \(language)\n"
         if let fileName {
             user += "File: \(fileName)\n"
@@ -264,7 +268,9 @@ public enum OwlPrompts {
         if let digest { user += digest + "\n\n" }
         if let checks { user += checks + "\n\n" }
         user += question
-        if partial, toolsOn, let total = totalLines, let n = namedLine(in: question, outside: context.firstLine...max(context.firstLine, context.lastLine), of: total) {
+        if context.scope == .selection {
+            // Nothing sends the engine outside the selection (astra-227).
+        } else if partial, toolsOn, let total = totalLines, let n = namedLine(in: question, outside: context.firstLine...max(context.firstLine, context.lastLine), of: total) {
             // A question that names a line (cedric-use-04): the one move that is right, said outright. A small model
             // otherwise searches for the words ("line 30", "price") instead of reading the line.
             user += "\n(The question names line \(n), which you don't see: call get_lines for it.)"
@@ -289,8 +295,11 @@ public enum OwlPrompts {
     }
 
     /// The history exactly as `chatMessages` keeps it.
-    public static func chatHistoryMessages(_ history: [OwlChatEntry]) -> [OwlChatMessage] {
-        retainedHistory(history).map {
+    /// Only the entries asked at `destination` (`OwlChatDestination.admits`): the earlier Q&A of another engine or
+    /// server stays out of the request.
+    public static func chatHistoryMessages(_ history: [OwlChatEntry],
+                                           destination: String = OwlChatDestination.unspecified) -> [OwlChatMessage] {
+        retainedHistory(history, destination: destination).map {
             let text = sentText($0)
             return $0.role == .user ? .user(text) : .assistant(text)
         }
@@ -298,10 +307,12 @@ public enum OwlPrompts {
 
     /// The entries `chatHistoryMessages` keeps: the last two questions and
     /// what was answered to them.
-    static func retainedHistory(_ history: [OwlChatEntry]) -> [OwlChatEntry] {
+    static func retainedHistory(_ history: [OwlChatEntry],
+                                destination: String = OwlChatDestination.unspecified) -> [OwlChatEntry] {
         var kept: [OwlChatEntry] = []
         var users = 0
-        for e in history.reversed() where e.role == .user || e.role == .owl {
+        for e in history.reversed() where (e.role == .user || e.role == .owl)
+            && OwlChatDestination.admits(e.destination, to: destination) {
             if e.role == .user { users += 1; if users > 2 { break } }
             kept.insert(e, at: 0)
         }
@@ -320,9 +331,10 @@ public enum OwlPrompts {
     /// judged by its own flag. A whole-document review's note about lines
     /// it did not review ("Line 3 was too long for this model and was not
     /// reviewed.", `OwlChunkedReview.withoutStatusNotes`) vouches for none.
-    public static func historyCitations(_ history: [OwlChatEntry]) -> IndexSet {
+    public static func historyCitations(_ history: [OwlChatEntry],
+                                        destination: String = OwlChatDestination.unspecified) -> IndexSet {
         var s = IndexSet()
-        for e in retainedHistory(history) {
+        for e in retainedHistory(history, destination: destination) {
             let sent = sentText(e)
             s.formUnion(e.role == .user ? OwlCitations.lines(in: sent)
                         : OwlCitations.evidence(in: OwlChunkedReview.withoutStatusNotes(e.text),

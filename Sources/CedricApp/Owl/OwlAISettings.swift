@@ -19,8 +19,12 @@ import CedricAI
 enum AIStore {
     static let env = DevEnvironment.values
     static var defaults: UserDefaults { env["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard }
+    /// The same defaults, readable from any thread (the consent record is asked for right before an automatic POST).
+    nonisolated static func defaultsAnyThread() -> UserDefaults {
+        DevEnvironment.values["CEDRIC_AI_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
     /// The stored approval is for the current notice wording (not the old Bool).
-    static var hasServerConsent: Bool { LocalAISettings.hasCurrentServerConsent(in: defaults) }
+    static func hasServerConsent(for url: URL) -> Bool { LocalAISettings.hasServerConsent(for: url, in: defaults) }
 
     static func load() -> LocalAISettings {
         var s = LocalAISettings.load(from: defaults)
@@ -35,7 +39,7 @@ enum AIStore {
         if let v = env["CEDRIC_AI_AUTO"] {
             s.automaticChecks = v == "1"
         } else {
-            s = s.applyingServerAutomaticAcknowledgement(hasServerConsent)
+            s = s.applyingServerAutomaticAcknowledgement(hasServerConsent(for: s.baseURL))
         }
         return s
     }
@@ -505,7 +509,8 @@ final class AISettingsSection: NSObject {
         alert.addButton(withTitle: String(localized: "Cancel"))
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { self?.refresh(); return }
-            LocalAISettings.recordServerConsent(in: AIStore.defaults)
+            LocalAISettings.recordServerConsent(in: AIStore.defaults, for: self.settings.baseURL)
+            OwlHub.shared.ai.consentChanged()
             self.settings.automaticChecks = true
             self.apply()
             self.refresh()
@@ -554,7 +559,8 @@ final class AISettingsSection: NSObject {
     }
 
     /// Any control: validate, and if the result is new, apply it. An invalid
-    /// address applies only a turn-off; every other control snaps back.
+    /// address applies only what reduces sending (an off, a longer interval);
+    /// every other control snaps back.
     @objc private func changed(_ sender: Any?) {
         if (sender as? NSPopUpButton) === modelPopup, settings.backend == .builtIn {
             // An installed model (or Automatic) is a choice; one that isn't
@@ -567,7 +573,7 @@ final class AISettingsSection: NSObject {
         if !settings.automaticChecks, controls.backend == settings.backend,
            LocalAISettings.shouldShowAutomaticServerNotice(backend: controls.backend,
                                                            automaticChecks: controls.automaticChecks,
-                                                           acknowledged: AIStore.hasServerConsent) {
+                                                           acknowledged: AIStore.hasServerConsent(for: settings.baseURL)) {
             automaticBox.state = .off
             showAutomaticServerNotice()
             return
@@ -578,7 +584,7 @@ final class AISettingsSection: NSObject {
             adopt(next)
             status("")
             if settings != before { apply() }
-        case .disable(let next):
+        case .reduce(let next):
             adopt(next)
             rejectAddress()
             if settings != before { apply() }
@@ -591,7 +597,8 @@ final class AISettingsSection: NSObject {
     /// Saves and hands the settings to the engine (in order, newest wins).
     private func apply() {
         applyCount += 1
-        Self.applier.submit(settings)
+        // Saved and told to the automatic-send gate now; only the engine switch waits its turn.
+        OwlHub.shared.ai.commitSettings(settings, save: AIStore.save, runner: Self.applier)
     }
 
     @objc func test() {
@@ -599,7 +606,7 @@ final class AISettingsSection: NSObject {
         switch settings.readControls(draft()) {
         case .apply(let next):
             adopt(next)
-        case .disable, .invalidAddress:
+        case .reduce, .invalidAddress:
             rejectAddress()
             refresh()
             return

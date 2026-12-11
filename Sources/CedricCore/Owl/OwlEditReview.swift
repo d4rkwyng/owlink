@@ -13,6 +13,14 @@ public enum OwlBufferReplacement {
     /// matches even when the offset still holds `original`.
     public static func generation(after generation: Int) -> Int { generation + 1 }
 
+    /// Whether the proposals of an Ask that started at `startGeneration` may still be shown when its answer
+    /// arrives at `currentGeneration`: only when no buffer replacement happened in between (the proposals were
+    /// made for text that is gone).
+    public static func proposalsSurvive(startGeneration: Int, currentGeneration: Int) -> Bool { startGeneration == currentGeneration }
+
+    /// What the panel says when an answer's proposals are dropped because the buffer was replaced meanwhile.
+    public static let droppedNote = String(localized: "The text was replaced while Cedric was answering; ask again.")
+
     /// Pending proposals after the replacement: none are kept.
     public static func kept(_ proposals: [OwlEditProposal]) -> [OwlEditProposal] {
         proposals.filter { _ in false }
@@ -69,7 +77,10 @@ extension OwlEditProposal {
                 states.append(p.state(text: text, generation: generation))
             case .text:
                 let hits: [NSRange]
-                if let found = cache[p.original] {
+                if p.scopeText != nil {
+                    hits = p.textHits(in: text, generation: generation)
+                    searches += 1
+                } else if let found = cache[p.original] {
                     hits = found
                 } else {
                     hits = occurrences(of: p.original, in: text, limit: 2)

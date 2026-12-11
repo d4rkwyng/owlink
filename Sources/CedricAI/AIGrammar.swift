@@ -25,7 +25,8 @@ public enum AIGrammar {
     /// `sendAllowed` (automatic passes only; nil for one the user asked for):
     /// asked right before the request goes out, and a no sends nothing.
     public static func check(_ text: String, engine: any OwlChatEngine,
-                             sendAllowed: (@Sendable () -> Bool)? = nil) async throws -> [GrammarResult] {
+                             sendAllowed: (@Sendable () -> Bool)? = nil,
+                             consent: SendGate.Consent? = nil) async throws -> [GrammarResult] {
         let bounded = HintPrompt.capped(text)
         let ns = bounded as NSString
         var capped = bounded
@@ -35,12 +36,15 @@ public enum AIGrammar {
             capped = ns.substring(to: n)
         }
         if let allowed = sendAllowed, !allowed() { return [] }
+        // An automatic pass: the server this engine POSTs to must be one the user confirmed, read from the consent record now
+        // (not from a flag): the saved address may have moved since the pass began. The client asks again right before the POST.
+        if let consent, let url = engine.serverBaseURL, !consent.ask(url) { return [] }
         // The client asks the same gate again after its name lookup, right before the POST (and before a retry).
         let check = sendAllowed.map { SendGate.Check($0) }
         let wire = messages(text: capped, model: engine.scoreKey, server: engine.usesServer)
-        let turn = try await SendGate.$current.withValue(check) {
+        let turn = try await SendGate.$consent.withValue(consent) { try await SendGate.$current.withValue(check) {
             try await engine.turn(wire, tools: [], toolbox: nil, maxTokens: 500) { _ in }
-        }
+        } }
         guard case .answer(let raw) = turn else { return [] }
         return parse(raw, text: capped as NSString)
     }

@@ -17,7 +17,8 @@ import CedricCore
             let made = made
             let provider = SlowProvider()
             bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send,
-                                      makeProvider: { _ in made.mutate { $0 += 1 }; return provider })
+                                      makeProvider: { _ in made.mutate { $0 += 1 }; return provider },
+                                      serverConsent: { _ in true })
             // As OwlHub.applySource does.
             bridge.onStateChange = { [unowned self] in send.setAutomaticOn(bridge.sendsAutomatically) }
         }

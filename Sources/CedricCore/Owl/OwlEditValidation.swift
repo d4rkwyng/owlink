@@ -53,6 +53,9 @@ public struct OwlEditIssue: Sendable, Equatable {
     /// A parser or bracket problem: the text doesn't parse.
     public var isParseFailure: Bool { [.json, .plist, .xml, .script, .brackets].contains(check) }
 
+    /// Where, without the parser's words: "line N".
+    public var positionsOnly: String { line.map { "line \($0)" } ?? "a place in the text" }
+
     /// "message (line N)".
     public var described: String { line.map { "\(message) (line \($0))" } ?? message }
 }
@@ -95,6 +98,14 @@ public struct OwlEditCheck: Sendable, Equatable {
         guard let h = hardIssue else { return nil }
         let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
         return "\(what): \(h.described); fix it and call propose_edit again"
+    }
+
+    /// `retryFeedback` without the parser's message, which can quote document text.
+    public func retryFeedback(positionsOnly: Bool) -> String? {
+        guard positionsOnly else { return retryFeedback }
+        guard let h = hardIssue else { return nil }
+        let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
+        return "\(what) (\(h.positionsOnly)); fix it and call propose_edit again"
     }
 }
 
@@ -744,6 +755,10 @@ public struct OwlEditGate: Sendable {
     /// `beginBatch` was called: batches are tracked.
     private var batched = false
 
+    /// A selection Ask: what the model is told about a failed check holds line numbers only, never a parser's
+    /// quoted tag or token, which could come from outside the selection.
+    public var positionsOnly = false
+
     public init(script: (any OwlScriptSyntaxChecker)?) { self.script = script }
 
     /// A new batch of tool calls; `retryRoundLeft`: another tool round follows it.
@@ -768,7 +783,7 @@ public struct OwlEditGate: Sendable {
     mutating func checked(_ p: OwlEditProposal, in s: OwlDocumentSnapshot) -> (verdict: Verdict, check: OwlEditCheck) {
         var p = p
         p.validate(in: s, script: script)
-        if p.check.failsValidation, let feedback = p.check.retryFeedback {
+        if p.check.failsValidation, let feedback = positionsOnly ? p.check.retryFeedback(positionsOnly: true) : p.check.retryFeedback {
             if batched, refusedInBatch { return (.retry(feedback), p.check) }
             if !retried, retryRoundLeft {
                 retried = true
@@ -797,7 +812,7 @@ extension OwlEditGate {
             var out = r
             out.proposal = checked
             if let h = checked.check.hardIssue {
-                out.text = "proposed, but it still fails the check (\(h.described)): the user will see that and can't apply it. "
+                out.text = "proposed, but it still fails the check (\(positionsOnly ? h.positionsOnly : h.described)): the user will see that and can't apply it. "
                     + "Say what you propose and that it isn't ready to apply."
             }
             return out
@@ -850,7 +865,7 @@ extension OwlEditProposal {
             r = range
         } else {
             guard anchor == .text else { return self }
-            let hits = Self.occurrences(of: original, in: text)
+            let hits = textHits(in: text, generation: generation)
             guard hits.count == 1, let h = hits.first else { return self }
             r = h
         }
