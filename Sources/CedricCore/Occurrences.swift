@@ -58,16 +58,17 @@ public enum Occurrences {
     }
 
     /// The word touching `offset` (the caret may sit just after it), at
-    /// most `maxLength` units long, or nil.
+    /// most `maxLength` units long, or nil. Neighbours are whole scalars:
+    /// an emoji ends the word, a non-BMP letter stays inside it.
     public static func word(at offset: Int, in text: NSString, maxLength: Int = 128) -> NSRange? {
         let n = text.length
         guard n > 0, offset >= 0, offset <= n else { return nil }
-        let atWord = offset < n && isWordUnit(text.character(at: offset))
-        let beforeWord = offset > 0 && isWordUnit(text.character(at: offset - 1))
+        let atWord = offset < n && isWordCharacter(at: offset, in: text)
+        let beforeWord = offset > 0 && isWordCharacter(at: offset - 1, in: text)
         guard atWord || beforeWord else { return nil }
         var s = offset, e = offset
-        while s > 0, offset - s <= maxLength, isWordUnit(text.character(at: s - 1)) { s -= 1 }
-        while e < n, e - offset <= maxLength, isWordUnit(text.character(at: e)) { e += 1 }
+        while s > 0, offset - s <= maxLength, isWordCharacter(at: s - 1, in: text) { s -= 1 }
+        while e < n, e - offset <= maxLength, isWordCharacter(at: e, in: text) { e += 1 }
         guard e - s <= maxLength else { return nil }
         return NSRange(location: s, length: e - s)
     }
