@@ -95,6 +95,7 @@ import CedricCore
             gen += 1
             await bridge.contextChanged(context(gen: gen, doc: UUID()))
             let clock = self.clock
+            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
             _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
             for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -167,6 +168,7 @@ import CedricCore
     private func edit(_ r: (bridge: LocalAIOwlBridge, a: StubServer, b: StubServer, hold: Hold, defaults: UserDefaults, suite: String, clock: FakeClock)) async {
         await r.bridge.contextChanged(context(gen: 1, doc: UUID()))
         let clock = r.clock
+        // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
         _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
         for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
         try? await Task.sleep(nanoseconds: 150_000_000)
