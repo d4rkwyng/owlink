@@ -79,4 +79,34 @@ final class AskGateTests: XCTestCase {
         XCTAssertEqual(turns, 0, "the turn was sent after the address moved during the engine's creation")
         XCTAssertTrue(m.entries.contains { $0.text.hasPrefix("Stopped:") }, "\(m.entries.map(\.text))")
     }
+
+    /// The script check makes its engine before `begin`: a server move (A→B) while that engine is made must stop the turn
+    /// as on the ordinary path. Nothing goes to A, whose engine was made, unchecked.
+    func testMovingTheSavedServerWhileTheScriptCheckEngineIsMadeStopsTheTurnBeforeItSends() async throws {
+        let gate = OwlToolGate.bundled()
+        let key = try XCTUnwrap(gate.scores.keys.first(where: { gate.allowsTools($0) }))
+        let a = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://studio.local:1234/v1")!, model: "m")
+        let b = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://other.local:1234/v1")!, model: "m")
+        let saved = Saved(a)
+        let madeFor = Saved(nil)
+        let engine = ToolThenAnswerEngine(scoreKey: key, afterFirst: {})
+        let text = "#!/bin/sh\necho hello\nls -la\n"
+        let m = AskCedricModel(fileName: "install.sh", language: .shell)
+        m.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, fileName: "install.sh", language: Language.shell.rawValue) }
+        m.documentNow = {
+            AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false, lines: LineIndex(text as NSString))
+        }
+        m.settingsProvider = { saved.value }
+        m.makeEngine = { s in madeFor.value = s; saved.value = b; return engine }
+        XCTAssertTrue(m.canCheckScript)
+        m.quickAction(.scriptSafety)
+        try? await Task.sleep(for: .milliseconds(10))
+        let deadline = Date().addingTimeInterval(10)
+        while m.running, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(madeFor.value?.baseURL, a.baseURL, "the engine was made for A")
+        let turns = await engine.turnCount()
+        XCTAssertEqual(turns, 0, "the script check sent to A after the saved server moved to B while its engine was made")
+        XCTAssertTrue(m.entries.contains { $0.text.hasPrefix("Stopped:") }, "\(m.entries.map(\.text))")
+    }
 }

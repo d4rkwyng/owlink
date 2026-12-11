@@ -332,19 +332,22 @@ final class AskCedricModel: ObservableObject {
             self.lastScanTruncated = report.truncated
             let summary = ScriptSafety.summary(report)
             self.entries.append(Entry(role: .scan, text: summary))
+            // The gate's baseline is read BEFORE the engine is made and handed to `begin` with it (making it waits on the
+            // server): a server saved meanwhile must be seen by the gate, not become its baseline.
             var engine: (any OwlChatEngine)?
-            if let s = self.settingsProvider() { engine = await self.makeEngine(s) }
+            let started = self.settingsProvider()
+            if let started { engine = await self.makeEngine(started) }
             guard self.scriptCheckGeneration == generation else { return }
             if Task.isCancelled { self.stopScriptCheck(); return }
             self.scriptCheckPending = false
-            if let engine {
+            if let engine, let started {
                 self.unavailable = nil
                 self.rememberEngine(engine)
                 self.selectScope(.wholeDocument)
                 let scan = ScanRequest(summary: report.findings.isEmpty && !report.truncated ? nil : summary,
                                        hasHigh: report.hasHigh, truncated: report.truncated)
                 self.begin(question, action: .scriptSafety, snapshot: snap, scope: .wholeDocument, history: history,
-                           inlineSelection: nil, scan: scan, engine: engine)
+                           inlineSelection: nil, scan: scan, made: (engine, started))
                 return
             }
             var note = String(localized: "No AI engine is set up, so this is the offline scan only: it flags risky patterns, it can’t prove a script is harmless.")
@@ -420,10 +423,11 @@ final class AskCedricModel: ObservableObject {
     }
 
     /// The answer: an empty Cedric entry, then the engine's reply into it.
-    /// `engine` is one already made (the script check); `scan` the check's findings.
+    /// `made` is an engine already made (the script check) with the settings read before it was made, the gate's
+    /// baseline; `scan` the check's findings.
     private func begin(_ q: String, action: OwlQuickAction?, snapshot snap: OwlDocumentSnapshot, scope: OwlChatScope,
                        history: [OwlChatEntry], inlineSelection: NSRange?, scan: ScanRequest? = nil,
-                       engine madeEngine: (any OwlChatEngine)? = nil) {
+                       made madeEngine: (engine: any OwlChatEngine, started: LocalAISettings)? = nil) {
         let answer = Entry(role: .owl, text: "")
         addTagged(answer)
         question = ""
@@ -457,9 +461,10 @@ final class AskCedricModel: ObservableObject {
                     self.refreshScope()
                 }
             }
-            var made = madeEngine
-            // The gate's baseline is what was read BEFORE the engine was made (making it waits on the server).
-            let startedWith = self.settingsProvider()
+            var made = madeEngine?.engine
+            // The gate's baseline is what was read BEFORE the engine was made (making it waits on the server): the script
+            // check's own read, else one read here.
+            let startedWith = madeEngine.map { $0.started } ?? self.settingsProvider()
             if made == nil, let s = startedWith { made = await self.makeEngine(s) }
             // Abandoned for a newer question while the engine was made.
             guard self.requestID == id else { return }
