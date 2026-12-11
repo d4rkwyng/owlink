@@ -228,34 +228,6 @@ import CedricCore
         return s
     }()
 
-    /// The generic words ("service", "image") never sit on one line, but the question names the `db` block.
-    @Test func theDbServiceImageIsFoundWhenTheAndSearchEmpties() async throws {
-        let engine = Scripted(first: "The document does not mention the db service or its image.",
-                              second: "The db service uses postgres:16 (line 16).")
-        let out = try await OwlChatRunner.run(Self.request("Which image does the db service use?", visible: 12, doc: Self.composeDoc), engine: engine) { _ in }
-        #expect(engine.turns.count == 2)
-        #expect(out.absenceRetried)
-        guard case .user(let prompt)? = engine.turns.dropFirst().first?.last else { Issue.record("no retry prompt"); return }
-        #expect(prompt.contains("15|   db:"))
-        #expect(prompt.contains("16|     image: postgres:16"))
-        #expect(out.modelAnswer.contains("postgres:16"))
-        #expect(out.toolCalls == 0)
-    }
-
-    /// Guard: a fact about a service that is not in the document still gives "not in the document".
-    @Test func anAbsentServiceStillGivesNotInTheDocument() async throws {
-        let said = "The document does not mention the cache service or its image."
-        let engine = Scripted(first: said)
-        let out = try await OwlChatRunner.run(Self.request("Which image does the cache service use?", visible: 12, doc: Self.composeDoc), engine: engine) { _ in }
-        #expect(engine.turns.count == 1)
-        #expect(!out.absenceRetried)
-        #expect(out.modelAnswer == said)
-        // A short word the document never has as a whole word is no anchor either.
-        let e2 = Scripted(first: "The document does not mention the xq service.")
-        let o2 = try await OwlChatRunner.run(Self.request("Which image does the xq service use?", visible: 12, doc: Self.composeDoc), engine: e2) { _ in }
-        #expect(e2.turns.count == 1 && !o2.absenceRetried)
-    }
-
     /// Guard (cedric-use-07, privacy): a selection Ask whose answer claims absence never runs the block lookup;
     /// no message the engine receives holds a line outside the selection (the db block is outside it).
     @Test func aSelectionAskNeverLooksUpTheBlockOutsideTheSelection() async throws {

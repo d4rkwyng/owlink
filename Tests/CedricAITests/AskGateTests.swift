@@ -117,6 +117,46 @@ import CedricCore
         #expect(o.answer.contains("doesn't mention copper tape"), "\(o.answer)")
     }
 
+    /// cedric-use-07: the block-lookup retry is a POST like any other. The saved server moves to B (never confirmed) while
+    /// the first answer (to A, claiming absence) is served: the retry goes to neither A nor B, and the first answer stands.
+    @Test(.timeLimit(.minutes(1))) func theBlockLookupRetryRespectsTheServerGate() async throws {
+        let a = StubServer(), b = StubServer()
+        func settings(_ s: StubServer) -> LocalAISettings {
+            LocalAISettings(enabled: true, backend: .custom, baseURL: s.baseURL, model: "m", minInterval: 90,
+                            pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: false)
+        }
+        let saved = Box(settings(a))
+        let bSettings = settings(b)
+        let said = "The document does not mention the db service or its image."
+        a.route("/v1/chat/completions") { _, _ in
+            saved.mutate { $0 = bSettings }
+            return StubServer.Response(body: try! JSONSerialization.data(withJSONObject: chatCompletion(said)))
+        }
+        let consent = Box<Set<String>>([LocalEndpointPolicy.destinationKey(a.baseURL)])
+        var req = OwlAbsenceRetryTests.wholeRequest("Which image does the db service use?")
+        req.askGate = OwlAskTurnGate.forAsk(started: settings(a), askAllowed: { true }, current: { saved.value },
+                                            hasConsent: { consent.value.contains(LocalEndpointPolicy.destinationKey($0)) })
+        let engine = ServerChatEngine(client: client(a), model: "m", kind: .lmStudio)
+        let o = try await OwlChatRunner.run(req, engine: engine) { _ in }
+        #expect(posts(a) == 1, "\(posts(a)) POST(s) went to A: the retry was sent after the address moved")
+        #expect(posts(b) == 0)
+        #expect(!o.absenceRetried)
+        #expect(o.answer.contains("does not mention the db service"), "\(o.answer)")
+        // Control: with no gate the same Ask does send the retry (so the test above sees a real send path).
+        let c = StubServer()
+        let n = Box(0)
+        c.route("/v1/chat/completions") { _, _ in
+            var call = 0
+            n.mutate { $0 += 1; call = $0 }
+            return StubServer.Response(body: try! JSONSerialization.data(withJSONObject:
+                chatCompletion(call == 1 ? said : "The db service uses postgres:16 (line 56).")))
+        }
+        var open = OwlAbsenceRetryTests.wholeRequest("Which image does the db service use?")
+        open.askGate = OwlAskTurnGate { nil }
+        let o2 = try await OwlChatRunner.run(open, engine: ServerChatEngine(client: client(c), model: "m", kind: .lmStudio)) { _ in }
+        #expect(posts(c) == 2 && o2.absenceRetried, "\(posts(c)) POST(s)")
+    }
+
     /// GUARD: a turn nothing changed for runs all its rounds.
     @Test(.timeLimit(.minutes(1))) func aTurnNothingChangedForRunsAllItsRounds() async {
         let server = toolServer(onFirst: {})

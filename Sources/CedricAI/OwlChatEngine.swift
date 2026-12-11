@@ -860,7 +860,10 @@ public enum OwlChatRunner {
             }
             if found == nil {
                 let anchors = OwlAbsence.anchorTerms(question: req.question)
-                if !anchors.isEmpty, let block = toolbox.lookAgainBlock(anchors: anchors, budget: budget) {
+                // Whole-document Ask only: the visible-text Ask sends nothing from outside the visible range through this
+                // lookup (HK-47 rule g74). The existing visible retry above stays as it was (privacy round 7).
+                if req.context.scope == .wholeDocument, !anchors.isEmpty,
+                   let block = toolbox.lookAgainBlock(anchors: anchors, budget: budget) {
                     try Task.checkCancellation()
                     if fresh(block) { found = block; blockAnchors = anchors }
                 }
