@@ -79,7 +79,8 @@ public final class FenceIndex {
         }
         while k < r.length {
             let ch: unichar = k < n ? buffer[k] : text.character(at: r.location + k)
-            if ch != 32 && ch != 9 { return state }
+            // LineIndex drops only "\n", so a "\r" that is the last character is the line end.
+            if ch != 32 && ch != 9 && !(ch == 13 && k == r.length - 1) { return state }
             k += 1
         }
         return 0

@@ -105,4 +105,47 @@ import Testing
         #expect(inside(["~~~", "code", "~~~example", "still code", "~~~", "prose"]) == [true, true, true, true, true, false])
         #expect(inside(["```", "code", "  ```swift", "still code", "```", "prose"]) == [true, true, true, true, true, false])
     }
+
+    /// LineIndex splits on "\n" only, so a CRLF closer keeps its "\r" in
+    /// the line. That CR is the line end when it is the last character,
+    /// including after spaces or tabs and past the 64-unichar read.
+    @Test func carriageReturnAtEndOfCloserStillCloses() {
+        #expect(inside(["```", "code", "```\r", "prose"]) == [true, true, true, false])
+        #expect(inside(["```", "code", "```  \r", "prose"]) == [true, true, true, false])
+        #expect(inside(["```", "code", "```\t\r", "prose"]) == [true, true, true, false])
+        #expect(inside(["```", "code", "```\t  \t\r", "prose"]) == [true, true, true, false])
+        #expect(inside(["~~~", "code", "~~~\r", "prose"]) == [true, true, true, false])
+
+        let atReadEnd = "```" + String(repeating: " ", count: 60) + "\r"
+        #expect(atReadEnd.utf16.count == 64)
+        #expect(inside(["```", "code", atReadEnd, "prose"]) == [true, true, true, false])
+
+        let pastRead = "```" + String(repeating: " ", count: 61) + "\r"
+        #expect(pastRead.utf16.count == 65)
+        #expect(inside(["```", "code", pastRead, "prose"]) == [true, true, true, false])
+
+        let longSpaces = "```" + String(repeating: " ", count: 80) + "\r"
+        let longTabs = "```" + String(repeating: "\t", count: 80) + "\r"
+        #expect(longSpaces.utf16.count > 64)
+        #expect(inside(["```", "code", longSpaces, "prose"]) == [true, true, true, false])
+        #expect(inside(["```", "code", longTabs, "prose"]) == [true, true, true, false])
+
+        let filled = String(repeating: "`", count: 64) + "\r"
+        #expect(inside(["```", "code", filled, "prose"]) == [true, true, true, false])
+    }
+
+    /// A CR that is not the last character of the line is content, so the
+    /// fence stays open. "```x\r" fails for the "x", not for the CR.
+    @Test func carriageReturnInsideTheTailDoesNotClose() {
+        #expect(inside(["```", "code", "```x\r", "still code", "```", "prose"]) == [true, true, true, true, true, false])
+        #expect(inside(["```", "code", "```\rx", "still code", "```", "prose"]) == [true, true, true, true, true, false])
+        #expect(inside(["```", "code", "``` \r x", "still code", "```", "prose"]) == [true, true, true, true, true, false])
+
+        let pastRead = "```" + String(repeating: " ", count: 70) + "\rx"
+        #expect(pastRead.utf16.count > 64)
+        #expect(inside(["```", "code", pastRead, "still code", "```", "prose"]) == [true, true, true, true, true, false])
+
+        let crThenSpace = "```" + String(repeating: " ", count: 80) + "\r "
+        #expect(inside(["```", "code", crThenSpace, "still code", "```", "prose"]) == [true, true, true, true, true, false])
+    }
 }
