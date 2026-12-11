@@ -721,6 +721,11 @@ public struct OwlEditProposal: Sendable, Equatable {
             guard found.count == 1, let w = found.first, let scopeHead, let scopeTail else { return [] }
             let head = NSRange(location: 0, length: w.location)
             let tail = NSRange(location: NSMaxRange(w), length: text.length - NSMaxRange(w))
+            // Positional: each side's hash includes its length, so a head match means the hit starts exactly where the
+            // selection did, and a tail match means it ends exactly where the selection did. Accepted edge (HK-47
+            // 2026-12-11): if the selection was deleted entirely next to an identical copy, that copy is taken. The
+            // document is byte-identical either way, the edit lands at the selection's old position, and the user sees
+            // the diff card before Apply.
             guard Self.sideHash(text, head) == scopeHead || Self.sideHash(text, tail) == scopeTail else { return [] }
             window = w
         }

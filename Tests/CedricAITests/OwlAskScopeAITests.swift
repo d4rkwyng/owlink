@@ -344,6 +344,29 @@ import CedricCore
         #expect(at.refresh == nil, "the card would offer Apply on the copy above the selection")
     }
 
+    /// HK-47 F3 review: only the selection itself was edited (head and tail both unchanged), and a copy of the old
+    /// selected text was already in the head when the proposal was made. The re-find must be positional: the copy is
+    /// never taken for the selection.
+    /// propose_edit refuses a find that is not unique in the document, so a live Ask cannot make a proposal while the
+    /// copy is already there; the proposal is made on the usual document and then confined to the selection of the
+    /// document that holds the copy, which is exactly the state `textHits` judges.
+    @Test func editedSelectionWithACopyAlreadyInTheHeadIsStale() async throws {
+        let head = "# Notes\n" + Self.selectedText + "\n----\n"
+        let text = head + Self.selectedText + "\n# End\n"
+        let ns = text as NSString
+        let sel = NSRange(location: (head as NSString).length, length: (Self.selectedText as NSString).length)
+        #expect(ns.substring(with: sel) == Self.selectedText)
+        var p = try await selectionProposal(find: "- NES game 4\n")
+        p.confine(to: sel, in: ns)
+        // Edit inside the selection only: head and tail stay byte-identical.
+        let editedSel = Self.selectedText.replacingOccurrences(of: "- NES game 5", with: "- NES game five")
+        let edited = head + editedSel + "\n# End\n"
+        #expect((edited as NSString).range(of: Self.selectedText).location < (head as NSString).length, "the only copy is in the head")
+        let at = applies(p, edited)
+        #expect(at.state == nil, "Apply would edit the copy in the head at \(String(describing: at.state))")
+        #expect(at.refresh == nil, "the card would offer Apply on the copy in the head at \(String(describing: at.refresh))")
+    }
+
     /// GUARD: typing below the selection leaves it in place; Apply still lands inside it.
     @Test func selectionProposalStillAppliesAfterTypingBelowTheSelection() async throws {
         let p = try await selectionProposal(find: "- NES game 4\n")
