@@ -37,6 +37,8 @@ public struct OwlEditIssue: Sendable, Equatable {
     public enum Check: String, Sendable {
         case json, plist, xml, script, brackets
         case selfInitialization, selfAssignment, swiftLetMutation, negation
+        /// cedric-use-05: the edit damages the shape of the lines it touches.
+        case structure
     }
 
     public var check: Check
@@ -52,6 +54,9 @@ public struct OwlEditIssue: Sendable, Equatable {
 
     /// A parser or bracket problem: the text doesn't parse.
     public var isParseFailure: Bool { [.json, .plist, .xml, .script, .brackets].contains(check) }
+
+    /// The replacement damages the text's shape, not its syntax.
+    public var isStructure: Bool { check == .structure }
 
     /// Where, without the parser's words: "line N".
     public var positionsOnly: String { line.map { "line \($0)" } ?? "a place in the text" }
@@ -78,6 +83,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     /// brackets) or "Won't run" (a variable initialised from itself).
     public var failureTitle: String? {
         guard let h = hardIssue else { return nil }
+        if h.isStructure { return String(localized: "Would damage the text") }
         return h.isParseFailure ? String(localized: "Doesn’t parse") : String(localized: "Won’t run")
     }
 
@@ -96,7 +102,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     /// What the model is told when its edit fails a hard check the first time.
     public var retryFeedback: String? {
         guard let h = hardIssue else { return nil }
-        let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
+        let what = h.isStructure ? "the change would damage the text" : h.isParseFailure ? "the change doesn't parse" : "the change won't run"
         return "\(what): \(h.described); fix it and call propose_edit again"
     }
 
@@ -104,7 +110,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     public func retryFeedback(positionsOnly: Bool) -> String? {
         guard positionsOnly else { return retryFeedback }
         guard let h = hardIssue else { return nil }
-        let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
+        let what = h.isStructure ? "the change would damage the text" : h.isParseFailure ? "the change doesn't parse" : "the change won't run"
         return "\(what) (\(h.positionsOnly)); fix it and call propose_edit again"
     }
 }
@@ -254,6 +260,7 @@ public enum OwlEditValidation {
             }
         }
 
+        issues += structureIssues(language: language, before: before, after: after, original: original, firstLine: firstLine)
         issues += ruleIssues(language: language, original: original, replacement: replacement, firstLine: firstLine)
         if language == "javascript" || language == "typescript" {
             issues += selfInitializationIssues(language: language, before: before, after: after, changed: region.after)
@@ -877,5 +884,64 @@ extension OwlEditProposal {
                                              original: original, replacement: replacement, firstLine: line, script: script)
         p.checkedAs = target
         return p
+    }
+}
+
+// MARK: Structure (cedric-use-05)
+
+extension OwlEditValidation {
+    /// The edit must not damage the shape of the lines it touches (a HARD
+    /// problem, so Apply stays off): a Markdown table row or list item
+    /// that stops being one (or changes its pipe count), the first line
+    /// losing its indentation, or a replacement that repeats the lines
+    /// right after the replaced range. A find/replace pair is anchored
+    /// to text that exists, so the old text being where the edit says is
+    /// already guaranteed; this checks what the replacement leaves behind.
+    static func structureIssues(language: String, before: String, after: String, original: String, firstLine: Int) -> [OwlEditIssue] {
+        func split(_ s: String) -> [Substring] { s.split(separator: "\n", omittingEmptySubsequences: false).map { $0.hasSuffix("\r") ? $0.dropLast() : $0 } }
+        let b = split(before), a = split(after)
+        let count = lines(original, firstLine: firstLine).count
+        let start = firstLine - 1, newCount = count + a.count - b.count
+        guard start >= 0, newCount > 0, start + count <= b.count, start + newCount <= a.count else { return [] }
+        let old = Array(b[start..<(start + count)]), new = Array(a[start..<(start + newCount)])
+        func issue(_ m: String, _ i: Int) -> [OwlEditIssue] {
+            [OwlEditIssue(check: .structure, severity: .hard, message: m, line: firstLine + i)]
+        }
+        func pipes(_ l: Substring) -> Int { l.filter { $0 == "|" }.count }
+        func isRow(_ l: Substring) -> Bool { let t = l.trimmingCharacters(in: .whitespaces); return t.count > 2 && t.hasPrefix("|") && t.hasSuffix("|") }
+        func marker(_ l: Substring) -> String? {
+            let t = l.drop { $0 == " " || $0 == "\t" }
+            guard let c = t.first else { return nil }
+            if "-*+".contains(c) { return t.dropFirst().first == " " && t.dropFirst(2).contains(where: { $0 != " " }) ? "-" : nil }
+            let digits = t.prefix { $0.isNumber }
+            guard (1...3).contains(digits.count), let d = t.dropFirst(digits.count).first, d == "." || d == ")",
+                  t.dropFirst(digits.count + 1).first == " " else { return nil }
+            return "1" + String(d)
+        }
+        func indent(_ l: Substring) -> Substring { l.prefix { $0 == " " || $0 == "\t" } }
+        func blank(_ l: Substring) -> Bool { l.allSatisfy { $0 == " " || $0 == "\t" } }
+        let prose = language == "markdown" || language == "plain"
+        for i in 0..<min(count, newCount) {
+            let o = old[i], n = new[i]
+            if prose, isRow(o) {
+                if !isRow(n) { return issue(String(localized: "A table row would stop being a row (its pipes are lost)"), i) }
+                if pipes(n) != pipes(o) { return issue(String(localized: "A table row would change its number of columns"), i) }
+            } else if prose || language == "yaml", let m = marker(o), i == 0 || newCount == count, marker(n) != m {
+                return issue(String(localized: "A list item would stop being a list item"), i)
+            }
+        }
+        // The first line keeps its indentation (the old text started at it).
+        if let o = old.first, let n = new.first, !blank(o), !blank(n), indent(o) != indent(n),
+           original.hasPrefix(String(indent(o))) {
+            return issue(String(localized: "The first line would lose its indentation"), 0)
+        }
+        // The replacement repeats what follows the replaced range.
+        let following = b[min(start + count, b.count)...].first { !blank($0) }
+        if let f = following?.trimmingCharacters(in: .whitespaces), f.count >= 4, f.contains(where: \.isLetter),
+           new.count > 1, new.contains(where: { $0.trimmingCharacters(in: .whitespaces) == f }),
+           !old.contains(where: { $0.trimmingCharacters(in: .whitespaces) == f }) {
+            return issue(String(localized: "The replacement repeats the lines that follow it"), new.count - 1)
+        }
+        return []
     }
 }
