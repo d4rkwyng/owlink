@@ -5,7 +5,8 @@ import Foundation
 /// highlight engine it caches the state at each line start, scanned once
 /// from the top and kept: an edit drops the states from the edited line
 /// down, so the next question only rescans from there to the caret. Each
-/// line costs one short read of its first characters.
+/// line costs one short read of its first characters, and a closing line
+/// whose tail is past that read is checked to the end.
 ///
 /// Not thread-safe: the app uses it on the main thread.
 public final class FenceIndex {
@@ -69,7 +70,18 @@ public final class FenceIndex {
         while i + run < n, buffer[i + run] == c { run += 1 }
         guard run >= 3 else { return state }
         if state == 0 { return UInt32(c) << 16 | UInt32(min(run, 0xFFFF)) }
-        // Closes only with the same character, at least as long.
-        return UInt32(c) == state >> 16 && run >= Int(state & 0xFFFF) ? 0 : state
+        // Same character, at least as long, and only spaces or tabs after
+        // the run. A run cut off by the 64-unichar read can continue past it.
+        guard UInt32(c) == state >> 16, run >= Int(state & 0xFFFF) else { return state }
+        var k = i + run
+        if k == n {
+            while k < r.length, text.character(at: r.location + k) == c { k += 1 }
+        }
+        while k < r.length {
+            let ch: unichar = k < n ? buffer[k] : text.character(at: r.location + k)
+            if ch != 32 && ch != 9 { return state }
+            k += 1
+        }
+        return 0
     }
 }
