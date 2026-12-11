@@ -105,4 +105,82 @@ private let astra24LineBreaks = ["\u{2028}", "\u{2029}", "\u{0085}", "\r"]
         // it (the LF). The CR of the CRLF stays.
         #expect(apply(LineOperations.deleteLines(r(6, 2), in: end as NSString), end) == "aaa\r")
     }
+
+    // MARK: Fix (move and comment: these fail while only U+000A counts as a break)
+
+    // FIX. moveDown returns nil while only U+000A counts as a break: the
+    // selection ending on the separator takes the next line, and that block
+    // does not end in U+000A.
+    @Test(arguments: ["\u{2028}", "\u{2029}"])
+    func astra24bMoveDownSwapsTheSeparatorLine(_ sep: String) throws {
+        let t = "aaa\(sep)bbb\(sep)ccc"
+        let edit = try #require(LineOperations.moveDown(r(0, 4), in: t as NSString))
+        #expect(apply(edit, t) == "bbb\(sep)aaa\(sep)ccc")
+        #expect(edit.selection == r(4, 4))
+    }
+
+    // FIX. moveUp takes the following line too while only U+000A counts as a
+    // break, so the last line is dragged along and a U+000A is invented.
+    @Test(arguments: ["\u{2028}", "\u{2029}"])
+    func astra24bMoveUpSwapsTheSeparatorLine(_ sep: String) throws {
+        let t = "aaa\(sep)bbb\(sep)ccc"
+        let edit = try #require(LineOperations.moveUp(r(4, 4), in: t as NSString))
+        #expect(apply(edit, t) == "bbb\(sep)aaa\(sep)ccc")
+        #expect(edit.selection == r(0, 4))
+    }
+
+    // FIX. A block comment wraps whatever lineBlock returns, so the next line
+    // shows up inside the markers while only U+000A counts as a break. A line
+    // comment would not: both versions prefix the run once and the text matches.
+    @Test(arguments: ["\u{2028}", "\u{2029}"])
+    func astra24bToggleCommentStopsBeforeTheNextLine(_ sep: String) throws {
+        let t = "aaa\(sep)bbb"
+        let syntax = CommentSyntax(block: ("/*", "*/"))
+        let edit = try #require(LineOperations.toggleComment(r(0, 4), in: t as NSString, syntax: syntax))
+        #expect(apply(edit, t) == "/* aaa */\(sep)bbb")
+        // The selection is the commented line, including its break, and not "bbb".
+        #expect(edit.selection == r(0, ("/* aaa */\(sep)" as NSString).length))
+    }
+
+    // MARK: Guards (CRLF stays one break on the base code too)
+
+    // GUARD. The first CRLF line moves as one line, including a selection
+    // that stops between CR and LF.
+    @Test func astra24bMoveDownCRLFStaysOneBreak() throws {
+        let t = "aaa\r\nbbb\r\nccc"
+        let ns = t as NSString
+        let full = try #require(LineOperations.moveDown(r(0, 5), in: ns))
+        #expect(apply(full, t) == "bbb\r\naaa\r\nccc")
+        #expect(full.selection == r(5, 5))
+        let between = try #require(LineOperations.moveDown(r(0, 4), in: ns))
+        #expect(apply(between, t) == "bbb\r\naaa\r\nccc")
+        #expect(between.selection == r(5, 4))
+    }
+
+    // GUARD. The second CRLF line moves as one line, including a selection
+    // that stops between CR and LF.
+    @Test func astra24bMoveUpCRLFStaysOneBreak() throws {
+        let t = "aaa\r\nbbb\r\nccc"
+        let ns = t as NSString
+        let full = try #require(LineOperations.moveUp(r(5, 5), in: ns))
+        #expect(apply(full, t) == "bbb\r\naaa\r\nccc")
+        #expect(full.selection == r(0, 5))
+        let between = try #require(LineOperations.moveUp(r(5, 4), in: ns))
+        #expect(apply(between, t) == "bbb\r\naaa\r\nccc")
+        #expect(between.selection == r(0, 4))
+    }
+
+    // GUARD. Commenting the first CRLF line leaves the next line alone, and
+    // the CRLF pair stays together. A selection between CR and LF is the same line.
+    @Test func astra24bToggleCommentCRLFStaysOneBreak() throws {
+        let t = "aaa\r\nbbb\r\nccc"
+        let ns = t as NSString
+        let syntax = CommentSyntax(line: "//")
+        let line = "// aaa\r\n"
+        for sel in [r(0, 5), r(0, 4)] {
+            let edit = try #require(LineOperations.toggleComment(sel, in: ns, syntax: syntax))
+            #expect(apply(edit, t) == line + "bbb\r\nccc")
+            #expect(edit.selection == r(0, (line as NSString).length))
+        }
+    }
 }
