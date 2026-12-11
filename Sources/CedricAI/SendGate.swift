@@ -3,8 +3,8 @@ import Foundation
 /// The "may this automatic request still go out?" question, carried with the
 /// request instead of threaded through every call. `OwlScheduler.start` sets it
 /// (the document's `AutomaticSend.allowed`) around an automatic request;
-/// `LocalModelClient.chat` asks it again before its one retry, so a Quiet that
-/// began after the first POST stops the second. nil: nothing to ask (a request
+/// `LocalModelClient` asks it again right before the first POST (after the name lookup) and before its one
+/// retry, so a Quiet that began meanwhile (and may have ended) stops the send. nil: nothing to ask (a request
 /// the user asked for, or a test with no gate).
 public enum SendGate {
     /// A yes/no question asked when the answer is needed. The task-locals hold this
@@ -24,10 +24,23 @@ public enum SendGate {
     /// unchanged). nil: nothing to compare.
     @TaskLocal public static var sameQuiet: Check?
 
+    /// "May text go to this server?", carried by an AUTOMATIC request only (the scheduler's hints, the Mac's automatic
+    /// grammar pass); nil for one the user asked for. The client asks it with the address it is about to POST to, so the
+    /// answer is about the server the text really goes to, not about a flag some other part of the app keeps.
+    public struct Consent: Sendable {
+        public let ask: @Sendable (URL) -> Bool
+        public init(_ ask: @escaping @Sendable (URL) -> Bool) { self.ask = ask }
+    }
+
+    @TaskLocal public static var consent: Consent?
+
     /// True when there is no gate, or the gate says yes right now.
     public static func allowed() -> Bool { current?.ask() ?? true }
 
-    /// The schema-less retry may go out: the gate says yes now AND no Quiet began since the
-    /// request started (Quiet that began and ended meanwhile may have had text deleted).
+    /// The POST (the first, or the schema-less retry) may go out: the gate says yes now AND no Quiet
+    /// began since the request started (Quiet that began and ended meanwhile may have had text deleted).
     public static func mayRetry() -> Bool { allowed() && (sameQuiet?.ask() ?? true) }
+
+    /// `mayRetry`, and for an automatic request: the server it is about to POST to is one the user confirmed.
+    public static func mayPost(to url: URL) -> Bool { mayRetry() && (consent?.ask(url) ?? true) }
 }

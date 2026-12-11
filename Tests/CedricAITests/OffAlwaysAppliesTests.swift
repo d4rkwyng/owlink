@@ -1,0 +1,175 @@
+import Foundation
+import Testing
+@testable import CedricAI
+import CedricCore
+
+/// astra-298 (privacy): "off" always works. With text in the Custom address field that does not
+/// parse, every change that only REDUCES sending (AI off, Check automatically off, a longer
+/// interval) is applied and saved, and the saved address stays. A change that turns sending on or
+/// changes the target (backend, address, model) still needs a valid address and is rejected.
+@MainActor
+@Suite(.serialized) struct OffAlwaysAppliesTests {
+    static let bad = "https://api.openai.com/v1"
+
+    @MainActor final class Rig {
+        let clock = FakeClock()
+        let power = FakePower()
+        let send = AutomaticSend()
+        let server = StubServer()
+        let bridge: LocalAIOwlBridge
+        /// What is saved (what `AIStore` would hold).
+        var saved: LocalAISettings
+
+        var posts: Int { server.recorded.filter { $0.path == "/v1/chat/completions" }.count }
+
+        init() {
+            server.route("/v1/chat/completions") { _, _ in
+                .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
+            }
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
+            bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send, clock: clock, power: power,
+                                      makeProvider: { _ in provider },
+                                      serverConsent: { _ in true })
+            let send = self.send, bridge = self.bridge
+            bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
+            saved = LocalAISettings(enabled: true, backend: .custom, baseURL: server.baseURL, model: "m",
+                                    minInterval: 90, pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: true)
+        }
+
+        func start() async { await bridge.apply(saved) }
+
+        /// The Settings pane's `changed`: read the controls, adopt and apply what the result says.
+        func change(_ edit: (inout LocalAISettings.ControlDraft) -> Void, address: String = OffAlwaysAppliesTests.bad)
+            async -> LocalAISettings.ControlRead {
+            var d = LocalAISettings.ControlDraft(enabled: saved.enabled, backend: saved.backend, addressText: address,
+                                                 model: saved.model, minInterval: saved.minInterval,
+                                                 automaticChecks: saved.automaticChecks)
+            edit(&d)
+            let r = saved.readControls(d)
+            switch r {
+            case .apply(let next), .reduce(let next):
+                let before = saved
+                saved = next
+                if saved != before { await bridge.apply(saved) }
+            case .invalidAddress: break
+            }
+            return r
+        }
+
+        /// The next automatic trigger: the document is edited, the pause passes, the minimum interval passes.
+        func edit() async {
+            await bridge.contextChanged(context(gen: 1))
+            let clock = self.clock
+            _ = await eventually(seconds: 1) { clock.pendingSleepers >= 1 }
+            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+    }
+
+    /// GUARD: the rig sends when nothing was turned off (a rig that never sends proves nothing).
+    @Test(.timeLimit(.minutes(1))) func theRigSendsAutomaticallyWhenNothingIsTurnedOff() async {
+        let rig = Rig()
+        await rig.start()
+        await rig.edit()
+        #expect(rig.posts >= 1, "automatic checks on, valid saved address: the edit must reach the server")
+    }
+
+    /// FIX: Check automatically turned off with an unparsable address typed in.
+    @Test(.timeLimit(.minutes(1))) func automaticChecksOffAppliesWithAnInvalidAddress() async {
+        let rig = Rig()
+        await rig.start()
+        let url = rig.saved.baseURL
+        _ = await rig.change { $0.automaticChecks = false }
+        #expect(rig.saved.automaticChecks == false, "the saved setting must read off")
+        #expect(rig.saved.enabled && rig.saved.backend == .custom && rig.saved.baseURL == url, "the saved address stays")
+        #expect(rig.bridge.isAutomatic == false)
+        await rig.edit()
+        #expect(rig.posts == 0, "automatic checks off: \(rig.posts) POST(s) reached the server")
+    }
+
+    /// GUARD: the master switch off already applied with an invalid address (kept).
+    @Test(.timeLimit(.minutes(1))) func aiOffAppliesWithAnInvalidAddress() async {
+        let rig = Rig()
+        await rig.start()
+        let url = rig.saved.baseURL
+        _ = await rig.change { $0.enabled = false }
+        #expect(rig.saved.enabled == false)
+        #expect(rig.saved.backend == .custom && rig.saved.baseURL == url, "the saved address stays")
+        #expect(rig.bridge.isActive == false)
+        await rig.edit()
+        #expect(rig.posts == 0, "AI off: \(rig.posts) POST(s) reached the server")
+    }
+
+    /// FIX: a longer interval only reduces sending; it applies with an invalid address.
+    @Test(.timeLimit(.minutes(1))) func aLongerIntervalAppliesWithAnInvalidAddress() async {
+        let rig = Rig()
+        await rig.start()
+        let url = rig.saved.baseURL
+        _ = await rig.change { $0.minInterval = 300 }
+        #expect(rig.saved.minInterval == 300, "the saved interval must read 300")
+        #expect(rig.saved.baseURL == url && rig.saved.enabled && rig.saved.automaticChecks)
+    }
+
+    /// FIX: AI off and automatic off together (a stale draft) both apply.
+    @Test(.timeLimit(.minutes(1))) func bothOffSwitchesApplyTogetherWithAnInvalidAddress() async {
+        let rig = Rig()
+        await rig.start()
+        _ = await rig.change { $0.enabled = false; $0.automaticChecks = false }
+        #expect(rig.saved.enabled == false && rig.saved.automaticChecks == false)
+        await rig.edit()
+        #expect(rig.posts == 0)
+    }
+
+    /// GUARD: turning sending ON still needs a valid address.
+    @Test(.timeLimit(.minutes(1))) func turningSendingOnWithAnInvalidAddressIsRejected() async {
+        var off = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://192.168.1.20:1234/v1")!,
+                                  model: "m", minInterval: 90, automaticChecks: false)
+        let draftOn = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: Self.bad, model: "m",
+                                                   minInterval: 90, automaticChecks: true)
+        #expect(off.readControls(draftOn) == .invalidAddress, "automatic checks on")
+        off.enabled = false
+        let draftEnable = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: Self.bad, model: "m",
+                                                       minInterval: 90, automaticChecks: false)
+        #expect(off.readControls(draftEnable) == .invalidAddress, "AI on")
+        let shorter = LocalAISettings.ControlDraft(enabled: false, backend: .custom, addressText: Self.bad, model: "m",
+                                                   minInterval: 30, automaticChecks: false)
+        #expect(off.readControls(shorter) == .invalidAddress, "a shorter interval")
+    }
+
+    /// GUARD: a backend, model or address change with an invalid address is rejected, and the saved
+    /// settings are untouched, even while the same draft turns something off.
+    @Test(.timeLimit(.minutes(1))) func aTargetChangeWithAnInvalidAddressIsRejected() async {
+        let rig = Rig()
+        await rig.start()
+        let before = rig.saved
+        let backend = await rig.change { $0.backend = .ollama; $0.addressText = "x" }
+        // Leaving Custom: the address field is the preset's, so this one is valid by design (unchanged rule).
+        if case .apply(let n) = backend { #expect(n.backend == .ollama) } else { Issue.record("leaving Custom applies") }
+        rig.saved = before
+        let model = await rig.change { $0.model = "other" }
+        #expect(model == .invalidAddress)
+        let other = LocalAISettings(enabled: true, backend: .lmStudio, model: "m", minInterval: 90, automaticChecks: true)
+        let toCustom = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: Self.bad, model: "m",
+                                                    minInterval: 90, automaticChecks: true)
+        #expect(other.readControls(toCustom) == .invalidAddress, "backend change to Custom")
+        let toCustomAndOff = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: Self.bad, model: "m",
+                                                          minInterval: 90, automaticChecks: false)
+        // The same draft also turns automatic checks off: that reduction applies, the backend does not move.
+        guard case .reduce(let kept) = other.readControls(toCustomAndOff) else {
+            Issue.record("the off in a draft that also changes the backend still applies")
+            return
+        }
+        #expect(kept.backend == .lmStudio && kept.automaticChecks == false && kept.baseURL == other.baseURL)
+    }
+
+    /// GUARD: an off with a bad address leaves the saved address, model and backend as they were.
+    @Test(.timeLimit(.minutes(1))) func anOffKeepsTheSavedAddressModelAndBackend() async {
+        let rig = Rig()
+        await rig.start()
+        let before = rig.saved
+        _ = await rig.change { $0.automaticChecks = false; $0.model = "other" }
+        #expect(rig.saved.baseURL == before.baseURL && rig.saved.model == before.model && rig.saved.backend == before.backend)
+        #expect(rig.saved.pauseDelay == before.pauseDelay && rig.saved.timeout == before.timeout)
+    }
+}

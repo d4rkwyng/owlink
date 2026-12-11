@@ -311,7 +311,7 @@ struct SettingsView: View {
             .alert(LocalAISettings.consentTitle(server: automaticServerName),
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
-                    LocalAISettings.recordServerConsent(in: .standard)
+                    LocalAISettings.recordServerConsent(in: .standard, for: ai.baseURL)
                     ai.automaticChecks = true
                     save()
                 }
@@ -436,7 +436,7 @@ struct SettingsView: View {
     private func setAutomaticChecks(_ enabled: Bool) {
         if LocalAISettings.shouldShowAutomaticServerNotice(
             backend: ai.backend, automaticChecks: enabled,
-            acknowledged: LocalAISettings.hasCurrentServerConsent(in: .standard)) {
+            acknowledged: LocalAISettings.hasServerConsent(for: ai.baseURL, in: .standard)) {
             showAutomaticServerNotice = true
             return
         }

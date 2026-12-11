@@ -190,6 +190,22 @@ public struct OwlDocumentSnapshot: Sendable {
         let body = substring(r).components(separatedBy: "\n")
         return body.enumerated().map { "\(first + $0.offset)| \($0.element)" }.joined(separator: "\n")
     }
+
+    /// The characters of `r` on line `line` (1-based), without its newline: all of the line, part of it, or "".
+    public func piece(of r: NSRange, onLine line: Int) -> String {
+        let c = lines.contentRange(ofLine: line - 1)
+        let lo = max(c.location, r.location), hi = min(NSMaxRange(c), NSMaxRange(r))
+        return hi > lo ? substring(NSRange(location: lo, length: hi - lo)) : ""
+    }
+
+    /// "12| text" for each line `r` touches (through line `through`, when given), holding only the characters
+    /// of `r`: a selection that starts or ends mid-line shows only its part of that line (astra-301).
+    public func numbered(_ r: NSRange, through: Int? = nil) -> String {
+        let span = lineSpan(r)
+        let last = min(span.last, through ?? span.last)
+        guard span.first <= last else { return "" }
+        return (span.first...last).map { "\($0)| " + piece(of: r, onLine: $0) }.joined(separator: "\n")
+    }
 }
 
 // MARK: - What the model is shown
@@ -207,10 +223,12 @@ public enum OwlChatScope: String, Sendable, CaseIterable {
 }
 
 /// The text attached to a question: whole lines, numbered with their real
-/// line numbers ("12| "), so answers and edits can cite them.
+/// line numbers ("12| "), so answers and edits can cite them. A selection
+/// is the exception: only its own characters, numbered by the lines they are on.
 public struct OwlChatContext: Sendable, Equatable {
     public let scope: OwlChatScope
-    /// Document range of the lines shown (no trailing newline).
+    /// Document range of the text shown: the lines (no trailing newline), or for a selection the selected
+    /// characters (up to the last line kept when trimmed).
     public let range: NSRange
     public let firstLine: Int
     public let lastLine: Int
@@ -292,7 +310,22 @@ public struct OwlChatContext: Sendable, Equatable {
         switch scope {
         case .selection:
             guard s.hasSelection else { return nil }
-            span = s.lineSpan(s.selection)
+            // Only the selected characters (astra-301): a line the selection starts or ends inside is sent in part,
+            // never the rest of it. Trimmed by whole lines of the selection, as the other scopes are.
+            let sel = s.selection
+            let whole = s.lineSpan(sel)
+            func pieceLength(_ line: Int) -> Int { (s.piece(of: sel, onLine: line) as NSString).length + String(line).count + 2 }
+            var kept = whole.last
+            var spent = 0
+            for line in whole.first...whole.last {
+                let len = pieceLength(line) + (line == whole.first ? 0 : 1)
+                if spent + len > budget, line > whole.first { kept = line - 1; break }
+                spent += len
+            }
+            let end = kept == whole.last ? NSMaxRange(sel) : min(NSMaxRange(sel), NSMaxRange(s.lines.contentRange(ofLine: kept - 1)))
+            return OwlChatContext(scope: scope, range: NSRange(location: sel.location, length: max(0, end - sel.location)),
+                                  firstLine: whole.first, lastLine: kept, totalLines: s.countedLines,
+                                  numbered: s.numbered(sel, through: kept), truncated: kept < whole.last)
         case .visible:
             span = s.lineSpan(s.visible)
         case .wholeDocument:
@@ -463,6 +496,30 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// (the status-bar language changed) makes the verdict stale, as an
     /// edit does.
     public var checkedAs: OwlEditValidation.Target?
+    /// A selection Ask: the selected lines' text and range when it was proposed. Apply searches for `original`
+    /// only inside where that text is now (never elsewhere); nil for the other scopes.
+    public var scopeText: String?
+    public var scopeRange: NSRange?
+    /// Hashes of the text before and after `scopeRange` when it was proposed: the selected text found again after an
+    /// edit counts only where it moved with everything above it (typing below) or below it (typing above), never a
+    /// copy of it elsewhere when the selection itself was edited (`textHits`).
+    public var scopeHead: Int?
+    public var scopeTail: Int?
+
+    /// Confines the proposal to the characters `box` of `text`, the selection it was proposed in.
+    public mutating func confine(to box: NSRange, in text: NSString) {
+        scopeText = text.substring(with: box)
+        scopeRange = box
+        scopeHead = Self.sideHash(text, NSRange(location: 0, length: box.location))
+        scopeTail = Self.sideHash(text, NSRange(location: NSMaxRange(box), length: text.length - NSMaxRange(box)))
+    }
+
+    static func sideHash(_ text: NSString, _ r: NSRange) -> Int {
+        var h = Hasher()
+        h.combine(r.length)
+        h.combine(text.substring(with: r))
+        return h.finalize()
+    }
 
     public init(range: NSRange, original: String, replacement: String, reason: String,
                 firstLine: Int, lastLine: Int, generation: Int, anchor: Anchor = .lines) {
@@ -490,6 +547,24 @@ public struct OwlEditProposal: Sendable, Equatable {
                                firstLine: first, lastLine: min(last, s.lineCount), generation: s.generation)
     }
 
+    /// The exact characters `r` of the snapshot (a selection Ask's selected text) replaced by `text`; nil when
+    /// `r` is empty or out of the text, the edit is no change, or too big. Apply needs `r` to still hold that
+    /// text in the same generation, so it can never reach the unselected rest of a line (astra-301).
+    public static func replacing(_ r: NSRange, with text: String, reason: String = "",
+                                 in s: OwlDocumentSnapshot) -> OwlEditProposal? {
+        guard r.length > 0, NSMaxRange(r) <= s.length, (text as NSString).length <= OwlTools.maxEditLength else { return nil }
+        let span = s.lineSpan(r)
+        guard span.last - span.first < OwlTools.maxEditLines else { return nil }
+        let original = s.substring(r)
+        var replacement = text
+        if replacement.hasSuffix("\n"), !original.hasSuffix("\n") { replacement.removeLast() }
+        guard replacement != original else { return nil }
+        var p = OwlEditProposal(range: r, original: original, replacement: replacement, reason: reason,
+                                firstLine: span.first, lastLine: span.last, generation: s.generation)
+        p.confine(to: r, in: s.text as NSString)
+        return p
+    }
+
     /// The least a fenced block must be of the lines it would replace (by
     /// length, blank space aside) when it is not the same kind of text.
     public static let minimumFenceShare = 0.5
@@ -511,13 +586,23 @@ public struct OwlEditProposal: Sendable, Equatable {
     public static func fenceCanReplace(_ block: String, tag: String? = nil, lines first: Int, _ last: Int,
                                        in s: OwlDocumentSnapshot) -> Bool {
         guard first >= 1, last >= first, let r = s.range(lines: first, min(last, s.lineCount)) else { return false }
+        return fenceCanReplace(block, tag: tag, span: s.substring(r), lineCount: last - first + 1, language: s.language)
+    }
+
+    /// The same rule for the exact characters `r` (a selection Ask's fence replaces only the selected text).
+    public static func fenceCanReplace(_ block: String, tag: String? = nil, range r: NSRange, in s: OwlDocumentSnapshot) -> Bool {
+        guard r.length > 0, NSMaxRange(r) <= s.length else { return false }
+        let lines = s.lineSpan(r)
+        return fenceCanReplace(block, tag: tag, span: s.substring(r), lineCount: lines.last - lines.first + 1, language: s.language)
+    }
+
+    private static func fenceCanReplace(_ block: String, tag: String?, span: String, lineCount: Int, language: String) -> Bool {
         func size(_ t: String) -> Int { t.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count }
-        let span = s.substring(r)
         let original = size(span)
         guard original > 0 else { return true }
         let new = size(block)
         guard new > 0 else { return false }
-        let spanIsCode = readsAsCode(span, language: s.language)
+        let spanIsCode = readsAsCode(span, language: language)
         let fenceIsCode = readsAsCode(block, tag: tag)
         if spanIsCode != fenceIsCode { return Double(new) >= minimumFenceShare * Double(original) }
         guard spanIsCode else { return true }
@@ -526,7 +611,6 @@ public struct OwlEditProposal: Sendable, Equatable {
             let have = declaredNames(block)
             return Double(wanted.intersection(have).count) >= 0.5 * Double(wanted.count)
         }
-        let lineCount = last - first + 1
         return !(lineCount >= 20 && Double(new) < 0.1 * Double(original))
     }
 
@@ -610,13 +694,43 @@ public struct OwlEditProposal: Sendable, Equatable {
         if readOnly { return .readOnly }
         switch anchor {
         case .text:
-            let hits = Self.occurrences(of: original, in: text)
+            let hits = textHits(in: text, generation: generation)
             return hits.count == 1 ? validated(.ready(hits[0])) : .stale
         case .lines:
             guard generation == self.generation, NSMaxRange(range) <= text.length,
                   text.substring(with: range) == original else { return .stale }
             return validated(.ready(range))
         }
+    }
+
+    /// What a stale card says: its own wording when the proposal is confined to a selection.
+    public static let staleMessage = String(localized: "Text changed or isn’t unique; ask again.")
+    public static let staleSelectionMessage = String(localized: "The selected text changed or now appears more than once; ask again.")
+    public var staleText: String { scopeText == nil ? Self.staleMessage : Self.staleSelectionMessage }
+
+    /// Where `original` is in the live text (at most two hits). A selection proposal looks only inside the
+    /// selected text, found again (once) when the document has changed; none when that text is gone or repeated.
+    /// Found again counts only where the selection moved to: everything before it unchanged (typing below it) or
+    /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
+    /// never taken for it: that is stale.
+    public func textHits(in text: NSString, generation: Int) -> [NSRange] {
+        guard let scopeText, let scopeRange else { return Self.occurrences(of: original, in: text) }
+        var window = scopeRange
+        if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
+            let found = Self.occurrences(of: scopeText, in: text)
+            guard found.count == 1, let w = found.first, let scopeHead, let scopeTail else { return [] }
+            let head = NSRange(location: 0, length: w.location)
+            let tail = NSRange(location: NSMaxRange(w), length: text.length - NSMaxRange(w))
+            // Positional: each side's hash includes its length, so a head match means the hit starts exactly where the
+            // selection did, and a tail match means it ends exactly where the selection did. Accepted edge (HK-47
+            // 2026-12-11): if the selection was deleted entirely next to an identical copy, that copy is taken. The
+            // document is byte-identical either way, the edit lands at the selection's old position, and the user sees
+            // the diff card before Apply.
+            guard Self.sideHash(text, head) == scopeHead || Self.sideHash(text, tail) == scopeTail else { return [] }
+            window = w
+        }
+        let inside = text.substring(with: window) as NSString
+        return Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
     }
 
     /// A ready state, unless the validation failed (then Apply stays off).
@@ -758,6 +872,10 @@ public enum OwlTools {
     /// small model chooses among few (Apple's TN3193: 3–5 tools at most)
     /// and a document's text can't talk the model into an edit nobody
     /// asked for. The tool eval offers the same set (`OwlToolEval`).
+    /// Tools whose result holds text or facts from the whole document: not offered when the scope is a selection.
+    public static let readsOutsideTheSelection: Set<OwlToolName> = [.getLines, .searchDocument, .getOutline, .documentStats,
+                                                                    .checkDocument, .readSection, .describeImage]
+
     public static func typedTools(question: String, snapshot s: OwlDocumentSnapshot) -> [OwlToolName] {
         let q = question.lowercased()
         let words = Set(q.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
@@ -1064,9 +1182,10 @@ public enum OwlTools {
             guard s.hasSelection else { return OwlToolResult(text: "(nothing selected)", proposal: nil, summary: String(localized: "Looked at the selection"), ok: true) }
             let span = s.lineSpan(s.selection)
             let text = s.substring(s.selection)
+            // Only the selected characters (astra-301), never the rest of a line the selection starts or ends inside.
             let body = text.count <= 1500
-                ? "Selected text (lines \(span.first)-\(span.last)):\n" + s.numbered(lines: span.first, span.last)
-                : "Selected text (lines \(span.first)-\(span.last)), first part:\n" + s.numbered(lines: span.first, min(span.last, span.first + maxLines - 1))
+                ? "Selected text (lines \(span.first)-\(span.last)):\n" + s.numbered(s.selection)
+                : "Selected text (lines \(span.first)-\(span.last)), first part:\n" + s.numbered(s.selection, through: span.first + maxLines - 1)
             return OwlToolResult(text: cap(body), proposal: nil, summary: String(localized: "Looked at the selection"), ok: true,
                                  rows: IndexSet(integersIn: span.first...max(span.first, span.last)))
         case .getLines:
@@ -1326,9 +1445,15 @@ public struct OwlChatEntry: Sendable, Equatable {
     /// A whole-document answer's per-part notes, below the answer and
     /// collapsed (never sent back to the model as history).
     public var sections: [OwlChatSection]
+    /// Where this entry's text was sent or came from (`OwlChatDestination`): an on-device engine, or one server's
+    /// scheme, host and port. Only a request to the same destination carries the entry as history; nil (no tag)
+    /// is never sent to a server.
+    public var destination: String?
 
-    public init(role: Role, text: String, proposals: [OwlEditProposal] = [], sections: [OwlChatSection] = []) {
+    public init(role: Role, text: String, proposals: [OwlEditProposal] = [], sections: [OwlChatSection] = [],
+                destination: String? = nil) {
         self.role = role; self.text = text; self.proposals = proposals; self.sections = sections
+        self.destination = destination
     }
 
     public init(role: Role, text: String, proposal: OwlEditProposal?) {

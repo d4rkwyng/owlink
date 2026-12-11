@@ -62,6 +62,8 @@ public actor OwlScheduler {
 
     public enum Gate: Sendable, Equatable {
         case fire
+        /// Automatic checks are off in the config: only `checkNow` starts a request.
+        case automaticOff
         case typing(remaining: TimeInterval)
         case throttled(remaining: TimeInterval)
         case inactive
@@ -117,6 +119,8 @@ public actor OwlScheduler {
     /// May this document be sent on its own now? (`AutomaticSend.allowed`.)
     /// Read when a request is about to go out. Not consulted for `checkNow`.
     let sendAllowed: @Sendable (UUID) -> Bool
+    /// Asked by the client with the address it is about to POST to, for an automatic request only (G70-1).
+    let consent: SendGate.Consent?
     /// How many times Quiet has begun (`AutomaticSend.quietEpoch`). A request captures it when it starts.
     let quietEpoch: @Sendable () -> Int
 
@@ -137,6 +141,7 @@ public actor OwlScheduler {
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
                 sendAllowed: @escaping @Sendable (UUID) -> Bool,
                 quietEpoch: @escaping @Sendable () -> Int = { 0 },
+                consent: SendGate.Consent? = nil,
                 deliver: @escaping @Sendable (OwlContext, [OwlHint]) async -> Void) {
         self.provider = provider
         self.config = config
@@ -145,6 +150,7 @@ public actor OwlScheduler {
         self.onOutcome = onOutcome
         self.onStart = onStart
         self.sendAllowed = sendAllowed
+        self.consent = consent
         self.quietEpoch = quietEpoch
         self.deliver = deliver
     }
@@ -198,7 +204,9 @@ public actor OwlScheduler {
     /// now (and any timer armed with it) can be out of date by the time Quiet ends: cancel the
     /// timers and mark each document stale. Nothing automatic sends a stale document; the
     /// context the app re-feeds on Resume (or the next edit) replaces it. A request already
-    /// in flight was sent before Quiet and is left alone.
+    /// in flight is left alone here: it may still be waiting on the server's name lookup, and
+    /// the client asks the gate and the Quiet epoch again right before the POST (`SendGate.mayRetry`),
+    /// so one that has not gone out yet is dropped.
     public func quietBegan() {
         for id in Array(docs.keys) {
             docs[id]?.timer?.cancel()
@@ -327,6 +335,7 @@ public actor OwlScheduler {
         if largeDocuments.contains(id) { return .largeDocument }
         if autoReviewCapped.contains(id) { return .autoReviewCapped }
         guard let doc = docs[id], !doc.stale else { return .unknownDocument }
+        if !config.automatic { return .automaticOff }
         if !HintPrompt.hasEnoughText(doc.context.text) { return .tooShort }
         let now = clock.now
         if !appActive { return .inactive }
@@ -372,7 +381,7 @@ public actor OwlScheduler {
         case .typing(let r), .throttled(let r): arm(id, after: r)
         case .power: arm(id, after: config.minInterval)   // re-check the battery later
         case .needsExplicitLoad: gatedAutomatic += 1
-        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped, .sendNotAllowed: break
+        case .inactive, .alreadyAsked, .busy, .unknownDocument, .largeDocument, .tooShort, .autoReviewCapped, .sendNotAllowed, .automaticOff: break
         }
         return g
     }
@@ -384,7 +393,7 @@ public actor OwlScheduler {
         guard var doc = docs[id], HintPrompt.hasEnoughText(doc.context.text) else { return }
         // The last look before text leaves: Quiet may have begun since the
         // request was queued. Asked-for requests go through.
-        guard userAsked || (sendAllowed(id) && !doc.stale) else { return }
+        guard userAsked || (config.automatic && sendAllowed(id) && !doc.stale) else { return }
         let context = doc.context
         doc.lastFire = clock.now
         doc.askedGeneration = context.editGeneration
@@ -400,12 +409,13 @@ public actor OwlScheduler {
             let epochNow = quietEpoch, began = quietEpoch()
             same = SendGate.Check { epochNow() == began }
         }
-        doc.inflight = SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
+        let consentCheck: SendGate.Consent? = userAsked ? nil : consent
+        doc.inflight = SendGate.$consent.withValue(consentCheck) { SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
                 let result = await Self.race(provider: provider, context: context, clock: clock, timeout: timeout)
                 await self?.finish(context, result)
             }
-        } } }
+        } } } }
         docs[id] = doc
     }
 
