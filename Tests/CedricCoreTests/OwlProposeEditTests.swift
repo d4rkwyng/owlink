@@ -92,6 +92,18 @@ import Testing
         }
     }
 
+    @Test func moreEditRequestsAreOffered() {
+        for q in ["Translate this paragraph to French", "Format this as a table",
+                  "Can you clean up the second paragraph?", "Wrap the lines at 80 columns",
+                  "Number the headings"] {
+            #expect(OwlTools.asksForChange(q), "\(q)")
+        }
+        for q in ["What does format mean here?", "Is this translated correctly?",
+                  "Which numbers are on line 3?"] {
+            #expect(!OwlTools.asksForChange(q), "\(q)")
+        }
+    }
+
     @Test func anEditRequestStaysWithinFiveTools() {
         let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, selection: NSRange(location: 0, length: 7),
                                     fileName: "notes.md", language: "markdown")
