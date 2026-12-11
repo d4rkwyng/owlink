@@ -135,6 +135,9 @@ public enum TextTools {
     }
 
     /// The number a line starts with (after leading whitespace), if any.
+    /// An exponent counts only when e or E is followed by an optional sign
+    /// and at least one digit (`1e3` is 1000). Without that digit the letter
+    /// stays out (`1 elephant`, `2e`, and `2e+` stay 1, 2, and 2).
     static func leadingNumber(_ s: String) -> Double? {
         let t = s.drop { $0 == " " || $0 == "\t" }
         var end = t.startIndex
@@ -146,6 +149,13 @@ public enum TextTools {
             end = t.index(after: end)
         }
         guard seenDigit else { return nil }
+        if end < t.endIndex, t[end] == "e" || t[end] == "E" {
+            var exp = t.index(after: end)
+            if exp < t.endIndex, t[exp] == "+" || t[exp] == "-" { exp = t.index(after: exp) }
+            let digits = exp
+            while exp < t.endIndex, t[exp].isASCII, t[exp].isNumber { exp = t.index(after: exp) }
+            if exp > digits { end = exp }
+        }
         return Double(t[t.startIndex..<end].filter { $0 != "," && $0 != "_" })
     }
 
@@ -164,13 +174,22 @@ public enum TextTools {
 
     /// First letter of every word upper case, the rest lower case; an
     /// apostrophe inside a word ("don't") doesn't start a new word.
+    /// Capital sigma that isn't the first letter, at the end of the word,
+    /// is final sigma (U+03C2). `Character.lowercased()` always writes
+    /// medial sigma (U+03C3).
     static func titleCase(_ s: String) -> String {
         var out = ""
         out.reserveCapacity(s.utf8.count)
         var inWord = false
-        for ch in s {
+        var i = s.startIndex
+        while i < s.endIndex {
+            let ch = s[i]
             if ch.isLetter || ch.isNumber {
-                out += inWord ? ch.lowercased() : ch.uppercased()
+                if inWord, ch == "\u{03A3}", !wordContinues(s, after: i) {
+                    out.append("\u{03C2}")
+                } else {
+                    out += inWord ? ch.lowercased() : ch.uppercased()
+                }
                 inWord = true
             } else if (ch == "'" || ch == "’") && inWord {
                 out.append(ch)
@@ -178,8 +197,18 @@ public enum TextTools {
                 out.append(ch)
                 inWord = false
             }
+            i = s.index(after: i)
         }
         return out
+    }
+
+    /// A letter, a number, or an apostrophe that keeps the same word going
+    /// follows `i`.
+    private static func wordContinues(_ s: String, after i: String.Index) -> Bool {
+        let j = s.index(after: i)
+        guard j < s.endIndex else { return false }
+        let next = s[j]
+        return next.isLetter || next.isNumber || next == "'" || next == "’"
     }
 
     static func xmlPretty(_ text: String) throws -> String {
