@@ -120,14 +120,14 @@ import Testing
         return ok
     }
 
-    /// Waits (at most 2 s) until every cancelled source's cancel handler has run, so the global counters
+    /// Waits (at most 10 s) until every cancelled source's cancel handler has run, so the global counters
     /// are settled. A watch stopped by an earlier test (or earlier in this one) closes its descriptor on a
     /// later main-queue turn; a baseline sampled before that lowers `openDescriptors` by one (flake seen on CI).
     /// Records an issue and returns false if a close never lands; callers stop then.
-    func quiesce() async -> Bool {
+    func quiesce(timeout: TimeInterval = 10) async -> Bool {
         // QUIESCE-BODY
-        if await until(2, record: false, { FileChangeWatch.pendingCloses == 0 }) { return true }
-        Issue.record("quiesce: \(FileChangeWatch.pendingCloses) close(s) never landed within 2 s")
+        if await until(timeout, record: false, { FileChangeWatch.pendingCloses == 0 }) { return true }
+        Issue.record("quiesce: \(FileChangeWatch.pendingCloses) close(s) never landed within \(Int(timeout)) s")
         return false
     }
 
@@ -135,7 +135,7 @@ import Testing
     @Test func quiesceFailsWhenACloseNeverLands() async {
         FileChangeWatch.adjustPendingClosesForTesting(1)   // no source: nothing real is held
         var result = true
-        await withKnownIssue { result = await quiesce() }
+        await withKnownIssue { result = await quiesce(timeout: 0.3) }
         FileChangeWatch.adjustPendingClosesForTesting(-1)
         #expect(!result)
         #expect(FileChangeWatch.pendingCloses == 0)

@@ -389,16 +389,23 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (8 by default).
+/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
 /// It returns as soon as `cond` holds, so the window only matters when a
 /// busy CI runner stalls the work for seconds (2 s ran out in runs
-/// 44451577951, 44453003629).
-func eventually(seconds: Double = 8, _ cond: @Sendable () async -> Bool) async -> Bool {
+/// 44451577951, 44453003629). Use it only for waits that guard completion.
+/// On timeout it records an issue naming the call site and `observed()`,
+/// unless `record` is false (a deliberately bounded best-effort wait whose
+/// caller treats a timeout as a normal outcome).
+func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
+                fileID: String = #fileID, line: Int = #line,
+                _ cond: @Sendable () async -> Bool) async -> Bool {
     for _ in 0..<Int(seconds * 200) {
         if await cond() { return true }
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
-    return await cond()
+    if await cond() { return true }
+    if record { Issue.record("eventually timed out after \(Int(seconds)) s: \(await observed()) [\(fileID):\(line)]") }
+    return false
 }
 
 func context(_ text: String = "let value = items.count + 1", gen: Int = 1, doc: UUID = UUID(),
