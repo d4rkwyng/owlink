@@ -106,14 +106,14 @@ public enum OwlChecks {
 
     /// "12| md.broken-anchor: The link …" per finding, capped at `bytes`
     /// (and `maxFindings`), with a header saying what was checked.
+    /// `onlyLines`: keep the findings on those lines (a selection's or the visible text's), as the header says.
     public static func listing(_ r: Report, bytes: Int = OwlTools.maxOutputBytes, onlyLines: ClosedRange<Int>? = nil) -> String {
         var r = r
-        if let only = onlyLines {
-            // A selection Ask: the findings on the selected lines, nothing about the rest of the file.
-            r.findings = r.findings.filter { only.contains($0.line) }
-            r.whole = false; r.firstLine = only.lowerBound; r.lastLine = only.upperBound
+        if let onlyLines {
+            r.findings = r.findings.filter { onlyLines.contains($0.line) }
+            r.firstLine = onlyLines.lowerBound; r.lastLine = onlyLines.upperBound; r.whole = false
         }
-        var head = r.whole ? "Offline checks of the whole document" : onlyLines != nil ? "Offline checks of lines \(r.firstLine)-\(r.lastLine) (the selection)" : "Offline checks of lines \(r.firstLine)-\(r.lastLine) (the file is too long to check whole)"
+        var head = onlyLines != nil ? "Offline checks of lines \(r.firstLine)-\(r.lastLine) (the part you asked about)" : r.whole ? "Offline checks of the whole document" : "Offline checks of lines \(r.firstLine)-\(r.lastLine) (the file is too long to check whole)"
         if r.findings.isEmpty { return head + ": no problems found." }
         head += ": \(r.findings.count) finding\(r.findings.count == 1 ? "" : "s") (line| rule: message)"
         var lines = [head]

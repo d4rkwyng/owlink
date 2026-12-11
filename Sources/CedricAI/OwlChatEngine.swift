@@ -340,8 +340,11 @@ public struct OwlChatRequest: Sendable {
                                          "will", "would", "should", "could", "its", "it's", "than", "then", "them", "they", "count", "number"]
 
     public func digest(budget: Int) -> Digest? {
-        // A selection Ask shows what the chip says and nothing else: no outline, no matching lines from the rest of the file.
-        guard reviewPartHeader == nil, !useTools, action == nil, context.scope != .selection, contextIsPartial, budget >= 300 else { return nil }
+        guard reviewPartHeader == nil, !useTools, action == nil, contextIsPartial, budget >= 300 else { return nil }
+        // Only a whole-document Ask gets a digest. A selection or the visible text sends just what the chip says
+        // (no outline of the rest, no matching lines from outside it): the digest sends text, and even a trimmed
+        // selection still promises only part of the selection, so there is no exception for a truncated one.
+        if context.scope != .wholeDocument { return nil }
         let s = snapshot
         var parts: [String] = []
         var lines = IndexSet()
@@ -391,8 +394,9 @@ public struct OwlChatRequest: Sendable {
     /// within `budget` UTF-16 units; nil otherwise (or no room).
     public func checks(budget: Int) -> String? {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
-        let lines: ClosedRange<Int>? = context.scope == .selection ? context.firstLine...max(context.firstLine, context.lastLine) : nil
-        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80), onlyLines: lines)
+        // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
+        let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
+        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80), onlyLines: bounded)
         return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
     }
 
@@ -590,7 +594,7 @@ public struct OwlChatOutcome: Sendable, Equatable {
 
     /// The line an answer ends with when `secretsHidden`.
     public static var secretHiddenNote: String {
-        String(localized: "Text that looks like a token or key was hidden: [secret-N] stands for it.")
+        String(localized: "Some text that looks like a token or key was replaced with [secret-N]. This only catches common formats; other secrets may still be sent.")
     }
 
     /// The model's own words: `answer` without the coverage note.

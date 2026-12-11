@@ -19,6 +19,19 @@ import Testing
         var value: T { get { lock.lock(); defer { lock.unlock() }; return v } set { lock.lock(); v = newValue; lock.unlock() } }
     }
 
+    /// The text a tail's events add up to: a reset replaces, an append adds.
+    static func text(_ events: [FileTail.Event]) -> String {
+        var t = ""
+        for e in events {
+            switch e {
+            case .reset(let s): t = s
+            case .appended(let s): t += s
+            default: break
+            }
+        }
+        return t
+    }
+
     // MARK: astra-590: Stop Follow waited for a reset read
     //
     // The blocked reader waits on a semaphore the TEST holds (timed, 5 s, so a
@@ -67,9 +80,14 @@ import Testing
         Thread.sleep(forTimeInterval: 0.1)
         try "x\n".write(to: url, atomically: false, encoding: .utf8)
         tail.poll()
-        for _ in 0..<100 where events.value.isEmpty { Thread.sleep(forTimeInterval: 0.02) }
+        // write(atomically: false) truncates, then writes. The tail can see the empty file
+        // first (reset("")) and then "x\n" as an append, so wait (bounded) for the combined
+        // text, not the first event (flake-16).
+        for _ in 0..<250 where Self.text(events.value) != "x\n" { Thread.sleep(forTimeInterval: 0.02) }
         tail.stop()
-        #expect(events.value == [.reset("x\n")], "\(events.value)")
+        let seen = events.value
+        #expect(Self.text(seen) == "x\n", "\(seen)")
+        #expect(seen.contains { if case .reset = $0 { return true } else { return false } }, "a reset was delivered without stop: \(seen)")
         #expect(!tail.isWatching)
     }
     #endif

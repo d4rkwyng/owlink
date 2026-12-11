@@ -30,6 +30,13 @@ import CedricCore
         return OwlChatRequest(question: q, action: action, context: ctx, snapshot: s, useTools: useTools, prose: true)
     }
 
+    /// The whole document trimmed to the budget (lines 1-N shown): the one scope that still gets a digest.
+    static func trimmedWhole(_ q: String = "How many games per system?") -> OwlChatRequest {
+        let s = snap()
+        let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: 600)!
+        return OwlChatRequest(question: q, action: nil, context: ctx, snapshot: s, useTools: false, prose: true)
+    }
+
     /// Records what it was offered and its prompt, makes `call` once if offered tools, then answers.
     final class Probe: OwlChatEngine, @unchecked Sendable {
         var title: String { "probe" }; var scoreKey: String { "probe" }; var contextBudget: Int { 5_000 }
@@ -84,13 +91,16 @@ import CedricCore
     @Test func ungatedRunnerSendsTheDigestAndSaysCoverageFirst() async throws {
         let probe = Probe()
         let events = TextBuffer()
-        let o = try await OwlChatRunner.run(Self.request("How many games for Genesis?"), engine: probe) { e in if case .text(let t) = e { events.append(t) } }
+        let r = Self.trimmedWhole("How many games for Genesis?")
+        let last = r.context.lastLine
+        #expect(r.context.scope == .wholeDocument && r.context.truncated && last < 119)
+        let o = try await OwlChatRunner.run(r, engine: probe) { e in if case .text(let t) = e { events.append(t) } }
         #expect(probe.offered == [[]])
         #expect(probe.system.contains("count from the outline"))
         #expect(probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT") && probe.user.contains("124| ## Genesis"))
         #expect(probe.user.hasSuffix("How many games for Genesis?"))
-        // Shown 1-20; the digest showed 119-129 and the outline.
-        let note = "I can see lines 1–20 and 119–129 of 184, plus the outline and counts of the whole file."
+        // Shown 1-last; the digest showed 119-129 and the outline.
+        let note = "I can see lines 1–\(last) and 119–129 of 184, plus the outline and counts of the whole file."
         #expect(o.answer == note + "\n\nEach has 60.")
         #expect(events.value == o.answer)
         #expect(o.coverageNote == note && o.modelAnswer == "Each has 60.")
@@ -324,7 +334,7 @@ import CedricCore
     /// The small model's digest: the outline with counts, and the
     /// section matching the question's words, inside the budget.
     @Test func digestGivesTheOutlineAndTheMatchingSection() {
-        let d = Self.request("What is in the Genesis section?").digest(budget: 2_000)!
+        let d = Self.trimmedWhole("What is in the Genesis section?").digest(budget: 2_000)!
         #expect(d.hasOutline)
         #expect(d.text.contains("OUTLINE OF THE WHOLE DOCUMENT (184 lines"))
         #expect(d.text.contains("Total in all 184 lines: 180 list items, 0 table rows"))
@@ -334,10 +344,130 @@ import CedricCore
         #expect(d.text.contains("124| ## Genesis"))
         #expect((d.text as NSString).length <= 2_000)
         // Tight budget: no room, no digest parts that don't fit.
-        #expect(Self.request().digest(budget: 100) == nil)
+        #expect(Self.trimmedWhole().digest(budget: 100) == nil)
         // A gated model and a quick action get none (tools / their scope).
         #expect(Self.request(useTools: true).digest(budget: 2_000) == nil)
         #expect(Self.request("Explain", action: .explain).digest(budget: 2_000) == nil)
+    }
+
+    /// A snapshot with lines `first...last` selected (the whole lines).
+    static func selecting(lines first: Int, _ last: Int) -> OwlDocumentSnapshot {
+        let ns = doc as NSString
+        var start = 0
+        for _ in 1..<first { start = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0))) }
+        var end = start
+        for _ in first...last { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+        return OwlDocumentSnapshot(text: doc, generation: 1, selection: NSRange(location: start, length: max(0, end - start - 1)),
+                                   visible: NSRange(location: 0, length: 40), fileName: "games.md", language: "markdown")
+    }
+    static func selectionRequest(_ q: String, lines first: Int, _ last: Int, budget: Int = 5_000) -> OwlChatRequest {
+        let s = selecting(lines: first, last)
+        let ctx = OwlChatContext.build(s, scope: .selection, budget: budget)!
+        return OwlChatRequest(question: q, action: nil, context: ctx, snapshot: s, useTools: false, prose: true)
+    }
+
+    /// astra-849: a selection Ask on a model without tools sent the whole document's outline and the best
+    /// matching lines from outside the selection, while the chip said "Selection (1 line)".
+    @Test func selectionAskWithNoToolsSendsNothingFromOutsideTheSelection() async throws {
+        let r = Self.selectionRequest("How many games for Genesis?", lines: 10, 10)
+        #expect(r.context.label == "Selection (1 line)" && !r.context.truncated)
+        #expect(r.digest(budget: 2_000) == nil)
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
+        let probe = Probe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        #expect(probe.offered == [[]])
+        #expect(probe.user.contains("10| - NES game 8"))
+        #expect(!probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(!probe.user.contains("WHICH MATCH"))
+        #expect(!probe.user.contains("124| ## Genesis"))
+        #expect(!probe.system.contains("count from the outline"))
+    }
+
+    /// Guard: a whole-document Ask trimmed to fit still gets the digest.
+    @Test func trimmedWholeDocumentAskStillGetsTheDigest() {
+        let s = Self.snap()
+        let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: 600)!
+        #expect(ctx.truncated)
+        let r = OwlChatRequest(question: "How many games for Genesis?", action: nil, context: ctx, snapshot: s, useTools: false, prose: true)
+        let d = r.digest(budget: 2_000)
+        #expect(d?.hasOutline == true)
+        #expect(d?.text.contains("WHICH MATCH") == true && d?.text.contains("124| ## Genesis") == true)
+    }
+
+    /// A selection trimmed to the budget also sends nothing from outside it: the digest sends text, and
+    /// a trimmed selection still promises only part of the selection.
+    @Test func truncatedSelectionAskWithNoToolsGetsNoDigest() async throws {
+        let r = Self.selectionRequest("How many games for Genesis?", lines: 3, 100, budget: 400)
+        #expect(r.context.scope == .selection && r.context.truncated)
+        #expect(r.digest(budget: 2_000) == nil)
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
+        let probe = Probe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        #expect(probe.offered == [[]])
+        #expect(probe.user.contains("3| - NES game 1"))
+        #expect(!probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(!probe.user.contains("WHICH MATCH"))
+        #expect(!probe.user.contains("124| ## Genesis"))
+    }
+
+    /// K2 (g74): a no-tools Ask on the visible text sends nothing from outside the window either.
+    @Test func visibleTextAskWithNoToolsSendsNothingFromOutsideTheWindow() async throws {
+        let r = Self.request("How many games for Genesis?")
+        #expect(r.context.scope == .visible && r.contextIsPartial)
+        #expect(r.digest(budget: 2_000) == nil)
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
+        let probe = Probe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        #expect(probe.offered == [[]])
+        #expect(probe.user.contains("1| # Games"))
+        #expect(!probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(!probe.user.contains("WHICH MATCH"))
+        #expect(!probe.user.contains("124| ## Genesis"))
+    }
+
+    // MARK: K1 (g74): the offline-check list is bounded to the scope
+
+    static let notes = "# Notes\n\nSee [setup](#setpu) for details.\n\n### Deep\n\nText here.\n\n## Setup\n\nMore text.\n"
+    static func notesRequest(scope: OwlChatScope, selectLine7: Bool = true) -> OwlChatRequest {
+        let ns = notes as NSString
+        func issue(_ w: String, _ d: String) -> GrammarIssue {
+            GrammarIssue(range: ns.range(of: w), original: w, description: d, corrections: [])
+        }
+        let sel = selectLine7 ? ns.range(of: "Text here.") : NSRange(location: 0, length: 0)
+        let s = OwlDocumentSnapshot(text: notes, generation: 1, selection: sel, visible: ns.range(of: "Text here."),
+                                    fileName: "notes.md", language: "markdown",
+                                    grammar: [issue("Text here", "INSIDE-GRAMMAR"), issue("More text", "OUTSIDE-GRAMMAR")])
+        let ctx = OwlChatContext.build(s, scope: scope, budget: 5_000)!
+        return OwlChatRequest(question: "Any problems here?", action: nil, context: ctx, snapshot: s, useTools: false, prose: true)
+    }
+
+    @Test func problemsQuestionOnASelectionCarriesNoFindingFromOutsideIt() async throws {
+        let r = Self.notesRequest(scope: .selection)
+        #expect(r.context.firstLine == 7 && r.context.lastLine == 7)
+        let list = try #require(r.checks(budget: 1_000))
+        #expect(list.contains("INSIDE-GRAMMAR"))
+        #expect(!list.contains("OUTSIDE-GRAMMAR") && !list.contains("More text"))
+        #expect(!list.contains("md.broken-anchor") && !list.contains("md.heading-skip"))
+        let probe = Probe()
+        _ = try await OwlChatRunner.run(r, engine: probe) { _ in }
+        #expect(probe.user.contains("INSIDE-GRAMMAR"))
+        #expect(!probe.user.contains("OUTSIDE-GRAMMAR") && !probe.user.contains("More text"))
+        #expect(!probe.user.contains("md.broken-anchor"))
+    }
+
+    @Test func problemsQuestionOnTheVisibleTextIsBoundedToTheWindowToo() throws {
+        let r = Self.notesRequest(scope: .visible)
+        let list = try #require(r.checks(budget: 1_000))
+        #expect(list.contains("INSIDE-GRAMMAR") && !list.contains("OUTSIDE-GRAMMAR") && !list.contains("md.broken-anchor"))
+    }
+
+    /// Guard: the whole document's list is unchanged.
+    @Test func problemsQuestionOnTheWholeDocumentKeepsEveryFinding() throws {
+        let r = Self.notesRequest(scope: .wholeDocument)
+        let list = try #require(r.checks(budget: 1_000))
+        #expect(list.contains(OwlChecks.listing(OwlChecks.run(r.snapshot), bytes: 900)))
+        #expect(list.contains("INSIDE-GRAMMAR") && list.contains("OUTSIDE-GRAMMAR"))
+        #expect(list.contains("3| md.broken-anchor") && list.contains("5| md.heading-skip"))
     }
 
     @Test func wholeDocumentAnswerHasNoNote() async throws {
