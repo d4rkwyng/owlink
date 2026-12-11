@@ -149,12 +149,65 @@ public enum TextTools {
         return Double(t[t.startIndex..<end].filter { $0 != "," && $0 != "_" })
     }
 
+    /// Digits of a plain leading integer, leading zeros removed. Empty
+    /// `digits` is zero; its sign is ignored so "-0" ties with "0".
+    private struct PlainInteger {
+        var negative: Bool
+        var digits: String
+    }
+
+    /// Optional sign, then digits with "," or "_" separators, and no ".".
+    /// `nil` when the leading number is missing or has a decimal point, so
+    /// those lines keep Double order.
+    private static func plainInteger(_ s: String) -> PlainInteger? {
+        let t = s.drop { $0 == " " || $0 == "\t" }
+        var i = t.startIndex
+        var negative = false
+        if i < t.endIndex, t[i] == "-" || t[i] == "+" {
+            negative = t[i] == "-"
+            i = t.index(after: i)
+        }
+        let start = i
+        var seenDigit = false
+        while i < t.endIndex {
+            let c = t[i]
+            if c.isASCII, c.isNumber { seenDigit = true }
+            else if c == "," || c == "_" { }
+            else { break }
+            i = t.index(after: i)
+        }
+        guard seenDigit, i == t.endIndex || t[i] != "." else { return nil }
+        let digits = t[start..<i].filter { $0 != "," && $0 != "_" }.drop { $0 == "0" }
+        return PlainInteger(negative: negative, digits: String(digits))
+    }
+
+    /// `true` when `a` is strictly less than `b`. `nil` when they are equal.
+    private static func plainIntegerLess(_ a: PlainInteger, _ b: PlainInteger) -> Bool? {
+        if a.digits.isEmpty && b.digits.isEmpty { return nil }
+        if a.negative != b.negative { return a.negative }
+        if a.digits.count != b.digits.count {
+            let aShorter = a.digits.count < b.digits.count
+            return a.negative ? !aShorter : aShorter
+        }
+        if a.digits == b.digits { return nil }
+        let aLexLess = a.digits < b.digits
+        return a.negative ? !aLexLess : aLexLess
+    }
+
     /// Lines with a leading number first, by value; then the rest, as they were.
+    /// Two plain integers compare by sign, then by digit length, then
+    /// lexicographically, so a value past 2^53 does not collapse to a Double.
+    /// A decimal, or an integer next to one, still uses Double.
     static func sortNumeric(_ lines: [String]) -> [String] {
-        let keyed = lines.enumerated().map { ($0.offset, $0.element, leadingNumber($0.element)) }
+        let keyed = lines.enumerated().map { ($0.offset, $0.element, leadingNumber($0.element), plainInteger($0.element)) }
         return keyed.sorted { a, b in
             switch (a.2, b.2) {
-            case let (x?, y?): return x != y ? x < y : a.0 < b.0
+            case let (x?, y?):
+                if let ia = a.3, let ib = b.3 {
+                    if let less = plainIntegerLess(ia, ib) { return less }
+                    return a.0 < b.0
+                }
+                return x != y ? x < y : a.0 < b.0
             case (.some, .none): return true
             case (.none, .some): return false
             case (.none, .none): return a.0 < b.0
