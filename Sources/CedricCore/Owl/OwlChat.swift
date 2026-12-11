@@ -585,7 +585,8 @@ public struct OwlEditProposal: Sendable, Equatable {
     }
 
     /// Where `needle` occurs in `text` (overlapping matches count), at most
-    /// `limit` of them: two are enough to know it isn't unique.
+    /// `limit` of them: two are enough to know it isn't unique. A hit that
+    /// splits a grapheme cluster does not count, and the search keeps going.
     public static func occurrences(of needle: String, in text: NSString, limit: Int = 2) -> [NSRange] {
         let n = (needle as NSString).length
         guard n > 0, n <= text.length else { return [] }
@@ -594,7 +595,11 @@ public struct OwlEditProposal: Sendable, Equatable {
         while out.count < limit, at + n <= text.length {
             let r = text.range(of: needle, options: .literal, range: NSRange(location: at, length: text.length - at))
             if r.location == NSNotFound { break }
-            out.append(r)
+            // `.literal` can land inside a composed character (e + U+0301).
+            // Count the hit only when it already sits on grapheme boundaries.
+            if text.rangeOfComposedCharacterSequences(for: r) == r {
+                out.append(r)
+            }
             at = r.location + 1
         }
         return out
