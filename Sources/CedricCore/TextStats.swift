@@ -28,7 +28,8 @@ public enum TextStats {
     /// Words:
     /// - A word is a run of letters, digits, marks and "_"
     ///   (Occurrences.isWordUnit) holding at least one letter or digit, so
-    ///   "don't" is two, "snake_case" one and "___" none.
+    ///   "don't" is two, "snake_case" one and "___" none. U+200C ZWNJ
+    ///   continues a word and never starts one.
     /// - Han ideographs and kana are one word each (Chinese and Japanese
     ///   don't put spaces between words; this is how word processors count
     ///   them). Hangul is written with spaces and counts like Latin.
@@ -138,6 +139,9 @@ public enum TextStats {
         case .connectorPunctuation:
             return .mark   // "_" and its wide forms join a word, as in ASCII
         default:
+            // U+200C ZWNJ is Cf. Inside a word it continues the word (a Persian
+            // plural such as کتاب‌ها is one) and never starts or counts one.
+            if v == 0x200C { return .mark }
             return .other
         }
     }
