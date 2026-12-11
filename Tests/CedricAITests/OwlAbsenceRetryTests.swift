@@ -219,6 +219,39 @@ import CedricCore
         #expect(!prompt.contains("32| Our policy"))
     }
 
+    /// cedric-use-07: a docker-compose file, 24 lines; `db:` block on lines 14-20, its image on line 15.
+    static let composeDoc: String = {
+        var s = "version: \"3.9\"\n# Stack for the demo app.\n# Edit with care.\nservices:\n  api:\n    build: ./api\n    ports:\n      - \"8080:80\"\n"
+        s += "    image: example/api:4.2\n    restart: always\n    depends_on:\n      - db\n    environment:\n"
+        s += "      LOG: info\n  db:\n    image: postgres:16\n    restart: always\n    volumes:\n      - data:/var/lib/postgresql/data\n"
+        s += "    environment:\n      POSTGRES_USER: demo\nvolumes:\n  data: {}\n"
+        return s
+    }()
+
+    /// Guard (cedric-use-07, privacy): a selection Ask whose answer claims absence never runs the block lookup;
+    /// no message the engine receives holds a line outside the selection (the db block is outside it).
+    @Test func aSelectionAskNeverLooksUpTheBlockOutsideTheSelection() async throws {
+        let doc = Self.composeDoc as NSString
+        let start = doc.range(of: "  api:").location
+        let sel = NSRange(location: start, length: NSMaxRange(doc.range(of: "      LOG: info\n")) - start)
+        let s = OwlDocumentSnapshot(text: Self.composeDoc, generation: 1, selection: sel,
+                                    visible: NSRange(location: 0, length: doc.length), fileName: "compose.yml", language: "yaml")
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let said = "The selection does not mention the db service or its image."
+        #expect(OwlAbsence.claimsAbsence(said, question: "Which image does the db service use?"))
+        let engine = Scripted(first: said, second: "The db service uses postgres:16 (line 16).")
+        let r = OwlChatRequest(question: "Which image does the db service use?", context: ctx, snapshot: s, useTools: true, prose: true)
+        #expect(!r.tools.contains(.searchDocument))
+        let out = try await OwlChatRunner.run(r, engine: engine) { _ in }
+        #expect(engine.turns.count == 1)
+        #expect(!out.absenceRetried)
+        #expect(out.modelAnswer == said)
+        let all = engine.turns.flatMap { $0 }.map { "\($0)" }.joined(separator: "\n")
+        #expect(all.contains("example/api:4.2"))
+        #expect(!all.contains("postgres:16") && !all.contains("POSTGRES_USER") && !all.contains("  db:"))
+        #expect(!engine.offered.joined().contains("search_document"))
+    }
+
     @Test func aHitOutsideTheShownLinesGetsOneRetryWithoutTools() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")
         let events = Locked<[OwlChatEvent]>([])
