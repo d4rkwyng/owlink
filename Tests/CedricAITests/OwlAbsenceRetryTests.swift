@@ -256,6 +256,30 @@ import CedricCore
         #expect(e2.turns.count == 1 && !o2.absenceRetried)
     }
 
+    /// Guard (cedric-use-07, privacy): a selection Ask whose answer claims absence never runs the block lookup;
+    /// no message the engine receives holds a line outside the selection (the db block is outside it).
+    @Test func aSelectionAskNeverLooksUpTheBlockOutsideTheSelection() async throws {
+        let doc = Self.composeDoc as NSString
+        let start = doc.range(of: "  api:").location
+        let sel = NSRange(location: start, length: NSMaxRange(doc.range(of: "      LOG: info\n")) - start)
+        let s = OwlDocumentSnapshot(text: Self.composeDoc, generation: 1, selection: sel,
+                                    visible: NSRange(location: 0, length: doc.length), fileName: "compose.yml", language: "yaml")
+        let ctx = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let said = "The selection does not mention the db service or its image."
+        #expect(OwlAbsence.claimsAbsence(said, question: "Which image does the db service use?"))
+        let engine = Scripted(first: said, second: "The db service uses postgres:16 (line 16).")
+        let r = OwlChatRequest(question: "Which image does the db service use?", context: ctx, snapshot: s, useTools: true, prose: true)
+        #expect(!r.tools.contains(.searchDocument))
+        let out = try await OwlChatRunner.run(r, engine: engine) { _ in }
+        #expect(engine.turns.count == 1)
+        #expect(!out.absenceRetried)
+        #expect(out.modelAnswer == said)
+        let all = engine.turns.flatMap { $0 }.map { "\($0)" }.joined(separator: "\n")
+        #expect(all.contains("example/api:4.2"))
+        #expect(!all.contains("postgres:16") && !all.contains("POSTGRES_USER") && !all.contains("  db:"))
+        #expect(!engine.offered.joined().contains("search_document"))
+    }
+
     @Test func aHitOutsideTheShownLinesGetsOneRetryWithoutTools() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")
         let events = Locked<[OwlChatEvent]>([])
