@@ -135,6 +135,9 @@ public enum TextTools {
     }
 
     /// The number a line starts with (after leading whitespace), if any.
+    /// An exponent counts only when e or E is followed by an optional sign
+    /// and at least one digit (`1e3` is 1000). Without that digit the letter
+    /// stays out (`1 elephant`, `2e`, and `2e+` stay 1, 2, and 2).
     static func leadingNumber(_ s: String) -> Double? {
         let t = s.drop { $0 == " " || $0 == "\t" }
         var end = t.startIndex
@@ -146,6 +149,13 @@ public enum TextTools {
             end = t.index(after: end)
         }
         guard seenDigit else { return nil }
+        if end < t.endIndex, t[end] == "e" || t[end] == "E" {
+            var exp = t.index(after: end)
+            if exp < t.endIndex, t[exp] == "+" || t[exp] == "-" { exp = t.index(after: exp) }
+            let digits = exp
+            while exp < t.endIndex, t[exp].isASCII, t[exp].isNumber { exp = t.index(after: exp) }
+            if exp > digits { end = exp }
+        }
         return Double(t[t.startIndex..<end].filter { $0 != "," && $0 != "_" })
     }
 
