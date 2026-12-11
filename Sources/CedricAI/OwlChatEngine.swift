@@ -183,8 +183,7 @@ public final class OwlToolbox: @unchecked Sendable {
             if inside {
                 // Apply later finds this text again by search; it must stay inside the same selected text.
                 var q = p
-                q.scopeText = (snapshot.text as NSString).substring(with: box)
-                q.scopeRange = box
+                q.confine(to: box, in: snapshot.text as NSString)
                 r.proposal = q
             } else {
                 r = OwlToolResult(text: "error: find must be text inside the selection",

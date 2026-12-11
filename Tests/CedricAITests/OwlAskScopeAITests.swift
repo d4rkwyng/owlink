@@ -311,6 +311,49 @@ import CedricCore
         #expect(state == .stale, "Apply would have landed outside the selection: \(state)")
     }
 
+    static let selectedText = "- NES game 3\n- NES game 4\n- NES game 5"
+
+    /// Where the selection's proposal applies in `text` (generation 2), by the card's state and by the cards' refresh.
+    private func applies(_ p: OwlEditProposal, _ text: String) -> (state: NSRange?, refresh: NSRange?) {
+        var a: NSRange?, b: NSRange?
+        if case .ready(let r) = p.state(text: text as NSString, generation: 2) { a = r }
+        let states = OwlEditProposal.refresh([p], text: text as NSString, generation: 2, readOnly: false).states
+        if case .ready(let r) = states.first { b = r }
+        return (a, b)
+    }
+
+    /// Copilot r6-land F3: the user edited inside the selection, and one identical copy of the selected text is
+    /// elsewhere (below it). Apply must not edit the copy.
+    @Test func editedSelectionWithACopyBelowDoesNotApplyToTheCopy() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        let typed = Self.doc.replacingOccurrences(of: "- NES game 3\n", with: "- NES game three\n") + Self.selectedText + "\n"
+        let copy = (typed as NSString).range(of: Self.selectedText)
+        #expect(copy.location != NSNotFound)
+        let at = applies(p, typed)
+        #expect(at.state == nil, "Apply would edit the copy outside the selection at \(String(describing: at.state))")
+        #expect(at.refresh == nil, "the card would offer Apply on the copy outside the selection at \(String(describing: at.refresh))")
+    }
+
+    /// The same with the copy above the selection.
+    @Test func editedSelectionWithACopyAboveDoesNotApplyToTheCopy() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        let edited = Self.doc.replacingOccurrences(of: "- NES game 5\n", with: "- NES game five\n")
+        let typed = edited.replacingOccurrences(of: "# Games\n", with: "# Games\n" + Self.selectedText + "\n")
+        let at = applies(p, typed)
+        #expect(at.state == nil, "Apply would edit the copy above the selection at \(String(describing: at.state))")
+        #expect(at.refresh == nil, "the card would offer Apply on the copy above the selection")
+    }
+
+    /// GUARD: typing below the selection leaves it in place; Apply still lands inside it.
+    @Test func selectionProposalStillAppliesAfterTypingBelowTheSelection() async throws {
+        let p = try await selectionProposal(find: "- NES game 4\n")
+        let typed = Self.doc + "- one more line\n"
+        let at = applies(p, typed)
+        let expected = (Self.doc as NSString).range(of: "- NES game 4\n")
+        #expect(at.state == expected)
+        #expect(at.refresh == expected)
+    }
+
     /// The card (Mac and iOS) reads `staleText`: a selection proposal says its own thing, others keep the old wording.
     @Test func staleCardWordingForASelectionProposal() async throws {
         let p = try await selectionProposal(find: "- NES game 4\n")

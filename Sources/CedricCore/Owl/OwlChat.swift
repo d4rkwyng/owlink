@@ -500,6 +500,26 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// only inside where that text is now (never elsewhere); nil for the other scopes.
     public var scopeText: String?
     public var scopeRange: NSRange?
+    /// Hashes of the text before and after `scopeRange` when it was proposed: the selected text found again after an
+    /// edit counts only where it moved with everything above it (typing below) or below it (typing above), never a
+    /// copy of it elsewhere when the selection itself was edited (`textHits`).
+    public var scopeHead: Int?
+    public var scopeTail: Int?
+
+    /// Confines the proposal to the characters `box` of `text`, the selection it was proposed in.
+    public mutating func confine(to box: NSRange, in text: NSString) {
+        scopeText = text.substring(with: box)
+        scopeRange = box
+        scopeHead = Self.sideHash(text, NSRange(location: 0, length: box.location))
+        scopeTail = Self.sideHash(text, NSRange(location: NSMaxRange(box), length: text.length - NSMaxRange(box)))
+    }
+
+    static func sideHash(_ text: NSString, _ r: NSRange) -> Int {
+        var h = Hasher()
+        h.combine(r.length)
+        h.combine(text.substring(with: r))
+        return h.finalize()
+    }
 
     public init(range: NSRange, original: String, replacement: String, reason: String,
                 firstLine: Int, lastLine: Int, generation: Int, anchor: Anchor = .lines) {
@@ -541,8 +561,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         guard replacement != original else { return nil }
         var p = OwlEditProposal(range: r, original: original, replacement: replacement, reason: reason,
                                 firstLine: span.first, lastLine: span.last, generation: s.generation)
-        p.scopeText = original
-        p.scopeRange = r
+        p.confine(to: r, in: s.text as NSString)
         return p
     }
 
@@ -691,12 +710,18 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     /// Where `original` is in the live text (at most two hits). A selection proposal looks only inside the
     /// selected text, found again (once) when the document has changed; none when that text is gone or repeated.
+    /// Found again counts only where the selection moved to: everything before it unchanged (typing below it) or
+    /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
+    /// never taken for it: that is stale.
     public func textHits(in text: NSString, generation: Int) -> [NSRange] {
         guard let scopeText, let scopeRange else { return Self.occurrences(of: original, in: text) }
         var window = scopeRange
         if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
             let found = Self.occurrences(of: scopeText, in: text)
-            guard found.count == 1, let w = found.first else { return [] }
+            guard found.count == 1, let w = found.first, let scopeHead, let scopeTail else { return [] }
+            let head = NSRange(location: 0, length: w.location)
+            let tail = NSRange(location: NSMaxRange(w), length: text.length - NSMaxRange(w))
+            guard Self.sideHash(text, head) == scopeHead || Self.sideHash(text, tail) == scopeTail else { return [] }
             window = w
         }
         let inside = text.substring(with: window) as NSString
