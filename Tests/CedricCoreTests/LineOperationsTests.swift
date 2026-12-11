@@ -101,4 +101,42 @@ import Testing
         #expect(h == "<!-- <p>hi</p>\n<p>there</p> -->")
         #expect(apply(LineOperations.toggleComment(r(0, (h as NSString).length), in: h as NSString, syntax: Language.html.commentSyntax), h) == html)
     }
+
+    @Test func toggleBlockCommentsPreservesUnicodeSpaces() {
+        let css = Language.css.commentSyntax
+        let nbsp = "\u{A0}"
+        // NBSP is content, so it stays inside the markers and a second toggle restores it.
+        let lead = "\(nbsp)\(nbsp)a { color: red; }\n"
+        let leadOn = apply(LineOperations.toggleComment(r(0), in: lead as NSString, syntax: css), lead)
+        #expect(leadOn == "/* \(nbsp)\(nbsp)a { color: red; } */\n")
+        #expect(apply(LineOperations.toggleComment(r(0), in: leadOn as NSString, syntax: css), leadOn) == lead)
+        let trail = "a { color: red; }\(nbsp)\(nbsp)\n"
+        let trailOn = apply(LineOperations.toggleComment(r(0), in: trail as NSString, syntax: css), trail)
+        #expect(trailOn == "/* a { color: red; }\(nbsp)\(nbsp) */\n")
+        #expect(apply(LineOperations.toggleComment(r(0), in: trailOn as NSString, syntax: css), trailOn) == trail)
+        // Other Unicode spaces (em space, ideographic space) are content too.
+        let other = "\u{2003}a { color: red; }\u{3000}"
+        let otherOn = apply(LineOperations.toggleComment(r(0), in: other as NSString, syntax: css), other)
+        #expect(otherOn == "/* \u{2003}a { color: red; }\u{3000} */")
+        #expect(apply(LineOperations.toggleComment(r(0), in: otherOn as NSString, syntax: css), otherOn) == other)
+
+        // Space-indented CSS and HTML keep the same text.
+        let spaced = "  a { color: red; }\n"
+        let spacedOn = LineOperations.toggleComment(r(4), in: spaced as NSString, syntax: css)
+        let spacedCommented = apply(spacedOn, spaced)
+        #expect(spacedCommented == "  /* a { color: red; } */\n")
+        #expect(apply(LineOperations.toggleComment(r(4), in: spacedCommented as NSString, syntax: css), spacedCommented) == spaced)
+        let html = "<p>hi</p>\n<p>there</p>"
+        let h = apply(LineOperations.toggleComment(r(0, 22), in: html as NSString, syntax: Language.html.commentSyntax), html)
+        #expect(h == "<!-- <p>hi</p>\n<p>there</p> -->")
+        #expect(apply(LineOperations.toggleComment(r(0, (h as NSString).length), in: h as NSString, syntax: Language.html.commentSyntax), h) == html)
+        // Spaces and tabs alone are still blank.
+        #expect(LineOperations.toggleComment(r(0), in: "   \t  " as NSString, syntax: css) == nil)
+        #expect(LineOperations.toggleComment(r(0), in: "\t\t\n" as NSString, syntax: css) == nil)
+        // A tab indent stays a tab, outside the markers.
+        let tabbed = "\ta { color: red; }"
+        let tabOn = apply(LineOperations.toggleComment(r(0), in: tabbed as NSString, syntax: css), tabbed)
+        #expect(tabOn == "\t/* a { color: red; } */")
+        #expect(apply(LineOperations.toggleComment(r(0), in: tabOn as NSString, syntax: css), tabOn) == tabbed)
+    }
 }
