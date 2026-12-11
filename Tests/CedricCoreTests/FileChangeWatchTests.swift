@@ -60,9 +60,13 @@ import Testing
     }
 
     /// The open finishes off the main thread a moment after `init`.
-    func untilArmed(_ w: FileChangeWatch, timeout: TimeInterval = 3) async {
+    /// Waits up to 10 s (a loaded CI runner stalled this for 3 s); records an issue with what it saw if it never arms.
+    func untilArmed(_ w: FileChangeWatch, timeout: TimeInterval = 10) async {
         let end = Date().addingTimeInterval(timeout)
         while !w.isArmed && Date() < end { await wait(0.01) }
+        if !w.isArmed {
+            Issue.record("untilArmed timed out after \(Int(timeout)) s: isArmed=\(w.isArmed) openDescriptors=\(FileChangeWatch.openDescriptors) liveWatches=\(FileChangeWatch.liveWatches) pendingCloses=\(FileChangeWatch.pendingCloses)")
+        }
     }
 
     func append(_ u: URL, _ s: String) throws {
@@ -104,10 +108,16 @@ import Testing
     /// Polls (on the main actor, so the watch's timers run) until `condition` holds or `timeout` passes.
     /// Wall-clock sleeps proved too tight on a loaded runner (flake-02): the re-arm backs off to 2 s
     /// while the file is missing, so how soon a re-created file is noticed depends on when it came back.
-    func until(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
+    /// Only for conditions that guard completion (never a negative check). On timeout it records an issue with the
+    /// global counters, unless `record` is false (the caller reports it itself).
+    func until(_ timeout: TimeInterval = 10, record: Bool = true, _ condition: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while !condition() && Date() < end { await wait(0.01) }
-        return condition()
+        let ok = condition()
+        if !ok && record {
+            Issue.record("until timed out after \(Int(timeout)) s: openDescriptors=\(FileChangeWatch.openDescriptors) liveWatches=\(FileChangeWatch.liveWatches) pendingCloses=\(FileChangeWatch.pendingCloses)")
+        }
+        return ok
     }
 
     /// Waits (at most 2 s) until every cancelled source's cancel handler has run, so the global counters
@@ -116,7 +126,7 @@ import Testing
     /// Records an issue and returns false if a close never lands; callers stop then.
     func quiesce() async -> Bool {
         // QUIESCE-BODY
-        if await until(2, { FileChangeWatch.pendingCloses == 0 }) { return true }
+        if await until(2, record: false, { FileChangeWatch.pendingCloses == 0 }) { return true }
         Issue.record("quiesce: \(FileChangeWatch.pendingCloses) close(s) never landed within 2 s")
         return false
     }
@@ -189,7 +199,7 @@ import Testing
         var fired = 0
         let w = FileChangeWatch(url: u, debounce: 0.1, maxWait: 0.5) { fired += 1 }
         await untilArmed(w)
-        #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1 })
         try append(u, "x\n")
         w.stop()
         await wait(0.8)   // negative: longer than debounce 0.1 + maxWait 0.5, so a stray fire would have landed
@@ -212,7 +222,7 @@ import Testing
         let w = FileChangeWatch(url: u) {}
         defer { w.stop() }
         await untilArmed(w)
-        #expect(FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1)
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore + 1 && FileChangeWatch.liveWatches == liveBefore + 1 })
     }
 
     @Test func twentyWatchesOpenedAndStoppedLeaveNoDescriptors() async throws {
@@ -222,7 +232,7 @@ import Testing
         var ws: [FileChangeWatch] = []
         for _ in 0..<20 { ws.append(FileChangeWatch(url: u) {}) }
         for w in ws { await untilArmed(w) }
-        #expect(FileChangeWatch.openDescriptors == openBefore + 20)
+        #expect(await until { FileChangeWatch.openDescriptors == openBefore + 20 })
         ws.forEach { $0.stop() }
         #expect(await until { FileChangeWatch.openDescriptors == openBefore })
     }

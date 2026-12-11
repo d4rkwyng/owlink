@@ -102,7 +102,7 @@ import Testing
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 0.15, completionQueue: DispatchQueue(label: "t566"),
                                      onGiveUp: { gaveUp.value = true },
-                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("late".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("late".utf8) },
                                      completion: { o in
             switch o { case .value: outcomes.value.append("value"); case .failed: outcomes.value.append("failed")
                        case .timedOut: outcomes.value.append("timedOut"); case .cancelled: outcomes.value.append("cancelled") }
@@ -114,14 +114,14 @@ import Testing
         #expect(!workDone.value, "start() returned only after the blocked read finished")
         #expect(took < 2, "blow-up guard: start() took \(took) s")
         // The wait ends by timeout while the read is still blocked.
-        #expect(done.wait(timeout: .now() + 2) == .success, "the wait ended")
+        #expect(done.wait(timeout: .now() + 10) == .success, "the wait ended")
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
         #expect(!workDone.value, "the timeout came only after the read finished")
         #expect(gaveUp.value, "the worker was told to let go")
         // The late bytes are never delivered after the timeout.
         gate.signal()
-        for _ in 0..<100 where !workDone.value { Thread.sleep(forTimeInterval: 0.02) }
-        #expect(workDone.value)
+        for _ in 0..<500 where !workDone.value { Thread.sleep(forTimeInterval: 0.02) }
+        #expect(workDone.value, "the released read never finished within 10 s")
         Thread.sleep(forTimeInterval: 0.2)
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
     }
@@ -179,7 +179,7 @@ import Testing
         #expect(!readerDone.value, "prepareInBackground returned only after the blocked read finished")
         #expect(took < 2, "blow-up guard: the call took \(took) s")
         gate.signal()
-        #expect(done.wait(timeout: .now() + 3) == .success)
+        #expect(done.wait(timeout: .now() + 10) == .success, "prepareInBackground never completed")
         #expect(readOnMain.value == false, "the chosen file was read on the main thread")
     }
 
