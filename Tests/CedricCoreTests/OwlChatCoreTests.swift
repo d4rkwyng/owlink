@@ -90,8 +90,10 @@ import Testing
     @Test func contextIsNumberedWholeLinesTrimmedToTheBudget() {
         let s = OwlDocumentSnapshot(text: Self.doc, generation: 1, selection: NSRange(location: 5, length: 6), visible: NSRange(location: 0, length: 23))
         let sel = OwlChatContext.build(s, scope: .selection, budget: 1000)!
-        #expect(sel.numbered == "2| two\n3| three")
-        #expect(sel.label == "Selected lines (2)")
+        // A selection sends only its own characters ("wo\nthr"), numbered by their lines (astra-301).
+        #expect(sel.numbered == "2| wo\n3| thr")
+        #expect(sel.range == NSRange(location: 5, length: 6))
+        #expect(sel.label == "Selection (2 lines)")
         let vis = OwlChatContext.build(s, scope: .visible, budget: 20)!
         #expect(vis.firstLine == 1 && vis.truncated)
         #expect(vis.numbered.hasPrefix("1| one"))

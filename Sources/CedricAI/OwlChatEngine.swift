@@ -396,7 +396,17 @@ public struct OwlChatRequest: Sendable {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
-        let list = OwlChecks.listing(OwlChecks.run(snapshot), bytes: min(900, budget - 80), onlyLines: bounded)
+        var report = OwlChecks.run(snapshot)
+        if context.scope == .selection {
+            // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
+            // unselected part (and quote it), so such a line's findings are dropped. A fully selected line keeps them.
+            let first = snapshot.lines.contentRange(ofLine: context.firstLine - 1)
+            let last = snapshot.lines.contentRange(ofLine: context.lastLine - 1)
+            let partFirst = context.range.location > first.location
+            let partLast = NSMaxRange(context.range) < NSMaxRange(last)
+            report.findings.removeAll { (partFirst && $0.line == context.firstLine) || (partLast && $0.line == context.lastLine) }
+        }
+        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded)
         return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
     }
 
@@ -724,9 +734,17 @@ public enum OwlChatRunner {
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
            // no card (Apply would delete the rest).
-           OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
-                                         reason: "", in: req.snapshot) {
+           // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
+           // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
+           // stands for part of the selection only, and the user asked about all of it.
+           !(req.context.scope == .selection && req.context.truncated),
+           req.context.scope == .selection
+               ? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: req.context.range, in: req.snapshot)
+               : OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+           var p = req.context.scope == .selection
+               ? OwlEditProposal.replacing(req.context.range, with: stripLineNumbers(block), reason: "", in: req.snapshot)
+               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
+                                       reason: "", in: req.snapshot) {
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
             proposals = [p]

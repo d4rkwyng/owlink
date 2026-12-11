@@ -138,12 +138,13 @@ import CedricCore
         #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
     }
 
-    @Test func visibleAskStillSendsTheOutline() async throws {
+    /// A visible-text Ask sends what the chip says and no outline of the rest (main's rule: only a whole-document Ask gets a digest).
+    @Test func visibleAskSendsNoOutline() async throws {
         let probe = AllMessagesProbe()
         _ = try await OwlChatRunner.run(Self.request("How many games per system?"), engine: probe) { _ in }
         let all = probe.sent.joined(separator: "\n")
-        #expect(all.contains("OUTLINE OF THE WHOLE DOCUMENT"))
-        #expect(all.contains("## Genesis"))
+        #expect(!all.contains("OUTLINE OF THE WHOLE DOCUMENT"))
+        #expect(!all.contains("## Genesis"))
     }
 
     static func selectionSnapshot(grammar: [GrammarIssue] = []) -> OwlDocumentSnapshot {
@@ -200,8 +201,8 @@ import CedricCore
         #expect(!list.contains("outside finding"))
     }
 
-    /// Control: a visible-scope Ask still gets the checks, digest and findings of the whole document.
-    @Test func visibleAskStillGetsTheChecks() throws {
+    /// A visible-scope Ask gets the checks of its own lines, and no digest (main's rule: only a whole-document Ask gets one).
+    @Test func visibleAskGetsTheChecksButNoDigest() throws {
         let ns = Self.doc as NSString
         let at = ns.range(of: "- NES game 4").location
         let g = GrammarIssue(range: NSRange(location: at, length: 5), original: "SOMEWORD", description: "a finding", corrections: [])
@@ -211,7 +212,8 @@ import CedricCore
         let r = OwlChatRequest(question: "What problems does this have?", context: ctx, snapshot: s, useTools: false, prose: true)
         let list = try #require(r.checks(budget: 2_000))
         #expect(list.contains("SOMEWORD"))
-        #expect(r.digest(budget: 2_000) != nil)
+        #expect(r.digest(budget: 2_000) == nil)
+        #expect(r.contextAdditions(engineBudget: 5_000).digest == nil)
     }
 
     /// Makes one propose_edit call for `find`, then records every tool result it is shown.

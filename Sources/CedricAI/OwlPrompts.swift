@@ -164,7 +164,7 @@ public enum OwlPrompts {
         } else if toolsOn {
             s += "\n\nYou can call tools to read the document" + (canEdit ? " or to propose an edit" : "") + ". "
             if selectionScope {
-                s += "The user chose a selection: the tools read only the selected lines, and anything outside the selection is hidden. "
+                s += "The user chose a selection: the tools read only the selected text, and anything outside the selection is hidden. "
             } else if partial {
                 s += "You usually see only part of the document: the \"Shown:\" line gives the lines you see and how many it has in all. "
                     + "Before saying something isn't in the document, call search_document (or get_lines) to look at the rest. "
