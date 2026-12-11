@@ -116,6 +116,95 @@ import CedricCore
         await rig.edit()
         #expect(rig.posts() == before, "a hint was sent to a server the record no longer confirms: \(rig.posts() - before) more POST(s)")
     }
+
+    // A host move while an engine for the OLD server is still being made (its model discovery is held). The held engine
+    // must never send, and the new, unconfirmed server must not be sent to either.
+    /// Holds one caller until `open()`; no sleeping, the test decides when the held step may go on.
+    private final class Hold: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entered = false, opened = false
+        private var waiter: CheckedContinuation<Void, Never>?
+        var isHeld: Bool { lock.withLock { entered && !opened } }
+        func wait() async {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                entered = true
+                if opened { lock.unlock(); c.resume() } else { waiter = c; lock.unlock() }
+            }
+        }
+        func open() {
+            lock.lock(); opened = true
+            let w = waiter; waiter = nil
+            lock.unlock()
+            w?.resume()
+        }
+    }
+
+    /// Server A (confirmed) and B (not). `holdA`: making A's engine waits on `hold`, as its model discovery would.
+    private func moveRig(holdA: Bool) -> (bridge: LocalAIOwlBridge, a: StubServer, b: StubServer, hold: Hold, defaults: UserDefaults, suite: String, clock: FakeClock) {
+        let (defaults, suite) = TestDefaults.make("cedric-tests-")
+        let a = StubServer(), b = StubServer(), hold = Hold(), clock = FakeClock()
+        for s in [a, b] {
+            s.route("/v1/chat/completions") { _, _ in
+                .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
+            }
+        }
+        let aURL = a.baseURL
+        let bridge = LocalAIOwlBridge(
+            registry: OwlProviderRegistry(), automaticSend: AutomaticSend(), clock: clock, power: FakePower(),
+            makeProvider: { s in
+                if holdA, s.baseURL == aURL { await hold.wait() }
+                let (url, session) = s.baseURL == aURL ? (a.baseURL, a.session) : (b.baseURL, b.session)
+                return LocalModelHintProvider(client: LocalModelClient(baseURL: url, session: session).withoutRealDeadline(), model: "m", clock: clock)
+            },
+            serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: TestDefaults.defaults(suite)) })
+        return (bridge, a, b, hold, defaults, suite, clock)
+    }
+    private func settings(_ url: URL) -> LocalAISettings {
+        LocalAISettings(enabled: true, backend: .custom, baseURL: url, model: "m", minInterval: 90,
+                        pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: true)
+    }
+    private func edit(_ r: (bridge: LocalAIOwlBridge, a: StubServer, b: StubServer, hold: Hold, defaults: UserDefaults, suite: String, clock: FakeClock)) async {
+        await r.bridge.contextChanged(context(gen: 1, doc: UUID()))
+        let clock = r.clock
+        _ = await eventually(seconds: 1) { clock.pendingSleepers >= 1 }
+        for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
+        let r = moveRig(holdA: true)
+        defer { TestDefaults.remove(r.suite) }
+        LocalAISettings.recordServerConsent(in: r.defaults, for: r.a.baseURL)   // A confirmed, B not
+        let sa = settings(r.a.baseURL), sb = settings(r.b.baseURL)
+        let hold = r.hold, bridge = r.bridge
+        let applyA = Task { @MainActor in await bridge.apply(sa) }               // held while A's engine is made
+        #expect(await eventually(seconds: 2) { hold.isHeld }, "A's engine was never made")
+        // The settings move to B the way the app commits them: save, note, queue the engine switch.
+        let runner = LatestOnlyRunner<LocalAISettings> { await bridge.apply($0) }
+        bridge.commitSettings(sb, save: { $0.save(to: r.defaults) }, runner: runner)
+        await runner.idle()
+        hold.open()                                                              // A's step ends; B's engine is the newest
+        await applyA.value
+        await edit(r)
+        #expect(r.b.recorded.filter { $0.path == "/v1/chat/completions" }.isEmpty, "\(posts(r.b)) POST(s) reached the unconfirmed server B")
+        #expect(posts(r.a) == 0, "\(posts(r.a)) POST(s) reached A after the settings moved to B")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func guardWithoutAHostMoveTheSamePassSendsToA() async {
+        let r = moveRig(holdA: true)
+        defer { TestDefaults.remove(r.suite) }
+        LocalAISettings.recordServerConsent(in: r.defaults, for: r.a.baseURL)
+        let sa = settings(r.a.baseURL)
+        let hold = r.hold, bridge = r.bridge
+        let applyA = Task { @MainActor in await bridge.apply(sa) }
+        #expect(await eventually(seconds: 2) { hold.isHeld }, "A's engine was never made")
+        hold.open()
+        await applyA.value
+        await edit(r)
+        #expect(posts(r.a) >= 1, "guard: with no move the automatic hint goes to the confirmed server A (\(posts(r.a)))")
+        #expect(posts(r.b) == 0)
+    }
 }
 
 /// G70-2: the Ask gate's starting settings are read BEFORE the engine is built (building waits on the server's model
