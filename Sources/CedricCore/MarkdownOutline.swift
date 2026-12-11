@@ -77,7 +77,13 @@ public enum MarkdownOutline {
             // A paragraph line (setext candidate): not a list item, quote, rule or table row.
             let isList = t.range(of: #"^([-*+]|\d{1,9}[.)])(\s|$)"#, options: .regularExpression) != nil
             let paragraph = !isList && !t.hasPrefix(">") && !t.hasPrefix("|") && !t.hasPrefix("<")
-            prev = paragraph ? (prev?.paragraph == true ? prev! : (t, lineNo, true)) : (t, lineNo, false)
+            // A setext heading is the whole paragraph. `t` is already trimmed;
+            // later lines join with one space, and the heading stays on the first line.
+            if paragraph, let p = prev, p.paragraph {
+                prev = (p.text + " " + t, p.line, true)
+            } else {
+                prev = (t, lineNo, paragraph)
+            }
         }
         return out
     }
