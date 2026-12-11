@@ -918,10 +918,11 @@ extension OwlEditValidation {
         func isItem(_ l: Substring) -> Bool {
             let t = l.drop { $0 == " " || $0 == "\t" }
             guard let c = t.first else { return false }
-            if "-*+".contains(c) { return t.count == 1 || t.dropFirst().first == " " }
+            func spaced(_ x: Character?) -> Bool { x == " " || x == "\t" }
+            if "-*+".contains(c) { return t.count == 1 || spaced(t.dropFirst().first) }
             let digits = t.prefix { $0.isNumber }
             guard (1...9).contains(digits.count), let d = t.dropFirst(digits.count).first, d == "." || d == ")" else { return false }
-            return t.count == digits.count + 1 || t.dropFirst(digits.count + 1).first == " "
+            return t.count == digits.count + 1 || spaced(t.dropFirst(digits.count + 1).first)
         }
         func isHeading(_ l: Substring) -> Bool {
             let t = l.drop { $0 == " " }
@@ -931,6 +932,17 @@ extension OwlEditValidation {
         func indent(_ l: Substring) -> Substring { l.prefix { $0 == " " || $0 == "\t" } }
         func blank(_ l: Substring) -> Bool { l.allSatisfy { $0 == " " || $0 == "\t" } }
         let prose = language == "markdown" || language == "plain"
+        // Fewer lines: the rows (items) of the old text can't all be mapped, but none may go missing. The user's
+        // request is not available here (validate sees the snapshot and the edit only), so a removal, merge or
+        // shortening is refused too; the Ask's retry tells the model why.
+        if newCount < count {
+            if prose, old.filter(isRow).count > new.filter(isRow).count {
+                return issue(String(localized: "The replacement has fewer table rows than the text it replaces"), 0)
+            }
+            if prose || language == "yaml", old.filter(isItem).count > new.filter(isItem).count {
+                return issue(String(localized: "The replacement has fewer list items than the text it replaces"), 0)
+            }
+        }
         for i in 0..<min(count, newCount) {
             let o = old[i], n = new[i]
             if prose, isRow(o) {

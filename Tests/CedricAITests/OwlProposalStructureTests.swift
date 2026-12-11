@@ -195,4 +195,40 @@ import CedricCore
     @Test func guardYAMLBareDash() {
         #expect(Self.offered(Self.run(Self.snap("items:\n- value\n- other\n", "a.yaml", "yaml"), "- value", "-")))
     }
+
+    // MARK: cedric-use-05 round 3: fewer lines, tab after the marker
+
+    @Test func fixRowDroppedWhenLinesShrink() {
+        #expect(Self.refused(Self.run(Self.md("intro\n| A | B |\n|---|---|\n| 1 | 2 |\n"), "intro\n| A | B |", "intro revised")))
+    }
+
+    @Test func fixListItemDroppedWhenLinesShrink() {
+        #expect(Self.refused(Self.run(Self.md("title\n- task\nnext\n"), "title\n- task", "title updated")))
+    }
+
+    /// Copilot's input (two lines to two lines): already refused before this round, so a guard on both sides.
+    @Test func guardListItemLostSameLineCountStillRefused() {
+        #expect(Self.refused(Self.run(Self.md("title\n- task\nnext\n"), "title\n- task", "title updated\nnote")))
+    }
+
+    @Test func fixTabListItemToProse() {
+        #expect(Self.refused(Self.run(Self.md("-\tcall Ana\n"), "-\tcall Ana", "call Ana")))
+    }
+
+    @Test func guardTabListItemKept() {
+        #expect(Self.offered(Self.run(Self.md("-\tcall Ana\n"), "-\tcall Ana", "-\tcall Ana today")))
+    }
+
+    @Test func guardRowsKeptWhileDroppingProse() {
+        #expect(Self.offered(Self.run(Self.md("intro\n| A | B |\n|---|---|\n"), "intro\n| A | B |", "| A | B |")))
+    }
+
+    @Test func guardItemKeptInFewerLines() {
+        #expect(Self.offered(Self.run(Self.md("title\n- task\nnext\n"), "title\n- task", "- title updated task")))
+    }
+
+    @Test func guardSameCountOfRowsAndItems() {
+        #expect(Self.offered(Self.run(Self.md("| A | B |\n| 1 | 2 |\n"), "| A | B |\n| 1 | 2 |", "| A | B |\n| 3 | 4 |")))
+        #expect(Self.offered(Self.run(Self.md("- a\n- b\n"), "- a\n- b", "- a\n- c")))
+    }
 }
