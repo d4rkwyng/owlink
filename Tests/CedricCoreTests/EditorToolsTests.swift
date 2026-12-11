@@ -18,6 +18,32 @@ import Testing
         #expect(try t(.sortNumeric, "b\n1 x\na\n1 y") == "1 x\n1 y\nb\na")
     }
 
+    @Test func sortNumericScientificExponent() throws {
+        // 1e3 is 1000, so it sorts after 2 and 500.
+        #expect(try t(.sortNumeric, "1e3 x\n500 y\n2 z") == "2 z\n500 y\n1e3 x")
+        #expect(try t(.sortNumeric, "1001\n1e3\n999") == "999\n1e3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1E3\n999") == "999\n1E3\n1001")
+        #expect(try t(.sortNumeric, "0.1\n1e-2\n0.001") == "0.001\n1e-2\n0.1")
+        #expect(try t(.sortNumeric, "26\n2.5e1\n24") == "24\n2.5e1\n26")
+        // Optional plus on the exponent. A trailing carriage return still counts.
+        #expect(try t(.sortNumeric, "1001\n1e+3\n999") == "999\n1e+3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1e3\r\n999") == "999\n1e3\r\n1001")
+        // Lines with no number stay in their original order after the numbered lines.
+        #expect(try t(.sortNumeric, "zeta\n1e3 x\nnone\n2 z") == "2 z\n1e3 x\nzeta\nnone")
+    }
+
+    @Test func sortNumericIgnoresExponentWithoutDigits() throws {
+        // No digit right after e/E (and an optional sign): the letter is not an exponent.
+        #expect(try t(.sortNumeric, "1.5\n1 elephant\n0.5") == "0.5\n1 elephant\n1.5")
+        #expect(try t(.sortNumeric, "3\n2e\n1") == "1\n2e\n3")
+        #expect(try t(.sortNumeric, "3\n2e+\n1") == "1\n2e+\n3")
+        #expect(try t(.sortNumeric, "4\n3east\n2") == "2\n3east\n4")
+        // A carriage return is not an exponent digit.
+        #expect(try t(.sortNumeric, "3\n2e\r\n1") == "1\n2e\r\n3")
+        // The same lines stay numbered, so they still sort ahead of lines with no number.
+        #expect(try t(.sortNumeric, "none\n2\n1 elephant\nalso\n2e\n2e+\n3east") == "1 elephant\n2\n2e\n2e+\n3east\nnone\nalso")
+    }
+
     @Test func removeDuplicates() throws {
         #expect(try t(.removeDuplicateLines, "a\nb\na\nc\nb\n") == "a\nb\nc\n")
         #expect(try t(.removeDuplicateLines, "a\nA") == "a\nA")
@@ -33,6 +59,43 @@ import Testing
         #expect(try t(.uppercase, "straße é") == "STRASSE É")
         #expect(try t(.lowercase, "HeLLo ÉCOLE") == "hello école")
         #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
+    }
+
+    /// ΟΔΥΣΣΕΑΣ: the capital sigma that ends the word is final sigma, and
+    /// the one before it (still inside the word) stays medial.
+    @Test func titleCaseUsesFinalSigmaAtTheEndOfAGreekWord() throws {
+        #expect(try t(.titleCase, "\u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{0391}\u{03A3}")
+                == "\u{039F}\u{03B4}\u{03C5}\u{03C3}\u{03C3}\u{03B5}\u{03B1}\u{03C2}")
+    }
+
+    /// A capital sigma that is not the first letter becomes final sigma
+    /// when the next character ends the word.
+    @Test func titleCaseFinalSigmaBeforeAWordBoundary() throws {
+        #expect(try t(.titleCase, "\u{0391}\u{03A3} ") == "\u{0391}\u{03C2} ")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3},") == "\u{0391}\u{03C2},")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\n") == "\u{0391}\u{03C2}\n")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\r") == "\u{0391}\u{03C2}\r")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}") == "\u{0391}\u{03C2}")
+    }
+
+    /// Final sigma is only for a non-initial capital sigma at the end of
+    /// its word. These stay as they are.
+    @Test func titleCaseKeepsSigmaMedialOrCapitalInsideAWord() throws {
+        // Middle of a word.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{0391}") == "\u{0391}\u{03C3}\u{03B1}")
+        // A one-letter word is the first letter, so it stays capital.
+        #expect(try t(.titleCase, "\u{03A3}") == "\u{03A3}")
+        #expect(try t(.titleCase, " \u{03A3} ") == " \u{03A3} ")
+        // The first letter of a longer word stays capital too.
+        #expect(try t(.titleCase, "\u{03A3}\u{0391}") == "\u{03A3}\u{03B1}")
+        // An apostrophe and a letter (or a number) keep the same word going.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'\u{0391}") == "\u{0391}\u{03C3}'\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{2019}\u{0391}") == "\u{0391}\u{03C3}\u{2019}\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'2") == "\u{0391}\u{03C3}'2")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}2") == "\u{0391}\u{03C3}2")
+        // Non-Greek words are unchanged, including the existing title-case phrase.
+        #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
+        #expect(try t(.titleCase, "DOGS") == "Dogs")
     }
 
     @Test func jsonPrettyAndMinify() throws {
