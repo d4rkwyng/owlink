@@ -71,11 +71,12 @@ import Testing
         }
     }
 
-    /// RED (fileMatch): neither case is ever `.same`.
+    /// RED (fileMatch): neither case is `.same`; both are exactly `.unknown` (not `.different`: the bookmark,
+    /// if any, still leads to this path).
     @Test func fileMatchIsNotSameWithoutIdentityOrAFreshBookmark() throws {
         for how in Legacy.allCases {
             let f = try fixture(how)
-            #expect(f.record.fileMatch(for: f.url) != .same, "\(how)")
+            #expect(f.record.fileMatch(for: f.url) == .unknown, "\(how)")
         }
     }
 
