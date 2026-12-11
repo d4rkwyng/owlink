@@ -396,16 +396,31 @@ final class IOSDraftsTests: XCTestCase {
     /// Pins the reopen decision (`EditorViewController.reopenRecovery`, the one call SceneDelegate makes) and the
     /// record; the offer alert itself is not driven here.
     func testReopenOffersADraftOlderThanTheRewrittenFile() throws {
-        let (doc, _) = try openDocument("file rewritten elsewhere\n")
+        let (doc, url) = try openDocument("file rewritten elsewhere\n")
         let path = doc.recoveryPath
         cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
         var d = draft(for: path, text: "my unsaved draft\n")
+        // The draft was made for this very file (astra-878: a record with no identity is not offered at reopen).
+        d.fileIdentity = RecoveryRecord.identity(of: url)
         d.savedAt = Date(timeIntervalSinceNow: -3600)
         try SaveSafetyStores.recovery.write(d)
         let recovery = EditorViewController.reopenRecovery(for: doc, recovered: nil)
         guard case .offer(let offered)? = recovery else { return XCTFail("expected an offer, got \(String(describing: recovery))") }
         XCTAssertEqual(offered.text, "my unsaved draft\n")
         XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "my unsaved draft\n", "intact before any choice")
+    }
+
+    /// astra-878, FIX: a draft with no identity (an older build's) is not offered at reopen for the file at its path,
+    /// and stays stored (the launch scan offers its text for Copy Text).
+    func testReopenDoesNotOfferADraftWithNoIdentityOrBookmark() throws {
+        let (doc, _) = try openDocument("a different file\n")
+        let path = doc.recoveryPath
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: path) }
+        var d = draft(for: path, text: "legacy draft\n")
+        d.savedAt = Date(timeIntervalSinceNow: -3600)
+        try SaveSafetyStores.recovery.write(d)
+        XCTAssertNil(EditorViewController.reopenRecovery(for: doc, recovered: nil))
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "legacy draft\n", "kept")
     }
 
     // MARK: astra-550: Retry after a failed second save
