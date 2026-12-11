@@ -367,9 +367,11 @@ final class MarkdownRenderer {
 
     /// Obsidian `%%comments%%`, inline or across lines, taken out (lines
     /// kept, emptied, so data-line numbers still match the source); not
-    /// inside fenced code, indented code, or code spans. Indented code is
-    /// whatever `renderBlocks` would put in a code block: four columns at a
-    /// block boundary, including after a list or quote marker is removed.
+    /// inside fenced code, indented code, or code spans. An open comment
+    /// still reads every following line, indented or not, through its
+    /// closer. Indent matters only while no comment is open. Indented code
+    /// is whatever `renderBlocks` would put in a code block: four columns at
+    /// a block boundary, including after a list or quote marker is removed.
     func stripComments(_ lines: inout [String], from start: Int) {
         let indented = indentedCodeLines(lines, from: start)
         var fence: String?
@@ -386,8 +388,6 @@ final class MarkdownRenderer {
                 // so it must not open a fence the block renderer would not see.
                 if indented[k] { continue }
                 if let f = fenceMarker(trimmed) { fence = f; continue }
-            } else if indented[k] {
-                continue
             }
             guard inComment || line.contains("%%") else { continue }
             var out = ""

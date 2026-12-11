@@ -120,4 +120,51 @@ private func astra33HTML(_ source: String) -> String {
         #expect(!html.contains("%%"), "\(html)")
         #expect(!html.contains("<pre>"), "\(html)")
     }
+
+    // MARK: Open comment (an indented line is still comment text)
+
+    /// Four spaces and no blank line continue the paragraph, so the line is
+    /// not indented code. The `%%` after `secret` closes the comment, the
+    /// text after that closer stays, and the next `%%` hides `after`.
+    @Test func astra33bOpenCommentStripsIndentedLineWithMarker() {
+        let html = astra33HTML("%%\n    secret %% not meant to render\n%%\nafter")
+        #expect(!html.contains("secret"), "\(html)")
+        #expect(html.contains("not meant to render"), "\(html)")
+        #expect(!html.contains("after"), "\(html)")
+    }
+
+    /// A blank line, then an indented line, is still inside the open comment.
+    @Test func astra33bOpenCommentStripsIndentedLineAfterBlank() {
+        let html = astra33HTML("%%\n\n    secret\n%%\nafter")
+        #expect(!html.contains("secret"), "\(html)")
+        #expect(html.contains("after"), "\(html)")
+    }
+
+    /// The closer may sit on an indented line. What follows is a normal paragraph.
+    @Test func astra33bOpenCommentClosesOnIndentedLine() {
+        let html = astra33HTML("%%\nhidden\n    still hidden %%\nshown")
+        #expect(!html.contains("hidden"), "\(html)")
+        #expect(html.contains("<p>shown</p>"), "\(html)")
+    }
+
+    /// The same closer on a real indented code line (blank line, then four
+    /// spaces). The open comment still ends there, and `shown` is a paragraph.
+    @Test func astra33bOpenCommentClosesOnIndentedCodeLine() {
+        let html = astra33HTML("%%\n\n    still hidden %%\nshown")
+        #expect(!html.contains("hidden"), "\(html)")
+        #expect(html.contains("<p>shown</p>"), "\(html)")
+    }
+
+    // MARK: Guards (pass with and without the indented-code mask)
+
+    @Test func astra33bGuardPlainMultilineCommentStrips() {
+        let html = astra33HTML("%%\nhidden\n%%\nafter")
+        #expect(!html.contains("hidden"), "\(html)")
+        #expect(html.contains("after"), "\(html)")
+    }
+
+    @Test func astra33bGuardInlineCommentStrips() {
+        let html = astra33HTML("a %%c%% b")
+        #expect(html == "<p>a  b</p>\n", "\(html)")
+    }
 }
