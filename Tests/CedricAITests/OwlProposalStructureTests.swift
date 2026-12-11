@@ -231,4 +231,45 @@ import CedricCore
         #expect(Self.offered(Self.run(Self.md("| A | B |\n| 1 | 2 |\n"), "| A | B |\n| 1 | 2 |", "| A | B |\n| 3 | 4 |")))
         #expect(Self.offered(Self.run(Self.md("- a\n- b\n"), "- a\n- b", "- a\n- c")))
     }
+
+    // MARK: round 4: lines inside a fenced code block are code, not rows or items
+
+    @Test func fixRowInFencedBlockNotCounted() {
+        #expect(Self.offered(Self.run(Self.md("```txt\nnote\n| A | B |\n```\n"), "note\n| A | B |", "note updated")))
+    }
+
+    @Test func fixItemInFencedBlockNotCounted() {
+        #expect(Self.offered(Self.run(Self.md("```txt\nnote\n-\tcall Ana\n```\n"), "note\n-\tcall Ana", "note updated")))
+    }
+
+    @Test func fixFenceOpeningInsideTheEditRange() {
+        #expect(Self.offered(Self.run(Self.md("x\n```\n| A | B |\n```\n"), "x\n```\n| A | B |", "y")))
+    }
+
+    @Test func fixTildeFence() {
+        #expect(Self.offered(Self.run(Self.md("~~~\nnote\n| A | B |\n~~~\n"), "note\n| A | B |", "note updated")))
+    }
+
+    @Test func fixUnclosedFenceRestIsCode() {
+        #expect(Self.offered(Self.run(Self.md("```\nnote\n- task\n| A | B |\n"), "note\n- task\n| A | B |", "note updated")))
+    }
+
+    /// A fence that opens late and is never closed: the rest of the document is code (CommonMark); the row above it still counts.
+    @Test func fixUnclosedFenceAtEndOfDocument() {
+        let doc = "# T\n\n| A | B |\n```\nnote\n| C | D |"
+        #expect(Self.offered(Self.run(Self.md(doc), "note\n| C | D |", "note updated")))
+        #expect(Self.refused(Self.run(Self.md(doc), "# T\n\n| A | B |", "# T")))
+    }
+
+    @Test func guardRowOutsideFenceStillRefused() {
+        #expect(Self.refused(Self.run(Self.md("```\ncode\n```\nnote\n| A | B |\n"), "note\n| A | B |", "note updated")))
+    }
+
+    @Test func guardItemOutsideFenceStillRefused() {
+        #expect(Self.refused(Self.run(Self.md("~~~\ncode\n~~~\nnote\n-\tcall Ana\n"), "note\n-\tcall Ana", "note updated")))
+    }
+
+    @Test func guardRowAfterClosedFenceSameLineCountStillRefused() {
+        #expect(Self.refused(Self.run(Self.md("```\ncode\n```\n| A | B |\n"), "| A | B |", "35")))
+    }
 }

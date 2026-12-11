@@ -904,6 +904,15 @@ extension OwlEditValidation {
         let start = firstLine - 1, newCount = count + a.count - b.count
         guard start >= 0, newCount > 0, start + count <= b.count, start + newCount <= a.count else { return [] }
         let old = Array(b[start..<(start + count)]), new = Array(a[start..<(start + newCount)])
+        // Lines inside a fenced code block (or its fence lines) are code: never table rows or list items.
+        // The editor's own fence state (`FenceIndex`), over the document before and after the edit.
+        func codeFlags(_ text: String, lines n: Int, from: Int, count: Int) -> [Bool] {
+            let ns = text as NSString, idx = LineIndex(ns), fences = FenceIndex()
+            guard idx.lineCount == n else { return [Bool](repeating: false, count: count) }
+            return (from..<(from + count)).map { fences.isInFence(ns, index: idx, line: $0) }
+        }
+        let oldCode = codeFlags(before, lines: b.count, from: start, count: count)
+        let newCode = codeFlags(after, lines: a.count, from: start, count: newCount)
         func issue(_ m: String, _ i: Int) -> [OwlEditIssue] {
             [OwlEditIssue(check: .structure, severity: .hard, message: m, line: firstLine + i)]
         }
@@ -935,20 +944,23 @@ extension OwlEditValidation {
         // Fewer lines: the rows (items) of the old text can't all be mapped, but none may go missing. The user's
         // request is not available here (validate sees the snapshot and the edit only), so a removal, merge or
         // shortening is refused too; the Ask's retry tells the model why.
+        func rows(_ ls: [Substring], _ code: [Bool]) -> Int { ls.indices.filter { !code[$0] && isRow(ls[$0]) }.count }
+        func items(_ ls: [Substring], _ code: [Bool]) -> Int { ls.indices.filter { !code[$0] && isItem(ls[$0]) }.count }
         if newCount < count {
-            if prose, old.filter(isRow).count > new.filter(isRow).count {
+            if prose, rows(old, oldCode) > rows(new, newCode) {
                 return issue(String(localized: "The replacement has fewer table rows than the text it replaces"), 0)
             }
-            if prose || language == "yaml", old.filter(isItem).count > new.filter(isItem).count {
+            if prose || language == "yaml", items(old, oldCode) > items(new, newCode) {
                 return issue(String(localized: "The replacement has fewer list items than the text it replaces"), 0)
             }
         }
         for i in 0..<min(count, newCount) {
             let o = old[i], n = new[i]
+            if oldCode[i] { continue }
             if prose, isRow(o) {
-                if !isRow(n) { return issue(String(localized: "A table row would stop being a row (its pipes are lost)"), i) }
+                if newCode[i] || !isRow(n) { return issue(String(localized: "A table row would stop being a row (its pipes are lost)"), i) }
                 if pipes(n).count != pipes(o).count { return issue(String(localized: "A table row would change its number of columns"), i) }
-            } else if prose || language == "yaml", isItem(o), i == 0 || newCount == count, !isItem(n), !isHeading(n) {
+            } else if prose || language == "yaml", isItem(o), i == 0 || newCount == count, newCode[i] || (!isItem(n) && !isHeading(n)) {
                 return issue(String(localized: "A list item would stop being a list item"), i)
             }
         }
