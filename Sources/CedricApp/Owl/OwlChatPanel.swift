@@ -1078,14 +1078,16 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let suite = env["CEDRIC_AI_DEFAULTS"]
         let enabled = env["CEDRIC_AI"].map { $0 == "1" }
         let url = env["CEDRIC_AI_URL"].flatMap(LocalAISettings.parseEndpoint)
-        return OwlAskTurnGate.forAsk(
+        return OwlAskTurnGate.forSaved(
             started: started, askAllowed: { !Settings.askCedricOffNow },
-            current: {
+            saved: {
                 var s = LocalAISettings.load(from: Self.askDefaults(suite))
                 if let enabled { s.enabled = enabled }
                 if let url { s.backend = .custom; s.baseURL = url }
-                return s.enabled ? s : nil   // the AI itself turned off: Ask has no engine
+                return s
             },
+            appleAvailable: { AppleChatEngine.isAvailable },
+            builtInInstalled: { !BuiltInEngine().installedModels.isEmpty },
             hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: Self.askDefaults(suite)) })
     }
 

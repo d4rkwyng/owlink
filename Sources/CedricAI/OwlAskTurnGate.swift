@@ -32,6 +32,27 @@ public struct OwlAskTurnGate: Sendable {
         }
     }
 
+    /// The Mac's gate (OwlChatPanel.askGate): `saved` reads the saved AI settings as they are now, unforced.
+    /// What "turned off" means depends on the engine the turn began with:
+    /// - a server (LM Studio, Ollama, another Mac): Ask Cedric unticked, or the AI switch (`enabled`) off: a server is
+    ///   never used while that switch is off (OwlChatSetup.chatSettings). A moved or unconfirmed server stops it too.
+    /// - Apple Intelligence or the built-in engine: Ask Cedric unticked, or no on-device engine ready any more. The AI
+    ///   switch is not part of it: Ask runs on these with the switch off (chatSettings forces `enabled`), which is the default.
+    public static func forSaved(started: LocalAISettings, askAllowed: @escaping @Sendable () -> Bool,
+                                saved: @escaping @Sendable () -> LocalAISettings,
+                                appleAvailable: @escaping @Sendable () -> Bool,
+                                builtInInstalled: @escaping @Sendable () -> Bool,
+                                hasConsent: @escaping @Sendable (URL) -> Bool) -> OwlAskTurnGate {
+        let server = started.backend.usesServer
+        return forAsk(started: started, askAllowed: askAllowed,
+                      current: {
+                          let s = saved()
+                          if server { return s.enabled ? s : nil }   // the AI switch off: no server may be sent to
+                          return OwlChatSetup.chatSettings(s, appleAvailable: appleAvailable(), builtInInstalled: builtInInstalled())
+                      },
+                      hasConsent: hasConsent)
+    }
+
     /// Builds the engine for an Ask and returns it with the settings the turn started with (the gate's baseline).
     /// `settings` is read BEFORE the engine is made (`make` may wait on the server for its model list; a server saved
     /// meanwhile must be seen by the gate, not become its baseline).
