@@ -907,16 +907,26 @@ extension OwlEditValidation {
         func issue(_ m: String, _ i: Int) -> [OwlEditIssue] {
             [OwlEditIssue(check: .structure, severity: .hard, message: m, line: firstLine + i)]
         }
-        func pipes(_ l: Substring) -> Int { l.filter { $0 == "|" }.count }
-        func isRow(_ l: Substring) -> Bool { let t = l.trimmingCharacters(in: .whitespaces); return t.count > 2 && t.hasPrefix("|") && t.hasSuffix("|") }
-        func marker(_ l: Substring) -> String? {
+        func pipes(_ l: Substring) -> [Int] { tablePipes(l) }
+        func isRow(_ l: Substring) -> Bool {
+            let p = pipes(l), cs = Array(l)
+            guard p.count >= 2, let f = cs.firstIndex(where: { $0 != " " && $0 != "\t" }),
+                  let e = cs.lastIndex(where: { $0 != " " && $0 != "\t" }) else { return false }
+            return p.first == f && p.last == e
+        }
+        /// Any list marker (`-`, `*`, `+`, `1.`, `1)`; a task box is item text), alone on the line or followed by a space.
+        func isItem(_ l: Substring) -> Bool {
             let t = l.drop { $0 == " " || $0 == "\t" }
-            guard let c = t.first else { return nil }
-            if "-*+".contains(c) { return t.dropFirst().first == " " && t.dropFirst(2).contains(where: { $0 != " " }) ? "-" : nil }
+            guard let c = t.first else { return false }
+            if "-*+".contains(c) { return t.count == 1 || t.dropFirst().first == " " }
             let digits = t.prefix { $0.isNumber }
-            guard (1...3).contains(digits.count), let d = t.dropFirst(digits.count).first, d == "." || d == ")",
-                  t.dropFirst(digits.count + 1).first == " " else { return nil }
-            return "1" + String(d)
+            guard (1...9).contains(digits.count), let d = t.dropFirst(digits.count).first, d == "." || d == ")" else { return false }
+            return t.count == digits.count + 1 || t.dropFirst(digits.count + 1).first == " "
+        }
+        func isHeading(_ l: Substring) -> Bool {
+            let t = l.drop { $0 == " " }
+            let hashes = t.prefix { $0 == "#" }
+            return (1...6).contains(hashes.count) && (t.count == hashes.count || t.dropFirst(hashes.count).first == " ")
         }
         func indent(_ l: Substring) -> Substring { l.prefix { $0 == " " || $0 == "\t" } }
         func blank(_ l: Substring) -> Bool { l.allSatisfy { $0 == " " || $0 == "\t" } }
@@ -925,13 +935,13 @@ extension OwlEditValidation {
             let o = old[i], n = new[i]
             if prose, isRow(o) {
                 if !isRow(n) { return issue(String(localized: "A table row would stop being a row (its pipes are lost)"), i) }
-                if pipes(n) != pipes(o) { return issue(String(localized: "A table row would change its number of columns"), i) }
-            } else if prose || language == "yaml", let m = marker(o), i == 0 || newCount == count, marker(n) != m {
+                if pipes(n).count != pipes(o).count { return issue(String(localized: "A table row would change its number of columns"), i) }
+            } else if prose || language == "yaml", isItem(o), i == 0 || newCount == count, !isItem(n), !isHeading(n) {
                 return issue(String(localized: "A list item would stop being a list item"), i)
             }
         }
         // The first line keeps its indentation (the old text started at it).
-        if let o = old.first, let n = new.first, !blank(o), !blank(n), indent(o) != indent(n),
+        if let o = old.first, let n = new.first, !blank(o), !blank(n), n.prefix { $0 == " " || $0 == "\t" }.count < indent(o).count,
            original.hasPrefix(String(indent(o))) {
             return issue(String(localized: "The first line would lose its indentation"), 0)
         }
@@ -943,5 +953,33 @@ extension OwlEditValidation {
             return issue(String(localized: "The replacement repeats the lines that follow it"), new.count - 1)
         }
         return []
+    }
+
+    /// Offsets (in characters) of the pipes that separate a table row's cells: not those in an inline code
+    /// span (a backtick run closed by a run of the same length; an unclosed run is plain text) and not an
+    /// escaped `\|` outside code.
+    static func tablePipes(_ line: Substring) -> [Int] {
+        let c = Array(line)
+        var out: [Int] = [], i = 0
+        while i < c.count {
+            switch c[i] {
+            case "\\": i += 2
+            case "`":
+                var n = 0
+                while i + n < c.count, c[i + n] == "`" { n += 1 }
+                var j = i + n, close: Int?
+                while j < c.count, close == nil {
+                    if c[j] == "`" {
+                        var m = 0
+                        while j + m < c.count, c[j + m] == "`" { m += 1 }
+                        if m == n { close = j + m } else { j += m }
+                    } else { j += 1 }
+                }
+                i = close ?? i + n
+            case "|": out.append(i); i += 1
+            default: i += 1
+            }
+        }
+        return out
     }
 }

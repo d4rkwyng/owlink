@@ -159,4 +159,40 @@ import CedricCore
     @Test func guardProseEditUntouched() {
         #expect(Self.offered(Self.run(Self.plans, "Pick the plan that fits your team.", "Choose the plan that fits your team.")))
     }
+
+    // MARK: GUARD (Copilot review): edits that are fine and were rejected by the first version
+
+    static func md(_ t: String) -> OwlDocumentSnapshot { snap(t, "n.md", "markdown") }
+
+    @Test func guardPipeInsideInlineCode() {
+        #expect(Self.offered(Self.run(Self.md("| Name | Expr |\n|---|---|\n| Pro | `a|b` |\n"), "| Pro | `a|b` |", "| Pro | `ab` |")))
+    }
+
+    @Test func guardEscapedPipe() {
+        #expect(Self.offered(Self.run(Self.md("| Name | Expr |\n|---|---|\n| Pro | x \\| y |\n"), "| Pro | x \\| y |", "| Pro | x y |")))
+    }
+
+    @Test func guardDoubleBacktickSpanHoldingBackticks() {
+        #expect(Self.offered(Self.run(Self.md("| Name | Expr |\n|---|---|\n| Pro | `` `a|b` `` |\n"), "| Pro | `` `a|b` `` |", "| Pro | `` `ab` `` |")))
+    }
+
+    @Test func guardMismatchedBacktickRunIsPlainText() {
+        #expect(Self.offered(Self.run(Self.md("| Name | Expr |\n|---|---|\n| Pro | `a|b`` |\n"), "| Pro | `a|b`` |", "| Pro | `c|d`` |")))
+    }
+
+    @Test func guardBulletToNumberedItem() {
+        #expect(Self.offered(Self.run(Self.md("# T\n\n- task\n"), "- task", "1. task")))
+    }
+
+    @Test func guardIndentingAColumnZeroLine() {
+        #expect(Self.offered(Self.run(Self.snap("intro\nindent this block\nend\n", "n.txt", "plain"), "indent this block", "    indent this block")))
+    }
+
+    @Test func guardListItemToHeading() {
+        #expect(Self.offered(Self.run(Self.md("# T\n\n- release notes\n"), "- release notes", "## Release notes")))
+    }
+
+    @Test func guardYAMLBareDash() {
+        #expect(Self.offered(Self.run(Self.snap("items:\n- value\n- other\n", "a.yaml", "yaml"), "- value", "-")))
+    }
 }
