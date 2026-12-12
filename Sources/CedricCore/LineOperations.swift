@@ -162,6 +162,17 @@ public enum LineOperations {
 
     private static func indentWidth(_ s: Substring) -> Int { s.prefix { $0 == " " || $0 == "\t" }.utf16.count }
 
+    /// A line comment after the indent. A prefix that ends in a letter (REM)
+    /// is a word: the next character must be the end of the line, a space, a
+    /// tab, or ".". Symbol prefixes ("//", "#", "--", ";") match any following text.
+    private static func isLineComment(_ line: Substring, prefix: String) -> Bool {
+        let rest = line.drop { $0 == " " || $0 == "\t" }
+        guard rest.hasPrefix(prefix) else { return false }
+        guard prefix.last?.isLetter == true else { return true }
+        guard let next = rest.dropFirst(prefix.count).first else { return true }
+        return next == " " || next == "\t" || next == "."
+    }
+
     /// Comments the selected lines out, or back in if every non-blank one
     /// is already commented. Line comments go at the smallest indent of
     /// the block, followed by a space; block comments wrap the lines. Nil
@@ -178,18 +189,21 @@ public enum LineOperations {
         if let prefix = syntax.line {
             let filled = lines.filter { !isBlank($0) }
             guard !filled.isEmpty else { return nil }
-            let commented = filled.allSatisfy { $0.drop { $0 == " " || $0 == "\t" }.hasPrefix(prefix) }
+            let commented = filled.allSatisfy { isLineComment($0, prefix: prefix) }
             if commented {
                 newContent = lines.map { line -> String in
+                    guard isLineComment(line, prefix: prefix) else { return String(line) }
                     let indent = line.prefix { $0 == " " || $0 == "\t" }
-                    var rest = line.dropFirst(indent.count)
-                    guard rest.hasPrefix(prefix) else { return String(line) }
-                    rest = rest.dropFirst(prefix.count)
+                    var rest = line.dropFirst(indent.count).dropFirst(prefix.count)
                     if rest.first == " " { rest = rest.dropFirst() }
                     return String(indent) + rest
                 }.joined(separator: "\n")
                 let first = lines[0]
-                if !isBlank(first) { caretShift = -((prefix as NSString).length + (first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count).first == " " ? 1 : 0)) }
+                // Shift only when this line is actually stripped.
+                if isLineComment(first, prefix: prefix) {
+                    let after = first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count)
+                    caretShift = -((prefix as NSString).length + (after.first == " " ? 1 : 0))
+                }
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
                 newContent = lines.map { line -> String in
