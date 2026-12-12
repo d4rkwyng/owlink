@@ -272,4 +272,98 @@ import CedricCore
     @Test func guardRowAfterClosedFenceSameLineCountStillRefused() {
         #expect(Self.refused(Self.run(Self.md("```\ncode\n```\n| A | B |\n"), "| A | B |", "35")))
     }
+
+    // MARK: round 5: the use2 eval's Rewrite Selection records (2026-12-12, main 888d2503)
+
+    /// The use2 eval's person.py (OwlUse2EvalLiveTests, doc "pyclass").
+    static let person = [
+        "class Person:", "    def __init__(self, name, age):", "        self.name = name", "        self.age = age", "",
+        "    def is_adult(self):", "        if self.age >= 18:", "            return True", "        else:", "            return False", "",
+        "    def greet(self):", "        return \"Hi, \" + self.name", "",
+    ].joined(separator: "\n")
+    static let personSelection = "    def is_adult(self):\n        if self.age >= 18:\n            return True\n        else:\n            return False"
+
+    /// The use eval's docker-compose.yml (OwlUseEvalLiveTests, doc "yml").
+    static let compose = [
+        "services:", "  web:", "    image: nginx:1.27", "    ports:", "      - \"8080:80\"", "    depends_on:", "      - api",
+        "  api:", "    image: example/api:4.2", "    environment:", "      - DB_HOST=db", "      - LOG_LEVEL=info",
+        "    ports:", "      - \"5000:5000\"", "  db:", "    image: postgres:16", "    volumes:", "      - dbdata:/var/lib/postgresql/data",
+        "    environment:", "      - POSTGRES_PASSWORD_FILE=/run/secrets/dbpass", "volumes:", "  dbdata:", "secrets:", "  dbpass:",
+        "    file: ./dbpass.txt",
+    ].joined(separator: "\n")
+    static let composeSelection = "  db:\n    image: postgres:16\n    volumes:\n      - dbdata:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_PASSWORD_FILE=/run/secrets/dbpass"
+
+    /// Rewrite Selection as the app runs it (OwlChatEngine.run with an inline selection: the toolbox holds the
+    /// selected text and confines the edit to it); propose_edit's find is the selection, through OwlEditGate.screen.
+    static func rewrite(_ text: String, _ name: String, _ lang: String, selection sel: String, _ replace: String) -> OwlToolResult {
+        let r = (text as NSString).range(of: sel)
+        let s = OwlDocumentSnapshot(text: text, generation: 1, selection: r, fileName: name, language: lang)
+        return call(OwlToolbox(snapshot: s, allowed: [.proposeEdit, .getLines], inlineSelection: sel, confinedTo: r), sel, replace)
+    }
+
+    static func yaml(_ t: String) -> OwlDocumentSnapshot { snap(t, "c.yml", "yaml") }
+
+    /// use2-apple rw-py: the 5-line method rewritten to one line at column 0 (indent 4 -> 0).
+    @Test func guardUse2PyRewriteLosesIndent() {
+        #expect(Self.refused(Self.rewrite(Self.person, "person.py", "python", selection: Self.personSelection,
+                                          "def is_adult(self): return self.age >= 18")))
+    }
+
+    /// The same rewrite keeping the method's indentation is fine, on one line or two.
+    @Test func guardUse2PyRewriteKeepsIndent() {
+        #expect(Self.offered(Self.rewrite(Self.person, "person.py", "python", selection: Self.personSelection,
+                                          "    def is_adult(self): return self.age >= 18")))
+        #expect(Self.offered(Self.rewrite(Self.person, "person.py", "python", selection: Self.personSelection,
+                                          "    def is_adult(self):\n        return self.age >= 18")))
+    }
+
+    /// use2-qwen3-4b rw-yaml: a plain-scalar list item (`KEY=value`) turned into a mapping (`KEY: value`).
+    @Test func fixUse2YAMLScalarItemBecomesMapping() {
+        #expect(Self.refused(Self.rewrite(Self.compose, "docker-compose.yml", "yaml", selection: Self.composeSelection,
+            "  db:\n    image: postgres:16\n    volumes:\n      - dbdata:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_PASSWORD_FILE: /run/secrets/dbpass")))
+    }
+
+    @Test func fixYAMLMappingItemBecomesScalar() {
+        #expect(Self.refused(Self.run(Self.yaml("people:\n  - name: a\n  - name: b\n"), "  - name: a", "  - name=a")))
+    }
+
+    @Test func fixYAMLKeyWithNullValue() {
+        #expect(Self.refused(Self.run(Self.yaml("env:\n  - DEBUG\n"), "  - DEBUG", "  - DEBUG:")))
+    }
+
+    @Test func fixYAMLFencedInMarkdown() {
+        #expect(Self.refused(Self.run(Self.md("# Setup\n\n```yaml\nenv:\n  - KEY=val\n```\n"), "  - KEY=val", "  - KEY: val")))
+        #expect(Self.refused(Self.run(Self.md("~~~ yml\nenv:\n  - KEY=val\n~~~\n"), "  - KEY=val", "  - KEY: val")))
+    }
+
+    @Test func guardYAMLScalarItemValueChange() {
+        #expect(Self.offered(Self.rewrite(Self.compose, "docker-compose.yml", "yaml", selection: "      - LOG_LEVEL=info", "      - LOG_LEVEL=debug")))
+    }
+
+    @Test func guardYAMLMappingItemValueChange() {
+        #expect(Self.offered(Self.run(Self.yaml("people:\n  - name: a\n  - name: b\n"), "  - name: a", "  - name: c")))
+    }
+
+    @Test func guardYAMLQuotedColonIsAScalar() {
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - \"a: b\"\n"), "  - \"a: b\"", "  - \"a: c\"")))
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - 'it''s: here'\n"), "  - 'it''s: here'", "  - 'it''s: there'")))
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - KEY=val\n"), "  - KEY=val", "  - \"KEY: val\"")))
+        #expect(Self.offered(Self.run(Self.yaml("ports:\n  - \"8080:80\"\n"), "  - \"8080:80\"", "  - \"8081:80\"")))
+    }
+
+    @Test func guardYAMLColonInCommentOrURL() {
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - a # note: y\n"), "  - a # note: y", "  - b # note: y")))
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - http://a.example/x\n"), "  - http://a.example/x", "  - https://a.example/x")))
+    }
+
+    /// Items moved, not changed: reordering a mapping item and a scalar item is fine.
+    @Test func guardYAMLItemsReordered() {
+        #expect(Self.offered(Self.run(Self.yaml("x:\n  - a: 1\n  - b\n"), "  - a: 1\n  - b", "  - b\n  - a: 1")))
+    }
+
+    /// Outside YAML the rule does not apply: a Markdown list item and a non-YAML fence.
+    @Test func guardScalarToColonOutsideYAML() {
+        #expect(Self.offered(Self.run(Self.md("# T\n\n- KEY=val\n"), "- KEY=val", "- KEY: val")))
+        #expect(Self.offered(Self.run(Self.md("```txt\n- KEY=val\n```\n"), "- KEY=val", "- KEY: val")))
+    }
 }

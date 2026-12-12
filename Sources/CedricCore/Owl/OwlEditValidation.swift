@@ -911,6 +911,21 @@ extension OwlEditValidation {
             guard idx.lineCount == n else { return [Bool](repeating: false, count: count) }
             return (from..<(from + count)).map { fences.isInFence(ns, index: idx, line: $0) }
         }
+        // YAML lines: the whole document when it is YAML; in Markdown or plain text, the lines inside a fence whose
+        // info string is `yaml` or `yml` (the fence lines themselves hold no item).
+        func yamlFlags(_ text: String, lines n: Int, from: Int, count: Int) -> [Bool] {
+            if language == "yaml" { return [Bool](repeating: true, count: count) }
+            let ns = text as NSString, idx = LineIndex(ns), fences = FenceIndex()
+            guard language == "markdown" || language == "plain", idx.lineCount == n else { return [Bool](repeating: false, count: count) }
+            return (from..<(from + count)).map { l in
+                guard fences.openFence(ns, index: idx, line: l) != nil else { return false }
+                var j = l - 1
+                while j > 0, fences.openFence(ns, index: idx, line: j) != nil { j -= 1 }
+                let opener = ns.substring(with: idx.contentRange(ofLine: j)).drop { $0 == " " }.drop { $0 == "`" || $0 == "~" }
+                let info = opener.drop { $0 == " " || $0 == "\t" }.prefix { !$0.isWhitespace && $0 != "{" }.lowercased()
+                return info == "yaml" || info == "yml"
+            }
+        }
         let oldCode = codeFlags(before, lines: b.count, from: start, count: count)
         let newCode = codeFlags(after, lines: a.count, from: start, count: newCount)
         func issue(_ m: String, _ i: Int) -> [OwlEditIssue] {
@@ -964,6 +979,19 @@ extension OwlEditValidation {
                 return issue(String(localized: "A list item would stop being a list item"), i)
             }
         }
+        // YAML: a sequence item keeps the kind of its value. A plain scalar (`- KEY=value`) that becomes a mapping
+        // (`- KEY: value`), or a mapping that becomes a scalar, changes what the document means (use2 rw-yaml,
+        // 2026-12-12). In a YAML document, or inside a ```yaml / ```yml fence of a Markdown or plain-text one. A line
+        // the replacement only moves (it is one of the old lines) is not compared. Lines are paired as above.
+        let oldYAML = yamlFlags(before, lines: b.count, from: start, count: count)
+        let newYAML = yamlFlags(after, lines: a.count, from: start, count: newCount)
+        for i in 0..<min(count, newCount) where (i == 0 || newCount == count) && oldYAML[i] && newYAML[i] {
+            guard let o = yamlItemIsMapping(old[i]), let n = yamlItemIsMapping(new[i]), o != n,
+                  !old.contains(where: { $0.trimmingCharacters(in: .whitespaces) == new[i].trimmingCharacters(in: .whitespaces) })
+            else { continue }
+            return issue(o ? String(localized: "A YAML list item would stop being a key: value mapping")
+                           : String(localized: "A YAML list item would turn from a value into a key: value mapping"), i)
+        }
         // The first line keeps its indentation (the old text started at it).
         if let o = old.first, let n = new.first, !blank(o), !blank(n), n.prefix { $0 == " " || $0 == "\t" }.count < indent(o).count,
            original.hasPrefix(String(indent(o))) {
@@ -977,6 +1005,47 @@ extension OwlEditValidation {
             return issue(String(localized: "The replacement repeats the lines that follow it"), new.count - 1)
         }
         return []
+    }
+
+    /// Whether a YAML block sequence item (`- value`) holds a mapping: `key: value` or `key:` (a `: ` or a final
+    /// `:` outside quotes and flow brackets, before a ` #` comment), `? key`, or a flow mapping `{…}`. False for
+    /// a scalar (plain or quoted), a flow sequence or a nested item. Nil when the line is not a `- ` item or the
+    /// item is empty (a null). A quote starts a quoted scalar only where a token starts (the value's start, or
+    /// inside flow brackets); elsewhere it is part of a plain scalar, as in YAML.
+    static func yamlItemIsMapping(_ line: Substring) -> Bool? {
+        let t = line.drop { $0 == " " || $0 == "\t" }
+        guard t.first == "-", let s = t.dropFirst().first, s == " " || s == "\t" else { return nil }
+        let v = Array(t.dropFirst().drop { $0 == " " || $0 == "\t" })
+        guard let first = v.first, first != "#" else { return nil }
+        if first == "{" || (first == "?" && (v.count == 1 || v[1] == " " || v[1] == "\t")) { return true }
+        func space(_ c: Character) -> Bool { c == " " || c == "\t" }
+        var i = 0, depth = 0
+        while i < v.count {
+            let c = v[i]
+            let tokenStart = i == 0 || (depth > 0 && (space(v[i - 1]) || "[{,".contains(v[i - 1])))
+            if (c == "'" || c == "\""), tokenStart {
+                i += 1
+                while i < v.count {
+                    if c == "'", v[i] == "'" {
+                        if i + 1 < v.count, v[i + 1] == "'" { i += 2; continue }
+                        break
+                    }
+                    if c == "\"" {
+                        if v[i] == "\\" { i += 2; continue }
+                        if v[i] == "\"" { break }
+                    }
+                    i += 1
+                }
+                i += 1
+                continue
+            }
+            if c == "#", i > 0, space(v[i - 1]) { break }
+            if c == "[" || c == "{", i == 0 || depth > 0 { depth += 1 }
+            else if c == "]" || c == "}", depth > 0 { depth -= 1 }
+            else if c == ":", depth == 0, i > 0, i + 1 == v.count || space(v[i + 1]) { return true }
+            i += 1
+        }
+        return false
     }
 
     /// Offsets (in characters) of the pipes that separate a table row's cells: not those in an inline code
