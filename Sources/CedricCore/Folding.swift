@@ -44,11 +44,12 @@ public struct FoldRegion: Equatable, Sendable {
     }
 }
 
-/// Finds fold regions on demand. Nothing is precomputed: "does line L
-/// start a region?" reads line L (and, for indentation, the next non-blank
-/// line); the region's end is found only when it is folded, by a forward
-/// scan bounded to `scanLimit` lines. `allRegions` (Fold All, Fold to
-/// Level) is one linear pass.
+/// Finds fold regions on demand. "Does line L start a region?" reads line L
+/// (and, for indentation, the next non-blank line); the region's end is found
+/// only when it is folded, by a forward scan bounded to `scanLimit` lines.
+/// `allRegions` (Fold All, Fold to Level) is one linear pass. Markdown is the
+/// exception: the first heading scan records, once, which line starts each
+/// Setext heading, and later scans read that.
 ///
 /// Brackets and block comments come from the highlighter's tokens, so a
 /// brace in a string or a comment never counts; the app passes its tab's
@@ -69,8 +70,11 @@ public final class FoldScanner {
     let tabWidth: Int
     private var tokens: [Token] = []
     private var units: [UInt16] = []
-    /// Answers from `isParagraphLine`, one slot per line, for this scan.
-    private var paragraphCache: [Bool?]?
+    /// Lines walked by the Setext pre-pass and the heading scans. Tests read it; it starts at 0.
+    var scanSteps = 0
+    /// Setext level (1 for `=`, 2 for `-`) of each line that starts such a heading, else nil.
+    /// Nil until the first `boundaryLevel`; then one slot per line, for this snapshot.
+    private var setextStart: [Int?]?
 
     public init(language: Language, text: NSString, index: LineIndex, engine: HighlightEngine? = nil,
                 inFence: ((Int) -> Bool)? = nil, tabWidth: Int = 4) {
@@ -461,6 +465,7 @@ public final class FoldScanner {
         let stop = min(index.lineCount, line + 1 + Self.scanLimit)
         var m = line + 1
         while m < stop {
+            scanSteps += 1
             if let k = boundaryLevel(m), k <= h { break }
             m += 1
         }
@@ -477,6 +482,7 @@ public final class FoldScanner {
             if last > top.line { out.append(FoldRegion(header: top.line, last: last)) }
         }
         for l in 0..<index.lineCount {
+            scanSteps += 1
             guard let h = boundaryLevel(l) else { continue }
             while let top = stack.last, top.level >= h { close(before: l) }
             // A Setext heading ends the regions above it but is not itself foldable.
@@ -486,101 +492,103 @@ public final class FoldScanner {
         return out
     }
 
-    /// The level that ends a heading region at `line`: an ATX heading, or a
-    /// Setext heading whose text is this line (`=` is 1, `-` is 2). A Setext
-    /// heading is a paragraph line that is not an ATX heading and not inside
-    /// a fence, followed by an underline outside a fence (up to 3 leading
-    /// spaces, a run of only `=` or only `-`, trailing spaces allowed). The
-    /// underline may sit under a 4-column continuation of that paragraph.
-    /// Any other multi-line Setext heading is seen here as its last text line.
+    /// The level that ends a heading region at `line`: an ATX heading, or
+    /// the first line of a Setext heading (`=` is 1, `-` is 2).
     private func boundaryLevel(_ line: Int) -> Int? {
-        /// 1 for a line of `=`, 2 for a line of `-`, else nil.
-        func underlineLevel(_ line: Int) -> Int? {
-            let r = index.contentRange(ofLine: line)
-            guard r.length > 0 else { return nil }
-            var i = r.location
-            let end = NSMaxRange(r)
-            var spaces = 0
-            while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
-            guard spaces <= 3, i < end else { return nil }
-            let mark = text.character(at: i)
-            guard mark == C.eq || mark == C.minus else { return nil }
-            while i < end, text.character(at: i) == mark { i += 1 }
-            while i < end, text.character(at: i) == C.space { i += 1 }
-            guard i == end else { return nil }
-            return mark == C.eq ? 1 : 2
-        }
         if let level = headingLevel(line) { return level }
-        guard isParagraphLine(line) else { return nil }
-        var next = line + 1
-        var underline: Int?
-        while next < index.lineCount {
-            if let level = underlineLevel(next) { underline = level; break }
-            // A 4-column line after a paragraph continues it and stays Setext text.
-            guard isParagraphLine(next), let width = indent(next), width >= 4 else { return nil }
-            next += 1
-        }
-        guard let underline else { return nil }
-        if let inFence, inFence(line) || inFence(next) { return nil }
-        return underline
+        let starts = setextStarts()
+        guard line >= 0, line < starts.count else { return nil }
+        return starts[line]
     }
 
-    /// A paragraph line, the only line that can be Setext text. Not a blank,
-    /// a list item, a block quote, or an indented code line. Fence lines are
-    /// left to `inFence`: a closing fence line is inside the fence.
-    private func isParagraphLine(_ line: Int) -> Bool {
-        /// Up to 3 leading spaces, then `>`, or `-`/`+`/`*`, or 1–9 digits
-        /// then `.` or `)`, with a space, a tab, or the end of the line after the marker.
-        func listItemOrBlockQuote(_ line: Int) -> Bool {
-            let r = index.contentRange(ofLine: line)
-            var i = r.location
-            let end = NSMaxRange(r)
-            var spaces = 0
-            while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
-            guard spaces <= 3, i < end else { return false }
-            let c = text.character(at: i)
-            if c == C.gt { return true }
-            if c == C.minus || c == C.plus || c == C.star {
-                let n = i + 1
-                if n == end { return true }
-                let next = text.character(at: n)
-                return next == C.space || next == C.tab
+    /// One pass over every line. `runStart` is the first line of the open
+    /// paragraph, or nil. A fence line, a blank, an ATX heading, a list item,
+    /// or a block quote closes it and opens nothing. An underline under an
+    /// open run marks that first line as the Setext heading and closes the
+    /// run. A line indented 4 or more columns continues an open run and is
+    /// indented code when none is open. Any other line continues the run or
+    /// opens one here.
+    private func setextStarts() -> [Int?] {
+        if let setextStart { return setextStart }
+        let n = index.lineCount
+        var starts = [Int?](repeating: nil, count: n)
+        var runStart: Int?
+        for line in 0..<n {
+            scanSteps += 1
+            if let inFence, inFence(line) {
+                runStart = nil
+                continue
             }
-            guard C.isDigit(c) else { return false }
-            var j = i
-            var digits = 0
-            while j < end, digits < 9, C.isDigit(text.character(at: j)) { j += 1; digits += 1 }
-            guard j < end, digits >= 1 else { return false }
-            let delim = text.character(at: j)
-            guard delim == C.dot || delim == C.rparen else { return false }
-            let n = j + 1
+            guard let width = indent(line) else {
+                runStart = nil
+                continue
+            }
+            if headingLevel(line) != nil {
+                runStart = nil
+                continue
+            }
+            if let start = runStart, let level = underlineLevel(line) {
+                starts[start] = level
+                runStart = nil
+                continue
+            }
+            if isListItemOrBlockQuote(line) {
+                runStart = nil
+                continue
+            }
+            if width >= 4 { continue }
+            if runStart == nil { runStart = line }
+        }
+        setextStart = starts
+        return starts
+    }
+
+    /// 1 for a line of `=`, 2 for a line of `-`, else nil. Up to 3 leading
+    /// spaces, then a run of only that mark, then only trailing spaces.
+    private func underlineLevel(_ line: Int) -> Int? {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return nil }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return nil }
+        let mark = text.character(at: i)
+        guard mark == C.eq || mark == C.minus else { return nil }
+        while i < end, text.character(at: i) == mark { i += 1 }
+        while i < end, text.character(at: i) == C.space { i += 1 }
+        guard i == end else { return nil }
+        return mark == C.eq ? 1 : 2
+    }
+
+    /// Up to 3 leading spaces, then `>`, or `-`/`+`/`*` or 1–9 digits
+    /// then `.` or `)`, with a space, a tab, or the end of the line after the marker.
+    private func isListItemOrBlockQuote(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return false }
+        let c = text.character(at: i)
+        if c == C.gt { return true }
+        if c == C.minus || c == C.plus || c == C.star {
+            let n = i + 1
             if n == end { return true }
             let next = text.character(at: n)
             return next == C.space || next == C.tab
         }
-        func evaluate(_ line: Int) -> Bool {
-            guard let width = indent(line) else { return false }
-            if width >= 4 {
-                if line == 0 || indent(line - 1) == nil { return false }
-                if (indent(line - 1) ?? 0) >= 4 { return paragraphCache?[line - 1] ?? false }
-            }
-            return !listItemOrBlockQuote(line)
-        }
-        if paragraphCache?.count != index.lineCount {
-            paragraphCache = [Bool?](repeating: nil, count: index.lineCount)
-        }
-        if let known = paragraphCache?[line] { return known }
-        // Fill this indented run from its start so a long code block is linear.
-        var start = line
-        while start > 0, paragraphCache?[start - 1] == nil,
-              (indent(start) ?? 0) >= 4, (indent(start - 1) ?? 0) >= 4 {
-            start -= 1
-        }
-        while start <= line {
-            paragraphCache?[start] = evaluate(start)
-            start += 1
-        }
-        return paragraphCache?[line] ?? false
+        guard C.isDigit(c) else { return false }
+        var j = i
+        var digits = 0
+        while j < end, digits < 9, C.isDigit(text.character(at: j)) { j += 1; digits += 1 }
+        guard j < end, digits >= 1 else { return false }
+        let delim = text.character(at: j)
+        guard delim == C.dot || delim == C.rparen else { return false }
+        let n = j + 1
+        if n == end { return true }
+        let next = text.character(at: n)
+        return next == C.space || next == C.tab
     }
 }
 

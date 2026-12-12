@@ -59,4 +59,44 @@ import Testing
         #expect(!decoded.text.contains("\r"))
         #expect(region(.markdown, decoded.text, 0) == 0...1)
     }
+
+    @Test func astra404bFourSpaceLineAfterAtxHeadingKeepsTheFold() {
+        // RED: a 4-space line right after an ATX heading is indented code, so "---" does not end the fold.
+        let md = "## A\n    code\n---\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...3)
+    }
+
+    @Test func astra404bMultiLineSetextHeadingStartsAtItsFirstLine() {
+        // RED: the Setext heading is x/Foo/bar, so it starts at "x" and "## A" folds only "a".
+        let split = "## A\na\n\nx\nFoo\nbar\n---\ny\n## B"
+        #expect(region(.markdown, split, 0) == 0...1)
+        // RED: the heading starts at "x", so "## A" hides nothing.
+        let joined = "## A\nx\nFoo\nbar\n---\ny\n## B"
+        #expect(region(.markdown, joined, 0) == nil)
+        // GUARD: a level-2 Setext heading does not end a level-1 fold.
+        let deeper = "# A\nx\nFoo\nbar\n---\ny\n# B"
+        #expect(region(.markdown, deeper, 0) == 0...5)
+    }
+
+    @Test func astra404bOtherListMarkersBeforeDashesAreNotSetext() {
+        // GUARD: "1)", "10.", and "+" followed by a tab are list items, so "---" does not end the fold.
+        let paren = "## H\nalpha\n1) item\n---\ntail\n## Next"
+        #expect(region(.markdown, paren, 0) == 0...4)
+        let ten = "## H\nalpha\n10. item\n---\ntail\n## Next"
+        #expect(region(.markdown, ten, 0) == 0...4)
+        let plus = "## H\nalpha\n+\titem\n---\ntail\n## Next"
+        #expect(region(.markdown, plus, 0) == 0...4)
+    }
+
+    @Test func astra404bSetextScanIsLinearOnLongContinuationRuns() {
+        // GUARD: c = 8 because the fix does about 2 to 3 steps per line, while the old quadratic scan would take about 2e8.
+        let doc = "# H\npara\n" + String(repeating: "    cont\n", count: 20_000) + "---"
+        let c = 8
+        let s1 = scanner(.markdown, doc)
+        #expect(s1.region(at: 0).map { $0.header...$0.last } == 0...20_002)
+        #expect(s1.scanSteps <= c * 20_003)
+        let s2 = scanner(.markdown, doc)
+        _ = s2.allRegions()
+        #expect(s2.scanSteps <= c * 20_003)
+    }
 }
