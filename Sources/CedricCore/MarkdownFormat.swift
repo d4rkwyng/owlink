@@ -109,9 +109,10 @@ public enum MarkdownFormat {
     /// Marker characters inside an inline code span stay: a run of N
     /// backticks through the next run of exactly N. An unclosed run is
     /// not a span, so markers after it still count, and only the runs
-    /// outside spans have to come in pairs. A run preceded by an odd
-    /// number of backslashes is a literal backtick and cannot open a
-    /// span; a backslash inside a span does not stop the closer.
+    /// outside spans have to come in pairs. A backslash escapes one
+    /// character, so an odd number of backslashes before a run makes
+    /// only the first backtick literal; the rest can still open a
+    /// span. A backslash inside a span does not stop the closer.
     static func merged(_ style: Style, _ s: String) -> String {
         guard style != .code else { return s }
         let c: unichar = style == .strikethrough ? 126 : 42
@@ -124,15 +125,17 @@ public enum MarkdownFormat {
             if u[i] == 96 {
                 var n = 0
                 while i + n < u.count, u[i + n] == 96 { n += 1 }
-                // Count the backslashes immediately before this run. An odd
-                // count escapes it, so the whole run is literal and cannot
-                // open a span. Even (including zero) leaves the run real.
-                // The closer below is not checked: inside a span a backslash
-                // is literal, so "`a\`" still ends at the second backtick.
+                // Count the backslashes immediately before this run. A
+                // backslash escapes one character, so an odd count makes
+                // only the first backtick literal. Step past that one and
+                // scan the rest as its own run. Even (including zero)
+                // leaves the whole run real. The closer below is not
+                // checked: inside a span a backslash is literal, so
+                // "`a\`" still ends at the second backtick.
                 var bs = 0
                 var p = i - 1
                 while p >= 0, u[p] == 92 { bs += 1; p -= 1 }
-                if bs % 2 == 1 { i += n; continue }
+                if bs % 2 == 1 { i += 1; continue }
                 var j = i + n
                 var close: Int?
                 while j < u.count {
