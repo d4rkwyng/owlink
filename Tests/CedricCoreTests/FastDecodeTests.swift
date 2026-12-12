@@ -100,6 +100,14 @@ import Testing
               sourceLocation: SourceLocation = #_sourceLocation) {
         let data = Data(bytes)
         for enc in encodings {
+            // UTF-32 BOM (FF FE 00 00 / 00 00 FE FF, whole four-byte units): refused whatever
+            // encoding is asked for (TextCodec.decode, TextCodec.swift:607). `Reference` predates
+            // the refusal and reads it as UTF-16LE, so it isn't compared.
+            if TextCodec.hasUTF32BOM(data) {
+                #expect(TextCodec.decode(data, as: enc) == nil, "\(note) as \(enc.map(\.rawValue) ?? "detected"): UTF-32 BOM refused",
+                        sourceLocation: sourceLocation)
+                continue
+            }
             // A leading UTF-8 BOM read as UTF-8: as `oneBOMOut`, not Foundation.
             if Self.leadingBOMReadAsUTF8(bytes, as: enc) {
                 let rest = Data(bytes.dropFirst(3))
@@ -373,6 +381,16 @@ import Testing
         try Data().write(to: empty)
         #expect(try TextCodec.snapshot(of: empty).isEmpty)
         #expect(throws: CocoaError.self) { try TextCodec.snapshot(of: dir.appendingPathComponent("missing")) }
+    }
+
+    /// CI run 48530802964 (PR #172): random input that starts with the
+    /// UTF-32LE BOM (FF FE 00 00) and holds whole four-byte units. The new
+    /// decode refuses it (TextCodec.hasUTF32BOM); `Reference` reads it as
+    /// UTF-16LE. Both ways of reading it, detected and as UTF-8.
+    @Test func utf32BOMInputAgrees() {
+        same([255, 254, 0, 0, 226, 254, 169, 13, 152, 237, 98, 128, 239, 13, 128, 237, 254, 98, 97, 10, 10, 0, 0, 172, 226, 240, 152, 152, 239, 0, 152, 13],
+             "CI random input")
+        same([0xFF, 0xFE, 0x00, 0x00], "BOM alone")
     }
 
     /// Random bytes biased towards the interesting ones: the new decode
