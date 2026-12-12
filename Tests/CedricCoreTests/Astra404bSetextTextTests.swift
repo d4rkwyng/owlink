@@ -185,4 +185,23 @@ import Testing
         let quote = "## A\n> q\n\nFoo\n---\ntail\n## B"
         #expect(region(.markdown, quote, 0) == 0...1)
     }
+
+    @Test func astra404bLinkRefDefIsNotSetextText() {
+        // RED: "[foo]: /url" is a link reference definition, so it is not Setext text and "---" does not end the fold.
+        let md = "## A\n[foo]: /url\n---\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...3)
+    }
+
+    @Test func astra404bHtmlBlockLineIsNotSetextText() {
+        // RED: "<div>" is an HTML block start, so it is not Setext text and "---" does not end the fold.
+        let md = "## A\n<div>\n---\n</div>\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...4)
+    }
+
+    @Test func astra404bAFenceInsideAListKeepsTheListContext() {
+        // RED: a fence inside a list keeps the list context, so "text" / "---" records no Setext start and the fold runs through "tail".
+        // A Setext heading really sits inside the item per CommonMark, but the scanner records none.
+        let md = "## A\n- item\n  ```\n  code\n  ```\n  text\n  ---\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...7)
+    }
 }

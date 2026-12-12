@@ -505,19 +505,26 @@ public final class FoldScanner {
     /// paragraph, or nil. `inListOrQuote` stays set after a list item or a
     /// block quote, so a lazy continuation is not Setext text. `blankSeen`
     /// is true from a blank line until the next non-blank line.
+    /// `inHtmlBlock` stays set after an HTML block start until a blank line,
+    /// an ATX heading, or a fence line.
     /// A fence line, a blank, or an ATX heading closes the run and opens
-    /// nothing. A fence line and an ATX heading also clear `inListOrQuote`.
+    /// nothing. An ATX heading clears `inListOrQuote`. A fence line does not:
+    /// the list or quote stays set across the fence and the lines inside it.
+    /// A fence line, a blank, and an ATX heading clear `inHtmlBlock`.
     /// An underline under an open run marks that first line as the Setext
     /// heading and closes the run; the underline wins when the line is also
     /// a thematic break. Any other thematic break closes the run and opens
     /// nothing. One at column 0 (no leading spaces) clears `inListOrQuote`.
     /// A list item or a block quote closes the run, opens nothing, and sets
     /// `inListOrQuote`. A thematic break is not a list item (`* * *`, `- - -`).
-    /// While `inListOrQuote` is set, no line opens or extends a run and no
-    /// start is recorded. It stays set across a lazy line, a further item or
-    /// quote, and a blank line followed by a line indented at least one
-    /// column. After a blank line, a line at column 0 that is not an item or
-    /// a quote clears it, and that line is then ordinary: it may open a run.
+    /// While `inListOrQuote` or `inHtmlBlock` is set, no line opens or extends
+    /// a run and no start is recorded. `inListOrQuote` stays set across a lazy
+    /// line, a further item or quote, a fence, and a blank line followed by a
+    /// line indented at least one column. After a blank line, a line at column
+    /// 0 that is not an item or a quote clears it, and that line is then
+    /// ordinary: it may open a run.
+    /// A link reference definition and an HTML block start close the run and
+    /// open nothing. The HTML start also sets `inHtmlBlock`.
     /// A line indented 4 or more columns continues an open run and is
     /// indented code when none is open. Any other line continues the run or
     /// opens one here.
@@ -530,23 +537,32 @@ public final class FoldScanner {
         var starts = [Int?](repeating: nil, count: n)
         var runStart: Int?
         var inListOrQuote = false
+        var inHtmlBlock = false
         var blankSeen = false
         for line in 0..<n {
             scanSteps += 1
             if let inFence, inFence(line) {
+                // A fence inside a list or quote is still in that container.
                 runStart = nil
-                inListOrQuote = false
                 blankSeen = false
+                inHtmlBlock = false
                 continue
             }
             guard let width = indent(line) else {
                 runStart = nil
                 blankSeen = true
+                inHtmlBlock = false
                 continue
             }
             if headingLevel(line) != nil {
                 runStart = nil
                 inListOrQuote = false
+                inHtmlBlock = false
+                blankSeen = false
+                continue
+            }
+            if inHtmlBlock {
+                runStart = nil
                 blankSeen = false
                 continue
             }
@@ -577,6 +593,17 @@ public final class FoldScanner {
             if marker {
                 runStart = nil
                 inListOrQuote = true
+                blankSeen = false
+                continue
+            }
+            if isLinkReferenceDefinition(line) {
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            if isHtmlBlockStart(line) {
+                runStart = nil
+                inHtmlBlock = true
                 blankSeen = false
                 continue
             }
@@ -659,6 +686,35 @@ public final class FoldScanner {
         if n == end { return true }
         let next = text.character(at: n)
         return next == C.space || next == C.tab
+    }
+
+    /// `^ {0,3}\[[^\]]+\]:` — a link reference definition, not Setext text.
+    /// Any text may follow the colon, including none.
+    private func isLinkReferenceDefinition(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return false }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end, text.character(at: i) == C.lbracket else { return false }
+        i += 1
+        let label = i
+        while i < end, text.character(at: i) != C.rbracket { i += 1 }
+        guard i > label, i + 1 < end, text.character(at: i) == C.rbracket,
+              text.character(at: i + 1) == C.colon else { return false }
+        return true
+    }
+
+    /// `^ {0,3}<` — an HTML block start. The first character within 3 spaces is `<`.
+    private func isHtmlBlockStart(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return false }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        return spaces <= 3 && i < end && text.character(at: i) == C.lt
     }
 }
 
