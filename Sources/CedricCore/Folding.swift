@@ -502,14 +502,25 @@ public final class FoldScanner {
     }
 
     /// One pass over every line. `runStart` is the first line of the open
-    /// paragraph, or nil. A fence line, a blank, or an ATX heading closes it
-    /// and opens nothing. An underline under an open run marks that first
-    /// line as the Setext heading and closes the run; the underline wins when
-    /// the line is also a thematic break. Any other thematic break closes the
-    /// run and opens nothing. A list item or a block quote does the same. A
-    /// line indented 4 or more columns continues an open run and is indented
-    /// code when none is open. Any other line continues the run or opens one
-    /// here.
+    /// paragraph, or nil. `inListOrQuote` stays set after a list item or a
+    /// block quote, so a lazy continuation is not Setext text. `blankSeen`
+    /// is true from a blank line until the next non-blank line.
+    /// A fence line, a blank, or an ATX heading closes the run and opens
+    /// nothing. A fence line and an ATX heading also clear `inListOrQuote`.
+    /// An underline under an open run marks that first line as the Setext
+    /// heading and closes the run; the underline wins when the line is also
+    /// a thematic break. Any other thematic break closes the run and opens
+    /// nothing. One at column 0 (no leading spaces) clears `inListOrQuote`.
+    /// A list item or a block quote closes the run, opens nothing, and sets
+    /// `inListOrQuote`. A thematic break is not a list item (`* * *`, `- - -`).
+    /// While `inListOrQuote` is set, no line opens or extends a run and no
+    /// start is recorded. It stays set across a lazy line, a further item or
+    /// quote, and a blank line followed by a line indented at least one
+    /// column. After a blank line, a line at column 0 that is not an item or
+    /// a quote clears it, and that line is then ordinary: it may open a run.
+    /// A line indented 4 or more columns continues an open run and is
+    /// indented code when none is open. Any other line continues the run or
+    /// opens one here.
     /// Setext heading level per line that starts one, else nil. Read by the golden test only.
     var setextStartLevels: [Int?] { setextStarts() }
 
@@ -518,33 +529,58 @@ public final class FoldScanner {
         let n = index.lineCount
         var starts = [Int?](repeating: nil, count: n)
         var runStart: Int?
+        var inListOrQuote = false
+        var blankSeen = false
         for line in 0..<n {
             scanSteps += 1
             if let inFence, inFence(line) {
                 runStart = nil
+                inListOrQuote = false
+                blankSeen = false
                 continue
             }
             guard let width = indent(line) else {
                 runStart = nil
+                blankSeen = true
                 continue
             }
             if headingLevel(line) != nil {
                 runStart = nil
+                inListOrQuote = false
+                blankSeen = false
+                continue
+            }
+            let thematic = isThematicBreak(line)
+            // A thematic break is not a list item, so "* * *" and "- - -" do not set the container.
+            let marker = !thematic && isListItemOrBlockQuote(line)
+            let leavesAfterBlank = blankSeen && width == 0 && !marker
+            let columnZeroBreak = thematic && width == 0
+            if inListOrQuote, leavesAfterBlank || columnZeroBreak {
+                inListOrQuote = false
+            }
+            if inListOrQuote {
+                runStart = nil
+                blankSeen = false
                 continue
             }
             if let start = runStart, let level = underlineLevel(line) {
                 starts[start] = level
                 runStart = nil
+                blankSeen = false
                 continue
             }
-            if isThematicBreak(line) {
+            if thematic {
                 runStart = nil
+                blankSeen = false
                 continue
             }
-            if isListItemOrBlockQuote(line) {
+            if marker {
                 runStart = nil
+                inListOrQuote = true
+                blankSeen = false
                 continue
             }
+            blankSeen = false
             if width >= 4 { continue }
             if runStart == nil { runStart = line }
         }

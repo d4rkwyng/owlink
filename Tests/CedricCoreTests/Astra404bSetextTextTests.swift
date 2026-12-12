@@ -158,4 +158,31 @@ import Testing
         let internalSpace = "## A\nx\n\nTitle\n= =\ntail\n## B"
         #expect(region(.markdown, internalSpace, 0) == 0...5)
     }
+
+    @Test func astra404bLazyLineAfterListItemIsNotSetext() {
+        // RED: "text" is a lazy continuation of the list item, so "---" is a thematic break and the fold runs through "tail".
+        let md = "## A\n- item\ntext\n---\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...4)
+    }
+
+    @Test func astra404bLazyEqualsAfterOrderedItemIsNotSetext() {
+        // RED: "===" stays inside the ordered item, so it is not a Setext underline and the fold runs through "tail".
+        let md = "## A\n1) item\n===\n---\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...4)
+    }
+
+    @Test func astra404bIndentedAndLazyTextInAListIsNotSetext() {
+        // RED: indented text and a lazy line stay in the list, so "===" records no Setext heading and the fold runs through "tail".
+        let md = "## A\n- item\n    code\ntext\n===\ntail\n## B"
+        #expect(region(.markdown, md, 0) == 0...5)
+    }
+
+    @Test func astra404bAnUnindentedLineAfterABlankLeavesTheListContext() {
+        // GUARD: a blank line, then unindented "Foo", leaves the list. "Foo" / "---" is a Setext heading at line 3.
+        let list = "## A\n- item\n\nFoo\n---\ntail\n## B"
+        #expect(region(.markdown, list, 0) == 0...1)
+        // GUARD: the same blank, then unindented "Foo", leaves the block quote. "Foo" is a Setext heading at line 3.
+        let quote = "## A\n> q\n\nFoo\n---\ntail\n## B"
+        #expect(region(.markdown, quote, 0) == 0...1)
+    }
 }
