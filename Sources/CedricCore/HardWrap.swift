@@ -30,7 +30,10 @@ import Foundation
 /// ZWJ sequences, each as one) 2; combining marks and zero-width
 /// characters 0; a tab 4. Between two CJK characters a line may break and
 /// joining two lines inserts no space; a line never starts with closing CJK
-/// punctuation or ends with opening punctuation. Runs of spaces between
+/// punctuation or ends with opening punctuation. A continuation line also
+/// never starts with a Markdown block marker (a quote, bullet, heading,
+/// ordered marker, fence, rule, or setext word); that word stays on the
+/// line before it, even past the column. Runs of spaces between
 /// words become one. Indented code blocks aren't recognized (plain text
 /// indents paragraphs); this is for prose.
 public enum HardWrap {
@@ -398,6 +401,27 @@ public enum HardWrap {
 
     // MARK: Filling
 
+    /// True when `word`, as the first word of a line, is a Markdown block
+    /// marker: a quote, a bullet, an ATX heading, an ordered-list marker,
+    /// a fence, or a thematic break / setext underline.
+    static func startsBlockMarker(_ word: String) -> Bool {
+        if word.hasPrefix(">") { return true }
+        if word == "-" || word == "+" || word == "*" { return true }
+        if (1...6).contains(word.count), word.allSatisfy({ $0 == "#" }) { return true }
+        if let last = word.last, last == "." || last == ")" {
+            let digits = word.dropLast()
+            if (1...9).contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isNumber }) { return true }
+        }
+        if let first = word.first, first == "`" || first == "~" {
+            let run = word.prefix(while: { $0 == first }).count
+            if run >= 3 { return true }
+        }
+        if word.count >= 3, let first = word.first, "-*_=".contains(first), word.allSatisfy({ $0 == first }) {
+            return true
+        }
+        return false
+    }
+
     static func fill(_ tokens: [Token], firstPrefix: String, restPrefix: String, limit: Int) -> [String] {
         var lines: [String] = []
         var line: [Token] = []
@@ -424,7 +448,10 @@ public enum HardWrap {
         for tok in tokens {
             if breakNext { newLine(); breakNext = false }
             let space = (!line.isEmpty && tok.spaceBefore) ? 1 : 0
-            if !line.isEmpty, lineWidth + space + tok.width > limit, !tok.noLineStart {
+            // A block marker must not open a continuation line. Like noLineStart,
+            // it stays on this line even when that runs past the column. The
+            // paragraph's own first token is not checked: `line` is still empty.
+            if !line.isEmpty, lineWidth + space + tok.width > limit, !tok.noLineStart, !startsBlockMarker(tok.text) {
                 var carry: [Token] = []
                 while line.count > 1, line.last?.noLineEnd == true { carry.insert(line.removeLast(), at: 0) }
                 newLine(carry: carry)
