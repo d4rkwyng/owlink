@@ -365,6 +365,40 @@ import Testing
         #expect(sum.skippedFiles.allSatisfy { $0.url.lastPathComponent == $0.relativePath })
     }
 
+    @Test func unreadableFileIsListedAndExcludedFromFilesSearched() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let locked = root.appendingPathComponent("a.txt")
+        let term = Data("needle".utf8)
+        try term.write(to: root.appendingPathComponent("b.txt"))
+        try #require(fm.createFile(atPath: locked.path, contents: term, attributes: [.posixPermissions: 0o600]))
+        try #require(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o600) }
+        guard !fm.isReadableFile(atPath: locked.path) else { return }
+
+        let (rs, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(rs.map(\.relativePath) == ["b.txt"])
+        #expect(sum.filesSearched == 1)
+        #expect(sum.filesMatched == 1)
+        #expect(sum.skippedBinary == 0)
+        #expect(sum.skippedLarge == 0)
+        #expect(sum.skippedFiles.map(\.relativePath) == ["a.txt"])
+        #expect(sum.skippedFiles.map(\.reason) == [.unreadable])
+    }
+
+    @Test func readableFilesKeepTheirSearchSummary() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data("needle".utf8).write(to: root.appendingPathComponent("hit.txt"))
+        try Data("other".utf8).write(to: root.appendingPathComponent("miss.txt"))
+        let (_, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(sum == FileSearchSummary(filesSearched: 2, filesMatched: 1, results: 1))
+    }
+
     @Test func caseRegexAndGlobs() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }
