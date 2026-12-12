@@ -106,6 +106,10 @@ public enum MarkdownFormat {
 
     /// `s` without its complete pairs of `style`'s own markers (runs of
     /// exactly the marker's length; "_" and "***" are left alone).
+    /// Marker characters inside an inline code span stay: a run of N
+    /// backticks through the next run of exactly N. An unclosed run is
+    /// not a span, so markers after it still count, and only the runs
+    /// outside spans have to come in pairs.
     static func merged(_ style: Style, _ s: String) -> String {
         guard style != .code else { return s }
         let c: unichar = style == .strikethrough ? 126 : 42
@@ -114,6 +118,23 @@ public enum MarkdownFormat {
         var runs: [Int] = []
         var i = 0
         while i < u.count {
+            // An inline code span: the run of backticks to the next run of the same length.
+            if u[i] == 96 {
+                var n = 0
+                while i + n < u.count, u[i + n] == 96 { n += 1 }
+                var j = i + n
+                var close: Int?
+                while j < u.count {
+                    if u[j] == 96 {
+                        var m = 0
+                        while j + m < u.count, u[j + m] == 96 { m += 1 }
+                        if m == n { close = j + m; break }
+                        j += m
+                    } else { j += 1 }
+                }
+                i = close ?? (i + n)
+                continue
+            }
             guard u[i] == c else { i += 1; continue }
             var n = 0
             while i + n < u.count, u[i + n] == c { n += 1 }
@@ -228,8 +249,22 @@ public enum MarkdownFormat {
             var j = i + 1
             while j < end, text.character(at: j) != 93, text.character(at: j) != 91 { j += 1 } // ]
             guard j + 1 < end, text.character(at: j) == 93, text.character(at: j + 1) == 40 else { i = j; continue } // ](
+            // The ")" that closes the "(" of "](", balancing ones inside the URL
+            // the way linkDestination does. liftCode first lifts a backslash and
+            // the punctuation it escapes, so "\(" does not open and "\)" does not close.
             var k = j + 2
-            while k < end, text.character(at: k) != 41 { k += 1 } // )
+            var depth = 0
+            while k < end {
+                let c = text.character(at: k)
+                if c == 92, k + 1 < end, let u = UnicodeScalar(UInt32(text.character(at: k + 1))),
+                   #"\`*_{}[]()#+-.!|~<>"'"#.contains(Character(u)) {
+                    k += 2
+                    continue
+                }
+                if c == 40 { depth += 1 } // (
+                else if c == 41 { if depth == 0 { break }; depth -= 1 } // )
+                k += 1
+            }
             guard k < end else { return nil }
             // ![…](…) is an image, not a link: left alone.
             let whole = NSRange(location: i, length: k + 1 - i)
