@@ -204,4 +204,61 @@ import Testing
         let md = "## A\n- item\n  ```\n  code\n  ```\n  text\n  ---\ntail\n## B"
         #expect(region(.markdown, md, 0) == 0...7)
     }
+
+    func starts(_ text: String) -> [[Int]] {
+        var out: [[Int]] = []
+        for (l, level) in scanner(.markdown, text).setextStartLevels.enumerated() { if let level { out.append([l, level]) } }
+        return out
+    }
+
+    func allRegions(_ text: String) -> [ClosedRange<Int>] {
+        scanner(.markdown, text).allRegions().map { $0.header...$0.last }
+    }
+
+    @Test func astra404bFrontMatterWithTwoKeysIsNotSetext() {
+        // RED: the closing "---" under "author: y" is front matter, not a Setext underline (CommonMark itself has no front matter,
+        // so the oracle reports [1, 2] here; the scanner follows ProseMask.frontMatterEnd instead). Regions equal main's.
+        let md = "---\ntitle: x\nauthor: y\n---\n## A\nbody\n## B\n"
+        #expect(starts(md) == [])
+        #expect(region(.markdown, md, 4) == 4...5)
+        #expect(allRegions(md) == [4...5])
+    }
+
+    @Test func astra404bFrontMatterWithOneKeyIsNotSetext() {
+        // RED: one key, same rule.
+        let md = "---\ntitle: x\n---\n## A\nbody\n## B\n"
+        #expect(starts(md) == [])
+        #expect(region(.markdown, md, 3) == 3...4)
+        #expect(allRegions(md) == [3...4])
+    }
+
+    @Test func astra404bFrontMatterClosedByDotsIsNotSetext() {
+        // RED: "..." closes front matter too, and an "===" line inside the block is not an underline (the oracle gives [[1, 1]]
+        // because CommonMark has no front matter).
+        let md = "---\ntitle: x\n===\n...\n## A\nbody\n## B\n"
+        #expect(starts(md) == [])
+        #expect(region(.markdown, md, 4) == 4...5)
+        #expect(allRegions(md) == [4...5])
+    }
+
+    @Test func astra404bUnclosedFrontMatterFollowsTheNormalRules() {
+        // GUARD: frontMatterEnd is nil with no closing line, so the scanner applies its normal rules; the oracle (markdown-it-py)
+        // gives [[1, 1]] for this document ("---" is a thematic break, "title: x\nmore\n===" is a Setext h1 starting at line 1).
+        let md = "---\ntitle: x\nmore\n===\n## A\nbody\n## B\n"
+        #expect(ProseMask.frontMatterEnd(md as NSString) == nil)
+        #expect(starts(md) == [[1, 1]])
+    }
+
+    @Test func astra404bSetextAfterFrontMatterIsStillRecorded() {
+        // GUARD: a Setext heading after the front matter is recorded (the oracle also has [1, 2] for the front matter, which the rule skips).
+        let md = "---\na: b\n---\n\nTitle\n===\n"
+        #expect(starts(md) == [[4, 1]])
+    }
+
+    @Test func astra404bABlankFirstLineIsNotFrontMatter() {
+        // GUARD: line 0 is not exactly "---", so there is no front matter and the normal rules run (the oracle also gives [[2, 2]]).
+        let md = "\n---\ntitle: x\n---\n## A\nbody\n## B\n"
+        #expect(ProseMask.frontMatterEnd(md as NSString) == nil)
+        #expect(starts(md) == [[2, 2]])
+    }
 }

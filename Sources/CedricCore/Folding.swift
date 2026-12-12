@@ -559,7 +559,13 @@ public final class FoldScanner {
         var htmlMarker: String?
         var inLinkRef = false
         var fenceInContainer = false
-        for line in 0..<n {
+        // Lines of a leading front-matter block (line 0 through its closing line, found by the shared
+        // ProseMask.frontMatterEnd) are never Setext text or underline; the scan restarts after them.
+        var firstLine = 0
+        if let end = ProseMask.frontMatterEnd(text) {
+            while firstLine < n, index.contentRange(ofLine: firstLine).location < end { firstLine += 1 }
+        }
+        for line in firstLine..<n {
             scanSteps += 1
             if let inFence, inFence(line) {
                 // A fence delimiter (or a line `inFence` reports) inside a list or quote.
