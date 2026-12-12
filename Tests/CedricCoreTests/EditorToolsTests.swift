@@ -450,6 +450,43 @@ import Testing
         #expect(FileSearch.glob("**/\u{301}n/*.txt", "\u{301}n/a.txt"))
     }
 
+    @Test func boundsRangesOnDenseLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let text = String(repeating: "a", count: 200_000)
+        try text.write(to: root.appendingPathComponent("dense.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 1)
+        #expect(row.column == 1)
+        #expect(row.text == String(repeating: "a", count: 400))
+        #expect(row.ranges.count == 400)
+        #expect(row.matchRanges.count == 400)
+    }
+
+    @Test func keepsPreviewAndFileOffsetsForShortLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "top\n🐦a aa".write(to: root.appendingPathComponent("short.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 2)
+        #expect(row.column == 3)
+        #expect(row.text == "🐦a aa")
+        let previewRanges = [2, 4, 5].map { NSRange(location: $0, length: 1) }
+        let fileRanges = [6, 8, 9].map { NSRange(location: $0, length: 1) }
+        #expect(row.ranges == previewRanges)
+        #expect(row.matchRanges == fileRanges)
+    }
+
     @Test func capsResults() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
