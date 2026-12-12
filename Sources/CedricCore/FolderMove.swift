@@ -51,7 +51,8 @@ public enum FolderMove {
                 plan.unchanged.append(src)
                 continue
             }
-            if s.isDirectory, FolderTree.relativePath(of: dest, in: src) != nil {
+            if s.isDirectory, FolderTree.relativePath(of: dest.resolvingSymlinksInPath(),
+                                                      in: src.resolvingSymlinksInPath()) != nil {
                 plan.refused.append(.intoItself(name))
                 continue
             }

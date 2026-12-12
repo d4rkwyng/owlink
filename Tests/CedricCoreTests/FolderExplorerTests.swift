@@ -196,6 +196,30 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(inner.refused == [.intoItself("dest")] && inner.steps.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func planRefusesLinkToSourceSubfolder(copy: Bool) throws {
+        let fm = FileManager.default
+        let root = tempDir()
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("A", isDirectory: true)
+        let sub = source.appendingPathComponent("sub", isDirectory: true)
+        let link = root.appendingPathComponent("link")
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: sub)
+
+        let plan = FolderMove.plan([(source, true)], into: link, copy: copy)
+        #expect(plan.refused == [.intoItself("A")])
+        #expect(plan.steps.isEmpty)
+    }
+
+    @Test(arguments: ["other", "A-backup"])
+    func planAllowsSiblingDestination(named name: String) {
+        let destination = u(name)
+        let plan = FolderMove.plan([(u("A"), true)], into: destination, copy: true, exists: { _ in false })
+        #expect(plan.refused.isEmpty)
+        #expect(plan.steps.map(\.destination.path) == [destination.appendingPathComponent("A").path])
+    }
+
     @Test func aCopyIntoItsOwnFolderIsANameClash() {
         let plan = FolderMove.plan([(u("dest/a.txt"), false)], into: dest, copy: true, exists: { $0 == "/r/dest/a.txt" })
         #expect(plan.refused == [.nameInUse("a.txt")] && plan.unchanged.isEmpty)
