@@ -13,7 +13,7 @@ public enum FoldKind: Sendable, Equatable {
     /// INI / TOML `[section]` headers, each to the next.
     case sections
     /// Markdown ATX headings, each to the next heading of the same or a
-    /// higher level, outside fenced code.
+    /// higher level (ATX, or a Setext heading's text line), outside fenced code.
     case headings
 }
 
@@ -459,7 +459,7 @@ public final class FoldScanner {
         let stop = min(index.lineCount, line + 1 + Self.scanLimit)
         var m = line + 1
         while m < stop {
-            if let k = headingLevel(m), k <= h { break }
+            if let k = boundaryLevel(m), k <= h { break }
             m += 1
         }
         if m == stop, stop < index.lineCount { return nil }
@@ -475,12 +475,39 @@ public final class FoldScanner {
             if last > top.line { out.append(FoldRegion(header: top.line, last: last)) }
         }
         for l in 0..<index.lineCount {
-            guard let h = headingLevel(l) else { continue }
+            guard let h = boundaryLevel(l) else { continue }
             while let top = stack.last, top.level >= h { close(before: l) }
-            stack.append((l, h))
+            // A Setext heading ends the regions above it but is not itself foldable.
+            if headingLevel(l) != nil { stack.append((l, h)) }
         }
         while !stack.isEmpty { close(before: index.lineCount) }
         return out
+    }
+
+    /// The level that ends a heading region at `line`: an ATX heading, or a
+    /// Setext heading whose text is this line (`=` is 1, `-` is 2). A Setext
+    /// heading is a non-blank line that is not an ATX heading and not inside
+    /// a fence, directly followed by an underline outside a fence (up to 3
+    /// leading spaces, a run of only `=` or only `-`, trailing spaces allowed).
+    /// A multi-line Setext heading is seen here as its last text line.
+    private func boundaryLevel(_ line: Int) -> Int? {
+        if let level = headingLevel(line) { return level }
+        let next = line + 1
+        guard next < index.lineCount, indent(line) != nil else { return nil }
+        if let inFence, inFence(line) || inFence(next) { return nil }
+        let r = index.contentRange(ofLine: next)
+        guard r.length > 0 else { return nil }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return nil }
+        let mark = text.character(at: i)
+        guard mark == C.eq || mark == C.minus else { return nil }
+        while i < end, text.character(at: i) == mark { i += 1 }
+        while i < end, text.character(at: i) == C.space { i += 1 }
+        guard i == end else { return nil }
+        return mark == C.eq ? 1 : 2
     }
 }
 
