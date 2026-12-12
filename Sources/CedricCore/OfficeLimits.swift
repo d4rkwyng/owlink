@@ -29,7 +29,7 @@ import Foundation
 ///   stays well inside an iPhone's budget.
 /// - `maxCells` 500,000: cells with a value.
 /// - `maxSharedStrings` 500,000: the workbook's string table.
-/// - `maxTextCharacters` 16 Mi: the plain text taken from a `.docx`.
+/// - `maxTextCharacters` 16 Mi: the text extracted from a `.docx` or the CSV rendered from an `.xlsx`.
 ///
 /// External entities and DTDs are always refused (`SafeXML`): OOXML parts
 /// never have a DOCTYPE.
