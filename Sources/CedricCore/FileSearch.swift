@@ -77,8 +77,8 @@ public struct FileSearchSummary: Sendable, Equatable {
     public var results = 0
     public var skippedBinary = 0
     public var skippedLarge = 0
-    /// The files counted in `skippedBinary` and `skippedLarge`, each with
-    /// its reason (.binary or .tooLarge), in path order.
+    public var skippedUnreadable = 0
+    /// Files skipped as .binary, .tooLarge, or .unreadable, in path order.
     public var skippedFiles: [SkippedFile] = []
     public var truncated = false
     public var cancelled = false
@@ -165,7 +165,12 @@ public final class FileSearch: @unchecked Sendable {
         for (url, rel, size, modified) in files {
             if isCancelled { summary.cancelled = true; break }
             func skip(_ reason: ReplaceSkip) {
-                if reason == .tooLarge { summary.skippedLarge += 1 } else { summary.skippedBinary += 1 }
+                switch reason {
+                case .binary: summary.skippedBinary += 1
+                case .tooLarge: summary.skippedLarge += 1
+                case .unreadable: summary.skippedUnreadable += 1
+                default: break
+                }
                 summary.skippedFiles.append(SkippedFile(url: url, relativePath: rel, reason: reason))
             }
             if size > options.maxFileSize { skip(.tooLarge); continue }
@@ -180,7 +185,7 @@ public final class FileSearch: @unchecked Sendable {
             do {
                 data = try TextCodec.snapshot(of: url, maxBytes: options.maxFileSize)
             } catch {
-                if TextCodec.isTooLarge(error) { skip(.tooLarge) }
+                skip(TextCodec.isTooLarge(error) ? .tooLarge : .unreadable)
                 continue
             }
             readHooks?.after?(url)
