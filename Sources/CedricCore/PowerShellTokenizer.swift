@@ -423,7 +423,7 @@ public enum PowerShellOutline {
                 if !t.dropFirst(2).contains("#>") { inComment = true }
                 return
             }
-            if t.hasSuffix("@'") { hereClose = "'@" } else if t.hasSuffix("@\"") { hereClose = "\"@" }
+            if let close = hereStringCloser(t) { hereClose = close }
             let ns = line as NSString
             guard let m = re.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return }
             let indented = m.range(at: 1).length > 0
@@ -431,5 +431,70 @@ public enum PowerShellOutline {
             if out.count >= limit { stop = true }
         }
         return out
+    }
+
+    /// The closer for a here-string opened on `line`, or nil.
+    ///
+    /// PowerShell quoting: a `'...'` literal ends at the next `'`, and `''`
+    /// inside it is one escaped quote. A `"..."` string ends at the next `"`,
+    /// a backtick escapes the next character, and `""` is one escaped quote.
+    /// Outside a string, a `<#` closed by `#>` later on the same line is
+    /// skipped and scanning continues after that closer; an unclosed `<#`
+    /// comments out the rest of the line. Outside a string, `#` comments out
+    /// the rest of the line. `@'` or `@"` opens a here-string only in that
+    /// outside state, and only as the last non-whitespace on the line.
+    private static func hereStringCloser(_ line: String) -> String? {
+        let chars = Array(line)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "<", i + 1 < chars.count, chars[i + 1] == "#" {
+                var j = i + 2
+                var afterCloser = -1
+                while j + 1 < chars.count {
+                    if chars[j] == "#", chars[j + 1] == ">" {
+                        afterCloser = j + 2
+                        break
+                    }
+                    j += 1
+                }
+                if afterCloser < 0 { return nil }
+                i = afterCloser
+                continue
+            }
+            if c == "#" { return nil }
+            if c == "'" {
+                i += 1
+                while i < chars.count {
+                    if chars[i] == "'" {
+                        if i + 1 < chars.count, chars[i + 1] == "'" { i += 2; continue }
+                        i += 1
+                        break
+                    }
+                    i += 1
+                }
+                continue
+            }
+            if c == "\"" {
+                i += 1
+                while i < chars.count {
+                    if chars[i] == "`" { i += 2; continue }
+                    if chars[i] == "\"" {
+                        if i + 1 < chars.count, chars[i + 1] == "\"" { i += 2; continue }
+                        i += 1
+                        break
+                    }
+                    i += 1
+                }
+                continue
+            }
+            if c == "@", i + 1 < chars.count, chars[i + 1] == "'" || chars[i + 1] == "\"" {
+                var j = i + 2
+                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+                if j == chars.count { return chars[i + 1] == "'" ? "'@" : "\"@" }
+            }
+            i += 1
+        }
+        return nil
     }
 }
