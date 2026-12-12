@@ -37,6 +37,8 @@ public struct OwlEditIssue: Sendable, Equatable {
     public enum Check: String, Sendable {
         case json, plist, xml, script, brackets
         case selfInitialization, selfAssignment, swiftLetMutation, negation
+        /// cedric-use-05: the edit damages the shape of the lines it touches.
+        case structure
     }
 
     public var check: Check
@@ -52,6 +54,9 @@ public struct OwlEditIssue: Sendable, Equatable {
 
     /// A parser or bracket problem: the text doesn't parse.
     public var isParseFailure: Bool { [.json, .plist, .xml, .script, .brackets].contains(check) }
+
+    /// The replacement damages the text's shape, not its syntax.
+    public var isStructure: Bool { check == .structure }
 
     /// Where, without the parser's words: "line N".
     public var positionsOnly: String { line.map { "line \($0)" } ?? "a place in the text" }
@@ -78,6 +83,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     /// brackets) or "Won't run" (a variable initialised from itself).
     public var failureTitle: String? {
         guard let h = hardIssue else { return nil }
+        if h.isStructure { return String(localized: "Would damage the text") }
         return h.isParseFailure ? String(localized: "Doesn’t parse") : String(localized: "Won’t run")
     }
 
@@ -96,7 +102,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     /// What the model is told when its edit fails a hard check the first time.
     public var retryFeedback: String? {
         guard let h = hardIssue else { return nil }
-        let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
+        let what = h.isStructure ? "the change would damage the text" : h.isParseFailure ? "the change doesn't parse" : "the change won't run"
         return "\(what): \(h.described); fix it and call propose_edit again"
     }
 
@@ -104,7 +110,7 @@ public struct OwlEditCheck: Sendable, Equatable {
     public func retryFeedback(positionsOnly: Bool) -> String? {
         guard positionsOnly else { return retryFeedback }
         guard let h = hardIssue else { return nil }
-        let what = h.isParseFailure ? "the change doesn't parse" : "the change won't run"
+        let what = h.isStructure ? "the change would damage the text" : h.isParseFailure ? "the change doesn't parse" : "the change won't run"
         return "\(what) (\(h.positionsOnly)); fix it and call propose_edit again"
     }
 }
@@ -254,6 +260,7 @@ public enum OwlEditValidation {
             }
         }
 
+        issues += structureIssues(language: language, before: before, after: after, original: original, firstLine: firstLine)
         issues += ruleIssues(language: language, original: original, replacement: replacement, firstLine: firstLine)
         if language == "javascript" || language == "typescript" {
             issues += selfInitializationIssues(language: language, before: before, after: after, changed: region.after)
@@ -877,5 +884,195 @@ extension OwlEditProposal {
                                              original: original, replacement: replacement, firstLine: line, script: script)
         p.checkedAs = target
         return p
+    }
+}
+
+// MARK: Structure (cedric-use-05)
+
+extension OwlEditValidation {
+    /// The edit must not damage the shape of the lines it touches (a HARD
+    /// problem, so Apply stays off): a Markdown table row or list item
+    /// that stops being one (or changes its pipe count), the first line
+    /// losing its indentation, or a replacement that repeats the lines
+    /// right after the replaced range. A find/replace pair is anchored
+    /// to text that exists, so the old text being where the edit says is
+    /// already guaranteed; this checks what the replacement leaves behind.
+    static func structureIssues(language: String, before: String, after: String, original: String, firstLine: Int) -> [OwlEditIssue] {
+        func split(_ s: String) -> [Substring] { s.split(separator: "\n", omittingEmptySubsequences: false).map { $0.hasSuffix("\r") ? $0.dropLast() : $0 } }
+        let b = split(before), a = split(after)
+        let count = lines(original, firstLine: firstLine).count
+        let start = firstLine - 1, newCount = count + a.count - b.count
+        guard start >= 0, newCount > 0, start + count <= b.count, start + newCount <= a.count else { return [] }
+        let old = Array(b[start..<(start + count)]), new = Array(a[start..<(start + newCount)])
+        // Lines inside a fenced code block (or its fence lines) are code: never table rows or list items.
+        // The editor's own fence state (`FenceIndex`), over the document before and after the edit.
+        func codeFlags(_ text: String, lines n: Int, from: Int, count: Int) -> [Bool] {
+            let ns = text as NSString, idx = LineIndex(ns), fences = FenceIndex()
+            guard idx.lineCount == n else { return [Bool](repeating: false, count: count) }
+            return (from..<(from + count)).map { fences.isInFence(ns, index: idx, line: $0) }
+        }
+        // YAML lines: the whole document when it is YAML; in Markdown or plain text, the lines inside a fence whose
+        // info string is `yaml` or `yml` (the fence lines themselves hold no item).
+        func yamlFlags(_ text: String, lines n: Int, from: Int, count: Int) -> [Bool] {
+            if language == "yaml" { return [Bool](repeating: true, count: count) }
+            let ns = text as NSString, idx = LineIndex(ns), fences = FenceIndex()
+            guard language == "markdown" || language == "plain", idx.lineCount == n else { return [Bool](repeating: false, count: count) }
+            return (from..<(from + count)).map { l in
+                guard fences.openFence(ns, index: idx, line: l) != nil else { return false }
+                var j = l - 1
+                while j > 0, fences.openFence(ns, index: idx, line: j) != nil { j -= 1 }
+                let opener = ns.substring(with: idx.contentRange(ofLine: j)).drop { $0 == " " }.drop { $0 == "`" || $0 == "~" }
+                let info = opener.drop { $0 == " " || $0 == "\t" }.prefix { !$0.isWhitespace && $0 != "{" }.lowercased()
+                return info == "yaml" || info == "yml"
+            }
+        }
+        let oldCode = codeFlags(before, lines: b.count, from: start, count: count)
+        let newCode = codeFlags(after, lines: a.count, from: start, count: newCount)
+        func issue(_ m: String, _ i: Int) -> [OwlEditIssue] {
+            [OwlEditIssue(check: .structure, severity: .hard, message: m, line: firstLine + i)]
+        }
+        func pipes(_ l: Substring) -> [Int] { tablePipes(l) }
+        func isRow(_ l: Substring) -> Bool {
+            let p = pipes(l), cs = Array(l)
+            guard p.count >= 2, let f = cs.firstIndex(where: { $0 != " " && $0 != "\t" }),
+                  let e = cs.lastIndex(where: { $0 != " " && $0 != "\t" }) else { return false }
+            return p.first == f && p.last == e
+        }
+        /// Any list marker (`-`, `*`, `+`, `1.`, `1)`; a task box is item text), alone on the line or followed by a space.
+        func isItem(_ l: Substring) -> Bool {
+            let t = l.drop { $0 == " " || $0 == "\t" }
+            guard let c = t.first else { return false }
+            func spaced(_ x: Character?) -> Bool { x == " " || x == "\t" }
+            if "-*+".contains(c) { return t.count == 1 || spaced(t.dropFirst().first) }
+            let digits = t.prefix { $0.isNumber }
+            guard (1...9).contains(digits.count), let d = t.dropFirst(digits.count).first, d == "." || d == ")" else { return false }
+            return t.count == digits.count + 1 || spaced(t.dropFirst(digits.count + 1).first)
+        }
+        func isHeading(_ l: Substring) -> Bool {
+            let t = l.drop { $0 == " " }
+            let hashes = t.prefix { $0 == "#" }
+            return (1...6).contains(hashes.count) && (t.count == hashes.count || t.dropFirst(hashes.count).first == " ")
+        }
+        func indent(_ l: Substring) -> Substring { l.prefix { $0 == " " || $0 == "\t" } }
+        func blank(_ l: Substring) -> Bool { l.allSatisfy { $0 == " " || $0 == "\t" } }
+        let prose = language == "markdown" || language == "plain"
+        // Fewer lines: the rows (items) of the old text can't all be mapped, but none may go missing. The user's
+        // request is not available here (validate sees the snapshot and the edit only), so a removal, merge or
+        // shortening is refused too; the Ask's retry tells the model why.
+        func rows(_ ls: [Substring], _ code: [Bool]) -> Int { ls.indices.filter { !code[$0] && isRow(ls[$0]) }.count }
+        func items(_ ls: [Substring], _ code: [Bool]) -> Int { ls.indices.filter { !code[$0] && isItem(ls[$0]) }.count }
+        if newCount < count {
+            if prose, rows(old, oldCode) > rows(new, newCode) {
+                return issue(String(localized: "The replacement has fewer table rows than the text it replaces"), 0)
+            }
+            if prose || language == "yaml", items(old, oldCode) > items(new, newCode) {
+                return issue(String(localized: "The replacement has fewer list items than the text it replaces"), 0)
+            }
+        }
+        for i in 0..<min(count, newCount) {
+            let o = old[i], n = new[i]
+            if oldCode[i] { continue }
+            if prose, isRow(o) {
+                if newCode[i] || !isRow(n) { return issue(String(localized: "A table row would stop being a row (its pipes are lost)"), i) }
+                if pipes(n).count != pipes(o).count { return issue(String(localized: "A table row would change its number of columns"), i) }
+            } else if prose || language == "yaml", isItem(o), i == 0 || newCount == count, newCode[i] || (!isItem(n) && !isHeading(n)) {
+                return issue(String(localized: "A list item would stop being a list item"), i)
+            }
+        }
+        // YAML: a sequence item keeps the kind of its value. A plain scalar (`- KEY=value`) that becomes a mapping
+        // (`- KEY: value`), or a mapping that becomes a scalar, changes what the document means (use2 rw-yaml,
+        // 2026-12-12). In a YAML document, or inside a ```yaml / ```yml fence of a Markdown or plain-text one. A line
+        // the replacement only moves (it is one of the old lines) is not compared. Lines are paired as above.
+        let oldYAML = yamlFlags(before, lines: b.count, from: start, count: count)
+        let newYAML = yamlFlags(after, lines: a.count, from: start, count: newCount)
+        for i in 0..<min(count, newCount) where (i == 0 || newCount == count) && oldYAML[i] && newYAML[i] {
+            guard let o = yamlItemIsMapping(old[i]), let n = yamlItemIsMapping(new[i]), o != n,
+                  !old.contains(where: { $0.trimmingCharacters(in: .whitespaces) == new[i].trimmingCharacters(in: .whitespaces) })
+            else { continue }
+            return issue(o ? String(localized: "A YAML list item would stop being a key: value mapping")
+                           : String(localized: "A YAML list item would turn from a value into a key: value mapping"), i)
+        }
+        // The first line keeps its indentation (the old text started at it).
+        if let o = old.first, let n = new.first, !blank(o), !blank(n), n.prefix { $0 == " " || $0 == "\t" }.count < indent(o).count,
+           original.hasPrefix(String(indent(o))) {
+            return issue(String(localized: "The first line would lose its indentation"), 0)
+        }
+        // The replacement repeats what follows the replaced range.
+        let following = b[min(start + count, b.count)...].first { !blank($0) }
+        if let f = following?.trimmingCharacters(in: .whitespaces), f.count >= 4, f.contains(where: \.isLetter),
+           new.count > 1, new.contains(where: { $0.trimmingCharacters(in: .whitespaces) == f }),
+           !old.contains(where: { $0.trimmingCharacters(in: .whitespaces) == f }) {
+            return issue(String(localized: "The replacement repeats the lines that follow it"), new.count - 1)
+        }
+        return []
+    }
+
+    /// Whether a YAML block sequence item (`- value`) holds a mapping: `key: value` or `key:` (a `: ` or a final
+    /// `:` outside quotes and flow brackets, before a ` #` comment), `? key`, or a flow mapping `{…}`. False for
+    /// a scalar (plain or quoted), a flow sequence or a nested item. Nil when the line is not a `- ` item or the
+    /// item is empty (a null). A quote starts a quoted scalar only where a token starts (the value's start, or
+    /// inside flow brackets); elsewhere it is part of a plain scalar, as in YAML.
+    static func yamlItemIsMapping(_ line: Substring) -> Bool? {
+        let t = line.drop { $0 == " " || $0 == "\t" }
+        guard t.first == "-", let s = t.dropFirst().first, s == " " || s == "\t" else { return nil }
+        let v = Array(t.dropFirst().drop { $0 == " " || $0 == "\t" })
+        guard let first = v.first, first != "#" else { return nil }
+        if first == "{" || (first == "?" && (v.count == 1 || v[1] == " " || v[1] == "\t")) { return true }
+        func space(_ c: Character) -> Bool { c == " " || c == "\t" }
+        var i = 0, depth = 0
+        while i < v.count {
+            let c = v[i]
+            let tokenStart = i == 0 || (depth > 0 && (space(v[i - 1]) || "[{,".contains(v[i - 1])))
+            if (c == "'" || c == "\""), tokenStart {
+                i += 1
+                while i < v.count {
+                    if c == "'", v[i] == "'" {
+                        if i + 1 < v.count, v[i + 1] == "'" { i += 2; continue }
+                        break
+                    }
+                    if c == "\"" {
+                        if v[i] == "\\" { i += 2; continue }
+                        if v[i] == "\"" { break }
+                    }
+                    i += 1
+                }
+                i += 1
+                continue
+            }
+            if c == "#", i > 0, space(v[i - 1]) { break }
+            if c == "[" || c == "{", i == 0 || depth > 0 { depth += 1 }
+            else if c == "]" || c == "}", depth > 0 { depth -= 1 }
+            else if c == ":", depth == 0, i > 0, i + 1 == v.count || space(v[i + 1]) { return true }
+            i += 1
+        }
+        return false
+    }
+
+    /// Offsets (in characters) of the pipes that separate a table row's cells: not those in an inline code
+    /// span (a backtick run closed by a run of the same length; an unclosed run is plain text) and not an
+    /// escaped `\|` outside code.
+    static func tablePipes(_ line: Substring) -> [Int] {
+        let c = Array(line)
+        var out: [Int] = [], i = 0
+        while i < c.count {
+            switch c[i] {
+            case "\\": i += 2
+            case "`":
+                var n = 0
+                while i + n < c.count, c[i + n] == "`" { n += 1 }
+                var j = i + n, close: Int?
+                while j < c.count, close == nil {
+                    if c[j] == "`" {
+                        var m = 0
+                        while j + m < c.count, c[j + m] == "`" { m += 1 }
+                        if m == n { close = j + m } else { j += m }
+                    } else { j += 1 }
+                }
+                i = close ?? i + n
+            case "|": out.append(i); i += 1
+            default: i += 1
+            }
+        }
+        return out
     }
 }
