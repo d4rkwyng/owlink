@@ -270,7 +270,7 @@ public enum HardWrap {
         // Heading, table row.
         if indentWidth < 4, t.first == "#" {
             let hashes = t.prefix { $0 == "#" }.count
-            if hashes <= 6, t.count == hashes || t.dropFirst(hashes).first == " " { return true }
+            if hashes <= 6, t.count == hashes || t.dropFirst(hashes).first == " " || t.dropFirst(hashes).first == "\t" { return true }
         }
         if t.first == "|" { return true }
         // Thematic break or setext underline: 2+ of one of - * _ = (spaces between allowed).
