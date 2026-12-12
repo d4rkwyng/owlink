@@ -510,6 +510,9 @@ public final class FoldScanner {
     /// line indented 4 or more columns continues an open run and is indented
     /// code when none is open. Any other line continues the run or opens one
     /// here.
+    /// Setext heading level per line that starts one, else nil. Read by the golden test only.
+    var setextStartLevels: [Int?] { setextStarts() }
+
     private func setextStarts() -> [Int?] {
         if let setextStart { return setextStart }
         let n = index.lineCount
