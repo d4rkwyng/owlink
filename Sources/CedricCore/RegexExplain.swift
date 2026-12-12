@@ -53,8 +53,10 @@ public enum RegexExplain {
     public static func explain(_ input: String) -> Explanation {
         var source = input.trimmingCharacters(in: .whitespacesAndNewlines)
         var flags = ""
-        if let (p, f) = literal(source) { source = p; flags = f }
+        var jsLiteral = false
+        if let (p, f) = literal(source) { source = p; flags = f; jsLiteral = true }
         var p = Parser(Array(source))
+        p.jsLiteral = jsLiteral
         p.run()
         var parts = p.parts
         if !flags.isEmpty {
@@ -75,6 +77,9 @@ public enum RegexExplain {
         var groupCount = 0
         /// Per open group: whether something inside it is quantified (for (a+)+).
         var quantifiedInside: [Bool] = []
+        /// Set from explain() before run(). A `/pattern/flags` literal uses the
+        /// JavaScript rule that a ] right after [ or [^ closes the set.
+        var jsLiteral = false
 
         init(_ c: [Character]) { self.c = c }
 
@@ -275,6 +280,15 @@ public enum RegexExplain {
             i += 1
             var negated = false
             if peek() == "^" { negated = true; i += 1 }
+            // JavaScript closes [] and [^] here. Other engines keep that ] as a
+            // member via the `first` flag below.
+            if jsLiteral, peek() == "]" {
+                i += 1
+                let token = String(c[start..<i])
+                add(token, negated ? String(localized: "any character, including a newline") : String(localized: "no character at all (it never matches)"))
+                _ = quantifier()
+                return
+            }
             var items: [String] = []
             var first = true
             while i < c.count, c[i] != "]" || first {

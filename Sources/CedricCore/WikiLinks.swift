@@ -586,8 +586,23 @@ public struct BacklinkScan: Sendable {
     }
 
     static func tags(in data: Data) -> [Tags.Ref] {
-        guard mayHoldTags(data) else { return [] }
-        return Tags.refs(in: String(decoding: data, as: UTF8.self))
+        guard let text = tagText(data) else { return [] }
+        return Tags.refs(in: text)
+    }
+
+    /// Text to scan for tags, or nil when the note has none to scan.
+    /// UTF-16 with a BOM is decoded by `TextCodec.decode` (what the editor
+    /// uses) after `TextCodec.detectBOMOrUTF16`, so the NULs in that
+    /// encoding are not a reason to skip it. Anything else stays UTF-8,
+    /// and a NUL in the first 8 KB still means no tags. UTF-16 without a
+    /// BOM stays on that path: detection can name it, but only bytes that
+    /// start with the encoding's BOM are decoded here.
+    private static func tagText(_ data: Data) -> String? {
+        if let enc = TextCodec.detectBOMOrUTF16(data), enc.isUTF16, data.starts(with: enc.familyBOM) {
+            return TextCodec.decode(data)?.text
+        }
+        guard mayHoldTags(data) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// A note with no `#` holds no tag (front matter `tags:` needs none,
@@ -640,10 +655,10 @@ public struct BacklinkScan: Sendable {
             case .read(_, _, let d): data = d
             }
             let wantLinks = !linksFull && rel != note && mayHoldLinks(data)
-            let wantTags = !tagsFull && mayHoldTags(data)
-            guard wantLinks || wantTags else { continue }
-            let text = String(decoding: data, as: UTF8.self)
+            let tagsText = tagsFull ? nil : tagText(data)
+            guard wantLinks || tagsText != nil else { continue }
             if wantLinks {
+                let text = String(decoding: data, as: UTF8.self)
                 WikiLinks.forEachRef(in: text, cancelled: cancelled) { r in
                     out.parsed += 1
                     let to: String?
@@ -659,9 +674,9 @@ public struct BacklinkScan: Sendable {
                     return true
                 }
             }
-            if wantTags, !cancelled() {
+            if let tagsText, !cancelled() {
                 var kept: [Tags.Ref] = []
-                Tags.forEachRef(in: text, cancelled: cancelled) { r in
+                Tags.forEachRef(in: tagsText, cancelled: cancelled) { r in
                     out.parsed += 1
                     guard tagRoom > 0 else { tagsFull = true; return false }
                     kept.append(r)
