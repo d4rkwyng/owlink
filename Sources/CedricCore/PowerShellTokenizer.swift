@@ -438,14 +438,30 @@ public enum PowerShellOutline {
     /// PowerShell quoting: a `'...'` literal ends at the next `'`, and `''`
     /// inside it is one escaped quote. A `"..."` string ends at the next `"`,
     /// a backtick escapes the next character, and `""` is one escaped quote.
-    /// Outside a string, `#` comments out the rest of the line. `@'` or `@"`
-    /// opens a here-string only in that outside state, and only as the last
-    /// non-whitespace on the line. `<# … #>` is still decided above.
+    /// Outside a string, a `<#` closed by `#>` later on the same line is
+    /// skipped and scanning continues after that closer; an unclosed `<#`
+    /// comments out the rest of the line. Outside a string, `#` comments out
+    /// the rest of the line. `@'` or `@"` opens a here-string only in that
+    /// outside state, and only as the last non-whitespace on the line.
     private static func hereStringCloser(_ line: String) -> String? {
         let chars = Array(line)
         var i = 0
         while i < chars.count {
             let c = chars[i]
+            if c == "<", i + 1 < chars.count, chars[i + 1] == "#" {
+                var j = i + 2
+                var afterCloser = -1
+                while j + 1 < chars.count {
+                    if chars[j] == "#", chars[j + 1] == ">" {
+                        afterCloser = j + 2
+                        break
+                    }
+                    j += 1
+                }
+                if afterCloser < 0 { return nil }
+                i = afterCloser
+                continue
+            }
             if c == "#" { return nil }
             if c == "'" {
                 i += 1
