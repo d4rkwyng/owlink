@@ -13,7 +13,7 @@ public enum FoldKind: Sendable, Equatable {
     /// INI / TOML `[section]` headers, each to the next.
     case sections
     /// Markdown ATX headings, each to the next heading of the same or a
-    /// higher level, outside fenced code.
+    /// higher level (ATX, or a Setext heading's text line), outside fenced code.
     case headings
 }
 
@@ -44,11 +44,12 @@ public struct FoldRegion: Equatable, Sendable {
     }
 }
 
-/// Finds fold regions on demand. Nothing is precomputed: "does line L
-/// start a region?" reads line L (and, for indentation, the next non-blank
-/// line); the region's end is found only when it is folded, by a forward
-/// scan bounded to `scanLimit` lines. `allRegions` (Fold All, Fold to
-/// Level) is one linear pass.
+/// Finds fold regions on demand. "Does line L start a region?" reads line L
+/// (and, for indentation, the next non-blank line); the region's end is found
+/// only when it is folded, by a forward scan bounded to `scanLimit` lines.
+/// `allRegions` (Fold All, Fold to Level) is one linear pass. Markdown is the
+/// exception: the first heading scan records, once, which line starts each
+/// Setext heading, and later scans read that.
 ///
 /// Brackets and block comments come from the highlighter's tokens, so a
 /// brace in a string or a comment never counts; the app passes its tab's
@@ -69,6 +70,11 @@ public final class FoldScanner {
     let tabWidth: Int
     private var tokens: [Token] = []
     private var units: [UInt16] = []
+    /// Lines walked by the Setext pre-pass and the heading scans. Tests read it; it starts at 0.
+    var scanSteps = 0
+    /// Setext level (1 for `=`, 2 for `-`) of each line that starts such a heading, else nil.
+    /// Nil until the first `boundaryLevel`; then one slot per line, for this snapshot.
+    private var setextStart: [Int?]?
 
     public init(language: Language, text: NSString, index: LineIndex, engine: HighlightEngine? = nil,
                 inFence: ((Int) -> Bool)? = nil, tabWidth: Int = 4) {
@@ -459,7 +465,8 @@ public final class FoldScanner {
         let stop = min(index.lineCount, line + 1 + Self.scanLimit)
         var m = line + 1
         while m < stop {
-            if let k = headingLevel(m), k <= h { break }
+            scanSteps += 1
+            if let k = boundaryLevel(m), k <= h { break }
             m += 1
         }
         if m == stop, stop < index.lineCount { return nil }
@@ -475,12 +482,345 @@ public final class FoldScanner {
             if last > top.line { out.append(FoldRegion(header: top.line, last: last)) }
         }
         for l in 0..<index.lineCount {
-            guard let h = headingLevel(l) else { continue }
+            scanSteps += 1
+            guard let h = boundaryLevel(l) else { continue }
             while let top = stack.last, top.level >= h { close(before: l) }
-            stack.append((l, h))
+            // A Setext heading ends the regions above it but is not itself foldable.
+            if headingLevel(l) != nil { stack.append((l, h)) }
         }
         while !stack.isEmpty { close(before: index.lineCount) }
         return out
+    }
+
+    /// The level that ends a heading region at `line`: an ATX heading, or
+    /// the first line of a Setext heading (`=` is 1, `-` is 2).
+    private func boundaryLevel(_ line: Int) -> Int? {
+        if let level = headingLevel(line) { return level }
+        let starts = setextStarts()
+        guard line >= 0, line < starts.count else { return nil }
+        return starts[line]
+    }
+
+    /// One pass over every line. `runStart` is the first line of the open
+    /// paragraph, or nil. `inListOrQuote` stays set after a list item or a
+    /// block quote, so a lazy continuation is not Setext text. `blankSeen`
+    /// is true from a blank line until the next non-blank line.
+    /// Precedence on each line: a fence, then a blank, then an HTML block,
+    /// then an ATX heading, then the rest.
+    /// A fence line closes the run and opens nothing. It does not clear
+    /// `inListOrQuote`, an HTML block, or `inLinkRef`. When `inListOrQuote`
+    /// is already set, `fenceInContainer` sticks on and no later line records
+    /// a Setext start: the fence's close is not knowable from `inFence`.
+    /// A blank line closes the run, ends `htmlUntilBlank` (a `<` line that is
+    /// not types 1-5), and ends `inLinkRef`. It does not end `htmlMarker`.
+    /// An HTML block is decided before list or quote handling, including
+    /// while `inListOrQuote` is set. A line of 0-3 spaces then `<` opens one.
+    /// While it is open, every line records nothing and opens no run. Types
+    /// 1-5 stay open across blank lines and end on the closer line, which
+    /// records nothing: `<script` / `<pre` / `<style` / `<textarea`
+    /// (case-insensitive; the next character is `>`, a space, a tab, or the
+    /// end of the line) at the matching `</script>` / `</pre>` / `</style>` /
+    /// `</textarea>`; `<!--` at `-->`; `<?` at `?>`; `<!` and an ASCII letter
+    /// at `>`; `<![CDATA[` at `]]>`. The opening line counts. Any other `<`
+    /// line ends only at a blank line. An ATX heading or a fence does not
+    /// end an HTML block.
+    /// An ATX heading closes the run, opens nothing, and clears
+    /// `inListOrQuote`. It does not end `inLinkRef`.
+    /// An underline under an open run closes the run and, unless
+    /// `fenceInContainer` is set, marks that first line as the Setext heading.
+    /// The underline wins when the line is also a thematic break. Any other
+    /// thematic break closes the run and opens nothing. One at column 0
+    /// (no leading spaces) clears `inListOrQuote`.
+    /// A list item or a block quote closes the run, opens nothing, and sets
+    /// `inListOrQuote`. A thematic break is not a list item (`* * *`, `- - -`).
+    /// While `inListOrQuote` or `inLinkRef` is set, no line opens or extends
+    /// a run and no start is recorded. `inListOrQuote` stays set across a lazy
+    /// line, a further item or quote, a fence, and a blank line followed by a
+    /// line indented at least one column. After a blank line, a line at column
+    /// 0 that is not an item or a quote clears it, and that line is then
+    /// ordinary: it may open a run.
+    /// A link reference definition (`^ {0,3}\[[^\]]+\]:`) while a run is open
+    /// is ordinary continuation. With no run open it sets `inLinkRef` and
+    /// opens nothing until the next blank line.
+    /// A line indented 4 or more columns continues an open run and is
+    /// indented code when none is open. Any other line continues the run or
+    /// opens one here.
+    /// Setext heading level per line that starts one, else nil. Read by the golden test only.
+    var setextStartLevels: [Int?] { setextStarts() }
+
+    private func setextStarts() -> [Int?] {
+        if let setextStart { return setextStart }
+        let n = index.lineCount
+        var starts = [Int?](repeating: nil, count: n)
+        var runStart: Int?
+        var inListOrQuote = false
+        var blankSeen = false
+        var htmlUntilBlank = false
+        var htmlMarker: String?
+        var inLinkRef = false
+        var fenceInContainer = false
+        // Lines of a leading front-matter block (line 0 through its closing line, found by the shared
+        // ProseMask.frontMatterEnd) are never Setext text or underline; the scan restarts after them.
+        var firstLine = 0
+        if let end = ProseMask.frontMatterEnd(text) {
+            while firstLine < n, index.contentRange(ofLine: firstLine).location < end { firstLine += 1 }
+        }
+        for line in firstLine..<n {
+            scanSteps += 1
+            if let inFence, inFence(line) {
+                // A fence delimiter (or a line `inFence` reports) inside a list or quote.
+                if inListOrQuote { fenceInContainer = true }
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            guard let width = indent(line) else {
+                runStart = nil
+                blankSeen = true
+                htmlUntilBlank = false
+                inLinkRef = false
+                continue
+            }
+            if htmlUntilBlank || htmlMarker != nil {
+                runStart = nil
+                blankSeen = false
+                if let marker = htmlMarker, lineContains(line, marker) { htmlMarker = nil }
+                continue
+            }
+            if let run = htmlRun(line) {
+                runStart = nil
+                blankSeen = false
+                switch run {
+                case .untilBlank:
+                    htmlUntilBlank = true
+                case .until(let marker):
+                    if !lineContains(line, marker) { htmlMarker = marker }
+                }
+                continue
+            }
+            if headingLevel(line) != nil {
+                runStart = nil
+                inListOrQuote = false
+                blankSeen = false
+                continue
+            }
+            if inLinkRef {
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            let thematic = isThematicBreak(line)
+            // A thematic break is not a list item, so "* * *" and "- - -" do not set the container.
+            let marker = !thematic && isListItemOrBlockQuote(line)
+            let leavesAfterBlank = blankSeen && width == 0 && !marker
+            let columnZeroBreak = thematic && width == 0
+            if inListOrQuote, leavesAfterBlank || columnZeroBreak {
+                inListOrQuote = false
+            }
+            if inListOrQuote {
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            if let start = runStart, let level = underlineLevel(line) {
+                if !fenceInContainer { starts[start] = level }
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            if thematic {
+                runStart = nil
+                blankSeen = false
+                continue
+            }
+            if marker {
+                runStart = nil
+                inListOrQuote = true
+                blankSeen = false
+                continue
+            }
+            if runStart == nil, isLinkReferenceDefinition(line) {
+                inLinkRef = true
+                blankSeen = false
+                continue
+            }
+            blankSeen = false
+            if width >= 4 { continue }
+            if runStart == nil { runStart = line }
+        }
+        setextStart = starts
+        return starts
+    }
+
+    /// 1 for a line of `=`, 2 for a line of `-`, else nil. Up to 3 leading
+    /// spaces, then a run of only that mark, then only trailing spaces or tabs.
+    private func underlineLevel(_ line: Int) -> Int? {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return nil }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return nil }
+        let mark = text.character(at: i)
+        guard mark == C.eq || mark == C.minus else { return nil }
+        while i < end, text.character(at: i) == mark { i += 1 }
+        while i < end, C.isSpace(text.character(at: i)) { i += 1 }
+        guard i == end else { return nil }
+        return mark == C.eq ? 1 : 2
+    }
+
+    /// CommonMark 0.31.2 section 4.1: 0-3 leading spaces, then 3 or more of
+    /// one of `-`, `*`, or `_`, with only spaces or tabs between and after them.
+    private func isThematicBreak(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return false }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return false }
+        let mark = text.character(at: i)
+        guard mark == C.minus || mark == C.star || mark == C.underscore else { return false }
+        var count = 0
+        while i < end {
+            let c = text.character(at: i)
+            if c == mark {
+                count += 1
+            } else if c != C.space && c != C.tab {
+                return false
+            }
+            i += 1
+        }
+        return count >= 3
+    }
+
+    /// Up to 3 leading spaces, then `>`, or `-`/`+`/`*` or 1–9 digits
+    /// then `.` or `)`, with a space, a tab, or the end of the line after the marker.
+    private func isListItemOrBlockQuote(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return false }
+        let c = text.character(at: i)
+        if c == C.gt { return true }
+        if c == C.minus || c == C.plus || c == C.star {
+            let n = i + 1
+            if n == end { return true }
+            let next = text.character(at: n)
+            return next == C.space || next == C.tab
+        }
+        guard C.isDigit(c) else { return false }
+        var j = i
+        var digits = 0
+        while j < end, digits < 9, C.isDigit(text.character(at: j)) { j += 1; digits += 1 }
+        guard j < end, digits >= 1 else { return false }
+        let delim = text.character(at: j)
+        guard delim == C.dot || delim == C.rparen else { return false }
+        let n = j + 1
+        if n == end { return true }
+        let next = text.character(at: n)
+        return next == C.space || next == C.tab
+    }
+
+    /// `^ {0,3}\[[^\]]+\]:` — a link reference definition, not Setext text.
+    /// Any text may follow the colon, including none.
+    private func isLinkReferenceDefinition(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return false }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end, text.character(at: i) == C.lbracket else { return false }
+        i += 1
+        let label = i
+        while i < end, text.character(at: i) != C.rbracket { i += 1 }
+        guard i > label, i + 1 < end, text.character(at: i) == C.rbracket,
+              text.character(at: i + 1) == C.colon else { return false }
+        return true
+    }
+
+    /// How an HTML block that started on this line ends. Types 1-5 name the
+    /// closer the block runs through; any other `^ {0,3}<` line runs until a
+    /// blank line (types 6 and 7, and any other `<` line).
+    private enum HtmlRun {
+        case untilBlank
+        case until(String)
+    }
+
+    /// `^ {0,3}<`, classified. Nil when the line is not an HTML block start.
+    private func htmlRun(_ line: Int) -> HtmlRun? {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return nil }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end, text.character(at: i) == C.lt else { return nil }
+        if let close = type1Close(i, end, "textarea", "</textarea>") { return .until(close) }
+        if let close = type1Close(i, end, "script", "</script>") { return .until(close) }
+        if let close = type1Close(i, end, "style", "</style>") { return .until(close) }
+        if let close = type1Close(i, end, "pre", "</pre>") { return .until(close) }
+        if hasASCIIPrefix(i, end, "<!--", fold: false) { return .until("-->") }
+        if hasASCIIPrefix(i, end, "<?", fold: false) { return .until("?>") }
+        if hasASCIIPrefix(i, end, "<![CDATA[", fold: false) { return .until("]]>") }
+        if i + 2 < end, text.character(at: i + 1) == C.bang, C.isAlpha(text.character(at: i + 2)) {
+            return .until(">")
+        }
+        return .untilBlank
+    }
+
+    /// Type 1: `<` + `name` (case-insensitive), then `>`, space, tab, or end of line.
+    private func type1Close(_ start: Int, _ end: Int, _ name: String, _ close: String) -> String? {
+        var j = start
+        guard j < end, text.character(at: j) == C.lt else { return nil }
+        j += 1
+        for u in name.utf16 {
+            guard j < end, C.lower(text.character(at: j)) == u else { return nil }
+            j += 1
+        }
+        if j >= end { return close }
+        let c = text.character(at: j)
+        if c == C.gt || c == C.space || c == C.tab { return close }
+        return nil
+    }
+
+    private func hasASCIIPrefix(_ start: Int, _ end: Int, _ ascii: String, fold: Bool) -> Bool {
+        var i = start
+        for u in ascii.utf16 {
+            if i >= end { return false }
+            let c = text.character(at: i)
+            if (fold ? C.lower(c) : c) != (fold ? C.lower(u) : u) { return false }
+            i += 1
+        }
+        return true
+    }
+
+    /// Whether `line` contains `ascii`, ASCII case-insensitive.
+    private func lineContains(_ line: Int, _ ascii: String) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        let n = ascii.utf16.count
+        guard n > 0, r.length >= n else { return false }
+        let end = NSMaxRange(r)
+        var i = r.location
+        let last = end - n
+        while i <= last {
+            var k = 0
+            var matched = true
+            for u in ascii.utf16 {
+                if C.lower(text.character(at: i + k)) != C.lower(u) {
+                    matched = false
+                    break
+                }
+                k += 1
+            }
+            if matched { return true }
+            i += 1
+        }
+        return false
     }
 }
 

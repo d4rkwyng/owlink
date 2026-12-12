@@ -1,0 +1,28 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+@Suite struct SetextCaptureTmp {
+    @Test func capture() throws {
+        let env = ProcessInfo.processInfo.environment
+        let inPath = try #require(env["SETEXT_CAP_IN"]), outPath = try #require(env["SETEXT_CAP_OUT"])
+        let data = try Data(contentsOf: URL(fileURLWithPath: inPath))
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let docs = try #require(root["docs"] as? [[String: Any]])
+        var out: [[String: Any]] = []
+        for d in docs {
+            let text = try #require(d["text"] as? String)
+            let ns = text as NSString
+            let index = LineIndex(ns)
+            let fences = FenceIndex()
+            let s = FoldScanner(language: .markdown, text: ns, index: index,
+                                inFence: { fences.isInFence(ns, index: index, line: $0) })
+            var per: [Any] = []
+            for l in 0..<index.lineCount {
+                if let r = s.region(at: l) { per.append([r.header, r.last]) } else { per.append(NSNull()) }
+            }
+            out.append(["regions": per, "all": s.allRegions().map { [$0.header, $0.last] }])
+        }
+        try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: outPath))
+    }
+}
