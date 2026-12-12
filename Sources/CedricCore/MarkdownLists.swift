@@ -238,10 +238,10 @@ public enum MarkdownLists {
     /// written "1. 1. 1." (the first two the same) stays that way.
     /// `moved`: a line that just changed level; it never makes its list
     /// a "1. 1. 1." one. `fenced`: lines inside a fenced code block, never
-    /// counted as items. When a rewritten marker is wider, the lines nested
-    /// under that item (including a fence inside it) shift right by the
-    /// extra columns so they stay children. A narrower marker does not pull
-    /// them back.
+    /// counted as items. When a rewritten marker changes width, the lines
+    /// nested under that item (including a fence inside it) shift by that
+    /// many columns so they stay children. Widening prefixes spaces.
+    /// Shrinking removes only the added leading spaces, and never a tab.
     static func renumber(_ lines: inout [String], tabWidth: Int, yaml: Bool = false, moved: Int? = nil, fenced: Set<Int> = []) {
         guard !yaml else { return }
         struct Level { var col: Int; var ordered: Bool; var delimiter: String; var first: Int; var last: Int; var count: Int; var lazy: Bool }
@@ -267,13 +267,14 @@ public enum MarkdownLists {
                         // column right. Children indented for the old marker would
                         // otherwise fall out of the item. Compare the whole prefix:
                         // a tab in the gap can absorb a new digit, so the bullet's
-                        // character count is not the column change. Shrinks
-                        // ("10. " -> "9. ") leave children where they are.
+                        // character count is not the column change. A shrink
+                        // ("10. " -> "9. ") removes only the added leading spaces,
+                        // never a tab.
                         let oldWidth = prefixColumns(item.prefix, tabWidth: tabWidth)
                         item.bullet = String(want)
                         let delta = prefixColumns(item.prefix, tabWidth: tabWidth) - oldWidth
                         lines[k] = item.line
-                        if delta > 0 {
+                        if delta != 0 {
                             shiftChildren(&lines, after: k, column: col, by: delta, tabWidth: tabWidth, fenced: fenced)
                         }
                     }
@@ -290,12 +291,18 @@ public enum MarkdownLists {
         }
     }
 
-    /// Move the lines that belong to the item at `after` right by `delta`
-    /// spaces. The span runs through the last non-blank child, and through
-    /// a fenced line inside it: a fence is not a list boundary (the
-    /// renumber loop skips `fenced`) but it is still nested text. A blank
-    /// line after that child, and the next line at `column` or less, stay
-    /// put. A narrower marker never calls this.
+    /// Shift the lines nested under the item at `after` by `delta` columns.
+    /// Widening (`delta` > 0) prefixes that many spaces after the line's
+    /// block-quote prefix and leaves the rest byte for byte, tabs included.
+    /// Shrinking removes only added leading spaces: at most `|delta|`
+    /// spaces already at the start of the rest, never a tab, and never a
+    /// space the line does not have. The span runs through the last
+    /// non-blank child, and through a fenced line inside it. A fence is
+    /// not a list boundary (the renumber loop skips `fenced`) but it is
+    /// still nested text, so a fenced line, even a blank one, takes the
+    /// same prefix or removal. A non-fenced blank line in the span stays
+    /// byte for byte. A blank line after that child, and the next line at
+    /// `column` or less, stay put.
     static func shiftChildren(_ lines: inout [String], after k: Int, column col: Int, by delta: Int, tabWidth: Int, fenced: Set<Int>) {
         var end = lines.count
         var j = k + 1
@@ -317,9 +324,20 @@ public enum MarkdownLists {
         guard last > k else { return }
         for m in (k + 1)...last {
             let (q, rest) = splitQuote(lines[m])
-            let ws = leading(rest)
-            let indent = String(repeating: " ", count: columns(ws, tabWidth: tabWidth) + delta)
-            lines[m] = q + indent + String(rest.dropFirst(ws.count))
+            // A blank row outside a fence stays as written: prefixing it
+            // would leave trailing spaces, and there is no indent to pull back.
+            if !fenced.contains(m), isBlank(rest) { continue }
+            if delta > 0 {
+                lines[m] = q + String(repeating: " ", count: delta) + String(rest)
+            } else if delta < 0 {
+                var i = rest.startIndex
+                var left = -delta
+                while left > 0, i < rest.endIndex, rest[i] == " " {
+                    i = rest.index(after: i)
+                    left -= 1
+                }
+                lines[m] = q + String(rest[i...])
+            }
         }
     }
 
@@ -397,7 +415,11 @@ public enum MarkdownLists {
         var lines = r.lines
         lines[r.index] = ns.substring(to: caretCol)
         lines.insert(prefix + tail, at: r.index + 1)
-        renumber(&lines, tabWidth: tabWidth, fenced: r.fenced)
+        // The new line pushes every later line down one. Fence indices
+        // taken from the old lines would land on the item that has to be
+        // renumbered and would miss the fence's last line.
+        let fenced = Set(r.fenced.map { $0 >= r.index + 1 ? $0 + 1 : $0 })
+        renumber(&lines, tabWidth: tabWidth, fenced: fenced)
         // The new line's prefix may have been renumbered: the caret goes after it.
         let newPrefix = parse(lines[r.index + 1]).map { $0.prefix.utf16.count } ?? prefix.utf16.count
         return finish(r, lines, caretLine: r.index + 1, caretColumn: newPrefix)
