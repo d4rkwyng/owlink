@@ -43,11 +43,22 @@ import Testing
 
     @Test func astra404bParagraphLineStillMakesASetextHeading() {
         // GUARD: a paragraph line above an underline is still a Setext heading.
+        // CommonMark 0.31.2 ex. 81/95: the heading is the whole paragraph and starts at its first line, so the fold hides nothing.
         let dashes = "## H\nalpha\nTitle\n---\ntail\n## Next"
-        #expect(region(.markdown, dashes, 0) == 0...1)
+        #expect(region(.markdown, dashes, 0) == nil)
         let equals = "# A\nx\nB\n===\ny"
-        #expect(region(.markdown, equals, 0) == 0...1)
+        #expect(region(.markdown, equals, 0) == nil)
         let continued = "## H\nalpha\nTitle\n    more\n---\ntail"
+        #expect(region(.markdown, continued, 0) == nil)
+    }
+
+    @Test func astra404bParagraphLineAfterABlankStillMakesASetextHeading() {
+        // GUARD twin: the same three documents with a blank line before the Setext text.
+        let dashes = "## H\nalpha\n\nTitle\n---\ntail\n## Next"
+        #expect(region(.markdown, dashes, 0) == 0...1)
+        let equals = "# A\nx\n\nB\n===\ny"
+        #expect(region(.markdown, equals, 0) == 0...1)
+        let continued = "## H\nalpha\n\nTitle\n    more\n---\ntail"
         #expect(region(.markdown, continued, 0) == 0...1)
     }
 
@@ -55,6 +66,15 @@ import Testing
         // GUARD: opening a CRLF file normalises to LF, so a Setext underline still ends the fold.
         // This pins the LF normalisation: Folding never sees "\r", so the underline parser needs no CR handling.
         let raw = "## H\r\nalpha\r\nTitle\r\n---\r\ntail\r\n## Next\r\n"
+        let decoded = try #require(TextCodec.decode(Data(raw.utf8)))
+        #expect(!decoded.text.contains("\r"))
+        // CommonMark 0.31.2 ex. 81/95: the heading is the whole paragraph and starts at its first line, so the fold hides nothing.
+        #expect(region(.markdown, decoded.text, 0) == nil)
+    }
+
+    @Test func astra404bACrLfFileWithABlankBeforeTheSetextTextStillEndsTheFold() throws {
+        // GUARD twin: the same CRLF file with a blank line before the Setext text.
+        let raw = "## H\r\nalpha\r\n\r\nTitle\r\n---\r\ntail\r\n## Next\r\n"
         let decoded = try #require(TextCodec.decode(Data(raw.utf8)))
         #expect(!decoded.text.contains("\r"))
         #expect(region(.markdown, decoded.text, 0) == 0...1)

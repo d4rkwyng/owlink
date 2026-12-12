@@ -18,12 +18,26 @@ import Testing
     @Test func astra404SetextEqualsEndsALevelOneFold() {
         // FIX: a "=" underline is a level-1 heading and ends the fold above it.
         let md = "# A\nx\nB\n===\ny\n"
+        // CommonMark 0.31.2 ex. 81/95: the heading is the whole paragraph and starts at its first line, so the fold hides nothing.
+        #expect(region(.markdown, md, 0) == nil)
+    }
+
+    @Test func astra404SetextEqualsAfterABlankEndsALevelOneFold() {
+        // FIX twin: the Setext text starts a paragraph after a blank line, so it ends the fold above it.
+        let md = "# A\nx\n\nB\n===\ny\n"
         #expect(region(.markdown, md, 0) == 0...1)
     }
 
     @Test func astra404SetextDashesEndALevelTwoFold() {
         // FIX: a "-" underline is a level-2 heading and ends a level-2 fold.
         let md = "## S\nx\nT\n---\ny\n# U\nz\n"
+        // CommonMark 0.31.2 ex. 81/95: the heading is the whole paragraph and starts at its first line, so the fold hides nothing.
+        #expect(region(.markdown, md, 0) == nil)
+    }
+
+    @Test func astra404SetextDashesAfterABlankEndALevelTwoFold() {
+        // FIX twin: the Setext text starts a paragraph after a blank line, so it ends a level-2 fold.
+        let md = "## S\nx\n\nT\n---\ny\n# U\nz\n"
         #expect(region(.markdown, md, 0) == 0...1)
     }
 
@@ -31,8 +45,17 @@ import Testing
         // FIX: allRegions ends where region(at:) does, and a Setext heading is not a fold.
         let md = "# A\nx\nB\n===\ny\n"
         let s = scanner(.markdown, md)
-        #expect(s.allRegions().map { $0.header...$0.last } == [0...1])
+        // CommonMark 0.31.2 ex. 81/95: the heading is the whole paragraph and starts at its first line, so the fold hides nothing.
+        #expect(s.allRegions().map { $0.header...$0.last } == [])
         #expect(s.region(at: 2) == nil)
+    }
+
+    @Test func astra404AllRegionsAgreeWithRegionAtAfterABlank() {
+        // FIX twin: with a blank line before the Setext text, allRegions ends where region(at:) does.
+        let md = "# A\nx\n\nB\n===\ny\n"
+        let s = scanner(.markdown, md)
+        #expect(s.allRegions().map { $0.header...$0.last } == [0...1])
+        #expect(s.region(at: 3) == nil)
     }
 
     @Test func astra404ADeeperSetextHeadingStaysInsideTheFold() {
