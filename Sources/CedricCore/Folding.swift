@@ -502,12 +502,14 @@ public final class FoldScanner {
     }
 
     /// One pass over every line. `runStart` is the first line of the open
-    /// paragraph, or nil. A fence line, a blank, an ATX heading, a list item,
-    /// or a block quote closes it and opens nothing. An underline under an
-    /// open run marks that first line as the Setext heading and closes the
-    /// run. A line indented 4 or more columns continues an open run and is
-    /// indented code when none is open. Any other line continues the run or
-    /// opens one here.
+    /// paragraph, or nil. A fence line, a blank, or an ATX heading closes it
+    /// and opens nothing. An underline under an open run marks that first
+    /// line as the Setext heading and closes the run; the underline wins when
+    /// the line is also a thematic break. Any other thematic break closes the
+    /// run and opens nothing. A list item or a block quote does the same. A
+    /// line indented 4 or more columns continues an open run and is indented
+    /// code when none is open. Any other line continues the run or opens one
+    /// here.
     private func setextStarts() -> [Int?] {
         if let setextStart { return setextStart }
         let n = index.lineCount
@@ -532,6 +534,10 @@ public final class FoldScanner {
                 runStart = nil
                 continue
             }
+            if isThematicBreak(line) {
+                runStart = nil
+                continue
+            }
             if isListItemOrBlockQuote(line) {
                 runStart = nil
                 continue
@@ -544,7 +550,7 @@ public final class FoldScanner {
     }
 
     /// 1 for a line of `=`, 2 for a line of `-`, else nil. Up to 3 leading
-    /// spaces, then a run of only that mark, then only trailing spaces.
+    /// spaces, then a run of only that mark, then only trailing spaces or tabs.
     private func underlineLevel(_ line: Int) -> Int? {
         let r = index.contentRange(ofLine: line)
         guard r.length > 0 else { return nil }
@@ -556,9 +562,34 @@ public final class FoldScanner {
         let mark = text.character(at: i)
         guard mark == C.eq || mark == C.minus else { return nil }
         while i < end, text.character(at: i) == mark { i += 1 }
-        while i < end, text.character(at: i) == C.space { i += 1 }
+        while i < end, C.isSpace(text.character(at: i)) { i += 1 }
         guard i == end else { return nil }
         return mark == C.eq ? 1 : 2
+    }
+
+    /// CommonMark 0.31.2 section 4.1: 0-3 leading spaces, then 3 or more of
+    /// one of `-`, `*`, or `_`, with only spaces or tabs between and after them.
+    private func isThematicBreak(_ line: Int) -> Bool {
+        let r = index.contentRange(ofLine: line)
+        guard r.length > 0 else { return false }
+        var i = r.location
+        let end = NSMaxRange(r)
+        var spaces = 0
+        while i < end, text.character(at: i) == C.space, spaces < 4 { i += 1; spaces += 1 }
+        guard spaces <= 3, i < end else { return false }
+        let mark = text.character(at: i)
+        guard mark == C.minus || mark == C.star || mark == C.underscore else { return false }
+        var count = 0
+        while i < end {
+            let c = text.character(at: i)
+            if c == mark {
+                count += 1
+            } else if c != C.space && c != C.tab {
+                return false
+            }
+            i += 1
+        }
+        return count >= 3
     }
 
     /// Up to 3 leading spaces, then `>`, or `-`/`+`/`*` or 1–9 digits

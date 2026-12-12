@@ -119,4 +119,43 @@ import Testing
         _ = s2.allRegions()
         #expect(s2.scanSteps <= c * 20_003)
     }
+
+    @Test func astra404bThematicBreakWithNoRunNeverOpensOne() {
+        // RED: a "---" with no open paragraph is a thematic break, so the next "---" is not a Setext underline.
+        let dashes = "## A\n---\n---\ntail\n## B"
+        #expect(region(.markdown, dashes, 0) == 0...3)
+        // RED: "***" is a thematic break too, so the "---" under it does not start a Setext heading.
+        let stars = "## A\n***\n---\ntail\n## B"
+        #expect(region(.markdown, stars, 0) == 0...3)
+        // RED: "___" is a thematic break too, so the "---" under it does not start a Setext heading.
+        let underscores = "## A\n___\n---\ntail\n## B"
+        #expect(region(.markdown, underscores, 0) == 0...3)
+        // GUARD: a paragraph line plus "---" is still a Setext heading starting at line 1, so "## A" hides nothing.
+        let paragraph = "## A\nx\n---\ntail\n## B"
+        #expect(region(.markdown, paragraph, 0) == nil)
+    }
+
+    @Test func astra404bThematicBreakClosesAParagraph() {
+        // RED: CommonMark 0.31.2 ex. 58: "***" ends the paragraph at "x", and "Foo"/"---" is the Setext heading at line 3.
+        let stars = "## A\nx\n***\nFoo\n---\ny\n## B"
+        #expect(region(.markdown, stars, 0) == 0...2)
+        // RED: "___" ends that paragraph the same way.
+        let underscores = "## A\nx\n___\nFoo\n---\ny\n## B"
+        #expect(region(.markdown, underscores, 0) == 0...2)
+        // GUARD: "* * *" already closes the run, because a star followed by a space is a list item. It stays 0...2, and a thematic break must keep that.
+        let spaced = "## A\nx\n* * *\nFoo\n---\ny\n## B"
+        #expect(region(.markdown, spaced, 0) == 0...2)
+    }
+
+    @Test func astra404bUnderlineMayHaveTrailingTabs() {
+        // RED: a Setext underline may end with a tab, so the heading starts at "Title" and "## A" folds only through "x".
+        let tab = "## A\nx\n\nTitle\n---\t\ntail\n## B"
+        #expect(region(.markdown, tab, 0) == 0...1)
+        // RED: spaces and a tab after the mark run are still an underline.
+        let mixed = "## A\nx\n\nTitle\n---  \t \ntail\n## B"
+        #expect(region(.markdown, mixed, 0) == 0...1)
+        // GUARD: "= =" has an internal space, so it is not an underline (ex. 88) and the fold runs through "tail".
+        let internalSpace = "## A\nx\n\nTitle\n= =\ntail\n## B"
+        #expect(region(.markdown, internalSpace, 0) == 0...5)
+    }
 }
