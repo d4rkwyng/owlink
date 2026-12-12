@@ -422,6 +422,30 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(try ignoredNames("") == ["a.swift"])
     }
 
+    @Test func directoryOnlyRuleIgnoresAnAppBundle() throws {
+        let root = try makeTree(["note.txt"], dirs: [".git", "Foo.app"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "*.app/\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+
+        let entries = try FolderTree.list(root, ignore: FolderIgnore(root: root))
+        let app = try #require(entries.first { $0.name == "Foo.app" })
+        #expect(app.isIgnored)
+        #expect(!app.isDirectory)
+        #expect(entries.first { $0.name == "note.txt" }?.isIgnored == false)
+    }
+
+    @Test func directoryOnlyRulesDistinguishFoldersFromFilesAndSymlinks() throws {
+        let root = try makeTree(["x.app"], dirs: [".git", "build"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Foo.app").path, withDestinationPath: "build")
+        try "*.app/\nbuild/\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+
+        let entries = try FolderTree.list(root, ignore: FolderIgnore(root: root))
+        #expect(entries.first { $0.name == "build" }?.isIgnored == true)
+        #expect(entries.first { $0.name == "x.app" }?.isIgnored == false)
+        #expect(entries.first { $0.name == "Foo.app" }?.isIgnored == false)
+    }
+
     @Test func ignoreMatchesFromAFolderBelowTheRepository() throws {
         let repo = try makeTree([".gitignore", "sub/a.tmp", "sub/b.txt", "sub/deep/c.tmp"], dirs: [".git"])
         defer { try? FileManager.default.removeItem(at: repo) }
