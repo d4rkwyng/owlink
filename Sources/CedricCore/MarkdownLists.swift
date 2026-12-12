@@ -75,6 +75,18 @@ public enum MarkdownLists {
         return col
     }
 
+    /// Column width of a whole marker prefix. Tabs use the same stops as
+    /// `columns`; every other character is one column. `columns` itself
+    /// stops at the first marker character, so it cannot see "9." grow into "10.".
+    static func prefixColumns<S: StringProtocol>(_ s: S, tabWidth: Int) -> Int {
+        let tabWidth = max(1, tabWidth)
+        var col = 0
+        for c in s {
+            if c == "\t" { col = (col / tabWidth + 1) * tabWidth } else { col += 1 }
+        }
+        return col
+    }
+
     /// The list item on `line`, or nil. In YAML only "- " items count and
     /// there are no block quotes or checkboxes. A marker needs a space
     /// after it ("-" alone may be a setext underline); "- - -" and "* * *"
@@ -225,8 +237,11 @@ public enum MarkdownLists {
     /// top-level list keeps its number; a nested list starts at 1. A list
     /// written "1. 1. 1." (the first two the same) stays that way.
     /// `moved`: a line that just changed level; it never makes its list
-    /// a "1. 1. 1." one. `fenced`: lines inside a fenced code block, left
-    /// exactly as they are and never counted as items.
+    /// a "1. 1. 1." one. `fenced`: lines inside a fenced code block, never
+    /// counted as items. When a rewritten marker is wider, the lines nested
+    /// under that item (including a fence inside it) shift right by the
+    /// extra columns so they stay children. A narrower marker does not pull
+    /// them back.
     static func renumber(_ lines: inout [String], tabWidth: Int, yaml: Bool = false, moved: Int? = nil, fenced: Set<Int> = []) {
         guard !yaml else { return }
         struct Level { var col: Int; var ordered: Bool; var delimiter: String; var first: Int; var last: Int; var count: Int; var lazy: Bool }
@@ -247,7 +262,21 @@ public enum MarkdownLists {
                 if let n = item.number {
                     if top.count == 1, n == top.first, k != moved { top.lazy = true }
                     let want = top.lazy ? top.first : top.last + 1
-                    if want != n { item.bullet = String(want); lines[k] = item.line }
+                    if want != n {
+                        // "9. " -> "10. " (or "99. " -> "100. ") moves the content
+                        // column right. Children indented for the old marker would
+                        // otherwise fall out of the item. Compare the whole prefix:
+                        // a tab in the gap can absorb a new digit, so the bullet's
+                        // character count is not the column change. Shrinks
+                        // ("10. " -> "9. ") leave children where they are.
+                        let oldWidth = prefixColumns(item.prefix, tabWidth: tabWidth)
+                        item.bullet = String(want)
+                        let delta = prefixColumns(item.prefix, tabWidth: tabWidth) - oldWidth
+                        lines[k] = item.line
+                        if delta > 0 {
+                            shiftChildren(&lines, after: k, column: col, by: delta, tabWidth: tabWidth, fenced: fenced)
+                        }
+                    }
                     top.last = want
                 }
                 top.count += 1
@@ -258,6 +287,39 @@ public enum MarkdownLists {
                 if item.isOrdered, nested || k == moved, n != 1 { n = 1; item.bullet = "1"; lines[k] = item.line }
                 stack.append(Level(col: col, ordered: item.isOrdered, delimiter: item.delimiter, first: n, last: n, count: 1, lazy: false))
             }
+        }
+    }
+
+    /// Move the lines that belong to the item at `after` right by `delta`
+    /// spaces. The span runs through the last non-blank child, and through
+    /// a fenced line inside it: a fence is not a list boundary (the
+    /// renumber loop skips `fenced`) but it is still nested text. A blank
+    /// line after that child, and the next line at `column` or less, stay
+    /// put. A narrower marker never calls this.
+    static func shiftChildren(_ lines: inout [String], after k: Int, column col: Int, by delta: Int, tabWidth: Int, fenced: Set<Int>) {
+        var end = lines.count
+        var j = k + 1
+        while j < lines.count {
+            if fenced.contains(j) { j += 1; continue }
+            let (_, rest) = splitQuote(lines[j])
+            if isBlank(rest) { j += 1; continue }
+            if columns(rest, tabWidth: tabWidth) <= col { end = j; break }
+            j += 1
+        }
+        var last = k
+        j = k + 1
+        while j < end {
+            if fenced.contains(j) { last = j; j += 1; continue }
+            let (_, rest) = splitQuote(lines[j])
+            if !isBlank(rest) { last = j }
+            j += 1
+        }
+        guard last > k else { return }
+        for m in (k + 1)...last {
+            let (q, rest) = splitQuote(lines[m])
+            let ws = leading(rest)
+            let indent = String(repeating: " ", count: columns(ws, tabWidth: tabWidth) + delta)
+            lines[m] = q + indent + String(rest.dropFirst(ws.count))
         }
     }
 
