@@ -100,6 +100,14 @@ import Testing
               sourceLocation: SourceLocation = #_sourceLocation) {
         let data = Data(bytes)
         for enc in encodings {
+            // UTF-32 BOM (FF FE 00 00 / 00 00 FE FF, whole four-byte units): refused whatever
+            // encoding is asked for (TextCodec.decode, TextCodec.swift:607). `Reference` predates
+            // the refusal and reads it as UTF-16LE, so it isn't compared.
+            if TextCodec.hasUTF32BOM(data) {
+                #expect(TextCodec.decode(data, as: enc) == nil, "\(note) as \(enc.map(\.rawValue) ?? "detected"): UTF-32 BOM refused",
+                        sourceLocation: sourceLocation)
+                continue
+            }
             // A leading UTF-8 BOM read as UTF-8: as `oneBOMOut`, not Foundation.
             if Self.leadingBOMReadAsUTF8(bytes, as: enc) {
                 let rest = Data(bytes.dropFirst(3))
@@ -375,15 +383,45 @@ import Testing
         #expect(throws: CocoaError.self) { try TextCodec.snapshot(of: dir.appendingPathComponent("missing")) }
     }
 
+    /// CI run 48530802964 (PR #172): random input that starts with the
+    /// UTF-32LE BOM (FF FE 00 00) and holds whole four-byte units. The new
+    /// decode refuses it (TextCodec.hasUTF32BOM); `Reference` reads it as
+    /// UTF-16LE. Both ways of reading it, detected and as UTF-8.
+    @Test func utf32BOMInputAgrees() {
+        same([255, 254, 0, 0, 226, 254, 169, 13, 152, 237, 98, 128, 239, 13, 128, 237, 254, 98, 97, 10, 10, 0, 0, 172, 226, 240, 152, 152, 239, 0, 152, 13],
+             "CI random input")
+        same([0xFF, 0xFE, 0x00, 0x00], "BOM alone")
+    }
+
+    /// astra-869: FF FE 00 00 61 00 is six bytes, so not UTF-32 (whole four-byte
+    /// units only, `hasUTF32BOM`): UTF-16LE with a BOM, "\0a". Saved as the
+    /// document it was read as (TextCodec.encodeDocument, TextCodec.swift:869,
+    /// which EditorDocument.encoded calls), it is byte-identical.
+    @Test func utf16LEWithLeadingNULRoundTrips() throws {
+        let bytes = Data([0xFF, 0xFE, 0x00, 0x00, 0x61, 0x00])
+        #expect(!TextCodec.hasUTF32BOM(bytes))
+        let d = try #require(TextCodec.decode(bytes))
+        #expect(d.encoding == .utf16LE)
+        #expect(d.text == "\u{0}a")
+        let out = TextCodec.encodeDocument(d.text, encoding: d.encoding, lineEnding: d.lineEnding, lineBreaks: d.lineBreaks)
+        #expect(out == bytes, "saved back unchanged")
+    }
+
     /// Random bytes biased towards the interesting ones: the new decode
     /// always agrees with the old.
+    ///
+    /// Each run picks a seed and puts it in every failure message; run with
+    /// `OWLINK_FASTDECODE_SEED=<seed>` (decimal or 0x hex) to replay it.
     @Test func randomInputsAgree() {
-        var rng = SystemRandomNumberGenerator()
+        let env = ProcessInfo.processInfo.environment["OWLINK_FASTDECODE_SEED"]
+        let seed = env.flatMap { $0.hasPrefix("0x") ? UInt64($0.dropFirst(2), radix: 16) : UInt64($0) } ?? UInt64.random(in: .min ... .max)
+        if let env, UInt64(env) == nil, !env.hasPrefix("0x") { Issue.record("OWLINK_FASTDECODE_SEED=\(env) isn't a number") }
+        var rng = SplitMix64(seed: seed)
         let pool: [UInt8] = [0x61, 0x62, 0x0A, 0x0D, 0x09, 0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80, 0x80, 0xBF, 0xED, 0xA0, 0x00, 0xFF, 0xFE, 0xEF, 0xBB]
         for k in 0..<3000 {
             let len = Int.random(in: 0..<40, using: &rng)
             let bytes = (0..<len).map { _ in pool.randomElement(using: &rng)! }
-            same(bytes, "random #\(k) \(bytes)")
+            same(bytes, "random #\(k) \(bytes) (replay: OWLINK_FASTDECODE_SEED=\(seed))")
         }
     }
 
@@ -722,5 +760,18 @@ import Testing
         #expect(utf16?.text == "a\n" && utf16?.newlineCount == nil)
         let latin1 = TextCodec.decode(Data([0x61, 0xE9, 0x0A]), as: .latin1)
         #expect(latin1?.text == "aé\n" && latin1?.newlineCount == nil)
+    }
+}
+
+/// A small seedable generator (SplitMix64), so a failing random run can be replayed.
+struct SplitMix64: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }
