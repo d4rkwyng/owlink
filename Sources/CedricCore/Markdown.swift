@@ -106,7 +106,8 @@ public enum Markdown {
 
     /// A link label as matched: case-folded, inner white space collapsed.
     static func normalizeLabel<S: StringProtocol>(_ label: S) -> String {
-        label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ").lowercased()
+        label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ")
+            .folding(options: [.caseInsensitive], locale: nil)
     }
 }
 
