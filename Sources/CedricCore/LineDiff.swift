@@ -19,6 +19,18 @@ public enum LineDiff {
         public init(_ kind: RowKind, _ left: Int?, _ right: Int?) { self.kind = kind; self.left = left; self.right = right }
     }
 
+    /// A jump can leave context rows above the block or be clamped by the viewport.
+    /// Use the selected block until the visible top row changes.
+    public static func adjacentBlock(in rows: [Row], top: Int, lastJump: (block: Int, top: Int)?,
+                                     forward: Bool) -> Int? {
+        let anchor = if let lastJump, lastJump.top == top { lastJump.block } else { top }
+        func startsBlock(_ i: Int) -> Bool {
+            rows[i].kind != .same && (i == 0 || rows[i - 1].kind == .same)
+        }
+        if forward { return rows.indices.first { $0 > anchor && startsBlock($0) } }
+        return rows.indices.last { $0 < anchor && startsBlock($0) }
+    }
+
     /// Beyond this many differences the middle part is reported as one
     /// replaced block instead (memory is O(D²)).
     public static let maxEditDistance = 4000

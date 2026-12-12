@@ -291,6 +291,32 @@ import Testing
         #expect(rows2 == [.init(.same, 0, 0), .init(.changed, 1, 1), .init(.removed, 2, nil), .init(.same, 3, 2)])
     }
 
+    private var navigationRows: [LineDiff.Row] {
+        // Block starts at 0, 4, and 6. The final block spans two rows.
+        let kinds: [LineDiff.RowKind] = [.added, .same, .same, .same, .changed, .same, .changed, .removed]
+        return kinds.map { LineDiff.Row($0, nil, nil) }
+    }
+
+    @Test func adjacentBlockUsesSelectedBlockWithContext_FIX() {
+        let rows = navigationRows
+        #expect(LineDiff.adjacentBlock(in: rows, top: 1, lastJump: (4, 1), forward: true) == 6)
+        #expect(LineDiff.adjacentBlock(in: rows, top: 3, lastJump: (6, 3), forward: false) == 4)
+    }
+
+    @Test func adjacentBlockAtClampedScrollPosition_FIX() {
+        // When all rows fit, every jump leaves row zero at the top.
+        let rows = navigationRows
+        #expect(LineDiff.adjacentBlock(in: rows, top: 0, lastJump: (6, 0), forward: true) == nil)
+        #expect(LineDiff.adjacentBlock(in: rows, top: 0, lastJump: (4, 0), forward: false) == 0)
+    }
+
+    @Test func adjacentBlockUsesViewportOnFirstJumpOrAfterScrolling_GUARD() {
+        let rows = navigationRows
+        #expect(LineDiff.adjacentBlock(in: rows, top: 0, lastJump: nil, forward: true) == 4)
+        #expect(LineDiff.adjacentBlock(in: rows, top: 7, lastJump: (4, 1), forward: false) == 6)
+        #expect(LineDiff.adjacentBlock(in: rows, top: 0, lastJump: nil, forward: false) == nil)
+    }
+
     @Test func bigFilesWithFewChangesAreFast() {
         let a = (0..<50_000).map { "line \($0)" }
         var b = a
