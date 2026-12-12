@@ -84,6 +84,8 @@ public struct FileIndex: Sendable {
     struct Dir: Sendable, Equatable {
         var files: [String]
         var subdirs: [String]
+        /// The file names were cut to the room left under `limit`.
+        var clipped = false
     }
 
     public let root: URL
@@ -149,7 +151,11 @@ public struct FileIndex: Sendable {
             if cancelled() { truncated = true; return }
             guard var d = list(rel, ignore: ignore) else { continue }
             let room = limit - fileCount
-            if d.files.count > room { d.files.removeLast(d.files.count - room); truncated = true }
+            if d.files.count > room {
+                d.files.removeLast(d.files.count - room)
+                d.clipped = true
+                truncated = true
+            }
             fileCount += d.files.count
             dirs[rel] = d
             if fileCount >= limit {
@@ -179,7 +185,9 @@ public struct FileIndex: Sendable {
 
     /// The folder `rel` changed on disk (the folder watcher): list it
     /// again. Its files are replaced; folders that went are forgotten with
-    /// everything below them, new ones are walked. `recursive`: the whole
+    /// everything below them. New subfolders are walked, and so is any
+    /// subfolder this listing already named that the index never reached,
+    /// while `fileCount` is still under `limit`. `recursive`: the whole
     /// subtree is listed again (events were coalesced, or a .gitignore
     /// there changed). Refresh parents before children (one batch of
     /// events: shallowest first).
@@ -214,14 +222,39 @@ public struct FileIndex: Sendable {
         let old = dirs[rel]
         fileCount -= old?.files.count ?? 0
         let room = limit - fileCount
-        if d.files.count > room { d.files.removeLast(d.files.count - room); truncated = true }
+        if d.files.count > room {
+            d.files.removeLast(d.files.count - room)
+            d.clipped = true
+            truncated = true
+        }
         fileCount += d.files.count
         // The listing's names by their bytes (a `Set<String>` folds canonical twins).
         let oldSubs = Set((old?.subdirs ?? []).map { FolderTree.PathKey($0) }), newSubs = Set(d.subdirs.map { FolderTree.PathKey($0) })
         dirs[rel] = d
         for s in oldSubs.subtracting(newSubs) { dropSubtree(rel.isEmpty ? s.string : rel + "/" + s.string) }
-        let added = d.subdirs.filter { !oldSubs.contains(FolderTree.PathKey($0)) }.map { rel.isEmpty ? $0 : rel + "/" + $0 }
-        if !added.isEmpty, fileCount < limit { walk(from: added, ignore: ignore, cancelled: cancelled) }
+        // A subfolder the first walk named but never entered is not new.
+        // Walk every subfolder `dirs` does not hold (new ones included,
+        // each once) while there is room.
+        func child(_ name: String) -> String { rel.isEmpty ? name : rel + "/" + name }
+        let pending = d.subdirs.filter { dirs[child($0)] == nil }.map(child)
+        if !pending.isEmpty, fileCount < limit {
+            walk(from: pending, ignore: ignore, cancelled: cancelled)
+            // The walk finished inside the cap. Drop `truncated` only when
+            // every listed subfolder is stored and no file list was cut.
+            // A folder that could not be read has no `dirs` entry either, so
+            // the flag stays set; telling that apart would mean reading it again.
+            if treeIsIndexed() { truncated = false }
+        }
+    }
+
+    /// True when no stored file list was cut to the cap and every subfolder
+    /// a stored folder names has its own entry.
+    private func treeIsIndexed() -> Bool {
+        for (rel, d) in dirs {
+            if d.clipped { return false }
+            for name in d.subdirs where dirs[rel.isEmpty ? name : rel + "/" + name] == nil { return false }
+        }
+        return true
     }
 }
 
