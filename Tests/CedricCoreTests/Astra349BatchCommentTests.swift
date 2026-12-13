@@ -38,7 +38,25 @@ import Testing
         #expect(try toggle("REM first\nREMOTE.exe", syntax: rem) == "REM REM first\nREM REMOTE.exe")
     }
 
-    // FIX. A bare REM on the caret line comes off, leaving both CRLF pairs intact.
+    // FIX. A blank CRLF line stays blank when both surrounding comments come off.
+    @Test func astra349UncommentSkipsBlankCRLFLine() throws {
+        let result = try toggle("REM a\r\n\r\nREM b\r\n", syntax: rem)
+        #expect(result == "a\r\n\r\nb\r\n", "Got \(String(reflecting: result))")
+    }
+
+    // FIX. Blank lines keep their whitespace and line endings without affecting the comment column.
+    @Test func astra349CommentSkipsBlankCRLFLines() throws {
+        let result = try toggle("  a\n\t \r\n  b\r\n\r\n", syntax: rem)
+        #expect(result == "  REM a\n\t \r\n  REM b\r\n\r\n")
+    }
+
+    // FIX. Selecting an empty CRLF line leaves it blank, even with the bare REM caret shortcut.
+    @Test func astra349SelectedBlankCRLFLineIsSkipped() {
+        let text = "\r\n" as NSString
+        #expect(LineOperations.toggleComment(r(0, text.length), in: text, syntax: rem) == nil)
+    }
+
+    // GUARD. A bare REM on the caret line comes off, leaving both CRLF pairs intact.
     @Test func astra349BareRemBeforeCRLFIsUncommented() throws {
         let t = "REM\r\necho hi\r\n"
         let edit = try #require(LineOperations.toggleComment(r(0), in: t as NSString, syntax: rem))
@@ -54,7 +72,7 @@ import Testing
         #expect(apply(on, once) == t)
     }
 
-    // FIX. A tab ends the REM word and stays in the text.
+    // GUARD. A tab ends the REM word and stays in the text.
     @Test func astra349RemBeforeTabPreservesTab() throws {
         #expect(try toggle("REM\tx", syntax: rem) == "\tx")
     }
@@ -64,7 +82,7 @@ import Testing
         #expect(try toggle("REM\n", syntax: rem) == "\n")
     }
 
-    // GUARD. REMARK stays a word even at the end of a CRLF line.
+    // FIX. REMARK stays a word even at the end of a CRLF line.
     @Test func astra349RemarkBeforeCRLFIsNotAComment() throws {
         #expect(try toggle("REMARK\r\n", syntax: rem) == "REM REMARK\r\n")
     }

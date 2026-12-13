@@ -158,7 +158,10 @@ public enum LineOperations {
 
     // MARK: Comments
 
-    private static func isBlank(_ s: Substring) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" } }
+    private static func isBlank(_ s: Substring) -> Bool {
+        let body = s.last == "\r" ? s.dropLast() : s
+        return body.allSatisfy { $0 == " " || $0 == "\t" }
+    }
 
     private static func indentWidth(_ s: Substring) -> Int { s.prefix { $0 == " " || $0 == "\t" }.utf16.count }
 
@@ -182,15 +185,21 @@ public enum LineOperations {
         let block = lineBlock(sel, in: text)
         let hasNewline = endsWithNewline(block, text)
         let content = text.substring(with: NSRange(location: block.location, length: block.length - (hasNewline ? 1 : 0)))
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
+        // CRLF is one Swift Character. Split at the LF scalar so each CR stays
+        // on its line and joining with LF preserves mixed line endings.
+        let lines = content.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { Substring($0) }
         let newContent: String
         // The caret's offset change, on its own line.
         var caretShift = 0
         if let prefix = syntax.line {
             let filled = lines.filter { !isBlank($0) }
-            guard !filled.isEmpty else { return nil }
-            let commented = filled.allSatisfy { isLineComment($0, prefix: prefix) }
-            if commented {
+            if filled.isEmpty {
+                // A second caret toggle on a bare CRLF line restores REM without a space.
+                guard sel.length == 0, prefix == "REM", content == "\r" else { return nil }
+                newContent = prefix + content
+                caretShift = prefix.utf16.count
+            } else if filled.allSatisfy({ isLineComment($0, prefix: prefix) }) {
                 newContent = lines.map { line -> String in
                     guard isLineComment(line, prefix: prefix) else { return String(line) }
                     let indent = line.prefix { $0 == " " || $0 == "\t" }
@@ -204,10 +213,6 @@ public enum LineOperations {
                     let after = first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count)
                     caretShift = -((prefix as NSString).length + (after.first == " " ? 1 : 0))
                 }
-            } else if prefix == "REM" && content == "\r" {
-                // Only the LF is outside the edit. Restore a bare REM without adding a space.
-                newContent = prefix + content
-                caretShift = prefix.utf16.count
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
                 newContent = lines.map { line -> String in
