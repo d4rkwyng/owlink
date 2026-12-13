@@ -925,7 +925,16 @@ public enum OwlChatRunner {
         while let fence = nextFence(), let width = widths.last {
             guard fence.width >= width else { continue }
             if !fence.tag.isEmpty {
-                widths.append(fence.width)
+                // A tagged line cannot close a fence (CommonMark), so it opens a nested example only if a bare
+                // line of at least its width follows to close it. Otherwise it is content of the current block.
+                // The same-width case stays ambiguous on purpose: that bare line may close the outer block.
+                let saved = rest
+                var closes = false
+                while let later = nextFence() {
+                    if later.tag.isEmpty, later.width >= fence.width { closes = true; break }
+                }
+                rest = saved
+                if closes { widths.append(fence.width) }
                 continue
             }
             widths.removeLast()
