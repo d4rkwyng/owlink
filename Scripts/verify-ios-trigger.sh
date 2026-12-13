@@ -4,6 +4,9 @@
 #
 # ios_tests_needed prints one line, "needed: <why>" or "not-needed: <why>", and
 # returns 0 when OwlinkSnapshotTests must run, 1 when they need not.
+# A diff that lists an IOS_GATE_FILES path (exact, case-insensitive) makes both
+# ios_tests_needed and ios_coreai_needed return 0: a change to the gate runs
+# the gate (Snapshot, Core, and AI).
 #
 # What the OwlinkSnapshotTests target compiles (ios/Scripts/gen-xcodeproj.py,
 # checked against ios/Owlink.xcodeproj/project.pbxproj):
@@ -25,6 +28,20 @@ IOS_TEST_PREFIXES=("ios/" "Sources/" "Resources/" "Package.swift" "Package.resol
 # OwlinkCoreTests/OwlinkAITests groups; stage 6 runs only OwlinkSnapshotTests).
 IOS_TEST_GEN_EXCLUDED=("Tests/")
 IOS_TEST_TESTS_PREFIXES=()
+# Exact paths, not prefixes. Scripts/a.sh and Scripts/verify-stamp.sh stay
+# not-needed. Case-insensitive, like the prefix test.
+IOS_GATE_FILES=("Scripts/verify.sh" "Scripts/verify-ios-trigger.sh" "Scripts/verify-ios-count.sh")
+
+# 0 when $1 is one of IOS_GATE_FILES (exact path, case-insensitive).
+ios_path_is_gate_file() {
+    local lp g
+    lp="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    for g in "${IOS_GATE_FILES[@]}"; do
+        g="$(printf '%s' "$g" | tr '[:upper:]' '[:lower:]')"
+        [ "$lp" = "$g" ] && return 0
+    done
+    return 1
+}
 
 ios_tests_needed() {
     # Fail safe: anything we cannot compute means run the tests.
@@ -56,6 +73,9 @@ ios_tests_needed() {
         case "$f" in
             ""|\"*) rm -f "$tmp"; echo "needed: unparseable path in the diff ($f)"; return 0;;
         esac
+        if ios_path_is_gate_file "$f"; then
+            rm -f "$tmp"; echo "needed: $f changed (iOS gate script)"; return 0
+        fi
         # Lowercased for the prefix test: a case-insensitive volume maps Ios/ to ios/.
         lp="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
         for p in "${IOS_TEST_PREFIXES[@]}" ${IOS_TEST_TESTS_PREFIXES[@]+"${IOS_TEST_TESTS_PREFIXES[@]}"}; do
@@ -76,7 +96,8 @@ ios_tests_needed() {
 # in a day-to-day verify (HK-47 2026-12-05). Prints "needed: <why>" or
 # "not-needed: <why>"; returns 0 when needed. Needed when the diff against the
 # base touches ios/ or Tests/, or a changed Sources/ file has platform-conditional
-# code (`#if os(iOS)`, `canImport(UIKit)`). Fail safe like ios_tests_needed.
+# code (`#if os(iOS)`, `canImport(UIKit)`), or lists an IOS_GATE_FILES path.
+# Fail safe like ios_tests_needed.
 # Tag-time verify never asks: it always runs all three targets.
 IOS_COREAI_PREFIXES=("ios/" "Tests/")
 IOS_COREAI_PLATFORM_RE='#if[^/]*(os\(iOS\)|canImport\(UIKit\))|#elseif[^/]*(os\(iOS\)|canImport\(UIKit\))'
@@ -106,6 +127,9 @@ ios_coreai_needed() {
         case "$f" in
             ""|\"*) rm -f "$tmp"; echo "needed: unparseable path in the diff ($f)"; return 0;;
         esac
+        if ios_path_is_gate_file "$f"; then
+            rm -f "$tmp"; echo "needed: $f changed (iOS gate script)"; return 0
+        fi
         for p in "${IOS_COREAI_PREFIXES[@]}"; do
             case "$f" in "$p"*) rm -f "$tmp"; echo "needed: $f changed"; return 0;; esac
         done
