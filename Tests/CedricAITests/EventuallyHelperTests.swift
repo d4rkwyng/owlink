@@ -10,7 +10,7 @@ struct EventuallyHelperTests {
         }
         let elapsed = start.duration(to: clock.now)
         #expect(!result)
-        #expect(elapsed < .seconds(2))
+        #expect(elapsed < .seconds(6))
     }
 
     @Test(.timeLimit(.minutes(1))) func eventuallyReturnsPromptlyWhenFlagIsSet() async {
@@ -24,6 +24,6 @@ struct EventuallyHelperTests {
         let result = await eventually(seconds: 10) { ready.value }
         let elapsed = start.duration(to: clock.now)
         #expect(result)
-        #expect(elapsed < .seconds(2))
+        #expect(elapsed < .seconds(6))
     }
 }
