@@ -2377,7 +2377,7 @@ public enum HTMLScrub {
         return scrubPreviewCSS(noFetchingRel(out))
     }
 
-    private nonisolated(unsafe) static let styleEnd = regex(#"</style\s*/?>"#)
+    private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
 
     /// Scrub tag attributes (including SVG) and style bodies, leaving
     /// visible text such as code samples alone.
