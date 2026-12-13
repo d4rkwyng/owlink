@@ -1,8 +1,8 @@
 import Foundation
 
 /// Resolves Obsidian `[[wikilinks]]` and `![[embeds]]` for the preview, as
-/// Obsidian does: by file name anywhere under the vault, the shortest path
-/// winning, `.md` implied for notes. The vault is the opened folder, else
+/// Obsidian does, with `.md` implied for notes. Bare names try the document
+/// folder first, then the vault index. The vault is the opened folder, else
 /// the nearest folder above the document holding `.obsidian/` (within the
 /// bounds `mayBeVaultRoot` sets: never the home folder, a folder above it,
 /// `/`, a top-level folder or a volume root), else the document's own folder. Files only; the name index is built once per
@@ -215,19 +215,8 @@ public final class WikiVault: @unchecked Sendable {
             }
             if fromVaultRoot { return nil }
         }
-        // A bare name normally tries the document's folder first.
+        // A local file may have appeared since the last index build.
         for t in names where parts.count == 1 {
-            #if os(macOS)
-            // In an open folder the editor and Backlinks rank matching notes
-            // by exact spelling first, then by the shortest path.
-            if hasOpenedRoot, WikiLinks.isNote(t) {
-                let (idx, _) = currentIndex()
-                let hits = (idx[t.lowercased()] ?? []).filter { isFile($0) }
-                let exact = hits.filter { $0.lastPathComponent == n || $0.deletingPathExtension().lastPathComponent == n }
-                let choices = exact.isEmpty ? hits : exact
-                if let i = NoteIndex.shortest(Array(choices.indices), choices.map(\.path)) { return choices[i] }
-            }
-            #endif
             let f = documentFolder.appendingPathComponent(t)
             if isFile(f) { return f }
         }
@@ -240,7 +229,17 @@ public final class WikiVault: @unchecked Sendable {
                 let suffix = "/" + t.lowercased()
                 hits = hits.filter { $0.path.lowercased().hasSuffix(suffix) }
             }
-            if let best = hits.filter({ isFile($0) }).min(by: { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }) { return best }
+            hits = hits.filter { isFile($0) }
+            #if os(macOS)
+            // Rank nonlocal notes like the editor and Backlinks in an open folder.
+            if parts.count == 1, hasOpenedRoot, WikiLinks.isNote(t) {
+                let exact = hits.filter { $0.lastPathComponent == n || $0.deletingPathExtension().lastPathComponent == n }
+                let choices = exact.isEmpty ? hits : exact
+                if let i = NoteIndex.shortest(Array(choices.indices), choices.map(\.path)) { return choices[i] }
+                continue
+            }
+            #endif
+            if let best = hits.min(by: { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }) { return best }
         }
         return nil
     }
