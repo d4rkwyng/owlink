@@ -40,7 +40,9 @@ final class CountingServer: @unchecked Sendable {
         }
         l.start(queue: queue)
         guard ready.wait(timeout: .now() + 5) == .success, let p = l.port?.rawValue else {
-            throw NSError(domain: "CountingServer", code: 1)
+            // Fail loudly, never skip: a privacy proof that silently did not run proves nothing (HK-47 2026-12-13).
+            XCTFail("listener didn't start within 5 s")
+            throw NSError(domain: "CountingServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "listener didn't start within 5 s"])
         }
         port = p
         listener = l
