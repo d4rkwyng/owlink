@@ -647,7 +647,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
         let bare = OwlTools.stripLineNumbers(find)
-        if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace))) }
+        if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace, allowMixed: true))) }
         for t in tries where t.find.hasSuffix("\n") && t.find.count > 1 {
             tries.append((String(t.find.dropLast()), t.replace.hasSuffix("\n") ? String(t.replace.dropLast()) : t.replace))
         }
@@ -946,10 +946,15 @@ public enum OwlTools {
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {
+        stripLineNumbers(s, allowMixed: false)
+    }
+
+    // A numbered find establishes the format even when replace adds unnumbered lines.
+    fileprivate static func stripLineNumbers(_ s: String, allowMixed: Bool) -> String {
         let lines = s.components(separatedBy: "\n")
         let re = try! NSRegularExpression(pattern: #"^\s*\d+\| ?"#)
         let numbered = lines.allSatisfy { $0.isEmpty || re.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
-        guard numbered, lines.contains(where: { !$0.isEmpty }) else { return s }
+        guard allowMixed || numbered, lines.contains(where: { !$0.isEmpty }) else { return s }
         return lines.map { re.stringByReplacingMatches(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length), withTemplate: "") }
             .joined(separator: "\n")
     }
