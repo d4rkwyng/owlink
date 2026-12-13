@@ -424,6 +424,7 @@ func randomBlob(_ n: Int) -> Data {
         #expect(!BlobProtocol.stoppedUnready(model.url.path), "the downloader wrote nothing before the request timed out")
         guard case .failed(.transport) = s else { Issue.record("expected transport failure, got \(s)"); return }
         let kept = store.partialBytes(model)
+        print("flake28 kept=\(kept)")  // real values in every log (HK-47 2026-12-13)
         // If CI ever fails this with kept > 40_960, that is harness buffering, not a product bug:
         // the drop now feeds past dropAfter (up to dropByteLimit) until the store sees bytes.
         // Then bound this by the feed cap and cite that CI run (HK-47 2026-12-13).
