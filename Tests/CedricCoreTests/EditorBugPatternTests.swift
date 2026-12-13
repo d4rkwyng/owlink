@@ -199,9 +199,17 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
         ]
     }()
 
-    /// Open (detected), save as a tab does, and return the bytes; nil when Owlink refuses to open it as text.
-    /// Empty bytes: the save was refused (nothing written).
-    private func openAndSave(_ bytes: [UInt8], edit: ((String) -> String)?) throws -> (DecodedText, [UInt8])? {
+    /// What one open-and-save did. Nil from `openAndSave` means Owlink refused to open the bytes as text.
+    /// `bytes` nil: encode refused, so nothing was written. An empty `bytes` is a file the save left empty, not a refusal.
+    private struct OpenedSave {
+        var decoded: DecodedText
+        /// The text encode was given: the opened text, or that text after `edit`.
+        var text: String
+        var bytes: [UInt8]?
+    }
+
+    /// Open (detected), save as a tab does.
+    private func openAndSave(_ bytes: [UInt8], edit: ((String) -> String)?) throws -> OpenedSave? {
         try scratch { dir in
             let url = dir.appendingPathComponent("f.txt")
             try Data(bytes).write(to: url)
@@ -211,10 +219,10 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
             if let edit { text = edit(text) }
             let breaks = d.mixedLineEndings ? d.lineBreaks : nil
             guard let data = TextCodec.encodeDocument(text, encoding: d.encoding, lineEnding: d.lineEnding, lineBreaks: breaks) else {
-                return (d, [])
+                return OpenedSave(decoded: d, text: text, bytes: nil)
             }
             try DocumentWrite.write(data, to: url, expecting: stamp)
-            return (d, [UInt8](try Data(contentsOf: url)))
+            return OpenedSave(decoded: d, text: text, bytes: [UInt8](try Data(contentsOf: url)))
         }
     }
 
@@ -222,23 +230,42 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
         zip(a, b).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(a.count, b.count)
     }
 
-    @Test(arguments: samples) func aSaveWithNoEditLeavesTheBytes(_ sample: Sample) throws {
-        guard let (d, saved) = try openAndSave(sample.bytes, edit: nil) else { return }   // refused to open: safe
-        #expect(saved.isEmpty || saved == sample.bytes,
-                "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)); saved \(saved.count) bytes vs \(sample.bytes.count); first diff at \(firstDiff(saved, sample.bytes))")
+    /// The bytes a save wrote, decoded with the encoding the tab opened, are the text it saved.
+    /// A refusal (`bytes` nil) left the file alone. An empty file is a failure.
+    private func expectSavedDecodes(to opened: OpenedSave, _ sample: Sample, note: String) {
+        guard let saved = opened.bytes else { return }
+        let d = opened.decoded
+        #expect(!saved.isEmpty, "\(sample.name): a save wrote an empty file")
+        let back = TextCodec.decode(Data(saved), as: d.encoding)
+        #expect(back?.text.unicodeScalars.map(\.value) == opened.text.unicodeScalars.map(\.value),
+                "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)): saved \(saved.count) bytes do not decode back to the \(note)")
     }
 
+    /// GUARD (astra-106): a no-edit save writes the original bytes, and those bytes decode back to the opened text.
+    @Test(arguments: samples) func aSaveWithNoEditLeavesTheBytes(_ sample: Sample) throws {
+        guard let opened = try openAndSave(sample.bytes, edit: nil) else { return }   // refused to open: safe
+        guard let saved = opened.bytes else { return }   // refused to encode: file untouched
+        let d = opened.decoded
+        #expect(saved == sample.bytes,
+                "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)); saved \(saved.count) bytes vs \(sample.bytes.count); first diff at \(firstDiff(saved, sample.bytes))")
+        expectSavedDecodes(to: opened, sample, note: "original text")
+    }
+
+    /// GUARD (astra-106): one ASCII edit changes that byte, and the saved bytes decode back to the edited text.
     @Test(arguments: samples) func editingOneAsciiCharChangesOnlyThatByte(_ sample: Sample) throws {
-        guard let (d, saved) = try openAndSave(sample.bytes, edit: { "J" + $0.dropFirst() }) else { return }   // "Hello" -> "Jello"
-        guard !saved.isEmpty else { return }       // refused to save: safe
+        guard let opened = try openAndSave(sample.bytes, edit: { "J" + $0.dropFirst() }) else { return }   // "Hello" -> "Jello"
+        guard let saved = opened.bytes else { return }   // refused to encode: file untouched
+        let d = opened.decoded
         var expected = sample.bytes
         expected[0] = UInt8(ascii: "J")
         #expect(saved == expected,
                 "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)); first diff at \(firstDiff(saved, expected))")
+        expectSavedDecodes(to: opened, sample, note: "edited text")
     }
 
     @Test(arguments: samples) func aNonUTF8OpenIsFlaggedAsAGuessSoTheTabCanSay(_ sample: Sample) throws {
-        guard let (d, _) = try openAndSave(sample.bytes, edit: nil) else { return }
+        guard let opened = try openAndSave(sample.bytes, edit: nil) else { return }
+        let d = opened.decoded
         let utf = [TextEncoding.utf8, .utf8BOM, .utf16LE, .utf16BE, .utf16LENoBOM, .utf16BENoBOM]
         if !utf.contains(d.encoding) {
             #expect(d.encodingGuessed, "\(sample.name) was opened as \(d.encoding) without saying it is a guess")
