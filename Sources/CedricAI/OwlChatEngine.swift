@@ -918,29 +918,44 @@ public enum OwlChatRunner {
             return nil
         }
 
-        guard let open = nextFence() else { return nil }
-        let start = rest.startIndex
+        var fences: [(start: String.Index, after: String.Index, width: Int, tag: String)] = []
+        while let f = nextFence() { fences.append((f.start, rest.startIndex, f.width, f.tag)) }
+        guard let open = fences.first else { return nil }
+        let start = open.after
         // A shorter fence is literal text. A tagged inner fence needs its own closing line.
         var widths = [open.width]
-        while let fence = nextFence(), let width = widths.last {
+        // A failed scan from some tagged fence (no closer of at least deadWidth before index deadEnd, the
+        // enclosing closer or the end) also fails every later tagged fence at least that wide before deadEnd.
+        var deadEnd = 0, deadWidth = Int.max
+        var i = 1
+        while i < fences.count, let width = widths.last {
+            let fence = fences[i]
+            i += 1
             guard fence.width >= width else { continue }
             if !fence.tag.isEmpty {
                 // A tagged line cannot close a fence (CommonMark), so it opens a nested example only if a bare
-                // line of at least its width follows to close it. Otherwise it is content of the current block.
-                // The same-width case stays ambiguous on purpose: that bare line may close the outer block.
-                let saved = rest
+                // line of at least its width comes first. A bare line that closes the enclosing block
+                // (width >= the enclosing width) ends the scan: the tagged line is then content, and the scan never
+                // leaves the enclosing block. The same-width case stays ambiguous on purpose: that bare line
+                // may close the outer block.
+                if i <= deadEnd, fence.width >= deadWidth { continue }
+                var j = i
                 var closes = false
-                while let later = nextFence() {
-                    if later.tag.isEmpty, later.width >= fence.width { closes = true; break }
+                while j < fences.count {
+                    let later = fences[j]
+                    if later.tag.isEmpty {
+                        if later.width >= fence.width { closes = true; break }
+                        if later.width >= width { break }
+                    }
+                    j += 1
                 }
-                rest = saved
-                if closes { widths.append(fence.width) }
+                if closes { widths.append(fence.width) } else { deadEnd = j; deadWidth = fence.width }
                 continue
             }
             widths.removeLast()
             guard widths.isEmpty else { continue }
             // A second bare fence makes the first close ambiguous. A tagged opener starts a separate block.
-            if let next = nextFence(), next.tag.isEmpty { return nil }
+            if i < fences.count, fences[i].tag.isEmpty { return nil }
             var body = text[start..<fence.start]
             if body.last?.isNewline == true { body.removeLast() }
             return (open.tag, String(body))
