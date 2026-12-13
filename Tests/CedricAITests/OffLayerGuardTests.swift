@@ -148,6 +148,26 @@ import CedricCore
         }
         #expect(shut, "AI off: the old scheduler was not shut down")
     }
+
+    /// GUARD (the hold's signal, `debugForwardsPending`): a forwarded edit counts as pending from the moment the
+    /// bridge decides to forward it until its task has handed it to the scheduler, then the count is back to 0
+    /// and `debugNothingPending` can turn true. Without it the hold could read "settled" before the scheduler
+    /// has seen the edit.
+    @MainActor @Test(.timeLimit(.minutes(2))) func aForwardedEditIsPendingUntilItsTaskHasRun() async {
+        let rig = OffAlwaysAppliesTests.Rig()
+        await rig.start()
+        let bridge = rig.bridge
+        #expect(bridge.debugForwardsPending == 0, "control: nothing forwarded yet")
+        bridge.contextChanged(context(gen: 1, doc: UUID()))
+        // Same main-actor turn: the forwarding task cannot have run yet.
+        #expect(bridge.debugContextDecisions.last == .forwarded, "automatic on: the edit must be forwarded")
+        #expect(bridge.debugForwardsPending == 1, "a forwarded edit must count as pending, got \(bridge.debugForwardsPending)")
+        #expect(await bridge.debugNothingPending() == false, "a forwarded edit not yet run must not read as settled")
+        let back = await eventually(seconds: 30, observed: { "forwards pending \(await bridge.debugForwardsPending)" }) {
+            await bridge.debugForwardsPending == 0
+        }
+        #expect(back, "the forwarding task ran, so the count must be back to 0")
+    }
 }
 
 /// Holds a scheduler weakly, readable from a `@Sendable` poll.

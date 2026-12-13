@@ -368,8 +368,14 @@ public final class LocalAIOwlBridge {
         guard !isQuiet() || asked.contains(context.documentID) else { return }
         #if DEBUG
         forwarded = true
+        debugForwardsPending += 1
         #endif
-        Task { await s.contextChanged(context) }
+        Task {
+            #if DEBUG
+            defer { self.debugForwardsPending -= 1 }
+            #endif
+            await s.contextChanged(context)
+        }
     }
 
     #if DEBUG
@@ -387,11 +393,18 @@ public final class LocalAIOwlBridge {
     }
     private(set) var debugRetiredSchedulers: [DebugWeakScheduler] = []
 
+    /// Test seam (r1213-06): edits passed to the scheduler whose forwarding task has not finished yet. Raised
+    /// before the task is created, lowered by a `defer` at the top of its body (so a cancel cannot leave it
+    /// above 0). Until it is back to 0 the scheduler may not have seen an edit, so nothing is settled.
+    private(set) var debugForwardsPending = 0
+
     /// Test seam (r1213-06): the positive "nothing can still send" signal. True when the running scheduler
-    /// and every torn-down one still alive have no timer armed and no request in flight. A privacy test
+    /// and every torn-down one still alive have no timer armed and no request in flight, and no forwarded edit
+    /// is still on its way to the scheduler (`debugForwardsPending`). A privacy test
     /// waits for this (bounded, failing on timeout) before it asserts that no POST went out, instead of
     /// sleeping a fixed time.
     func debugNothingPending() async -> Bool {
+        if debugForwardsPending > 0 { return false }
         let all = [scheduler].compactMap { $0 } + debugRetiredSchedulers.compactMap { $0.scheduler }
         for s in all {
             if await !s.debugNothingPending { return false }
@@ -401,13 +414,14 @@ public final class LocalAIOwlBridge {
 
     /// What `debugNothingPending` saw, for a timeout message.
     func debugPendingSummary() async -> String {
-        var parts: [String] = []
+        var parts: [String] = ["forwards pending \(debugForwardsPending)"]
         if let s = scheduler { parts.append("current: timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)") }
         for (i, w) in debugRetiredSchedulers.enumerated() {
             guard let s = w.scheduler else { continue }
             parts.append("retired #\(i): timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)")
         }
-        return parts.isEmpty ? "no scheduler alive" : parts.joined(separator: "; ")
+        if parts.count == 1 { parts.append("no scheduler alive") }
+        return parts.joined(separator: "; ")
     }
     #endif
 
