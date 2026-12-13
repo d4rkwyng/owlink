@@ -32,6 +32,30 @@ import CedricCore
         #expect(OfficeFormat.detect(prefix: junk, fileName: "bad.docx") == .word)
     }
 
+    /// GUARD (HK-47): a damaged binary .dot (not OLE2, so no longer Word)
+    /// must not become an editable text buffer that a save could write over
+    /// it: the open path holds it as binary (Mac: hex, read-only,
+    /// BinaryFile.swift; iOS: EditGate's `.binary` reason, never editable).
+    @Test func damagedBinaryDotOpensAsBinaryNotEditableText() throws {
+        let dir = tempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let high = Data((0..<512).map { UInt8(0x80 + $0 % 0x80) })
+        let cases: [(String, Data)] = [
+            ("zip-header.dot", Data(OfficeFormat.zipMagic) + Data([0, 0, 0x08, 0]) + high),
+            ("truncated-ole.dot", Data([0xD0, 0xCF, 0x11, 0x00, 0x00, 0x00]) + high),
+        ]
+        for (name, bytes) in cases {
+            let url = dir.appendingPathComponent(name)
+            try bytes.write(to: url)
+            #expect(DocumentKind.detect(url: url) == .text, "\(name): not Word any more, so the editor path")
+            #expect(TextCodec.looksBinary(bytes), "\(name): bytes must read as binary")
+            let (d, _) = try DocumentRead.read(url, forOpen: true)
+            #expect(d.looksBinary, "\(name): the open path must hold it as binary")
+            #expect(EditGate(binary: d.looksBinary).isEditable == false, "\(name): never an editable buffer")
+        }
+    }
+
     @Test func rtfNamedDocStaysText() {
         #expect(DocumentKind.detect(prefix: "{\\rtf1\\ansi}".utf8, fileName: "letter.doc") == .text)
     }
