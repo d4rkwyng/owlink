@@ -4,6 +4,9 @@ import Testing
 import CoreGraphics
 import CoreText
 import PDFKit
+#if canImport(Vision)
+import Vision
+#endif
 @testable import CedricCore
 
 @Suite struct PDFTextExtractionTests {
@@ -139,12 +142,40 @@ import PDFKit
         return data as Data
     }
 
+    /// flake-19 diagnostic (test-only): on a miss, name the outcome case and redo each
+    /// page's Vision pass directly, since PDFTextExtraction.recognise swallows Vision's
+    /// error into "". Runs only after a failure, so a pass costs nothing.
+    private func ocrDiagnosis(_ outcome: PDFTextOutcome, _ url: URL) -> String {
+        var parts = ["outcome=\(outcome)"]
+        #if canImport(Vision)
+        guard let doc = PDFDocument(url: url) else { return (parts + ["reopen failed"]).joined(separator: "; ") }
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { parts.append("p\(i): no page"); continue }
+            guard let image = PDFTextExtraction.render(page) else { parts.append("p\(i): render nil"); continue }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.automaticallyDetectsLanguage = true
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                parts.append("p\(i): \(image.width)x\(image.height) retry ok, \(lines.count) lines: \(lines.prefix(3))")
+            } catch {
+                let e = error as NSError
+                parts.append("p\(i): \(image.width)x\(image.height) Vision error \(e.domain) \(e.code): \(e.localizedDescription)")
+            }
+        }
+        #endif
+        return parts.joined(separator: "; ")
+    }
+
     @Test func scannedPDFHasNoTextLayerButIsRecognised() async throws {
         let url = try write(scannedPDF(pages: [["Hello owl scanner", "Quick brown fox"]]), "scan.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         #expect(PDFTextExtraction.extract(url: url) == .noTextLayer)
-        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url) else {
-            Issue.record("expected recognised text"); return
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
         }
         let lower = r.text.lowercased()
         #expect(lower.contains("hello"))
@@ -159,7 +190,9 @@ import PDFKit
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let seen = Locked<[[Int]]>([])
         let outcome = await PDFTextExtraction.extractRecognising(url: url) { done, total in seen.append([done, total]) }
-        guard case .recognised(let r) = outcome else { Issue.record("expected recognised text"); return }
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
         let lower = r.text.lowercased()
         #expect(lower.contains("apple") && lower.contains("banana"))
         #expect(r.text.contains("\n\n"))
@@ -169,8 +202,9 @@ import PDFKit
     @Test func pageCapTruncatesAndSaysSo() async throws {
         let url = try write(scannedPDF(pages: [["Alpha one"], ["Bravo two"], ["Charlie three"]]), "three.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2) else {
-            Issue.record("expected recognised text"); return
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
         }
         #expect(r.pagesRead == 2 && r.pageCount == 3 && r.truncated)
         #expect(!r.text.lowercased().contains("charlie"))
