@@ -86,6 +86,11 @@ public struct FileIndex: Sendable {
         var subdirs: [String]
         /// The file names were cut to the room left under `limit`.
         var clipped = false
+        /// The walk tried to list this folder and could not. It holds no
+        /// files. Not a reason to show the limited-results note: the cap
+        /// did not leave readable files out. A later walk with room
+        /// replaces it once the folder can be read.
+        var unreadable = false
     }
 
     public let root: URL
@@ -95,12 +100,14 @@ public struct FileIndex: Sendable {
     /// canonically equivalent folders keep two listings. A watcher event's
     /// spelling is matched to these keys in `refresh`.
     var dirs: FolderTree.PathMap<Dir> = [:]
-    /// The walk stopped at `limit`: some files aren't in the index.
+    /// Readable files were left out because the walk stopped at `limit`.
     public private(set) var truncated = false
     public private(set) var fileCount = 0
     /// Clipped file lists, plus subfolder names that have no stored entry.
-    /// A refresh drops `truncated` when this is zero. Kept as listings
-    /// change, so a refresh that stores nothing does not scan `dirs`.
+    /// A folder the walk could not read is stored empty (`Dir.unreadable`),
+    /// so it is not counted. A finished refresh drops `truncated` when this
+    /// is zero. Kept as listings change, so a refresh that stores nothing
+    /// does not scan `dirs`.
     private var unindexed = 0
 
     /// Lists `root` (breadth first, off the main thread: this reads the
@@ -155,15 +162,30 @@ public struct FileIndex: Sendable {
         var queue = queue[...]
         while let rel = queue.popFirst() {
             if cancelled() { truncated = true; return false }
-            guard var d = list(rel, ignore: ignore) else { continue }
+            guard var d = list(rel, ignore: ignore) else {
+                // Tried, and the folder cannot be read. Store an empty
+                // entry so it stops counting as files the cap left out.
+                if !rel.isEmpty, dirs[rel] == nil {
+                    insertListed(rel, Dir(files: [], subdirs: [], unreadable: true))
+                }
+                continue
+            }
             let room = limit - fileCount
             if d.files.count > room {
                 d.files.removeLast(d.files.count - room)
                 d.clipped = true
                 truncated = true
             }
+            // A previous walk stored this folder as unreadable. Replace
+            // that entry; it has no files to take off the count.
+            let replacingUnreadable = dirs[rel]?.unreadable == true
+            if replacingUnreadable { fileCount -= dirs[rel]?.files.count ?? 0 }
             fileCount += d.files.count
-            insertListed(rel, d)
+            if replacingUnreadable {
+                replaceListed(rel, d)
+            } else {
+                insertListed(rel, d)
+            }
             if fileCount >= limit {
                 if !queue.isEmpty || !d.subdirs.isEmpty { truncated = true }
                 // Folders not reached aren't in `dirs`: a refresh can add them.
@@ -277,10 +299,19 @@ public struct FileIndex: Sendable {
             dropSubtree(rel)
             if rel.isEmpty { truncated = false }
             let finished = walk(from: [rel], ignore: ignore, cancelled: cancelled)
+            // Unreadable folders are stored empty, so they do not keep the
+            // note. A cancelled walk keeps it.
             if finished, unindexed == 0 { truncated = false }
             return
         }
-        guard var d = list(rel, ignore: ignore) else { dropSubtree(rel); return }
+        guard var d = list(rel, ignore: ignore) else {
+            // Still unreadable: keep the empty entry. Dropping it would
+            // open a gap and the note could stick after the readable files
+            // fit. A folder that was readable is forgotten below.
+            if dirs[rel]?.unreadable == true { return }
+            dropSubtree(rel)
+            return
+        }
         let old = dirs[rel]
         fileCount -= old?.files.count ?? 0
         let room = limit - fileCount
@@ -295,17 +326,21 @@ public struct FileIndex: Sendable {
         replaceListed(rel, d)
         for s in oldSubs.subtracting(newSubs) { dropSubtree(Self.child(rel, s.string)) }
         // A subfolder the first walk named but never entered is not new.
-        // Walk every subfolder `dirs` does not hold (new ones included,
-        // each once) while there is room.
-        let pending = d.subdirs.filter { dirs[Self.child(rel, $0)] == nil }.map { Self.child(rel, $0) }
+        // Walk every subfolder `dirs` does not hold, and every one stored
+        // only as unreadable (new ones included, each once), while there
+        // is room.
+        let pending = d.subdirs.filter { name in
+            let child = Self.child(rel, name)
+            return dirs[child] == nil || dirs[child]?.unreadable == true
+        }.map { Self.child(rel, $0) }
         var finished = true
         if !pending.isEmpty, fileCount < limit {
             finished = walk(from: pending, ignore: ignore, cancelled: cancelled)
         }
         // Also when this folder has no pending subfolder: a root of only
         // files that was clipped now fits, and `pending` is empty. An
-        // unreadable child stays in `unindexed`, so the note stays and the
-        // tree is not scanned to find that out. A cancelled walk keeps the note.
+        // unreadable child is stored empty, so the note follows only
+        // readable files the cap left out. A cancelled walk keeps the note.
         if finished, unindexed == 0 { truncated = false }
     }
 }

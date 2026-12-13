@@ -23,7 +23,8 @@ private func astra344ReworkHits(_ idx: FileIndex, _ query: String) -> [String] {
 
 /// Astra 344 rework: clearing the limited-results note must not depend on
 /// a pending subfolder, and a refresh that stores nothing must not rescan
-/// the whole index.
+/// the whole index. An unreadable child is not readable content the cap
+/// left out, so it does not keep the note.
 @Suite struct Astra344ReworkTests {
     // FIX: a root of only files, built at the cap so the last file is cut.
     // Delete one file and refresh. Quick Open must return every file now
@@ -91,5 +92,42 @@ private func astra344ReworkHits(_ idx: FileIndex, _ query: String) -> [String] {
                 "search still finds the readable file after two refreshes")
         #expect(!idx.truncated)
         #expect(idx.fileCount == 1)
+    }
+
+    // FIX: the cap stops the build before an unreadable child (`sealed`).
+    // Deleting one readable file brings the rest under the cap. The child
+    // still cannot be listed, and that must not keep "The folder has more
+    // files than Open Quickly lists." The note is only for readable files
+    // the cap left out.
+    @Test func unreadableChildClearsLimitNoteWhenReadableFilesFitFIX() throws {
+        let root = try astra344ReworkTree(["a.txt", "b.txt", "c.txt"])
+        let sealed = root.appendingPathComponent("sealed", isDirectory: true)
+        defer {
+            chmod(sealed.path, 0o755)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: sealed, withIntermediateDirectories: true)
+        try Data().write(to: sealed.appendingPathComponent("hidden.txt"))
+        #expect(chmod(sealed.path, 0o000) == 0)
+        var couldList = false
+        if (try? FileManager.default.contentsOfDirectory(at: sealed, includingPropertiesForKeys: nil)) != nil {
+            couldList = true
+        }
+        #expect(!couldList, "the child folder cannot be listed")
+
+        var idx = FileIndex.build(root: root, showHidden: false, limit: 3)
+        #expect(idx.truncated, "the build stops at the cap")
+        #expect(Set(idx.paths) == ["a.txt", "b.txt", "c.txt"])
+        #expect(!idx.paths.contains("sealed/hidden.txt"))
+
+        try FileManager.default.removeItem(at: root.appendingPathComponent("a.txt"))
+        idx.refresh("", recursive: false)
+
+        #expect(idx.truncated == false)
+        #expect(Set(astra344ReworkHits(idx, "")) == ["b.txt", "c.txt"],
+                "Quick Open returns the readable files now under the cap")
+        #expect(!idx.paths.contains("sealed/hidden.txt"),
+                "the unreadable folder's file stays out of the index")
+        #expect(idx.fileCount == 2)
     }
 }
