@@ -6,6 +6,8 @@ public struct FolderEntry: Equatable, Hashable, Sendable {
     /// A folder the sidebar can expand (packages are files; a symbolic
     /// link to a folder is a folder, flagged `isSymlink`).
     public var isDirectory: Bool
+    /// A package directory counts as a folder for .gitignore matching.
+    fileprivate var isPackageDirectory = false
     /// A dot file or a file with the hidden flag.
     public var isHidden: Bool
     public var isSymlink: Bool
@@ -51,7 +53,9 @@ public enum FolderTree {
             let hidden = v?.isHidden ?? name.hasPrefix(".")
             if hidden && !showHidden && !revealed.contains(name) { continue }
             let link = v?.isSymbolicLink ?? false
-            var dir = (v?.isDirectory ?? false) && !(v?.isPackage ?? false)
+            let directory = v?.isDirectory == true
+            let packageDirectory = directory && v?.isPackage == true
+            var dir = directory && !packageDirectory
             if link {
                 // A link to a folder (not a package) can be expanded; the
                 // loop guard stops it at an ancestor.
@@ -59,7 +63,9 @@ public enum FolderTree {
                 dir = FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) && isDir.boolValue
                     && !isPackage(u.resolvingSymlinksInPath())
             }
-            out.append(FolderEntry(name: name, isDirectory: dir, isHidden: hidden, isSymlink: link))
+            var entry = FolderEntry(name: name, isDirectory: dir, isHidden: hidden, isSymlink: link)
+            entry.isPackageDirectory = packageDirectory
+            out.append(entry)
         }
         ignore?.mark(&out, in: url)
         return sorted(out)
@@ -356,7 +362,8 @@ public final class FolderIgnore: @unchecked Sendable {
         for i in entries.indices {
             let rel = base.isEmpty ? entries[i].name : base + "/" + entries[i].name
             // git sees a symbolic link as a file, whatever it points to.
-            entries[i].isIgnored = g.isIgnored(relative: rel, isDirectory: entries[i].isDirectory && !entries[i].isSymlink)
+            let directory = (entries[i].isDirectory || entries[i].isPackageDirectory) && !entries[i].isSymlink
+            entries[i].isIgnored = g.isIgnored(relative: rel, isDirectory: directory)
         }
     }
 }
