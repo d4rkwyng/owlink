@@ -638,10 +638,10 @@ public struct OwlEditProposal: Sendable, Equatable {
         return Set(re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
     }
 
-    /// propose_edit: `find` (exact text, once in the snapshot) replaced by
-    /// `replace`. Forgiving about what small models add: "12| " line
-    /// numbers copied from the shown text (dropped from both when every
-    /// line of `find` has one), and a final newline `find` doesn't have.
+    /// Try the literal find first. If every non-empty find line is numbered,
+    /// also try without its numbers. Only strip the replacement on that
+    /// fallback, and only if every non-empty replacement line is numbered.
+    /// Retry either form without a final newline if needed.
     public static func anchored(find: String, replace: String, reason: String = "",
                                 in s: OwlDocumentSnapshot) -> Result<OwlEditProposal, Refusal> {
         anchored(find: find, replace: replace, reason: reason, in: s, findLimit: OwlTools.maxFindLength)
@@ -974,12 +974,17 @@ public enum OwlTools {
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {
-        let lines = s.components(separatedBy: "\n")
-        let re = try! NSRegularExpression(pattern: #"^\s*\d+\| ?"#)
-        let numbered = lines.allSatisfy { $0.isEmpty || re.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
-        guard numbered, lines.contains(where: { !$0.isEmpty }) else { return s }
-        return lines.map { re.stringByReplacingMatches(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length), withTemplate: "") }
-            .joined(separator: "\n")
+        let prefix = /\s*\d+\| ?/
+        var result = ""
+        var start = s.startIndex
+        // Copy the original separators, including blank lines, between prefixes.
+        for line in s.split(whereSeparator: \.isNewline) {
+            guard let match = line.prefixMatch(of: prefix) else { return s }
+            result += s[start..<line.startIndex]
+            start = match.range.upperBound
+        }
+        result += s[start...]
+        return result
     }
 
     /// Whether the coverage note applies ("I can see lines 1–40 of 111…").
