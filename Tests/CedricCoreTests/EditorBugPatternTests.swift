@@ -231,9 +231,9 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
     }
 
     /// The bytes a save wrote, decoded with the encoding the tab opened, are the text it saved.
-    /// A refusal (`bytes` nil) left the file alone. An empty file is a failure.
-    private func expectSavedDecodes(to opened: OpenedSave, _ sample: Sample, note: String) {
-        guard let saved = opened.bytes else { return }
+    /// An empty file is a failure. A nil byte list never reaches here: that is a refusal, handled
+    /// by the caller, not an empty write.
+    private func expectSavedDecodes(_ saved: [UInt8], opened: OpenedSave, _ sample: Sample, note: String) {
         let d = opened.decoded
         #expect(!saved.isEmpty, "\(sample.name): a save wrote an empty file")
         let back = TextCodec.decode(Data(saved), as: d.encoding)
@@ -241,26 +241,41 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
                 "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)): saved \(saved.count) bytes do not decode back to the \(note)")
     }
 
+    /// Nil from encode left the file untouched. That refusal fails the test when the encoding can
+    /// represent the text (the issue names the encoding). A character it cannot represent may refuse.
+    private func noteRepresentableRefusal(_ opened: OpenedSave, _ sample: Sample) {
+        let enc = opened.decoded.encoding
+        if TextCodec.canEncode(opened.text, as: enc) {
+            Issue.record("\(enc): encode returned nil for text the encoding can represent (\(sample.name))")
+        }
+    }
+
     /// GUARD (astra-106): a no-edit save writes the original bytes, and those bytes decode back to the opened text.
     @Test(arguments: samples) func aSaveWithNoEditLeavesTheBytes(_ sample: Sample) throws {
         guard let opened = try openAndSave(sample.bytes, edit: nil) else { return }   // refused to open: safe
-        guard let saved = opened.bytes else { return }   // refused to encode: file untouched
+        guard let saved = opened.bytes else {
+            noteRepresentableRefusal(opened, sample)   // representable nil fails; otherwise untouched
+            return
+        }
         let d = opened.decoded
         #expect(saved == sample.bytes,
                 "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)); saved \(saved.count) bytes vs \(sample.bytes.count); first diff at \(firstDiff(saved, sample.bytes))")
-        expectSavedDecodes(to: opened, sample, note: "original text")
+        expectSavedDecodes(saved, opened: opened, sample, note: "original text")
     }
 
     /// GUARD (astra-106): one ASCII edit changes that byte, and the saved bytes decode back to the edited text.
     @Test(arguments: samples) func editingOneAsciiCharChangesOnlyThatByte(_ sample: Sample) throws {
         guard let opened = try openAndSave(sample.bytes, edit: { "J" + $0.dropFirst() }) else { return }   // "Hello" -> "Jello"
-        guard let saved = opened.bytes else { return }   // refused to encode: file untouched
+        guard let saved = opened.bytes else {
+            noteRepresentableRefusal(opened, sample)   // representable nil fails; otherwise untouched
+            return
+        }
         let d = opened.decoded
         var expected = sample.bytes
         expected[0] = UInt8(ascii: "J")
         #expect(saved == expected,
                 "\(sample.name) opened as \(d.encoding) (guessed: \(d.encodingGuessed)); first diff at \(firstDiff(saved, expected))")
-        expectSavedDecodes(to: opened, sample, note: "edited text")
+        expectSavedDecodes(saved, opened: opened, sample, note: "edited text")
     }
 
     @Test(arguments: samples) func aNonUTF8OpenIsFlaggedAsAGuessSoTheTabCanSay(_ sample: Sample) throws {
