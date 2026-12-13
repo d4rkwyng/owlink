@@ -30,7 +30,7 @@ extension OwlRewriteFenceTests {
         let answer = "```markdown\nNew introduction.\n```\ncode sample\n```\nClosing line.\n```"
         let outcome = try await run(answer, doc: "Old introduction.\nClosing line.", language: "markdown", fileName: "a.md")
         #expect(outcome.proposal == nil)
-        #expect(outcome.answer.contains("Closing line."))
+        #expect(outcome.answer == answer)
     }
 
     @Test func longerFenceKeepsBareExample() throws {
@@ -55,5 +55,28 @@ extension OwlRewriteFenceTests {
     @Test func plainAndUnfinishedAnswersGiveNoBlock() {
         #expect(OwlChatRunner.fencedBlock("No change.") == nil)
         #expect(OwlChatRunner.fencedBlock("```text\nUnfinished") == nil)
+    }
+
+    @Test func unclosedWiderTaggedLineInsideOuterIsContent() throws {
+        let body = "Intro.\n````swift\nlet n = 1"
+        let block = try #require(OwlChatRunner.fencedBlockInfo("```markdown\n\(body)\n```\nDone."))
+        #expect(block.tag == "markdown")
+        #expect(block.body == body)
+    }
+
+    @Test func unclosedTaggedLineInsideLongerOuterIsContent() throws {
+        let body = "Intro.\n`````swift\nlet n = 1"
+        let block = try #require(OwlChatRunner.fencedBlockInfo("````markdown\n\(body)\n````\nDone."))
+        #expect(block.tag == "markdown")
+        #expect(block.body == body)
+    }
+
+    @Test func closedTaggedExampleInsideOuterIsExact() throws {
+        let body = "Intro.\n```swift\nprint(1)\n```\nClosing line."
+        let block = try #require(OwlChatRunner.fencedBlockInfo("```markdown\n\(body)\n```\nDone."))
+        #expect(block.body == body)
+        let wide = "Intro.\n````swift\nprint(1)\n````\nClosing line."
+        let wideBlock = try #require(OwlChatRunner.fencedBlockInfo("`````markdown\n\(wide)\n`````"))
+        #expect(wideBlock.body == wide)
     }
 }
