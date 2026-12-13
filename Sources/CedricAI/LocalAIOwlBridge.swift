@@ -302,6 +302,9 @@ public final class LocalAIOwlBridge {
         lastCheck = nil
         asked = []
         engineTitle = nil
+        #if DEBUG
+        if let s = scheduler { debugRetiredSchedulers.append(DebugWeakScheduler(s)) }
+        #endif
         if let s = scheduler { Task { await s.shutdown() } }
         scheduler = nil
         if let name = providerName { registry.unregister(name: name) }
@@ -375,6 +378,37 @@ public final class LocalAIOwlBridge {
     /// for this entry first, so a send task that has not run yet cannot make the assertion pass.
     public enum DebugContextDecision: Equatable { case forwarded, declined }
     public private(set) var debugContextDecisions: [DebugContextDecision] = []
+
+    /// Test seam (r1213-06): schedulers `teardown` let go of, held weakly so the seam never keeps one alive
+    /// (a scheduler with a timer armed must still be freed when the bridge drops it).
+    final class DebugWeakScheduler {
+        weak var scheduler: OwlScheduler?
+        init(_ s: OwlScheduler) { scheduler = s }
+    }
+    private(set) var debugRetiredSchedulers: [DebugWeakScheduler] = []
+
+    /// Test seam (r1213-06): the positive "nothing can still send" signal. True when the running scheduler
+    /// and every torn-down one still alive have no timer armed and no request in flight. A privacy test
+    /// waits for this (bounded, failing on timeout) before it asserts that no POST went out, instead of
+    /// sleeping a fixed time.
+    func debugNothingPending() async -> Bool {
+        let all = [scheduler].compactMap { $0 } + debugRetiredSchedulers.compactMap { $0.scheduler }
+        for s in all {
+            if await !s.debugNothingPending { return false }
+        }
+        return true
+    }
+
+    /// What `debugNothingPending` saw, for a timeout message.
+    func debugPendingSummary() async -> String {
+        var parts: [String] = []
+        if let s = scheduler { parts.append("current: timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)") }
+        for (i, w) in debugRetiredSchedulers.enumerated() {
+            guard let s = w.scheduler else { continue }
+            parts.append("retired #\(i): timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)")
+        }
+        return parts.isEmpty ? "no scheduler alive" : parts.joined(separator: "; ")
+    }
     #endif
 
     /// Quiet began: the scheduler drops the contexts and timers it holds (`OwlScheduler.quietBegan`).
