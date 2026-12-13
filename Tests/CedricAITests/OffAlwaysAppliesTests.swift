@@ -66,18 +66,32 @@ import CedricCore
             for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
+
+        /// `edit()` for a test that asserts NOTHING was sent. It first waits (recorded, bounded) until the
+        /// bridge has decided this edit, and returns that decision, so "0 posts" can only be read after the
+        /// bridge declined it: a send task that has not run yet cannot make the assertion pass (r1213-04).
+        func editExpectingNoSend() async -> LocalAIOwlBridge.DebugContextDecision? {
+            let before = bridge.debugContextDecisions.count
+            await edit()
+            let bridge = self.bridge
+            let decided = await eventually(seconds: 30, observed: { "the bridge never decided the edit" }) {
+                await MainActor.run { bridge.debugContextDecisions.count > before }
+            }
+            return decided ? bridge.debugContextDecisions[before] : nil
+        }
     }
 
     /// GUARD: the rig sends when nothing was turned off (a rig that never sends proves nothing).
-    @Test(.timeLimit(.minutes(1))) func theRigSendsAutomaticallyWhenNothingIsTurnedOff() async {
+    @Test(.timeLimit(.minutes(2))) func theRigSendsAutomaticallyWhenNothingIsTurnedOff() async {
         let rig = Rig()
         await rig.start()
         await rig.edit()
-        #expect(rig.posts >= 1, "automatic checks on, valid saved address: the edit must reach the server")
+        let sent = await eventually(seconds: 30, observed: { "posts \(await rig.posts)" }) { await rig.posts >= 1 }
+        #expect(sent, "automatic checks on, valid saved address: the edit must reach the server")
     }
 
     /// FIX: Check automatically turned off with an unparsable address typed in.
-    @Test(.timeLimit(.minutes(1))) func automaticChecksOffAppliesWithAnInvalidAddress() async {
+    @Test(.timeLimit(.minutes(2))) func automaticChecksOffAppliesWithAnInvalidAddress() async {
         let rig = Rig()
         await rig.start()
         let url = rig.saved.baseURL
@@ -85,12 +99,13 @@ import CedricCore
         #expect(rig.saved.automaticChecks == false, "the saved setting must read off")
         #expect(rig.saved.enabled && rig.saved.backend == .custom && rig.saved.baseURL == url, "the saved address stays")
         #expect(rig.bridge.isAutomatic == false)
-        await rig.edit()
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .declined, "automatic checks off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0, "automatic checks off: \(rig.posts) POST(s) reached the server")
     }
 
     /// GUARD: the master switch off already applied with an invalid address (kept).
-    @Test(.timeLimit(.minutes(1))) func aiOffAppliesWithAnInvalidAddress() async {
+    @Test(.timeLimit(.minutes(2))) func aiOffAppliesWithAnInvalidAddress() async {
         let rig = Rig()
         await rig.start()
         let url = rig.saved.baseURL
@@ -98,7 +113,8 @@ import CedricCore
         #expect(rig.saved.enabled == false)
         #expect(rig.saved.backend == .custom && rig.saved.baseURL == url, "the saved address stays")
         #expect(rig.bridge.isActive == false)
-        await rig.edit()
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .declined, "AI off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0, "AI off: \(rig.posts) POST(s) reached the server")
     }
 
@@ -113,12 +129,13 @@ import CedricCore
     }
 
     /// FIX: AI off and automatic off together (a stale draft) both apply.
-    @Test(.timeLimit(.minutes(1))) func bothOffSwitchesApplyTogetherWithAnInvalidAddress() async {
+    @Test(.timeLimit(.minutes(2))) func bothOffSwitchesApplyTogetherWithAnInvalidAddress() async {
         let rig = Rig()
         await rig.start()
         _ = await rig.change { $0.enabled = false; $0.automaticChecks = false }
         #expect(rig.saved.enabled == false && rig.saved.automaticChecks == false)
-        await rig.edit()
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .declined, "both off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0)
     }
 
