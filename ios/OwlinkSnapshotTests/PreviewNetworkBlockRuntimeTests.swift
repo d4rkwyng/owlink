@@ -18,6 +18,9 @@ final class CountingServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "counting-server")
     private var listener: NWListener?
     private var counts: [String: Int] = [:]
+    /// Every accepted connection, counted before any parsing, so a request whose
+    /// first packet does not hold the whole request line still counts (Copilot 2026-12-13).
+    private var accepted = 0
     private(set) var port: UInt16 = 0
 
     func start() throws {
@@ -25,6 +28,7 @@ final class CountingServer: @unchecked Sendable {
         let ready = DispatchSemaphore(value: 0)
         l.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
         l.newConnectionHandler = { [weak self] c in
+            self?.queue.async { self?.accepted += 1 }
             c.start(queue: self?.queue ?? .global())
             c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
                 if let data, let text = String(data: data, encoding: .utf8) {
@@ -51,6 +55,7 @@ final class CountingServer: @unchecked Sendable {
     func stop() { listener?.cancel() }
     func hits(_ path: String) -> Int { queue.sync { counts[path] ?? 0 } }
     func all() -> [String: Int] { queue.sync { counts } }
+    func connections() -> Int { queue.sync { accepted } }
 }
 
 @MainActor
@@ -153,6 +158,7 @@ final class PreviewNetworkBlockRuntimeTests: XCTestCase {
         report("A networkOff real path")
         XCTAssertEqual(server.hits("/x"), 0)
         XCTAssertEqual(server.hits("/y"), 0)
+        XCTAssertEqual(server.connections(), 0, "no connection at all reached the server")
     }
 
     /// Case B: Network OFF, rules installed by the controller, scrub bypassed.
@@ -164,6 +170,7 @@ final class PreviewNetworkBlockRuntimeTests: XCTestCase {
         try await loadRaw(p, rawPage(escaped: true, comment: true))
         report("B networkOff scrub bypassed")
         for path in ["/x", "/y", "/z", "/w"] { XCTAssertEqual(server.hits(path), 0, path) }
+        XCTAssertEqual(server.connections(), 0, "no connection at all reached the server")
     }
 
     /// Case C: CONTROL, Network ON through PreviewController (no rule list).
