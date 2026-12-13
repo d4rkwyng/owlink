@@ -80,6 +80,18 @@ import CedricCore
             return decided ? bridge.debugContextDecisions[before] : nil
         }
 
+        /// An edit that stays pending: wait (recorded, bounded) until the bridge FORWARDED it and the scheduler's
+        /// timer is armed on the test clock, without moving the clock.
+        func editAndArm(gen: Int, doc: UUID) async {
+            let bridge = self.bridge, clock = self.clock
+            let before = bridge.debugContextDecisions.count
+            await bridge.contextChanged(context(gen: gen, doc: doc))
+            _ = await eventually(seconds: 30, observed: { "the edit was not forwarded and armed" }) {
+                await MainActor.run { bridge.debugContextDecisions.count > before && bridge.debugContextDecisions[before] == .forwarded }
+                    && clock.pendingSleepers >= 1
+            }
+        }
+
         /// After the bridge declined an edit: hold the rig for one more full debounce interval (the test clock
         /// moves past pauseDelay and minInterval, with real sleeps so any scheduled task can run), so a send
         /// scheduled AFTER the decision still reaches the server before the caller re-asserts 0 posts.
@@ -151,6 +163,41 @@ import CedricCore
         #expect(rig.posts == 0)
         await rig.holdOneMoreDebounce()
         #expect(rig.posts == 0, "both off, after one more debounce: \(rig.posts) POST(s) reached the server")
+    }
+
+    /// An armed send must not survive turning the setting off: arm a send with everything on, turn `off`, let the
+    /// whole debounce and minimum interval pass, expect nothing sent; then the control on the same rig: turn it back on,
+    /// edit again, and require a send (so the zero above was not a rig that never sends).
+    private func offStopsAnArmedSend(off: (inout LocalAISettings.ControlDraft) -> Void,
+                                     on: (inout LocalAISettings.ControlDraft) -> Void) async {
+        let rig = Rig()
+        await rig.start()
+        let doc = UUID()
+        await rig.editAndArm(gen: 1, doc: doc)
+        _ = await rig.change(off)
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts == 0, "turned off while a send was armed: \(rig.posts) POST(s) reached the server")
+        _ = await rig.change(on, address: rig.saved.baseURL.absoluteString)
+        await rig.editAndArm(gen: 2, doc: doc)
+        for _ in 0..<3 { rig.clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
+        let sent = await eventually(seconds: 30, observed: { "posts \(await rig.posts)" }) { await rig.posts >= 1 }
+        #expect(sent, "control: turned back on, the next edit must reach the server")
+    }
+
+    /// GUARD: Check automatically turned off while a send is armed.
+    @Test(.timeLimit(.minutes(2))) func automaticChecksOffCancelsAnArmedSend() async {
+        await offStopsAnArmedSend(off: { $0.automaticChecks = false }, on: { $0.automaticChecks = true })
+    }
+
+    /// GUARD: AI turned off while a send is armed.
+    @Test(.timeLimit(.minutes(2))) func aiOffCancelsAnArmedSend() async {
+        await offStopsAnArmedSend(off: { $0.enabled = false }, on: { $0.enabled = true })
+    }
+
+    /// GUARD: both turned off while a send is armed.
+    @Test(.timeLimit(.minutes(2))) func bothOffCancelAnArmedSend() async {
+        await offStopsAnArmedSend(off: { $0.enabled = false; $0.automaticChecks = false },
+                                  on: { $0.enabled = true; $0.automaticChecks = true })
     }
 
     /// GUARD: turning sending ON still needs a valid address.
