@@ -3,6 +3,7 @@ import Testing
 @testable import CedricCore
 
 @Suite struct LineBreakRestoreTests {
+    // FIX: One insertion per restored break shifts the surviving suffix repeatedly.
     @Test func undoFirstHalfScalesWithFileSize() {
         func bestCPU(megabytes: Int) -> Double {
             // 20 bytes per group. Undo restores as many records as survive after it.
@@ -31,6 +32,7 @@ import Testing
         #expect(large / small < 12)
     }
 
+    // GUARD: Unrestored offsets stay relative to the original edit for a later retry.
     @Test func partialRestoreReturnsRelativeOffsetsForRetry() {
         let entry = LineBreaks.entry
         let removed = [entry(0, .cr), entry(1, .crlf), entry(2, .cr), entry(3, .crlf), entry(4, .cr)]
@@ -48,6 +50,19 @@ import Testing
         #expect(breaks.counts == [0, 1, 2])
     }
 
+    // GUARD: Sorting unordered input must preserve the first kind at a duplicate offset.
+    @Test func unorderedDuplicatesKeepFirstKind() {
+        let entry = LineBreaks.entry
+        let removed = [entry(5, .crlf), entry(1, .cr), entry(1, .crlf)]
+        var breaks = LineBreaks(dominant: .lf)
+        let text: NSString = "a\nbcd\n"
+        let left = breaks.restore(removed, at: 0, within: NSRange(location: 0, length: text.length), in: text)
+        #expect(left.isEmpty)
+        #expect(breaks.others == [entry(1, .cr), entry(5, .crlf)])
+        #expect(breaks.counts == [0, 1, 1])
+    }
+
+    // GUARD: Existing breaks take precedence over restored entries at the same offset.
     @Test func existingAndFirstRestoredKindsWin() {
         let entry = LineBreaks.entry
         var breaks = LineBreaks(dominant: .lf, others: [entry(0, .cr), entry(3, .crlf), entry(6, .cr)])

@@ -126,7 +126,11 @@ public struct LineBreaks: Sendable, Equatable {
         }
         guard !added.isEmpty else { return left }
         // replace returns entries in order. For other callers, keep the first kind at each offset.
-        if !ordered { added.sort { $0 >> 2 < $1 >> 2 } }
+        if !ordered {
+            added = added.enumerated().sorted { lhs, rhs in
+                (lhs.element >> 2, lhs.offset) < (rhs.element >> 2, rhs.offset)
+            }.map(\.element)
+        }
 
         // Merge overlapping records and move the surviving suffix only once.
         let start = index(from: added[0] >> 2)
