@@ -400,7 +400,9 @@ final class Box<T>: @unchecked Sendable {
 func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<Int(seconds * 200) {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(seconds)
+    while clock.now < deadline {
         if await cond() { return true }
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
