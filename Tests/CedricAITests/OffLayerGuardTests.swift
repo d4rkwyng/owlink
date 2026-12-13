@@ -158,6 +158,11 @@ import CedricCore
         await rig.start()
         let bridge = rig.bridge
         #expect(bridge.debugForwardsPending == 0, "control: nothing forwarded yet")
+        // Baseline: settled before the edit, so the `false` below can only come from the forward.
+        let settled = await eventually(seconds: 30, observed: { await bridge.debugPendingSummary() }) {
+            await bridge.debugNothingPending()
+        }
+        #expect(settled, "baseline: nothing pending before the edit")
         bridge.contextChanged(context(gen: 1, doc: UUID()))
         // Same main-actor turn: the forwarding task cannot have run yet.
         #expect(bridge.debugContextDecisions.last == .forwarded, "automatic on: the edit must be forwarded")
