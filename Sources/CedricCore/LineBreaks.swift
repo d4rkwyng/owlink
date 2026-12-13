@@ -114,16 +114,37 @@ public struct LineBreaks: Sendable, Equatable {
     /// a "\n" in `text` again. Returns the ones not given back.
     public mutating func restore(_ removed: [Int], at location: Int, within: NSRange, in text: NSString) -> [Int] {
         var left: [Int] = []
+        var added: [Int] = []
+        var ordered = true
         for r in removed {
             let at = location + r >> 2
             guard NSLocationInRange(at, within), at < text.length, text.character(at: at) == 10 else { left.append(r); continue }
-            let i = index(from: at)
-            if i < others.count, others[i] >> 2 == at { continue }
-            if Self.kind(r & 3) != dominant {
-                others.insert(Self.entry(at, Self.kind(r & 3)), at: i)
-                counts[r & 3] += 1
-            }
+            let kind = Self.kind(r & 3)
+            guard kind != dominant else { continue }
+            if let last = added.last, last >> 2 > at { ordered = false }
+            added.append(Self.entry(at, kind))
         }
+        guard !added.isEmpty else { return left }
+        // replace returns entries in order. For other callers, keep the first kind at each offset.
+        if !ordered { added.sort { $0 >> 2 < $1 >> 2 } }
+
+        // Merge overlapping records and move the surviving suffix only once.
+        let start = index(from: added[0] >> 2)
+        var i = start
+        var merged: [Int] = []
+        merged.reserveCapacity(added.count)
+        for e in added {
+            let at = e >> 2
+            while i < others.count, others[i] >> 2 < at {
+                merged.append(others[i])
+                i += 1
+            }
+            if i < others.count, others[i] >> 2 == at { continue }
+            if let last = merged.last, last >> 2 == at { continue }
+            merged.append(e)
+            counts[e & 3] += 1
+        }
+        others.replaceSubrange(start..<i, with: merged)
         return left
     }
 
