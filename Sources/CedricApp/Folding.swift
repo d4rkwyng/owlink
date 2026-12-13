@@ -52,13 +52,8 @@ final class FoldingController: NSObject, NSTextContentStorageDelegate {
     func fold(_ regions: [FoldRegion]) {
         guard let tab else { return }
         let index = tab.lineIndex
-        var changed: Int?
-        for r in regions {
-            guard let rr = range(of: r, index: index), !state.folds.contains(rr) else { continue }
-            state.add(rr)
-            changed = min(changed ?? rr.location, rr.location)
-        }
-        if let changed { apply(from: changed) }
+        let ranges = regions.compactMap { range(of: $0, index: index) }
+        if let changed = state.add(contentsOf: ranges) { apply(from: changed) }
     }
 
     func unfold(_ ranges: [NSRange]) {
