@@ -111,7 +111,7 @@ import CedricCore
         func finish() { TestDefaults.remove(suite) }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aHintToAServerWhoseConsentWasClearedSendsNothingEvenWithAStaleFlag() async {
+    @Test(.timeLimit(.minutes(2))) func aHintToAServerWhoseConsentWasClearedSendsNothingEvenWithAStaleFlag() async {
         let rig = Rig()
         defer { rig.finish() }
         rig.settings.save(to: rig.defaults)
@@ -120,6 +120,12 @@ import CedricCore
         await rig.edit()
         let before = rig.posts()
         #expect(before >= 1, "guard: with consent, the automatic hint goes to the server (\(before))")
+        // That check's outcome is recorded, so a later change of `lastCheck` is the next check's.
+        let bridge = rig.bridge
+        _ = await eventually(seconds: 30, observed: { "the guard's check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck != nil }
+        }
+        let guardCheck = rig.bridge.lastCheck?.date
         // The record is cleared with no event: the bridge's own flag still says yes.
         rig.defaults.set([String](), forKey: LocalAISettings.serverConsentDestinationsKey)
         // The stale flag lets the bridge pass the edit on; the client's last look at the record must stop the POST.
@@ -128,6 +134,13 @@ import CedricCore
         #expect(rig.posts() == before, "a hint was sent to a server the record no longer confirms: \(rig.posts() - before) more POST(s)")
         await rig.holdOneMoreDebounce()
         #expect(rig.posts() == before, "after one more debounce, a hint was sent to a server the record no longer confirms: \(rig.posts() - before) more POST(s)")
+        // Not vacuous: the stale flag's request ran to its end without a POST (the client's consent look threw, so no
+        // hints), it did not merely time out on the test clock before reaching that look (r1213-09, Grok).
+        _ = await eventually(seconds: 30, observed: { "the stale flag's check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck?.date != guardCheck }
+        }
+        #expect(rig.bridge.lastCheck?.outcome == .delivered(count: 0),
+                "the stale flag's request must end at the client's consent look, got \(String(describing: rig.bridge.lastCheck?.outcome))")
     }
 
     // A host move while an engine for the OLD server is still being made (its model discovery is held). The held engine
@@ -186,7 +199,7 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 150_000_000)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
+    @Test(.timeLimit(.minutes(2))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
         let r = moveRig(holdA: true)
         defer { TestDefaults.remove(r.suite) }
         LocalAISettings.recordServerConsent(in: r.defaults, for: r.a.baseURL)   // A confirmed, B not

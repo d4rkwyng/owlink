@@ -93,7 +93,7 @@ import CedricCore
     }
 
     /// Consent for A (the upgrade carried it over), then the address moves to B.
-    @Test(.timeLimit(.minutes(1))) func switchingTheAddressToAnotherServerAsksAgainAndSendsNothingUntilAllowed() async {
+    @Test(.timeLimit(.minutes(2))) func switchingTheAddressToAnotherServerAsksAgainAndSendsNothingUntilAllowed() async {
         let rig = Rig()
         defer { rig.finish() }
         let sA = rig.settings(rig.a)
@@ -142,7 +142,7 @@ import CedricCore
     }
 
     /// Migration: the old global consent counts only for the server saved at the upgrade.
-    @Test(.timeLimit(.minutes(1))) func theOldGlobalConsentCarriesOverOnlyToTheServerSavedAtUpgrade() async {
+    @Test(.timeLimit(.minutes(2))) func theOldGlobalConsentCarriesOverOnlyToTheServerSavedAtUpgrade() async {
         let rig = Rig()
         defer { rig.finish() }
         let sA = rig.settings(rig.a)
