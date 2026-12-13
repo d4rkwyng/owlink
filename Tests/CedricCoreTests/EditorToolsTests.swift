@@ -1579,16 +1579,24 @@ import Testing
 @Suite struct XMLEntityExpansionTests {
     static let xml = TextToolTests.laughs(levels: 5)
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
     @Test func owlXMLErrorReturns() {
         let start = Date()
-        _ = OwlEditValidation.xmlError(Self.xml)
+        let error = OwlEditValidation.xmlError(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(error?.message == "Detected an entity reference loop", "refused, not accepted")
     }
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
     @Test func configXMLProblemReturns() {
         let start = Date()
-        _ = ConfigRules.xmlProblem(Self.xml)
+        let problem = ConfigRules.xmlProblem(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(problem?.message == "an “&” starts an entity XML doesn’t know (write “&amp;” for a plain &)", "refused, not accepted")
     }
 
     @Test func safeXMLRefusesTheDoctype() {
