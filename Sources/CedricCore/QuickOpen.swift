@@ -98,6 +98,10 @@ public struct FileIndex: Sendable {
     /// The walk stopped at `limit`: some files aren't in the index.
     public private(set) var truncated = false
     public private(set) var fileCount = 0
+    /// Clipped file lists, plus subfolder names that have no stored entry.
+    /// A refresh drops `truncated` when this is zero. Kept as listings
+    /// change, so a refresh that stores nothing does not scan `dirs`.
+    private var unindexed = 0
 
     /// Lists `root` (breadth first, off the main thread: this reads the
     /// disk). `cancelled` is polled between folders.
@@ -144,11 +148,13 @@ public struct FileIndex: Sendable {
     }
 
     /// Lists the folders in `queue` and everything below them, breadth
-    /// first, while there is room under `limit`.
-    private mutating func walk(from queue: [String], ignore: FolderIgnore, cancelled: () -> Bool) {
+    /// first, while there is room under `limit`. False: `cancelled` stopped
+    /// the walk (`truncated` stays set).
+    @discardableResult
+    private mutating func walk(from queue: [String], ignore: FolderIgnore, cancelled: () -> Bool) -> Bool {
         var queue = queue[...]
         while let rel = queue.popFirst() {
-            if cancelled() { truncated = true; return }
+            if cancelled() { truncated = true; return false }
             guard var d = list(rel, ignore: ignore) else { continue }
             let room = limit - fileCount
             if d.files.count > room {
@@ -157,14 +163,55 @@ public struct FileIndex: Sendable {
                 truncated = true
             }
             fileCount += d.files.count
-            dirs[rel] = d
+            insertListed(rel, d)
             if fileCount >= limit {
                 if !queue.isEmpty || !d.subdirs.isEmpty { truncated = true }
                 // Folders not reached aren't in `dirs`: a refresh can add them.
-                return
+                return true
             }
-            for s in d.subdirs { queue.append(rel.isEmpty ? s : rel + "/" + s) }
+            for s in d.subdirs { queue.append(Self.child(rel, s)) }
         }
+        return true
+    }
+
+    private static func child(_ rel: String, _ name: String) -> String {
+        rel.isEmpty ? name : rel + "/" + name
+    }
+
+    /// `rel`'s parent path and its own name. Nil for the root.
+    private static func parentAndName(_ rel: String) -> (parent: String, name: String)? {
+        guard !rel.isEmpty else { return nil }
+        guard let slash = rel.lastIndex(of: "/") else { return ("", rel) }
+        return (String(rel[..<slash]), String(rel[rel.index(after: slash)...]))
+    }
+
+    /// Gaps in one stored listing: a cut file list, and each subfolder not stored yet.
+    private func gapCount(_ rel: String, _ d: Dir) -> Int {
+        var n = d.clipped ? 1 : 0
+        for name in d.subdirs where dirs[Self.child(rel, name)] == nil { n += 1 }
+        return n
+    }
+
+    /// Stores a folder the index did not hold. Closes the parent's gap and
+    /// opens one for each of its subfolders.
+    private mutating func insertListed(_ rel: String, _ d: Dir) {
+        if !rel.isEmpty { unindexed -= 1 }
+        unindexed += (d.clipped ? 1 : 0) + d.subdirs.count
+        dirs[rel] = d
+    }
+
+    /// Replaces the stored listing of `rel` (or stores it, when the root
+    /// was never listed). Children already stored stay stored.
+    private mutating func replaceListed(_ rel: String, _ new: Dir) {
+        if let old = dirs[rel] {
+            unindexed -= gapCount(rel, old)
+        } else if !rel.isEmpty {
+            unindexed -= 1
+        }
+        var added = new.clipped ? 1 : 0
+        for name in new.subdirs where dirs[Self.child(rel, name)] == nil { added += 1 }
+        unindexed += added
+        dirs[rel] = new
     }
 
     /// Forgets `rel` and every folder below it: by the path bytes, `rel`
@@ -177,9 +224,23 @@ public struct FileIndex: Sendable {
             let b = Array(k.utf8)
             return b == r || (b.count > r.count && b.starts(with: r) && b[r.count] == 0x2f)
         }
-        for k in Array(dirs.keys) where inside(k) {
+        let removing = dirs.keys.filter(inside)
+        let hadSelf = dirs[rel] != nil
+        var droppedGaps = 0
+        for k in removing {
+            guard let d = dirs[k] else { continue }
+            droppedGaps += d.clipped ? 1 : 0
+            for name in d.subdirs where dirs[Self.child(k, name)] == nil { droppedGaps += 1 }
+        }
+        unindexed -= droppedGaps
+        for k in removing {
             fileCount -= dirs[k]?.files.count ?? 0
             dirs[k] = nil
+        }
+        // The parent still names `rel`: that name is a gap again.
+        if hadSelf, let split = Self.parentAndName(rel),
+           dirs[split.parent]?.subdirs.contains(where: { FolderTree.PathKey($0) == FolderTree.PathKey(split.name) }) == true {
+            unindexed += 1
         }
     }
 
@@ -215,7 +276,8 @@ public struct FileIndex: Sendable {
         if recursive {
             dropSubtree(rel)
             if rel.isEmpty { truncated = false }
-            walk(from: [rel], ignore: ignore, cancelled: cancelled)
+            let finished = walk(from: [rel], ignore: ignore, cancelled: cancelled)
+            if finished, unindexed == 0 { truncated = false }
             return
         }
         guard var d = list(rel, ignore: ignore) else { dropSubtree(rel); return }
@@ -230,31 +292,21 @@ public struct FileIndex: Sendable {
         fileCount += d.files.count
         // The listing's names by their bytes (a `Set<String>` folds canonical twins).
         let oldSubs = Set((old?.subdirs ?? []).map { FolderTree.PathKey($0) }), newSubs = Set(d.subdirs.map { FolderTree.PathKey($0) })
-        dirs[rel] = d
-        for s in oldSubs.subtracting(newSubs) { dropSubtree(rel.isEmpty ? s.string : rel + "/" + s.string) }
+        replaceListed(rel, d)
+        for s in oldSubs.subtracting(newSubs) { dropSubtree(Self.child(rel, s.string)) }
         // A subfolder the first walk named but never entered is not new.
         // Walk every subfolder `dirs` does not hold (new ones included,
         // each once) while there is room.
-        func child(_ name: String) -> String { rel.isEmpty ? name : rel + "/" + name }
-        let pending = d.subdirs.filter { dirs[child($0)] == nil }.map(child)
+        let pending = d.subdirs.filter { dirs[Self.child(rel, $0)] == nil }.map { Self.child(rel, $0) }
+        var finished = true
         if !pending.isEmpty, fileCount < limit {
-            walk(from: pending, ignore: ignore, cancelled: cancelled)
-            // The walk finished inside the cap. Drop `truncated` only when
-            // every listed subfolder is stored and no file list was cut.
-            // A folder that could not be read has no `dirs` entry either, so
-            // the flag stays set; telling that apart would mean reading it again.
-            if treeIsIndexed() { truncated = false }
+            finished = walk(from: pending, ignore: ignore, cancelled: cancelled)
         }
-    }
-
-    /// True when no stored file list was cut to the cap and every subfolder
-    /// a stored folder names has its own entry.
-    private func treeIsIndexed() -> Bool {
-        for (rel, d) in dirs {
-            if d.clipped { return false }
-            for name in d.subdirs where dirs[rel.isEmpty ? name : rel + "/" + name] == nil { return false }
-        }
-        return true
+        // Also when this folder has no pending subfolder: a root of only
+        // files that was clipped now fits, and `pending` is empty. An
+        // unreadable child stays in `unindexed`, so the note stays and the
+        // tree is not scanned to find that out. A cancelled walk keeps the note.
+        if finished, unindexed == 0 { truncated = false }
     }
 }
 
