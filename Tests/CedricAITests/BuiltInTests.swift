@@ -34,24 +34,17 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
         var delay: TimeInterval = 0.002
         var ignoreRange = false
         var status = 200
-        /// Drop the connection after this many bytes of this response.
-        var dropAfter: Int?
-        /// The drop happens only once this says the client has taken the
-        /// bytes sent so far (or the task stopped). URLSession buffers what
-        /// a protocol hands it and delivers it to the task delegate later;
-        /// an error that arrives first discards the buffer, so the delegate
-        /// never sees those bytes. A real dropped connection comes after
-        /// bytes the app has already received, which is what the test is
-        /// about. The double has no deadline of its own: a 5 s one dropped
-        /// "as if ready", and a starved runner (every downloader test took
-        /// ~55 s, CI run 46281721263) had delivered nothing by then, so
-        /// the partial was empty. The wait ends only when this is true or
-        /// the load is stopped. What bounds it is URLSession's request
-        /// timeout (ModelDownloader's own setting): a client that never
-        /// writes goes idle, URLSession stops the load, and
-        /// `stoppedUnready` reports it, so the test fails instead of
-        /// hanging.
+        /// Start checking for a drop at the lower bound. Never send more
+        /// than the upper bound, even if URLSession buffers every chunk.
+        var dropAfter: ClosedRange<Int>?
+        /// Wait for the client to write data before simulating a disconnect.
+        /// In CI run 46281721263, every downloader test took ~55 s on a
+        /// starved runner, and the old 5 s deadline dropped the connection
+        /// "as if ready" with an empty partial. The 30 s deadline is the
+        /// real bound on this wait, and hitting it fails the test loudly.
         var dropWhen: (@Sendable () -> Bool)?
+        /// Report the deadline from the test, since the protocol runs on a detached thread.
+        let dropTimeout = Box<Comment?>(nil)
         /// Stop sending after this many bytes until the test sets it to nil
         /// (`update`) or the task stops (pause, cancel); at most 180 s
         /// (CI-runner budget: URLSession can sit on already-sent chunks
@@ -130,22 +123,36 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
                           Self.lock.withLock({ Self.blobs[url.path]?.holdAfter }) != nil { Thread.sleep(forTimeInterval: 0.001) }
                     if stopped.value { return }
                 }
-                if let drop = blob.dropAfter, sent >= drop {
+                if let drop = blob.dropAfter, sent >= drop.lowerBound {
                     if let ready = blob.dropWhen {
-                        // No deadline here: only `ready` or a stop ends the
-                        // wait. `stopLoading` records a stop that comes first.
+                        let deadline = ContinuousClock.now + .seconds(30)
                         Self.lock.withLock { awaitingDrop.mutate { $0 = true } }
-                        while !stopped.value {
-                            if ready() { break }
-                            Thread.sleep(forTimeInterval: 0.001)
+                        defer { Self.lock.withLock { awaitingDrop.mutate { $0 = false } } }
+                        while !stopped.value, !ready() {
+                            guard ContinuousClock.now < deadline else {
+                                blob.dropTimeout.mutate {
+                                    $0 = "BlobProtocol.dropWhen missed its 30 s deadline after sending \(sent) bytes"
+                                }
+                                client?.urlProtocol(me.value, didFailWithError: URLError(.timedOut))
+                                return
+                            }
+                            // An error can discard URLSession's buffer. Keep sending
+                            // data until the delegate has written a prefix.
+                            let end = min(drop.upperBound, body.count)
+                            if sent < end {
+                                let n = min(256, end - sent)
+                                client?.urlProtocol(me.value, didLoad: body.subdata(in: sent..<sent + n))
+                                sent += n
+                            }
+                            Thread.sleep(forTimeInterval: 0.005)
                         }
-                        Self.lock.withLock { awaitingDrop.mutate { $0 = false } }
                         if stopped.value { return }
                     }
                     client?.urlProtocol(me.value, didFailWithError: URLError(.networkConnectionLost))
                     return
                 }
-                let n = min(blob.chunk, body.count - sent)
+                let end = min(blob.dropAfter?.lowerBound ?? body.count, body.count)
+                let n = min(blob.chunk, end - sent)
                 client?.urlProtocol(me.value, didLoad: body.subdata(in: sent..<sent + n))
                 sent += n
                 if blob.delay > 0 { Thread.sleep(forTimeInterval: blob.delay) }
@@ -404,14 +411,14 @@ func randomBlob(_ n: Int) -> Data {
         let model = testModel(body: body)
         let dir = tempDir()
         let store = ModelStore(directory: dir)
-        // The connection drops only once the downloader has written some of
-        // what arrived, however long that takes: a starved runner needed
-        // more than the 5 s the fake server used to wait (CI run 46281721263).
-        BlobProtocol.serve(model.url.path, .init(data: body, delay: 0, dropAfter: 40_960,
-                                                 dropWhen: { store.partialBytes(model) > 0 }))
+        // Reserve 8 KiB for up to 32 steps of 256 bytes, 5 ms apart.
+        let blob = BlobProtocol.Blob(data: body, delay: 0, dropAfter: 32_768...40_960,
+                                     dropWhen: { store.partialBytes(model) > 0 })
+        BlobProtocol.serve(model.url.path, blob)
         let dl = downloader(dir)
         try await dl.start(model)
         let s = await dl.waitUntilSettled(model)
+        if let timeout = blob.dropTimeout.value { Issue.record(timeout); return }
         #expect(!BlobProtocol.stoppedUnready(model.url.path), "the downloader wrote nothing before the request timed out")
         guard case .failed(.transport) = s else { Issue.record("expected transport failure, got \(s)"); return }
         let kept = store.partialBytes(model)
