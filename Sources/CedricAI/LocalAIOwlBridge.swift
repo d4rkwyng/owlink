@@ -354,13 +354,28 @@ public final class LocalAIOwlBridge {
     /// document, so an edit cancels that (the scheduler arms no timer when
     /// not automatic); otherwise typing costs nothing here.
     public func contextChanged(_ context: OwlContext) {
+        #if DEBUG
+        var forwarded = false
+        defer { debugContextDecisions.append(forwarded ? .forwarded : .declined) }
+        #endif
         guard let s = scheduler, !paused, !largeDocuments.contains(context.documentID) else { return }
         askConsentIfNeeded()
         guard wantsContext(for: context.documentID) else { return }
         // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
         guard !isQuiet() || asked.contains(context.documentID) else { return }
+        #if DEBUG
+        forwarded = true
+        #endif
         Task { await s.contextChanged(context) }
     }
+
+    #if DEBUG
+    /// Test seam (r1213-04): one entry per `contextChanged` call, recorded when the bridge has DECIDED
+    /// whether to pass the context to the scheduler. A privacy test that asserts "nothing was sent" waits
+    /// for this entry first, so a send task that has not run yet cannot make the assertion pass.
+    public enum DebugContextDecision: Equatable { case forwarded, declined }
+    public private(set) var debugContextDecisions: [DebugContextDecision] = []
+    #endif
 
     /// Quiet began: the scheduler drops the contexts and timers it holds (`OwlScheduler.quietBegan`).
     public func quietBegan() {
