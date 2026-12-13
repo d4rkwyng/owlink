@@ -451,6 +451,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .locked: showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
         case .noPages: showTextProblem(String(localized: "“\(name)” has no pages."))
         case .noTextLayer: showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
+        case .recognitionFailed(let page): showTextProblem(String(localized: "Text recognition failed on page \(page) of “\(name)”. Try again."))
         case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognized on its pages."))
         }
     }
