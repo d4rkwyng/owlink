@@ -171,7 +171,7 @@ public final class OwlToolbox: @unchecked Sendable {
             return r
         }
         var r = budget.map { OwlTools.run(call, on: snapshot, allowed: allowed, searchBudget: $0, isCancelled: { Task.isCancelled }) }
-            ?? OwlTools.run(call, on: snapshot, allowed: allowed)
+            ?? OwlTools.run(call, on: snapshot, allowed: allowed, inlineSelection: inlineSelection)
         if budget != nil, !r.ok { return r }
         if let p = r.proposal, let inlineSelection,
            p.original != inlineSelection || p.range != snapshot.selection {
