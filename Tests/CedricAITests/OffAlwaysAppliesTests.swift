@@ -79,6 +79,14 @@ import CedricCore
             }
             return decided ? bridge.debugContextDecisions[before] : nil
         }
+
+        /// After the bridge declined an edit: hold the rig for one more full debounce interval (the test clock
+        /// moves past pauseDelay and minInterval, with real sleeps so any scheduled task can run), so a send
+        /// scheduled AFTER the decision still reaches the server before the caller re-asserts 0 posts.
+        func holdOneMoreDebounce() async {
+            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 100_000_000) }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
     }
 
     /// GUARD: the rig sends when nothing was turned off (a rig that never sends proves nothing).
@@ -102,6 +110,8 @@ import CedricCore
         let decision = await rig.editExpectingNoSend()
         #expect(decision == .declined, "automatic checks off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0, "automatic checks off: \(rig.posts) POST(s) reached the server")
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts == 0, "automatic checks off, after one more debounce: \(rig.posts) POST(s) reached the server")
     }
 
     /// GUARD: the master switch off already applied with an invalid address (kept).
@@ -116,6 +126,8 @@ import CedricCore
         let decision = await rig.editExpectingNoSend()
         #expect(decision == .declined, "AI off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0, "AI off: \(rig.posts) POST(s) reached the server")
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts == 0, "AI off, after one more debounce: \(rig.posts) POST(s) reached the server")
     }
 
     /// FIX: a longer interval only reduces sending; it applies with an invalid address.
@@ -137,6 +149,8 @@ import CedricCore
         let decision = await rig.editExpectingNoSend()
         #expect(decision == .declined, "both off: the bridge must decline the edit, got \(String(describing: decision))")
         #expect(rig.posts == 0)
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts == 0, "both off, after one more debounce: \(rig.posts) POST(s) reached the server")
     }
 
     /// GUARD: turning sending ON still needs a valid address.
