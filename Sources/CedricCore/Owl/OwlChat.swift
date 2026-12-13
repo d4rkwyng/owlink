@@ -488,6 +488,9 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// The snapshot's edit generation.
     public let generation: Int
     public let anchor: Anchor
+    // A find can deliberately start or end inside a word. Protect only the boundaries it had.
+    private var requiresStartBoundary = false
+    private var requiresEndBoundary = false
     /// The edit validation's verdict (`OwlEditValidation`); clean unless
     /// the propose_edit handler or the quick action's block path set it.
     public var check: OwlEditCheck = .clean
@@ -641,8 +644,13 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// line of `find` has one), and a final newline `find` doesn't have.
     public static func anchored(find: String, replace: String, reason: String = "",
                                 in s: OwlDocumentSnapshot) -> Result<OwlEditProposal, Refusal> {
+        anchored(find: find, replace: replace, reason: reason, in: s, findLimit: OwlTools.maxFindLength)
+    }
+
+    fileprivate static func anchored(find: String, replace: String, reason: String,
+                                     in s: OwlDocumentSnapshot, findLimit: Int) -> Result<OwlEditProposal, Refusal> {
         guard !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.empty) }
-        guard (find as NSString).length <= OwlTools.maxFindLength, (replace as NSString).length <= OwlTools.maxReplaceLength
+        guard (find as NSString).length <= findLimit, (replace as NSString).length <= OwlTools.maxReplaceLength
         else { return .failure(.tooLong) }
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
@@ -662,8 +670,11 @@ public struct OwlEditProposal: Sendable, Equatable {
             let first = s.lineNumber(at: r.location)
             let last = s.lineNumber(at: max(r.location, NSMaxRange(r) - 1))
             let why = String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(OwlTools.maxReasonLength))
-            return .success(OwlEditProposal(range: r, original: t.find, replacement: replacement, reason: why,
-                                            firstLine: first, lastLine: last, generation: s.generation, anchor: .text))
+            var p = OwlEditProposal(range: r, original: t.find, replacement: replacement, reason: why,
+                                    firstLine: first, lastLine: last, generation: s.generation, anchor: .text)
+            p.requiresStartBoundary = !insideWord(at: r.location, in: text)
+            p.requiresEndBoundary = !insideWord(at: NSMaxRange(r), in: text)
+            return .success(p)
         }
         return .failure(ambiguous ? .notUnique : .notFound)
     }
@@ -714,7 +725,9 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
     /// never taken for it: that is stale.
     public func textHits(in text: NSString, generation: Int) -> [NSRange] {
-        guard let scopeText, let scopeRange else { return Self.occurrences(of: original, in: text) }
+        guard let scopeText, let scopeRange else {
+            return checkingBoundaries(Self.occurrences(of: original, in: text), in: text)
+        }
         var window = scopeRange
         if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
             let found = Self.occurrences(of: scopeText, in: text)
@@ -730,7 +743,22 @@ public struct OwlEditProposal: Sendable, Equatable {
             window = w
         }
         let inside = text.substring(with: window) as NSString
-        return Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
+        let hits = Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
+        return checkingBoundaries(hits, in: text)
+    }
+
+    private static func insideWord(at offset: Int, in text: NSString) -> Bool {
+        offset > 0 && offset < text.length && Occurrences.isWordUnit(text.character(at: offset - 1))
+            && Occurrences.isWordUnit(text.character(at: offset))
+    }
+
+    // Check the unique hit in document coordinates, including neighbors outside a selection.
+    // Filtering before counting could turn an ambiguous match into a unique one.
+    func checkingBoundaries(_ hits: [NSRange], in text: NSString) -> [NSRange] {
+        guard hits.count == 1, let hit = hits.first else { return hits }
+        if requiresStartBoundary && Self.insideWord(at: hit.location, in: text) { return [] }
+        if requiresEndBoundary && Self.insideWord(at: NSMaxRange(hit), in: text) { return [] }
+        return hits
     }
 
     /// A ready state, unless the validation failed (then Apply stays off).
@@ -1172,7 +1200,8 @@ public enum OwlTools {
     /// refusals come back as `ok: false` with a short reason the model
     /// can act on.
     public static func run(_ call: OwlToolCall, on s: OwlDocumentSnapshot, allowed: Set<OwlToolName> = Set(OwlToolName.allCases),
-                           searchBudget: TimeInterval = searchTimeLimit, isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
+                           inlineSelection: String? = nil, searchBudget: TimeInterval = searchTimeLimit,
+                           isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
         func fail(_ why: String) -> OwlToolResult { OwlToolResult(text: "error: " + why, proposal: nil, summary: why, ok: false) }
         guard let name = OwlToolName(rawValue: call.name) else { return fail("unknown tool \(call.name.prefix(40))") }
         guard allowed.contains(name) else { return fail("\(name.rawValue) is not available for this question") }
@@ -1261,9 +1290,13 @@ public enum OwlTools {
                 || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
                 return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
             }
-            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s) {
+            // Rewrite Selection must echo the entire selection. Only that exact find gets more room.
+            let exactInline = s.selection.length > maxFindLength && s.selection.length <= maxEditLength
+                && find == inlineSelection && find.utf16.elementsEqual(s.substring(s.selection).utf16)
+            let findLimit = exactInline ? s.selection.length : maxFindLength
+            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s, findLimit: findLimit) {
             case .failure(.empty): return fail("find is empty; copy the exact text to change from the document")
-            case .failure(.tooLong): return fail("too long: find at most \(maxFindLength) characters, replace at most \(maxReplaceLength); propose a smaller change")
+            case .failure(.tooLong): return fail("too long: find at most \(findLimit) characters, replace at most \(maxReplaceLength); propose a smaller change")
             case .failure(.notFound): return fail("find was not found; copy it exactly from the document, without the \"12| \" line numbers (call get_lines to see the text)")
             case .failure(.notUnique): return fail("find occurs more than once; include more of the surrounding text so it occurs only once")
             case .failure(.noChange): return fail("replace is the same as find")
