@@ -83,8 +83,8 @@ import CedricCore
     // PIN (not a privacy GUARD): an unclosed quote in a style end tag. We end the tag at the first
     // '>' and treat what follows as visible text (left alone, like a code sample). The browser ends
     // the style body at "</style " too and reads the rest as end-tag attribute text: it is not CSS to
-    // the browser, so nothing loads (runtime probe test/r1213-probe-q af33d4d0, Network on: /q 0 hits,
-    // controls fetched). Copilot 2026-12-13 claimed a leak; refuted at runtime (HK-47).
+    // the browser, so nothing loads (runtime probe: ios PreviewNetworkBlockRuntimeTests.
+    // testE_networkOn_raw_quotedStyleEndTag_probe, Network on: /q 0 hits, controls fetched). Copilot 2026-12-13 claimed a leak; refuted at runtime (HK-47).
     @Test func quotedStyleEndTagTailIsNotCSS() {
         let html = "<style>a{}</style foo='x>p{background:url(http://example.org/q)}"
         #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(html) == html)
