@@ -10,11 +10,19 @@ import Testing
         #expect(md("[Foo][]\n\n[foo]: http://x") == "<p><a href=\"http://x\">Foo</a></p>\n")
     }
 
-    /// GUARD: a collapsed reference still matches ASCII case when the label
-    /// is written with SS, and when it is written with ß.
-    @Test func astra323CollapsedSsAndSharpSMatchByAsciiCase() {
-        #expect(md("[STRASSE][]\n\n[strasse]: http://x") == "<p><a href=\"http://x\">STRASSE</a></p>\n")
-        #expect(md("[Straße][]\n\n[straße]: http://x") == "<p><a href=\"http://x\">Straße</a></p>\n")
+    /// GUARD: `[FILE][]` matches `[file]` regardless of the current locale.
+    /// Unicode case fold maps ASCII I to i. `normalizeLabel` pins
+    /// `en_US_POSIX` because a Turkish locale maps I to dotless ı, and a
+    /// locale-following fold would then miss `[file]`.
+    @Test func astra323CollapsedFileMatchesLowercaseDefinition() {
+        #expect(md("[FILE][]\n\n[file]: http://x") == "<p><a href=\"http://x\">FILE</a></p>\n")
+    }
+
+    /// GUARD: a collapsed `[STRASSE][]` resolves to a `[straße]` definition.
+    /// CommonMark case fold maps ß to ss, so the labels are one key. This
+    /// already matched before the `en_US_POSIX` pin.
+    @Test func astra323CollapsedStrasseMatchesSharpSDefinition() {
+        #expect(md("[STRASSE][]\n\n[straße]: http://x") == "<p><a href=\"http://x\">STRASSE</a></p>\n")
     }
 
     /// GUARD: `[^Note]` against `[^note]: text`. Pinned to the renderer's

@@ -105,9 +105,12 @@ public enum Markdown {
     }
 
     /// A link label as matched: case-folded, inner white space collapsed.
+    /// `en_US_POSIX` keeps the fold locale-independent. `locale: nil` follows
+    /// the current locale, and Turkish maps ASCII I to dotless ı, so `[FILE]`
+    /// would miss `[file]`.
     static func normalizeLabel<S: StringProtocol>(_ label: S) -> String {
         label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ")
-            .folding(options: [.caseInsensitive], locale: nil)
+            .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 }
 
