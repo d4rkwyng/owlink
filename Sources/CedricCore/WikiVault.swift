@@ -17,6 +17,7 @@ public final class WikiVault: @unchecked Sendable {
     /// The most a transcluded note may be (bytes); larger ones stay a link.
     public static let maxEmbedBytes = 256 * 1024
 
+    private let hasOpenedRoot: Bool
     private let fm: FileManager
     private let lock = NSLock()
     private var index: [String: [URL]] = [:]
@@ -35,6 +36,7 @@ public final class WikiVault: @unchecked Sendable {
         let folder = documentFolder.standardizedFileURL
         let opened = openedRoot?.standardizedFileURL
         let validRoot = opened.flatMap { Self.contains(folder, in: $0) ? $0 : nil }
+        self.hasOpenedRoot = validRoot != nil
         let found = validRoot ?? Self.obsidianRoot(above: folder, fileManager: fileManager, home: home)
         self.root = (found ?? folder).standardizedFileURL
         let confined = found == nil && !Self.mayBeVaultRoot(folder, home: home ?? URL(fileURLWithPath: NSHomeDirectory()))
@@ -213,8 +215,19 @@ public final class WikiVault: @unchecked Sendable {
             }
             if fromVaultRoot { return nil }
         }
-        // A name: the document's own folder first, then anywhere in the vault.
+        // A bare name normally tries the document's folder first.
         for t in names where parts.count == 1 {
+            #if os(macOS)
+            // In an open folder the editor and Backlinks rank matching notes
+            // by exact spelling first, then by the shortest path.
+            if hasOpenedRoot, WikiLinks.isNote(t) {
+                let (idx, _) = currentIndex()
+                let hits = (idx[t.lowercased()] ?? []).filter { isFile($0) }
+                let exact = hits.filter { $0.lastPathComponent == n || $0.deletingPathExtension().lastPathComponent == n }
+                let choices = exact.isEmpty ? hits : exact
+                if let i = NoteIndex.shortest(Array(choices.indices), choices.map(\.path)) { return choices[i] }
+            }
+            #endif
             let f = documentFolder.appendingPathComponent(t)
             if isFile(f) { return f }
         }
