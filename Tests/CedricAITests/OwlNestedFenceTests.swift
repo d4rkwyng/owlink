@@ -79,4 +79,38 @@ extension OwlRewriteFenceTests {
         let wideBlock = try #require(OwlChatRunner.fencedBlockInfo("`````markdown\n\(wide)\n`````"))
         #expect(wideBlock.body == wide)
     }
+
+    /// The outer block closes at the first bare line that is wide enough (CommonMark), here the 3-wide ```
+    /// before "Tail". The 4-wide tagged line is content: the later 4-wide bare line is outside the outer block.
+    @Test func taggedLineDoesNotBindToCloserOutsideOuterBlock() throws {
+        let answer = "```markdown\nIntro\n````swift\nlet x = 1\n```\nTail\n````swift\nmore\n````"
+        let block = try #require(OwlChatRunner.fencedBlockInfo(answer))
+        #expect(block.tag == "markdown")
+        #expect(block.body == "Intro\n````swift\nlet x = 1")
+    }
+
+    /// Same shape, but the trailing 4-wide line is bare: a second bare fence after the close stays ambiguous.
+    @Test func bareFenceAfterOuterCloseStaysAmbiguous() {
+        #expect(OwlChatRunner.fencedBlockInfo("```markdown\nIntro\n````swift\nlet x = 1\n```\nTail\n````") == nil)
+    }
+
+    /// Thread CPU time, min of 3, for N unclosed tagged lines inside one outer block. Input grows 5x, so linear
+    /// code reads about 5x and a quadratic scan about 25x; 12x sits above linear noise and well below quadratic.
+    @Test func unclosedTaggedLinesScaleLinearly() throws {
+        func cpu(_ n: Int) throws -> Double {
+            let body = String(repeating: "````swift\nx\n", count: n)
+            let answer = "```markdown\n\(body)```"
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                let block = OwlChatRunner.fencedBlockInfo(answer)
+                best = min(best, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9)
+                #expect(block?.body == String(body.dropLast()))
+            }
+            return best
+        }
+        let small = try cpu(400), large = try cpu(2000)
+        let ratio = large / max(small, 0.001)
+        #expect(ratio < 12, "2000 vs 400 lines: \(large) s vs \(small) s, ratio \(ratio)")
+    }
 }
