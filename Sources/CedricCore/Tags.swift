@@ -200,10 +200,12 @@ public enum Tags {
         text.enumerateLines { l, stop in
             defer { line += 1; if !finished { stop = true } }
             if cancelled() { finished = false; return }
+            // A leading U+FEFF on line 0 is a UTF-8 BOM. Drop it for the
+            // front-matter test, the inline scan, and the snippet.
+            var l = l
+            if line == 0, l.hasPrefix("\u{FEFF}") { l.removeFirst() }
             if line == 0 {
-                var first = l
-                if first.hasPrefix("\u{FEFF}") { first.removeFirst() }
-                if first.trimmingCharacters(in: .whitespaces) == "---" { front = FrontMatter(); return }
+                if l.trimmingCharacters(in: .whitespaces) == "---" { front = FrontMatter(); return }
             }
             if front != nil {
                 let t = l.trimmingCharacters(in: .whitespaces)

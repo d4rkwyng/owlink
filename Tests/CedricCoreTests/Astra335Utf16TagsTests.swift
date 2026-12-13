@@ -80,11 +80,9 @@ private func utf16AndUTF8Notes() throws -> URL {
         #expect(tagNames(Data("#x #y/z\n".utf8)) == ["x", "y/z"])
     }
 
-    // Pins CURRENT behaviour, which is a known bug (grok15-01 in the Owlink issue list):
-    // the BOM stays in the text, so `#x` is not at the start of the line and is dropped.
-    // Flip this expectation to ["x", "y/z"] when grok15-01 is fixed.
-    @Test func astra335AUTF8BOMNoteLosesItsFirstLineTagKnownBugGrok15_01() {
+    // Fixed (grok15-01): a UTF-8 BOM no longer drops the first line's first tag.
+    @Test func astra335AUTF8BOMNoteKeepsItsFirstLineTag() {
         let bom = Data([0xEF, 0xBB, 0xBF]) + Data("#x #y/z\n".utf8)
-        #expect(tagNames(bom) == ["y/z"])
+        #expect(tagNames(bom) == ["x", "y/z"])
     }
 }
