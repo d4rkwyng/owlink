@@ -644,8 +644,13 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// line of `find` has one), and a final newline `find` doesn't have.
     public static func anchored(find: String, replace: String, reason: String = "",
                                 in s: OwlDocumentSnapshot) -> Result<OwlEditProposal, Refusal> {
+        anchored(find: find, replace: replace, reason: reason, in: s, findLimit: OwlTools.maxFindLength)
+    }
+
+    fileprivate static func anchored(find: String, replace: String, reason: String,
+                                     in s: OwlDocumentSnapshot, findLimit: Int) -> Result<OwlEditProposal, Refusal> {
         guard !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.empty) }
-        guard (find as NSString).length <= OwlTools.maxFindLength, (replace as NSString).length <= OwlTools.maxReplaceLength
+        guard (find as NSString).length <= findLimit, (replace as NSString).length <= OwlTools.maxReplaceLength
         else { return .failure(.tooLong) }
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
@@ -1195,7 +1200,8 @@ public enum OwlTools {
     /// refusals come back as `ok: false` with a short reason the model
     /// can act on.
     public static func run(_ call: OwlToolCall, on s: OwlDocumentSnapshot, allowed: Set<OwlToolName> = Set(OwlToolName.allCases),
-                           searchBudget: TimeInterval = searchTimeLimit, isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
+                           inlineSelection: String? = nil, searchBudget: TimeInterval = searchTimeLimit,
+                           isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
         func fail(_ why: String) -> OwlToolResult { OwlToolResult(text: "error: " + why, proposal: nil, summary: why, ok: false) }
         guard let name = OwlToolName(rawValue: call.name) else { return fail("unknown tool \(call.name.prefix(40))") }
         guard allowed.contains(name) else { return fail("\(name.rawValue) is not available for this question") }
@@ -1284,9 +1290,13 @@ public enum OwlTools {
                 || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
                 return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
             }
-            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s) {
+            // Rewrite Selection must echo the entire selection. Only that exact find gets more room.
+            let exactInline = s.selection.length > maxFindLength && s.selection.length <= maxEditLength
+                && find == inlineSelection && find.utf16.elementsEqual(s.substring(s.selection).utf16)
+            let findLimit = exactInline ? s.selection.length : maxFindLength
+            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s, findLimit: findLimit) {
             case .failure(.empty): return fail("find is empty; copy the exact text to change from the document")
-            case .failure(.tooLong): return fail("too long: find at most \(maxFindLength) characters, replace at most \(maxReplaceLength); propose a smaller change")
+            case .failure(.tooLong): return fail("too long: find at most \(findLimit) characters, replace at most \(maxReplaceLength); propose a smaller change")
             case .failure(.notFound): return fail("find was not found; copy it exactly from the document, without the \"12| \" line numbers (call get_lines to see the text)")
             case .failure(.notUnique): return fail("find occurs more than once; include more of the surrounding text so it occurs only once")
             case .failure(.noChange): return fail("replace is the same as find")
