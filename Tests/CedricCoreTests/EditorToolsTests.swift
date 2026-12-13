@@ -1582,21 +1582,26 @@ import Testing
     /// astra-221, FIX: a fast return is not enough. Accepting this
     /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
     /// bound stays, so a parser that expands the entities still fails.
+    /// The refusal is the entity-loop category: "entity" and "loop",
+    /// case-insensitive, not libxml2's exact sentence.
     @Test func owlXMLErrorReturns() {
         let start = Date()
         let error = OwlEditValidation.xmlError(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
-        #expect(error?.message == "Detected an entity reference loop", "refused, not accepted")
+        #expect(error?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
+        #expect(error?.message.localizedCaseInsensitiveContains("loop") == true, "refused, not accepted")
     }
 
     /// astra-221, FIX: a fast return is not enough. Accepting this
     /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
     /// bound stays, so a parser that expands the entities still fails.
+    /// xmlProblem maps the entity codes, including the loop, to one
+    /// category sentence. Match "entity", not that sentence's quote glyphs.
     @Test func configXMLProblemReturns() {
         let start = Date()
         let problem = ConfigRules.xmlProblem(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
-        #expect(problem?.message == "an “&” starts an entity XML doesn’t know (write “&amp;” for a plain &)", "refused, not accepted")
+        #expect(problem?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
     }
 
     @Test func safeXMLRefusesTheDoctype() {
