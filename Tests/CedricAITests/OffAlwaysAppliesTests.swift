@@ -93,11 +93,20 @@ import CedricCore
         }
 
         /// After the bridge declined an edit: hold the rig for one more full debounce interval (the test clock
-        /// moves past pauseDelay and minInterval, with real sleeps so any scheduled task can run), so a send
-        /// scheduled AFTER the decision still reaches the server before the caller re-asserts 0 posts.
-        func holdOneMoreDebounce() async {
-            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 100_000_000) }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        /// moves past pauseDelay and minInterval), so a send scheduled AFTER the decision still reaches the
+        /// server before the caller re-asserts 0 posts. After each step it waits for the positive signal
+        /// `debugNothingPending` (no timer armed and no request in flight in the running scheduler or any torn-down
+        /// one still alive), not a fixed sleep: a timer that fires is still "armed" until it reaches the gate, and
+        /// a request it starts is "in flight" until it finished (its POST already recorded). A timeout records an
+        /// issue, so a send that never settles FAILS the test (r1213-06, Copilot on r1213-04).
+        func holdOneMoreDebounce(fileID: String = #fileID, line: Int = #line) async {
+            let bridge = self.bridge
+            for step in 1...3 {
+                clock.advance(100)
+                _ = await eventually(seconds: 30, observed: { "hold step \(step) from \(fileID):\(line): \(await bridge.debugPendingSummary())" }) {
+                    await bridge.debugNothingPending()
+                }
+            }
         }
     }
 
