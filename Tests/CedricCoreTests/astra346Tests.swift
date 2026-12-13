@@ -3,13 +3,14 @@ import Testing
 
 /// astra-346: multi-scalar characters must fold by the whole folded sequence.
 /// A woman-scientist (U+1F469 U+200D U+1F52C) and a woman-technologist
-/// (U+1F469 U+200D U+1F4BB) are different characters; each flag below is one
-/// Character too. Guard scores are the unfixed matcher's results.
+/// (U+1F469 U+200D U+1F4BB) are different characters. The US and Ukraine
+/// flags are each one Character and share the first regional indicator
+/// (U+1F1FA). Guard scores are the unfixed matcher's results.
 @Suite struct astra346Tests {
     private static let scientist = "\u{1F469}\u{200D}\u{1F52C}"
     private static let technologist = "\u{1F469}\u{200D}\u{1F4BB}"
     private static let unitedStates = "\u{1F1FA}\u{1F1F8}"
-    private static let germany = "\u{1F1E9}\u{1F1EA}"
+    private static let ukraine = "\u{1F1FA}\u{1F1E6}"
 
     private func candidate(_ title: String) -> CommandMatcher.Candidate {
         CommandMatcher.Candidate(id: title, title: title, path: "")
@@ -31,15 +32,15 @@ import Testing
         #expect(CommandMatcher.score(Self.scientist, candidate(title)) == 1039)
     }
 
-    /// FIX: regional-indicator pairs for US and DE, each one Character, are not equal.
+    /// FIX: US and Ukraine flags share the first regional indicator and are not equal.
     @Test func astra346FlagSequencesAreNotEqual() {
         #expect(Self.unitedStates.count == 1)
-        #expect(Self.germany.count == 1)
+        #expect(Self.ukraine.count == 1)
         let us = Character(Self.unitedStates)
-        let de = Character(Self.germany)
-        #expect(CommandMatcher.fold(us) != CommandMatcher.fold(de))
-        #expect(CommandMatcher.score(Self.unitedStates, candidate(Self.germany)) == nil)
-        #expect(CommandMatcher.score(Self.germany, candidate(Self.unitedStates)) == nil)
+        let ua = Character(Self.ukraine)
+        #expect(CommandMatcher.fold(us) != CommandMatcher.fold(ua))
+        #expect(CommandMatcher.score(Self.unitedStates, candidate(Self.ukraine)) == nil)
+        #expect(CommandMatcher.score(Self.ukraine, candidate(Self.unitedStates)) == nil)
     }
 
     /// FIX: a decomposed e + U+0301 title still matches the query "é".
