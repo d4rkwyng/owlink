@@ -38,6 +38,37 @@ import Testing
         #expect(try toggle("REM first\nREMOTE.exe", syntax: rem) == "REM REM first\nREM REMOTE.exe")
     }
 
+    // FIX. A bare REM on the caret line comes off, leaving both CRLF pairs intact.
+    @Test func astra349BareRemBeforeCRLFIsUncommented() throws {
+        let t = "REM\r\necho hi\r\n"
+        let edit = try #require(LineOperations.toggleComment(r(0), in: t as NSString, syntax: rem))
+        #expect(apply(edit, t) == "\r\necho hi\r\n")
+    }
+
+    // FIX. Toggling the same line again restores REM without a trailing space.
+    @Test func astra349BareRemCRLFRoundTrips() throws {
+        let t = "REM\r\necho hi\r\n"
+        let off = try #require(LineOperations.toggleComment(r(0), in: t as NSString, syntax: rem))
+        let once = apply(off, t)
+        let on = try #require(LineOperations.toggleComment(off.selection, in: once as NSString, syntax: rem))
+        #expect(apply(on, once) == t)
+    }
+
+    // FIX. A tab ends the REM word and stays in the text.
+    @Test func astra349RemBeforeTabPreservesTab() throws {
+        #expect(try toggle("REM\tx", syntax: rem) == "\tx")
+    }
+
+    // GUARD. A bare REM before LF still comes off.
+    @Test func astra349BareRemBeforeLFIsStillUncommented() throws {
+        #expect(try toggle("REM\n", syntax: rem) == "\n")
+    }
+
+    // GUARD. REMARK stays a word even at the end of a CRLF line.
+    @Test func astra349RemarkBeforeCRLFIsNotAComment() throws {
+        #expect(try toggle("REMARK\r\n", syntax: rem) == "REM REMARK\r\n")
+    }
+
     // GUARD. A REM comment, with or without indent, still comes off. The indent stays.
     @Test func astra349RemTextIsStillUncommented() throws {
         #expect(try toggle("REM hello", syntax: rem) == "hello")

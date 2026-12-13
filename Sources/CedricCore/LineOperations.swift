@@ -170,7 +170,7 @@ public enum LineOperations {
         guard rest.hasPrefix(prefix) else { return false }
         guard prefix.last?.isLetter == true else { return true }
         guard let next = rest.dropFirst(prefix.count).first else { return true }
-        return next == " " || next == "\t" || next == "."
+        return next == " " || next == "\t" || next == "." || next == "\r" || next == "\n"
     }
 
     /// Comments the selected lines out, or back in if every non-blank one
@@ -204,6 +204,10 @@ public enum LineOperations {
                     let after = first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count)
                     caretShift = -((prefix as NSString).length + (after.first == " " ? 1 : 0))
                 }
+            } else if prefix == "REM" && content == "\r" {
+                // Only the LF is outside the edit. Restore a bare REM without adding a space.
+                newContent = prefix + content
+                caretShift = prefix.utf16.count
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
                 newContent = lines.map { line -> String in
