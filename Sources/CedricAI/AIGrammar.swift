@@ -57,20 +57,29 @@ public enum AIGrammar {
               case .array(let list)? = OwlJSON.parse(String(trimmed[start...end]))?["issues"] else { return [] }
         var out: [GrammarResult] = []
         var used: [NSRange] = []
+        let byFind = Dictionary(grouping: list) { $0["find"]?.string ?? "" }
         for item in list where out.count < maxIssues {
             guard let find = item["find"]?.string, let rep = item["replacement"]?.string else { continue }
             let why = item["why"]?.string ?? ""
             guard verify(find: find, replacement: rep) else { continue }
-            // First occurrence not already taken, on word boundaries.
+            // Count all whole-word matches before excluding earlier edits.
+            // Identical reports can cover every occurrence without guessing.
+            let reports = byFind[find] ?? []
             var search = NSRange(location: 0, length: text.length)
-            var found: NSRange?
-            while search.length > 0 {
+            var matches: [NSRange] = []
+            while search.length > 0, matches.count <= reports.count {
                 let r = text.range(of: find, options: [], range: search)
                 guard r.location != NSNotFound else { break }
-                if !used.contains(where: { NSIntersectionRange($0, r).length > 0 }), isWordBounded(r, in: text) { found = r; break }
-                search = NSRange(location: NSMaxRange(r), length: text.length - NSMaxRange(r))
+                if isWordBounded(r, in: text) { matches.append(r) }
+                let next = r.location + 1  // Include overlapping phrases.
+                search = NSRange(location: next, length: text.length - next)
             }
-            guard let r = found else { continue }
+            if matches.count > 1 {
+                guard matches.count == reports.count, reports.allSatisfy({ $0 == item }) else { continue }
+            }
+            guard let r = matches.first(where: { match in
+                !used.contains { NSIntersectionRange($0, match).length > 0 }
+            }) else { continue }
             used.append(r)
             let sentence = text.paragraphRange(for: r)
             out.append(GrammarResult(sentence: sentence, details: [GrammarDetail(

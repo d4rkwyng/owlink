@@ -396,7 +396,8 @@ public struct CSSTokenizer: Tokenizer {
 /// embedded <script> and <style> handed to the JavaScript and CSS
 /// tokenizers. State: low 4 bits are the mode (0 text, 1 comment, 2 inside
 /// a tag, 3 script body, 4 style body, 5 inside a <script tag, 6 inside a
-/// <style tag); bits 8+ carry the embedded tokenizer's own state.
+/// <style tag). Bits 8+ hold the open attribute quote in a tag (0 if
+/// none) or the embedded tokenizer's state in a script or style body.
 public struct HTMLTokenizer: Tokenizer {
     /// XML: no embedded <script>/<style> languages, and `<![CDATA[ … ]]>`
     /// sections are coloured as strings (state 7, across lines).
@@ -424,7 +425,7 @@ public struct HTMLTokenizer: Tokenizer {
                     t.add(i, n, .comment); i = n
                 }
             case 2, 5, 6:
-                i = tagBody(b, from: i, into: &t, mode: &mode)
+                i = tagBody(b, from: i, into: &t, mode: &mode, quote: &sub)
             case 7:
                 if let close = b.find(Self.cdataClose, from: i) {
                     t.add(i, close + 3, .string); i = close + 3; mode = 0
@@ -477,11 +478,21 @@ public struct HTMLTokenizer: Tokenizer {
 
     /// Inside a tag: attribute names, values, and the closing ">" (which
     /// switches to script/style mode after <script>/<style>).
-    private func tagBody(_ b: UnsafeBufferPointer<UInt16>, from start: Int, into t: inout [Token], mode: inout UInt32) -> Int {
+    private func tagBody(_ b: UnsafeBufferPointer<UInt16>, from start: Int, into t: inout [Token],
+                         mode: inout UInt32, quote: inout UInt32) -> Int {
         let n = b.count
         var i = start
         while i < n {
             let c = b[i]
+            if quote != 0 || c == C.quote || c == C.apos {
+                var j = i
+                if quote == 0 { quote = UInt32(c); j += 1 }
+                while j < n, UInt32(b[j]) != quote { j += 1 }
+                if j < n { quote = 0; j += 1 }
+                t.add(i, j, .string)
+                i = j
+                continue
+            }
             if c == C.gt {
                 t.add(i, i + 1, .tag)
                 mode = mode == 5 ? 3 : mode == 6 ? 4 : 0
@@ -491,14 +502,6 @@ public struct HTMLTokenizer: Tokenizer {
                 t.add(i, i + 2, .tag)
                 mode = 0
                 return i + 2
-            }
-            if c == C.quote || c == C.apos {
-                var j = i + 1
-                while j < n, b[j] != c { j += 1 }
-                j = min(n, j + 1)
-                t.add(i, j, .string)
-                i = j
-                continue
             }
             if C.isIdentStart(c) {
                 var j = i

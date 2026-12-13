@@ -136,7 +136,9 @@ final class MarkdownRenderer {
     /// Lines past the nesting cap: shown as their text, not parsed further.
     private func flat(_ lines: ArraySlice<String>, attr: String) -> String {
         let text = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
-        return text.isEmpty ? "" : "<p\(attr)>\(escape(text))</p>\n"
+        guard !text.isEmpty else { return "" }
+        let html = escape(text)
+        return "<p\(attr)\(Self.direction(html))>\(html)</p>\n"
     }
 
     /// The four private-use characters this render uses internally (see
@@ -630,6 +632,28 @@ final class MarkdownRenderer {
 
     // MARK: Blocks
 
+    /// Hebrew through Arabic Extended-A, Hebrew and Arabic presentation
+    /// forms, Arabic Extended-C and Arabic Mathematical Alphabetic Symbols.
+    /// Only letters count, even in blocks containing digits or noncharacters.
+    private static func isRTLLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10EC0...0x10EFF, 0x1EE00...0x1EEFF:
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+            default: return false
+            }
+        default: return false
+        }
+    }
+
+    /// Decide independently for each block. A letter in a link URL or
+    /// another HTML attribute alone does not set the direction.
+    private static func direction(_ html: String) -> String {
+        guard html.unicodeScalars.contains(where: isRTLLetter) else { return "" }
+        if html.contains("<"), !stripTags(html).unicodeScalars.contains(where: isRTLLetter) { return "" }
+        return " dir=\"auto\""
+    }
+
     /// `firstLine`: the source line of `lines.first` (nil: no data-line).
     /// Each slice line is one source line, so nested blocks know theirs.
     func renderBlocks(_ lines: ArraySlice<String>, firstLine: Int?, into out: inout String) {
@@ -704,7 +728,7 @@ final class MarkdownRenderer {
                         while text.hasSuffix("#") { text.removeLast() }
                     }
                     text = text.trimmingCharacters(in: .whitespaces)
-                    out += "<h\(level)\(attr(i)) id=\"\(uniqueSlug(text))\">\(inline(text))</h\(level)>\n"
+                    out += heading(level, text: text, attr: attr(i))
                     i += 1
                     continue
                 }
@@ -735,7 +759,8 @@ final class MarkdownRenderer {
                     j += 1
                 }
                 if nesting >= Self.maxNesting {
-                    out += "<blockquote\(attr(i))>\n" + flat(inner[...], attr: "") + "</blockquote>\n"
+                    let body = flat(inner[...], attr: "")
+                    out += "<blockquote\(attr(i))\(Self.direction(body))>\n\(body)</blockquote>\n"
                     i = j
                     continue
                 }
@@ -764,9 +789,9 @@ final class MarkdownRenderer {
                     renderBlocks(inner[(inner.startIndex + 1)...], firstLine: srcLine(i).map { $0 + 1 }, into: &out)
                     out += "</div>\n"
                 } else {
-                    out += "<blockquote\(attr(i))>\n"
-                    renderBlocks(inner[...], firstLine: srcLine(i), into: &out)
-                    out += "</blockquote>\n"
+                    var body = ""
+                    renderBlocks(inner[...], firstLine: srcLine(i), into: &body)
+                    out += "<blockquote\(attr(i))\(Self.direction(body))>\n\(body)</blockquote>\n"
                 }
                 i = j
                 continue
@@ -818,12 +843,19 @@ final class MarkdownRenderer {
             }
             if setext > 0 {
                 let text = para.joined(separator: " ")
-                out += "<h\(setext)\(attr(i)) id=\"\(uniqueSlug(text))\">\(inline(text))</h\(setext)>\n"
+                out += heading(setext, text: text, attr: attr(i))
             } else {
-                out += "<p\(attr(i))>\(inlineLines(para))</p>\n"
+                let html = inlineLines(para)
+                out += "<p\(attr(i))\(Self.direction(html))>\(html)</p>\n"
             }
             i = j
         }
+    }
+
+    private func heading(_ level: Int, text: String, attr: String) -> String {
+        let id = uniqueSlug(text)
+        let html = inline(text)
+        return "<h\(level)\(attr) id=\"\(id)\"\(Self.direction(html))>\(html)</h\(level)>\n"
     }
 
     struct ListMarker {
@@ -923,12 +955,12 @@ final class MarkdownRenderer {
             }
             if !loose {
                 // Tight: unwrap the item's paragraphs.
-                inner = inner.replacingOccurrences(of: #"<p( data-line="\d+")?>"#, with: "", options: .regularExpression)
+                inner = inner.replacingOccurrences(of: #"<p( data-line="\d+")?( dir="auto")?>"#, with: "", options: .regularExpression)
                     .replacingOccurrences(of: "</p>\n", with: "\n")
             }
             while inner.hasSuffix("\n") { inner.removeLast() }
             let liAttr = itemLines[k].map { " data-line=\"\($0)\"" } ?? ""
-            out += "<li\(liAttr)>\(checkbox)\(inner)</li>\n"
+            out += "<li\(liAttr)\(Self.direction(inner))>\(checkbox)\(inner)</li>\n"
         }
         out += "</\(tag)>\n"
         return i
@@ -945,11 +977,15 @@ final class MarkdownRenderer {
             default: return nil
             }
         }
+        var tableDir = ""
         func cellTag(_ tag: String, _ k: Int, _ text: String) -> String {
             let a = k < aligns.count ? aligns[k].map { " style=\"text-align:\($0)\"" } ?? "" : ""
-            return "<\(tag)\(a)>\(inline(text))</\(tag)>"
+            let html = inline(text)
+            let dir = Self.direction(html)
+            if !dir.isEmpty { tableDir = dir }
+            return "<\(tag)\(a)\(dir)>\(html)</\(tag)>"
         }
-        out += "<table\(attr)>\n<thead>\n<tr>" + header.enumerated().map { cellTag("th", $0.offset, $0.element) }.joined() + "</tr>\n</thead>\n"
+        let headings = header.enumerated().map { cellTag("th", $0.offset, $0.element) }.joined()
         var i = start + 2
         var rows = ""
         while i < lines.endIndex {
@@ -959,6 +995,7 @@ final class MarkdownRenderer {
             rows += "<tr>" + (0..<header.count).map { cellTag("td", $0, $0 < row.count ? row[$0] : "") }.joined() + "</tr>\n"
             i += 1
         }
+        out += "<table\(attr)\(tableDir)>\n<thead>\n<tr>\(headings)</tr>\n</thead>\n"
         if !rows.isEmpty { out += "<tbody>\n\(rows)</tbody>\n" }
         out += "</table>\n"
         return i
