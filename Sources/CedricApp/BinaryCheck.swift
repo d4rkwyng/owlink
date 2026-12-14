@@ -72,6 +72,17 @@ extension DevChecks {
                 let size = (try? FileManager.default.attributesOfItem(atPath: bin.path)[.size] as? NSNumber)?.intValue
                 expect(size == bytes.count, "the unreadable file keeps its size", "\(size ?? -1) bytes")
                 chmod(bin.path, mode)
+                // bincheck-02: the refused save above rechecked write access while the mode was 0, so the tab
+                // carries the permissions mark. Nothing rechecks until the window becomes key or a save runs;
+                // a user back from Finder or Terminal makes the window key, which unlocks the file.
+                expect(tab.fileReadOnly != nil && tab.fileBlocksTyping && !tab.textView.isEditable,
+                       "after the mode is restored, still locked until the window is key again",
+                       "fileReadOnly \(String(describing: tab.fileReadOnly)), blocksTyping \(tab.fileBlocksTyping)")
+                tab.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: tab.window))
+                expect(tab.fileReadOnly == nil && !tab.fileBlocksTyping,
+                       "the window becoming key again unlocks the file",
+                       "fileReadOnly \(String(describing: tab.fileReadOnly)), blocksTyping \(tab.fileBlocksTyping)")
+                expect(tab.binary == .held(""), "and the tab is still held, nothing shown", "\(String(describing: tab.binary).prefix(40))")
                 expect((try? Data(contentsOf: bin)) == bytes, "and its bytes, readable again")
                 expect(tab.binaryHeldText == "", "still nothing decoded: the retry reads the file")
             },
