@@ -1,6 +1,7 @@
 #!/bin/bash
 # Scripts/verify-ios-trigger.sh: sourced by Scripts/verify.sh (stage 6) and by
-# Scripts/verify-ios-trigger-check.sh. Defines ios_tests_needed; runs nothing.
+# Scripts/verify-ios-trigger-check.sh. Defines ios_tests_needed,
+# ios_coreai_needed and ios_stage_plan; runs nothing.
 #
 # ios_tests_needed prints one line, "needed: <why>" or "not-needed: <why>", and
 # returns 0 when OwlinkSnapshotTests must run, 1 when they need not.
@@ -20,12 +21,14 @@
 # IOS_TEST_PREFIXES or in IOS_TEST_GEN_EXCLUDED; Scripts/verify-ios-trigger-check.sh
 # fails if a new one appears in neither, so the list can't drift silently.
 # It compiles NO path under Tests/: Tests/CedricCoreTests and Tests/CedricAITests
-# belong to the OwlinkCoreTests and OwlinkAITests targets, which stage 6 does
-# not run. So a Tests/-only diff does not trigger it. If the target ever gains a
-# Tests/ group, add its prefix to IOS_TEST_TESTS_PREFIXES.
+# belong to the OwlinkCoreTests and OwlinkAITests targets. A Tests/-only diff
+# does not trigger Snapshot, but it does run Core/AI via ios_stage_plan.
+# If OwlinkSnapshotTests ever gains a Tests/ group, add its prefix to
+# IOS_TEST_TESTS_PREFIXES.
 IOS_TEST_PREFIXES=("ios/" "Sources/" "Resources/" "Package.swift" "Package.resolved")
-# Generator-referenced folders deliberately NOT triggers: Tests/ (the
-# OwlinkCoreTests/OwlinkAITests groups; stage 6 runs only OwlinkSnapshotTests).
+# Generator-referenced folders deliberately NOT Snapshot triggers: Tests/
+# (the OwlinkCoreTests/OwlinkAITests groups). A Tests/ change still runs
+# Core/AI via ios_stage_plan.
 IOS_TEST_GEN_EXCLUDED=("Tests/")
 IOS_TEST_TESTS_PREFIXES=()
 # Exact paths, not prefixes. Scripts/a.sh and Scripts/verify-stamp.sh stay
@@ -160,36 +163,29 @@ verify_is_tag_run() {
 }
 
 # ios_stage_plan <tag-run 0|1>
-# STUB (astra-484): the old nested composition. Core/AI is evaluated only when
-# the Snapshot trigger fires (a tag run forces that). Targets come from the
-# two-argument ios_targets_to_run, so a snapshot argument is ignored.
-# Call directly, not in $(...), so these globals survive: IOS_PLAN_WHY,
-# IOS_PLAN_CWHY, IOS_PLAN_SNAP (1 = Snapshot needed), IOS_PLAN_COREAI (1/0),
-# IOS_PLAN_TARGETS (may be empty). Missing ios_targets_to_run fails safe
-# with all three targets.
+# Composes stage 6. Call it directly (not in a command substitution) so these
+# globals survive:
+#   IOS_PLAN_WHY      the line ios_tests_needed printed
+#   IOS_PLAN_CWHY     the line ios_coreai_needed printed
+#   IOS_PLAN_SNAP     1 when OwlinkSnapshotTests is needed, else 0
+#   IOS_PLAN_COREAI   1 when OwlinkCoreTests and OwlinkAITests are needed, else 0
+#   IOS_PLAN_TARGETS  space-separated target list, empty when nothing runs
+# Snapshot and Core/AI are independent: a Tests/-only diff is SNAP=0 and
+# COREAI=1. A tag run (argument 1) forces both on. If ios_targets_to_run is
+# missing, fail safe with all three targets.
 ios_stage_plan() {
     local tag="${1:-0}" why need cwhy cneed snap coreai
-    IOS_PLAN_WHY=""
-    IOS_PLAN_CWHY=""
-    IOS_PLAN_SNAP=0
-    IOS_PLAN_COREAI=0
-    IOS_PLAN_TARGETS=""
     why="$(ios_tests_needed)" && need=0 || need=$?
+    cwhy="$(ios_coreai_needed)" && cneed=0 || cneed=$?
+    if [ "$tag" = 1 ] || [ "$need" = 0 ]; then snap=1; else snap=0; fi
+    if [ "$tag" = 1 ] || [ "$cneed" = 0 ]; then coreai=1; else coreai=0; fi
     IOS_PLAN_WHY="$why"
-    if [ "$tag" = 1 ] || [ "$need" = 0 ]; then
-        snap=1
-        cwhy="$(ios_coreai_needed)" && cneed=0 || cneed=$?
-        IOS_PLAN_CWHY="$cwhy"
-        if [ "$tag" = 1 ] || [ "$cneed" = 0 ]; then coreai=1; else coreai=0; fi
-        if declare -F ios_targets_to_run >/dev/null 2>&1; then
-            IOS_PLAN_TARGETS="$(ios_targets_to_run "$tag" "$coreai")"
-        else
-            IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
-        fi
-    else
-        snap=0
-        coreai=0
-    fi
+    IOS_PLAN_CWHY="$cwhy"
     IOS_PLAN_SNAP=$snap
     IOS_PLAN_COREAI=$coreai
+    if declare -F ios_targets_to_run >/dev/null 2>&1; then
+        IOS_PLAN_TARGETS="$(ios_targets_to_run "$tag" "$coreai" "$snap")"
+    else
+        IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
+    fi
 }
