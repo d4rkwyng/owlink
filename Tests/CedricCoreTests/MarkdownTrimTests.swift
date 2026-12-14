@@ -14,7 +14,33 @@ extension OwlFixesTests {
         #expect(apply(hint, to: text) == "one\ntwo\n```\ncode \n```\nthree\nfour\nfive\n")
     }
 
+    @Test func markdownTrimKeepsTildesInsideBacktickFence() throws {
+        let block = "```swift \n~~~ \ncode\t\n   ```` \n"
+        let text = "one \ntwo \n" + block + "three \nfour \nfive \n"
+        let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
+        #expect(apply(hint, to: text) == "one\ntwo\n" + block + "three\nfour\nfive\n")
+    }
+
+    @Test func markdownTrimKeepsUnclosedFenceThroughEnd() throws {
+        let block = "   ````\n```\na \n````info\nb \n    ````\nc \n"
+        let text = "one \ntwo \nthree \nfour \nfive \n" + block
+        let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
+        #expect(apply(hint, to: text) == "one\ntwo\nthree\nfour\nfive\n" + block)
+    }
+
     // GUARD
+    @Test func markdownTrimCountsAndTrimsInlineCodeLines() throws {
+        let text = String(repeating: "Use `ls` here. \n", count: 5)
+        let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
+        #expect(apply(hint, to: text) == String(repeating: "Use `ls` here.\n", count: 5))
+    }
+
+    @Test func markdownTrimIgnoresFourSpaceIndentedOpener() throws {
+        let text = "    ```\none \ntwo \nthree \nfour \nfive \n"
+        let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
+        #expect(apply(hint, to: text) == "    ```\none\ntwo\nthree\nfour\nfive\n")
+    }
+
     @Test func markdownTrimStillTrimsFiveProseLines() throws {
         let text = "one \ntwo \nthree \nfour \nfive \n"
         let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
@@ -22,9 +48,9 @@ extension OwlFixesTests {
     }
 
     @Test func markdownTrimPreservesHardBreaksAndFencedSpaces() throws {
-        let text = "one \ntwo  \nthree \n~~~\ncode  \n~~~\nfour \nfive \nsix \n"
+        let text = "one \ntwo  \nthree \n~~~\ncode\t\n~~~\nfour \nfive \nsix \n"
         let hint = try #require(find(RulesHintProvider.trailingID, text, language: "markdown"))
-        #expect(apply(hint, to: text) == "one\ntwo  \nthree\n~~~\ncode  \n~~~\nfour\nfive\nsix\n")
+        #expect(apply(hint, to: text) == "one\ntwo  \nthree\n~~~\ncode\t\n~~~\nfour\nfive\nsix\n")
     }
 
     @Test func plainTextTrimStillTrimsBetweenFenceMarkers() throws {

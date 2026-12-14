@@ -105,7 +105,7 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         let markdown = c.language == Language.markdown.rawValue
         if Self.mayTidyWhitespace(c), ec?.trimTrailingWhitespace != false,
            let r = trailing(text, lines: lines, markdown: markdown, dropLast: cutLast,
-                            keep: markdown ? Self.markdownCodeRanges(text, lines: lines)
+                            keep: markdown ? Self.markdownFenceRanges(text, lines: lines)
                                 : c.language == Language.powershell.rawValue ? Self.powerShellHereStrings(text) : []) {
             hint(Self.trailingID, .fix, String(localized: "\(r.count) lines end in spaces. Trim?"),
                  String(localized: "Removes spaces and tabs at the ends of lines."), range: r.range, replacement: r.replacement)
@@ -321,6 +321,22 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         if c.language == Language.plain.rawValue, PEM.contains(c.text, limit: 64 * 1024) { return true }
         guard let name = c.fileName else { return false }
         return ProseDetector.dataExtensions.contains((name as NSString).pathExtension.lowercased()) || SpellScope.isDataFile(name)
+    }
+
+    private static func markdownFenceRanges(_ s: NSString, lines: [NSRange]) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var fence: (UInt16, Int)?
+        var start = 0
+        for r in lines {
+            if fence == nil { start = r.location }
+            var line = Array(s.substring(with: r).utf16)
+            if line.last == 13 { line.removeLast() }   // CRLF
+            if WikiLinks.fenceLine(line, fence: &fence), fence == nil {
+                ranges.append(NSRange(location: start, length: NSMaxRange(r) - start))
+            }
+        }
+        if fence != nil { ranges.append(NSRange(location: start, length: s.length - start)) }
+        return ranges
     }
 
     /// PowerShell here-strings' bodies (`@' … '@`, `@" … "@`, the closer at
