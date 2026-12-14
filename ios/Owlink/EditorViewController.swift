@@ -2885,11 +2885,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             }
             return
         }
-        MarkdownExportIOS.renderPage(markdown: markdown, title: MarkdownExport.baseName(displayName: document.displayName),
-                                     folder: folder) { [weak self] page, _, _ in
+        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html in
             defer { done?() }
             guard let self, current() else { return }
-            let html = HTMLScrub.noScriptNoRemote(page)
             do {
                 let attributed = try NSAttributedString(data: Data(html.utf8),
                     options: [.documentType: NSAttributedString.DocumentType.html,
