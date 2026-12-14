@@ -202,7 +202,12 @@ public enum PDFTextExtraction {
 
     /// One page's lines, top to bottom as Vision reports them.
     static func recognise(_ image: CGImage, perform: VisionPerform = performVision) throws -> String {
-        try recognise(image, cpuOnly: false, perform: perform)
+        // The Neural Engine run can fail transiently under load
+        // (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
+        // failed", 10; flake-pdf-01), and an immediate retry on the same engine
+        // failed again. Try the CPU before reporting the page as failed.
+        do { return try recognise(image, cpuOnly: false, perform: perform) }
+        catch { return try recognise(image, cpuOnly: true, perform: perform) }
     }
 
     static func recognise(_ image: CGImage, cpuOnly: Bool, perform: VisionPerform) throws -> String {
