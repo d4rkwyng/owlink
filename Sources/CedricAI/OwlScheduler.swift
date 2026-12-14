@@ -419,6 +419,23 @@ public actor OwlScheduler {
         docs[id] = doc
     }
 
+    #if DEBUG
+    // Test seams (r1213-06): each layer of "automatic off sends nothing" gets its own guard test, so a
+    // layer removed on its own fails a test even while the other layers still stop the send.
+
+    /// Documents with a pause timer armed (not yet fired, not cancelled).
+    var debugArmedTimerCount: Int { docs.values.filter { $0.timer != nil }.count }
+    /// Documents with a request started and not yet finished.
+    var debugInFlightCount: Int { docs.values.filter { $0.inflight != nil }.count }
+    /// Documents this scheduler holds (zero after `shutdown`).
+    var debugDocumentCount: Int { docs.count }
+    /// No timer armed and no request in flight: nothing this scheduler holds can still send.
+    var debugNothingPending: Bool { debugArmedTimerCount == 0 && debugInFlightCount == 0 }
+    /// `start` as a timer reaching it would (automatic, not asked for), past the gate: tests the
+    /// start-time re-check on its own, which the gate otherwise shields.
+    func debugStartAsIfTimerFired(_ id: UUID) { start(id) }
+    #endif
+
     /// nil = timed out or cancelled.
     static func race(provider: any OwlHintProvider, context: OwlContext,
                      clock: any OwlClock, timeout: TimeInterval) async -> [OwlHint]? {

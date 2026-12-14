@@ -50,7 +50,18 @@ public enum CommandMatcher {
         if let a = c.asciiValue { return UInt32((a >= 65 && a <= 90) ? a + 32 : a) }
         let f = String(c).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
         let scalars = f.unicodeScalars
-        return scalars.count == 1 ? scalars.first!.value : (c.unicodeScalars.first?.value ?? 0)
+        if scalars.count == 1 { return scalars.first!.value }
+        // More than one folded scalar (a ZWJ sequence, a flag). Hash every
+        // scalar, not just the first. The value sits above U+10FFFF, so it
+        // cannot collide with a single scalar. FNV-1a, not hashValue: that
+        // seed changes per process.
+        var hash: UInt32 = 0x811C9DC5
+        for scalar in scalars {
+            hash ^= scalar.value
+            hash &*= 0x01000193
+        }
+        let span = UInt32.max - 0x10FFFF
+        return 0x110000 + hash % span
     }
 
     /// The query's characters, folded, without whitespace.
