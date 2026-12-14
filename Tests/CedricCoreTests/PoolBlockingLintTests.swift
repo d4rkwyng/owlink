@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 /// A test that blocks a thread of Swift's cooperative pool (a semaphore wait, `Thread.sleep`,
-/// `usleep`, or the `Waits` helpers that wrap them) takes that thread from every other test.
+/// `usleep`, `Process.waitUntilExit`, or the `Waits` helpers that wrap them) takes that thread from every other test.
 /// The pool has one thread per core, three on a CI runner, so a few such tests started together
 /// stall the whole run: CI run 49203532714 (test-swift61) started 3343 tests in four seconds and
 /// then none for 55 s (r1213-10). `.offPool` (OffPool.swift) runs a test on GCD threads instead,
@@ -14,13 +14,17 @@ import Testing
 /// `DispatchQueue.global().async`, `onLargeStack`).
 ///
 /// Known limits (the lint is a token scan, not a compiler):
+/// - Not read: a `///` comment line between an attribute and its `func` (masked to blank, it ends the
+///   header), code inside a string interpolation, an immediately invoked closure, two types of one name
+///   (coverage is by name), and `wait(timeout: .now(),)` or `DispatchTime.now()` spellings of a zero wait.
 /// - A call inside any other closure is not reported: the closure may run on a thread of its own
 ///   (`BoundedRead(work: { gate.wait() })` does), and telling the two apart takes types. A closure
 ///   the test runs inline can hide a bad call.
 /// - Calls inside helper types that are not suites (like `Waits`) are not attributed; their callers
 ///   are, through the `Waits.signal` / `Waits.poll` patterns.
 /// - A suite extension is covered when a type of that name is covered somewhere in the same scan.
-/// - `waitUntilExit`, `Task.sleep` and the CedricAITests target are not scanned.
+/// - `Task.sleep`, a `Process` read that blocks without `waitUntilExit`, CPU-bound work (the ratio and
+///   scale tests) and the CedricAITests target are not scanned.
 /// - A `@MainActor` test or suite is not reported: it blocks the main thread, not a pool thread.
 /// - A zero-timeout poll `wait(timeout: .now())` does not block and is skipped.
 /// Static: reads the sources, builds nothing.
@@ -101,8 +105,8 @@ import Testing
     static let typeRE = try! NSRegularExpression(pattern: #"(?:^|[\s\)])(?:struct|class|enum|actor|extension)\s+(\w+)"#)
     static let funcRE = try! NSRegularExpression(pattern: #"\b(?:func\s+(\w+)|init|deinit|subscript)\b"#)
     static let threadRE = try! NSRegularExpression(pattern: #"detachNewThread|\bThread\s*$|\bThread\s*\(\s*block|DispatchQueue\.global|\.async\b|\.asyncAfter\b|onLargeStack"#)
-    static let controlRE = try! NSRegularExpression(pattern: #"^(?:if|else|for|while|guard|do|switch|defer|repeat|catch|case|default)\b|#expect|#require|withKnownIssue"#)
-    static let callRE = try! NSRegularExpression(pattern: #"\.wait\s*\((?!\s*timeout:\s*\.now\(\)\s*\))|\bThread\.sleep\s*\(|(?<![\.\w])u?sleep\s*\(|\bWaits\.(?:signal|poll)\s*\("#)
+    static let controlRE = try! NSRegularExpression(pattern: #"^(?:if|else|for|while|guard|do|switch|defer|repeat|catch|case|default)\b|#expect|#require|withKnownIssue|\.sync\b"#)
+    static let callRE = try! NSRegularExpression(pattern: #"\.wait\s*\((?!\s*timeout:\s*\.now\(\)\s*\))|\bThread\.sleep\s*\(|(?<![\.\w])u?sleep\s*\(|\bWaits\.(?:signal|poll)\s*\(|\.waitUntilExit\s*\("#)
 
     static func first(_ re: NSRegularExpression, in s: String) -> NSTextCheckingResult? {
         re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length))
@@ -140,8 +144,14 @@ import Testing
         /// continuation lines, an unbalanced parenthesis, and attribute lines.
         func headerText(at i: Int) -> String {
             let li = lineIndex(i)
-            var cut = lineStarts[li], k = i - 1
-            while k >= lineStarts[li] { let ch = m[k]; if ch == UInt8(ascii: "{") || ch == UInt8(ascii: "}") || ch == UInt8(ascii: ";") { cut = k + 1; break }; k -= 1 }
+            var cut = lineStarts[li], k = i - 1, depth = 0
+            while k >= lineStarts[li] {
+                let ch = m[k]
+                if ch == UInt8(ascii: ")") { depth += 1 }
+                else if ch == UInt8(ascii: "("), depth > 0 { depth -= 1 }
+                else if depth == 0, ch == UInt8(ascii: "{") || ch == UInt8(ascii: "}") || ch == UInt8(ascii: ";") { cut = k + 1; break }   // not inside `f({ ... })`
+                k -= 1
+            }
             var text = String(decoding: m[cut..<i], as: UTF8.self)
             guard cut == lineStarts[li] else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
             var up = li - 1
@@ -149,7 +159,7 @@ import Testing
             let own = indent(li)
             while up >= 0, !blank(up) {
                 let lineText = String(decoding: m[lineStarts[up]..<(up + 1 < lineStarts.count ? lineStarts[up + 1] - 1 : n)], as: UTF8.self)
-                if indent(up) > own || balance(text) > 0 || Self.isAttributeLine(lineText) {
+                if indent(up) > own || balance(text) > 0 || Self.isAttributeLine(lineText) || lineText.trimmingCharacters(in: .whitespaces).hasPrefix(")") {
                     text = lineText + "\n" + text; up -= 1
                 } else { break }
             }
@@ -171,7 +181,7 @@ import Testing
                     f.kind = .function
                     f.name = fn.range(at: 1).location != NSNotFound ? (header as NSString).substring(with: fn.range(at: 1)) : "init"
                     f.isTest = header.contains("@Test")
-                } else if first(threadRE, in: header) != nil {
+                } else if first(threadRE, in: header) != nil, !header.contains(".sync") {
                     f.kind = .thread
                 } else if first(controlRE, in: header) != nil {
                     f.kind = .transparent
@@ -273,9 +283,11 @@ import Testing
             @Test func sleeps() { sleep(1) }
         }
         @Test func free() { Thread.sleep(forTimeInterval: 1) }
+        @Test func spawns() { let p = Process(); try? p.run(); p.waitUntilExit() }
         """
         let p = Self.problems(["Bad.swift": bad])
-        #expect(p.count == 6, "\(p)")
+        #expect(p.count == 7, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Bad.swift:14: .waitUntilExit( in spawns") })
         #expect(p.contains { $0.hasPrefix("Bad.swift:5: .wait( in Plain.waits") })
         #expect(p.contains { $0.hasPrefix("Bad.swift:7: Thread.sleep( in Plain.sleeps") })
         #expect(p.contains { $0.hasPrefix("Bad.swift:7: usleep( in Plain.sleeps") })
@@ -332,6 +344,29 @@ import Testing
         let p = Self.problems(["Main.swift": main])
         #expect(p.count == 1, "\(p)")
         #expect(p.first?.hasPrefix("Main.swift:3: Thread.sleep( in G.notOnMain") == true, "\(p)")
+    }
+
+    @Test func wrappedTraitsClosureArgumentsAndSyncAreRead() {
+        let src = """
+        @Suite struct W {
+            @Test(
+                .offPool
+            )
+            func wrapped() { Thread.sleep(forTimeInterval: 1) }
+            @Test func closureInTheCondition() {
+                if let x = [1].filter({ $0 > 0 }).first {
+                    _ = x; Thread.sleep(forTimeInterval: 1)
+                }
+            }
+            @Test func syncBlocksTheCaller() {
+                DispatchQueue.global().sync { Thread.sleep(forTimeInterval: 5) }
+            }
+        }
+        """
+        let p = Self.problems(["Wrap.swift": src])
+        #expect(p.count == 2, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Wrap.swift:8: Thread.sleep( in W.closureInTheCondition") }, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Wrap.swift:12: Thread.sleep( in W.syncBlocksTheCaller") }, "\(p)")
     }
 
     @Test func aWaitInsideAnotherClosureIsAKnownLimitNotAFinding() {
