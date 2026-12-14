@@ -44,39 +44,45 @@ final class ExternalChangeGiveUpTests: XCTestCase {
 
     func testGivingUpOnAnotherAlertFreesTheEditorAndLetsSaveAskAgain() {
         let editor = editor()
-        lockedAndAsking(editor)
+        editor.setEditLock(.externalChange, true)
         editor.testAlertTop = .otherAlert
-        let alert = UIAlertController(title: "t", message: nil, preferredStyle: .alert)
-        editor.presentWhenFree(alert, triesLeft: 0)
+        editor.testChooserTries = 0
+        editor.askExternalChange(unsavedKept: true, diskKept: true)
         XCTAssertFalse(editor.externalChoiceUp, "Save must be able to ask again")
         XCTAssertTrue(editor.textView.isEditable, "the editor must not stay locked")
     }
 
     func testGivingUpAfterWaitingFreesTheEditor() {
         let editor = editor()
-        lockedAndAsking(editor)
+        editor.setEditLock(.externalChange, true)
         editor.testAlertTop = .otherAlert
-        editor.presentWhenFree(UIAlertController(title: "t", message: nil, preferredStyle: .alert), triesLeft: 2)
+        editor.testChooserTries = 2
+        editor.askExternalChange(unsavedKept: true, diskKept: true)
+        XCTAssertTrue(editor.externalChoiceUp)
+        XCTAssertFalse(editor.textView.isEditable)
         wait("gave up and freed the editor") { !editor.externalChoiceUp && editor.textView.isEditable }
     }
 
-    /// GUARD: Keep Mine still clears both.
-    func testKeepMineStillClearsTheChoiceAndTheLock() throws {
+    /// GUARD: an alert that is not the chooser, given up with no onGiveUp, touches neither the choice nor the lock.
+    func testGivingUpAnUnrelatedAlertLeavesTheChooserStateAlone() {
         let editor = editor()
         lockedAndAsking(editor)
-        var captured: UIAlertController?
-        editor.testCaptureAlert = { captured = $0 }
-        editor.askExternalChange(unsavedKept: true, diskKept: true)
-        let alert = try XCTUnwrap(captured)
-        let keepMine = try XCTUnwrap(alert.actions.first { $0.title == "Keep Mine" })
-        typealias Handler = @convention(block) (UIAlertAction) -> Void
-        let handler = try XCTUnwrap(keepMine.value(forKey: "handler"))
-        unsafeBitCast(handler as AnyObject, to: Handler.self)(keepMine)
+        editor.testAlertTop = .otherAlert
+        editor.presentWhenFree(UIAlertController(title: "t", message: nil, preferredStyle: .alert), triesLeft: 0)
+        XCTAssertTrue(editor.externalChoiceUp)
+        XCTAssertFalse(editor.textView.isEditable)
+    }
+
+    /// GUARD: Keep Mine still clears both.
+    func testKeepMineStillClearsTheChoiceAndTheLock() {
+        let editor = editor()
+        lockedAndAsking(editor)
+        editor.keepMineChosen(diskKept: true)
         XCTAssertFalse(editor.externalChoiceUp)
         XCTAssertTrue(editor.textView.isEditable)
     }
 
-    /// GUARD: a different alert that is still up while there are tries left keeps waiting (nothing is freed early).
+    /// GUARD: another alert still up while there are tries left keeps the chooser queued (nothing is freed early).
     func testWaitingKeepsTheChooserQueued() {
         let editor = editor()
         lockedAndAsking(editor)

@@ -250,6 +250,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var testAlertTop: AlertPresentation.Top?
     /// Tests: takes the alert instead of presenting it.
     var testCaptureAlert: ((UIAlertController) -> Void)?
+    /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
+    var testChooserTries: Int?
     #endif
     /// The document is closing (Close, or a note opened from a link).
     var closing = false
