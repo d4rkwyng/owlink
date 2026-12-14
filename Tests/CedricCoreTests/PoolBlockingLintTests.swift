@@ -21,6 +21,7 @@ import Testing
 ///   are, through the `Waits.signal` / `Waits.poll` patterns.
 /// - A suite extension is covered when a type of that name is covered somewhere in the same scan.
 /// - `waitUntilExit`, `Task.sleep` and the CedricAITests target are not scanned.
+/// - A `@MainActor` test or suite is not reported: it blocks the main thread, not a pool thread.
 /// - A zero-timeout poll `wait(timeout: .now())` does not block and is skipped.
 /// Static: reads the sources, builds nothing.
 @Suite(.offPool) struct PoolBlockingLintTests {
@@ -216,7 +217,10 @@ import Testing
                     case .function:
                         if fnFrame == nil { fnFrame = f }
                         if f.isTest && covered(f.header) { exempt = true }
-                    case .type: typeFrames.append(f)
+                        if f.header.contains("@MainActor") { exempt = true }           // blocks the main thread, not a pool thread
+                    case .type:
+                        typeFrames.append(f)
+                        if f.header.contains("@MainActor") { exempt = true }
                     case .transparent: break
                     }
                 }
@@ -320,6 +324,19 @@ import Testing
         }
         """#
         #expect(Self.problems(["Ok.swift": ok]).isEmpty, "\(Self.problems(["Ok.swift": ok]))")
+    }
+
+    @Test func aMainActorTestBlocksTheMainThreadNotThePool() {
+        let main = """
+        @Suite struct G {
+            @MainActor @Test func onMain() { Thread.sleep(forTimeInterval: 1) }
+            @Test func notOnMain() { Thread.sleep(forTimeInterval: 1) }
+        }
+        @MainActor @Suite struct H { @Test func onMain() { usleep(5) } }
+        """
+        let p = Self.problems(["Main.swift": main])
+        #expect(p.count == 1, "\(p)")
+        #expect(p.first?.hasPrefix("Main.swift:3: Thread.sleep( in G.notOnMain") == true, "\(p)")
     }
 
     @Test func aWaitInsideAnotherClosureIsAKnownLimitNotAFinding() {
