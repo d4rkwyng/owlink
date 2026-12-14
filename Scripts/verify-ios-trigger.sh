@@ -190,4 +190,8 @@ ios_stage_plan() {
     else
         IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
     fi
+    # Empty-plan guard: something is needed but the formatter printed nothing (rc 0): run everything.
+    if [ -z "$IOS_PLAN_TARGETS" ] && { [ "$snap" = 1 ] || [ "$coreai" = 1 ]; }; then
+        IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
+    fi
 }

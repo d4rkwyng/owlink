@@ -168,6 +168,16 @@ check "$(cat "$tmp/failsafe.out")" "1 1 OwlinkSnapshotTests OwlinkCoreTests Owli
 ( ios_tests_needed() { echo "no"; return 1; }; ios_coreai_needed() { echo "yes"; return 0; }; ios_targets_to_run() { return 2; }
   ios_stage_plan 0; echo "$IOS_PLAN_TARGETS" ) > "$tmp/failsafe2.out"
 check "$(cat "$tmp/failsafe2.out")" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 ios_targets_to_run failure -> all three (fail safe)"
+# astra-484 empty-plan guard: a formatter that prints nothing with rc 0 while a target is needed -> all three.
+( ios_tests_needed() { echo "yes"; return 0; }; ios_coreai_needed() { echo "no"; return 1; }; ios_targets_to_run() { return 0; }
+  ios_stage_plan 0; echo "$IOS_PLAN_TARGETS" ) > "$tmp/empty1.out"
+check "$(cat "$tmp/empty1.out")" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 empty plan with snap=1 -> all three"
+( ios_tests_needed() { echo "no"; return 1; }; ios_coreai_needed() { echo "yes"; return 0; }; ios_targets_to_run() { return 0; }
+  ios_stage_plan 0; echo "$IOS_PLAN_TARGETS" ) > "$tmp/empty2.out"
+check "$(cat "$tmp/empty2.out")" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 empty plan with coreai=1 -> all three"
+( ios_tests_needed() { echo "no"; return 1; }; ios_coreai_needed() { echo "no"; return 1; }; ios_targets_to_run() { return 0; }
+  ios_stage_plan 0; echo "[$IOS_PLAN_TARGETS]" ) > "$tmp/empty3.out"
+check "$(cat "$tmp/empty3.out")" "[]" "astra-484 empty plan with nothing needed stays empty"
 # AC-07: a non-ASCII name under ios/ (git quotes it by default: "ios/caf\303\251.swift").
 git checkout -q -B work origin/main
 printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii
