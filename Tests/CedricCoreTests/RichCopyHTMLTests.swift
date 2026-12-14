@@ -31,7 +31,7 @@ import Testing
             if wrapper.contains(t) { continue }
             let name = t.dropFirst().dropLast().drop(while: { $0 == "/" })
             if plainTags.contains(String(name)) { continue }
-            if t.wholeMatch(of: #/<a href="(https?://|mailto:)[^"<> ]*">/#.ignoresCase()) != nil || t == "</a>" { continue }
+            if t.wholeMatch(of: #/<a href="(https?://|mailto:)[^"<> ]*">/#.ignoresCase()) != nil || t == "</a>" || t == "<a>" { continue }
             if t.wholeMatch(of: #/<img src="(data:image\/[a-z0-9]+;base64,[A-Za-z0-9+\/=]*|file:\/\/\/[^"<> ]*)">/#.ignoresCase()) != nil { continue }
             bad.append(t)
         }
@@ -44,13 +44,14 @@ import Testing
         var failures: [String] = []
         for input in cases {
             for (mode, out) in [("html", RichCopyHTML.sanitize(input)), ("markdown", RichCopyHTML.make(markdown: input, vault: nil))] {
-                let bad = Self.structureProblems(out)
-                let lower = out.lowercased()
-                var why = bad
-                for word in ["evil.test", "@import", "url(", "srcset", "xlink", "<style", "<link", "style=", "background", "<svg", "<image",
-                             "<use", "<script", "<iframe", "<object", "<embed", "<meta http", "<base"] where lower.contains(word) {
-                    why.append(word)
-                }
+                // Markup is judged on its tags and attributes. The probes' own words may stay as inert text
+                // ("u\72l(http://evil.test/x)" in a <p>): the runtime probe proves the importer does not fetch them.
+                let markup = Self.tags(out).joined().lowercased()
+                var why = Self.structureProblems(out)
+                // structureProblems already allows only bare allowlisted tags, a-href and img-src; these words
+                // must not be inside any of them either.
+                for word in ["evil.test", "@import", "url(", "srcset", "xlink", "style", "javascript"] where markup.contains(word) { why.append(word) }
+                if Self.tagPattern.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "").contains("<") { why.append("raw < in text") }
                 if !why.isEmpty { failures.append("\(mode) \(input.debugDescription) -> \(why) \(out.debugDescription)") }
             }
         }
@@ -100,7 +101,7 @@ import Testing
         }
         #expect(t.filter { $0 == "<ul>" }.count == 2, "nested list")
         #expect(out.contains("let x = 1 &lt; 2"))
-        let localURL = dir.appendingPathComponent("pic.png").resolvingSymlinksInPath().absoluteString
+        let localURL = URL(fileURLWithPath: RichCopyHTML.realPath(dir.appendingPathComponent("pic.png").path)).absoluteString
         #expect(out.contains("<img src=\"\(localURL)\">"), "local relative image: \(out)")
         #expect(out.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\">"), "data image: \(out)")
         #expect(out.contains("quoted") && out.contains("nested") && out.contains("Title"))
@@ -130,6 +131,9 @@ import Testing
         #expect(!out("<style>p{}</style  >after").contains("p{}"))
         #expect(out("<p>1 &lt; 2 &amp; 3 &copy; & <3</p>").contains("1 &lt; 2 &amp; 3 &copy; &amp; &lt;3"))
         #expect(!out("x<!-- <img src=http://evil.test/a> -->y").contains("evil.test"))
+        // A task list's box becomes a character; strikethrough's `del` is the list's `s`.
+        let tasks = RichCopyHTML.sanitize(#"<li><input type="checkbox" checked disabled> done</li><li><input type=checkbox> todo</li><del>old</del>"#)
+        #expect(tasks.contains("\u{2611}  done") && tasks.contains("\u{2610}  todo") && tasks.contains("<s>old</s>") && !tasks.contains("<input"), "\(tasks)")
     }
 
     @Test func imageSourcesFollowTheLocalFileRule() throws {
