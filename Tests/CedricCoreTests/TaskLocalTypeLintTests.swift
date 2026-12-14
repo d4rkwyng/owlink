@@ -11,10 +11,14 @@ import Testing
 @Suite(.offPool) struct TaskLocalTypeLintTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
+    /// Following lines joined onto a wrapped declaration, and the type text standing in for "never closed".
+    static let maxJoin = 4
+    static let unclosedMarker = "<unclosed>"
+
     /// `name: type` of every @TaskLocal declaration in `text`, with 1-based line numbers
     /// of the `@TaskLocal` line. An attribute alone on its line joins the next line.
     /// While the text after `:` is blank (trimmed, and still blank after a ` = ` or `=`
-    /// strip), up to three following lines are joined so a wrapped type is visible.
+    /// strip), up to four following lines are joined so a wrapped type is visible.
     /// A type already on the declaration line is not read ahead.
     static func taskLocals(in text: String) -> [(line: Int, name: String, type: String)] {
         // Name and the text after `:`, with a ` = ` or `=` value removed and whitespace trimmed.
@@ -29,6 +33,12 @@ import Testing
             return (name, type.trimmingCharacters(in: .whitespaces))
         }
 
+        // True while the type is blank or has more `(` than `)`, so a wrapped function type is joined.
+        func wantsMore(_ decl: String) -> Bool {
+            guard let t = parsed(decl)?.type else { return false }
+            return t.isEmpty || t.filter { $0 == "(" }.count > t.filter { $0 == ")" }.count
+        }
+
         let lines = text.components(separatedBy: "\n")
         var found: [(Int, String, String)] = []
         for (i, raw) in lines.enumerated() {
@@ -41,16 +51,17 @@ import Testing
                 decl += " " + (lines[next].components(separatedBy: "//").first ?? "")
                 next += 1
             }
-            // A wrapped type leaves nothing after `:`. Join following lines while that
-            // text is still blank, at most three. A one-line type does not read ahead.
+            // A wrapped type leaves nothing after `:`, or an unclosed `(`. Join following lines
+            // while that holds, at most four. A one-line type does not read ahead.
+            // If it is still open after that, the lint reports it instead of passing a partial type.
             var joined = 0
-            while joined < 3, next < lines.count, parsed(decl)?.type == "" {
+            while joined < Self.maxJoin, next < lines.count, wantsMore(decl) {
                 decl += " " + (lines[next].components(separatedBy: "//").first ?? "")
                 next += 1
                 joined += 1
             }
             guard let item = parsed(decl) else { continue }
-            found.append((i + 1, item.name, item.type))
+            found.append((i + 1, item.name, wantsMore(decl) ? Self.unclosedMarker : item.type))
         }
         return found
     }
@@ -69,6 +80,10 @@ import Testing
         var out: [String] = []
         for (path, text) in files.sorted(by: { $0.key < $1.key }) {
             for t in taskLocals(in: text) {
+                if t.type == Self.unclosedMarker {
+                    out.append("\(path):\(t.line): @TaskLocal \(t.name): type not closed within \(Self.maxJoin) lines")
+                    continue
+                }
                 let words = Set(t.type.components(separatedBy: CharacterSet.alphanumerics.union(["_"]).inverted))
                 if t.type.contains("->") || !words.isDisjoint(with: aliases) {
                     out.append("\(path):\(t.line): @TaskLocal \(t.name) holds a function type (\(t.type)). The 0.7.2 candidate's function-typed task-locals were seen with an EXC_BAD_ACCESS in swift::TaskLocal::Storage::pushValue (OwlScheduler.start) on macOS 14 and 15; wrap the closure in a nominal Sendable struct, like SendGate.Check.")
@@ -152,6 +167,48 @@ import Testing
         #expect(p.contains { $0.hasPrefix("Gen.swift:2: @TaskLocal cb") }, "\(p)")
     }
 
+    /// astra-701 follow-up: the `->` may fall on a later line than the first type text.
+    @Test func wrappedArrowOnLaterLineIsCaught_FIX() {
+        let src = """
+        enum G {
+            @TaskLocal static var x:
+                (@Sendable ()
+                    -> Bool)?
+        }
+        """
+        let p = Self.problems(["Wrap.swift": src])
+        #expect(p.count == 1, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Wrap.swift:2: @TaskLocal x") }, "\(p)")
+        // Never closed within the cap: reported, not passed as a partial type.
+        let open = """
+        enum G {
+            @TaskLocal static var y:
+                (Int,
+                 Int,
+                 Int,
+                 Int,
+                 Int
+        }
+        """
+        let q = Self.problems(["Open.swift": open])
+        #expect(q.count == 1 && q[0].contains("type not closed within 4 lines"), "\(q)")
+    }
+
+    /// A wrapped declaration whose type never shows up within the cap is a problem, not a pass.
+    @Test func unclosedWrappedTypeIsReported_GUARD() {
+        let blank = """
+        enum G {
+            @TaskLocal static var z:
+
+
+
+
+        }
+        """
+        let p = Self.problems(["Blank.swift": blank])
+        #expect(p.count == 1 && p[0].hasPrefix("Blank.swift:2: @TaskLocal z: type not closed within 4 lines"), "\(p)")
+    }
+
     @Test func nominalMultiLineTaskLocalStaysClean_GUARD() {
         let ok = """
         public enum SendGate {
@@ -164,6 +221,9 @@ import Testing
         }
         """
         #expect(Self.problems(["Ok.swift": ok]).isEmpty)
+        let seen = Self.taskLocals(in: ok)
+        #expect(seen.map(\.name) == ["current", "other"], "\(seen)")
+        #expect(seen.map(\.type) == ["Check?", "Check?"], "\(seen)")
     }
 
     @Test func nonFunctionGenericAliasStaysClean_GUARD() {
