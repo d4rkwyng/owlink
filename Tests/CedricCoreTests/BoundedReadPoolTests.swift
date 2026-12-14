@@ -113,4 +113,87 @@ import Testing
         Waits.signal(done, "a new read was delivered after the blockers released")
         #expect(out.value == Data("ok".utf8))
     }
+
+    /// (4) A read queued behind four hung reads gives up its slot wait at its
+    /// own deadline: its queued block returns while the four are still
+    /// blocked, so it does not park a thread for as long as they hang.
+    /// Uses the `BoundedReadPool.parked` seam (queued reads in the slot wait).
+    @Test func expiredQueuedReadLeavesTheSlotWait_FIX() throws {
+        let blockers = Blockers()
+        defer { blockers.releaseAll() }
+        #expect(blockers.waitAllStarted())
+        let done = DispatchSemaphore(value: 0)
+        let outcome = Box("none")
+        BoundedRead<Data>(timeout: 0.3, completionQueue: DispatchQueue(label: "pool-parked"),
+                          work: { Data() },
+                          completion: { o in if case .timedOut = o { outcome.value = "timedOut" }; done.signal() }).start()
+        Waits.signal(done, "the queued read timed out", observed: { "outcome=\(outcome.value)" })
+        #expect(outcome.value == "timedOut")
+        // Within 2 s, with the four still blocked (their own wait is 10 s).
+        Waits.poll("the expired queued read left the slot wait", timeout: 2,
+                   observed: { "parked=\(BoundedReadPool.parked.count)" }) { BoundedReadPool.parked.count == 0 }
+        #expect(BoundedReadPool.parked.count == 0, "parked=\(BoundedReadPool.parked.count)")
+        #expect(blockers.finished.wait(timeout: .now()) == .timedOut, "the blockers were released early; the check proved nothing")
+    }
+
+    /// GUARD A: a read whose slot wait timed out never runs its work later,
+    /// even when a slot frees up afterwards.
+    @Test func timedOutQueuedReadNeverRunsWhenASlotFrees_GUARD() throws {
+        let blockers = Blockers()
+        defer { blockers.releaseAll() }
+        #expect(blockers.waitAllStarted())
+        let calls = Box(0)
+        let timedOut = DispatchSemaphore(value: 0)
+        BoundedRead<Data>(timeout: 0.3, completionQueue: DispatchQueue(label: "pool-ga"),
+                          work: { calls.value += 1; return Data() },
+                          completion: { _ in timedOut.signal() }).start()
+        Waits.signal(timedOut, "the queued read timed out")
+        // Free exactly one of the four slots.
+        blockers.release.signal()
+        Waits.signal(blockers.finished, "one blocked read was released")
+        // A probe read takes the freed slot: the slot was usable and idle.
+        let probed = DispatchSemaphore(value: 0)
+        let probeOut = Box<Data?>(nil)
+        BoundedRead<Data>(timeout: 5, completionQueue: DispatchQueue(label: "pool-ga-probe"),
+                          work: { Data("p".utf8) },
+                          completion: { o in if case .value(let d) = o { probeOut.value = d }; probed.signal() }).start()
+        Waits.signal(probed, "the probe read ran in the freed slot")
+        #expect(probeOut.value == Data("p".utf8))
+        #expect(calls.value == 0, "work() ran \(calls.value) time(s) for a read whose slot wait had timed out")
+    }
+
+    /// GUARD B: one slot release per acquired slot on every path (work
+    /// returning nil, a cancel after the slot was taken). After both, four
+    /// reads that block must all hold a slot at the same time.
+    @Test func everySlotIsReleasedOnEveryPath_GUARD() throws {
+        // Path 1: work returns nil (.failed).
+        let failedDone = DispatchSemaphore(value: 0)
+        let failedOut = Box("none")
+        BoundedRead<Data>(timeout: 5, completionQueue: DispatchQueue(label: "pool-gb-nil"),
+                          work: { nil },
+                          completion: { o in if case .failed = o { failedOut.value = "failed" }; failedDone.signal() }).start()
+        Waits.signal(failedDone, "the nil read completed")
+        #expect(failedOut.value == "failed")
+        // Path 2: cancelled after the slot was acquired.
+        let started = DispatchSemaphore(value: 0)
+        let gate = DispatchSemaphore(value: 0)
+        let workEnded = DispatchSemaphore(value: 0)
+        let cancelDone = DispatchSemaphore(value: 0)
+        let cancelOut = Box("none")
+        let r = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "pool-gb-cancel"),
+                                  work: { started.signal(); _ = gate.wait(timeout: .now() + 10); workEnded.signal(); return Data() },
+                                  completion: { o in if case .cancelled = o { cancelOut.value = "cancelled" }; cancelDone.signal() })
+        r.start()
+        defer { gate.signal() }
+        Waits.signal(started, "the read to cancel acquired a slot")
+        r.cancel()
+        Waits.signal(cancelDone, "the cancel was reported")
+        #expect(cancelOut.value == "cancelled")
+        gate.signal()
+        Waits.signal(workEnded, "the cancelled read's work returned")
+        // No slot leaked: four blocking reads all hold a slot at once.
+        let blockers = Blockers()
+        defer { blockers.releaseAll() }
+        #expect(blockers.waitAllStarted(), "four reads did not all get a slot: a slot leaked")
+    }
 }

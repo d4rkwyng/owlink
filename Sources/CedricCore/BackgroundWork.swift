@@ -1,9 +1,19 @@
 import Foundation
 
 /// Hung reads park threads here, never on the shared global pool. Four
-/// may run; a later read queues until a slot frees (it does not fail).
-/// One pool for every value type: a generic type cannot store these statics.
-private enum BoundedReadPool {
+/// may run. A later read queues until a slot frees or its own deadline
+/// passes (it does not fail). Past that deadline it returns without
+/// taking a slot. One pool for every value type: a generic type cannot
+/// store these statics.
+enum BoundedReadPool {
+    /// Test seam: how many queued reads are parked in the slot wait right now.
+    final class Parked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add(_ d: Int) { lock.lock(); n += d; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+    static let parked = Parked()
     static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
                                          qos: .userInitiated, attributes: .concurrent)
     static let slots = DispatchSemaphore(value: 4)
@@ -22,8 +32,11 @@ private enum BoundedReadPool {
 /// once, on `completionQueue`: with the value, `.failed` (the work found
 /// nothing), `.timedOut` (the limit passed first: nothing partial is
 /// delivered, even if the work finishes later) or `.cancelled`. Work runs
-/// on a private 4-slot pool. A read waiting for a slot that times out or
-/// is cancelled never starts.
+/// on a private 4-slot pool. A read queued behind hung reads parks a
+/// thread only until its own deadline, then returns without taking a
+/// slot. A cancelled queued read still parks until its deadline
+/// (bounded). A read waiting for a slot that times out or is cancelled
+/// never starts. `BoundedReadPool.parked` is a test seam for that wait.
 public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public enum Outcome: Sendable {
         case value(Value)
@@ -56,13 +69,17 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
 
     /// Starts the work and the clock; returns at once.
     public func start() {
+        let deadline = DispatchTime.now() + timeout
         let t = DispatchSource.makeTimerSource(queue: BoundedReadPool.timerQueue)
-        t.schedule(deadline: .now() + timeout)
+        t.schedule(deadline: deadline)
         t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         lock.lock(); timer = t; lock.unlock()
         t.resume()
         BoundedReadPool.workQueue.async { [self] in
-            BoundedReadPool.slots.wait()
+            BoundedReadPool.parked.add(1)
+            let got = BoundedReadPool.slots.wait(timeout: deadline) == .success
+            BoundedReadPool.parked.add(-1)
+            guard got else { return }
             defer { BoundedReadPool.slots.signal() }
             if isFinished { return }
             let v = work()
