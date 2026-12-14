@@ -361,6 +361,13 @@ public enum MultiCaret {
         return (Array(all.prefix(limit)), all.count > limit)
     }
 
+    /// Keep a previous whole-word search only if the selection still has word boundaries.
+    public static func keepsWholeWord(_ whole: Bool, selection: NSRange, in text: NSString) -> Bool {
+        guard whole, selection.location >= 0, selection.length >= 0,
+              selection.length <= text.length - selection.location else { return false }
+        return Occurrences.isWholeWord(selection, in: text)
+    }
+
     /// Adjusts carets for an edit not made by the multi-caret layer (an
     /// input method composing at the primary, undo): carets after the
     /// edit shift, carets inside it move to its end.

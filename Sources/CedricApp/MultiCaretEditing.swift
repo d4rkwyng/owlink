@@ -152,7 +152,7 @@ extension EditorTextView {
         }
         guard NSMaxRange(p) <= ns.length else { return }
         let text = ns.substring(with: p)
-        let whole = multiNeedle?.text == text ? multiNeedle!.wholeWord : false
+        let whole = multiNeedle?.text == text ? MultiCaret.keepsWholeWord(multiNeedle!.wholeWord, selection: p, in: ns) : false
         multiNeedle = (text, whole)
         guard carets.count < caretCap,
               let r = MultiCaret.nextOccurrence(of: text, wholeWord: whole, in: ns, after: NSMaxRange(p), existing: carets.map(\.range))
@@ -172,7 +172,7 @@ extension EditorTextView {
             p = w
             whole = true
         } else if let n = multiNeedle, NSMaxRange(p) <= ns.length, n.text == ns.substring(with: p) {
-            whole = n.wholeWord
+            whole = MultiCaret.keepsWholeWord(n.wholeWord, selection: p, in: ns)
         }
         let text = ns.substring(with: p)
         multiNeedle = (text, whole)
