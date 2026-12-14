@@ -666,37 +666,54 @@ extension EditorViewController {
             : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
     }
 
-    private func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
+    func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
         guard !closing else { return }
         externalChoiceUp = true
         let message = Self.externalChangeMessage(unsavedKept: unsavedKept, diskKept: diskKept)
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
                                   message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.externalChoiceUp = false
-            self.document.keepMineAfterExternalChange(copyDeclined: !diskKept)
-            self.setEditLock(.externalChange, false)
-            self.toast(String(localized: "Kept your version."))
+            self?.keepMineChosen(diskKept: diskKept)
         })
         // Only offered when the unsaved text has a copy (astra-05).
         if unsavedKept {
             a.addAction(UIAlertAction(title: String(localized: "Use Theirs"), style: .default) { [weak self] _ in
-                guard let self else { return }
-                self.externalChoiceUp = false
-                self.recoveryWriter.clear()
-                self.document.revertAfterChoice { [weak self] reloaded in
-                    self?.setEditLock(.externalChange, false)
-                    switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
-                    case .reloadFailed:
-                        self?.toast(EditorViewController.reloadFailedMessage)
-                    default:
-                        self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
-                    }
-                }
+                self?.useTheirsChosen()
             })
         }
-        presentWhenFree(a)
+        var tries = 40
+        #if DEBUG
+        if let forced = testChooserTries { tries = forced }
+        #endif
+        // Nothing took the alert: free the editor and let Save ask again (saveHeldForConflict returns early while
+        // externalChoiceUp is set). The change is still pending, so the next Save re-asks (astra-612).
+        presentWhenFree(a, triesLeft: tries) { [weak self] in
+            self?.externalChoiceUp = false
+            self?.setEditLock(.externalChange, false)
+        }
+    }
+
+    /// Keep Mine was chosen in the changed-elsewhere alert.
+    func keepMineChosen(diskKept: Bool) {
+        externalChoiceUp = false
+        document.keepMineAfterExternalChange(copyDeclined: !diskKept)
+        setEditLock(.externalChange, false)
+        toast(String(localized: "Kept your version."))
+    }
+
+    /// Use Theirs was chosen in the changed-elsewhere alert.
+    func useTheirsChosen() {
+        externalChoiceUp = false
+        recoveryWriter.clear()
+        document.revertAfterChoice { [weak self] reloaded in
+            self?.setEditLock(.externalChange, false)
+            switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
+            case .reloadFailed:
+                self?.toast(EditorViewController.reloadFailedMessage)
+            default:
+                self?.toast(String(localized: "Showing the other version. Your text is in Restore Previous Version for 7 days."))
+            }
+        }
     }
 
     /// The Keep Mine / Use Theirs alert (the editor is locked until one is
@@ -706,19 +723,25 @@ extension EditorViewController {
     /// included (that one stays under it, and Cancel closes it). Any other
     /// alert is waited for, up to about ten seconds. If UIKit still did
     /// not take it, Go to Line is dismissed and it is tried again.
-    func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40) {
+    /// `onGiveUp` runs when the wait ends with the alert never shown.
+    func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40, onGiveUp: (() -> Void)? = nil) {
         guard !closing, alert.presentingViewController == nil else { return }
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         let kind: AlertPresentation.Top = top is GoToLineAlertController ? .goToLine
             : top is UIAlertController ? .otherAlert
             : top === (navigationController ?? self) ? .nothing : .sheet
-        switch AlertPresentation.step(top: kind, triesLeft: triesLeft) {
+        var seen = kind
+        #if DEBUG
+        if let forced = testAlertTop { seen = forced }
+        #endif
+        switch AlertPresentation.step(top: seen, triesLeft: triesLeft) {
         case .giveUp:
+            onGiveUp?()
             return
         case .wait:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                self?.presentWhenFree(alert, triesLeft: triesLeft - 1)
+                self?.presentWhenFree(alert, triesLeft: triesLeft - 1, onGiveUp: onGiveUp)
             }
         case .present:
             top.present(alert, animated: true)
@@ -728,7 +751,7 @@ extension EditorViewController {
                 guard let self, !self.closing, alert.presentingViewController == nil else { return }
                 top?.dismiss(animated: false)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                    self?.presentWhenFree(alert, triesLeft: triesLeft - 10)
+                    self?.presentWhenFree(alert, triesLeft: triesLeft - 10, onGiveUp: onGiveUp)
                 }
             }
         }

@@ -245,6 +245,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var recoveryWriter: RecoveryWriter!
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
+    #if DEBUG
+    /// Tests: what presentWhenFree sees on top (the test bundle has no scene, so a second modal never shows).
+    var testAlertTop: AlertPresentation.Top?
+    /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
+    var testChooserTries: Int?
+    #endif
     /// The document is closing (Close, or a note opened from a link).
     var closing = false
     /// The folder grants this editor reads and writes beneath (tests: a
