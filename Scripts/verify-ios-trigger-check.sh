@@ -20,6 +20,26 @@ else
         if [ $covered = 1 ]; then echo "ok   generator path ../$top is covered"; else echo "FAIL generator path ../$top is neither a trigger nor excluded"; drift=1; fi
     done
 fi
+# astra-470-l1: IOS_GATE_FILES is a hand list. Every Scripts/*.sh that verify.sh sources or runs
+# (comment lines ignored) must be in IOS_GATE_FILES or in VERIFY_SH_EXEMPT below, else a change
+# to that script would skip the iOS stage. VERIFY_SH_UNDER_TEST overrides the file scanned.
+# Exempt = runs only in the macOS stages or after them, deliberately not an iOS trigger:
+#   Scripts/test.sh                 stages 1-2 (macOS build and suite); its own changes are not iOS changes
+#   Scripts/appcast-notes-check.sh  stage 3 release-script check
+#   Scripts/release-candidate.sh    stage 3 release-script self-test
+#   Scripts/verify-stamp.sh         writes the stamp; the astra-470 cases above pin it as not-needed
+VERIFY_SH_EXEMPT=("Scripts/test.sh" "Scripts/appcast-notes-check.sh" "Scripts/release-candidate.sh" "Scripts/verify-stamp.sh")
+vsh="${VERIFY_SH_UNDER_TEST:-$here/verify.sh}"
+if [ ! -f "$vsh" ]; then echo "FAIL verify.sh not found: $vsh"; drift=1
+else
+    vcalled="$(grep -vE '^[[:space:]]*#' "$vsh" | grep -oE 'Scripts/[A-Za-z0-9_.-]+\.sh' | sort -u)"
+    [ -n "$vcalled" ] || { echo "FAIL found no Scripts/*.sh in $vsh (scan broken?)"; drift=1; }
+    for s in $vcalled; do
+        covered=0
+        for p in "${IOS_GATE_FILES[@]}" "${VERIFY_SH_EXEMPT[@]}"; do [ "$p" = "$s" ] && covered=1; done
+        if [ $covered = 1 ]; then echo "ok   verify.sh script $s is a gate file or exempt"; else echo "FAIL verify.sh runs $s: neither in IOS_GATE_FILES nor VERIFY_SH_EXEMPT"; drift=1; fi
+    done
+fi
 # Fail closed: with no usable temp dir, `cd ""` would stay in the caller's checkout and the
 # git init/commit/update-ref below would run there (astra-202).
 tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not touching the current directory"; exit 1; }
