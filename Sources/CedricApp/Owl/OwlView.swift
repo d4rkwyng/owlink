@@ -96,7 +96,15 @@ enum OwlArt {
         }
         var strips: [(String, Int)] = launchStrips.map { ($0.name, $0.count) }
         strips += Strip.allCases.map { ("owl-\($0.rawValue)-strip", $0.count) }
-        for p in Pose.allCases where poses[p] == nil { problems.append("pose owl-\(p.rawValue).png does not load") }
+        // Both scales of every image: the app tolerates a missing @2x, but
+        // bundle-app.sh copies Owl/*.png, so a missing file means a bad copy.
+        let names = Pose.allCases.map { "owl-\($0.rawValue)" } + strips.map(\.0)
+        for name in names {
+            for file in ["\(name).png", "\(name)@2x.png"] where NSImageRep(contentsOf: dir.appendingPathComponent(file)) == nil {
+                problems.append("\(file) is missing or does not load")
+            }
+        }
+        for p in Pose.allCases where poses[p] == nil { problems.append("pose owl-\(p.rawValue) does not load") }
         for (name, count) in strips {
             guard let img = load(name) else { problems.append("strip \(name).png does not load"); continue }
             if img.size.width < img.size.height * CGFloat(count) {
