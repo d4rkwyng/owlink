@@ -6,7 +6,7 @@ import Testing
 /// read-only volume) is read-only in its tab: Cedric's Apply is off and a
 /// save never replaces it (0.5.2 wrote over a 0444 file with an atomic
 /// rename). Real files in a temporary folder.
-@Suite struct ReadOnlyFileTests {
+@Suite(.offPool) struct ReadOnlyFileTests {
     /// A fresh folder with `name` holding `text`; removed (flags and modes
     /// cleared first) by `cleanUp`.
     func file(_ name: String = "readonly.md", _ text: String = "# Read me\n\nTry editing it.\n") throws -> URL {
