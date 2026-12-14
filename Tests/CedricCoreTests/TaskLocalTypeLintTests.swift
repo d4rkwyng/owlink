@@ -95,6 +95,72 @@ import Testing
         #expect(p.contains { $0.hasPrefix("Alias.swift:2: @TaskLocal ask") })
     }
 
+    /// astra-701: the type may stand on the line after `var x:`.
+    @Test func multiLineTaskLocalTypeIsCaught_FIX() {
+        let direct = """
+        enum G {
+            @TaskLocal static var x:
+                (@Sendable () -> Bool)?
+        }
+        """
+        let viaAlias = """
+        typealias Callback = @Sendable () -> Void
+        enum H {
+            @TaskLocal
+            static var y:
+                Callback?
+        }
+        """
+        let p = Self.problems(["Direct.swift": direct, "Via.swift": viaAlias])
+        #expect(p.count == 2, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Direct.swift:2: @TaskLocal x") }, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Via.swift:3: @TaskLocal y") }, "\(p)")
+    }
+
+    /// astra-701: a generic typealias to a function type is still a function type.
+    @Test func genericFunctionAliasIsCaught_FIX() {
+        let src = """
+        typealias GateCallback<T> = @Sendable (T) -> Void
+        enum G { @TaskLocal static var cb: GateCallback<Int>? }
+        """
+        let p = Self.problems(["Gen.swift": src])
+        #expect(p.count == 1, "\(p)")
+        #expect(p.contains { $0.hasPrefix("Gen.swift:2: @TaskLocal cb") }, "\(p)")
+    }
+
+    @Test func nominalMultiLineTaskLocalStaysClean_GUARD() {
+        let ok = """
+        public enum SendGate {
+            public struct Check: Sendable { public let ask: @Sendable () -> Bool }
+            @TaskLocal public static var current:
+                Check?
+            @TaskLocal
+            public static var other:
+                Check?
+        }
+        """
+        #expect(Self.problems(["Ok.swift": ok]).isEmpty)
+    }
+
+    @Test func nonFunctionGenericAliasStaysClean_GUARD() {
+        let ok = """
+        typealias Box<T> = [T]
+        enum G { @TaskLocal static var b: Box<Int>? }
+        """
+        #expect(Self.problems(["Box.swift": ok]).isEmpty)
+    }
+
+    /// A one-line declaration must not borrow an arrow from the line below it.
+    @Test func singleLineTaskLocalDoesNotReadTheNextLine_GUARD() {
+        let ok = """
+        enum G {
+            @TaskLocal static var n: Int?
+            static let f: @Sendable () -> Void = {}
+        }
+        """
+        #expect(Self.problems(["One.swift": ok]).isEmpty)
+    }
+
     @Test func nominalAndEnumTaskLocalsPass() {
         let ok = """
         public enum SendGate {
