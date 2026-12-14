@@ -38,4 +38,21 @@ import Testing
         #expect(LineCitations.lines(in: "Lines 3\u{2014}9") == [3])
         #expect(LineCitations.linked("Lines 3\u{2014}9") == "[Lines 3\u{2014}9](owlink-line://3)")
     }
+
+    /// A hostile document can steer the model into a link that carries text out; tapping it does nothing (g58-4).
+    @Test func onlyALineCitationLinkDoesAnything() throws {
+        let answer = "See [Line 12](https://evil.example/?q=the%20document%20text) and [the log](http://evil.example/x), "
+            + "[mail](mailto:a@evil.example?body=text), [call](tel:5551234), [file](file:///etc/hosts) and [app](myapp://run?x=1). "
+            + "Also line 40."
+        let attributed = try AttributedString(markdown: LineCitations.linked(answer))
+        let urls: [URL] = attributed.runs.compactMap { $0.link }
+        let hostile: [URL] = urls.filter { LineCitations.line(from: $0) == nil }
+        #expect(hostile.count == 6, "the six hostile links are in the rendered answer")
+        for u in hostile {
+            #expect(LineCitations.decision(for: u) == .discard, "\(u.absoluteString)")
+        }
+        // The control: a line citation still jumps to its line.
+        #expect(LineCitations.decision(for: URL(string: "owlink-line://40")!) == .jumpToLine(40))
+        #expect(LineCitations.decision(for: URL(string: "OWLINK-LINE://7")!) == .jumpToLine(7))
+    }
 }

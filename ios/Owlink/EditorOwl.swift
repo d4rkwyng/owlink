@@ -122,7 +122,10 @@ final class EditorOwl {
         let gate: SendGate.Check? = quiet ? SendGate.Check { !largeMode.isOn && Self.automaticAllowed(defaults: defaults) } : nil
         // Asked for (Check with Cedric) may load the built-in model; the
         // automatic check only uses one already in memory (0.5.3).
-        aiTask = SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
+        // And the consent record for the server it is about to POST to (the same rule as the Mac): the editor's gate above
+        // reads the SAVED server, which may no longer be the one this request's engine talks to.
+        let consent: SendGate.Consent? = quiet ? SendGate.Consent { LocalAISettings.hasServerConsent(for: $0, in: defaults) } : nil
+        aiTask = SendGate.$consent.withValue(consent) { SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
             guard !Task.isCancelled, let self else { return }
             let s = snap()
             if quiet && s.autoReviewCapped { return }
@@ -160,7 +163,7 @@ final class EditorOwl {
             guard !Task.isCancelled else { return }
             if found.isEmpty, !quiet { self.onNote?(String(localized: "Cedric found nothing to point out.")) }
             self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: provider.name)
-        } } }
+        } } } }
     }
 
     static func window(_ s: Snapshot, documentID: UUID) -> OwlContextWindow {

@@ -57,6 +57,17 @@ public enum MenuToggleSetting: String, CaseIterable, Sendable {
     }
 }
 
+@MainActor private final class IdleOnce {
+    private var used = false
+    func take() -> Bool { if used { return false }; used = true; return true }
+}
+
+/// How long a quit waits for an AI engine switch that is still running before it goes on (seconds).
+/// The quit path in AppDelegate reads this; a test pins the value.
+public enum SettingsQuit {
+    public static let engineSwitchWaitSeconds: TimeInterval = 2
+}
+
 /// Runs `work` for submitted values one at a time, in order; values
 /// submitted while one runs are coalesced to the newest. Settings that
 /// apply instantly (Cedric's AI engine) use it so a burst of changes
@@ -66,7 +77,7 @@ public final class LatestOnlyRunner<Value: Sendable> {
     private let work: @MainActor (Value) async -> Void
     private var pending: Value?
     private var running = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [() -> Void] = []
 
     public init(_ work: @escaping @MainActor (Value) async -> Void) { self.work = work }
 
@@ -85,13 +96,27 @@ public final class LatestOnlyRunner<Value: Sendable> {
             running = false
             let w = waiters
             waiters = []
-            for c in w { c.resume() }
+            for c in w { c() }
         }
     }
 
     /// Returns once nothing is running or pending.
     public func idle() async {
         guard isBusy else { return }
-        await withCheckedContinuation { waiters.append($0) }
+        await withCheckedContinuation { c in waiters.append { c.resume() } }
+    }
+
+    /// Like `idle()`, but gives up after `timeout` seconds. True: nothing is running or pending.
+    /// False: still busy when the bound passed (the quit path then goes on anyway).
+    public func idle(timeout: TimeInterval) async -> Bool {
+        guard isBusy else { return true }
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let once = IdleOnce()
+            waiters.append { if once.take() { c.resume(returning: true) } }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+                if once.take() { c.resume(returning: false) }
+            }
+        }
     }
 }

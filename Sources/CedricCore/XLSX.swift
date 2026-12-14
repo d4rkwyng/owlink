@@ -25,7 +25,10 @@ public enum XLSXSheet {
         guard let path, zip.entry(path) != nil else { throw XLSXError.noSheet }
         let shared = try part(zip, "xl/sharedStrings.xml").map { try sharedStrings($0, limits: zip.limits) } ?? []
         let rows = try cells(zip.contents(of: path), shared: shared, limits: zip.limits)
-        return (name ?? "Sheet1", csv(rows))
+        let output = try csv(rows) { size in
+            guard size <= zip.limits.maxTextCharacters else { throw OfficeLimitError.tooLarge(.text) }
+        }
+        return (name ?? "Sheet1", output)
     }
 
     public static func firstSheetCSV(url: URL) throws -> (name: String, csv: String) {
@@ -122,14 +125,25 @@ public enum XLSXSheet {
     /// Rows as CSV: commas, LF line endings, fields with a comma, quote
     /// or line break quoted (quotes doubled).
     public static func csv(_ rows: [[String]]) -> String {
+        csv(rows) { _ in }
+    }
+
+    private static func csv(_ rows: [[String]], checkSize: (Int) throws -> Void) rethrows -> String {
         var out = ""
-        out.reserveCapacity(rows.count * (rows.first?.count ?? 0) * 2)
+        var size = 0
         for row in rows {
+            // Account for the commas and final LF, including the LF of an empty row.
+            size += max(1, row.count)
+            try checkSize(size)
             var first = true
             for f in row {
                 if !first { out += "," }
                 first = false
-                out += quote(f)
+                try checkSize(size + f.utf8.count)
+                let field = quote(f)
+                size += field.utf8.count
+                try checkSize(size)
+                out += field
             }
             out += "\n"
         }

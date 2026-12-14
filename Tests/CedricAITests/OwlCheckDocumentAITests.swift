@@ -82,7 +82,10 @@ import CedricCore
         // Apple: no tools, and the digest instead.
         let apple = OwlChatRequest(question: q, context: ctx, snapshot: s, useTools: false, prose: true)
         #expect(apple.tools.isEmpty)
-        #expect(apple.digest(budget: 2_000) != nil)
+        // (The visible text gets none since 0.7.3: only a whole-document Ask trimmed to fit does.)
+        #expect(apple.digest(budget: 2_000) == nil)
+        let wholeCtx = OwlChatContext.build(s, scope: .wholeDocument, budget: 600)!
+        #expect(OwlChatRequest(question: q, context: wholeCtx, snapshot: s, useTools: false, prose: true).digest(budget: 2_000) != nil)
         // The fake engine (the eval's CI mode) picks it with the heading.
         let call = FakeChatEngine.choose("What does the Pests section say?", tools: Set(gated.tools), first: 1, last: 12)
         #expect(call?.name == "read_section" && call?.arguments["heading"]?.string == "Pests")

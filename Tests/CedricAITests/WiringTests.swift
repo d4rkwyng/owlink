@@ -61,18 +61,18 @@ import CedricCore
         let bad = "https://api.openai.com/v1"
         let turningOff = LocalAISettings.ControlDraft(enabled: false, backend: .custom, addressText: bad,
                                                       model: "other", minInterval: 30, automaticChecks: false)
-        guard case .disable(let off) = s.readControls(turningOff) else {
+        guard case .reduce(let off) = s.readControls(turningOff) else {
             Issue.record("turning AI off must apply even when the address is not local")
             return
         }
         #expect(off.enabled == false)
         #expect(off.backend == .custom && off.baseURL == url && off.model == "qwen")
-        #expect(off.minInterval == 90 && off.automaticChecks && off.pauseDelay == 7 && off.timeout == 11 && off.minIdle == 3)
+        #expect(off.minInterval == 90 && off.automaticChecks == false && off.pauseDelay == 7 && off.timeout == 11 && off.minIdle == 3)
         #expect(s == LocalAISettings(enabled: true, backend: .custom, baseURL: url, model: "qwen",
                                      minInterval: 90, pauseDelay: 7, timeout: 11, minIdle: 3, automaticChecks: true))
 
         let intervalOnly = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: bad,
-                                                        model: "other", minInterval: 30, automaticChecks: false)
+                                                        model: "other", minInterval: 30, automaticChecks: true)
         #expect(s.readControls(intervalOnly) == .invalidAddress)
         #expect(s.readControls(LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: "8.8.8.8:1234",
                                                            model: "qwen", minInterval: 90, automaticChecks: true)) == .invalidAddress)
@@ -158,7 +158,8 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
 
         init(provider: (any OwlHintProvider)?) {
             let box = factoryBox
-            bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in box.mutate { $0 += 1 }; return provider })
+            bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in box.mutate { $0 += 1 }; return provider },
+                                      serverConsent: { _ in true })
             bridge.onThinking = { [unowned self] id, on in thinking.append((id, on)) }
             bridge.onHints = { [unowned self] c, h in hints.append((c, h)) }
         }

@@ -1,5 +1,6 @@
 import AppKit
 import CedricCore
+import CedricAI
 
 /// CEDRIC_OWL_CHECK=/out/dir: an end-to-end check of the owl, in process,
 /// driven by real NSEvents through the window and the menus. Open a file
@@ -27,6 +28,15 @@ enum OwlCheck {
     }
 
     static func run(_ app: AppDelegate, out: String) {
+        // A bare binary has no Owlink.app Resources: the art and the model
+        // list fall back to a build-host path, so most checks would fail
+        // for the wrong reason (Scripts/owl-check.sh stages them).
+        if OwlArt.directory == nil || ModelCatalog.bundledURL() == nil {
+            FileHandle.standardError.write(Data("owlcheck: FATAL resources missing (owl art / AI/models.json)\n".utf8))
+            print("owlcheck: FATAL resources missing (owl art / AI/models.json)")
+            fflush(stdout)
+            exit(2)
+        }
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         guard let tab = app.currentTab ?? app.tabs.last, let window = tab.window else { print("owlcheck: no tab"); exit(1) }
         NSApp.activate(ignoringOtherApps: true)
@@ -54,6 +64,7 @@ enum OwlCheck {
         if env["CEDRIC_OWL_CHECK_CHAT"] == "script" { OwlChatCheck.runScript(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_CHAT"] == "panel-tabs" { PanelTabsCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_CHAT"] == "picture" { OwlChatCheck.runPicture(tab, out: out); return }
+        if env["CEDRIC_OWL_CHECK_CHAT"] == "reload" { OwlReloadCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_CHAT"] == "wholedoc" { OwlWholeDocCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_TYPOS"] == "1" { OwlTypoCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_HISTORY"] == "1" { OwlHistoryCapCheck.runHistory(tab, out: out); return }

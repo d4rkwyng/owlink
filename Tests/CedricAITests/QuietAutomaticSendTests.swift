@@ -130,7 +130,8 @@ import CedricCore
         let registry = OwlProviderRegistry()
         let coordinator = OwlCoordinator(registry: registry, defaults: defaults)
         let bridge = LocalAIOwlBridge(registry: registry, automaticSend: coordinator.automaticSend,
-                                      clock: clock, power: FakePower(), makeProvider: { _ in provider })
+                                      clock: clock, power: FakePower(), makeProvider: { _ in provider },
+                                      serverConsent: { _ in true })
         await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio, model: "test-qwen", minInterval: 0.1,
                                            pauseDelay: 0.05, timeout: 0.5, minIdle: 0, automaticChecks: true))
         let doc = UUID()
@@ -157,7 +158,8 @@ import CedricCore
         let provider = SlowProvider(delay: 0.01)
         let gate = AutomaticSend()
         gate.setAutomaticOn(false)
-        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: gate, makeProvider: { _ in provider })
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: gate, makeProvider: { _ in provider },
+                                      serverConsent: { _ in true })
         await bridge.apply(LocalAISettings(enabled: true, backend: .lmStudio, model: "test-qwen", minInterval: 0.1,
                                            pauseDelay: 0.05, timeout: 0.5, minIdle: 0, automaticChecks: true))
         bridge.contextChanged(context(gen: 1))

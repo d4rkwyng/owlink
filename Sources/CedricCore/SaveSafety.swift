@@ -94,10 +94,14 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     public var lineEnding: LineEnding
     /// The file's device and inode when the draft was written (`identity(of:)`); nil in older records.
     public var fileIdentity: String?
+    /// Which writer (one editor, one session) wrote this draft; nil in older records. A draft is replaced in place
+    /// without a check only by the writer that wrote it (astra-829).
+    public var writerToken: String?
 
     public init(documentPath: String, displayName: String, bookmark: Data?, savedAt: Date, text: String,
-                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil) {
+                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil, writerToken: String? = nil) {
         self.fileIdentity = fileIdentity
+        self.writerToken = writerToken
         self.documentPath = documentPath
         self.displayName = displayName
         self.bookmark = bookmark
@@ -124,11 +128,13 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
 
     /// Whether the document at a URL is the file this record was made for.
     public enum FileMatch: Equatable, Sendable {
-        /// The record's bookmark leads to this very file.
+        /// The record's file identity matches, or its fresh (not stale) bookmark leads to this very path.
         case same
-        /// The bookmark leads to another file: the file at the old path is a different one.
+        /// The record's identity or bookmark leads to another file: the file at the old path is a different one.
         case different
-        /// No bookmark, or it no longer resolves: the path is all there is.
+        /// Not known to be the same file: no identity and no bookmark, a bookmark that no longer resolves, or a
+        /// stale one (the file it was made for was replaced or moved, and it follows the path). Never offered for
+        /// restore, like `canRestore` (astra-829, astra-878).
         case unknown
     }
 
@@ -141,7 +147,27 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
         guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
                                     bookmarkDataIsStale: &stale) else { return .unknown }
         func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
-        return key(target) == key(url) ? .same : .different
+        if key(target) != key(url) { return .different }
+        // A stale bookmark that still resolves to this path may lead to a different file there (deleted and
+        // recreated, renamed over): not known to be the same (astra-878; same rule as canRestore).
+        return stale ? .unknown : .same
+    }
+
+    /// Whether a launch Restore may put this draft into the file at `url`: the file is the one the draft
+    /// was made for (its device and inode). Another file at the same
+    /// path, including one that replaced it atomically, is not: the text is offered for Copy Text instead (astra-647).
+    public func canRestore(into url: URL) -> Bool {
+        if let fileIdentity { return RecoveryRecord.identity(of: url) == fileIdentity }
+        // No identity (a 0.7.1 draft): unknown, so only a bookmark that leads to this very path, and is not stale,
+        // allows it (astra-829). A bookmark whose file was deleted and recreated, replaced by a rename or moved away
+        // still resolves to the path, but to the other file there, and says stale; any doubt (stale, cannot resolve,
+        // no bookmark) means no restore: the text is offered for Copy Text instead.
+        guard let bookmark else { return false }
+        var stale = false
+        guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,
+                                    bookmarkDataIsStale: &stale), !stale else { return false }
+        func key(_ u: URL) -> String { u.resolvingSymlinksInPath().standardizedFileURL.path }
+        return key(target) == key(url)
     }
 
     /// What the launch scan does with a record.
@@ -261,7 +287,8 @@ public struct RecoveryStore: Sendable {
             let kept: Bool
             switch live(url) {
             case .kept: kept = true
-            case .record(let r) where r.documentPath != record.documentPath:
+            case .record(let r) where r.documentPath != record.documentPath
+                    || RecoveryStore.otherFile(r, than: record):
                 if DevEnvironment.checksEnabled, let hook = checkForeignRecordFound { hook(url) }
                 kept = setAsideDamaged(at: url, kind: "foreign") == nil
             case .record, .none: kept = false
@@ -272,6 +299,18 @@ public struct RecoveryStore: Sendable {
             let data = try PropertyListEncoder().encode(record)
             try PrivateDirectory.writePrivateFile(data, to: url, durable: durable, failSync: failSync, syncFolder: sync)
         }
+    }
+
+    /// The records are not known to be for the same file (device and inode differ, or only one has one): the
+    /// same path may now hold another file (moved away, or replaced), so the live draft is that file's (astra-559).
+    private static func otherFile(_ live: RecoveryRecord, than new: RecoveryRecord) -> Bool {
+        // The writer that wrote the live draft replaces it in place, whatever the file's identity says (its file may
+        // have been rewritten, or be gone): nothing piles up. Any other writer needs identities that are known and equal;
+        // no identity is unknown, not the same (astra-829), so that draft is set aside (once: after it the live
+        // draft is the new writer's own).
+        if let t = live.writerToken, t == new.writerToken { return false }
+        if let a = live.fileIdentity, let b = new.fileIdentity { return a != b }
+        return true
     }
 
     /// Absent only for a confirmed ENOENT; any other lstat error is not
@@ -393,21 +432,23 @@ public struct RecoveryStore: Sendable {
         return r
     }
 
-    /// The record for the file at `url`: found by its path, but not offered for
-    /// a different file that now sits at that path.
+    /// The record for the file at `url`: found by its path, but offered only for a file known to be the one the
+    /// draft was made for (`fileMatch == .same`, the rule of `canRestore`). A different file at the path, or one
+    /// not known to be the same (no identity and no fresh bookmark), is not offered; the record is kept.
     public func pending(for url: URL, documentModified: Date?) -> RecoveryRecord? {
         guard let r = pending(documentPath: url.standardizedFileURL.path, documentModified: documentModified),
-              r.fileMatch(for: url) != .different else { return nil }
+              r.fileMatch(for: url) == .same else { return nil }
         return r
     }
 
     /// Reopening the last document: the draft to offer for the file at `url`, whose text the
     /// reopen has already loaded (nil: it could not be read or decoded).
-    /// A record of another file at the path is left alone. Otherwise the record's own disposition decides
+    /// A record of another file at the path, or of one not known to be this file (no identity and no fresh
+    /// bookmark: astra-878), is left alone and kept: the launch scan offers its text for Copy Text. Otherwise the record's own disposition decides
     /// (`launchDisposition`): a draft whose text differs is offered whatever the dates say, one the file
     /// already holds is cleared quietly, and unknown text (nil) is offered and kept.
     public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?) -> RecoveryRecord? {
-        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) != .different else { return nil }
+        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) == .same else { return nil }
         guard r.launchDisposition(documentModified: documentModified, diskText: loadedText) == .clear else { return r }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return nil
@@ -423,6 +464,38 @@ public struct RecoveryStore: Sendable {
         guard r.launchDisposition(documentModified: modified, diskText: diskText) == .clear else { return true }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return false
+    }
+
+    /// A draft set aside as another file's (`*.recovery.foreign-*`), with where it is.
+    public struct SetAsideDraft: Equatable, Sendable {
+        public let url: URL
+        public let record: RecoveryRecord
+
+        public init(url: URL, record: RecoveryRecord) {
+            self.url = url
+            self.record = record
+        }
+    }
+
+    /// The readable drafts set aside as `foreign-` (their file was moved or replaced, astra-559/650), newest
+    /// first. Read only: nothing is moved or deleted here.
+    public func foreignDrafts() -> [SetAsideDraft] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.contains(".recovery.foreign-") }
+            .compactMap { url -> SetAsideDraft? in
+                guard let data = try? locked({ _ in try bytes(of: url) }),
+                      let r = try? PropertyListDecoder().decode(RecoveryRecord.self, from: data) else { return nil }
+                return SetAsideDraft(url: url, record: r)
+            }
+            .sorted { $0.record.savedAt > $1.record.savedAt }
+    }
+
+    /// Deletes one set-aside draft, after the user chose to discard it or copied its text.
+    public func discard(_ draft: SetAsideDraft) {
+        locked { _ in
+            guard draft.url.lastPathComponent.contains(".recovery.foreign-") else { return }
+            try? FileManager.default.removeItem(at: draft.url)
+        }
     }
 
     /// Every readable record, newest first.

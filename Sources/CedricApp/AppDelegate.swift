@@ -191,6 +191,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Closing the last window already saved (quitAfterLastClose / a
         // last-window terminate started from windowShouldClose).
         if !terminating, !prepareToQuit() { return .terminateCancel }
+        // An AI settings change is already saved when it is made; this only lets an engine switch
+        // that is still running finish, for at most two seconds, then the quit goes on.
+        if AISettingsSection.applier.isBusy {
+            Task { @MainActor in
+                _ = await AISettingsSection.applier.idle(timeout: SettingsQuit.engineSwitchWaitSeconds)
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         return .terminateNow
     }
 
@@ -412,8 +421,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         } else if let tmp = q["untitled"] {
             guard trusted else { refuseURL("untitled= without the cedric script’s token"); return }
-            guard let h = CLIHandoff.inspect(tmp, kind: .stdin, read: true), let data = h.data else {
+            guard let h = CLIHandoff.inspect(tmp, kind: .stdin, read: true) else {
                 refuseURL("untitled= isn’t the cedric script’s temp file: \(tmp)")
+                return
+            }
+            // The read failed (not an empty file): the temp copy may be the only one, so it is kept and the user is told.
+            guard let data = h.data else {
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                a.messageText = String(localized: "Owlink couldn’t read the text piped to it.")
+                a.informativeText = String(localized: "Reading it failed. The data is kept at \(h.url.path); open it with File › Open or Open as Hex.")
+                a.runModal()
                 return
             }
             let decoded = TextCodec.decode(data, as: nil)

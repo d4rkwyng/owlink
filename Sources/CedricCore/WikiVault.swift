@@ -1,8 +1,8 @@
 import Foundation
 
 /// Resolves Obsidian `[[wikilinks]]` and `![[embeds]]` for the preview, as
-/// Obsidian does: by file name anywhere under the vault, the shortest path
-/// winning, `.md` implied for notes. The vault is the opened folder, else
+/// Obsidian does, with `.md` implied for notes. Bare names try the document
+/// folder first, then the vault index. The vault is the opened folder, else
 /// the nearest folder above the document holding `.obsidian/` (within the
 /// bounds `mayBeVaultRoot` sets: never the home folder, a folder above it,
 /// `/`, a top-level folder or a volume root), else the document's own folder. Files only; the name index is built once per
@@ -17,6 +17,7 @@ public final class WikiVault: @unchecked Sendable {
     /// The most a transcluded note may be (bytes); larger ones stay a link.
     public static let maxEmbedBytes = 256 * 1024
 
+    private let hasOpenedRoot: Bool
     private let fm: FileManager
     private let lock = NSLock()
     private var index: [String: [URL]] = [:]
@@ -35,6 +36,7 @@ public final class WikiVault: @unchecked Sendable {
         let folder = documentFolder.standardizedFileURL
         let opened = openedRoot?.standardizedFileURL
         let validRoot = opened.flatMap { Self.contains(folder, in: $0) ? $0 : nil }
+        self.hasOpenedRoot = validRoot != nil
         let found = validRoot ?? Self.obsidianRoot(above: folder, fileManager: fileManager, home: home)
         self.root = (found ?? folder).standardizedFileURL
         let confined = found == nil && !Self.mayBeVaultRoot(folder, home: home ?? URL(fileURLWithPath: NSHomeDirectory()))
@@ -213,7 +215,7 @@ public final class WikiVault: @unchecked Sendable {
             }
             if fromVaultRoot { return nil }
         }
-        // A name: the document's own folder first, then anywhere in the vault.
+        // A local file may have appeared since the last index build.
         for t in names where parts.count == 1 {
             let f = documentFolder.appendingPathComponent(t)
             if isFile(f) { return f }
@@ -227,7 +229,17 @@ public final class WikiVault: @unchecked Sendable {
                 let suffix = "/" + t.lowercased()
                 hits = hits.filter { $0.path.lowercased().hasSuffix(suffix) }
             }
-            if let best = hits.filter({ isFile($0) }).min(by: { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }) { return best }
+            hits = hits.filter { isFile($0) }
+            #if os(macOS)
+            // Rank nonlocal notes like the editor and Backlinks in an open folder.
+            if parts.count == 1, hasOpenedRoot, WikiLinks.isNote(t) {
+                let exact = hits.filter { $0.lastPathComponent == n || $0.deletingPathExtension().lastPathComponent == n }
+                let choices = exact.isEmpty ? hits : exact
+                if let i = NoteIndex.shortest(Array(choices.indices), choices.map(\.path)) { return choices[i] }
+                continue
+            }
+            #endif
+            if let best = hits.min(by: { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }) { return best }
         }
         return nil
     }
@@ -364,7 +376,8 @@ public final class WikiVault: @unchecked Sendable {
 
     /// The lines under heading `fragment` (to the next heading of its level
     /// or higher), or the paragraph ending in `^block`; else the whole text
-    /// without its frontmatter.
+    /// without its frontmatter. A heading is ATX (`# Title`) or setext
+    /// (one text line over a line of `=` or `-`).
     public static func section(of text: String, fragment: String?) -> String {
         var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines.removeSubrange(0...end) }
@@ -382,20 +395,47 @@ public final class WikiVault: @unchecked Sendable {
             }
             return block.joined(separator: "\n")
         }
-        func heading(_ l: String) -> (Int, String)? {
-            let t = l.trimmingCharacters(in: .whitespaces)
-            let level = t.prefix(while: { $0 == "#" }).count
-            guard (1...6).contains(level), t.dropFirst(level).first == " " else { return nil }
-            return (level, t.dropFirst(level).trimmingCharacters(in: .whitespaces))
+        // Setext text is one non-blank line: not ATX, not a list item
+        // (`- `, `* `, `+ `, or a digit-dot) and not a `>` quote. The next
+        // line is only `=` (level 1) or only `-` (level 2), at least one
+        // character, with optional trailing spaces.
+        func heading(at i: Int) -> (level: Int, title: String, span: Int)? {
+            let t = lines[i].trimmingCharacters(in: .whitespaces)
+            let marks = t.prefix(while: { $0 == "#" }).count
+            if (1...6).contains(marks), t.dropFirst(marks).first == " " {
+                return (marks, t.dropFirst(marks).trimmingCharacters(in: .whitespaces), 1)
+            }
+            guard !t.isEmpty, i + 1 < lines.count, !excludedSetextText(t), let level = setextLevel(lines[i + 1]) else { return nil }
+            return (level, t, 2)
+        }
+        func excludedSetextText(_ t: String) -> Bool {
+            if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("+ ") || t.hasPrefix(">") { return true }
+            var sawDigit = false
+            for c in t {
+                if c.isASCII, c.isNumber { sawDigit = true; continue }
+                return sawDigit && c == "."
+            }
+            return false
+        }
+        func setextLevel(_ line: String) -> Int? {
+            var core = Substring(line)
+            while core.last == " " { core = core.dropLast() }
+            guard let mark = core.first, mark == "=" || mark == "-", core.allSatisfy({ $0 == mark }) else { return nil }
+            return mark == "=" ? 1 : 2
         }
         let want = fragment.lowercased()
-        guard let k = lines.firstIndex(where: { heading($0).map { $0.1.lowercased() == want } ?? false }), let (level, _) = heading(lines[k]) else {
+        guard let k = lines.indices.first(where: { heading(at: $0)?.title.lowercased() == want }),
+              let found = heading(at: k) else {
             return lines.joined(separator: "\n")
         }
-        var end = k + 1
+        var end = k + found.span
         while end < lines.count {
-            if let (l, _) = heading(lines[end]), l <= level { break }
-            end += 1
+            if let next = heading(at: end) {
+                if next.level <= found.level { break }
+                end += next.span
+            } else {
+                end += 1
+            }
         }
         return lines[k..<end].joined(separator: "\n")
     }

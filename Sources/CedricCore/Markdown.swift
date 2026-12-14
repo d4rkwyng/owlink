@@ -105,8 +105,12 @@ public enum Markdown {
     }
 
     /// A link label as matched: case-folded, inner white space collapsed.
+    /// `en_US_POSIX` keeps the fold locale-independent. `locale: nil` follows
+    /// the current locale, and Turkish maps ASCII I to dotless ı, so `[FILE]`
+    /// would miss `[file]`.
     static func normalizeLabel<S: StringProtocol>(_ label: S) -> String {
-        label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ").lowercased()
+        label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ")
+            .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 }
 
@@ -136,7 +140,9 @@ final class MarkdownRenderer {
     /// Lines past the nesting cap: shown as their text, not parsed further.
     private func flat(_ lines: ArraySlice<String>, attr: String) -> String {
         let text = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
-        return text.isEmpty ? "" : "<p\(attr)>\(escape(text))</p>\n"
+        guard !text.isEmpty else { return "" }
+        let html = escape(text)
+        return "<p\(attr)\(Self.direction(html))>\(html)</p>\n"
     }
 
     /// The four private-use characters this render uses internally (see
@@ -367,8 +373,13 @@ final class MarkdownRenderer {
 
     /// Obsidian `%%comments%%`, inline or across lines, taken out (lines
     /// kept, emptied, so data-line numbers still match the source); not
-    /// inside fenced code or code spans.
+    /// inside fenced code, indented code, or code spans. An open comment
+    /// still reads every following line, indented or not, through its
+    /// closer. Indent matters only while no comment is open. Indented code
+    /// is whatever `renderBlocks` would put in a code block: four columns at
+    /// a block boundary, including after a list or quote marker is removed.
     func stripComments(_ lines: inout [String], from start: Int) {
+        let indented = indentedCodeLines(lines, from: start)
         var fence: String?
         var inComment = false
         for k in start..<lines.count {
@@ -379,6 +390,9 @@ final class MarkdownRenderer {
                     if trimmed.hasPrefix(f), trimmed.drop(while: { $0 == f.first }).allSatisfy(\.isWhitespace) { fence = nil }
                     continue
                 }
+                // %% on this line is text. An indented fence opener is code,
+                // so it must not open a fence the block renderer would not see.
+                if indented[k] { continue }
                 if let f = fenceMarker(trimmed) { fence = f; continue }
             }
             guard inComment || line.contains("%%") else { continue }
@@ -406,6 +420,190 @@ final class MarkdownRenderer {
             chars = []
             lines[k] = out.allSatisfy(\.isWhitespace) && !line.allSatisfy(\.isWhitespace) ? "" : out
         }
+    }
+
+    /// Source lines `renderBlocks` would render as indented code. A line
+    /// counts only at a block boundary (not inside a paragraph, fence, or
+    /// HTML block), after list and quote markers are removed the way the
+    /// renderer removes them. `%%` on those lines is literal text.
+    func indentedCodeLines(_ lines: [String], from start: Int) -> [Bool] {
+        var mask = [Bool](repeating: false, count: lines.count)
+        guard start < lines.count else { return mask }
+        markIndentedCode(Array(lines[start...]), origin: Array(start..<lines.count), depth: 0, into: &mask)
+        return mask
+    }
+
+    /// `depth` matches `nesting` in `renderBlocks`: at `maxNesting` a list
+    /// or quote is not parsed further, so nothing inside it is indented code.
+    func markIndentedCode(_ text: [String], origin: [Int], depth: Int, into mask: inout [Bool]) {
+        let end = text.count
+        var i = 0
+        while i < end {
+            let line = text[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = leadingSpaces(line)
+            if trimmed.isEmpty { i += 1; continue }
+
+            if indent <= 3, let fence = fenceMarker(trimmed) {
+                var j = i + 1
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    if leadingSpaces(text[j]) <= 3, t.hasPrefix(fence), t.allSatisfy({ $0 == fence.first }) { break }
+                    j += 1
+                }
+                i = min(end, j + 1)
+                continue
+            }
+
+            if options.math, indent <= 3, let (_, next) = displayMath(text[...], from: i, end: end) {
+                i = next
+                continue
+            }
+
+            // Same check as `renderBlocks`: four columns, and only when this
+            // line is the start of a block (a paragraph already consumed a
+            // continuation, and a list or quote already took its own lines).
+            if indent >= 4 {
+                var j = i
+                while j < end, leadingSpaces(text[j]) >= 4 || text[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                    if leadingSpaces(text[j]) >= 4, !text[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                        mask[origin[j]] = true
+                    }
+                    j += 1
+                }
+                i = j
+                continue
+            }
+
+            if trimmed.hasPrefix("#") {
+                let level = trimmed.prefix { $0 == "#" }.count
+                let rest = trimmed.dropFirst(level)
+                if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
+                    i += 1
+                    continue
+                }
+            }
+
+            if isThematicBreak(trimmed) { i += 1; continue }
+
+            if trimmed.hasPrefix(">") {
+                var innerText: [String] = []
+                var innerOrigin: [Int] = []
+                var j = i
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    guard t.hasPrefix(">") else { break }
+                    let rest = t.dropFirst()
+                    if rest.first == " " || rest.first == "\t" {
+                        innerText.append(dropColumns(rest, 1, from: leadingSpaces(text[j]) + 1))
+                    } else {
+                        innerText.append(String(rest))
+                    }
+                    innerOrigin.append(origin[j])
+                    j += 1
+                }
+                if depth < Self.maxNesting {
+                    markIndentedCode(innerText, origin: innerOrigin, depth: depth + 1, into: &mask)
+                }
+                i = j
+                continue
+            }
+
+            if let marker = listMarker(line) {
+                i = markListCode(text, origin: origin, from: i, first: marker, depth: depth, into: &mask)
+                continue
+            }
+
+            if indent <= 3, let kind = htmlBlockKind(trimmed) {
+                var j = i
+                if kind <= 5 {
+                    while j < end, !htmlBlockEnds(kind, text[j]) { j += 1 }
+                    j = min(j + 1, end)
+                } else {
+                    while j < end, !text[j].trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+                }
+                i = j
+                continue
+            }
+
+            if trimmed.contains("|"), i + 1 < end, isTableDelimiter(text[i + 1]) {
+                var j = i + 2
+                while j < end {
+                    let t = text[j].trimmingCharacters(in: .whitespaces)
+                    if t.isEmpty || !t.contains("|") { break }
+                    j += 1
+                }
+                i = j
+                continue
+            }
+
+            var j = i + 1
+            while j < end {
+                let t = text[j].trimmingCharacters(in: .whitespaces)
+                if t.isEmpty { break }
+                if !t.isEmpty, t.allSatisfy({ $0 == "=" }) { j += 1; break }
+                if t.count >= 1, t.allSatisfy({ $0 == "-" }), leadingSpaces(text[j]) <= 3 { j += 1; break }
+                if leadingSpaces(text[j]) <= 3,
+                   fenceMarker(t) != nil || t.hasPrefix("#") || t.hasPrefix(">") || isThematicBreak(t) || listMarker(text[j]) != nil
+                    || isHTMLBlockStart(t) {
+                    break
+                }
+                j += 1
+            }
+            i = j
+        }
+    }
+
+    /// Walks one list the way `renderList` does, then looks for indented
+    /// code in each item after the marker's columns are removed.
+    func markListCode(_ text: [String], origin: [Int], from start: Int, first: ListMarker, depth: Int, into mask: inout [Bool]) -> Int {
+        var i = start
+        let end = text.count
+        while i < end, let m = listMarker(text[i]), m.ordered == first.ordered, m.bullet == first.bullet {
+            var itemText = [dropLeading(text[i], m.contentIndent)]
+            var itemOrigin = [origin[i]]
+            var j = i + 1
+            var sawBlank = false
+            while j < end {
+                let l = text[j]
+                if isBlank(l) {
+                    sawBlank = true
+                    itemText.append("")
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                if leadingSpaces(l) >= m.contentIndent {
+                    sawBlank = false
+                    itemText.append(dropColumns(l, m.contentIndent))
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                if sawBlank { break }
+                let t = l.trimmingCharacters(in: .whitespaces)
+                if listMarker(l) == nil, !t.hasPrefix("#"), !t.hasPrefix(">"), fenceMarker(t) == nil {
+                    itemText.append(t)
+                    itemOrigin.append(origin[j])
+                    j += 1
+                    continue
+                }
+                break
+            }
+            while itemText.last == "" {
+                itemText.removeLast()
+                itemOrigin.removeLast()
+            }
+            if depth < Self.maxNesting {
+                markIndentedCode(itemText, origin: itemOrigin, depth: depth + 1, into: &mask)
+            }
+            i = j
+            while i < end, text[i].trimmingCharacters(in: .whitespaces).isEmpty,
+                  i + 1 < end, let next = listMarker(text[i + 1]), next.ordered == first.ordered, next.bullet == first.bullet {
+                i += 1
+            }
+        }
+        return i
     }
 
     /// An Obsidian callout's first line, `[!type]` with an optional `-`
@@ -437,6 +635,28 @@ final class MarkdownRenderer {
     ]
 
     // MARK: Blocks
+
+    /// Hebrew through Arabic Extended-A, Hebrew and Arabic presentation
+    /// forms, Arabic Extended-C and Arabic Mathematical Alphabetic Symbols.
+    /// Only letters count, even in blocks containing digits or noncharacters.
+    private static func isRTLLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10EC0...0x10EFF, 0x1EE00...0x1EEFF:
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+            default: return false
+            }
+        default: return false
+        }
+    }
+
+    /// Decide independently for each block. A letter in a link URL or
+    /// another HTML attribute alone does not set the direction.
+    private static func direction(_ html: String) -> String {
+        guard html.unicodeScalars.contains(where: isRTLLetter) else { return "" }
+        if html.contains("<"), !stripTags(html).unicodeScalars.contains(where: isRTLLetter) { return "" }
+        return " dir=\"auto\""
+    }
 
     /// `firstLine`: the source line of `lines.first` (nil: no data-line).
     /// Each slice line is one source line, so nested blocks know theirs.
@@ -512,7 +732,7 @@ final class MarkdownRenderer {
                         while text.hasSuffix("#") { text.removeLast() }
                     }
                     text = text.trimmingCharacters(in: .whitespaces)
-                    out += "<h\(level)\(attr(i)) id=\"\(uniqueSlug(text))\">\(inline(text))</h\(level)>\n"
+                    out += heading(level, text: text, attr: attr(i))
                     i += 1
                     continue
                 }
@@ -543,7 +763,8 @@ final class MarkdownRenderer {
                     j += 1
                 }
                 if nesting >= Self.maxNesting {
-                    out += "<blockquote\(attr(i))>\n" + flat(inner[...], attr: "") + "</blockquote>\n"
+                    let body = flat(inner[...], attr: "")
+                    out += "<blockquote\(attr(i))\(Self.direction(body))>\n\(body)</blockquote>\n"
                     i = j
                     continue
                 }
@@ -572,9 +793,9 @@ final class MarkdownRenderer {
                     renderBlocks(inner[(inner.startIndex + 1)...], firstLine: srcLine(i).map { $0 + 1 }, into: &out)
                     out += "</div>\n"
                 } else {
-                    out += "<blockquote\(attr(i))>\n"
-                    renderBlocks(inner[...], firstLine: srcLine(i), into: &out)
-                    out += "</blockquote>\n"
+                    var body = ""
+                    renderBlocks(inner[...], firstLine: srcLine(i), into: &body)
+                    out += "<blockquote\(attr(i))\(Self.direction(body))>\n\(body)</blockquote>\n"
                 }
                 i = j
                 continue
@@ -626,12 +847,19 @@ final class MarkdownRenderer {
             }
             if setext > 0 {
                 let text = para.joined(separator: " ")
-                out += "<h\(setext)\(attr(i)) id=\"\(uniqueSlug(text))\">\(inline(text))</h\(setext)>\n"
+                out += heading(setext, text: text, attr: attr(i))
             } else {
-                out += "<p\(attr(i))>\(inlineLines(para))</p>\n"
+                let html = inlineLines(para)
+                out += "<p\(attr(i))\(Self.direction(html))>\(html)</p>\n"
             }
             i = j
         }
+    }
+
+    private func heading(_ level: Int, text: String, attr: String) -> String {
+        let id = uniqueSlug(text)
+        let html = inline(text)
+        return "<h\(level)\(attr) id=\"\(id)\"\(Self.direction(html))>\(html)</h\(level)>\n"
     }
 
     struct ListMarker {
@@ -731,12 +959,12 @@ final class MarkdownRenderer {
             }
             if !loose {
                 // Tight: unwrap the item's paragraphs.
-                inner = inner.replacingOccurrences(of: #"<p( data-line="\d+")?>"#, with: "", options: .regularExpression)
+                inner = inner.replacingOccurrences(of: #"<p( data-line="\d+")?( dir="auto")?>"#, with: "", options: .regularExpression)
                     .replacingOccurrences(of: "</p>\n", with: "\n")
             }
             while inner.hasSuffix("\n") { inner.removeLast() }
             let liAttr = itemLines[k].map { " data-line=\"\($0)\"" } ?? ""
-            out += "<li\(liAttr)>\(checkbox)\(inner)</li>\n"
+            out += "<li\(liAttr)\(Self.direction(inner))>\(checkbox)\(inner)</li>\n"
         }
         out += "</\(tag)>\n"
         return i
@@ -753,11 +981,15 @@ final class MarkdownRenderer {
             default: return nil
             }
         }
+        var tableDir = ""
         func cellTag(_ tag: String, _ k: Int, _ text: String) -> String {
             let a = k < aligns.count ? aligns[k].map { " style=\"text-align:\($0)\"" } ?? "" : ""
-            return "<\(tag)\(a)>\(inline(text))</\(tag)>"
+            let html = inline(text)
+            let dir = Self.direction(html)
+            if !dir.isEmpty { tableDir = dir }
+            return "<\(tag)\(a)\(dir)>\(html)</\(tag)>"
         }
-        out += "<table\(attr)>\n<thead>\n<tr>" + header.enumerated().map { cellTag("th", $0.offset, $0.element) }.joined() + "</tr>\n</thead>\n"
+        let headings = header.enumerated().map { cellTag("th", $0.offset, $0.element) }.joined()
         var i = start + 2
         var rows = ""
         while i < lines.endIndex {
@@ -767,6 +999,7 @@ final class MarkdownRenderer {
             rows += "<tr>" + (0..<header.count).map { cellTag("td", $0, $0 < row.count ? row[$0] : "") }.joined() + "</tr>\n"
             i += 1
         }
+        out += "<table\(attr)\(tableDir)>\n<thead>\n<tr>\(headings)</tr>\n</thead>\n"
         if !rows.isEmpty { out += "<tbody>\n\(rows)</tbody>\n" }
         out += "</table>\n"
         return i
@@ -1989,8 +2222,9 @@ public enum HTMLScrub {
     /// `startTag` (a quote opens a value only right after `=`), or at the
     /// end of the text. Text between tags (`<` not followed by a letter,
     /// end tags, comments) is skipped; a `<` inside a tag's value is part
-    /// of that tag.
-    static func startTags(in html: String) -> [(range: NSRange, name: String)] {
+    /// of that tag. For the preview CSS pass, include each style element's
+    /// raw text so tag-like CSS strings cannot hide the next real tag.
+    static func startTags(in html: String, includingStyleBodies: Bool = false) -> [(range: NSRange, name: String)] {
         let u = Array(html.utf16)
         var out: [(range: NSRange, name: String)] = []
         var i = 0
@@ -2000,7 +2234,11 @@ public enum HTMLScrub {
             var j = i + 2
             while j < u.count, case let c = u[j], !isHTMLSpace(c), c != 0x2F, c != 0x3E { j += 1 }
             let name = asciiLowercased(String(decoding: u[(i + 1)..<j], as: UTF16.self))
-            let end = startTag(u, attributesFrom: j, named: nil).end
+            var end = startTag(u, attributesFrom: j, named: nil).end
+            if includingStyleBodies, name == "style" {
+                let rest = NSRange(location: end, length: u.count - end)
+                end = styleEnd.firstMatch(in: html, range: rest)?.range.location ?? u.count
+            }
             out.append((NSRange(location: i, length: end - i), name))
             i = end
         }
@@ -2177,7 +2415,23 @@ public enum HTMLScrub {
             last = NSMaxRange(m.range)
         }
         out += ns.substring(from: last)
-        return removeRemoteCSS(noFetchingRel(out), with: "none")
+        return scrubPreviewCSS(noFetchingRel(out))
+    }
+
+    private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
+
+    /// Scrub tag attributes (including SVG) and style bodies, leaving
+    /// visible text such as code samples alone.
+    private static func scrubPreviewCSS(_ html: String) -> String {
+        let ns = html as NSString
+        guard remoteCSSStarts.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) != nil else { return html }
+        var out = "", last = 0
+        for (range, _) in startTags(in: html, includingStyleBodies: true) {
+            out += ns.substring(with: NSRange(location: last, length: range.location - last))
+            out += removeRemoteCSS(ns.substring(with: range), with: "none")
+            last = NSMaxRange(range)
+        }
+        return out + ns.substring(from: last)
     }
 
     /// Every start tag with the `fetchingRel` keywords taken out of its

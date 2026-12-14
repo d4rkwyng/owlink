@@ -104,6 +104,64 @@ import Testing
         #expect(!fm.fileExists(atPath: p))
     }
 
+    // MARK: astra-596: a read error is not an empty text
+
+    private struct ReadError: Error {}
+
+    /// FIX: the read fails (an I/O error) on a file that holds text: no data, flagged, and the file is still there.
+    @Test func aReadErrorIsNotEmptyDataAndKeepsTheFile() throws {
+        let d = try dirs(); defer { cleanup(d) }
+        let p = d.temp + "/cedric-stdin.Er0r11"
+        try "the only copy\n".write(toFile: p, atomically: false, encoding: .utf8)
+        let h = try #require(CLIHandoff.inspect(p, kind: .stdin, tempDirs: [d.temp], read: true, reader: { _ in throw ReadError() }))
+        #expect(h.data == nil, "no bytes were read, so none are claimed")
+        #expect(h.readFailed)
+        #expect(fm.fileExists(atPath: p), "the temp file is the only copy")
+        #expect(CLIHandoff.takeAuth(p, tempDirs: [d.temp]) == nil, "not the auth kind; nothing taken")
+        #expect(fm.fileExists(atPath: p))
+    }
+
+    /// FIX: fewer bytes than the file's size is a failed read too, not a shorter text.
+    @Test func aShortReadIsAFailedRead() throws {
+        let d = try dirs(); defer { cleanup(d) }
+        let p = d.temp + "/cedric-stdin.Sh0rt1"
+        try "0123456789".write(toFile: p, atomically: false, encoding: .utf8)
+        let h = try #require(CLIHandoff.inspect(p, kind: .stdin, tempDirs: [d.temp], read: true, reader: { _ in Data("0123".utf8) }))
+        #expect(h.data == nil)
+        #expect(h.readFailed)
+        #expect(fm.fileExists(atPath: p))
+    }
+
+    /// FIX: a reader that returns nothing (nil) for a nonempty file is a failed read.
+    @Test func anEmptyReadOfANonemptyFileIsAFailedRead() throws {
+        let d = try dirs(); defer { cleanup(d) }
+        let p = d.temp + "/cedric-stdin.N1l111"
+        try "text".write(toFile: p, atomically: false, encoding: .utf8)
+        let h = try #require(CLIHandoff.inspect(p, kind: .stdin, tempDirs: [d.temp], read: true, reader: { _ in nil }))
+        #expect(h.data == nil)
+        #expect(h.readFailed)
+    }
+
+    /// GUARD: a truly empty file reads as empty data, not as a failure.
+    @Test func anEmptyFileIsEmptyData() throws {
+        let d = try dirs(); defer { cleanup(d) }
+        let p = d.temp + "/cedric-stdin.Empty1"
+        try "".write(toFile: p, atomically: false, encoding: .utf8)
+        let h = try #require(CLIHandoff.inspect(p, kind: .stdin, tempDirs: [d.temp], read: true))
+        #expect(h.data == Data())
+        #expect(!h.readFailed)
+    }
+
+    /// GUARD: a good read is whole and not flagged.
+    @Test func aGoodReadIsNotFlagged() throws {
+        let d = try dirs(); defer { cleanup(d) }
+        let p = d.temp + "/cedric-stdin.G00d11"
+        try "whole text".write(toFile: p, atomically: false, encoding: .utf8)
+        let h = try #require(CLIHandoff.inspect(p, kind: .stdin, tempDirs: [d.temp], read: true))
+        #expect(h.data == Data("whole text".utf8))
+        #expect(!h.readFailed)
+    }
+
     @Test func aFileSwappedAfterTheCheckIsNotDeleted() throws {
         let d = try dirs(); defer { cleanup(d) }
         let p = d.temp + "/cedric-wait.Swap00"

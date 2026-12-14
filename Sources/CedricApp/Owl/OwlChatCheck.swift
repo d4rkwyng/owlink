@@ -369,8 +369,8 @@ enum OwlChatCheck {
         waitDone(chat) { _ in
             let o = chat.lastOutcome
             check(chat.lastUsedTools, "tools on for the fake engine (CEDRIC_OWL_TOOLS=1)")
-            check((o?.toolCalls ?? 0) >= 2, "the model used tools (\(o?.toolCalls ?? 0) calls: get_lines, propose_edit)")
-            check(chat.transcriptText.contains("Looked at lines"), "the transcript shows what Cedric looked at")
+            check((o?.toolCalls ?? 0) >= 2, "the model used tools (\(o?.toolCalls ?? 0) calls: get_selection, propose_edit)")
+            check(chat.transcriptText.contains("Looked at the selection"), "the transcript shows what Cedric looked at")
             check(o?.proposal?.anchor == .text && chat.cards.count == 1 && !chat.cardsScroll.isHidden, "propose_edit (find/replace) became a diff card")
             check(chat.isProposalCurrent && chat.cards.first?.applyButton.isEnabled == true, "Apply is enabled while the text is unchanged")
             // The app, not the model, says it isn't done yet.
@@ -431,8 +431,9 @@ enum OwlChatCheck {
                     let before = tab.text
                     let ok = chat.applyProposal(nil)
                     check(!ok && tab.text == before, "Apply refuses a stale proposal")
-                    check(chat.cards.first?.askAgainButton.isHidden == false && chat.cards.first?.staleLabel.stringValue == OwlEditCard.staleText,
-                          "the card says it changed and offers Ask Again")
+                    check(chat.cards.first?.askAgainButton.isHidden == false, "the stale card offers Ask Again")
+                    // A proposal of a selection Ask says so in its own words (astra-786), else the generic ones.
+                    check(chat.cards.first?.staleLabel.stringValue == p.staleText, "the card says it changed (\(p.staleText))")
                     OwlCheck.snapshot(chat.panel, "\(out)/chat-3-stale.png") {
                         chat.discardProposal(nil)
                         cancel(tab, chat, out: out)

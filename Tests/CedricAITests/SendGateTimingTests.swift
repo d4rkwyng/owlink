@@ -86,6 +86,58 @@ import CedricCore
         #expect(posts(server) == 1)
     }
 
+    // MARK: astra-805: Quiet that begins and ends during the name lookup
+
+    /// The Quiet epoch: how many times Quiet has begun.
+    private final class Epoch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var value: Int { lock.withLock { n } }
+        func quietBegan() { lock.withLock { n += 1 } }
+    }
+
+    /// An automatic request as OwlScheduler.start installs it: the gate, and the epoch it began in.
+    private func automatic<T>(_ epoch: Epoch, _ body: () async throws -> T) async rethrows -> T {
+        let began = epoch.value
+        return try await SendGate.$current.withValue(SendGate.Check { true }) {
+            try await SendGate.$sameQuiet.withValue(SendGate.Check { epoch.value == began }) { try await body() }
+        }
+    }
+
+    @Test func hintPostIsNotSentWhenQuietBeganAndEndedDuringTheNameLookup() async {
+        let server = StubServer()
+        server.json("/v1/chat/completions", chatCompletion("{}"))
+        let epoch = Epoch()
+        // Quiet begins during the lookup and ends again, so the plain gate says yes once more.
+        let c = client(server, duringLookup: { epoch.quietBegan() })
+        _ = try? await automatic(epoch) {
+            try await c.chat(model: "m", messages: messages, maxTokens: 10, jsonSchema: schema)
+        }
+        #expect(posts(server) == 0, "Quiet began and ended during the lookup, yet \(posts(server)) POST(s) went out")
+    }
+
+    @Test func streamedPostIsNotSentWhenQuietBeganAndEndedDuringTheNameLookup() async {
+        let server = StubServer()
+        server.json("/v1/chat/completions", chatCompletion("{}"))
+        let epoch = Epoch()
+        let c = client(server, duringLookup: { epoch.quietBegan() })
+        _ = try? await automatic(epoch) {
+            try await c.chatStream(model: "m", messages: [["role": "user", "content": "prose"]], tools: nil, maxTokens: 10) { _ in }
+        }
+        #expect(posts(server) == 0, "Quiet began and ended during the lookup, yet \(posts(server)) POST(s) went out")
+    }
+
+    @Test func guardNoQuietMeansExactlyOnePost() async throws {
+        let server = StubServer()
+        server.json("/v1/chat/completions", chatCompletion("{}"))
+        let epoch = Epoch()
+        let c = client(server)
+        _ = try await automatic(epoch) {
+            try await c.chat(model: "m", messages: messages, maxTokens: 10, jsonSchema: schema)
+        }
+        #expect(posts(server) == 1)
+    }
+
     // MARK: astra-293: the HTTP 400 retry asks again
 
     @Test func retryAfter400IsNotSentWhenTheGateClosedAfterTheFirstPost() async {

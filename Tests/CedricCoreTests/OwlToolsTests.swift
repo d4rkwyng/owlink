@@ -49,6 +49,16 @@ import Testing
         #expect(!OwlTools.run(call("search_document", ["query": .string(String(repeating: "a", count: 300))]), on: snap()).ok)
     }
 
+    @Test func searchRegexAnchorsMatchEachLine() {
+        // `^` and `$` anchor each line, so a hit in the middle is listed too.
+        let text = "also import\nimport Foundation\nmiddle end\nimport Swift\nend of story"
+        let s = OwlDocumentSnapshot(text: text, generation: 3, selection: NSRange(location: 0, length: 0), fileName: "notes.md", language: "markdown")
+        let starts = OwlTools.run(call("search_document", ["query": .string("^import"), "regex": .bool(true)]), on: s)
+        #expect(starts.ok && starts.text == "2| import Foundation\n4| import Swift")
+        let ends = OwlTools.run(call("search_document", ["query": .string("end$"), "regex": .bool(true)]), on: s)
+        #expect(ends.ok && ends.text == "3| middle end")
+    }
+
     @Test func outlineStatsAndSelection() {
         #expect(OwlTools.run(call("get_outline"), on: snap()).text == "1| # Title\n5| ## Usage\n307| ## End")
         let stats = OwlTools.run(call("document_stats"), on: snap()).text

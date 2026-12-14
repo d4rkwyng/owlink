@@ -25,6 +25,9 @@ final class AskCedricModel: ObservableObject {
         var role: OwlChatEntry.Role
         var text: String
         var cards: [Card] = []
+        /// Where this question or answer was sent (`OwlChatDestination`); the history sent with a later request has
+        /// only the entries asked at that request's destination.
+        var destination: String?
     }
 
     /// The live document, for Apply / Skip. Tools still read the snapshot
@@ -90,6 +93,8 @@ final class AskCedricModel: ObservableObject {
     private var afterCapConfirmation: (() -> Void)?
     private var recheck: Task<Void, Never>?
     private var scopeRefresh: Task<Void, Never>?
+    /// How many times the buffer was replaced (`documentReplaced`): an Ask that began before one drops its proposals.
+    private var bufferReplacements = 0
     private var lastQuestion = ""
     private var lastAction: OwlQuickAction?
     private var lastInlineSelection: (range: NSRange, text: String)?
@@ -155,8 +160,32 @@ final class AskCedricModel: ObservableObject {
                                   builtInInstalled: !BuiltInEngine().installedModels.isEmpty)
     }
 
+    /// Adds a question or an answer tagged with where it goes. A question that follows one asked elsewhere gets a note
+    /// first: the earlier conversation stays visible but is not sent.
+    private func addTagged(_ entry: Entry) {
+        var entry = entry
+        if entry.destination == nil { entry.destination = OwlChatDestination.appendTag(role: entry.role, current: nil) }
+        // The settings are read only to word the note, and only when an earlier question was asked somewhere.
+        if entry.role == .user,
+           let previous = entries.last(where: { $0.role == .user || $0.role == .owl }),
+           let prior = previous.destination, prior != OwlChatDestination.pending,
+           let current = settingsProvider().map(OwlChatDestination.of),
+           let note = OwlChatDestination.dividerNote(previous: prior, current: current) {
+            entries.append(Entry(role: .note, text: note))
+        }
+        entries.append(entry)
+    }
+
+    /// The engine that answers is known only now: its destination is the one the pending question and answer carry
+    /// (`OwlChatDestination.retagTrailing`, as on the Mac).
+    private func retagPending(_ destination: String) {
+        let mapped = entries.map { OwlChatEntry(role: $0.role, text: "", destination: $0.destination) }
+        let tagged = OwlChatDestination.retagTrailing(mapped, to: destination)
+        for i in entries.indices { entries[i].destination = tagged[i].destination }
+    }
+
     private var history: [OwlChatEntry] {
-        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text) }
+        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination) }
     }
 
     func refreshScope() {
@@ -232,9 +261,16 @@ final class AskCedricModel: ObservableObject {
         if action == nil, inlineSelection == nil, OwlSpellingIntent.isSpellingRequest(q) {
             abandonRunning()
             question = ""
-            entries.append(Entry(role: .user, text: q))
+            addTagged(Entry(role: .user, text: q))
             let note = routeSpelling() == .opened ? Self.spellingRoutedNote : OwlSpellingIntent.notCheckedNote
             entries.append(Entry(role: .note, text: note))
+            return
+        }
+        // The scope on screen is Selection but nothing is selected any more: never widen to the whole
+        // document unasked (astra-228, as on the Mac). The chip is brought up to date, nothing is sent.
+        if inlineSelection == nil, scope == .selection, !makeSnapshot().hasSelection {
+            entries.append(Entry(role: .note, text: String(localized: "The selection was cleared, so nothing was sent. Select the text again, or ask again to use the whole document.")))
+            refreshScope()
             return
         }
         guard confirmedCap({ [weak self] in self?.ask(q, action: action, inlineSelection: inlineSelection) }) else { return }
@@ -252,7 +288,7 @@ final class AskCedricModel: ObservableObject {
         refreshScope(snap)
         let scope: OwlChatScope = inlineSelection == nil ? self.scope : .selection
         let history = self.history
-        entries.append(Entry(role: .user, text: shown))
+        addTagged(Entry(role: .user, text: shown))
         begin(q, action: action, snapshot: snap, scope: scope, history: history, inlineSelection: inlineSelection)
     }
 
@@ -271,7 +307,7 @@ final class AskCedricModel: ObservableObject {
         let question = String(localized: "Check this script for risks.")
         // The question is shown once; the model's history is what came before.
         let history = self.history
-        entries.append(Entry(role: .user, text: question))
+        addTagged(Entry(role: .user, text: question))
         self.question = ""
         running = true
         lastQuestion = question
@@ -296,19 +332,22 @@ final class AskCedricModel: ObservableObject {
             self.lastScanTruncated = report.truncated
             let summary = ScriptSafety.summary(report)
             self.entries.append(Entry(role: .scan, text: summary))
+            // The gate's baseline is read BEFORE the engine is made and handed to `begin` with it (making it waits on the
+            // server): a server saved meanwhile must be seen by the gate, not become its baseline.
             var engine: (any OwlChatEngine)?
-            if let s = self.settingsProvider() { engine = await self.makeEngine(s) }
+            let started = self.settingsProvider()
+            if let started { engine = await self.makeEngine(started) }
             guard self.scriptCheckGeneration == generation else { return }
             if Task.isCancelled { self.stopScriptCheck(); return }
             self.scriptCheckPending = false
-            if let engine {
+            if let engine, let started {
                 self.unavailable = nil
                 self.rememberEngine(engine)
                 self.selectScope(.wholeDocument)
                 let scan = ScanRequest(summary: report.findings.isEmpty && !report.truncated ? nil : summary,
                                        hasHigh: report.hasHigh, truncated: report.truncated)
                 self.begin(question, action: .scriptSafety, snapshot: snap, scope: .wholeDocument, history: history,
-                           inlineSelection: nil, scan: scan, engine: engine)
+                           inlineSelection: nil, scan: scan, made: (engine, started))
                 return
             }
             var note = String(localized: "No AI engine is set up, so this is the offline scan only: it flags risky patterns, it can’t prove a script is harmless.")
@@ -384,12 +423,13 @@ final class AskCedricModel: ObservableObject {
     }
 
     /// The answer: an empty Cedric entry, then the engine's reply into it.
-    /// `engine` is one already made (the script check); `scan` the check's findings.
+    /// `made` is an engine already made (the script check) with the settings read before it was made, the gate's
+    /// baseline; `scan` the check's findings.
     private func begin(_ q: String, action: OwlQuickAction?, snapshot snap: OwlDocumentSnapshot, scope: OwlChatScope,
                        history: [OwlChatEntry], inlineSelection: NSRange?, scan: ScanRequest? = nil,
-                       engine madeEngine: (any OwlChatEngine)? = nil) {
+                       made madeEngine: (engine: any OwlChatEngine, started: LocalAISettings)? = nil) {
         let answer = Entry(role: .owl, text: "")
-        entries.append(answer)
+        addTagged(answer)
         question = ""
         running = true
         // A script check already counted this request (its scan ran first).
@@ -405,6 +445,7 @@ final class AskCedricModel: ObservableObject {
         verdictStream = nil
         streamedRenders = []
         let prose = self.prose
+        let startReplacements = bufferReplacements
         // The user asked: this request may load the built-in model
         // (BuiltInLoadIntent, 0.5.3). The task and all it starts inherit it.
         task = BuiltInLoad.$intent.withValue(.userAsked) { Task { [weak self] in
@@ -420,8 +461,11 @@ final class AskCedricModel: ObservableObject {
                     self.refreshScope()
                 }
             }
-            var made = madeEngine
-            if made == nil, let s = self.settingsProvider() { made = await self.makeEngine(s) }
+            var made = madeEngine?.engine
+            // The gate's baseline is what was read BEFORE the engine was made (making it waits on the server): the script
+            // check's own read, else one read here.
+            let startedWith = madeEngine.map { $0.started } ?? self.settingsProvider()
+            if made == nil, let s = startedWith { made = await self.makeEngine(s) }
             // Abandoned for a newer question while the engine was made.
             guard self.requestID == id else { return }
             guard let engine = made else {
@@ -429,6 +473,7 @@ final class AskCedricModel: ObservableObject {
                 return
             }
             self.rememberEngine(engine)
+            self.retagPending(engine.destination)
             let tools = self.gate.allowsTools(engine.scoreKey)
             if inlineSelection != nil, action == .rewrite, !tools {
                 self.finish(error: String(localized: "This model is not enabled for proposed edits."))
@@ -458,6 +503,7 @@ final class AskCedricModel: ObservableObject {
                                      scanHasHigh: scan?.hasHigh ?? false, scanTruncated: scan?.truncated ?? false)
                 if action == .scriptSafety { req.scanFindings = self.lastScan }
             }
+            req.askGate = self.askGate(startedWith: startedWith)
             if await self.runChunkedReview(req, engine: engine, request: id) { return }
             guard self.requestID == id else { return }
             if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
@@ -471,13 +517,27 @@ final class AskCedricModel: ObservableObject {
                 }
                 try? await Task.sleep(for: .milliseconds(50))   // let queued text land first
                 guard self.requestID == id else { return }
-                self.publish(answer: outcome.answer, proposals: outcome.proposals, into: answerID)
+                let keep = OwlBufferReplacement.proposalsSurvive(startGeneration: startReplacements,
+                                                                 currentGeneration: self.bufferReplacements)
+                self.publish(answer: outcome.answer, proposals: keep ? outcome.proposals : [], into: answerID)
+                if !keep, !outcome.proposals.isEmpty { self.entries.append(Entry(role: .note, text: OwlBufferReplacement.droppedNote)) }
             } catch is CancellationError {
                 if self.requestID == id { self.finish(error: String(localized: "Stopped.")) }
+            } catch let stopped as OwlAskStopped {
+                if self.requestID == id { self.finish(error: stopped.reason) }
             } catch {
                 if self.requestID == id { self.finish(error: AIStatus.describe(error)) }
             }
         } }
+    }
+
+    /// Asked before every POST of this turn (astra-833): the AI still on, and the saved server still the one the turn began with.
+    /// The settings are re-read each time (as `EditorOwl.automaticAllowed` does before an automatic send).
+    private func askGate(startedWith started: LocalAISettings?) -> OwlAskTurnGate? {
+        guard let started else { return nil }
+        nonisolated(unsafe) let provider = settingsProvider
+        return OwlAskTurnGate.forAsk(started: started, askAllowed: { true }, current: { provider() },
+                                 hasConsent: { LocalAISettings.hasServerConsent(for: $0, in: .standard) })
     }
 
     /// The answer and its cards, into the request's own entry. While there
@@ -611,6 +671,7 @@ final class AskCedricModel: ObservableObject {
 
     /// The buffer was replaced (a reload). The proposals were for the previous text.
     func documentReplaced() {
+        bufferReplacements += 1
         recheck?.cancel()
         var list = entries
         var changed = false
@@ -793,9 +854,13 @@ struct AskCedricView: View {
         .background(c.background.ignoresSafeArea())
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
         .environment(\.openURL, OpenURLAction { [onJumpToLine] url in
-            guard let line = LineCitations.line(from: url) else { return .systemAction }
-            onJumpToLine?(line)
-            return .handled
+            switch LineCitations.decision(for: url) {
+            case .jumpToLine(let line):
+                onJumpToLine?(line)
+                return .handled
+            case .discard:
+                return .discarded
+            }
         })
         .presentationBackground(c.background)
         .onReceive(NotificationCenter.default.publisher(for: AppSettings.changed)) { _ in theme = AppSettings.theme }
@@ -1176,7 +1241,7 @@ struct AskEditCard: View {
                     .accessibilityIdentifier("ask.showAll")
             }
             if case .stale = card.state {
-                Text(String(localized: "Text changed or isn’t unique; ask again.")).font(.footnote).foregroundStyle(.orange)
+                Text(card.proposal.staleText).font(.footnote).foregroundStyle(.orange)
                 Button(String(localized: "Ask Again"), action: askAgain).font(.footnote)
             } else if case .readOnly = card.state {
                 Text(String(localized: "This document is read-only, so the change can’t be applied.")).font(.footnote).foregroundStyle(.orange)

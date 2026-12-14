@@ -248,7 +248,8 @@ import CedricCore
         func quietHour() { send.setQuiet(until: Date().addingTimeInterval(3600)) }
         /// Advance the fake clock once a timer is waiting on it.
         func advance(_ dt: TimeInterval) async {
-            _ = await eventually { clock.pendingSleepers >= 1 }
+            // Best-effort: some tests (Quiet) never get a timer, so a timeout here is a normal outcome. Window kept at its old 8 s.
+            _ = await eventually(seconds: 8, record: false) { clock.pendingSleepers >= 1 }
             clock.advance(dt)
             await Task.yield()
         }

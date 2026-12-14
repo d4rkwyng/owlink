@@ -76,9 +76,11 @@ public enum TextTools {
         case .sortDescending: return mapLines(text) { $0.sorted { $0.compare($1, options: [.caseInsensitive, .numeric]) == .orderedDescending } }
         case .sortNumeric: return mapLines(text, sortNumeric)
         case .removeDuplicateLines:
+            // String equality is canonical equivalence, so an NFC line and
+            // its NFD spelling would count as one. Dedup on the exact scalars.
             return mapLines(text) { lines in
-                var seen = Set<String>()
-                return lines.filter { seen.insert($0).inserted }
+                var seen = Set<[Unicode.Scalar]>()
+                return lines.filter { seen.insert(Array($0.unicodeScalars)).inserted }
             }
         case .trimTrailingWhitespace:
             return mapLines(text) { $0.map(trimTrailing) }
@@ -133,6 +135,9 @@ public enum TextTools {
     }
 
     /// The number a line starts with (after leading whitespace), if any.
+    /// An exponent counts only when e or E is followed by an optional sign
+    /// and at least one digit (`1e3` is 1000). Without that digit the letter
+    /// stays out (`1 elephant`, `2e`, and `2e+` stay 1, 2, and 2).
     static func leadingNumber(_ s: String) -> Double? {
         let t = s.drop { $0 == " " || $0 == "\t" }
         var end = t.startIndex
@@ -144,15 +149,85 @@ public enum TextTools {
             end = t.index(after: end)
         }
         guard seenDigit else { return nil }
+        if end < t.endIndex, t[end] == "e" || t[end] == "E" {
+            var exp = t.index(after: end)
+            if exp < t.endIndex, t[exp] == "+" || t[exp] == "-" { exp = t.index(after: exp) }
+            let digits = exp
+            while exp < t.endIndex, t[exp].isASCII, t[exp].isNumber { exp = t.index(after: exp) }
+            if exp > digits { end = exp }
+        }
         return Double(t[t.startIndex..<end].filter { $0 != "," && $0 != "_" })
     }
 
+    /// Digits of a plain leading integer, leading zeros removed. Empty
+    /// `digits` is zero; its sign is ignored so "-0" ties with "0".
+    private struct PlainInteger {
+        var negative: Bool
+        var digits: String
+    }
+
+    /// Optional sign, then digits with "," or "_" separators, and no ".".
+    /// `nil` when the leading number is missing, has a decimal point, or
+    /// has an exponent `leadingNumber` would consume (e or E, an optional
+    /// sign, and digits), so those lines keep Double order.
+    private static func plainInteger(_ s: String) -> PlainInteger? {
+        let t = s.drop { $0 == " " || $0 == "\t" }
+        var i = t.startIndex
+        var negative = false
+        if i < t.endIndex, t[i] == "-" || t[i] == "+" {
+            negative = t[i] == "-"
+            i = t.index(after: i)
+        }
+        let start = i
+        var seenDigit = false
+        while i < t.endIndex {
+            let c = t[i]
+            if c.isASCII, c.isNumber { seenDigit = true }
+            else if c == "," || c == "_" { }
+            else { break }
+            i = t.index(after: i)
+        }
+        guard seenDigit else { return nil }
+        if i < t.endIndex, t[i] == "." { return nil }
+        // Same exponent grammar as leadingNumber: e/E, optional sign, digits.
+        if i < t.endIndex, t[i] == "e" || t[i] == "E" {
+            var exp = t.index(after: i)
+            if exp < t.endIndex, t[exp] == "+" || t[exp] == "-" { exp = t.index(after: exp) }
+            let expDigits = exp
+            while exp < t.endIndex, t[exp].isASCII, t[exp].isNumber { exp = t.index(after: exp) }
+            if exp > expDigits { return nil }
+        }
+        let digits = t[start..<i].filter { $0 != "," && $0 != "_" }.drop { $0 == "0" }
+        return PlainInteger(negative: negative, digits: String(digits))
+    }
+
+    /// `true` when `a` is strictly less than `b`. `nil` when they are equal.
+    private static func plainIntegerLess(_ a: PlainInteger, _ b: PlainInteger) -> Bool? {
+        if a.digits.isEmpty && b.digits.isEmpty { return nil }
+        if a.negative != b.negative { return a.negative }
+        if a.digits.count != b.digits.count {
+            let aShorter = a.digits.count < b.digits.count
+            return a.negative ? !aShorter : aShorter
+        }
+        if a.digits == b.digits { return nil }
+        let aLexLess = a.digits < b.digits
+        return a.negative ? !aLexLess : aLexLess
+    }
+
     /// Lines with a leading number first, by value; then the rest, as they were.
+    /// Two plain integers compare by sign, then by digit length, then
+    /// lexicographically, so a value past 2^53 does not collapse to a Double.
+    /// A decimal, an exponent, or an integer next to either, still uses Double.
     static func sortNumeric(_ lines: [String]) -> [String] {
-        let keyed = lines.enumerated().map { ($0.offset, $0.element, leadingNumber($0.element)) }
+        let keyed = lines.enumerated().map { ($0.offset, $0.element, leadingNumber($0.element), plainInteger($0.element)) }
         return keyed.sorted { a, b in
             switch (a.2, b.2) {
-            case let (x?, y?): return x != y ? x < y : a.0 < b.0
+            case let (x?, y?):
+                if let ia = a.3, let ib = b.3 {
+                    if let less = plainIntegerLess(ia, ib) { return less }
+                    return a.0 < b.0
+                }
+                return x != y ? x < y : a.0 < b.0
             case (.some, .none): return true
             case (.none, .some): return false
             case (.none, .none): return a.0 < b.0
@@ -162,13 +237,22 @@ public enum TextTools {
 
     /// First letter of every word upper case, the rest lower case; an
     /// apostrophe inside a word ("don't") doesn't start a new word.
+    /// Capital sigma that isn't the first letter, at the end of the word,
+    /// is final sigma (U+03C2). `Character.lowercased()` always writes
+    /// medial sigma (U+03C3).
     static func titleCase(_ s: String) -> String {
         var out = ""
         out.reserveCapacity(s.utf8.count)
         var inWord = false
-        for ch in s {
+        var i = s.startIndex
+        while i < s.endIndex {
+            let ch = s[i]
             if ch.isLetter || ch.isNumber {
-                out += inWord ? ch.lowercased() : ch.uppercased()
+                if inWord, ch == "\u{03A3}", !wordContinues(s, after: i) {
+                    out.append("\u{03C2}")
+                } else {
+                    out += inWord ? ch.lowercased() : ch.uppercased()
+                }
                 inWord = true
             } else if (ch == "'" || ch == "’") && inWord {
                 out.append(ch)
@@ -176,8 +260,18 @@ public enum TextTools {
                 out.append(ch)
                 inWord = false
             }
+            i = s.index(after: i)
         }
         return out
+    }
+
+    /// A letter, a number, or an apostrophe that keeps the same word going
+    /// follows `i`.
+    private static func wordContinues(_ s: String, after i: String.Index) -> Bool {
+        let j = s.index(after: i)
+        guard j < s.endIndex else { return false }
+        let next = s[j]
+        return next.isLetter || next.isNumber || next == "'" || next == "’"
     }
 
     static func xmlPretty(_ text: String) throws -> String {

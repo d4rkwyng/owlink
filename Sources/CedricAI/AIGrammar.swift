@@ -25,7 +25,8 @@ public enum AIGrammar {
     /// `sendAllowed` (automatic passes only; nil for one the user asked for):
     /// asked right before the request goes out, and a no sends nothing.
     public static func check(_ text: String, engine: any OwlChatEngine,
-                             sendAllowed: (@Sendable () -> Bool)? = nil) async throws -> [GrammarResult] {
+                             sendAllowed: (@Sendable () -> Bool)? = nil,
+                             consent: SendGate.Consent? = nil) async throws -> [GrammarResult] {
         let bounded = HintPrompt.capped(text)
         let ns = bounded as NSString
         var capped = bounded
@@ -35,12 +36,15 @@ public enum AIGrammar {
             capped = ns.substring(to: n)
         }
         if let allowed = sendAllowed, !allowed() { return [] }
+        // An automatic pass: the server this engine POSTs to must be one the user confirmed, read from the consent record now
+        // (not from a flag): the saved address may have moved since the pass began. The client asks again right before the POST.
+        if let consent, let url = engine.serverBaseURL, !consent.ask(url) { return [] }
         // The client asks the same gate again after its name lookup, right before the POST (and before a retry).
         let check = sendAllowed.map { SendGate.Check($0) }
         let wire = messages(text: capped, model: engine.scoreKey, server: engine.usesServer)
-        let turn = try await SendGate.$current.withValue(check) {
+        let turn = try await SendGate.$consent.withValue(consent) { try await SendGate.$current.withValue(check) {
             try await engine.turn(wire, tools: [], toolbox: nil, maxTokens: 500) { _ in }
-        }
+        } }
         guard case .answer(let raw) = turn else { return [] }
         return parse(raw, text: capped as NSString)
     }
@@ -53,20 +57,29 @@ public enum AIGrammar {
               case .array(let list)? = OwlJSON.parse(String(trimmed[start...end]))?["issues"] else { return [] }
         var out: [GrammarResult] = []
         var used: [NSRange] = []
+        let byFind = Dictionary(grouping: list) { $0["find"]?.string ?? "" }
         for item in list where out.count < maxIssues {
             guard let find = item["find"]?.string, let rep = item["replacement"]?.string else { continue }
             let why = item["why"]?.string ?? ""
             guard verify(find: find, replacement: rep) else { continue }
-            // First occurrence not already taken, on word boundaries.
+            // Count all whole-word matches before excluding earlier edits.
+            // Identical reports can cover every occurrence without guessing.
+            let reports = byFind[find] ?? []
             var search = NSRange(location: 0, length: text.length)
-            var found: NSRange?
-            while search.length > 0 {
+            var matches: [NSRange] = []
+            while search.length > 0, matches.count <= reports.count {
                 let r = text.range(of: find, options: [], range: search)
                 guard r.location != NSNotFound else { break }
-                if !used.contains(where: { NSIntersectionRange($0, r).length > 0 }), isWordBounded(r, in: text) { found = r; break }
-                search = NSRange(location: NSMaxRange(r), length: text.length - NSMaxRange(r))
+                if isWordBounded(r, in: text) { matches.append(r) }
+                let next = r.location + 1  // Include overlapping phrases.
+                search = NSRange(location: next, length: text.length - next)
             }
-            guard let r = found else { continue }
+            if matches.count > 1 {
+                guard matches.count == reports.count, reports.allSatisfy({ $0 == item }) else { continue }
+            }
+            guard let r = matches.first(where: { match in
+                !used.contains { NSIntersectionRange($0, match).length > 0 }
+            }) else { continue }
             used.append(r)
             let sentence = text.paragraphRange(for: r)
             out.append(GrammarResult(sentence: sentence, details: [GrammarDetail(

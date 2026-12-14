@@ -49,21 +49,20 @@ import Testing
         let readerDone = Box(false)
         let events = Box<[FileTail.Event]>([])
         let tail = FileTail(url: url, offset: 4, callbackQueue: DispatchQueue(label: "t590")) { events.value.append($0) }
-        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 5); readerDone.value = true }
+        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 30); readerDone.value = true }
         tail.start()
         Thread.sleep(forTimeInterval: 0.1)
         // Truncated: the next check is a reset, whose read is slow.
         try "".write(to: url, atomically: false, encoding: .utf8)
         tail.poll()
-        #expect(entered.wait(timeout: .now() + 2) == .success, "the reset read started")
+        Waits.signal(entered, "the reset read started", observed: { "readerDone=\(readerDone.value) events=\(events.value)" })
         let t0 = Date()
         tail.stop()
         let took = Date().timeIntervalSince(t0)
         #expect(!readerDone.value, "stop() returned only after the blocked reset read finished")
         #expect(took < 2, "blow-up guard: stop() took \(took) s")
         release.signal()
-        for _ in 0..<100 where !readerDone.value { Thread.sleep(forTimeInterval: 0.02) }
-        #expect(readerDone.value, "the reader was released")
+        Waits.poll("the reader was released", observed: { "readerDone=\(readerDone.value)" }) { readerDone.value }
         Thread.sleep(forTimeInterval: 0.2)
         #expect(events.value.isEmpty, "the reset read finished after Stop shows nothing")
         #expect(!tail.isWatching)
@@ -83,7 +82,7 @@ import Testing
         // write(atomically: false) truncates, then writes. The tail can see the empty file
         // first (reset("")) and then "x\n" as an append, so wait (bounded) for the combined
         // text, not the first event (flake-16).
-        for _ in 0..<250 where Self.text(events.value) != "x\n" { Thread.sleep(forTimeInterval: 0.02) }
+        Waits.poll("the combined text arrived", observed: { "events=\(events.value)" }) { Self.text(events.value) == "x\n" }
         tail.stop()
         let seen = events.value
         #expect(Self.text(seen) == "x\n", "\(seen)")
@@ -102,7 +101,7 @@ import Testing
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 0.15, completionQueue: DispatchQueue(label: "t566"),
                                      onGiveUp: { gaveUp.value = true },
-                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("late".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("late".utf8) },
                                      completion: { o in
             switch o { case .value: outcomes.value.append("value"); case .failed: outcomes.value.append("failed")
                        case .timedOut: outcomes.value.append("timedOut"); case .cancelled: outcomes.value.append("cancelled") }
@@ -114,14 +113,13 @@ import Testing
         #expect(!workDone.value, "start() returned only after the blocked read finished")
         #expect(took < 2, "blow-up guard: start() took \(took) s")
         // The wait ends by timeout while the read is still blocked.
-        #expect(done.wait(timeout: .now() + 2) == .success, "the wait ended")
+        Waits.signal(done, "the wait ended", observed: { "outcomes=\(outcomes.value) workDone=\(workDone.value) gaveUp=\(gaveUp.value)" })
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
         #expect(!workDone.value, "the timeout came only after the read finished")
         #expect(gaveUp.value, "the worker was told to let go")
         // The late bytes are never delivered after the timeout.
         gate.signal()
-        for _ in 0..<100 where !workDone.value { Thread.sleep(forTimeInterval: 0.02) }
-        #expect(workDone.value)
+        Waits.poll("the released read finished", observed: { "workDone=\(workDone.value) outcomes=\(outcomes.value)" }) { workDone.value }
         Thread.sleep(forTimeInterval: 0.2)
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
     }
@@ -132,7 +130,7 @@ import Testing
         let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "t566c"),
-                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("x".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("x".utf8) },
                                      completion: { o in
             if case .cancelled = o { outcomes.value.append("cancelled") } else { outcomes.value.append("other") }
             done.signal()
@@ -140,7 +138,7 @@ import Testing
         read.start()
         read.cancel()
         #expect(!workDone.value, "start() or cancel() waited for the blocked read")
-        #expect(done.wait(timeout: .now() + 2) == .success)
+        Waits.signal(done, "the cancel was reported", observed: { "outcomes=\(outcomes.value) workDone=\(workDone.value)" })
         #expect(outcomes.value == ["cancelled"])
         #expect(!workDone.value, "the cancel was reported only after the read finished")
         gate.signal()
@@ -153,11 +151,11 @@ import Testing
         let done = DispatchSemaphore(value: 0)
         BoundedRead<Data>(timeout: 2, completionQueue: DispatchQueue(label: "t566g"), work: { bytes },
                           completion: { o in if case .value(let d) = o { out.value = d }; done.signal() }).start()
-        #expect(done.wait(timeout: .now() + 2) == .success)
+        Waits.signal(done, "the bytes were delivered", observed: { "out=\(out.value?.count ?? -1) bytes" })
         #expect(out.value == bytes, "the bytes shared are the bytes read")
         BoundedRead<Data>(timeout: 2, completionQueue: DispatchQueue(label: "t566f"), work: { nil },
                           completion: { o in if case .failed = o { failed.value = true }; done.signal() }).start()
-        #expect(done.wait(timeout: .now() + 2) == .success)
+        Waits.signal(done, "the failure was delivered", observed: { "failed=\(failed.value)" })
         #expect(failed.value, "an unreadable file is a failure, not an empty share")
     }
 
@@ -171,7 +169,7 @@ import Testing
         let t0 = Date()
         FileCompare.prepareInBackground(leftText: "a\nb\nc\n", read: {
             readOnMain.value = Thread.isMainThread
-            _ = gate.wait(timeout: .now() + 5)
+            _ = gate.wait(timeout: .now() + 30)
             readerDone.value = true
             return DecodedText(text: "a\nB\nc\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
         }, completionQueue: DispatchQueue(label: "t583")) { _ in done.signal() }
@@ -179,7 +177,7 @@ import Testing
         #expect(!readerDone.value, "prepareInBackground returned only after the blocked read finished")
         #expect(took < 2, "blow-up guard: the call took \(took) s")
         gate.signal()
-        #expect(done.wait(timeout: .now() + 3) == .success)
+        Waits.signal(done, "prepareInBackground completed", observed: { "readOnMain=\(String(describing: readOnMain.value)) readerDone=\(readerDone.value)" })
         #expect(readOnMain.value == false, "the chosen file was read on the main thread")
     }
 

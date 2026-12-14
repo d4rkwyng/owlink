@@ -231,4 +231,15 @@ import CedricCore
             "reason": .string("comma")])))
         #expect(keep.ok && keep.proposal?.replacement.contains(Self.github) == true, Comment(rawValue: keep.text))
     }
+
+    /// astra-846: the note under an answer must not promise more than the rule catches (it covers a few
+    /// common shapes). Pins the meaning, in the English source string: it says "Some" text was replaced,
+    /// names the placeholder, and says other secrets may still be sent.
+    @Test func hiddenNoteSaysItOnlyCatchesCommonFormats() {
+        let note = OwlChatOutcome.secretHiddenNote
+        #expect(note.hasPrefix("Some text that looks like a token or key was replaced with [secret-N]."), Comment(rawValue: note))
+        #expect(note.contains("only catches common formats"), Comment(rawValue: note))
+        #expect(note.contains("may still be sent"), Comment(rawValue: note))
+        #expect(!note.contains("was hidden") && !note.contains("stands for it"), Comment(rawValue: note))
+    }
 }

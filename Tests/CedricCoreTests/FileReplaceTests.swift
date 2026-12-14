@@ -668,18 +668,50 @@ import Testing
         #expect(p2.files.map(\.relativePath) == ["latin.txt"])
     }
 
+    /// astra-108: a crash mid-replace never reaches the final manifest save, so
+    /// no file is marked written and undo decides from the bytes. The manifest
+    /// undo reads is the one the replace saved before the writes, frozen at
+    /// the second file (the first is already replaced, this one is not) so
+    /// that final save cannot overwrite it afterwards.
     @Test func undoAfterACrashMidReplaceRestoresWhatWasWritten() throws {
         let root = try dir()
-        defer { try? FileManager.default.removeItem(at: root) }
         let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        defer {
+            if let ops = try? FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil) {
+                for op in ops { chmod(op.path, 0o700) }
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
         let orig = (0..<3).map { Data("owl \($0)\n".utf8) }
         let urls = try (0..<3).map { try put(root, "f\($0).txt", orig[$0]) }
-        let (_, report) = try replaceAll(ReplaceQuery(query: "owl", template: "hoot"), root: root, urls, store: store)
+        let plan = try FileReplace.plan(ReplaceQuery(query: "owl", template: "hoot"), root: root, candidates: candidates(root, urls))
+        var hookCount = 0
+        var frozeMidReplace = false
+        var crashManifest: Data?
+        let report = FileReplace.apply(plan.files, query: plan.query, root: root, store: store, betweenWriteAndRename: { url in
+            hookCount += 1
+            guard hookCount == 2, url.lastPathComponent == "f1.txt" else { return }
+            let firstWritten = (try? Data(contentsOf: urls[0])) == Data("hoot 0\n".utf8)
+            let thisOriginal = (try? Data(contentsOf: url)) == orig[1]
+            let laterOriginal = (try? Data(contentsOf: urls[2])) == orig[2]
+            guard firstWritten, thisOriginal, laterOriginal else { return }
+            let ops = (try? FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil))?
+                .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) } ?? []
+            guard ops.count == 1, let bytes = try? Data(contentsOf: ops[0].appendingPathComponent("manifest.json")),
+                  chmod(ops[0].path, 0o555) == 0 else { return }
+            crashManifest = bytes
+            frozeMidReplace = true
+        })
+        #expect(frozeMidReplace, "the manifest was not frozen between two writes")
+        #expect(hookCount == 3, "the freeze has to be mid-replace, with a file still to write")
         let id = try #require(report.operation)
-        // The manifest as a crash before its final save leaves it: no file marked written.
-        var m = try #require(store.manifest(id))
-        for k in m.entries.indices { m.entries[k].written = false; m.entries[k].writtenModified = nil }
-        try ReplaceUndoStore.Operation(dir: store.root.appendingPathComponent(id.uuidString), manifest: m).save()
+        #expect(report.written.count == 3)
+        let manifestURL = store.root.appendingPathComponent(id.uuidString).appendingPathComponent("manifest.json")
+        let left = try Data(contentsOf: manifestURL)
+        #expect(left == crashManifest, "the final save replaced the mid-replace manifest")
+        let m = try #require(store.manifest(id))
+        #expect(m.entries.count == 3 && m.entries.allSatisfy { !$0.written && $0.writtenModified == nil })
+        chmod(store.root.appendingPathComponent(id.uuidString).path, 0o700)
         let u = store.undo(id)
         #expect(u.restored.count == 3, "undo restored \(u.restored.count) of 3 written files")
         for (k, url) in urls.enumerated() { #expect(try Data(contentsOf: url) == orig[k]) }

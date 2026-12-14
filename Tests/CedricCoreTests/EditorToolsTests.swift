@@ -18,9 +18,37 @@ import Testing
         #expect(try t(.sortNumeric, "b\n1 x\na\n1 y") == "1 x\n1 y\nb\na")
     }
 
+    @Test func sortNumericScientificExponent() throws {
+        // 1e3 is 1000, so it sorts after 2 and 500.
+        #expect(try t(.sortNumeric, "1e3 x\n500 y\n2 z") == "2 z\n500 y\n1e3 x")
+        #expect(try t(.sortNumeric, "1001\n1e3\n999") == "999\n1e3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1E3\n999") == "999\n1E3\n1001")
+        #expect(try t(.sortNumeric, "0.1\n1e-2\n0.001") == "0.001\n1e-2\n0.1")
+        #expect(try t(.sortNumeric, "26\n2.5e1\n24") == "24\n2.5e1\n26")
+        // Optional plus on the exponent. A trailing carriage return still counts.
+        #expect(try t(.sortNumeric, "1001\n1e+3\n999") == "999\n1e+3\n1001")
+        #expect(try t(.sortNumeric, "1001\n1e3\r\n999") == "999\n1e3\r\n1001")
+        // Lines with no number stay in their original order after the numbered lines.
+        #expect(try t(.sortNumeric, "zeta\n1e3 x\nnone\n2 z") == "2 z\n1e3 x\nzeta\nnone")
+    }
+
+    @Test func sortNumericIgnoresExponentWithoutDigits() throws {
+        // No digit right after e/E (and an optional sign): the letter is not an exponent.
+        #expect(try t(.sortNumeric, "1.5\n1 elephant\n0.5") == "0.5\n1 elephant\n1.5")
+        #expect(try t(.sortNumeric, "3\n2e\n1") == "1\n2e\n3")
+        #expect(try t(.sortNumeric, "3\n2e+\n1") == "1\n2e+\n3")
+        #expect(try t(.sortNumeric, "4\n3east\n2") == "2\n3east\n4")
+        // A carriage return is not an exponent digit.
+        #expect(try t(.sortNumeric, "3\n2e\r\n1") == "1\n2e\r\n3")
+        // The same lines stay numbered, so they still sort ahead of lines with no number.
+        #expect(try t(.sortNumeric, "none\n2\n1 elephant\nalso\n2e\n2e+\n3east") == "1 elephant\n2\n2e\n2e+\n3east\nnone\nalso")
+    }
+
     @Test func removeDuplicates() throws {
         #expect(try t(.removeDuplicateLines, "a\nb\na\nc\nb\n") == "a\nb\nc\n")
         #expect(try t(.removeDuplicateLines, "a\nA") == "a\nA")
+        // NFC "é" and NFD "e" + acute are different scalars; only a true repeat goes.
+        #expect(try t(.removeDuplicateLines, "caf\u{E9}\ncafe\u{301}\ncaf\u{E9}\n") == "caf\u{E9}\ncafe\u{301}\n")
     }
 
     @Test func trimTrailing() throws {
@@ -31,6 +59,43 @@ import Testing
         #expect(try t(.uppercase, "straße é") == "STRASSE É")
         #expect(try t(.lowercase, "HeLLo ÉCOLE") == "hello école")
         #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
+    }
+
+    /// ΟΔΥΣΣΕΑΣ: the capital sigma that ends the word is final sigma, and
+    /// the one before it (still inside the word) stays medial.
+    @Test func titleCaseUsesFinalSigmaAtTheEndOfAGreekWord() throws {
+        #expect(try t(.titleCase, "\u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{0391}\u{03A3}")
+                == "\u{039F}\u{03B4}\u{03C5}\u{03C3}\u{03C3}\u{03B5}\u{03B1}\u{03C2}")
+    }
+
+    /// A capital sigma that is not the first letter becomes final sigma
+    /// when the next character ends the word.
+    @Test func titleCaseFinalSigmaBeforeAWordBoundary() throws {
+        #expect(try t(.titleCase, "\u{0391}\u{03A3} ") == "\u{0391}\u{03C2} ")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3},") == "\u{0391}\u{03C2},")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\n") == "\u{0391}\u{03C2}\n")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\r") == "\u{0391}\u{03C2}\r")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}") == "\u{0391}\u{03C2}")
+    }
+
+    /// Final sigma is only for a non-initial capital sigma at the end of
+    /// its word. These stay as they are.
+    @Test func titleCaseKeepsSigmaMedialOrCapitalInsideAWord() throws {
+        // Middle of a word.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{0391}") == "\u{0391}\u{03C3}\u{03B1}")
+        // A one-letter word is the first letter, so it stays capital.
+        #expect(try t(.titleCase, "\u{03A3}") == "\u{03A3}")
+        #expect(try t(.titleCase, " \u{03A3} ") == " \u{03A3} ")
+        // The first letter of a longer word stays capital too.
+        #expect(try t(.titleCase, "\u{03A3}\u{0391}") == "\u{03A3}\u{03B1}")
+        // An apostrophe and a letter (or a number) keep the same word going.
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'\u{0391}") == "\u{0391}\u{03C3}'\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}\u{2019}\u{0391}") == "\u{0391}\u{03C3}\u{2019}\u{03B1}")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}'2") == "\u{0391}\u{03C3}'2")
+        #expect(try t(.titleCase, "\u{0391}\u{03A3}2") == "\u{0391}\u{03C3}2")
+        // Non-Greek words are unchanged, including the existing title-case phrase.
+        #expect(try t(.titleCase, "the QUICK brown-fox don't stop 2nd") == "The Quick Brown-Fox Don't Stop 2nd")
+        #expect(try t(.titleCase, "DOGS") == "Dogs")
     }
 
     @Test func jsonPrettyAndMinify() throws {
@@ -300,6 +365,40 @@ import Testing
         #expect(sum.skippedFiles.allSatisfy { $0.url.lastPathComponent == $0.relativePath })
     }
 
+    @Test func unreadableFileIsListedAndExcludedFromFilesSearched() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let locked = root.appendingPathComponent("a.txt")
+        let term = Data("needle".utf8)
+        try term.write(to: root.appendingPathComponent("b.txt"))
+        try #require(fm.createFile(atPath: locked.path, contents: term, attributes: [.posixPermissions: 0o600]))
+        try #require(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o600) }
+        guard !fm.isReadableFile(atPath: locked.path) else { return }
+
+        let (rs, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(rs.map(\.relativePath) == ["b.txt"])
+        #expect(sum.filesSearched == 1)
+        #expect(sum.filesMatched == 1)
+        #expect(sum.skippedBinary == 0)
+        #expect(sum.skippedLarge == 0)
+        #expect(sum.skippedFiles.map(\.relativePath) == ["a.txt"])
+        #expect(sum.skippedFiles.map(\.reason) == [.unreadable])
+    }
+
+    @Test func readableFilesKeepTheirSearchSummary() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data("needle".utf8).write(to: root.appendingPathComponent("hit.txt"))
+        try Data("other".utf8).write(to: root.appendingPathComponent("miss.txt"))
+        let (_, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(sum == FileSearchSummary(filesSearched: 2, filesMatched: 1, results: 1))
+    }
+
     @Test func caseRegexAndGlobs() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -349,6 +448,43 @@ import Testing
         #expect(try rels(FileSearchOptions(root: root, query: "needle", include: ["**/\u{301}m/a.txt"], exclude: [])) == bytes(["\u{301}m/a.txt"]))
         #expect(FileSearch.glob("**/\u{301}n/b.txt", "x/\u{301}n/b.txt"))
         #expect(FileSearch.glob("**/\u{301}n/*.txt", "\u{301}n/a.txt"))
+    }
+
+    @Test func boundsRangesOnDenseLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let text = String(repeating: "a", count: 200_000)
+        try text.write(to: root.appendingPathComponent("dense.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 1)
+        #expect(row.column == 1)
+        #expect(row.text == String(repeating: "a", count: 400))
+        #expect(row.ranges.count == 400)
+        #expect(row.matchRanges.count == 400)
+    }
+
+    @Test func keepsPreviewAndFileOffsetsForShortLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "top\n🐦a aa".write(to: root.appendingPathComponent("short.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 2)
+        #expect(row.column == 3)
+        #expect(row.text == "🐦a aa")
+        let previewRanges = [2, 4, 5].map { NSRange(location: $0, length: 1) }
+        let fileRanges = [6, 8, 9].map { NSRange(location: $0, length: 1) }
+        #expect(row.ranges == previewRanges)
+        #expect(row.matchRanges == fileRanges)
     }
 
     @Test func capsResults() throws {
@@ -1443,16 +1579,29 @@ import Testing
 @Suite struct XMLEntityExpansionTests {
     static let xml = TextToolTests.laughs(levels: 5)
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
+    /// The refusal is the entity-loop category: "entity" and "loop",
+    /// case-insensitive, not libxml2's exact sentence.
     @Test func owlXMLErrorReturns() {
         let start = Date()
-        _ = OwlEditValidation.xmlError(Self.xml)
+        let error = OwlEditValidation.xmlError(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(error?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
+        #expect(error?.message.localizedCaseInsensitiveContains("loop") == true, "refused, not accepted")
     }
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
+    /// xmlProblem maps the entity codes, including the loop, to one
+    /// category sentence. Match "entity", not that sentence's quote glyphs.
     @Test func configXMLProblemReturns() {
         let start = Date()
-        _ = ConfigRules.xmlProblem(Self.xml)
+        let problem = ConfigRules.xmlProblem(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(problem?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
     }
 
     @Test func safeXMLRefusesTheDoctype() {

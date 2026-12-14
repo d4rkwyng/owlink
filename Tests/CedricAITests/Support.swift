@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import CedricAI
 import CedricCore
 
@@ -24,6 +25,10 @@ final class StubServer: @unchecked Sendable {
         /// all (`StreamClock.hear`). So the clock can't move on while the
         /// reader is still parsing (and touching on) the chunk before.
         var heard: [Int: String] = [:]
+        /// A redirect: answered at once with `status` (a 3xx) and this
+        /// Location, the body resent as a misconfigured or hostile server
+        /// would ask (astra-784's https to http tests).
+        var location: URL? = nil
     }
     typealias Handler = @Sendable (URLRequest, Data?) -> Response
 
@@ -92,6 +97,18 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         let body = request.httpBody ?? request.httpBodyStream.map(Self.drain)
         let response = server.handle(request, body: body)
+        if let to = response.location, let from = request.url {
+            var next = URLRequest(url: to)
+            next.httpMethod = request.httpMethod
+            next.httpBody = body
+            let r = HTTPURLResponse(url: from, statusCode: response.status, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Location": to.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: r)
+            // Whatever the session decides, this request is over: a followed redirect starts its own.
+            client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let box = UncheckedRef(self)
         // At .high, like the timing tests (`.timely`, OffPool.swift): the
         // stub's own clock must not wait behind other tests' CPU work, or a
@@ -373,16 +390,76 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (8 by default).
+/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
 /// It returns as soon as `cond` holds, so the window only matters when a
 /// busy CI runner stalls the work for seconds (2 s ran out in runs
-/// 44451577951, 44453003629).
-func eventually(seconds: Double = 8, _ cond: @Sendable () async -> Bool) async -> Bool {
+/// 44451577951, 44453003629). Use it only for waits that guard completion.
+/// On timeout it records an issue naming the call site and `observed()`,
+/// unless `record` is false (a deliberately bounded best-effort wait whose
+/// caller treats a timeout as a normal outcome).
+func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
+                fileID: String = #fileID, line: Int = #line,
+                _ cond: @Sendable () async -> Bool) async -> Bool {
     for _ in 0..<Int(seconds * 200) {
         if await cond() { return true }
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
-    return await cond()
+    if await cond() { return true }
+    if record { Issue.record("eventually timed out after \(Int(seconds)) s: \(await observed()) [\(fileID):\(line)]") }
+    return false
+}
+
+// MARK: - No-send privacy asserts (r1213-09)
+
+/// One automatic trigger (`edit`) for a test that asserts NOTHING was sent. After `edit` it waits (recorded,
+/// bounded) until the bridge has recorded its decision for this edit (`debugContextDecisions`) and returns it, so
+/// a "0 posts" read after it is read only once the bridge decided. Pair it with `noSendHold`, which lets a send
+/// the bridge passed on reach the server before the caller re-asserts. The model is
+/// `OffAlwaysAppliesTests.Rig.editExpectingNoSend` (r1213-04).
+@MainActor
+func noSendEdit(_ bridge: LocalAIOwlBridge, fileID: String = #fileID, line: Int = #line,
+                _ edit: () async -> Void) async -> LocalAIOwlBridge.DebugContextDecision? {
+    let before = bridge.debugContextDecisions.count
+    await edit()
+    let decided = await eventually(seconds: 30, observed: { "the bridge never decided the edit" }, fileID: fileID, line: line) {
+        await MainActor.run { bridge.debugContextDecisions.count > before }
+    }
+    return decided ? bridge.debugContextDecisions[before] : nil
+}
+
+/// After a no-send edit: hold the rig for one more full debounce interval on the test clock (three steps of 100 s,
+/// past `pauseDelay` and `minInterval`), so a send that is scheduled or armed late (a starved runner, a timer that
+/// registers after `edit`'s own clock moves) still reaches the server before the caller re-asserts 0 posts.
+/// Each step first waits until the clock may move (`noSendReadyToAdvance`), then moves it, then waits for the
+/// positive signal `debugNothingPending` (no forward on its way, no timer armed, no request in flight). Every wait
+/// is bounded and records an issue on timeout, so a send that never settles FAILS the test (as
+/// `OffAlwaysAppliesTests.Rig.holdOneMoreDebounce`, r1213-06).
+@MainActor
+func noSendHold(_ bridge: LocalAIOwlBridge, clock: FakeClock, fileID: String = #fileID, line: Int = #line) async {
+    for step in 1...3 {
+        _ = await eventually(seconds: 30, observed: { "hold step \(step), before the clock moves: \(await bridge.debugPendingSummary()); sleepers \(clock.pendingSleepers)" },
+                             fileID: fileID, line: line) {
+            await noSendReadyToAdvance(bridge, clock: clock)
+        }
+        clock.advance(100)
+        _ = await eventually(seconds: 30, observed: { "hold step \(step): \(await bridge.debugPendingSummary())" }, fileID: fileID, line: line) {
+            await bridge.debugNothingPending()
+        }
+    }
+}
+
+/// The clock may move: every edit the bridge forwarded has reached its scheduler, no request is in flight (moving
+/// the clock would fire its timeout and could cancel a POST that is about to go out), and every armed timer is
+/// already asleep on the test clock (moving the clock before it sleeps would not fire it).
+@MainActor
+func noSendReadyToAdvance(_ bridge: LocalAIOwlBridge, clock: FakeClock) async -> Bool {
+    if bridge.debugForwardsPending > 0 { return false }
+    var armed = 0
+    for s in [bridge.scheduler].compactMap({ $0 }) + bridge.debugRetiredSchedulers.compactMap({ $0.scheduler }) {
+        if await s.debugInFlightCount > 0 { return false }
+        armed += await s.debugArmedTimerCount
+    }
+    return clock.pendingSleepers >= armed
 }
 
 func context(_ text: String = "let value = items.count + 1", gen: Int = 1, doc: UUID = UUID(),

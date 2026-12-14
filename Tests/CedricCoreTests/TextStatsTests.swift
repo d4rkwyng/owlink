@@ -19,6 +19,28 @@ import Testing
         #expect(c("a😀b")?.characters == 3)
     }
 
+    @Test func zeroWidthNonJoinerContinuesAWord() {
+        // کتاب + U+200C + ها is one Persian word. The joiner is written as an escape.
+        let ketabha = "کتاب\u{200C}ها"
+        #expect(c(ketabha)?.words == 1)
+        #expect(c("a\u{200C}b")?.words == 1)
+
+        // U+200C is still one character, and it never starts or counts a word.
+        #expect(c(ketabha)?.characters == 7)
+        #expect(c("a\u{200C}b")?.characters == 3)
+        #expect(c("\u{200C}") == TextCounts(words: 0, lines: 1, characters: 1))
+        #expect(c(" \u{200C} ") == TextCounts(words: 0, lines: 1, characters: 3))
+        #expect(c("\u{200C}hello") == TextCounts(words: 1, lines: 1, characters: 6))
+
+        // Spaces, punctuation, U+200D ZWJ sequences, and the ASCII path stay put.
+        #expect(c("a b") == TextCounts(words: 2, lines: 1, characters: 3))
+        #expect(c("a,b")?.words == 2)
+        #expect(c("don't")?.words == 2)
+        #expect(c("snake_case")?.words == 1)
+        #expect(c("a\u{200D}b") == TextCounts(words: 2, lines: 1, characters: 3))
+        #expect(c("👨‍👩‍👧") == TextCounts(words: 0, lines: 1, characters: 5))
+    }
+
     @Test func selectionRangesAndTheLimit() {
         let t = "one two\nthree four\nfive"
         #expect(c(t, NSRange(location: 4, length: 9)) == TextCounts(words: 2, lines: 2, characters: 9))

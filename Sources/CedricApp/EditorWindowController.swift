@@ -1658,6 +1658,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             registerFormatSnapshotUndo(restoring: formatBefore, redoing: doc.format)
             doc.noteDisk(mod)
             doc.markSaved()
+            // The whole buffer was replaced, as `setText` does: pending Cedric cards were for the old text.
+            doc.noteBufferReplacement()
+            owlChat?.documentBufferReplaced()
             resetPreviewTrust()
             if previewVisible { renderPreview() }
             hideDiskBar()

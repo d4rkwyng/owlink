@@ -571,12 +571,13 @@ public struct BacklinkScan: Sendable {
     }
 
     static func refs(in data: Data) -> [WikiLinks.Ref] {
-        guard mayHoldLinks(data) else { return [] }
-        return WikiLinks.refs(in: String(decoding: data, as: UTF8.self))
+        guard let text = linkText(data) else { return [] }
+        return WikiLinks.refs(in: text)
     }
 
     /// Most notes hold no link: two bytes looked for before decoding. A
-    /// NUL early on: not text.
+    /// NUL early on: not text. UTF-16 with a BOM does not use this: its
+    /// `[[` is not the bytes 5B 5B, and its NULs are the encoding.
     static func mayHoldLinks(_ data: Data) -> Bool {
         let has = data.withUnsafeBytes { raw -> Bool in
             guard let p = raw.baseAddress, raw.count >= 5 else { return false }
@@ -585,9 +586,41 @@ public struct BacklinkScan: Sendable {
         return has && !data.prefix(8192).contains(0)
     }
 
+    /// Text to scan for links, or nil when the note has none to scan.
+    /// UTF-16 with a BOM is decoded by `TextCodec.decode` (what the editor
+    /// uses) after `TextCodec.detectBOMOrUTF16`, so the NULs in that
+    /// encoding are not a reason to skip it. The raw-byte `[[` search
+    /// cannot see a UTF-16 `[[`. Anything else stays on `mayHoldLinks`
+    /// and UTF-8. UTF-16 without a BOM stays on that path: detection can
+    /// name it, but only bytes that start with the encoding's BOM are
+    /// decoded here.
+    private static func linkText(_ data: Data) -> String? {
+        if let enc = TextCodec.detectBOMOrUTF16(data), enc.isUTF16, data.starts(with: enc.familyBOM) {
+            guard let text = TextCodec.decode(data)?.text, text.contains("[[") else { return nil }
+            return text
+        }
+        guard mayHoldLinks(data) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     static func tags(in data: Data) -> [Tags.Ref] {
-        guard mayHoldTags(data) else { return [] }
-        return Tags.refs(in: String(decoding: data, as: UTF8.self))
+        guard let text = tagText(data) else { return [] }
+        return Tags.refs(in: text)
+    }
+
+    /// Text to scan for tags, or nil when the note has none to scan.
+    /// UTF-16 with a BOM is decoded by `TextCodec.decode` (what the editor
+    /// uses) after `TextCodec.detectBOMOrUTF16`, so the NULs in that
+    /// encoding are not a reason to skip it. Anything else stays UTF-8,
+    /// and a NUL in the first 8 KB still means no tags. UTF-16 without a
+    /// BOM stays on that path: detection can name it, but only bytes that
+    /// start with the encoding's BOM are decoded here.
+    private static func tagText(_ data: Data) -> String? {
+        if let enc = TextCodec.detectBOMOrUTF16(data), enc.isUTF16, data.starts(with: enc.familyBOM) {
+            return TextCodec.decode(data)?.text
+        }
+        guard mayHoldTags(data) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// A note with no `#` holds no tag (front matter `tags:` needs none,
@@ -639,12 +672,11 @@ public struct BacklinkScan: Sendable {
             case .skipped: out.skipped += 1; continue
             case .read(_, _, let d): data = d
             }
-            let wantLinks = !linksFull && rel != note && mayHoldLinks(data)
-            let wantTags = !tagsFull && mayHoldTags(data)
-            guard wantLinks || wantTags else { continue }
-            let text = String(decoding: data, as: UTF8.self)
-            if wantLinks {
-                WikiLinks.forEachRef(in: text, cancelled: cancelled) { r in
+            let linksText = (linksFull || rel == note) ? nil : linkText(data)
+            let tagsText = tagsFull ? nil : tagText(data)
+            guard linksText != nil || tagsText != nil else { continue }
+            if let linksText {
+                WikiLinks.forEachRef(in: linksText, cancelled: cancelled) { r in
                     out.parsed += 1
                     let to: String?
                     if let c = resolved[r.target] { to = c } else {
@@ -659,9 +691,9 @@ public struct BacklinkScan: Sendable {
                     return true
                 }
             }
-            if wantTags, !cancelled() {
+            if let tagsText, !cancelled() {
                 var kept: [Tags.Ref] = []
-                Tags.forEachRef(in: text, cancelled: cancelled) { r in
+                Tags.forEachRef(in: tagsText, cancelled: cancelled) { r in
                     out.parsed += 1
                     guard tagRoom > 0 else { tagsFull = true; return false }
                     kept.append(r)

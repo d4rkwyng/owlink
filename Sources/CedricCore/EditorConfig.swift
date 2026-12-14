@@ -38,7 +38,10 @@ public enum EditorConfig {
     public static func parse(_ text: String) -> File {
         var f = File()
         var current: Int?
-        for raw in text.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+        // Character-wise "\n" / "\r" misses CRLF: Swift folds that pair into one
+        // Character equal to neither. .newlines splits the scalars, so CR, LF,
+        // and CRLF all break, and no CR is left on a key or a value.
+        for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") { continue }
             if line.hasPrefix("["), line.hasSuffix("]") {

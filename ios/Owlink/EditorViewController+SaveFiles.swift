@@ -30,22 +30,19 @@ extension EditorViewController {
         guard !closing else { return }
         // The last save failed and the text is still unsaved: say so first.
         if !saveErrorBanner.isHidden, document.hasUnsavedChanges {
-            let a = UIAlertController(title: String(localized: "\(document.displayName) isn’t saved"),
-                                      message: (saveErrorBanner.message ?? "") + "\n\n" + String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again."),
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
-            a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
-                // The alert says the text is kept as a recovery copy: closing must not write the file.
-                self?.document.closeWithoutSaving = true
-                self?.finishClose(saveFirst: false)
-            })
-            // Over a sheet the editor shows (Ask Cedric, Settings), if any.
-            sheetPresenter().present(a, animated: true)
+            presentNotSavedPrompt()
             return
         }
         switch SavePolicy.onClose(saveAutomatically: AppSettings.saveAutomatically, hasUnsavedChanges: document.hasUnsavedChanges) {
         case .close:
-            finishClose(saveFirst: false)
+            // Save first when there is something to save: a save that fails stops the close and says so (astra-836:
+            // UIKit's close-time save fails silently and the tab used to close as if the text were saved). A save held
+            // for the other-version chooser keeps the old close (the text stays in its recovery copy).
+            if document.hasUnsavedChanges, !document.externalChangePending {
+                finishClose(saveFirst: true)
+            } else {
+                finishClose(saveFirst: false)
+            }
         case .ask:
             // While the alert is up nothing autosaves: Save Automatically may be
             // switched on meanwhile, and Don't Save must not write the edits.
@@ -69,11 +66,30 @@ extension EditorViewController {
         }
     }
 
+    /// The last save failed and the text is still unsaved: say so before closing. Close keeps the recovery copy.
+    private func presentNotSavedPrompt() {
+        let a = UIAlertController(title: String(localized: "\(document.displayName) isn’t saved"),
+                                  message: (saveErrorBanner.message ?? "") + "\n\n" + String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+        a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
+            // The alert says the text is kept as a recovery copy: closing must not write the file.
+            self?.document.closeWithoutSaving = true
+            self?.finishClose(saveFirst: false)
+        })
+        // Over a sheet the editor shows (Ask Cedric, Settings), if any.
+        sheetPresenter().present(a, animated: true)
+    }
+
     private func finishClose(saveFirst: Bool, discarding: Bool = false) {
         if saveFirst {
             document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
                 guard let self else { return }
-                if ok { self.finishClose(saveFirst: false) } else { self.saveFailed(nil) }
+                if ok { self.finishClose(saveFirst: false) } else {
+                    self.saveFailed(nil)
+                    // Closing stopped: the person is told, not left looking at a strip they may not read.
+                    if self.document.hasUnsavedChanges { self.presentNotSavedPrompt() }
+                }
             }
             return
         }
@@ -659,7 +675,7 @@ extension EditorViewController {
         a.addAction(UIAlertAction(title: String(localized: "Keep Mine"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.externalChoiceUp = false
-            self.document.keepMineAfterExternalChange()
+            self.document.keepMineAfterExternalChange(copyDeclined: !diskKept)
             self.setEditLock(.externalChange, false)
             self.toast(String(localized: "Kept your version."))
         })

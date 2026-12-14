@@ -99,7 +99,8 @@ import CedricCore
     }
 
     @Test func addCommentsWithToolsBecomesAProposal() async throws {
-        let s = snapshot(selection: NSRange(location: 37, length: 13))   // "    var t = 0"
+        // "    var t = 0", the whole of line 2 (37 started one space in; a selection now sends only what it holds, astra-301).
+        let s = snapshot(selection: NSRange(location: 36, length: 13))
         let ctx = OwlChatContext.build(s, scope: .selection, budget: 6000)!
         #expect(ctx.firstLine == 2 && ctx.lastLine == 2)
         let ev = Events()
@@ -114,7 +115,8 @@ import CedricCore
         #expect(p.replacement == "    // Cedric: checked\n    var t = 0")
         #expect(p.generation == 7)
         #expect(ev.all.contains(.proposal(p)))
-        #expect(ev.all.contains { if case .tool(.getLines, _) = $0 { return true }; return false })
+        // A selection Ask reads its text with get_selection, not get_lines (astra-786).
+        #expect(ev.all.contains { if case .tool(.getSelection, _) = $0 { return true }; return false })
     }
 
     /// The model says "I added…" before anyone pressed Apply: the stored
@@ -164,7 +166,7 @@ import CedricCore
     }
 
     @Test func addCommentsWithoutToolsUsesTheReplyBlock() async throws {
-        let s = snapshot(selection: NSRange(location: 37, length: 13))
+        let s = snapshot(selection: NSRange(location: 36, length: 13))   // "    var t = 0", the whole of line 2
         let ctx = OwlChatContext.build(s, scope: .selection, budget: 6000)!
         let o = try await OwlChatRunner.run(OwlChatRequest(question: "Add Comments", action: .addComments, context: ctx, snapshot: s,
                                                            useTools: false, prose: false),

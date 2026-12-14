@@ -129,4 +129,16 @@ import Testing
         #expect(marked.openGroup && marked.registerBookmarkBefore && marked.replaceText)
         #expect(marked.registerBookmarkAfter && marked.closeAndNameGroup)
     }
+
+    /// An Ask that started before a buffer replacement shows no proposals when its answer arrives (astra-796).
+    @Test func proposalsOfAnAskStartedBeforeAReplacementDoNotSurvive() {
+        #expect(OwlBufferReplacement.proposalsSurvive(startGeneration: 5, currentGeneration: 5), "no replacement: kept")
+        let after = OwlBufferReplacement.generation(after: 5)
+        #expect(!OwlBufferReplacement.proposalsSurvive(startGeneration: 5, currentGeneration: after), "one replacement: dropped")
+        #expect(!OwlBufferReplacement.proposalsSurvive(startGeneration: 5, currentGeneration: 9), "several: dropped")
+    }
+
+    @Test func droppedProposalsNoteIsUSEnglish() {
+        #expect(OwlBufferReplacement.droppedNote == "The text was replaced while Cedric was answering; ask again.")
+    }
 }

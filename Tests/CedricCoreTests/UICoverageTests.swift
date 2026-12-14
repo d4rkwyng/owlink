@@ -113,4 +113,15 @@ import Testing
         let goToLine = try Self.source("Sources/CedricApp/EditorWindowController.swift")
         #expect(goToLine.contains("field.setAccessibilityLabel(String(localized: \"Line number or line:column\"))"))
     }
+
+    /// 0.7.3: the Ask panel's empty-transcript sentence must not promise "only what the chip says": the model
+    /// (with tools) can look up other lines, which the transcript lists as "Looked at lines…". The Mac app
+    /// has no unit target, so this pins the source text, not the running panel.
+    @Test func askPanelPromiseAdmitsLineLookups() throws {
+        let chat = try Self.source("Sources/CedricApp/Owl/OwlChatPanel.swift")
+        #expect(!chat.contains("Cedric sees only what the chip above says"))
+        #expect(chat.contains("Cedric starts with what the chip above says, and can look up other lines, listed below as"))
+        #expect(chat.contains("Looked at lines…"))
+        #expect(chat.contains("Nothing leaves this Mac or your network."))
+    }
 }

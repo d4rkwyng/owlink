@@ -89,6 +89,93 @@ public enum OwlAbsence {
         return Array(words.prefix(6))
     }
 
+    // Short words that name no key ("use", "get"): never anchors.
+    private static let shortStop: Set<String> = ["use", "get", "set", "got", "has", "can", "why", "the", "and", "for", "you", "any", "not",
+                                                 "its", "let", "new", "old", "way", "run", "day", "who", "was", "are", "our", "but", "all"]
+
+    /// Short names the question uses for a key or block ("db" in "Which image does the db service use?", cedric-use-07):
+    /// two or three alphanumerics, not a stop word, at most two. Content words are too long-filtered (4+) to ever
+    /// include them, and they are the rarest, most specific words of such a question.
+    public static func anchorTerms(question: String) -> [String] {
+        let quotes = try! NSRegularExpression(pattern: #"["“`]([^"”`\n]{3,60})["”`]"#)
+        guard quotes.firstMatch(in: question, range: NSRange(location: 0, length: (question as NSString).length)) == nil else { return [] }
+        var words: [String] = []
+        for w in question.components(separatedBy: CharacterSet.alphanumerics.inverted) {
+            let lower = w.lowercased()
+            if (2...3).contains(lower.count), !stop.contains(lower), !shortStop.contains(lower), !words.contains(lower) { words.append(lower) }
+        }
+        return Array(words.prefix(2))
+    }
+
+    /// The block lookup (cedric-use-07): the lines where an anchor term is a whole word (a YAML/JSON key, a heading,
+    /// a list entry), each with the lines indented deeper right under it (at most 8). A fact asked about "the db
+    /// service" sits in that block even when the question's generic words ("service", "image") share no line.
+    /// Nil when no anchor is on any line, when an anchor is on more than 4 lines (not a name), or the budget ran out.
+    public static func blockSearch(anchors: [String], in s: OwlDocumentSnapshot, budget: TimeInterval,
+                                   isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult? {
+        let keys = anchors.map { $0.lowercased() }.filter { !$0.isEmpty }
+        guard !keys.isEmpty else { return nil }
+        let deadline = Date().addingTimeInterval(budget)
+        func text(_ l: Int) -> NSString { s.substring(s.lines.contentRange(ofLine: l - 1)) as NSString }
+        func indent(_ t: NSString) -> Int {
+            var i = 0
+            while i < t.length, t.character(at: i) == 32 || t.character(at: i) == 9 { i += 1 }
+            return i
+        }
+        func blank(_ t: NSString) -> Bool { indent(t) == t.length }
+        var anchorLines: [Int] = []
+        for l in 1...max(1, s.lineCount) {
+            if l % 256 == 0, Date() > deadline || isCancelled() { return nil }
+            guard l <= s.lineCount else { break }
+            let t = text(l)
+            if keys.contains(where: { hasWholeWord($0, in: t) }) { anchorLines.append(l) }
+        }
+        guard !anchorLines.isEmpty, anchorLines.count <= 4 else { return nil }
+        var rows: [Int] = []
+        for a in anchorLines {
+            if !rows.contains(a) { rows.append(a) }
+            let base = indent(text(a))
+            var l = a + 1
+            while l <= s.lineCount, l - a <= 8 {
+                let t = text(l)
+                if blank(t) || indent(t) <= base { break }
+                if !rows.contains(l) { rows.append(l) }
+                l += 1
+            }
+        }
+        rows.sort()
+        let body = rows.map { l -> String in
+            let r = s.lines.contentRange(ofLine: l - 1)
+            return "\(l)| " + s.substring(NSRange(location: r.location, length: min(r.length, 200)))
+        }.joined(separator: "\n")
+        let summary = String(localized: "Searched for “\(String(anchors.joined(separator: ", ").prefix(40)))”")
+        return OwlToolResult(text: body, proposal: nil, summary: summary, ok: true, rows: IndexSet(rows))
+    }
+
+    /// `word` as a whole word of `text` (letters, digits and `_` do not border it), any case.
+    private static func hasWholeWord(_ word: String, in text: NSString) -> Bool {
+        var from = 0
+        while from < text.length {
+            let r = text.range(of: word, options: [.caseInsensitive, .literal], range: NSRange(location: from, length: text.length - from))
+            guard r.location != NSNotFound else { return false }
+            func isWordChar(_ i: Int) -> Bool {
+                guard i >= 0, i < text.length, let u = Unicode.Scalar(text.character(at: i)) else { return false }
+                return CharacterSet.alphanumerics.contains(u) || u == "_"
+            }
+            if !isWordChar(r.location - 1), !isWordChar(NSMaxRange(r)) { return true }
+            from = r.location + 1
+        }
+        return false
+    }
+
+    /// The retry message for `blockSearch` lines.
+    public static func blockRetryPrompt(anchors: [String], result: String) -> String {
+        "A search of the whole document for \(anchors.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and the lines under them, "
+            + "which you may not have been shown:\n\(result)\n"
+            + "If they answer the question, answer it again using them and cite the line numbers. "
+            + "If they don't, keep your answer. Don't mention this search."
+    }
+
     /// A word's stem for matching: "licensing" and "licenses" both match "licens", "errors" matches "error".
     static func stem(_ term: String) -> String {
         var t = term.lowercased()

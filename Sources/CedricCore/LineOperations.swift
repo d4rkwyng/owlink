@@ -63,14 +63,23 @@ public enum LineOperations {
     /// take that line (as when whole lines are selected by dragging).
     public static func lineBlock(_ sel: NSRange, in text: NSString) -> NSRange {
         var end = NSMaxRange(sel)
-        if sel.length > 0, end > sel.location, end <= text.length, text.character(at: end - 1) == 10 { end -= 1 }
+        if sel.length > 0, end > sel.location, end <= text.length, isLineBreak(text, before: end) { end -= 1 }
         let first = text.lineRange(for: NSRange(location: min(sel.location, text.length), length: 0))
         let last = text.lineRange(for: NSRange(location: min(max(end, sel.location), text.length), length: 0))
         return NSRange(location: first.location, length: NSMaxRange(last) - first.location)
     }
 
     private static func endsWithNewline(_ r: NSRange, _ text: NSString) -> Bool {
-        r.length > 0 && text.character(at: NSMaxRange(r) - 1) == 10
+        r.length > 0 && isLineBreak(text, before: NSMaxRange(r))
+    }
+
+    /// LF, CR, NEL, U+2028 or U+2029, the breaks `NSString.lineRange` uses.
+    /// A CR followed by LF is not a break on its own: CRLF is one break, and
+    /// a selection that stops between them is still on that line.
+    private static func isLineBreak(_ text: NSString, before end: Int) -> Bool {
+        let unit = text.character(at: end - 1)
+        if unit == 13, end < text.length, text.character(at: end) == 10 { return false }
+        return unit == 10 || unit == 13 || unit == 0x85 || unit == 0x2028 || unit == 0x2029
     }
 
     /// Copies the selected lines below themselves; the selection moves to
@@ -149,9 +158,23 @@ public enum LineOperations {
 
     // MARK: Comments
 
-    private static func isBlank(_ s: Substring) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" } }
+    private static func isBlank(_ s: Substring) -> Bool {
+        let body = s.last == "\r" ? s.dropLast() : s
+        return body.allSatisfy { $0 == " " || $0 == "\t" }
+    }
 
     private static func indentWidth(_ s: Substring) -> Int { s.prefix { $0 == " " || $0 == "\t" }.utf16.count }
+
+    /// A line comment after the indent. A prefix that ends in a letter (REM)
+    /// is a word: the next character must be the end of the line, a space, a
+    /// tab, or ".". Symbol prefixes ("//", "#", "--", ";") match any following text.
+    private static func isLineComment(_ line: Substring, prefix: String) -> Bool {
+        let rest = line.drop { $0 == " " || $0 == "\t" }
+        guard rest.hasPrefix(prefix) else { return false }
+        guard prefix.last?.isLetter == true else { return true }
+        guard let next = rest.dropFirst(prefix.count).first else { return true }
+        return next == " " || next == "\t" || next == "." || next == "\r" || next == "\n"
+    }
 
     /// Comments the selected lines out, or back in if every non-blank one
     /// is already commented. Line comments go at the smallest indent of
@@ -162,25 +185,34 @@ public enum LineOperations {
         let block = lineBlock(sel, in: text)
         let hasNewline = endsWithNewline(block, text)
         let content = text.substring(with: NSRange(location: block.location, length: block.length - (hasNewline ? 1 : 0)))
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
+        // CRLF is one Swift Character. Split at the LF scalar so each CR stays
+        // on its line and joining with LF preserves mixed line endings.
+        let lines = content.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { Substring($0) }
         let newContent: String
         // The caret's offset change, on its own line.
         var caretShift = 0
         if let prefix = syntax.line {
             let filled = lines.filter { !isBlank($0) }
-            guard !filled.isEmpty else { return nil }
-            let commented = filled.allSatisfy { $0.drop { $0 == " " || $0 == "\t" }.hasPrefix(prefix) }
-            if commented {
+            if filled.isEmpty {
+                // A second caret toggle on a bare CRLF line restores REM without a space.
+                guard sel.length == 0, prefix == "REM", content == "\r" else { return nil }
+                newContent = prefix + content
+                caretShift = prefix.utf16.count
+            } else if filled.allSatisfy({ isLineComment($0, prefix: prefix) }) {
                 newContent = lines.map { line -> String in
+                    guard isLineComment(line, prefix: prefix) else { return String(line) }
                     let indent = line.prefix { $0 == " " || $0 == "\t" }
-                    var rest = line.dropFirst(indent.count)
-                    guard rest.hasPrefix(prefix) else { return String(line) }
-                    rest = rest.dropFirst(prefix.count)
+                    var rest = line.dropFirst(indent.count).dropFirst(prefix.count)
                     if rest.first == " " { rest = rest.dropFirst() }
                     return String(indent) + rest
                 }.joined(separator: "\n")
                 let first = lines[0]
-                if !isBlank(first) { caretShift = -((prefix as NSString).length + (first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count).first == " " ? 1 : 0)) }
+                // Shift only when this line is actually stripped.
+                if isLineComment(first, prefix: prefix) {
+                    let after = first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count)
+                    caretShift = -((prefix as NSString).length + (after.first == " " ? 1 : 0))
+                }
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
                 newContent = lines.map { line -> String in
@@ -194,7 +226,8 @@ public enum LineOperations {
             }
         } else if let pair = syntax.block {
             let start = pair.start, end = pair.end
-            let trimmed = content.trimmingCharacters(in: .whitespaces)
+            // Space and tab only, matching isBlank. Unicode spaces are content.
+            let trimmed = content.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
             guard !trimmed.isEmpty else { return nil }
             let indent = String(content.prefix { $0 == " " || $0 == "\t" })
             let trailing = String(content.reversed().prefix { $0 == " " || $0 == "\t" })

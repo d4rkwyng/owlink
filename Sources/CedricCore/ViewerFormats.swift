@@ -89,7 +89,8 @@ public enum OfficeFormat: String, Sendable {
         "docx": .word, "docm": .word, "dotx": .word, "xlsx": .spreadsheet, "xlsm": .spreadsheet,
         "pptx": .presentation, "pptm": .presentation,
     ]
-    static let ole: [String: OfficeFormat] = ["doc": .word, "dot": .word, "xls": .spreadsheet, "ppt": .presentation]
+    // Graphviz also uses .dot. OLE2 Word templates already default to .word.
+    static let ole: [String: OfficeFormat] = ["doc": .word, "xls": .spreadsheet, "ppt": .presentation]
     static let iwork: [String: OfficeFormat] = ["pages": .pages, "numbers": .numbers, "key": .keynote]
 
     public static let zipMagic: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
