@@ -643,8 +643,8 @@ extension RulesHintProvider {
 
     /// Doubled words outside Markdown code: the rewrite drops every copy
     /// after the first ("the the the" → "the").
-    static func duplicateWords(_ s: NSString, lines: [NSRange], markdown: Bool) -> (range: NSRange, replacement: String, count: Int, word: String)? {
-        let skip = markdown ? markdownCodeRanges(s, lines: lines) : []
+    static func duplicateWords(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0) -> (range: NSRange, replacement: String, count: Int, word: String)? {
+        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart) : []
         var hits: [NSRange] = [], word = ""
         Self.doubledWord.enumerateMatches(in: s as String, range: NSRange(location: 0, length: s.length)) { m, _, _ in
             guard let m, let run = doubledRun(s, m, skip: skip) else { return }
@@ -676,14 +676,29 @@ extension RulesHintProvider {
         return m.range
     }
 
-    /// Fenced blocks and indented code spans' lines in Markdown.
-    static func markdownCodeRanges(_ s: NSString, lines: [NSRange]) -> [NSRange] {
+    /// Skip front matter, fenced and indented code, table rows, and lines containing backticks.
+    static func markdownCodeRanges(_ s: NSString, lines: [NSRange], textStart: Int = 0) -> [NSRange] {
         var out: [NSRange] = [], open: Int?
-        for r in lines {
-            let t = s.substring(with: r).trimmingCharacters(in: .whitespaces)
+        func isDelimiter(_ r: NSRange) -> Bool {
+            s.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines) == "---"
+        }
+        var start = 0
+        if textStart == 0, s.hasPrefix("---"), let first = lines.first, isDelimiter(first),
+           let end = lines.dropFirst().firstIndex(where: isDelimiter) {
+            out.append(NSRange(location: 0, length: NSMaxRange(lines[end])))
+            start = end + 1
+        }
+
+        var canIndent = textStart == 0 && start == 0
+        for r in lines[start...] {
+            let line = s.substring(with: r)
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let indented = canIndent && (line.hasPrefix("    ") || line.hasPrefix("\t"))
+            canIndent = t.isEmpty || indented
             if t.hasPrefix("```") || t.hasPrefix("~~~") {
+                canIndent = false
                 if let o = open { out.append(NSRange(location: o, length: NSMaxRange(r) - o)); open = nil } else { open = r.location }
-            } else if t.contains("`") {
+            } else if open == nil, indented || t.hasPrefix("|") || t.contains("`") {
                 out.append(r)
             }
         }
@@ -695,8 +710,8 @@ extension RulesHintProvider {
 
     /// Sentences that end ". X" and ".  X" in the same text: the rewrite
     /// to one space. Nil unless both kinds appear at least twice.
-    static func doubleSpaces(_ s: NSString, lines: [NSRange], markdown: Bool) -> (range: NSRange, replacement: String, count: Int)? {
-        let skip = markdown ? markdownCodeRanges(s, lines: lines) : []
+    static func doubleSpaces(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0) -> (range: NSRange, replacement: String, count: Int)? {
+        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart) : []
         var doubles: [NSRange] = [], singles = 0
         sentenceGap.enumerateMatches(in: s as String, range: NSRange(location: 0, length: s.length)) { m, _, _ in
             guard let r = m?.range, !skip.contains(where: { NSLocationInRange(r.location, $0) }) else { return }
@@ -826,13 +841,13 @@ extension RulesHintProvider {
         }
         // A log or data file opened as Plain Text: its words are data.
         let data = Self.isWhitespaceSignificant(c)
-        if Self.proseLanguages.contains(lang), !data, let r = Self.duplicateWords(text, lines: lines, markdown: lang == "markdown") {
+        if Self.proseLanguages.contains(lang), !data, let r = Self.duplicateWords(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart) {
             hint(Self.duplicateWordID, .fix,
                  r.count == 1 ? String(localized: "“\(String(r.word.prefix(24)))”? A word typed twice. Fix it?")
                               : String(localized: "\(r.count) words typed twice. Fix them?"),
                  String(localized: "Removes the second copy of each."), r.range, r.replacement)
         }
-        if Self.proseLanguages.contains(lang), !data, let r = Self.doubleSpaces(text, lines: lines, markdown: lang == "markdown") {
+        if Self.proseLanguages.contains(lang), !data, let r = Self.doubleSpaces(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart) {
             hint(Self.doubleSpaceID, .fix, String(localized: "Two spaces after some full stops. Make it one?"),
                  String(localized: "\(r.count) sentences start after two spaces, the rest after one."), r.range, r.replacement)
         }
