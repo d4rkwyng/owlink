@@ -108,6 +108,23 @@ out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "Core/AI: no
 git checkout -q -B work origin/main
 git mv ios/Owlink/A.swift docs/moved-B.swift; git commit -q -m rename-out2
 out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "Core/AI: rename out of ios/ -> needed"
+# tools-sigpipe-01: verify.sh runs under `set -euo pipefail`. A changed Sources/ file bigger than the pipe
+# buffer with iOS code at the top must still be seen: `git show | grep -q` made git show die of SIGPIPE (141)
+# and pipefail then called it "no match". Each case runs in a subshell with those options, like verify.sh.
+sigpipe_case() { # name want-rc head-lines(iOS|none) size-lines
+    local name="$1" want="$2" kind="$3" n="$4" out rc
+    git checkout -q -B work origin/main
+    mkdir -p Sources/CedricCore
+    { if [ "$kind" = iOS ]; then printf '#if os(iOS)\nlet x = 1\n#endif\n'; fi
+      i=0; while [ $i -lt "$n" ]; do echo "let filler$i = $i // padding padding padding padding padding padding"; i=$((i+1)); done
+    } > Sources/CedricCore/Big.swift
+    git add -A && git commit -q -m big
+    out="$(set -euo pipefail; ios_coreai_needed)"; rc=$?
+    echo "     -> $out ($(wc -c < Sources/CedricCore/Big.swift | tr -d ' ') bytes)"; check "$rc" "$want" "$name"
+}
+sigpipe_case "tools-sigpipe-01 large (>=200 KB) Sources file, iOS code first -> needed" 0 iOS 3500
+sigpipe_case "tools-sigpipe-01 guard: large Sources file, no iOS code -> not-needed" 1 none 3500
+sigpipe_case "tools-sigpipe-01 guard: small Sources file with iOS code -> needed" 0 iOS 5
 # AJ-05: a pure rename out of ios/ (default detection lists only the destination).
 git checkout -q -B work origin/main
 git mv ios/Owlink/A.swift docs/moved-A.swift; git commit -q -m rename-out

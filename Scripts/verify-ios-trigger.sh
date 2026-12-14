@@ -136,8 +136,11 @@ ios_coreai_needed() {
         case "$f" in
             Sources/*.swift)
                 # The file as it is at HEAD (a deleted file has nothing to grep).
+                # No `grep -q` here (tools-sigpipe-01): grep -q exits on the first match, git show
+                # then dies of SIGPIPE (141) on a file bigger than the pipe buffer, and verify.sh's
+                # pipefail turns that into "no match" (iOS Core/AI skipped). Plain grep reads it all.
                 if git cat-file -e "HEAD:$f" 2>/dev/null \
-                    && git show "HEAD:$f" | grep -qE "$IOS_COREAI_PLATFORM_RE"; then
+                    && git show "HEAD:$f" | grep -E "$IOS_COREAI_PLATFORM_RE" >/dev/null; then
                     rm -f "$tmp"; echo "needed: $f changed and has iOS-conditional code"; return 0
                 fi;;
         esac
