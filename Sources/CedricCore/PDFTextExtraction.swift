@@ -126,7 +126,7 @@ public enum PDFTextExtraction {
     ) async -> PDFTextOutcome {
         let count = FallbackCount()
         let outcome = await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.bump) }, progress: progress)
-        _ = count
+        if count.value > 0 { onCPUFallback(count.value) }
         return outcome
     }
 
