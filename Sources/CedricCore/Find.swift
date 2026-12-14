@@ -62,35 +62,27 @@ public enum FindEngine {
     }
 
     /// The next match after `from` (or before it, searching backwards),
-    /// wrapping around the document if `options.wrap`.
+    /// wrapping around the document if `wrap`. The same rule as the editor's
+    /// Next / Previous (`pick`, `boundedStep`): a whole match of the whole
+    /// text, starting at or after `from` (or, backwards, ending at or before
+    /// it), never the tail of the match the caret is inside. The search stops
+    /// at the first hit going forwards; backwards it reads every match.
     public static func next(_ regex: NSRegularExpression, in text: NSString, from: Int, backwards: Bool = false,
                             wrap: Bool = true) -> NSRange? {
-        let all = NSRange(location: 0, length: text.length)
-        if !backwards {
-            let start = min(max(0, from), text.length)
-            if let m = firstNonEmpty(regex, text, NSRange(location: start, length: text.length - start)) { return m }
-            return wrap ? firstNonEmpty(regex, text, all) : nil
-        } else {
-            let end = min(max(0, from), text.length)
-            var last: NSRange?
-            regex.enumerateMatches(in: text as String, options: rangeOptions, range: NSRange(location: 0, length: end)) { m, _, _ in
-                if let r = m?.range, r.length > 0, r.location + r.length <= end { last = r }
+        let at = min(max(0, from), text.length)
+        var firstAny: NSRange?, hit: NSRange?, lastAny: NSRange?, lastBefore: NSRange?
+        regex.enumerateMatches(in: text as String, options: rangeOptions, range: NSRange(location: 0, length: text.length)) { m, _, stop in
+            guard let r = m?.range, r.length > 0 else { return }
+            if !backwards {
+                if firstAny == nil { firstAny = r }
+                if r.location >= at { hit = r; stop.pointee = true }
+            } else {
+                lastAny = r
+                if r.location + r.length <= at { lastBefore = r }
             }
-            if let last { return last }
-            guard wrap else { return nil }
-            regex.enumerateMatches(in: text as String, options: rangeOptions, range: all) { m, _, _ in
-                if let r = m?.range, r.length > 0 { last = r }
-            }
-            return last
         }
-    }
-
-    private static func firstNonEmpty(_ regex: NSRegularExpression, _ text: NSString, _ range: NSRange) -> NSRange? {
-        var found: NSRange?
-        regex.enumerateMatches(in: text as String, options: rangeOptions, range: range) { m, _, stop in
-            if let r = m?.range, r.length > 0 { found = r; stop.pointee = true }
-        }
-        return found
+        if !backwards { return hit ?? (wrap ? firstAny : nil) }
+        return lastBefore ?? (wrap ? lastAny : nil)
     }
 
     /// All non-empty matches (for counts and Replace All).

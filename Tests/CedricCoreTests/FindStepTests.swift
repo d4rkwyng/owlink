@@ -114,6 +114,48 @@ import Testing
         #expect(try digitsStep(0, backwards: false) == NSRange(location: 0, length: 4))
     }
 
+    // MARK: FindEngine.next follows the editor's rule (findengine-next-01)
+
+    /// FIX: `FindEngine.next` goes where `boundedStep` goes (a match starts at or after the caret, a whole match
+    /// only): from a caret inside `1234` it returns the next whole match {5,4}, never the suffix `34`.
+    @Test func findEngineNextFromInsideAMatchGoesToTheNextWholeMatch() throws {
+        let text = "1234 5678" as NSString
+        let re = try FindEngine.regex("\\d+", FindOptions(regex: true))
+        for from in [1, 2, 3] {
+            #expect(FindEngine.next(re, in: text, from: from) == NSRange(location: 5, length: 4), "caret at \(from)")
+        }
+    }
+
+    /// FIX: backwards, FindEngine.next from inside `5678` returns the earlier whole match {0,4}, not a prefix such as `56`;
+    /// from inside `1234` it wraps to the last match {5,4} (the match the caret is in is skipped), as `boundedStep` does.
+    @Test func findEngineNextBackwardsFromInsideAMatchGoesToTheEarlierWholeMatch() throws {
+        let text = "1234 5678" as NSString
+        let re = try FindEngine.regex("\\d+", FindOptions(regex: true))
+        for from in [6, 7, 8] {
+            #expect(FindEngine.next(re, in: text, from: from, backwards: true) == NSRange(location: 0, length: 4), "caret at \(from)")
+        }
+        for from in [1, 2, 3] {
+            #expect(FindEngine.next(re, in: text, from: from, backwards: true) == NSRange(location: 5, length: 4), "caret at \(from)")
+        }
+    }
+
+    /// GUARD: from every caret position, both directions, with and without wrap, FindEngine.next equals the editor's
+    /// boundedStep (wrap off compared with `pick`, which boundedStep uses and has no wrap-off flag of its own).
+    @Test func findEngineNextAgreesWithBoundedStepFromEveryCaret() throws {
+        let text = "1234 5678 90"
+        let ns = text as NSString
+        let re = try FindEngine.regex("\\d+", FindOptions(regex: true))
+        let found = try FindEngine.boundedFind(re, in: text, timeLimit: 30)
+        for from in 0...ns.length {
+            for back in [false, true] {
+                #expect(FindEngine.next(re, in: ns, from: from, backwards: back)
+                        == (try FindEngine.boundedStep(re, in: text, found: found, from: from, backwards: back, timeLimit: 30)), "from \(from) back \(back)")
+                #expect(FindEngine.next(re, in: ns, from: from, backwards: back, wrap: false)
+                        == FindEngine.pick(from: found.ranges, at: from, backwards: back, wrap: false), "no wrap from \(from) back \(back)")
+            }
+        }
+    }
+
     // MARK: Quick repeats
 
     /// The controller's model of the bar: a press that is told to start takes
