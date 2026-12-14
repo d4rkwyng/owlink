@@ -40,23 +40,44 @@ public enum ImageFormat: String, CaseIterable, Sendable {
         extensions[(fileName as NSString).pathExtension.lowercased()]
     }
 
+    private static let icnsTypes: Set<String> = [
+        "ICN#", "ics#", "ich#", "icl4", "icl8", "ics4", "ics8", "ich4", "ich8", "icm#", "icm4", "icm8",
+        "is32", "il32", "ih32", "it32", "s8mk", "l8mk", "h8mk", "t8mk",
+        "ic04", "ic05", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14",
+        "icp4", "icp5", "icp6", "icsb", "icsB", "TOC ", "icnV", "name", "info", "sb24", "SB24",
+    ]
+
     /// The format from a file's first bytes (at least 12 for HEIF/WebP;
     /// 32 to be sure), or nil when they aren't an image's signature.
-    public static func detect<D: Collection>(_ prefix: D) -> ImageFormat? where D.Element == UInt8 {
+    /// Check declared lengths and visible entry types to avoid mistaking prose
+    /// like "icns notes" or "the ftypheic" for images. Pass the whole file size when known.
+    public static func detect<D: Collection>(_ prefix: D, fileSize: Int? = nil) -> ImageFormat? where D.Element == UInt8 {
         let b = Array(prefix.prefix(32))
         func starts(_ m: [UInt8], at o: Int = 0) -> Bool { b.count >= o + m.count && Array(b[o..<(o + m.count)]) == m }
         func ascii(_ s: String, at o: Int = 0) -> Bool { starts(Array(s.utf8), at: o) }
+        func bigEndianLength(at offset: Int) -> Int {
+            b[offset..<(offset + 4)].reduce(0) { ($0 << 8) | Int($1) }
+        }
         if starts([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return .png }
         if starts([0xFF, 0xD8, 0xFF]) { return .jpeg }
         if ascii("GIF87a") || ascii("GIF89a") { return .gif }
         if starts([0x49, 0x49, 0x2A, 0x00]) || starts([0x4D, 0x4D, 0x00, 0x2A]) { return .tiff }
         if ascii("RIFF"), ascii("WEBP", at: 8) { return .webp }
-        if ascii("icns"), b.count >= 8 { return .icns }
+        if ascii("icns"), b.count >= 8 {
+            let size = bigEndianLength(at: 4)
+            guard size >= 8, size <= (fileSize ?? Int.max) else { return nil }
+            if b.count >= 12, !icnsTypes.contains(String(decoding: b[8..<12], as: UTF8.self)) { return nil }
+            return .icns
+        }
         if ascii("8BPS"), b.count >= 6, b[4] == 0, b[5] == 1 || b[5] == 2 { return .psd }
         // JPEG 2000: the JP2 box, or a raw codestream.
         if starts([0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A]) || starts([0xFF, 0x4F, 0xFF, 0x51]) { return .jpeg2000 }
         // ISO base media (HEIF family): size, "ftyp", then the major brand.
         if ascii("ftyp", at: 4), b.count >= 12, let brand = String(bytes: b[8..<12], encoding: .ascii) {
+            let size = bigEndianLength(at: 0)
+            guard size >= 16, size.isMultiple(of: 4), size <= (fileSize ?? Int.max) else { return nil }
+            // "the " is also four-byte aligned. Without a file size, reject all-printable size fields.
+            if fileSize == nil, b.prefix(4).allSatisfy({ (0x20...0x7E).contains($0) }) { return nil }
             switch brand {
             case "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs": return .heic
             case "mif1", "msf1", "mif2": return .heif
