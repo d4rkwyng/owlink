@@ -22,6 +22,16 @@ extension DevChecks {
         guard let tab = app.open(bin) else { expect(false, "opened binary.bin"); finish(); return true }
         sized(tab)
         func saveItem() -> NSMenuItem? { menuItem("s", [.command]) }
+        // The held bar's button title, read from the app's own bar (BinaryFileBar.show),
+        // not a second literal: this check is about which state the bar is in, and the
+        // two states' titles must differ (a bar stuck in the wrong state fails here).
+        let probe = BinaryFileBar(frame: .zero)
+        probe.show(.held(""))
+        let heldTitle = probe.button.title
+        probe.show(.readOnly)
+        let readOnlyTitle = probe.button.title
+        expect(!heldTitle.isEmpty && heldTitle != readOnlyTitle, "the held and read-only bars have different buttons",
+               "\(heldTitle) / \(readOnlyTitle)")
         var junk: EditorWindowController?
         var steps: [Step] = []
         let steps1: [Step] = [
@@ -30,8 +40,8 @@ extension DevChecks {
                 tab.window?.makeFirstResponder(tab.textView)
                 expect(tab.binary == .held(tab.binaryHeldText ?? ""), "binary.bin is held, not shown", "\(String(describing: tab.binary).prefix(40))")
                 expect(tab.text.isEmpty, "nothing shown before Open Anyway", "\(tab.text.count) characters")
-                expect(tab.binaryBar?.isHidden == false && tab.binaryBar?.button.title == "Open Anyway",
-                       "the bar says so, with Open Anyway", tab.binaryBar?.label.stringValue ?? "no bar")
+                expect(tab.binaryBar?.isHidden == false && tab.binaryBar?.button.title == heldTitle,
+                       "the bar says so, with \(heldTitle)", tab.binaryBar?.label.stringValue ?? "no bar")
                 expect(saveItem().map { app.validateMenuItem($0) } == false, "Save is off")
                 key("s", [.command])
                 expect((try? Data(contentsOf: bin)) == bytes, "⌘S left the file's bytes alone")
@@ -52,8 +62,8 @@ extension DevChecks {
                 expect(sheet != nil, "the read error is shown")
                 if let sheet { tab.window?.endSheet(sheet) }
                 expect(tab.text.isEmpty && !tab.textView.isEditable && !tab.doc.isDirty, "nothing shown, nothing to edit")
-                expect(tab.binaryBar?.isHidden == false && tab.binaryBar?.button.title == "Open Anyway",
-                       "the bar still offers Open Anyway, not Allow Editing", tab.binaryBar?.button.title ?? "no bar")
+                expect(tab.binaryBar?.isHidden == false && tab.binaryBar?.button.title == heldTitle,
+                       "the bar still offers \(heldTitle), not Allow Editing", tab.binaryBar?.button.title ?? "no bar")
                 tab.allowBinaryEditing()
                 expect(tab.binary == .held("") && !tab.textView.isEditable, "Allow Editing does nothing while held")
                 expect(saveItem().map { app.validateMenuItem($0) } == false, "Save stays off")
@@ -169,13 +179,19 @@ extension DevChecks {
         // A NUL makes each look binary. All are text a save can write back
         // exactly: UTF-8 with CRLF, with LF and no final break, with mixed
         // breaks, and an 8-bit file (0xE9, not valid UTF-8: a guess).
-        let cases: [(name: String, first: Data, shown: String?, then: Data, thenShown: String)] = [
-            ("first Open Anyway, CRLF", Data("a\0\r\nz\r\n".utf8), "a\0\nz\n", Data("b\0\nc\n".utf8), "b\0\nc\n"),
-            ("first Open Anyway, LF, no final break", Data("a\0\nz".utf8), "a\0\nz", Data("q\0\r\nr\r\n".utf8), "q\0\nr\n"),
-            ("first Open Anyway, mixed breaks", Data("a\0\r\nb\nc\rd\r\n".utf8), "a\0\nb\nc\nd\n", Data("b\0\nc\n".utf8), "b\0\nc\n"),
-            ("first Open Anyway, 8-bit", Data([0x61, 0x00, 0xE9, 0x0A, 0x7A, 0x0A]), nil, Data("b\0\nc\n".utf8), "b\0\nc\n"),
+        // `reloads`: the new version is taken silently. The 8-bit case's new bytes
+        // are UTF-8, another encoding family than its 8-bit guess, so the clean tab
+        // asks instead (DocumentRead.swift formatChanged, EditorWindowController
+        // reloadClean): the disk-changed bar, and a save is refused while it stands
+        // (HK-47 2026-12-14, bincheck-03: the bar is right, not a silent re-decode).
+        let cases: [(name: String, first: Data, shown: String?, then: Data, thenShown: String, reloads: Bool)] = [
+            ("first Open Anyway, CRLF", Data("a\0\r\nz\r\n".utf8), "a\0\nz\n", Data("b\0\nc\n".utf8), "b\0\nc\n", true),
+            ("first Open Anyway, LF, no final break", Data("a\0\nz".utf8), "a\0\nz", Data("q\0\r\nr\r\n".utf8), "q\0\nr\n", true),
+            ("first Open Anyway, mixed breaks", Data("a\0\r\nb\nc\rd\r\n".utf8), "a\0\nb\nc\nd\n", Data("b\0\nc\n".utf8), "b\0\nc\n", true),
+            ("first Open Anyway, 8-bit", Data([0x61, 0x00, 0xE9, 0x0A, 0x7A, 0x0A]), nil, Data("b\0\nc\n".utf8), "b\0\nc\n", false),
         ]
         var tabs: [String: EditorWindowController] = [:]
+        var textBefore: [String: String] = [:]
         var steps: [Step] = []
         for (i, c) in cases.enumerated() {
             let url = dir.appendingPathComponent("first-anyway-\(i).bin")
@@ -203,15 +219,43 @@ extension DevChecks {
                 let next = url.appendingPathExtension("next")
                 try? c.then.write(to: next)
                 _ = rename(next.path, url.path)
+                textBefore[c.name] = tab.text
                 tab.reloadIfChangedOnDisk()
             })
-            steps.append(waitFor("\(c.name): the new version is reloaded") { tabs[c.name]?.text == c.thenShown })
-            steps.append(sync {
-                guard let tab = tabs[c.name] else { expect(false, "\(c.name): has its tab"); return }
-                expect(tab.binary == .editable && !tab.doc.isDirty, "\(c.name): reloaded clean, still a text tab")
-                let saved = tab.save()
-                expect(saved && disk() == c.then, "\(c.name): reloaded and saved unedited, byte for byte", "saved \(saved): \([UInt8](disk()))")
-            })
+            if c.reloads {
+                steps.append(waitFor("\(c.name): the new version is reloaded") { tabs[c.name]?.text == c.thenShown })
+                steps.append(sync {
+                    guard let tab = tabs[c.name] else { expect(false, "\(c.name): has its tab"); return }
+                    expect(tab.binary == .editable && !tab.doc.isDirty, "\(c.name): reloaded clean, still a text tab")
+                    let saved = tab.save()
+                    expect(saved && disk() == c.then, "\(c.name): reloaded and saved unedited, byte for byte", "saved \(saved): \([UInt8](disk()))")
+                })
+            } else {
+                steps.append(waitFor("\(c.name): the disk-changed bar shows") {
+                    guard let tab = tabs[c.name] else { return false }
+                    return tab.diskFormatChanged && tab.diskBar?.isHidden == false
+                })
+                steps.append(sync {
+                    guard let tab = tabs[c.name] else { expect(false, "\(c.name): has its tab"); return }
+                    // (a) the bar says the file is now another kind, and the tab still has the old text.
+                    let want = DiskChangeNotice.text(name: tab.doc.displayName, dirty: false, formatChanged: true)
+                    expect(tab.diskBar?.label.stringValue == want, "\(c.name): the bar says it is now a different kind of file",
+                           tab.diskBar?.label.stringValue ?? "no bar")
+                    expect(tab.text == textBefore[c.name] && tab.text != c.thenShown, "\(c.name): the tab still has the old text",
+                           tab.text.debugDescription)
+                    expect(tab.binary == .editable && !tab.doc.isDirty, "\(c.name): clean, still a text tab (not reloaded)")
+                    // (b) the save is refused and the disk keeps the other program's bytes.
+                    let saved = tab.save()
+                    expect(!saved && disk() == c.then, "\(c.name): the save is refused, the other program's bytes kept",
+                           "saved \(saved): \([UInt8](disk()))")
+                    // (c) what the refusal did: askSaveConflict's sheet (cleanSaveAction .askConflict).
+                    let texts = sheetTexts(tab)
+                    expect(tab.window?.attachedSheet != nil && sheetButton(tab, EditorWindowController.conflictKeep) != nil,
+                           "\(c.name): the refused save asks with the conflict sheet", texts.joined(separator: " | "))
+                    print("check: note: \(c.name): conflict sheet: \(texts.joined(separator: " | "))")
+                    if let sheet = tab.window?.attachedSheet { tab.window?.endSheet(sheet) }
+                })
+            }
         }
         return steps
     }
