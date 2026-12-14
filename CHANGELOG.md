@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update (0.7.4).
 
+### Changed
+- Copy as Rich Text no longer carries code-block colours (privacy: only plain formatting is copied).
+
 ### Fixed
 - **With Ask Cedric switched off, the Cedric panel no longer sends your question; and a cleared selection is no longer widened to the whole document unasked.** The panel's question box and quick actions ignored the setting (for example after Check Script for Risks opened it), and an Ask whose selection had been cleared silently sent the whole document. The Mac now says nothing was sent when Ask Cedric is off, and asks "Ask about the whole document?" (Cancel is the default) before widening; iPhone and iPad say the selection was cleared and send nothing. The prompt of a selection Ask also no longer tells the model to look outside the selection.
 - **An automatic check that was already running could send your text to a newly chosen AI server before you agreed to it.** If the Custom address was changed while an automatic hint or grammar check was under way, that request could go to the new server. Each automatic request now checks, right before sending, that you have agreed to the exact server it is about to contact.
