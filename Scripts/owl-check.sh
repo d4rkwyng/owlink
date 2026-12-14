@@ -19,7 +19,8 @@
 # the recent-hint and cap snapshots there.
 #
 #   Scripts/owl-check.sh [out-dir]
-#   BIN=/path/to/CedricApp Scripts/owl-check.sh [out-dir]   (no build)
+#   BIN=/path/to/CedricApp Scripts/owl-check.sh [out-dir]   (no build; prints its
+#   sha256/mtime and warns if older than the HEAD commit)
 #
 # The owl art (Resources/Owl, via CEDRIC_OWL_DIR) and AI/models.json are
 # staged beside the binary; if either is missing the script exits 2.
@@ -30,6 +31,13 @@ cd "$(dirname "$0")/.."
 if [ -z "${BIN:-}" ]; then
     swift build --product CedricApp >/dev/null
     BIN=$(swift build --show-bin-path)/CedricApp
+else
+    # A caller-supplied BIN is never rebuilt here: say which binary it is and warn (stdout and
+    # stderr, exit code unchanged) if it is older than the HEAD commit, so a stale one is not
+    # tested silently. OWL_CHECK_BIN_INFO_ONLY=1 stops after this (Scripts/owl-check-bin-info-check.sh).
+    . Scripts/owl-check-bin-info.sh
+    owl_check_bin_info "$BIN" .
+    [ "${OWL_CHECK_BIN_INFO_ONLY:-}" = 1 ] && exit 0
 fi
 # A bare binary has no Owlink.app Resources: the owl art and AI/models.json
 # would be looked up at the build host's source path (OwlView.swift,

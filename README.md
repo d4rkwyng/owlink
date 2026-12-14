@@ -84,6 +84,7 @@ script stages `Resources/AI/models.json` beside it and points `CEDRIC_OWL_DIR`
 at `Resources/Owl`; if either is missing it exits 2 ("FATAL owl art or
 AI/models.json not found"), and the app itself exits 2 if it finds neither.
 Without them about two dozen checks fail for that reason alone.
+With a supplied `BIN` the script prints one `owl-check: BIN=<path> sha256=<hex> mtime=<UTC>` line and, if that binary is older than the HEAD commit, a loud `WARNING ... it may be stale` on stdout and stderr (warning only; the exit code is unchanged; `Scripts/owl-check-bin-info-check.sh` tests it).
 
 `Scripts/owl-check-bundle.sh` checks the other half: that a `bundle-app.sh`
 build carries the owl art (every pose and strip) and `AI/models.json` in
