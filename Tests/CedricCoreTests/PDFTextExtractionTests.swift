@@ -4,6 +4,9 @@ import Testing
 import CoreGraphics
 import CoreText
 import PDFKit
+#if canImport(Vision)
+import Vision
+#endif
 @testable import CedricCore
 
 @Suite struct PDFTextExtractionTests {
@@ -139,12 +142,40 @@ import PDFKit
         return data as Data
     }
 
+    /// flake-19 diagnostic (test-only): on a miss, name the outcome case and redo each
+    /// page's Vision pass directly, since PDFTextExtraction.recognise swallows Vision's
+    /// error into "". Runs only after a failure, so a pass costs nothing.
+    private func ocrDiagnosis(_ outcome: PDFTextOutcome, _ url: URL) -> String {
+        var parts = ["outcome=\(outcome)"]
+        #if canImport(Vision)
+        guard let doc = PDFDocument(url: url) else { return (parts + ["reopen failed"]).joined(separator: "; ") }
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { parts.append("p\(i): no page"); continue }
+            guard let image = PDFTextExtraction.render(page) else { parts.append("p\(i): render nil"); continue }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.automaticallyDetectsLanguage = true
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                parts.append("p\(i): \(image.width)x\(image.height) retry ok, \(lines.count) lines: \(lines.prefix(3))")
+            } catch {
+                let e = error as NSError
+                parts.append("p\(i): \(image.width)x\(image.height) Vision error \(e.domain) \(e.code): \(e.localizedDescription)")
+            }
+        }
+        #endif
+        return parts.joined(separator: "; ")
+    }
+
     @Test func scannedPDFHasNoTextLayerButIsRecognised() async throws {
         let url = try write(scannedPDF(pages: [["Hello owl scanner", "Quick brown fox"]]), "scan.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         #expect(PDFTextExtraction.extract(url: url) == .noTextLayer)
-        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url) else {
-            Issue.record("expected recognised text"); return
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
         }
         let lower = r.text.lowercased()
         #expect(lower.contains("hello"))
@@ -159,18 +190,54 @@ import PDFKit
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let seen = Locked<[[Int]]>([])
         let outcome = await PDFTextExtraction.extractRecognising(url: url) { done, total in seen.append([done, total]) }
-        guard case .recognised(let r) = outcome else { Issue.record("expected recognised text"); return }
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
         let lower = r.text.lowercased()
         #expect(lower.contains("apple") && lower.contains("banana"))
         #expect(r.text.contains("\n\n"))
         #expect(seen.value == [[0, 2], [1, 2], [2, 2]])
     }
 
+    /// `contains` still passes if pages are joined backwards. The ranges must
+    /// increase in document order.
+    @Test func recognisedPagesKeepDocumentOrder_FIX() async throws {
+        let url = try write(scannedPDF(pages: [["Alpha first apple"], ["Bravo second banana"], ["Charlie third cherry"]]), "order.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
+        let lower = r.text.lowercased()
+        let apple = try #require(lower.range(of: "apple"))
+        let banana = try #require(lower.range(of: "banana"))
+        let cherry = try #require(lower.range(of: "cherry"))
+        #expect(apple.lowerBound < banana.lowerBound && banana.lowerBound < cherry.lowerBound)
+    }
+
+    /// The whole page sequence, not first occurrences: pages are neither in
+    /// text order nor in length order (so a sort cannot pass), and each page
+    /// carries one unique token, so a page repeated or dropped shows up too.
+    @Test func recognisedPageSequenceIsExactlyTheDocumentOrder_FIX() async throws {
+        let url = try write(scannedPDF(pages: [["Zulu apple"], ["Alpha banana"], ["Mike cherry"]]), "sequence.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
+        let tokens = ["apple", "banana", "cherry"]
+        let sequence = r.text.lowercased().components(separatedBy: "\n\n").map { page in
+            tokens.filter { page.contains($0) }.joined(separator: "+")
+        }
+        #expect(sequence == tokens, "page sequence \(sequence)")
+    }
+
     @Test func pageCapTruncatesAndSaysSo() async throws {
         let url = try write(scannedPDF(pages: [["Alpha one"], ["Bravo two"], ["Charlie three"]]), "three.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        guard case .recognised(let r) = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2) else {
-            Issue.record("expected recognised text"); return
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
         }
         #expect(r.pagesRead == 2 && r.pageCount == 3 && r.truncated)
         #expect(!r.text.lowercased().contains("charlie"))
@@ -180,6 +247,44 @@ import PDFKit
         let url = try write(scannedPDF(pages: [[]]), "blank.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         #expect(await PDFTextExtraction.extractRecognising(url: url) == .nothingRecognised)
+    }
+
+    private struct VisionBoom: Error {}
+
+    @Test func pageThatFailsOnceIsRetriedAndRecognised() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl retry"]]), "retry.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let calls = Locked<Int>(0)
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
+            calls.set(calls.value + 1)
+            if calls.value == 1 { throw VisionBoom() }
+            return try PDFTextExtraction.recognise(image)
+        }, progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.text.lowercased().contains("retry"))
+        #expect(calls.value == 2)
+    }
+
+    @Test func pageThatAlwaysFailsIsRecognitionFailedNotNothingRecognised() async throws {
+        let url = try write(scannedPDF(pages: [["First ok"], ["Second fails"]]), "fail.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let calls = Locked<Int>(0)
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
+            calls.set(calls.value + 1)
+            // Page 1 reads fine; every attempt on page 2 throws.
+            if calls.value >= 2 { throw VisionBoom() }
+            return try PDFTextExtraction.recognise(image)
+        }, progress: { _, _ in })
+        #expect(outcome == .recognitionFailed(page: 2))
+        #expect(outcome != .nothingRecognised)
+        #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
+    }
+
+    @Test func blankPageWithWorkingRecogniserStaysNothingRecognised() async throws {
+        let url = try write(scannedPDF(pages: [[]]), "blank2.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { _ in "" }, progress: { _, _ in })
+        #expect(outcome == .nothingRecognised)
     }
 
     @Test func textLockedAndUnreadableSkipRecognition() async throws {

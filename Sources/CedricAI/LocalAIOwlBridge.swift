@@ -302,6 +302,9 @@ public final class LocalAIOwlBridge {
         lastCheck = nil
         asked = []
         engineTitle = nil
+        #if DEBUG
+        if let s = scheduler { debugRetiredSchedulers.append(DebugWeakScheduler(s)) }
+        #endif
         if let s = scheduler { Task { await s.shutdown() } }
         scheduler = nil
         if let name = providerName { registry.unregister(name: name) }
@@ -354,13 +357,73 @@ public final class LocalAIOwlBridge {
     /// document, so an edit cancels that (the scheduler arms no timer when
     /// not automatic); otherwise typing costs nothing here.
     public func contextChanged(_ context: OwlContext) {
+        #if DEBUG
+        var forwarded = false
+        defer { debugContextDecisions.append(forwarded ? .forwarded : .declined) }
+        #endif
         guard let s = scheduler, !paused, !largeDocuments.contains(context.documentID) else { return }
         askConsentIfNeeded()
         guard wantsContext(for: context.documentID) else { return }
         // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
         guard !isQuiet() || asked.contains(context.documentID) else { return }
-        Task { await s.contextChanged(context) }
+        #if DEBUG
+        forwarded = true
+        debugForwardsPending += 1
+        #endif
+        Task {
+            #if DEBUG
+            defer { self.debugForwardsPending -= 1 }
+            #endif
+            await s.contextChanged(context)
+        }
     }
+
+    #if DEBUG
+    /// Test seam (r1213-04): one entry per `contextChanged` call, recorded when the bridge has DECIDED
+    /// whether to pass the context to the scheduler. A privacy test that asserts "nothing was sent" waits
+    /// for this entry first, so a send task that has not run yet cannot make the assertion pass.
+    public enum DebugContextDecision: Equatable { case forwarded, declined }
+    public private(set) var debugContextDecisions: [DebugContextDecision] = []
+
+    /// Test seam (r1213-06): schedulers `teardown` let go of, held weakly so the seam never keeps one alive
+    /// (a scheduler with a timer armed must still be freed when the bridge drops it).
+    final class DebugWeakScheduler {
+        weak var scheduler: OwlScheduler?
+        init(_ s: OwlScheduler) { scheduler = s }
+    }
+    private(set) var debugRetiredSchedulers: [DebugWeakScheduler] = []
+
+    /// Test seam (r1213-06): edits passed to the scheduler whose forwarding task has not finished yet. Raised
+    /// before the task is created, lowered by a `defer` at the top of its body (so a cancel cannot leave it
+    /// above 0). Until it is back to 0 the scheduler may not have seen an edit, so nothing is settled.
+    private(set) var debugForwardsPending = 0
+
+    /// Test seam (r1213-06): the positive "nothing can still send" signal. True when the running scheduler
+    /// and every torn-down one still alive have no timer armed and no request in flight, and no forwarded edit
+    /// is still on its way to the scheduler (`debugForwardsPending`). A privacy test
+    /// waits for this (bounded, failing on timeout) before it asserts that no POST went out, instead of
+    /// sleeping a fixed time.
+    func debugNothingPending() async -> Bool {
+        if debugForwardsPending > 0 { return false }
+        let all = [scheduler].compactMap { $0 } + debugRetiredSchedulers.compactMap { $0.scheduler }
+        for s in all {
+            if await !s.debugNothingPending { return false }
+        }
+        return true
+    }
+
+    /// What `debugNothingPending` saw, for a timeout message.
+    func debugPendingSummary() async -> String {
+        var parts: [String] = ["forwards pending \(debugForwardsPending)"]
+        if let s = scheduler { parts.append("current: timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)") }
+        for (i, w) in debugRetiredSchedulers.enumerated() {
+            guard let s = w.scheduler else { continue }
+            parts.append("retired #\(i): timers \(await s.debugArmedTimerCount), in flight \(await s.debugInFlightCount)")
+        }
+        if parts.count == 1 { parts.append("no scheduler alive") }
+        return parts.joined(separator: "; ")
+    }
+    #endif
 
     /// Quiet began: the scheduler drops the contexts and timers it holds (`OwlScheduler.quietBegan`).
     public func quietBegan() {

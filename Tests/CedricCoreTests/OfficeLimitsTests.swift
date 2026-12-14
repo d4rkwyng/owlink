@@ -242,6 +242,31 @@ enum Fixtures {
         #expect(try F.csv(F.xlsx(shared: ok)) == "1\n")
     }
 
+    @Test func repeatedSharedStringExceedsCSVTextLimit() throws {
+        let text = String(repeating: "é", count: 128)
+        let shared = "<sst \(F.ns)><si><t>\(text)&quot;</t></si></sst>"
+        let cells = String(repeating: #"<c t="s"><v>0</v></c>"#, count: 32)
+        let data = F.xlsx(sheet: F.sheet(rows: "<row>\(cells)</row>"), shared: shared)
+        let field = "\"\(text)\"\"\""
+        var small = OfficeLimits()
+        // Each quoted field is followed by either a comma or the final LF.
+        small.maxTextCharacters = 32 * (field.utf8.count + 1) - 1
+        let zip = try ZipArchive(data: data, limits: small)
+        #expect(throws: OfficeLimitError.tooLarge(.text)) { try XLSXSheet.firstSheetCSV(zip) }
+    }
+
+    @Test func csvWithinTextLimitIsUnchanged() throws {
+        let sheet = F.sheet(rows: #"<row><c r="B2" t="str"><v>é,"x"</v></c></row>"#)
+        let data = F.xlsx(sheet: sheet)
+        let expected = ",\n,\"é,\"\"x\"\"\"\n"
+        for cap in [expected.utf8.count, expected.utf8.count + 1] {
+            var small = OfficeLimits()
+            small.maxTextCharacters = cap
+            let zip = try ZipArchive(data: data, limits: small)
+            #expect(try XLSXSheet.firstSheetCSV(zip).csv == expected)
+        }
+    }
+
     @Test func docxTextLengthIsCapped() throws {
         let big = String(repeating: "a", count: OfficeLimits.standard.maxTextCharacters + 1)
         #expect(throws: OfficeLimitError.tooLarge(.text)) { try F.text(F.docx(body: F.docxBody("<w:p><w:r><w:t>\(big)</w:t></w:r></w:p>"))) }

@@ -112,8 +112,7 @@ public struct Bookmarks: Equatable, Sendable {
         return parts
     }
 
-    /// Past this many changed lines on either side, changed lines are
-    /// matched by position only, without a diff.
+    /// For unequal line counts, fall back to position beyond this diff limit.
     static let diffLimit = 1000
 
     /// Bookmarks after lines `firstLine..<firstLine+old.count` became `new`.
@@ -137,7 +136,15 @@ public struct Bookmarks: Equatable, Sendable {
         }
         let touched = lines.contains { $0 >= firstLine + pre && $0 < end - suf }
         if touched {
-            if oldMid.count == newMid.count || oldMid.count > Self.diffLimit || newMid.count > Self.diffLimit {
+            if oldMid.count == newMid.count {
+                // Match duplicate lines in occurrence order. If any match fails,
+                // this isn't a permutation, so every bookmark keeps its position.
+                var positions = Dictionary(grouping: newMid.indices.reversed()) { newMid[$0] }
+                for i in oldMid.indices {
+                    guard let j = positions[oldMid[i]]?.popLast() else { return self }
+                    map[i] = j
+                }
+            } else if oldMid.count > Self.diffLimit || newMid.count > Self.diffLimit {
                 positional(0..<oldMid.count, 0..<newMid.count)
             } else {
                 var dels: [Int] = [], ins: [Int] = []
