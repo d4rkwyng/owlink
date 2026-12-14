@@ -388,7 +388,10 @@ public struct FileMatchIndex: Sendable {
     public func name(_ i: Int) -> String { String(paths[i].dropFirst(nameStart[i])) }
 
     /// The score of `query` against path `i`, or nil (no match).
-    public func score(_ query: String, _ i: Int) -> Int? { score(CommandMatcher.fold(query), slash: query.contains("/"), i) }
+    public func score(_ query: String, _ i: Int) -> Int? {
+        let q = CommandMatcher.fold(query)
+        return score(q, slash: CommandMatcher.hasSlash(query), i)
+    }
 
     func score(_ q: [UInt32], slash: Bool, _ i: Int) -> Int? {
         if q.isEmpty { return 0 }
@@ -412,13 +415,33 @@ public struct FileMatchIndex: Sendable {
     /// The paths to show for `query`, as indices into `paths`, best first,
     /// at most `limit`. An empty query: the first `limit`, shallowest first.
     public func rank(_ query: String, limit: Int = QuickOpen.shownLimit) -> [Int] {
+        rank(query, limit: limit, earlyExit: true)
+    }
+
+    func rank(_ query: String, limit: Int, earlyExit: Bool) -> [Int] {
         let q = CommandMatcher.fold(query)
         if q.isEmpty { return Array(paths.indices.prefix(limit)) }
-        let slash = query.contains("/")
+        let slash = CommandMatcher.hasSlash(query)
+        var topScores: [Int] = []
+        var cutoff = Int.min
         var hits: [(index: Int, score: Int, nameLength: Int)] = []
         for i in paths.indices {
+            if earlyExit && cutoff > Int.min {
+                var bound = CommandMatcher.upperBound(queryLength: q.count, full[i])
+                if !slash {
+                    let nameBound = CommandMatcher.upperBound(queryLength: q.count, names[i])
+                    bound = max(bound, nameBound + CommandMatcher.titleBonus + Self.acronymBonus)
+                }
+                if bound < cutoff { continue }
+            }
             guard let s = score(q, slash: slash, i) else { continue }
             hits.append((i, s, paths[i].count - nameStart[i]))
+            if earlyExit && limit > 0 && s > cutoff {
+                if topScores.count == limit { topScores.removeLast() }
+                let position = topScores.firstIndex { $0 < s } ?? topScores.count
+                topScores.insert(s, at: position)
+                if topScores.count == limit { cutoff = topScores[limit - 1] }
+            }
         }
         hits.sort { a, b in
             if a.score != b.score { return a.score > b.score }
