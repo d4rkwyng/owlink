@@ -199,6 +199,39 @@ import Vision
         #expect(seen.value == [[0, 2], [1, 2], [2, 2]])
     }
 
+    /// `contains` still passes if pages are joined backwards. The ranges must
+    /// increase in document order.
+    @Test func recognisedPagesKeepDocumentOrder_FIX() async throws {
+        let url = try write(scannedPDF(pages: [["Alpha first apple"], ["Bravo second banana"], ["Charlie third cherry"]]), "order.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
+        let lower = r.text.lowercased()
+        let apple = try #require(lower.range(of: "apple"))
+        let banana = try #require(lower.range(of: "banana"))
+        let cherry = try #require(lower.range(of: "cherry"))
+        #expect(apple.lowerBound < banana.lowerBound && banana.lowerBound < cherry.lowerBound)
+    }
+
+    /// The whole page sequence, not first occurrences: pages are neither in
+    /// text order nor in length order (so a sort cannot pass), and each page
+    /// carries one unique token, so a page repeated or dropped shows up too.
+    @Test func recognisedPageSequenceIsExactlyTheDocumentOrder_FIX() async throws {
+        let url = try write(scannedPDF(pages: [["Zulu apple"], ["Alpha banana"], ["Mike cherry"]]), "sequence.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url)
+        guard case .recognised(let r) = outcome else {
+            Issue.record("expected recognised text; \(ocrDiagnosis(outcome, url))"); return
+        }
+        let tokens = ["apple", "banana", "cherry"]
+        let sequence = r.text.lowercased().components(separatedBy: "\n\n").map { page in
+            tokens.filter { page.contains($0) }.joined(separator: "+")
+        }
+        #expect(sequence == tokens, "page sequence \(sequence)")
+    }
+
     @Test func pageCapTruncatesAndSaysSo() async throws {
         let url = try write(scannedPDF(pages: [["Alpha one"], ["Bravo two"], ["Charlie three"]]), "three.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
