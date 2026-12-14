@@ -40,7 +40,7 @@ import Testing
     // a flag the reader sets only after the semaphore is signalled.
 
     #if DEBUG
-    @Test func stopFollowDoesNotWaitForAReset_FIX590() throws {
+    @Test(.offPool) func stopFollowDoesNotWaitForAReset_FIX590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
@@ -68,7 +68,7 @@ import Testing
         #expect(!tail.isWatching)
     }
 
-    @Test func resetStillDeliveredWithoutStop_GUARD590() throws {
+    @Test(.offPool) func resetStillDeliveredWithoutStop_GUARD590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
@@ -93,7 +93,7 @@ import Testing
 
     // MARK: astra-566: a read that waits on another app
 
-    @Test func boundedReadFreesCallerAndTimesOut_FIX566() throws {
+    @Test(.offPool) func boundedReadFreesCallerAndTimesOut_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
         let workDone = Box(false)
         let gaveUp = Box(false)
@@ -124,7 +124,7 @@ import Testing
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
     }
 
-    @Test func boundedReadCancel_FIX566() throws {
+    @Test(.offPool) func boundedReadCancel_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
         let workDone = Box(false)
         let outcomes = Box<[String]>([])
@@ -144,7 +144,7 @@ import Testing
         gate.signal()
     }
 
-    @Test func boundedReadDeliversTheBytes_GUARD566() throws {
+    @Test(.offPool) func boundedReadDeliversTheBytes_GUARD566() throws {
         let bytes = Data((0..<1000).map { UInt8($0 % 251) })
         let out = Box<Data?>(nil)
         let failed = Box(false)
@@ -195,7 +195,7 @@ import Testing
         if case .failed = FileCompare.prepare(leftText: left, read: { throw E() }) {} else { Issue.record("error not reported") }
     }
 
-    @Test func compareCancelDropsResult_GUARD583() throws {
+    @Test(.offPool) func compareCancelDropsResult_GUARD583() throws {
         let gate = DispatchSemaphore(value: 0)
         let called = Box(false)
         let job = FileCompare.prepareInBackground(leftText: "a", read: {
