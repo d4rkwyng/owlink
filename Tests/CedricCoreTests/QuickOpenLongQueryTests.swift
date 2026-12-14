@@ -11,27 +11,31 @@ private func threadCPU() -> Double {
 
 @Suite struct QuickOpenLongQueryTests {
     @Test("FIX - A long query costs as much as its first 128 characters")
-    func fixLongQueryCostsAsMuchAsCappedQuery() {
+    func fixLongQueryCostsAsMuchAsCappedQuery() async {
         let query500 = String(repeating: "abcde", count: 100)
         let query128 = String(query500.prefix(128))
         let name = query500.map { "\($0)x" }.joined()
-        let idx = FileMatchIndex(paths: (0..<40).map { "\($0)/\(name)" })
+        let idx = FileMatchIndex(paths: (0..<4).map { "\($0)/\(name)" })
 
-        func measure(_ query: String) -> Double {
-            let start = threadCPU()
-            let result = idx.rank(query)
-            let elapsed = threadCPU() - start
-            #expect(result.count == 40)
-            return elapsed
+        // On a thread of its own, not the cooperative pool (a CPU-bound sync
+        // test there stalls other tests); thread CPU time is per thread, so
+        // it is measured inside that thread.
+        let (median500, median128, counts) = await withCheckedContinuation { (c: CheckedContinuation<(Double, Double, [Int]), Never>) in
+            Thread.detachNewThread {
+                func measure(_ query: String) -> (Double, Int) {
+                    let start = threadCPU()
+                    let result = idx.rank(query)
+                    return (threadCPU() - start, result.count)
+                }
+                var long: [Double] = [], capped: [Double] = [], counts: [Int] = []
+                for _ in 0..<3 {
+                    let l = measure(query500), k = measure(query128)
+                    long.append(l.0); capped.append(k.0); counts += [l.1, k.1]
+                }
+                c.resume(returning: (long.sorted()[1], capped.sorted()[1], counts))
+            }
         }
-
-        var long: [Double] = [], capped: [Double] = []
-        for _ in 0..<5 {
-            long.append(measure(query500))
-            capped.append(measure(query128))
-        }
-        let median500 = long.sorted()[2]
-        let median128 = capped.sorted()[2]
+        #expect(counts.allSatisfy { $0 == 4 })
         #expect(median500 <= 2 * median128)
     }
 
