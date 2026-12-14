@@ -302,6 +302,30 @@ import Vision
         #expect(text.lowercased().contains("hello"), "CPU run read the page: \(text)")
     }
 
+    /// The fallback is logged once per document, not per page.
+    @Test func aDocumentWithThreeFallbackPagesLogsOnce() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"], ["Three"]]), "three-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { request, img, cpuOnly in
+            if !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+            try PDFTextExtraction.performVision(request, img, cpuOnly)
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.pagesRead == 3)
+        #expect(logged.value == [3], "one log line for the document, naming 3 pages")
+    }
+
+    @Test func aDocumentThatNeverFallsBackLogsNothing() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "no-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        _ = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { request, img, cpuOnly in
+            try PDFTextExtraction.performVision(request, img, cpuOnly)
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, progress: { _, _ in })
+        #expect(logged.value.isEmpty)
+    }
+
     @Test func recogniseThrowsWhenTheCPURunFailsToo() async throws {
         let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu2.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -412,6 +436,7 @@ private final class Locked<T>: @unchecked Sendable {
     func set(_ n: T) { lock.lock(); v = n; lock.unlock() }
 }
 extension Locked where T == [Bool] {}
+extension Locked where T == [Int] {}
 extension Locked where T == [[Int]] {
     func append(_ x: [Int]) { lock.lock(); v.append(x); lock.unlock() }
 }
