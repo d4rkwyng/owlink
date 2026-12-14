@@ -6,6 +6,7 @@ import Foundation
 /// taking a slot. One pool for every value type: a generic type cannot
 /// store these statics.
 enum BoundedReadPool {
+    #if DEBUG
     /// Test seam: how many queued reads are parked in the slot wait right now.
     final class Parked: @unchecked Sendable {
         private let lock = NSLock()
@@ -14,6 +15,7 @@ enum BoundedReadPool {
         var count: Int { lock.lock(); defer { lock.unlock() }; return n }
     }
     static let parked = Parked()
+    #endif
     static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
                                          qos: .userInitiated, attributes: .concurrent)
     static let slots = DispatchSemaphore(value: 4)
@@ -36,7 +38,7 @@ enum BoundedReadPool {
 /// thread only until its own deadline, then returns without taking a
 /// slot. A cancelled queued read still parks until its deadline
 /// (bounded). A read waiting for a slot that times out or is cancelled
-/// never starts. `BoundedReadPool.parked` is a test seam for that wait.
+/// never starts. `BoundedReadPool.parked` is a DEBUG-only test seam for that wait.
 public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public enum Outcome: Sendable {
         case value(Value)
@@ -76,9 +78,13 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
         lock.lock(); timer = t; lock.unlock()
         t.resume()
         BoundedReadPool.workQueue.async { [self] in
+            #if DEBUG
             BoundedReadPool.parked.add(1)
+            #endif
             let got = BoundedReadPool.slots.wait(timeout: deadline) == .success
+            #if DEBUG
             BoundedReadPool.parked.add(-1)
+            #endif
             guard got else { return }
             defer { BoundedReadPool.slots.signal() }
             if isFinished { return }

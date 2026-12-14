@@ -114,6 +114,7 @@ import Testing
         #expect(out.value == Data("ok".utf8))
     }
 
+    #if DEBUG
     /// (4) A read queued behind four hung reads gives up its slot wait at its
     /// own deadline: its queued block returns while the four are still
     /// blocked, so it does not park a thread for as long as they hang.
@@ -124,9 +125,13 @@ import Testing
         #expect(blockers.waitAllStarted())
         let done = DispatchSemaphore(value: 0)
         let outcome = Box("none")
-        BoundedRead<Data>(timeout: 0.3, completionQueue: DispatchQueue(label: "pool-parked"),
+        BoundedRead<Data>(timeout: 1.5, completionQueue: DispatchQueue(label: "pool-parked"),
                           work: { Data() },
                           completion: { o in if case .timedOut = o { outcome.value = "timedOut" }; done.signal() }).start()
+        // The read is in the slot wait before its timeout fires.
+        Waits.poll("the queued read entered the slot wait", timeout: 1,
+                   observed: { "parked=\(BoundedReadPool.parked.count)" }) { BoundedReadPool.parked.count == 1 }
+        #expect(BoundedReadPool.parked.count == 1, "parked=\(BoundedReadPool.parked.count)")
         Waits.signal(done, "the queued read timed out", observed: { "outcome=\(outcome.value)" })
         #expect(outcome.value == "timedOut")
         // Within 2 s, with the four still blocked (their own wait is 10 s).
@@ -135,6 +140,7 @@ import Testing
         #expect(BoundedReadPool.parked.count == 0, "parked=\(BoundedReadPool.parked.count)")
         #expect(blockers.finished.wait(timeout: .now()) == .timedOut, "the blockers were released early; the check proved nothing")
     }
+    #endif
 
     /// GUARD A: a read whose slot wait timed out never runs its work later,
     /// even when a slot frees up afterwards.
