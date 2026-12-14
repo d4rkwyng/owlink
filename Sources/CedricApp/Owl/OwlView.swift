@@ -49,8 +49,10 @@ enum OwlArt {
         }
     }
 
-    static let blink = frames("owl-blink-strip", count: 3)
-    static let flap = frames("owl-flap-strip", count: 4)
+    /// The two strips the owl loads at launch (the rest are `Strip`).
+    static let launchStrips: [(name: String, count: Int)] = [("owl-blink-strip", 3), ("owl-flap-strip", 4)]
+    static let blink = frames(launchStrips[0].name, count: launchStrips[0].count)
+    static let flap = frames(launchStrips[1].name, count: launchStrips[1].count)
 
     /// The v1 animation strips (tools/icon/cedric_icon.py), each loaded the
     /// first time it plays, never at launch.
@@ -77,6 +79,41 @@ enum OwlArt {
     }
     /// Strips loaded so far (the launch check: none before the first frame).
     static var loadedStrips: Int { loaded.count }
+
+    #if CEDRIC_CHECKS
+    /// CEDRIC_OWL_CHECK_RESOURCES (OwlResourcesCheck.swift): the problems
+    /// found, none when the art the app plays is all in this bundle. The
+    /// names come from the same sources the app loads from: `Pose`,
+    /// `Strip` and `launchStrips`.
+    static func bundleProblems() -> [String] {
+        var problems: [String] = []
+        guard let bundled = Bundle.main.resourceURL?.appendingPathComponent("Owl").standardizedFileURL else {
+            return ["the app has no Resources folder"]
+        }
+        guard let dir = directory else { return ["owl art not found (OwlArt.directory is nil)"] }
+        if dir.standardizedFileURL.path != bundled.path {
+            problems.append("owl art resolved to \(dir.path), not the bundle's \(bundled.path)")
+        }
+        var strips: [(String, Int)] = launchStrips.map { ($0.name, $0.count) }
+        strips += Strip.allCases.map { ("owl-\($0.rawValue)-strip", $0.count) }
+        // Both scales of every image: the app tolerates a missing @2x, but
+        // bundle-app.sh copies Owl/*.png, so a missing file means a bad copy.
+        let names = Pose.allCases.map { "owl-\($0.rawValue)" } + strips.map(\.0)
+        for name in names {
+            for file in ["\(name).png", "\(name)@2x.png"] where NSImageRep(contentsOf: dir.appendingPathComponent(file)) == nil {
+                problems.append("\(file) is missing or does not load")
+            }
+        }
+        for p in Pose.allCases where poses[p] == nil { problems.append("pose owl-\(p.rawValue) does not load") }
+        for (name, count) in strips {
+            guard let img = load(name) else { problems.append("strip \(name).png does not load"); continue }
+            if img.size.width < img.size.height * CGFloat(count) {
+                problems.append("strip \(name).png is \(Int(img.size.width))x\(Int(img.size.height)), too narrow for \(count) frames")
+            }
+        }
+        return problems
+    }
+    #endif
 
     static func gazeIndex(dx: CGFloat, dy: CGFloat) -> Int? { OwlMotion.gazeIndex(dx: Double(dx), dy: Double(dy)) }
     static func pointIndex(dx: CGFloat, dy: CGFloat) -> Int { OwlMotion.pointIndex(dx: Double(dx), dy: Double(dy)) }

@@ -80,12 +80,13 @@ extension OwlEditProposal {
                 if p.scopeText != nil {
                     hits = p.textHits(in: text, generation: generation)
                     searches += 1
-                } else if let found = cache[p.original] {
-                    hits = found
                 } else {
-                    hits = occurrences(of: p.original, in: text, limit: 2)
-                    cache[p.original] = hits
-                    searches += 1
+                    // Cards with the same find can have different snapshot boundaries.
+                    if cache[p.original] == nil {
+                        cache[p.original] = occurrences(of: p.original, in: text, limit: 2)
+                        searches += 1
+                    }
+                    hits = p.checkingBoundaries(cache[p.original] ?? [], in: text)
                 }
                 states.append(hits.count == 1 ? p.validated(.ready(hits[0])) : .stale)
             }

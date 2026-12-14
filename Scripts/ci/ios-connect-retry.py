@@ -42,6 +42,10 @@ DEFAULT_BUNDLES = ["OwlinkCoreTests", "OwlinkAITests", "OwlinkSnapshotTests"]
 SWIFT_TESTING_DIRS = {"OwlinkCoreTests": "Tests/CedricCoreTests", "OwlinkAITests": "Tests/CedricAITests"}
 SNAPSHOT = "OwlinkSnapshotTests"
 HUNG = "hung before establishing connection"
+# The result bundle's own record of the runner hang: BOTH must match exactly (tools-07b, HK-47
+# 2026-12-13); a real test failure that merely quotes or contains the sentence is a real failure.
+HANG_TEXT = "The test runner hung before establishing connection."
+HANG_NAME = re.compile(r"xctest \(\d+\) encountered an error")
 
 RUN_START = re.compile(r"◇ Test run started\.")
 RUN_END = re.compile(r"Test run with \d+ tests?\b.*\b(passed|failed)\b")  # any prefix: '━' on pass, '✘' on fail
@@ -209,14 +213,30 @@ def retry_reasons(lines, missing, repo):
     return out
 
 
+def is_hang_report(f):
+    """True only for the runner's own hang entry: failureText is exactly HANG_TEXT and
+    testName/testIdentifierString fully match 'xctest (N) encountered an error'."""
+    return (isinstance(f, dict) and f.get("failureText") == HANG_TEXT
+            and HANG_NAME.fullmatch(f.get("testName") or "") is not None
+            and HANG_NAME.fullmatch(f.get("testIdentifierString") or "") is not None)
+
+
 def xcresult_failed(path):
-    """failedTests from the result bundle: int, or None when absent or unreadable."""
+    """failedTests from the result bundle: int, or None when absent or unreadable.
+
+    The runner hang itself is recorded as a failed test (testFailures entry "xctest (N)
+    encountered an error", failureText "The test runner hung before establishing
+    connection.", run 48514517569). That is the infra failure classify is judging, not a
+    test failing, so those entries are not counted (exact failureText and test name, see
+    is_hang_report); any other failure, including one that only contains the sentence, still is."""
     if not path or not os.path.isdir(path):
         return None
     try:
         r = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", path, "--compact"],
                            capture_output=True, text=True, timeout=120)
-        return int(json.loads(r.stdout).get("failedTests"))
+        d = json.loads(r.stdout)
+        hang_reports = sum(1 for f in d.get("testFailures") or [] if is_hang_report(f))
+        return max(int(d.get("failedTests")) - hang_reports, 0)
     except Exception:
         return None
 

@@ -158,9 +158,23 @@ public enum LineOperations {
 
     // MARK: Comments
 
-    private static func isBlank(_ s: Substring) -> Bool { s.allSatisfy { $0 == " " || $0 == "\t" } }
+    private static func isBlank(_ s: Substring) -> Bool {
+        let body = s.last == "\r" ? s.dropLast() : s
+        return body.allSatisfy { $0 == " " || $0 == "\t" }
+    }
 
     private static func indentWidth(_ s: Substring) -> Int { s.prefix { $0 == " " || $0 == "\t" }.utf16.count }
+
+    /// A line comment after the indent. A prefix that ends in a letter (REM)
+    /// is a word: the next character must be the end of the line, a space, a
+    /// tab, or ".". Symbol prefixes ("//", "#", "--", ";") match any following text.
+    private static func isLineComment(_ line: Substring, prefix: String) -> Bool {
+        let rest = line.drop { $0 == " " || $0 == "\t" }
+        guard rest.hasPrefix(prefix) else { return false }
+        guard prefix.last?.isLetter == true else { return true }
+        guard let next = rest.dropFirst(prefix.count).first else { return true }
+        return next == " " || next == "\t" || next == "." || next == "\r" || next == "\n"
+    }
 
     /// Comments the selected lines out, or back in if every non-blank one
     /// is already commented. Line comments go at the smallest indent of
@@ -171,25 +185,34 @@ public enum LineOperations {
         let block = lineBlock(sel, in: text)
         let hasNewline = endsWithNewline(block, text)
         let content = text.substring(with: NSRange(location: block.location, length: block.length - (hasNewline ? 1 : 0)))
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
+        // CRLF is one Swift Character. Split at the LF scalar so each CR stays
+        // on its line and joining with LF preserves mixed line endings.
+        let lines = content.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { Substring($0) }
         let newContent: String
         // The caret's offset change, on its own line.
         var caretShift = 0
         if let prefix = syntax.line {
             let filled = lines.filter { !isBlank($0) }
-            guard !filled.isEmpty else { return nil }
-            let commented = filled.allSatisfy { $0.drop { $0 == " " || $0 == "\t" }.hasPrefix(prefix) }
-            if commented {
+            if filled.isEmpty {
+                // A second caret toggle on a bare CRLF line restores REM without a space.
+                guard sel.length == 0, prefix == "REM", content == "\r" else { return nil }
+                newContent = prefix + content
+                caretShift = prefix.utf16.count
+            } else if filled.allSatisfy({ isLineComment($0, prefix: prefix) }) {
                 newContent = lines.map { line -> String in
+                    guard isLineComment(line, prefix: prefix) else { return String(line) }
                     let indent = line.prefix { $0 == " " || $0 == "\t" }
-                    var rest = line.dropFirst(indent.count)
-                    guard rest.hasPrefix(prefix) else { return String(line) }
-                    rest = rest.dropFirst(prefix.count)
+                    var rest = line.dropFirst(indent.count).dropFirst(prefix.count)
                     if rest.first == " " { rest = rest.dropFirst() }
                     return String(indent) + rest
                 }.joined(separator: "\n")
                 let first = lines[0]
-                if !isBlank(first) { caretShift = -((prefix as NSString).length + (first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count).first == " " ? 1 : 0)) }
+                // Shift only when this line is actually stripped.
+                if isLineComment(first, prefix: prefix) {
+                    let after = first.drop { $0 == " " || $0 == "\t" }.dropFirst(prefix.count)
+                    caretShift = -((prefix as NSString).length + (after.first == " " ? 1 : 0))
+                }
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
                 newContent = lines.map { line -> String in

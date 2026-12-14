@@ -245,6 +245,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var recoveryWriter: RecoveryWriter!
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
+    #if DEBUG
+    /// Tests: what presentWhenFree sees on top (the test bundle has no scene, so a second modal never shows).
+    var testAlertTop: AlertPresentation.Top?
+    /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
+    var testChooserTries: Int?
+    #endif
     /// The document is closing (Close, or a note opened from a link).
     var closing = false
     /// The folder grants this editor reads and writes beneath (tests: a
@@ -2879,11 +2885,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             }
             return
         }
-        MarkdownExportIOS.renderPage(markdown: markdown, title: MarkdownExport.baseName(displayName: document.displayName),
-                                     folder: folder) { [weak self] page, _, _ in
+        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html in
             defer { done?() }
             guard let self, current() else { return }
-            let html = HTMLScrub.noScriptNoRemote(page)
             do {
                 let attributed = try NSAttributedString(data: Data(html.utf8),
                     options: [.documentType: NSAttributedString.DocumentType.html,
