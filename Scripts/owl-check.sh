@@ -36,7 +36,7 @@ else
     # stderr, exit code unchanged) if it is older than the HEAD commit, so a stale one is not
     # tested silently. OWL_CHECK_BIN_INFO_ONLY=1 stops after this (Scripts/owl-check-bin-info-check.sh).
     . Scripts/owl-check-bin-info.sh
-    owl_check_bin_info "$BIN" .
+    owl_check_bin_info
     [ "${OWL_CHECK_BIN_INFO_ONLY:-}" = 1 ] && exit 0
 fi
 # A bare binary has no Owlink.app Resources: the owl art and AI/models.json

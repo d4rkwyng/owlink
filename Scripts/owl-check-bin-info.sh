@@ -4,13 +4,13 @@
 # HEAD commit, so a prebuilt BIN that predates the checkout is not tested silently.
 # Warning only: never changes the exit code. Portable bash (macOS and GNU/Linux).
 #
-#   owl_check_bin_info BIN [repo-dir]     (repo-dir defaults to ".")
+#   owl_check_bin_info [BIN [repo-dir]]   (BIN defaults to $BIN, repo-dir to ".")
 
 _owl_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 _owl_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 owl_check_bin_info() {
-    local bin="$1" repo="${2:-.}" sum mt head_t msg
+    local bin="${1:-${BIN:-}}" repo="${2:-.}" sum mt head_t msg
     sum=$(shasum -a 256 "$bin" 2>/dev/null | cut -d' ' -f1)
     mt=$(_owl_mtime "$bin" 2>/dev/null) || mt=""
     if [ -z "$sum" ] || [ -z "$mt" ]; then
