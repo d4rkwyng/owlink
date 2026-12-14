@@ -120,21 +120,16 @@ import Testing
     struct Parsed { var frames: [Frame]; var hits: [Hit]; var masked: [UInt8] }
 
     static func parse(_ text: String) -> Parsed {
-        let m = mask(text), n = m.count
+        // Non-ASCII bytes survive masking only in identifiers; make them ASCII so that UTF-16 offsets from
+        // NSRegularExpression are byte offsets and the scan stays linear.
+        let m = mask(text).map { $0 < 128 ? $0 : UInt8(ascii: "x") }, n = m.count
         let s = String(decoding: m, as: UTF8.self)
         var frames: [Frame] = [], stack: [Int] = [], hits: [Hit] = []
         // blocking calls, by byte offset
         let ns = s as NSString
         var callAt: [(Int, String)] = []
         for r in callRE.matches(in: s, range: NSRange(location: 0, length: ns.length)) { callAt.append((r.range.location, ns.substring(with: r.range).trimmingCharacters(in: .whitespaces))) }
-        _ = callAt
-        // byte offsets and UTF-16 offsets agree for ASCII; map conservatively through the utf8 view otherwise.
-        let utf16ToByte: (Int) -> Int = { u in
-            if s.utf8.count == ns.length { return u }
-            let idx = String.Index(utf16Offset: u, in: s)
-            return s.utf8.distance(from: s.utf8.startIndex, to: idx)
-        }
-        let callBytes = callAt.map { (utf16ToByte($0.0), $0.1) }
+        let callBytes = callAt
         var ci = 0
         var lineStarts = [0]
         for (k, byte) in m.enumerated() where byte == 10 { lineStarts.append(k + 1) }
