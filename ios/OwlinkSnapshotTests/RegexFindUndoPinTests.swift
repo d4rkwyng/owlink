@@ -120,9 +120,10 @@ final class RegexFindUndoPinTests: XCTestCase {
         XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
     }
 
-    /// FIX: Undo removes both copies of the surrogate pair and restores one before Z.
+    /// FIX: a doubled emoji ($1$1) is replaced and undone to the original UTF-16 (a changed-length replacement), then
+    /// a canonically equal replacement (e-acute -> e + combining acute) in the same text is replaced and undone too.
     func testFIXSingleReplaceUndoesDoubledEmojiCapture() async throws {
-        let original = "\u{1F600}Z"
+        let original = "\u{1F600}Z\u{E9}"
         let editor = editor(original)
         editor.textView.becomeFirstResponder()
         let session = try session(editor)
@@ -131,7 +132,50 @@ final class RegexFindUndoPinTests: XCTestCase {
         let find = editor.regexFind
         let range = try textRange(NSRange(location: 0, length: 2), in: editor.textView)
         find.replace(foundTextRange: range, document: nil, withText: "$1$1")
-        XCTAssertEqual(Array(editor.textView.text.utf16), Array("\u{1F600}\u{1F600}Z".utf16))
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array("\u{1F600}\u{1F600}Z\u{E9}".utf16))
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
+
+        try await search(session, "(\u{E9})", FindTestOptions(), expecting: 1)
+        let acute = try textRange(NSRange(location: 3, length: 1), in: editor.textView)
+        find.replace(foundTextRange: acute, document: nil, withText: "e\u{301}")
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array("\u{1F600}Ze\u{301}".utf16))
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
+    }
+
+    /// FIX: a length-changing single Replace on the last line of a multi-line text with no trailing newline:
+    /// undo restores the exact original UTF-16.
+    func testFIXSingleReplaceOnUnterminatedLastLineUndoes() async throws {
+        let original = "first line\nsecond line\nlast \u{E9}"
+        let editor = editor(original)
+        editor.textView.becomeFirstResponder()
+        let session = try session(editor)
+        try await search(session, "(\u{E9})", FindTestOptions(), expecting: 1)
+
+        let length = (original as NSString).length
+        let range = try textRange(NSRange(location: length - 1, length: 1), in: editor.textView)
+        editor.regexFind.replace(foundTextRange: range, document: nil, withText: "e\u{301}")
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array("first line\nsecond line\nlast e\u{301}".utf16))
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
+    }
+
+    /// FIX: Replace All (a match on every line, the last line unterminated, replacement longer than the match):
+    /// undo restores the exact original UTF-16.
+    func testFIXReplaceAllOnUnterminatedLastLineUndoes() async throws {
+        let original = "\u{E9} one\n\u{E9} two\nlast \u{E9}"
+        let expected = "e\u{301} one\ne\u{301} two\nlast e\u{301}"
+        let editor = editor(original)
+        editor.textView.becomeFirstResponder()
+        let session = try session(editor)
+        let options = FindTestOptions()
+        let pattern = "(\u{E9})"
+        try await search(session, pattern, options, expecting: 3)
+
+        session.replaceAll(searchQuery: pattern, replacementString: "e\u{301}", options: options)
+        let replaced = try await until { Array(editor.textView.text.utf16) == Array(expected.utf16) }
+        XCTAssertTrue(replaced)
         editor.textView.undoManager?.undo()
         XCTAssertEqual(Array(editor.textView.text.utf16), Array(original.utf16))
     }
