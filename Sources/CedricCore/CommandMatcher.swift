@@ -64,8 +64,17 @@ public enum CommandMatcher {
         return 0x110000 + hash % span
     }
 
+    static let maxQueryLength = 128
+
     /// The query's characters, folded, without whitespace.
-    static func fold(_ s: String) -> [UInt32] { s.filter { !$0.isWhitespace }.map(fold) }
+    static func fold(_ s: String) -> [UInt32] {
+        s.lazy.filter { !$0.isWhitespace }.prefix(maxQueryLength).map(fold)
+    }
+
+    /// Check for a literal slash before width folding, within the query limit.
+    static func hasSlash(_ query: String) -> Bool {
+        query.lazy.filter { !$0.isWhitespace }.prefix(maxQueryLength).contains("/")
+    }
 
     /// A text prepared once for scoring against many queries: its folded
     /// characters and the bonus a match earns at each position (start of
@@ -89,6 +98,12 @@ public enum CommandMatcher {
             }
             bonus = b
         }
+    }
+
+    // Each match earns bonus[j] plus at most consecutiveBonus (gaps cost points).
+    // prefixScore adds at most the largest of its three bonuses.
+    static func upperBound(queryLength m: Int, _ p: Prepared) -> Int {
+        m * (consecutiveBonus + (p.bonus.max() ?? 0)) + max(prefixBonus, wordPrefixBonus, substringBonus)
     }
 
     /// The best score of `query` (already folded) as a subsequence of
