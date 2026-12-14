@@ -122,8 +122,8 @@ public enum XLSXSheet {
         return (row - 1, col - 1)
     }
 
-    /// Rows as CSV: commas, LF line endings, fields with a comma, quote
-    /// or line break quoted (quotes doubled).
+    /// Rows as CSV: commas, LF line endings. A field with a comma, a quote,
+    /// a line break, a semicolon, a tab, or a pipe is quoted (quotes doubled).
     public static func csv(_ rows: [[String]]) -> String {
         csv(rows) { _ in }
     }
@@ -150,8 +150,15 @@ public enum XLSXSheet {
         return out
     }
 
+    /// A field is quoted when it contains a comma, a quote, a line break,
+    /// a semicolon, a tab, or a pipe (quotes inside are doubled). The sheet
+    /// viewers sniff the delimiter of this text (file name "sheet.csv":
+    /// comma, tab, semicolon, and pipe, quotes respected). A bare semicolon,
+    /// tab, or pipe in a cell is read as another column.
     static func quote(_ f: String) -> String {
-        guard f.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) else { return f }
+        guard f.contains(where: {
+            $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
+        }) else { return f }
         return "\"" + f.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }
