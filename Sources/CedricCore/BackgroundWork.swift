@@ -9,7 +9,9 @@ import Foundation
 /// end. Here the caller returns at once, and `completion` is called exactly
 /// once, on `completionQueue`: with the value, `.failed` (the work found
 /// nothing), `.timedOut` (the limit passed first: nothing partial is
-/// delivered, even if the work finishes later) or `.cancelled`.
+/// delivered, even if the work finishes later) or `.cancelled`. Work runs
+/// on a private 4-slot pool. A read waiting for a slot that times out or
+/// is cancelled never starts.
 public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public enum Outcome: Sendable {
         case value(Value)
@@ -27,6 +29,15 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     private var finished = false
     private var timer: DispatchSourceTimer?
 
+    /// Hung reads park threads here, never on the shared global pool. Four
+    /// may run; a later read queues until a slot frees (it does not fail).
+    private static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
+                                                 qos: .userInitiated, attributes: .concurrent)
+    private static let slots = DispatchSemaphore(value: 4)
+    /// The timeout clock. Serial and off the global pool; handlers only
+    /// record the outcome and call `onGiveUp`.
+    private static let timerQueue = DispatchQueue(label: "owlink.boundedread.timer", qos: .utility)
+
     /// `onGiveUp`: called when the wait is abandoned (timeout or cancel), to
     /// release the worker if it can be (`NSFileCoordinator.cancel()`).
     public init(timeout: TimeInterval, completionQueue: DispatchQueue = .main,
@@ -42,12 +53,15 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
 
     /// Starts the work and the clock; returns at once.
     public func start() {
-        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        let t = DispatchSource.makeTimerSource(queue: Self.timerQueue)
         t.schedule(deadline: .now() + timeout)
         t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         lock.lock(); timer = t; lock.unlock()
         t.resume()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        Self.workQueue.async { [self] in
+            Self.slots.wait()
+            defer { Self.slots.signal() }
+            if isFinished { return }
             let v = work()
             finish(v.map { .value($0) } ?? .failed)
         }
@@ -57,6 +71,10 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public func cancel() {
         if finish(.cancelled) { onGiveUp() }
     }
+
+    /// True once a timeout or cancel has already won. Read under the lock so
+    /// a job that expired while queued can skip `work`.
+    private var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return finished }
 
     /// The first outcome wins; true if this was it.
     @discardableResult
