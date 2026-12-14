@@ -11,8 +11,24 @@ import Testing
 @Suite(.offPool) struct TaskLocalTypeLintTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// `name: type` of every @TaskLocal declaration in `text`, with 1-based line numbers.
+    /// `name: type` of every @TaskLocal declaration in `text`, with 1-based line numbers
+    /// of the `@TaskLocal` line. An attribute alone on its line joins the next line.
+    /// While the text after `:` is blank (trimmed, and still blank after a ` = ` or `=`
+    /// strip), up to three following lines are joined so a wrapped type is visible.
+    /// A type already on the declaration line is not read ahead.
     static func taskLocals(in text: String) -> [(line: Int, name: String, type: String)] {
+        // Name and the text after `:`, with a ` = ` or `=` value removed and whitespace trimmed.
+        // Nil when `decl` has no `var ` or no colon (nothing to join onto yet).
+        func parsed(_ decl: String) -> (name: String, type: String)? {
+            guard let v = decl.range(of: "var ") else { return nil }
+            let rest = decl[v.upperBound...]
+            guard let colon = rest.firstIndex(of: ":") else { return nil }
+            let name = rest[..<colon].trimmingCharacters(in: .whitespaces)
+            var type = String(rest[rest.index(after: colon)...])
+            if let eq = type.range(of: " = ") ?? type.range(of: "=") { type = String(type[..<eq.lowerBound]) }
+            return (name, type.trimmingCharacters(in: .whitespaces))
+        }
+
         let lines = text.components(separatedBy: "\n")
         var found: [(Int, String, String)] = []
         for (i, raw) in lines.enumerated() {
@@ -20,21 +36,29 @@ import Testing
             guard let at = code.range(of: "@TaskLocal") else { continue }
             // The declaration is on this line, or the next one when the attribute stands alone.
             var decl = String(code[at.upperBound...])
-            if !decl.contains("var "), i + 1 < lines.count { decl += " " + (lines[i + 1].components(separatedBy: "//").first ?? "") }
-            guard let v = decl.range(of: "var ") else { continue }
-            let rest = decl[v.upperBound...]
-            guard let colon = rest.firstIndex(of: ":") else { continue }
-            let name = rest[..<colon].trimmingCharacters(in: .whitespaces)
-            var type = String(rest[rest.index(after: colon)...])
-            if let eq = type.range(of: " = ") ?? type.range(of: "=") { type = String(type[..<eq.lowerBound]) }
-            found.append((i + 1, name, type.trimmingCharacters(in: .whitespaces)))
+            var next = i + 1
+            if !decl.contains("var "), next < lines.count {
+                decl += " " + (lines[next].components(separatedBy: "//").first ?? "")
+                next += 1
+            }
+            // A wrapped type leaves nothing after `:`. Join following lines while that
+            // text is still blank, at most three. A one-line type does not read ahead.
+            var joined = 0
+            while joined < 3, next < lines.count, parsed(decl)?.type == "" {
+                decl += " " + (lines[next].components(separatedBy: "//").first ?? "")
+                next += 1
+                joined += 1
+            }
+            guard let item = parsed(decl) else { continue }
+            found.append((i + 1, item.name, item.type))
         }
         return found
     }
 
-    /// Names declared `typealias X = <something with ->>`.
+    /// Names declared `typealias Name = <something with ->>`, including an optional
+    /// generic parameter clause (`typealias Name<T> = ... -> ...`).
     static func functionAliases(in text: String) -> Set<String> {
-        let re = try! NSRegularExpression(pattern: #"typealias\s+(\w+)\s*=\s*[^\n]*->"#)
+        let re = try! NSRegularExpression(pattern: #"typealias\s+(\w+)(?:\s*<[^>\n]*>)?\s*=\s*[^\n]*->"#)
         let ns = text as NSString
         return Set(re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
     }
