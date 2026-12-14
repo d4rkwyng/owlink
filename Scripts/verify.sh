@@ -25,8 +25,10 @@
 # Stage 5 is a compile check (build-for-testing, generic iOS Simulator
 # destination, no simulator boot). Stage 6 runs OwlinkSnapshotTests on a booted
 # simulator, but only when the diff against origin/main touches what that target
-# compiles (see Scripts/verify-ios-trigger.sh); it also runs when HEAD is on
-# origin/main, or origin/main or the merge-base cannot be computed. The stamp
+# compiles (see Scripts/verify-ios-trigger.sh) or touches an iOS gate script
+# (verify.sh, verify-ios-trigger.sh, verify-ios-count.sh: IOS_GATE_FILES); it
+# also runs when HEAD is on origin/main, or origin/main or the merge-base cannot
+# be computed. The stamp
 # records ios_tests=ran|not-needed|skipped. Neither stage replaces CI's ios-test
 # job (which also runs the Core, AI and UI targets).
 # verify.sh is local-only (CI never runs it; the pre-push hook and Claude Stop hook
@@ -230,8 +232,9 @@ fi
 
 # Stage 6: the iOS test targets CI runs (OwlinkCoreTests, OwlinkAITests,
 # OwlinkSnapshotTests) on a simulator. Day-to-day: Snapshot whenever the iOS
-# trigger fires, Core and AI only when the diff touches ios/, Tests/ or iOS-
-# conditional Sources (ios_coreai_needed); otherwise the stamp says ios_core=not-run
+# trigger fires, Core and AI only when the diff touches ios/, Tests/, iOS-
+# conditional Sources or an iOS gate script (IOS_GATE_FILES in
+# verify-ios-trigger.sh; ios_coreai_needed); otherwise the stamp says ios_core=not-run
 # ios_ai=not-run. Tag-time verify (VERIFY_TAG=1 or HEAD exactly at a tag) always
 # runs all three and fails otherwise.
 # The scheme's test action lists four testables (Core, AI, Snapshot, UI), so
