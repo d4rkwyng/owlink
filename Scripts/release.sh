@@ -107,7 +107,7 @@ for a in "$@"; do
         --skip-notarize) NOTARIZE=0 ;;
         --skip-launch-check) LAUNCH_CHECK=0 ;;
         --appcast) APPCAST=1 ;;
-        -h|--help) sed -n '2,89p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,94p' "$0"; exit 0 ;;
         *) echo "release.sh: unknown option $a" >&2; exit 2 ;;
     esac
 done
