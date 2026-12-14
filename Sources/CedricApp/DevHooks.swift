@@ -447,6 +447,11 @@ enum DevHooks {
             fflush(stdout)
             exit(problem == nil ? 0 : 1)
         }
+        #if CEDRIC_CHECKS
+        // Compiled in for check builds only: a true --release binary has no
+        // such string (Scripts/owl-check-bundle.sh --absent proves it).
+        if env["CEDRIC_OWL_CHECK_RESOURCES"] == "1" { exit(OwlResourcesCheck.run()) }
+        #endif
         if env["CEDRIC_DUMP_SHORTCUTS"] == "1" { exit(DevChecks.dumpShortcuts() ? 0 : 1) }
         if let check = env["CEDRIC_CHECK"] { DevChecks.start(check, app) }
         if let out = env["CEDRIC_LAYER_DUMP"], !out.isEmpty {
