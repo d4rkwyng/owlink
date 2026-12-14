@@ -46,6 +46,22 @@ import Testing
         #expect(XLSXSheet.csv([["p\tq"]]) == "\"p\tq\"\n")
     }
 
+    // ";" plus a combining acute is one Swift Character, so a Character scan
+    // misses the delimiter. The sniffer reads UTF-16 units and splits the cell.
+    @Test func combiningMarkAfterDelimiterIsStillQuoted_FIX() {
+        let rows = [["note"], ["a;\u{0301}b"], ["c;\u{0301}d"], ["e;\u{0301}f"]]
+        #expect(roundTrip(rows) == rows)
+        #expect(XLSXSheet.csv([["a;\u{0301}b"]]) == "\"a;\u{0301}b\"\n")
+    }
+
+    // "\r\n" is one Swift Character, equal to neither "\n" nor "\r". Inside
+    // quotes CSV.parse keeps both units (see crlfAndCrLineEnds), so the cell
+    // comes back as "a\r\nb".
+    @Test func crlfInsideACellIsQuoted_FIX() {
+        #expect(XLSXSheet.csv([["a\r\nb"]]) == "\"a\r\nb\"\n")
+        #expect(roundTrip([["a\r\nb"]]) == [["a\r\nb"]])
+    }
+
     // No comma, quote, line break, semicolon, tab, or pipe: the bytes stay as the base writes them.
     @Test func plainFieldsAreUnchanged_GUARD() {
         #expect(XLSXSheet.csv([["a", "b c", "1.5"], ["", "x"]]) == "a,b c,1.5\n,x\n")

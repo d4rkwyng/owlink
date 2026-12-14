@@ -151,12 +151,14 @@ public enum XLSXSheet {
     }
 
     /// A field is quoted when it contains a comma, a quote, a line break,
-    /// a semicolon, a tab, or a pipe (quotes inside are doubled). The sheet
-    /// viewers sniff the delimiter of this text (file name "sheet.csv":
+    /// a semicolon, a tab, or a pipe (quotes inside are doubled). The check
+    /// walks Unicode scalars: a delimiter joined to a combining mark is one
+    /// Character, and so is CRLF, and the sniffer reads UTF-16 units. The
+    /// sheet viewers sniff the delimiter of this text (file name "sheet.csv":
     /// comma, tab, semicolon, and pipe, quotes respected). A bare semicolon,
     /// tab, or pipe in a cell is read as another column.
     static func quote(_ f: String) -> String {
-        guard f.contains(where: {
+        guard f.unicodeScalars.contains(where: {
             $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
         }) else { return f }
         return "\"" + f.replacingOccurrences(of: "\"", with: "\"\"") + "\""
