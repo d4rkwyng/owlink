@@ -414,24 +414,39 @@ enum EventuallyOutcome: Equatable {
 
 let eventuallyPollInterval = 0.005
 
-/// The most wall time `eventually(seconds:)` may take, whatever happens.
-func eventuallyCap(seconds: Double) -> Double { seconds }
+/// The most wall time `eventually(seconds:)` may take, whatever happens: `min(120, max(4 x seconds, seconds + 60))`.
+/// The `+ 60` leaves room for the longest process-wide stall seen on a 3-core CI runner (55 s, run 213/2) on top
+/// of the nominal budget; the `4 x` keeps a long budget from being cut short; 120 s ends a genuine hang far inside
+/// the CI job limit. For callers asking more than 120 s (`seconds: 180`) the cap wins: 120 s.
+func eventuallyCap(seconds: Double) -> Double { min(120, max(seconds * 4, seconds + 60)) }
 
-/// STUB (old behaviour, a fixed count of polls): the new helper tests are RED against it.
+/// Stall-tolerant poll with a hard wall bound. Polls `cond` every 5 ms and gives up only when
+/// (a) BOTH the nominal budget is spent in poll time (completed polls x 5 ms >= `seconds`, which freezes while a
+/// pool stall freezes the poller, like the old fixed count did) AND wall time >= `seconds`; or
+/// (b) wall time reaches `eventuallyCap(seconds:)`, always. The failure message names which limit fired.
 func eventuallyRun(seconds: Double, clock: some EventuallyClock = SystemEventuallyClock(),
                    _ cond: @Sendable () async -> Bool) async -> EventuallyOutcome {
+    let cap = eventuallyCap(seconds: seconds)
     let start = clock.now()
     var polls = 0
-    for _ in 0..<Int(seconds * 200) {
+    while true {
         if await cond() { return .satisfied }
+        let wall = clock.now() - start
+        let pollTime = Double(polls) * eventuallyPollInterval
+        func fail(_ limit: String) -> EventuallyOutcome {
+            .timedOut(message: "eventually timed out [\(limit)] after \(String(format: "%.1f", wall)) s wall, "
+                      + "\(polls) polls (\(String(format: "%.1f", pollTime)) s poll time) of a nominal \(seconds) s budget",
+                      wall: wall, polls: polls)
+        }
+        if wall >= cap { return fail("hard wall cap \(Int(cap)) s hit") }
+        if pollTime >= seconds && wall >= seconds { return fail("poll budget spent") }
         await clock.sleep(seconds: eventuallyPollInterval)
         polls += 1
     }
-    if await cond() { return .satisfied }
-    return .timedOut(message: "eventually timed out after \(Int(seconds)) s", wall: clock.now() - start, polls: polls)
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
+/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default); stall-tolerant, with a hard wall cap
+/// (see `eventuallyRun`). On timeout the recorded issue names the limit that fired and the wall/poll numbers.
 func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
