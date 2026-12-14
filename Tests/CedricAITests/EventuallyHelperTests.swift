@@ -25,6 +25,9 @@ final class VirtualClock: EventuallyClock, @unchecked Sendable {
     }
 }
 
+/// Blocks the calling thread (a stall); a sync func because `Thread.sleep` is unavailable in async code.
+func blockThread(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+
 @Suite struct EventuallyHelperTests {
     @Test func capIsAtMost120ForEveryCaller() {
         for s in [0.05, 1, 2, 8, 10, 30, 60, 100, 180, 1000] as [Double] {
@@ -99,7 +102,7 @@ final class VirtualClock: EventuallyClock, @unchecked Sendable {
         let calls = Box(0)
         let ok = await eventually(seconds: 0.2, record: false) {
             let n = calls.value; calls.mutate { $0 += 1 }
-            if n == 0 { Thread.sleep(forTimeInterval: 0.5); return false }
+            if n == 0 { blockThread(0.5); return false }
             return true
         }
         #expect(ok)
