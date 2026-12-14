@@ -679,17 +679,23 @@ extension RulesHintProvider {
     /// Skip front matter, fenced and indented code, table rows, and lines containing backticks.
     static func markdownCodeRanges(_ s: NSString, lines: [NSRange], textStart: Int = 0) -> [NSRange] {
         var out: [NSRange] = [], open: Int?
-        func isDelimiter(_ r: NSRange) -> Bool {
-            s.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines) == "---"
+        func trimmed(_ r: NSRange) -> String {
+            s.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         var start = 0
-        if textStart == 0, s.hasPrefix("---"), let first = lines.first, isDelimiter(first),
-           let end = lines.dropFirst().firstIndex(where: isDelimiter) {
-            out.append(NSRange(location: 0, length: NSMaxRange(lines[end])))
-            start = end + 1
+        if textStart == 0, s.hasPrefix("---"), let first = lines.first, trimmed(first) == "---",
+           let end = lines.dropFirst().firstIndex(where: { ["---", "..."].contains(trimmed($0)) }) {
+            let body = lines[1..<end]
+            let hasKey = body.contains {
+                s.substring(with: $0).range(of: #"^[A-Za-z0-9_.-]+\s*:"#, options: .regularExpression) != nil
+            }
+            if hasKey || body.allSatisfy({ trimmed($0).isEmpty }) {
+                out.append(NSRange(location: 0, length: NSMaxRange(lines[end])))
+                start = end + 1
+            }
         }
 
-        var canIndent = textStart == 0 && start == 0
+        var canIndent = textStart == 0
         for r in lines[start...] {
             let line = s.substring(with: r)
             let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -698,7 +704,7 @@ extension RulesHintProvider {
             if t.hasPrefix("```") || t.hasPrefix("~~~") {
                 canIndent = false
                 if let o = open { out.append(NSRange(location: o, length: NSMaxRange(r) - o)); open = nil } else { open = r.location }
-            } else if open == nil, indented || t.hasPrefix("|") || t.contains("`") {
+            } else if open == nil, indented || t.hasPrefix("|") || t.contains("`") || t.filter({ $0 == "|" }).count >= 2 {
                 out.append(r)
             }
         }

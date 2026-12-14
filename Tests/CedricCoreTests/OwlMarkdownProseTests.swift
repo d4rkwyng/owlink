@@ -21,6 +21,16 @@ import Testing
         expectNoFixes("---\ntitle: the the cat\nsummary: One.  Two. Three.  Four. Five.\n---\nBody.")
     }
 
+    @Test("FIX - YAML front matter closed by dots")
+    func frontMatterDots() {
+        expectNoFixes("---\ntitle: the the cat.  Two. Three.  Four. Five.\n...\nBody.")
+    }
+
+    @Test("FIX - indented code immediately after front matter")
+    func indentedAfterFrontMatter() {
+        expectNoFixes("---\ntitle: Cat\n---\n    the the cat.  Two. Three.  Four. Five.")
+    }
+
     @Test("FIX - indented code", arguments: ["    ", "\t"])
     func indentedCode(indent: String) {
         expectNoFixes("Example:\n\n\(indent)the the cat\n\(indent)One.  Two. Three.  Four. Five.")
@@ -29,6 +39,21 @@ import Testing
     @Test("FIX - table row")
     func tableRow() {
         expectNoFixes("  | the the cat | One.  Two. Three.  Four. Five. |")
+    }
+
+    @Test("FIX - table row without a leading pipe")
+    func tableRowWithoutLeadingPipe() {
+        expectNoFixes("the the cat | One.  Two. Three.  Four. Five. | End")
+    }
+
+    @Test("GUARD - prose between thematic breaks")
+    func thematicBreaks() throws {
+        let text = "---\nthe the cat.  Two. Three.  Four. Five.\n---"
+        let found = hints(text)
+        let word = try #require(found.first { $0.id == RulesHintProvider.duplicateWordID })
+        let spaces = try #require(found.first { $0.id == RulesHintProvider.doubleSpaceID })
+        #expect((text as NSString).replacingCharacters(in: word.range!, with: word.replacement!) == "---\nthe cat.  Two. Three.  Four. Five.\n---")
+        #expect((text as NSString).replacingCharacters(in: spaces.range!, with: spaces.replacement!) == "---\nthe the cat. Two. Three. Four. Five.\n---")
     }
 
     @Test("GUARD - fenced code", arguments: ["~~~", "```"])
