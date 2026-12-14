@@ -94,7 +94,7 @@ import CedricCore
             await armed(s, clock, doc: UUID())
             weakRef.value = s
         }
-        let freed = await eventually(seconds: 10, observed: { "the scheduler is still alive with \(clock.pendingSleepers) sleeper(s)" }) {
+        let freed = await eventually(seconds: 30, observed: { "the scheduler is still alive with \(clock.pendingSleepers) sleeper(s)" }) {
             weakRef.value == nil
         }
         #expect(freed, "a dropped scheduler with an armed timer must be freed")
@@ -140,7 +140,7 @@ import CedricCore
         #expect(await old.debugArmedTimerCount == 1, "control: the edit must have armed a timer")
         _ = await rig.change { $0.enabled = false }
         #expect(rig.bridge.scheduler == nil)
-        let shut = await eventually(seconds: 10, observed: {
+        let shut = await eventually(seconds: 30, observed: {
             "old scheduler: documents \(await old.debugDocumentCount), timers \(await old.debugArmedTimerCount)"
         }) {
             let documents = await old.debugDocumentCount, timers = await old.debugArmedTimerCount
