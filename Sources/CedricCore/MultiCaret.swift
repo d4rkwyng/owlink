@@ -263,6 +263,11 @@ public enum MultiCaret {
 
     /// Visual columns in input order, scanning each line at most once.
     public static func visualColumns(of offsets: [Int], in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> [Int] {
+        visualColumns(of: offsets, lines: lines, tabWidth: tabWidth) { text.character(at: $0) }
+    }
+
+    /// The scan behind `visualColumns`; `unit` reads one UTF-16 unit (a test counts the reads).
+    static func visualColumns(of offsets: [Int], lines: LineIndex, tabWidth: Int, unit: (Int) -> unichar) -> [Int] {
         let w = max(1, tabWidth)
         var columns = [Int](repeating: 0, count: offsets.count)
         var i = 0, col = 0
@@ -274,7 +279,7 @@ public enum MultiCaret {
                 col = 0
             }
             while i < offset {
-                let c = text.character(at: i)
+                let c = unit(i)
                 if c == 9 { col = (col / w + 1) * w } else if !UTF16.isTrailSurrogate(c) { col += 1 }
                 i += 1
             }

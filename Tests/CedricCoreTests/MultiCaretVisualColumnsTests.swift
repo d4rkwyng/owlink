@@ -2,23 +2,16 @@ import Foundation
 import Testing
 @testable import CedricCore
 
-private final class CountingString: NSString {
+/// Counts the UTF-16 units a scan reads.
+private final class Reads {
     private let units: [unichar]
-    nonisolated(unsafe) private(set) var reads = 0
+    nonisolated(unsafe) private(set) var count = 0
 
-    init(text: String) {
-        units = Array(text.utf16)
-        super.init()
-    }
+    init(_ text: String) { units = Array(text.utf16) }
 
-    override convenience init() { self.init(text: "") }
-    required init?(coder: NSCoder) { return nil }
-
-    override var length: Int { units.count }
-
-    override func character(at index: Int) -> unichar {
-        reads += 1
-        return units[index]
+    func unit(_ i: Int) -> unichar {
+        count += 1
+        return units[i]
     }
 }
 
@@ -27,11 +20,11 @@ private final class CountingString: NSString {
     func fixLongLine() {
         let text = String(repeating: "x", count: 20_000)
         let lines = LineIndex(text as NSString)
-        let counted = CountingString(text: text)
+        let counted = Reads(text)
         let offsets = Array(stride(from: 20, through: 20_000, by: 20))
-        let columns = MultiCaret.visualColumns(of: offsets, in: counted, lines: lines)
+        let columns = MultiCaret.visualColumns(of: offsets, lines: lines, tabWidth: 4, unit: counted.unit)
         #expect(columns == offsets)
-        #expect(counted.reads <= 2 * 20_000)
+        #expect(counted.count <= 2 * 20_000)
     }
 
     @Test("FIX - Tabs and surrogate pairs share one long line scan")
@@ -39,12 +32,12 @@ private final class CountingString: NSString {
         let text = String(repeating: "a\t😀", count: 4_000)
         let plain = text as NSString
         let lines = LineIndex(plain)
-        let counted = CountingString(text: text)
+        let counted = Reads(text)
         let offsets = Array(stride(from: 0, through: plain.length, by: 12))
         let expected = offsets.map { MultiCaret.visualColumn(of: $0, in: plain, lines: lines) }
-        let columns = MultiCaret.visualColumns(of: offsets, in: counted, lines: lines)
+        let columns = MultiCaret.visualColumns(of: offsets, lines: lines, tabWidth: 4, unit: counted.unit)
         #expect(columns == expected)
-        #expect(counted.reads <= 2 * plain.length)
+        #expect(counted.count <= 2 * plain.length)
     }
 
     @Test("GUARD - Unsorted offsets and duplicates keep their order across lines")
