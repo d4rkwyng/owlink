@@ -666,7 +666,7 @@ extension EditorViewController {
             : String(localized: "You have unsaved changes here, but they are too large to keep a copy of, so Use Theirs isn’t offered: it would discard them. Keep Mine saves your version over the other one, which is kept in Restore Previous Version for 7 days.")
     }
 
-    private func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
+    func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
         guard !closing else { return }
         externalChoiceUp = true
         let message = Self.externalChangeMessage(unsavedKept: unsavedKept, diskKept: diskKept)
@@ -708,13 +708,24 @@ extension EditorViewController {
     /// not take it, Go to Line is dismissed and it is tried again.
     func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40) {
         guard !closing, alert.presentingViewController == nil else { return }
+        #if DEBUG
+        if let capture = testCaptureAlert { capture(alert); return }
+        #endif
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         let kind: AlertPresentation.Top = top is GoToLineAlertController ? .goToLine
             : top is UIAlertController ? .otherAlert
             : top === (navigationController ?? self) ? .nothing : .sheet
-        switch AlertPresentation.step(top: kind, triesLeft: triesLeft) {
+        var seen = kind
+        #if DEBUG
+        if let forced = testAlertTop { seen = forced }
+        #endif
+        switch AlertPresentation.step(top: seen, triesLeft: triesLeft) {
         case .giveUp:
+            // Nothing took the alert: free the editor, and let Save ask again (saveHeldForConflict returns early
+            // while externalChoiceUp is set). The change is still pending, so the next Save re-asks (astra-612).
+            externalChoiceUp = false
+            setEditLock(.externalChange, false)
             return
         case .wait:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
