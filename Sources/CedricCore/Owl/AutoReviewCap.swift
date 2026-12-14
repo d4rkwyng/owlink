@@ -61,8 +61,6 @@ public enum AutoReviewCap {
 
     public static func reason(_ size: Size) -> Reason? { reason(utf8Bytes: size.utf8Bytes, lines: size.lines) }
 
-    public static func isCapped(_ size: Size) -> Bool { reason(size) != nil }
-
     /// The same verdict without counting UTF-8 when it can't matter: a
     /// UTF-16 unit is 1 to 3 UTF-8 bytes (a surrogate pair is 4 for 2), so
     /// over the cap in UTF-16 units is over it in bytes, and a third of the
