@@ -39,6 +39,15 @@ case_() { # name want-rc file...
     out="$(ios_tests_needed)"; rc=$?
     echo "     -> $out"; check "$rc" "$want" "$name"
 }
+# case_ calls ios_tests_needed only. Same shape for ios_coreai_needed.
+case_coreai() { # name want-rc file...
+    local name="$1" want="$2" f out rc; shift 2
+    git checkout -q -B work origin/main
+    for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$RANDOM" >> "$f"; done
+    git add -A && git commit -q -m c
+    out="$(ios_coreai_needed)"; rc=$?
+    echo "     -> $out"; check "$rc" "$want" "$name"
+}
 case_ "docs-only diff -> not-needed" 1 docs/a.md
 case_ "Scripts-only diff -> not-needed" 1 Scripts/a.sh
 case_ "ios/ diff -> ran" 0 ios/Owlink/A.swift
@@ -46,6 +55,18 @@ case_ "Sources/ diff -> ran" 0 Sources/CedricCore/A.swift
 case_ "Package.swift diff -> ran" 0 Package.swift
 case_ "Resources/AI/models.json diff -> ran (bundled into the snapshot target)" 0 Resources/AI/models.json
 case_ "Tests/CedricCoreTests diff -> not-needed (not in snapshot target)" 1 Tests/CedricCoreTests/A.swift
+# astra-470: a change to an iOS gate script runs Snapshot and Core/AI.
+# Unrelated Scripts/ paths, including Scripts/verify-stamp.sh, stay not-needed.
+case_ "astra-470 Scripts/verify.sh -> needed" 0 Scripts/verify.sh
+case_coreai "astra-470 Scripts/verify.sh -> coreai needed" 0 Scripts/verify.sh
+case_ "astra-470 Scripts/verify-ios-trigger.sh -> needed" 0 Scripts/verify-ios-trigger.sh
+case_coreai "astra-470 Scripts/verify-ios-trigger.sh -> coreai needed" 0 Scripts/verify-ios-trigger.sh
+case_ "astra-470 Scripts/verify-ios-count.sh -> needed" 0 Scripts/verify-ios-count.sh
+case_coreai "astra-470 Scripts/verify-ios-count.sh -> coreai needed" 0 Scripts/verify-ios-count.sh
+case_ "astra-470 Scripts/a.sh -> not-needed" 1 Scripts/a.sh
+case_coreai "astra-470 Scripts/a.sh -> coreai not-needed" 1 Scripts/a.sh
+case_ "astra-470 Scripts/verify-stamp.sh -> not-needed" 1 Scripts/verify-stamp.sh
+case_coreai "astra-470 Scripts/verify-stamp.sh -> coreai not-needed" 1 Scripts/verify-stamp.sh
 # AC-07: a non-ASCII name under ios/ (git quotes it by default: "ios/caf\303\251.swift").
 git checkout -q -B work origin/main
 printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii

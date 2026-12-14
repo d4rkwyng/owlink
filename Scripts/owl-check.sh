@@ -19,10 +19,37 @@
 # the recent-hint and cap snapshots there.
 #
 #   Scripts/owl-check.sh [out-dir]
+#   BIN=/path/to/CedricApp Scripts/owl-check.sh [out-dir]   (no build; prints its
+#   sha256/mtime and warns if older than the HEAD commit)
+#
+# The owl art (Resources/Owl, via CEDRIC_OWL_DIR) and AI/models.json are
+# staged beside the binary; if either is missing the script exits 2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build --product CedricApp >/dev/null
-BIN=$(swift build --show-bin-path)/CedricApp
+# BIN=/path/CedricApp (prebuilt, e.g. in a build-lane job, for a VM run that
+# must not build) skips the build; the resources are staged beside it below.
+if [ -z "${BIN:-}" ]; then
+    swift build --product CedricApp >/dev/null
+    BIN=$(swift build --show-bin-path)/CedricApp
+else
+    # A caller-supplied BIN is never rebuilt here: say which binary it is and warn (stdout and
+    # stderr, exit code unchanged) if it is older than the HEAD commit, so a stale one is not
+    # tested silently. OWL_CHECK_BIN_INFO_ONLY=1 stops after this (Scripts/verify-owl-bin-info-check.sh).
+    . Scripts/owl-check-bin-info.sh
+    owl_check_bin_info
+    [ "${OWL_CHECK_BIN_INFO_ONLY:-}" = 1 ] && exit 0
+fi
+# A bare binary has no Owlink.app Resources: the owl art and AI/models.json
+# would be looked up at the build host's source path (OwlView.swift,
+# ModelCatalog.bundledURL), which a VM or another machine lacks, and ~24
+# checks then fail for that reason alone. Stage both beside the binary.
+mkdir -p "$(dirname "$BIN")/AI"
+cp Resources/AI/models.json "$(dirname "$BIN")/AI/models.json"
+export CEDRIC_OWL_DIR="${CEDRIC_OWL_DIR:-$PWD/Resources/Owl}"
+if [ ! -f "$CEDRIC_OWL_DIR/owl-idle.png" ] || [ ! -f "$(dirname "$BIN")/AI/models.json" ]; then
+    echo "owl-check: FATAL owl art or AI/models.json not found" >&2
+    exit 2
+fi
 OUT=${1:-$(mktemp -d -t cedric-owl-check)}
 WORK=$(mktemp -d -t cedric-owl-work)
 trap 'rm -rf "$WORK"' EXIT

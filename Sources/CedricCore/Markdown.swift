@@ -2222,8 +2222,9 @@ public enum HTMLScrub {
     /// `startTag` (a quote opens a value only right after `=`), or at the
     /// end of the text. Text between tags (`<` not followed by a letter,
     /// end tags, comments) is skipped; a `<` inside a tag's value is part
-    /// of that tag.
-    static func startTags(in html: String) -> [(range: NSRange, name: String)] {
+    /// of that tag. For the preview CSS pass, include each style element's
+    /// raw text so tag-like CSS strings cannot hide the next real tag.
+    static func startTags(in html: String, includingStyleBodies: Bool = false) -> [(range: NSRange, name: String)] {
         let u = Array(html.utf16)
         var out: [(range: NSRange, name: String)] = []
         var i = 0
@@ -2233,7 +2234,11 @@ public enum HTMLScrub {
             var j = i + 2
             while j < u.count, case let c = u[j], !isHTMLSpace(c), c != 0x2F, c != 0x3E { j += 1 }
             let name = asciiLowercased(String(decoding: u[(i + 1)..<j], as: UTF16.self))
-            let end = startTag(u, attributesFrom: j, named: nil).end
+            var end = startTag(u, attributesFrom: j, named: nil).end
+            if includingStyleBodies, name == "style" {
+                let rest = NSRange(location: end, length: u.count - end)
+                end = styleEnd.firstMatch(in: html, range: rest)?.range.location ?? u.count
+            }
             out.append((NSRange(location: i, length: end - i), name))
             i = end
         }
@@ -2410,7 +2415,23 @@ public enum HTMLScrub {
             last = NSMaxRange(m.range)
         }
         out += ns.substring(from: last)
-        return removeRemoteCSS(noFetchingRel(out), with: "none")
+        return scrubPreviewCSS(noFetchingRel(out))
+    }
+
+    private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
+
+    /// Scrub tag attributes (including SVG) and style bodies, leaving
+    /// visible text such as code samples alone.
+    private static func scrubPreviewCSS(_ html: String) -> String {
+        let ns = html as NSString
+        guard remoteCSSStarts.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) != nil else { return html }
+        var out = "", last = 0
+        for (range, _) in startTags(in: html, includingStyleBodies: true) {
+            out += ns.substring(with: NSRange(location: last, length: range.location - last))
+            out += removeRemoteCSS(ns.substring(with: range), with: "none")
+            last = NSMaxRange(range)
+        }
+        return out + ns.substring(from: last)
     }
 
     /// Every start tag with the `fetchingRel` keywords taken out of its
