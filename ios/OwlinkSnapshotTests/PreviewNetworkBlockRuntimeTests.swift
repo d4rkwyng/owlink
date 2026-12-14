@@ -203,4 +203,26 @@ final class PreviewNetworkBlockRuntimeTests: XCTestCase {
         XCTAssertGreaterThan(server.hits("/y"), 0, "control: raw css url fetched with Network on")
         print("R1213 D escaped /z fetched: \(server.hits("/z") > 0) (hits \(server.hits("/z"))); comment /w fetched: \(server.hits("/w") > 0) (hits \(server.hits("/w")))")
     }
+
+    /// Case E: probe for the quoted end-tag claim. Network ON, raw page, no rules.
+    /// `</style foo='x>...` : does the browser treat the rest as CSS (claim) or as
+    /// the end tag's attribute value (our reading)? /q recorded and asserted 0.
+    func testE_networkOn_raw_quotedStyleEndTag_probe() async throws {
+        let p = try makePreview()
+        p.show(markdown: "# t\n", palette: EditorPalettes.light)
+        try await waitFor("loaded") { loaded(p) }
+        p.allowNetwork = true
+        try await waitFor("network page") { !p.networkRulesInstalled && loaded(p) }
+        let o = origin()
+        let html = "<!doctype html><html><body><p id=\"probe\">t</p><div id=\"x0\"><img src=\"\(o)/x\"></div>"
+            + "<style>#probe{background-image:url(\(o)/y)}</style>"
+            + "<style>a{}</style foo='x>#probe{background:url(\(o)/q)}"
+        print("R1213 E page=\(html)")
+        try await loadRaw(p, html)
+        report("E networkOn raw quotedStyleEndTag")
+        XCTAssertGreaterThan(server.hits("/x"), 0, "control: img fetched")
+        XCTAssertGreaterThan(server.hits("/y"), 0, "control: normal style url fetched")
+        print("R1213 E /q hits=\(server.hits("/q"))")
+        XCTAssertEqual(server.hits("/q"), 0, "/q must not load")
+    }
 }

@@ -1,5 +1,29 @@
 import Foundation
 
+/// Hung reads park threads here, never on the shared global pool. Four
+/// may run. A later read queues until a slot frees or its own deadline
+/// passes (it does not fail). Past that deadline it returns without
+/// taking a slot. One pool for every value type: a generic type cannot
+/// store these statics.
+enum BoundedReadPool {
+    #if DEBUG
+    /// Test seam: how many queued reads are parked in the slot wait right now.
+    final class Parked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add(_ d: Int) { lock.lock(); n += d; lock.unlock() }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+    static let parked = Parked()
+    #endif
+    static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
+                                         qos: .userInitiated, attributes: .concurrent)
+    static let slots = DispatchSemaphore(value: 4)
+    /// The timeout clock. Serial and off the global pool; handlers only
+    /// record the outcome and call `onGiveUp`.
+    static let timerQueue = DispatchQueue(label: "owlink.boundedread.timer", qos: .utility)
+}
+
 /// A blocking read run off the calling thread, with a time limit and a cancel.
 ///
 /// For work that can wait on something outside this process: a coordinated
@@ -9,7 +33,12 @@ import Foundation
 /// end. Here the caller returns at once, and `completion` is called exactly
 /// once, on `completionQueue`: with the value, `.failed` (the work found
 /// nothing), `.timedOut` (the limit passed first: nothing partial is
-/// delivered, even if the work finishes later) or `.cancelled`.
+/// delivered, even if the work finishes later) or `.cancelled`. Work runs
+/// on a private 4-slot pool. A read queued behind hung reads parks a
+/// thread only until its own deadline, then returns without taking a
+/// slot. A cancelled queued read still parks until its deadline
+/// (bounded). A read waiting for a slot that times out or is cancelled
+/// never starts. `BoundedReadPool.parked` is a DEBUG-only test seam for that wait.
 public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public enum Outcome: Sendable {
         case value(Value)
@@ -42,12 +71,23 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
 
     /// Starts the work and the clock; returns at once.
     public func start() {
-        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
-        t.schedule(deadline: .now() + timeout)
+        let deadline = DispatchTime.now() + timeout
+        let t = DispatchSource.makeTimerSource(queue: BoundedReadPool.timerQueue)
+        t.schedule(deadline: deadline)
         t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         lock.lock(); timer = t; lock.unlock()
         t.resume()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        BoundedReadPool.workQueue.async { [self] in
+            #if DEBUG
+            BoundedReadPool.parked.add(1)
+            #endif
+            let got = BoundedReadPool.slots.wait(timeout: deadline) == .success
+            #if DEBUG
+            BoundedReadPool.parked.add(-1)
+            #endif
+            guard got else { return }
+            defer { BoundedReadPool.slots.signal() }
+            if isFinished { return }
             let v = work()
             finish(v.map { .value($0) } ?? .failed)
         }
@@ -57,6 +97,10 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public func cancel() {
         if finish(.cancelled) { onGiveUp() }
     }
+
+    /// True once a timeout or cancel has already won. Read under the lock so
+    /// a job that expired while queued can skip `work`.
+    private var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return finished }
 
     /// The first outcome wins; true if this was it.
     @discardableResult
