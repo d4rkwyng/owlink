@@ -47,6 +47,10 @@ final class DailyWordCounter {
         log.rebaseline(key: key, words: words)
     }
 
+    func beginBaseline(key: String) {
+        log.beginBaseline(key: key)
+    }
+
     func drop(_ key: String) {
         log.drop(key)
     }
@@ -142,6 +146,7 @@ extension EditorWindowController {
         }
         struct Snapshot: @unchecked Sendable { let text: NSString }
         let snap = Snapshot(text: ns.substring(with: NSRange(location: 0, length: ns.length)) as NSString)
+        app.dailyWords.beginBaseline(key: key)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let words = TextStats.count(snap.text, range: NSRange(location: 0, length: snap.text.length))?.words ?? 0
             DispatchQueue.main.async {
