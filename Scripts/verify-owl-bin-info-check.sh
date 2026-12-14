@@ -1,5 +1,5 @@
 #!/bin/bash
-# Scripts/owl-check-bin-info-check.sh: owl-check.sh with a caller-supplied BIN prints its sha256/mtime
+# Scripts/verify-owl-bin-info-check.sh: owl-check.sh with a caller-supplied BIN prints its sha256/mtime
 # line and warns (stdout and stderr, exit 0) when BIN is older than the HEAD commit; a fresh BIN does not.
 # Runs OWL_CHECK_BIN_INFO_ONLY=1 so nothing is staged or launched.
 set -u
@@ -28,4 +28,4 @@ if declare -F owl_check_bin_info >/dev/null; then
     out=$(owl_check_bin_info "$tmp/fresh" "$tmp" 2>/dev/null)
     check "$(has "$out" 'cannot read HEAD time; BIN staleness unchecked')" yes "not a repo: unchecked warning"
 else echo "FAIL owl_check_bin_info not defined"; fails=$((fails+1)); fi
-if [ "$fails" = 0 ]; then echo "owl-check-bin-info-check: all ok, 0 FAIL"; else echo "owl-check-bin-info-check: $fails FAIL"; exit 1; fi
+if [ "$fails" = 0 ]; then echo "verify-owl-bin-info-check: all ok, 0 FAIL"; else echo "verify-owl-bin-info-check: $fails FAIL"; exit 1; fi

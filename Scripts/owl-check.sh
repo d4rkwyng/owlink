@@ -34,7 +34,7 @@ if [ -z "${BIN:-}" ]; then
 else
     # A caller-supplied BIN is never rebuilt here: say which binary it is and warn (stdout and
     # stderr, exit code unchanged) if it is older than the HEAD commit, so a stale one is not
-    # tested silently. OWL_CHECK_BIN_INFO_ONLY=1 stops after this (Scripts/owl-check-bin-info-check.sh).
+    # tested silently. OWL_CHECK_BIN_INFO_ONLY=1 stops after this (Scripts/verify-owl-bin-info-check.sh).
     . Scripts/owl-check-bin-info.sh
     owl_check_bin_info
     [ "${OWL_CHECK_BIN_INFO_ONLY:-}" = 1 ] && exit 0
