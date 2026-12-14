@@ -336,7 +336,7 @@ jobs:
   # check-only API fails PR CI instead of the Release workflow after a tag.
   release-config:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
@@ -472,6 +472,21 @@ jobs:
             echo "::error::Owlink outside Applications did not show the Move to Applications prompt"
             exit 1
           fi
+
+      # The bundle's own resources (Scripts/owl-check-bundle.sh): the owl art
+      # and AI/models.json are found in Contents/Resources, not at a source
+      # path. Two steps: the true release app above must not contain the
+      # CEDRIC_OWL_CHECK_RESOURCES switch (static, never launched), then a
+      # CHECKS-release bundle (bundle-app.sh's default build, ad-hoc signed,
+      # host architecture, into dist/checks) is launched with the switch.
+      # It does NOT cover the AI/chat sections of owl-check, nor the true
+      # release binary itself (it checks the shared lookup code through the
+      # CHECKS-release build). Runs after the launch gate so it can't disturb it.
+      - name: Release binary has no resources-check switch
+        run: Scripts/owl-check-bundle.sh --absent dist/Owlink.app
+
+      - name: Bundled resources check (CHECKS-release build)
+        run: Scripts/owl-check-bundle.sh
 
       - name: Keep the launch check's screenshots
         if: always()
