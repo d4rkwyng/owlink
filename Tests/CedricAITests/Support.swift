@@ -390,23 +390,57 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
+/// Time source for `eventuallyRun`: a wall clock in seconds plus a sleep. The real one wraps `ContinuousClock`;
+/// the helper's own tests inject a virtual one so a stall or a hang takes no real time.
+protocol EventuallyClock: Sendable {
+    func now() -> Double
+    func sleep(seconds: Double) async
+}
+
+struct SystemEventuallyClock: EventuallyClock {
+    private let clock = ContinuousClock()
+    private let origin = ContinuousClock().now
+    func now() -> Double {
+        let d = origin.duration(to: clock.now).components
+        return Double(d.seconds) + Double(d.attoseconds) / 1e18
+    }
+    func sleep(seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+}
+
+enum EventuallyOutcome: Equatable {
+    case satisfied
+    case timedOut(message: String, wall: Double, polls: Int)
+}
+
+let eventuallyPollInterval = 0.005
+
+/// The most wall time `eventually(seconds:)` may take, whatever happens.
+func eventuallyCap(seconds: Double) -> Double { seconds }
+
+/// STUB (old behaviour, a fixed count of polls): the new helper tests are RED against it.
+func eventuallyRun(seconds: Double, clock: some EventuallyClock = SystemEventuallyClock(),
+                   _ cond: @Sendable () async -> Bool) async -> EventuallyOutcome {
+    let start = clock.now()
+    var polls = 0
+    for _ in 0..<Int(seconds * 200) {
+        if await cond() { return .satisfied }
+        await clock.sleep(seconds: eventuallyPollInterval)
+        polls += 1
+    }
+    if await cond() { return .satisfied }
+    return .timedOut(message: "eventually timed out after \(Int(seconds)) s", wall: clock.now() - start, polls: polls)
+}
+
 /// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
-/// It returns as soon as `cond` holds, so the window only matters when a
-/// busy CI runner stalls the work for seconds (2 s ran out in runs
-/// 44451577951, 44453003629). Use it only for waits that guard completion.
-/// On timeout it records an issue naming the call site and `observed()`,
-/// unless `record` is false (a deliberately bounded best-effort wait whose
-/// caller treats a timeout as a normal outcome).
 func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<Int(seconds * 200) {
-        if await cond() { return true }
-        try? await Task.sleep(nanoseconds: 5_000_000)
+    switch await eventuallyRun(seconds: seconds, cond) {
+    case .satisfied: return true
+    case .timedOut(let message, _, _):
+        if record { Issue.record("\(message): \(await observed()) [\(fileID):\(line)]") }
+        return false
     }
-    if await cond() { return true }
-    if record { Issue.record("eventually timed out after \(Int(seconds)) s: \(await observed()) [\(fileID):\(line)]") }
-    return false
 }
 
 // MARK: - No-send privacy asserts (r1213-09)
