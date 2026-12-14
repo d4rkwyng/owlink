@@ -261,6 +261,33 @@ public enum MultiCaret {
         return col
     }
 
+    /// Visual columns in input order, scanning each line at most once.
+    public static func visualColumns(of offsets: [Int], in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> [Int] {
+        visualColumns(of: offsets, lines: lines, tabWidth: tabWidth) { text.character(at: $0) }
+    }
+
+    /// The scan behind `visualColumns`; `unit` reads one UTF-16 unit (a test counts the reads).
+    static func visualColumns(of offsets: [Int], lines: LineIndex, tabWidth: Int, unit: (Int) -> unichar) -> [Int] {
+        let w = max(1, tabWidth)
+        var columns = [Int](repeating: 0, count: offsets.count)
+        var i = 0, col = 0
+        for index in offsets.indices.sorted(by: { offsets[$0] < offsets[$1] }) {
+            let offset = offsets[index]
+            let start = lines.starts[lines.line(containing: offset)]
+            if start > i {
+                i = start
+                col = 0
+            }
+            while i < offset {
+                let c = unit(i)
+                if c == 9 { col = (col / w + 1) * w } else if !UTF16.isTrailSurrogate(c) { col += 1 }
+                i += 1
+            }
+            columns[index] = col
+        }
+        return columns
+    }
+
     /// The offset on `line` nearest visual column `column` (its end when
     /// the line is shorter), never inside a composed character.
     public static func offset(forColumn column: Int, line: Int, in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> Int {
@@ -337,6 +364,13 @@ public enum MultiCaret {
     public static func allOccurrences(of needle: String, wholeWord: Bool, in text: NSString, limit: Int = maxCarets) -> (ranges: [NSRange], capped: Bool) {
         let all = Occurrences.findAll(Occurrences.Needle(needle, wholeWord: wholeWord), in: text, limit: limit + 1)
         return (Array(all.prefix(limit)), all.count > limit)
+    }
+
+    /// Keep a previous whole-word search only if the selection still has word boundaries.
+    public static func keepsWholeWord(_ whole: Bool, selection: NSRange, in text: NSString) -> Bool {
+        guard whole, selection.location >= 0, selection.length >= 0,
+              selection.length <= text.length - selection.location else { return false }
+        return Occurrences.isWholeWord(selection, in: text)
     }
 
     /// Adjusts carets for an edit not made by the multi-caret layer (an
