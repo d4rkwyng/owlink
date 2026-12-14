@@ -1,5 +1,17 @@
 import Foundation
 
+/// Hung reads park threads here, never on the shared global pool. Four
+/// may run; a later read queues until a slot frees (it does not fail).
+/// One pool for every value type: a generic type cannot store these statics.
+private enum BoundedReadPool {
+    static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
+                                         qos: .userInitiated, attributes: .concurrent)
+    static let slots = DispatchSemaphore(value: 4)
+    /// The timeout clock. Serial and off the global pool; handlers only
+    /// record the outcome and call `onGiveUp`.
+    static let timerQueue = DispatchQueue(label: "owlink.boundedread.timer", qos: .utility)
+}
+
 /// A blocking read run off the calling thread, with a time limit and a cancel.
 ///
 /// For work that can wait on something outside this process: a coordinated
@@ -29,15 +41,6 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     private var finished = false
     private var timer: DispatchSourceTimer?
 
-    /// Hung reads park threads here, never on the shared global pool. Four
-    /// may run; a later read queues until a slot frees (it does not fail).
-    private static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
-                                                 qos: .userInitiated, attributes: .concurrent)
-    private static let slots = DispatchSemaphore(value: 4)
-    /// The timeout clock. Serial and off the global pool; handlers only
-    /// record the outcome and call `onGiveUp`.
-    private static let timerQueue = DispatchQueue(label: "owlink.boundedread.timer", qos: .utility)
-
     /// `onGiveUp`: called when the wait is abandoned (timeout or cancel), to
     /// release the worker if it can be (`NSFileCoordinator.cancel()`).
     public init(timeout: TimeInterval, completionQueue: DispatchQueue = .main,
@@ -53,14 +56,14 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
 
     /// Starts the work and the clock; returns at once.
     public func start() {
-        let t = DispatchSource.makeTimerSource(queue: Self.timerQueue)
+        let t = DispatchSource.makeTimerSource(queue: BoundedReadPool.timerQueue)
         t.schedule(deadline: .now() + timeout)
         t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         lock.lock(); timer = t; lock.unlock()
         t.resume()
-        Self.workQueue.async { [self] in
-            Self.slots.wait()
-            defer { Self.slots.signal() }
+        BoundedReadPool.workQueue.async { [self] in
+            BoundedReadPool.slots.wait()
+            defer { BoundedReadPool.slots.signal() }
             if isFinished { return }
             let v = work()
             finish(v.map { .value($0) } ?? .failed)
