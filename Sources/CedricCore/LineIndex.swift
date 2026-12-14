@@ -160,6 +160,15 @@ public struct LineIndex: Sendable {
         return NSRange(location: start, length: max(0, end - start))
     }
 
+    /// `line` and `column` are 1-based as typed in Go to Line. The column
+    /// counts UTF-16 units of the line's content and may fall between surrogates.
+    /// Both clamp to valid positions, up to the last line and the line end.
+    /// Neither `Int.min` nor `Int.max` traps.
+    public func offset(line: Int, column: Int) -> Int {
+        let r = contentRange(ofLine: OneBased.index(line, count: lineCount))
+        return r.location + OneBased.index(column, count: r.length + 1)
+    }
+
     /// Updates the index after `text` (already edited) had `oldRange`
     /// replaced by `newLength` characters. Returns the first line whose
     /// content changed, for the highlighter's invalidation.
