@@ -29,13 +29,18 @@ final class VirtualClock: EventuallyClock, @unchecked Sendable {
 func blockThread(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
 @Suite struct EventuallyHelperTests {
-    @Test func capIsAtMost120ForEveryCaller() {
-        for s in [0.05, 1, 2, 8, 10, 30, 60, 100, 180, 1000] as [Double] {
+    @Test func capIsAtMost120UpToSixtySecondsAndNeverBelowTheBudgetPlus60() {
+        for s in [0.05, 1, 2, 8, 10, 30, 60] as [Double] {
             #expect(eventuallyCap(seconds: s) <= 120, "seconds \(s)")
+        }
+        for s in [0.05, 1, 10, 30, 60, 100, 180, 1000] as [Double] {
+            #expect(eventuallyCap(seconds: s) >= s + 60, "seconds \(s)")
         }
         #expect(eventuallyCap(seconds: 1) == 61)
         #expect(eventuallyCap(seconds: 10) == 70)
         #expect(eventuallyCap(seconds: 30) == 120)
+        #expect(eventuallyCap(seconds: 60) == 120)
+        #expect(eventuallyCap(seconds: 180) == 240)
     }
 
     @Test func aStallLongerThanTheBudgetStillPasses() async {
@@ -61,10 +66,20 @@ func blockThread(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
     }
 
     @Test func aHangFailsWithinTheCapForTheLongestCaller() async {
+        // seconds: 180 (BuiltInTests' download waits) keeps its floor: it gives up at the 240 s wall cap.
         let clock = VirtualClock(perSleep: 1)
         let r = await eventuallyRun(seconds: 180, clock: clock) { false }
-        guard case .timedOut(_, let wall, _) = r else { Issue.record("a hang passed: \(r)"); return }
-        #expect(wall <= 120 + 2, "wall \(wall)")
+        guard case .timedOut(let m, let wall, _) = r else { Issue.record("a hang passed: \(r)"); return }
+        #expect(wall >= 240 && wall <= 241, "wall \(wall)")
+        #expect(m.contains("wall cap 240"), "\(m)")
+    }
+
+    @Test func aStarvedThirtySecondWaitGivesUpAtTheCapOf120() async {
+        let clock = VirtualClock(perSleep: 1)
+        let r = await eventuallyRun(seconds: 30, clock: clock) { false }
+        guard case .timedOut(let m, let wall, _) = r else { Issue.record("a hang passed: \(r)"); return }
+        #expect(wall >= 120 && wall <= 121, "wall \(wall)")
+        #expect(m.contains("wall cap 120"), "\(m)")
     }
 
     @Test func aPlainHangEndsAtTheNominalBudget() async {
@@ -97,7 +112,8 @@ func blockThread(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
         #expect(ContinuousClock.now - t0 < .seconds(20))
     }
 
-    @Test func aRealBlockedPollerStillPasses() async {
+    // Blocks a thread on purpose: off the cooperative pool, so this test does not cause the stalls it guards against.
+    @Test(.offPool) func aRealBlockedPollerStillPasses() async {
         // The first poll blocks the thread for longer than the whole budget (a stall), then the condition holds.
         let calls = Box(0)
         let ok = await eventually(seconds: 0.2, record: false) {

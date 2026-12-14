@@ -414,11 +414,16 @@ enum EventuallyOutcome: Equatable {
 
 let eventuallyPollInterval = 0.005
 
-/// The most wall time `eventually(seconds:)` may take, whatever happens: `min(120, max(4 x seconds, seconds + 60))`.
-/// The `+ 60` leaves room for the longest process-wide stall seen on a 3-core CI runner (55 s, run 213/2) on top
-/// of the nominal budget; the `4 x` keeps a long budget from being cut short; 120 s ends a genuine hang far inside
-/// the CI job limit. For callers asking more than 120 s (`seconds: 180`) the cap wins: 120 s.
-func eventuallyCap(seconds: Double) -> Double { min(120, max(seconds * 4, seconds + 60)) }
+/// The most wall time `eventually(seconds:)` may take, whatever happens:
+/// `max(min(120, max(4 x seconds, seconds + 60)), seconds + 60)`.
+/// The `+ 60` leaves room for the longest process-wide stall seen on a 3-core CI runner (55 s, #213's second CI
+/// run) on top of the nominal budget; the `4 x` keeps a long budget from being cut short; 120 s ends a genuine
+/// hang far inside the CI job limit for every caller asking 60 s or less.
+/// The outer `max(..., seconds + 60)` is a floor for deliberately long budgets: the two `seconds: 180` waits in
+/// BuiltInTests (ModelDownloaderTests, ~:379 and ~:450) wait on URLSession, which has no clock seam, and 30 s
+/// ran out there under a busy iOS simulator (run 46566398574). They keep their 180 s plus the same stall room
+/// (cap 240 s), still far inside the 20-minute CI test step (HK-47 2026-12-14).
+func eventuallyCap(seconds: Double) -> Double { max(min(120, max(seconds * 4, seconds + 60)), seconds + 60) }
 
 /// Stall-tolerant poll with a hard wall bound. Polls `cond` every 5 ms and gives up only when
 /// (a) BOTH the nominal budget is spent in poll time (completed polls x 5 ms >= `seconds`, which freezes while a
