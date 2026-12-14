@@ -100,10 +100,18 @@ import CedricCore
             for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
+        /// `edit()` for a test that asserts NOTHING was sent: returns the bridge's recorded decision for it (r1213-09).
+        func editExpectingNoSend(fileID: String = #fileID, line: Int = #line) async -> LocalAIOwlBridge.DebugContextDecision? {
+            await noSendEdit(bridge, fileID: fileID, line: line) { await self.edit() }
+        }
+        /// One more full debounce interval, settled on the positive nothing-pending signal (r1213-09).
+        func holdOneMoreDebounce(fileID: String = #fileID, line: Int = #line) async {
+            await noSendHold(bridge, clock: clock, fileID: fileID, line: line)
+        }
         func finish() { TestDefaults.remove(suite) }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aHintToAServerWhoseConsentWasClearedSendsNothingEvenWithAStaleFlag() async {
+    @Test(.timeLimit(.minutes(2))) func aHintToAServerWhoseConsentWasClearedSendsNothingEvenWithAStaleFlag() async {
         let rig = Rig()
         defer { rig.finish() }
         rig.settings.save(to: rig.defaults)
@@ -112,10 +120,27 @@ import CedricCore
         await rig.edit()
         let before = rig.posts()
         #expect(before >= 1, "guard: with consent, the automatic hint goes to the server (\(before))")
+        // That check's outcome is recorded, so a later change of `lastCheck` is the next check's.
+        let bridge = rig.bridge
+        _ = await eventually(seconds: 30, observed: { "the guard's check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck != nil }
+        }
+        let guardCheck = rig.bridge.lastCheck?.date
         // The record is cleared with no event: the bridge's own flag still says yes.
         rig.defaults.set([String](), forKey: LocalAISettings.serverConsentDestinationsKey)
-        await rig.edit()
+        // The stale flag lets the bridge pass the edit on; the client's last look at the record must stop the POST.
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .forwarded, "the stale flag passes the edit on to the scheduler: got \(String(describing: decision))")
         #expect(rig.posts() == before, "a hint was sent to a server the record no longer confirms: \(rig.posts() - before) more POST(s)")
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts() == before, "after one more debounce, a hint was sent to a server the record no longer confirms: \(rig.posts() - before) more POST(s)")
+        // Not vacuous: the stale flag's request ran to its end without a POST (the client's consent look threw, so no
+        // hints), it did not merely time out on the test clock before reaching that look (r1213-09, Grok).
+        _ = await eventually(seconds: 30, observed: { "the stale flag's check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck?.date != guardCheck }
+        }
+        #expect(rig.bridge.lastCheck?.outcome == .delivered(count: 0),
+                "the stale flag's request must end at the client's consent look, got \(String(describing: rig.bridge.lastCheck?.outcome))")
     }
 
     // A host move while an engine for the OLD server is still being made (its model discovery is held). The held engine
@@ -174,7 +199,7 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 150_000_000)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
+    @Test(.timeLimit(.minutes(2))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
         let r = moveRig(holdA: true)
         defer { TestDefaults.remove(r.suite) }
         LocalAISettings.recordServerConsent(in: r.defaults, for: r.a.baseURL)   // A confirmed, B not
@@ -188,9 +213,13 @@ import CedricCore
         await runner.idle()
         hold.open()                                                              // A's step ends; B's engine is the newest
         await applyA.value
-        await edit(r)
+        let decision = await noSendEdit(bridge) { await edit(r) }
+        #expect(decision == .forwarded, "the edit must reach B's scheduler, whose gate holds it: got \(String(describing: decision))")
         #expect(r.b.recorded.filter { $0.path == "/v1/chat/completions" }.isEmpty, "\(posts(r.b)) POST(s) reached the unconfirmed server B")
         #expect(posts(r.a) == 0, "\(posts(r.a)) POST(s) reached A after the settings moved to B")
+        await noSendHold(bridge, clock: r.clock)
+        #expect(r.b.recorded.filter { $0.path == "/v1/chat/completions" }.isEmpty, "after one more debounce: \(posts(r.b)) POST(s) reached the unconfirmed server B")
+        #expect(posts(r.a) == 0, "after one more debounce: \(posts(r.a)) POST(s) reached A after the settings moved to B")
     }
 
     @Test(.timeLimit(.minutes(1))) func guardWithoutAHostMoveTheSamePassSendsToA() async {
