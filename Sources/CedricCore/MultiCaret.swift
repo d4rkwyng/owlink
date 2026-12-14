@@ -261,6 +261,28 @@ public enum MultiCaret {
         return col
     }
 
+    /// Visual columns in input order, scanning each line at most once.
+    public static func visualColumns(of offsets: [Int], in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> [Int] {
+        let w = max(1, tabWidth)
+        var columns = [Int](repeating: 0, count: offsets.count)
+        var i = 0, col = 0
+        for index in offsets.indices.sorted(by: { offsets[$0] < offsets[$1] }) {
+            let offset = offsets[index]
+            let start = lines.starts[lines.line(containing: offset)]
+            if start > i {
+                i = start
+                col = 0
+            }
+            while i < offset {
+                let c = text.character(at: i)
+                if c == 9 { col = (col / w + 1) * w } else if !UTF16.isTrailSurrogate(c) { col += 1 }
+                i += 1
+            }
+            columns[index] = col
+        }
+        return columns
+    }
+
     /// The offset on `line` nearest visual column `column` (its end when
     /// the line is shorter), never inside a composed character.
     public static func offset(forColumn column: Int, line: Int, in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> Int {
