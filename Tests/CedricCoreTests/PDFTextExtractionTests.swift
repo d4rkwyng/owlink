@@ -249,6 +249,49 @@ import Vision
         #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
     }
 
+    #if canImport(Vision)
+    /// flake-pdf-01: on geonosis under load the Neural Engine run fails
+    /// (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
+    /// failed", 10) and the immediate retry went back to the same engine.
+    /// A Neural Engine failure must fall back to the CPU, not fail the page.
+    @Test func recogniseFallsBackToTheCPUWhenTheNeuralEngineRunFails() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        let modes = Locked<[Bool]>([])
+        let text = try PDFTextExtraction.recognise(image, perform: { request, img, cpuOnly in
+            modes.set(modes.value + [cpuOnly])
+            if !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+            try PDFTextExtraction.performVision(request, img, cpuOnly)
+        })
+        #expect(modes.value == [false, true], "first the default engine, then CPU only")
+        #expect(text.lowercased().contains("hello"), "CPU run read the page: \(text)")
+    }
+
+    @Test func recogniseThrowsWhenTheCPURunFailsToo() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu2.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        #expect(throws: VisionBoom.self) {
+            _ = try PDFTextExtraction.recognise(image, perform: { _, _, _ in throw VisionBoom() })
+        }
+    }
+
+    @Test func aWorkingEngineIsRunOnceAndNeverFallsBack() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu3.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        let modes = Locked<[Bool]>([])
+        _ = try PDFTextExtraction.recognise(image, perform: { request, img, cpuOnly in
+            modes.set(modes.value + [cpuOnly]); try PDFTextExtraction.performVision(request, img, cpuOnly)
+        })
+        #expect(modes.value == [false])
+    }
+    #endif
+
     @Test func blankPageWithWorkingRecogniserStaysNothingRecognised() async throws {
         let url = try write(scannedPDF(pages: [[]]), "blank2.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -335,6 +378,7 @@ private final class Locked<T>: @unchecked Sendable {
     var value: T { lock.lock(); defer { lock.unlock() }; return v }
     func set(_ n: T) { lock.lock(); v = n; lock.unlock() }
 }
+extension Locked where T == [Bool] {}
 extension Locked where T == [[Int]] {
     func append(_ x: [Int]) { lock.lock(); v.append(x); lock.unlock() }
 }

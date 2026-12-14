@@ -4,6 +4,7 @@ import PDFKit
 #endif
 #if canImport(Vision)
 import Vision
+import CoreML
 #endif
 
 /// Why "Open as Text" on a PDF produced what it did. Kept apart so the
@@ -188,13 +189,28 @@ public enum PDFTextExtraction {
         return ctx.makeImage()
     }
 
+    /// Runs one prepared request on an image; `cpuOnly` keeps it off the Neural Engine.
+    /// Tests inject a failing one; production uses `performVision`.
+    typealias VisionPerform = (_ request: VNRecognizeTextRequest, _ image: CGImage, _ cpuOnly: Bool) throws -> Void
+
+    static func performVision(_ request: VNRecognizeTextRequest, _ image: CGImage, _ cpuOnly: Bool) throws {
+        if cpuOnly, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true } else { return false } }) {
+            request.setComputeDevice(cpu, for: .main)
+        }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+    }
+
     /// One page's lines, top to bottom as Vision reports them.
-    static func recognise(_ image: CGImage) throws -> String {
+    static func recognise(_ image: CGImage, perform: VisionPerform = performVision) throws -> String {
+        try recognise(image, cpuOnly: false, perform: perform)
+    }
+
+    static func recognise(_ image: CGImage, cpuOnly: Bool, perform: VisionPerform) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        try perform(request, image, cpuOnly)
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 #endif
