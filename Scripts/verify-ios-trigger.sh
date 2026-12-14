@@ -177,14 +177,16 @@ ios_stage_plan() {
     local tag="${1:-0}" why need cwhy cneed snap coreai
     why="$(ios_tests_needed)" && need=0 || need=$?
     cwhy="$(ios_coreai_needed)" && cneed=0 || cneed=$?
-    if [ "$tag" = 1 ] || [ "$need" = 0 ]; then snap=1; else snap=0; fi
-    if [ "$tag" = 1 ] || [ "$cneed" = 0 ]; then coreai=1; else coreai=0; fi
+    # Fail safe: only an exact status 1 means "not needed"; any other status (an error) runs the target.
+    if [ "$tag" = 1 ] || [ "$need" != 1 ]; then snap=1; else snap=0; fi
+    if [ "$tag" = 1 ] || [ "$cneed" != 1 ]; then coreai=1; else coreai=0; fi
     IOS_PLAN_WHY="$why"
     IOS_PLAN_CWHY="$cwhy"
     IOS_PLAN_SNAP=$snap
     IOS_PLAN_COREAI=$coreai
     if declare -F ios_targets_to_run >/dev/null 2>&1; then
-        IOS_PLAN_TARGETS="$(ios_targets_to_run "$tag" "$coreai" "$snap")"
+        IOS_PLAN_TARGETS="$(ios_targets_to_run "$tag" "$coreai" "$snap")" \
+            || IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
     else
         IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
     fi

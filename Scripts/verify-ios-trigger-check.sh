@@ -160,6 +160,14 @@ git add -A && git commit -q -m c
 ios_stage_plan 1
 echo "     -> snap=$IOS_PLAN_SNAP coreai=$IOS_PLAN_COREAI targets=$IOS_PLAN_TARGETS"
 check "$IOS_PLAN_TARGETS" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 tag run on a docs-only diff -> all three"
+# astra-484 (driver, after review): ios_stage_plan fails safe. A trigger that errors (status 2) or a
+# target formatter that fails must run everything, never "not needed".
+( ios_tests_needed() { echo "boom"; return 2; }; ios_coreai_needed() { echo "boom"; return 2; }
+  ios_stage_plan 0; echo "$IOS_PLAN_SNAP $IOS_PLAN_COREAI $IOS_PLAN_TARGETS" ) > "$tmp/failsafe.out"
+check "$(cat "$tmp/failsafe.out")" "1 1 OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 trigger error status -> all three (fail safe)"
+( ios_tests_needed() { echo "no"; return 1; }; ios_coreai_needed() { echo "yes"; return 0; }; ios_targets_to_run() { return 2; }
+  ios_stage_plan 0; echo "$IOS_PLAN_TARGETS" ) > "$tmp/failsafe2.out"
+check "$(cat "$tmp/failsafe2.out")" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 ios_targets_to_run failure -> all three (fail safe)"
 # AC-07: a non-ASCII name under ios/ (git quotes it by default: "ios/caf\303\251.swift").
 git checkout -q -B work origin/main
 printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii
