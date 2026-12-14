@@ -141,6 +141,8 @@ fi
 # inside that function. ios_tests=ran is the OwlinkSnapshotTests arm only.
 grep -vE '^[[:space:]]*#' "$verify" | grep -q 'ios_stage_plan'; check $? 0 "astra-484 verify.sh calls ios_stage_plan"
 grep -vE '^[[:space:]]*#' "$verify" | grep -q 'ios_coreai_needed'; check $? 1 "astra-484 verify.sh does not call ios_coreai_needed directly"
+grep -vE '^[[:space:]]*#' "$verify" | grep -q 'iOS tests (.*IOS_TEST_TARGETS'; check $? 1 "astra-484 stage 6 header does not name the static target list"
+grep -vE '^[[:space:]]*#' "$verify" | grep -q 'iOS targets planned: \${IOS_PLAN_TARGETS'; check $? 0 "astra-484 stage 6 prints the planned targets"
 grep -q 'OwlinkSnapshotTests) IOS_TESTS=ran' "$verify"; check $? 0 "astra-484 ios_tests=ran is set only under OwlinkSnapshotTests"
 # pre-push on a tag push, in a throwaway repo
 t3="$(mkdtemp)" || exit 1; trap 'rm -rf "$tmp" "${t2:-}" "$t3"' EXIT

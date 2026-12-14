@@ -248,7 +248,7 @@ fi
 # -only-testing is required; `-parallel-testing-enabled NO -jobs` match the
 # earlier 595-test run. The stamp records ios_tests_<target>=N, the built
 # .xctest hash, and the kept log path (<git-common-dir>/verify-stamps/<sha>.ios.log).
-echo "==> [6/6] iOS tests (${IOS_TEST_TARGETS[*]})"
+echo "==> [6/6] iOS tests"
 if [ "${VERIFY_SKIP_IOS_TESTS:-}" = "1" ]; then
     IOS_TESTS="skipped"
     echo "verify.sh: iOS tests SKIPPED (override: needs HK-47's OK)"
@@ -258,6 +258,7 @@ else
     if [ "$TAG_RUN" = 1 ]; then echo "verify.sh: tag-time verify: running all three iOS targets"; fi
     echo "verify.sh: iOS Core/AI trigger: $IOS_PLAN_CWHY"
     IOS_RUN_TARGETS=($IOS_PLAN_TARGETS)
+    echo "verify.sh: iOS targets planned: ${IOS_PLAN_TARGETS:-none}"
     if [ "${#IOS_RUN_TARGETS[@]}" -eq 0 ]; then
         echo "verify.sh: iOS tests not needed"
     else
