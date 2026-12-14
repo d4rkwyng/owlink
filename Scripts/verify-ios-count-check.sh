@@ -11,6 +11,9 @@
 #     ios_core=/ios_ai= explicitly;
 #  6. tag path: VERIFY_TAG=1 or HEAD at a tag is a tag run, a tag run runs all
 #     three targets, and a not-run stamp fails verify and the pre-push tag check.
+#  7. astra-484: ios_targets_to_run takes a snapshot flag, so Core/AI can run
+#     without Snapshot. verify.sh calls ios_stage_plan (not ios_coreai_needed)
+#     and sets ios_tests=ran only for OwlinkSnapshotTests.
 # Override VERIFY_SH / WORKFLOW / COUNT_SH / TRIGGER_SH / HOOK to point at other copies.
 set -u
 # astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
@@ -119,6 +122,10 @@ if [ -f "$count_sh" ] && have ios_targets_to_run; then
     check "$(ios_targets_to_run 0 0)" "OwlinkSnapshotTests" "day-to-day, no Core/AI need: Snapshot only"
     check "$(ios_targets_to_run 0 1)" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "day-to-day, Core/AI needed: all three"
     check "$(ios_targets_to_run 1 0)" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "tag run: all three even without a Core/AI diff"
+    check "$(ios_targets_to_run 0 1 0)" "OwlinkCoreTests OwlinkAITests" "astra-484 coreai without snapshot: Core and AI only"
+    check "$(ios_targets_to_run 0 0 0)" "" "astra-484 neither flag: no targets"
+    check "$(ios_targets_to_run 0 0 1)" "OwlinkSnapshotTests" "astra-484 snapshot flag only: OwlinkSnapshotTests"
+    check "$(ios_targets_to_run 1 0 0)" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 tag run forces all three even when both flags are 0"
     st="$(mkdtemp)" || exit 1
     printf 'ios_tests=ran\nios_core=not-run\nios_ai=not-run\n' > "$st/dev"
     printf 'ios_tests=ran\nios_core=ran\nios_ai=ran\n' > "$st/tag"
@@ -126,8 +133,13 @@ if [ -f "$count_sh" ] && have ios_targets_to_run; then
     ios_tag_stamp_ok "$st/tag"; check $? 0 "tag stamp check: all ran passes"
     rm -rf "$st"
 else
-    for n in "targets 0 0" "targets 0 1" "targets tag" "tag stamp not-run" "tag stamp ran"; do echo "FAIL missing: $n"; fails=$((fails+1)); done
+    for n in "targets 0 0" "targets 0 1" "targets tag" "targets 0 1 0" "targets 0 0 0" "targets 0 0 1" "targets 1 0 0" "tag stamp not-run" "tag stamp ran"; do echo "FAIL missing: $n"; fails=$((fails+1)); done
 fi
+# astra-484: non-comment lines. Stage 6 calls ios_stage_plan; Core/AI stays
+# inside that function. ios_tests=ran is the OwlinkSnapshotTests arm only.
+grep -vE '^[[:space:]]*#' "$verify" | grep -q 'ios_stage_plan'; check $? 0 "astra-484 verify.sh calls ios_stage_plan"
+grep -vE '^[[:space:]]*#' "$verify" | grep -q 'ios_coreai_needed'; check $? 1 "astra-484 verify.sh does not call ios_coreai_needed directly"
+grep -q 'OwlinkSnapshotTests) IOS_TESTS=ran' "$verify"; check $? 0 "astra-484 ios_tests=ran is set only under OwlinkSnapshotTests"
 # pre-push on a tag push, in a throwaway repo
 t3="$(mkdtemp)" || exit 1; trap 'rm -rf "$tmp" "${t2:-}" "$t3"' EXIT
 ( cd "$t3" && git init -q -b main && git config user.email t@t && git config user.name t && echo a > f && git add f && git commit -q -m one )

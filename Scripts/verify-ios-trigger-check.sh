@@ -1,6 +1,7 @@
 #!/bin/bash
 # Scripts/verify-ios-trigger-check.sh: checks ios_tests_needed (verify.sh stage 6)
-# in a throwaway repo with a fake origin/main.
+# in a throwaway repo with a fake origin/main, and ios_stage_plan's target list
+# (astra-484).
 set -u
 # astra-638: this test runs git on scratch repos; an exported GIT_DIR / GIT_WORK_TREE (a git hook, or a caller) would
 # make those git commands act on the caller's repo instead. Scripts/verify-git-env-check.sh holds this to account.
@@ -8,6 +9,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=verify-ios-trigger.sh
 . "$here/verify-ios-trigger.sh"
+# shellcheck source=verify-ios-count.sh
+. "$here/verify-ios-count.sh"
 # Drift guard: every top-level folder ios/Scripts/gen-xcodeproj.py references
 # as ../X/ must be a trigger prefix or a deliberate exclusion.
 gen="$here/../ios/Scripts/gen-xcodeproj.py"
@@ -40,14 +43,56 @@ else
         if [ $covered = 1 ]; then echo "ok   verify.sh script $s is a gate file or exempt"; else echo "FAIL verify.sh runs $s: neither in IOS_GATE_FILES nor VERIFY_SH_EXEMPT"; drift=1; fi
     done
 fi
+# astra-484: no whole test target is Mac-only. Every Package.swift .testTarget
+# name must have a sync('<name>', '../Tests/<name>' ...) line in
+# gen-xcodeproj.py, so a Tests/<name> change is a Core/AI trigger only for a
+# target iOS compiles. Fail closed if no .testTarget( is found. Per-file
+# MAC_ONLY_TESTS exclusions are deliberately not part of the trigger.
+pkg="$here/../Package.swift"
+if [ ! -f "$pkg" ] || [ ! -f "$gen" ]; then
+    echo "FAIL test-target drift guard: missing Package.swift or gen-xcodeproj.py"; drift=1
+else
+    tt_names="$(awk '
+        BEGIN { grab = 0 }
+        /\.testTarget[[:space:]]*\(/ {
+            grab = 1
+            if ($0 ~ /name:[[:space:]]*"/) {
+                s = $0
+                sub(/^.*name:[[:space:]]*"/, "", s)
+                sub(/".*$/, "", s)
+                print s
+                grab = 0
+            }
+            next
+        }
+        grab && /name:[[:space:]]*"/ {
+            s = $0
+            sub(/^.*name:[[:space:]]*"/, "", s)
+            sub(/".*$/, "", s)
+            print s
+            grab = 0
+        }
+    ' "$pkg")"
+    if [ -z "$tt_names" ]; then
+        echo "FAIL no .testTarget( found in Package.swift"; drift=1
+    else
+        for tname in $tt_names; do
+            if grep -q "sync('${tname}', '../Tests/${tname}'" "$gen"; then
+                echo "ok   test target ${tname} is compiled for iOS (so a Tests/${tname} change is a Core/AI trigger)"
+            else
+                echo "FAIL test target ${tname} is not compiled for iOS (no sync('${tname}', '../Tests/${tname}' ...) in gen-xcodeproj.py)"; drift=1
+            fi
+        done
+    fi
+fi
 # Fail closed: with no usable temp dir, `cd ""` would stay in the caller's checkout and the
 # git init/commit/update-ref below would run there (astra-202).
 tmp="$(mktemp -d)" && [ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL mktemp -d failed; not touching the current directory"; exit 1; }
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp" || { echo "FAIL cd $tmp failed"; exit 1; }
 git init -q -b main && git config user.email t@t && git config user.name t
-mkdir -p docs ios/Owlink Sources/CedricCore Tests/CedricCoreTests Scripts
-for f in docs/a.md ios/Owlink/A.swift Sources/CedricCore/A.swift Tests/CedricCoreTests/A.swift Scripts/a.sh; do echo 0 > "$f"; done
+mkdir -p docs ios/Owlink Sources/CedricCore Tests/CedricCoreTests Tests/CedricAITests Scripts
+for f in docs/a.md ios/Owlink/A.swift Sources/CedricCore/A.swift Tests/CedricCoreTests/A.swift Tests/CedricAITests/A.swift Scripts/a.sh; do echo 0 > "$f"; done
 git add -A && git commit -q -m base && git update-ref refs/remotes/origin/main HEAD
 fails=0
 check() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (got $1, want $2)"; fails=$((fails+1)); fi; }
@@ -68,13 +113,24 @@ case_coreai() { # name want-rc file...
     out="$(ios_coreai_needed)"; rc=$?
     echo "     -> $out"; check "$rc" "$want" "$name"
 }
+# case_plan calls ios_stage_plan 0 in this shell (globals must survive).
+case_plan() { # name want-targets file...
+    local name="$1" want="$2" f; shift 2
+    git checkout -q -B work origin/main
+    for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$RANDOM" >> "$f"; done
+    git add -A && git commit -q -m c
+    ios_stage_plan 0
+    echo "     -> snap=$IOS_PLAN_SNAP coreai=$IOS_PLAN_COREAI targets=$IOS_PLAN_TARGETS"
+    check "$IOS_PLAN_TARGETS" "$want" "$name"
+}
 case_ "docs-only diff -> not-needed" 1 docs/a.md
 case_ "Scripts-only diff -> not-needed" 1 Scripts/a.sh
 case_ "ios/ diff -> ran" 0 ios/Owlink/A.swift
 case_ "Sources/ diff -> ran" 0 Sources/CedricCore/A.swift
 case_ "Package.swift diff -> ran" 0 Package.swift
 case_ "Resources/AI/models.json diff -> ran (bundled into the snapshot target)" 0 Resources/AI/models.json
-case_ "Tests/CedricCoreTests diff -> not-needed (not in snapshot target)" 1 Tests/CedricCoreTests/A.swift
+case_ "Tests/CedricCoreTests diff -> Snapshot not needed" 1 Tests/CedricCoreTests/A.swift
+case_coreai "Tests/CedricCoreTests diff -> Core/AI needed" 0 Tests/CedricCoreTests/A.swift
 # astra-470: a change to an iOS gate script runs Snapshot and Core/AI.
 # Unrelated Scripts/ paths, including Scripts/verify-stamp.sh, stay not-needed.
 case_ "astra-470 Scripts/verify.sh -> needed" 0 Scripts/verify.sh
@@ -87,6 +143,23 @@ case_ "astra-470 Scripts/a.sh -> not-needed" 1 Scripts/a.sh
 case_coreai "astra-470 Scripts/a.sh -> coreai not-needed" 1 Scripts/a.sh
 case_ "astra-470 Scripts/verify-stamp.sh -> not-needed" 1 Scripts/verify-stamp.sh
 case_coreai "astra-470 Scripts/verify-stamp.sh -> coreai not-needed" 1 Scripts/verify-stamp.sh
+# astra-484: Snapshot and Core/AI are separate. Tests-only runs Core and AI.
+case_plan "astra-484 Tests/CedricCoreTests diff -> Core and AI only" "OwlinkCoreTests OwlinkAITests" Tests/CedricCoreTests/A.swift
+check "$IOS_PLAN_SNAP" "0" "astra-484 Tests-only IOS_PLAN_SNAP is 0"
+check "$IOS_PLAN_COREAI" "1" "astra-484 Tests-only IOS_PLAN_COREAI is 1"
+case_plan "astra-484 Tests/CedricAITests diff -> Core and AI only" "OwlinkCoreTests OwlinkAITests" Tests/CedricAITests/A.swift
+case_plan "astra-484 docs-only diff -> no iOS targets" "" docs/a.md
+case_plan "astra-484 Sources/ without platform code -> Snapshot only" "OwlinkSnapshotTests" Sources/CedricCore/A.swift
+case_plan "astra-484 ios/ diff -> all three" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" ios/Owlink/A.swift
+case_plan "astra-484 Tests plus Sources -> all three" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" Tests/CedricCoreTests/A.swift Sources/CedricCore/A.swift
+case_plan "astra-484 Scripts/verify.sh -> all three" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" Scripts/verify.sh
+case_plan "astra-484 Scripts/a.sh -> no iOS targets" "" Scripts/a.sh
+git checkout -q -B work origin/main
+echo "$RANDOM" >> docs/a.md
+git add -A && git commit -q -m c
+ios_stage_plan 1
+echo "     -> snap=$IOS_PLAN_SNAP coreai=$IOS_PLAN_COREAI targets=$IOS_PLAN_TARGETS"
+check "$IOS_PLAN_TARGETS" "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests" "astra-484 tag run on a docs-only diff -> all three"
 # AC-07: a non-ASCII name under ios/ (git quotes it by default: "ios/caf\303\251.swift").
 git checkout -q -B work origin/main
 printf 'x\n' > "ios/Owlink/caf$(printf '\303\251').swift"; git add -A; git commit -q -m nonascii

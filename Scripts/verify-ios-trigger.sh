@@ -158,3 +158,38 @@ verify_is_tag_run() {
     git describe --exact-match --tags HEAD >/dev/null 2>&1 && return 0
     return 1
 }
+
+# ios_stage_plan <tag-run 0|1>
+# STUB (astra-484): the old nested composition. Core/AI is evaluated only when
+# the Snapshot trigger fires (a tag run forces that). Targets come from the
+# two-argument ios_targets_to_run, so a snapshot argument is ignored.
+# Call directly, not in $(...), so these globals survive: IOS_PLAN_WHY,
+# IOS_PLAN_CWHY, IOS_PLAN_SNAP (1 = Snapshot needed), IOS_PLAN_COREAI (1/0),
+# IOS_PLAN_TARGETS (may be empty). Missing ios_targets_to_run fails safe
+# with all three targets.
+ios_stage_plan() {
+    local tag="${1:-0}" why need cwhy cneed snap coreai
+    IOS_PLAN_WHY=""
+    IOS_PLAN_CWHY=""
+    IOS_PLAN_SNAP=0
+    IOS_PLAN_COREAI=0
+    IOS_PLAN_TARGETS=""
+    why="$(ios_tests_needed)" && need=0 || need=$?
+    IOS_PLAN_WHY="$why"
+    if [ "$tag" = 1 ] || [ "$need" = 0 ]; then
+        snap=1
+        cwhy="$(ios_coreai_needed)" && cneed=0 || cneed=$?
+        IOS_PLAN_CWHY="$cwhy"
+        if [ "$tag" = 1 ] || [ "$cneed" = 0 ]; then coreai=1; else coreai=0; fi
+        if declare -F ios_targets_to_run >/dev/null 2>&1; then
+            IOS_PLAN_TARGETS="$(ios_targets_to_run "$tag" "$coreai")"
+        else
+            IOS_PLAN_TARGETS="OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
+        fi
+    else
+        snap=0
+        coreai=0
+    fi
+    IOS_PLAN_SNAP=$snap
+    IOS_PLAN_COREAI=$coreai
+}
