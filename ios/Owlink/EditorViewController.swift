@@ -248,8 +248,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     #if DEBUG
     /// Tests: what presentWhenFree sees on top (the test bundle has no scene, so a second modal never shows).
     var testAlertTop: AlertPresentation.Top?
-    /// Tests: takes the alert instead of presenting it.
-    var testCaptureAlert: ((UIAlertController) -> Void)?
     /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
     var testChooserTries: Int?
     #endif

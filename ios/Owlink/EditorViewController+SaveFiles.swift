@@ -726,9 +726,6 @@ extension EditorViewController {
     /// `onGiveUp` runs when the wait ends with the alert never shown.
     func presentWhenFree(_ alert: UIAlertController, triesLeft: Int = 40, onGiveUp: (() -> Void)? = nil) {
         guard !closing, alert.presentingViewController == nil else { return }
-        #if DEBUG
-        if let capture = testCaptureAlert { capture(alert); return }
-        #endif
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         let kind: AlertPresentation.Top = top is GoToLineAlertController ? .goToLine
