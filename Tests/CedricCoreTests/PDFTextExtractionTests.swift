@@ -222,12 +222,13 @@ import Vision
         let url = try write(scannedPDF(pages: [["Hello owl retry"]]), "retry.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let calls = Locked<Int>(0)
+        let visionError = Locked<String>("none")
         let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
             calls.set(calls.value + 1)
             if calls.value == 1 { throw VisionBoom() }
-            return try PDFTextExtraction.recognise(image)
+            do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
         }, progress: { _, _ in })
-        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome); real Vision error: \(visionError.value)"); return }
         #expect(r.text.lowercased().contains("retry"))
         #expect(calls.value == 2)
     }
@@ -236,13 +237,14 @@ import Vision
         let url = try write(scannedPDF(pages: [["First ok"], ["Second fails"]]), "fail.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let calls = Locked<Int>(0)
+        let visionError = Locked<String>("none")
         let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
             calls.set(calls.value + 1)
             // Page 1 reads fine; every attempt on page 2 throws.
             if calls.value >= 2 { throw VisionBoom() }
-            return try PDFTextExtraction.recognise(image)
+            do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
         }, progress: { _, _ in })
-        #expect(outcome == .recognitionFailed(page: 2))
+        #expect(outcome == .recognitionFailed(page: 2), "real Vision error: \(visionError.value)")
         #expect(outcome != .nothingRecognised)
         #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
     }
