@@ -30,6 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
+      - name: Job-start marker (crash reports older than this are not collected)
+        run: touch "$RUNNER_TEMP/job-start"
+
       - name: Workflow lint (no comment inside a continued command)
         run: python3 Scripts/workflow-lint.py
 
@@ -43,6 +46,9 @@ jobs:
 
       - name: ios-test connect-retry self-test (Scripts/ci)
         run: Scripts/ci/ios-connect-retry-selftest.sh
+
+      - name: Crash-report collector self-test
+        run: Scripts/ci-collect-crash-reports-check.sh
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
@@ -85,8 +91,9 @@ jobs:
       - name: Collect crash reports
         if: failure()
         run: |
-          mkdir -p crash-reports
-          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -maxdepth 1 -newer Package.swift \( -name '*.ips' -o -name '*.crash' \) -exec cp {} crash-reports/ \; 2>/dev/null || true
+          # ReportCrash writes the report seconds after the process dies: wait for it
+          # (up to 60 s, stops 5 s after the last new one). Always exits 0.
+          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" || true
           ls -la crash-reports
 
       - name: Upload test log and crash reports
@@ -113,6 +120,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
+      - name: Job-start marker (crash reports older than this are not collected)
+        run: touch "$RUNNER_TEMP/job-start"
+
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
 
@@ -154,8 +164,9 @@ jobs:
       - name: Collect crash reports
         if: failure()
         run: |
-          mkdir -p crash-reports
-          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -maxdepth 1 -newer Package.swift \( -name '*.ips' -o -name '*.crash' \) -exec cp {} crash-reports/ \; 2>/dev/null || true
+          # ReportCrash writes the report seconds after the process dies: wait for it
+          # (up to 60 s, stops 5 s after the last new one). Always exits 0.
+          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" || true
           ls -la crash-reports
 
       - name: Upload test log and crash reports
