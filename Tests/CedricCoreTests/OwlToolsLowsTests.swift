@@ -19,6 +19,14 @@ import Testing
         #expect(r.ok && r.text.hasSuffix("(at least 980 more lines match)"), "\(r.text)")
     }
 
+    /// Long hits fill the 1,500-byte output: the count line must still arrive, and the whole result stays within it.
+    @Test func theCountNoteSurvivesLongHits() {
+        let long = snap(lines(1_500) { "hit \($0) " + String(repeating: "x", count: 150) })
+        let r = OwlTools.run(call("search_document", ["query": .string("hit")]), on: long)
+        #expect(r.ok && r.text.hasSuffix("more lines match)") && r.text.contains("at least "), "\(r.text.suffix(80))")
+        #expect(r.text.utf8.count <= OwlTools.maxOutputBytes, "\(r.text.utf8.count) bytes")
+    }
+
     @Test func aSearchBelowTheCapStillCountsExactly() {
         let some = snap(lines(50) { "hit \($0)" })
         let r = OwlTools.run(call("search_document", ["query": .string("hit")]), on: some)

@@ -1300,8 +1300,10 @@ public enum OwlTools {
                 return "\(l)| \(t)"
             }.joined(separator: "\n")
             // The count stops at 1,000 matching lines: past it the number is a floor, not the total (astra-65).
-            if total > lines.count { body += "\n(\(capped ? "at least " : "")\(total - lines.count) more lines match)" }
-            return OwlToolResult(text: cap(body), proposal: nil, summary: summary, ok: true, rows: IndexSet(lines))
+            // The count line is kept outside the cap: long hits must not push it into the cut (Grok review).
+            let more = total > lines.count ? "\n(\(capped ? "at least " : "")\(total - lines.count) more lines match)" : ""
+            return OwlToolResult(text: cap(body, bytes: maxOutputBytes - more.utf8.count) + more, proposal: nil, summary: summary, ok: true,
+                                 rows: IndexSet(lines))
         case .getOutline:
             let o = outlineRows(s)
             return OwlToolResult(text: cap(o.text), proposal: nil, summary: String(localized: "Read the outline"), ok: true, rows: o.rows)
