@@ -134,7 +134,7 @@ extension LocalModelClient {
         let server = "\(root.host ?? "?"):\(root.port ?? 0)"
         guard unreadableLogged.mutate({ $0.insert(server).inserted }) else { return false }
         ContextWindow.logger.info(
-            "server context: \(server, privacy: .private) answered a probe with a 2xx body that is not a context document; keeping the last known window")
+            "server context: \(server, privacy: .private) answered a probe with a 2xx body that is not a context document; treating it as a failed probe (the last known window is kept unless another endpoint answers)")
         return true
     }
 
@@ -146,7 +146,8 @@ extension LocalModelClient {
             // `readable` says whether a 2xx body has the shape this endpoint
             // answers with. One that doesn't (a portal's HTML, an empty body,
             // other JSON) is an error like a failed request, not "the model
-            // isn't there": the last known window is kept.
+            // isn't there": the last known window is kept unless a later
+            // endpoint answers with a report.
             func body(_ request: URLRequest, readable: ([String: Any]) -> Bool) async -> Data? {
                 guard let (data, response) = try? await fetch(request),
                       let status = (response as? HTTPURLResponse)?.statusCode,
