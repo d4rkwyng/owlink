@@ -1229,10 +1229,19 @@ public enum OwlTools {
             let last = min(s.lineCount, max(start, min(end, start + maxLines - 1)))
             let text = s.numbered(lines: start, last)
             // A capped result showed fewer lines: count only the ones that arrived whole.
-            let shown = text.utf8.count > maxOutputBytes ? start + max(0, cap(text).components(separatedBy: "\n").count - 3) : last
+            var shown = last
+            // A first line longer than the cap comes back cut in the middle: it was not read in full, so nothing counts
+            // as read or shown (opus-17).
+            var firstRowCut = false
+            if text.utf8.count > maxOutputBytes {
+                let kept = cap(text).components(separatedBy: "\n")
+                firstRowCut = kept[0] != text.components(separatedBy: "\n")[0]
+                shown = firstRowCut ? start - 1 : start + max(0, kept.count - 3)
+            }
             return OwlToolResult(text: cap(text), proposal: nil,
                                  summary: String(localized: "Looked at lines \(start)–\(last)"), ok: true,
-                                 lines: shown >= start ? start...shown : nil, rows: IndexSet(integersIn: start...last))
+                                 lines: shown >= start ? start...shown : nil,
+                                 rows: firstRowCut ? IndexSet() : IndexSet(integersIn: start...last))
         case .searchDocument:
             guard let q = a["query"]?.string, !q.isEmpty else { return fail("search_document needs a query") }
             guard q.count <= maxPatternLength else { return fail("query too long") }

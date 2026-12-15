@@ -24,4 +24,21 @@ import Testing
         let r = OwlTools.run(call("search_document", ["query": .string("hit")]), on: some)
         #expect(r.ok && r.text.hasSuffix("\n(30 more lines match)"), "\(r.text)")
     }
+
+    // MARK: opus-17
+
+    /// A line longer than the output cap comes back cut; it was not read in full, so it is neither "read" nor citable.
+    @Test func aLineCutByTheOutputCapIsNotCountedAsRead() {
+        let doc = snap("short\n" + String(repeating: "w", count: 2_000) + "\nlast")
+        let r = OwlTools.run(call("get_lines", ["start": .number(2), "end": .number(2)]), on: doc)
+        #expect(r.ok && r.text.hasSuffix("[… cut]") && r.text.hasPrefix("2| w"))
+        #expect(r.lines == nil, "a cut line counted as read: \(String(describing: r.lines))")
+        #expect(r.rows.isEmpty, "a cut row stayed citable: \(r.rows)")
+    }
+
+    @Test func linesThatFitStayReadAndCitable() {
+        let doc = snap("short\nsecond\nlast")
+        let r = OwlTools.run(call("get_lines", ["start": .number(1), "end": .number(2)]), on: doc)
+        #expect(r.lines == 1...2 && r.rows == IndexSet(integersIn: 1...2))
+    }
 }
