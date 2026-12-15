@@ -50,6 +50,14 @@ import Testing
         ) == "- Fixed-the bound\n- Fixed-width fonts")
     }
 
+    /// A real list: after a newline the bullet is a lead, so the first item's "Fixed-the" is reworded and "Fixed-width" stays.
+    @Test func fable12cListItemAfterNewline_FIX() {
+        #expect(OwlProposalWording.guardClaims(
+            "Notes:\n- Fixed-the bound\n- Fixed-width fonts",
+            proposals: 1
+        ) == "Notes:\n- Proposed fix: -the bound\n- Fixed-width fonts")
+    }
+
     /// The opening compound stays; the function-word claim on the last line, with no trailing newline, is reworded.
     @Test func fable12cEndOfText_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed-width.\nFixed-the", proposals: 1)
