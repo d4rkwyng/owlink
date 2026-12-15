@@ -470,7 +470,7 @@ extension EditorWindowController {
         // file cut below them is a reset.
         let t = FileTail(url: url, encoding: doc.encoding, offset: UInt64(used), held: UInt64(data.count - used),
                          startedFrom: stamp,
-                         lineEnding: d.lineEnding) { (e: FileTail.Event, shown: FileTail.Shown) in
+                         lineEnding: d.lineEnding, startBytes: data) { (e: FileTail.Event, shown: FileTail.Shown) in
             MainActor.assumeIsolated { me.value?.tailEvent(e, shown: shown) }
         }
         tail = t

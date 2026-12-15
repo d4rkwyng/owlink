@@ -32,7 +32,7 @@ import Testing
             (data, stamp) = try FileTail.readStamped(url)
             let got = got
             tail = FileTail(url: url, offset: UInt64(data.count), callbackQueue: callbacks, startedFrom: stamp,
-                            stamped: { got.add($0, $1) })
+                            startBytes: data, stamped: { got.add($0, $1) })
             tail.fullCheckCap = cap
         }
 
@@ -98,7 +98,58 @@ import Testing
         #expect(r.asks, "so ⌘S must not write it")
     }
 
+    /// Rewritten (same size) after the read shown and before the tail's
+    /// first look, at any length: the file is compared with the bytes shown.
+    @Test(arguments: [64, Rig.size]) func aRewriteBeforeTheFirstLookIsAReset_FIX472(size: Int) throws {
+        let r = try Rig(size: size)
+        defer { r.done() }
+        try r.overwrite(at: size / 2, "EDIT")
+        r.tail.start()
+        r.settle()
+        let onDisk = try Data(contentsOf: r.url)
+        #expect(r.shown == onDisk, "the rewrite shows")
+        try r.append("more\n")
+        r.settle()
+        let grown = try Data(contentsOf: r.url)
+        #expect(r.shown == grown && !r.asks)
+    }
+
+    /// The same with the date put back, and with an append already there.
+    @Test func aRewriteBeforeTheFirstLookIsSeenWhateverTheDate_FIX472() throws {
+        let dated = try Rig(size: 64)
+        defer { dated.done() }
+        try dated.overwrite(at: 8, "EDIT")
+        try FileManager.default.setAttributes([.modificationDate: dated.stamp.modified!], ofItemAtPath: dated.url.path)
+        dated.tail.start()
+        dated.settle()
+        #expect(try dated.shown == Data(contentsOf: dated.url))
+
+        // Long, and grown before the first look: only the start and end are
+        // compared, and ⌘S asks.
+        let grown = try Rig()
+        defer { grown.done() }
+        try grown.overwrite(at: Rig.middle, "EDIT")
+        try grown.append("more\n")
+        grown.tail.start()
+        grown.settle()
+        let onDisk = try Data(contentsOf: grown.url)
+        #expect(grown.shown == onDisk || grown.asks, "never the old text under a stamp ⌘S trusts")
+    }
+
     // MARK: GUARD
+
+    /// A file that only grew before the first look is an append.
+    @Test func grownBeforeTheFirstLookIsAnAppend_GUARD472() throws {
+        for size in [64, Rig.size] {
+            let r = try Rig(size: size)
+            defer { r.done() }
+            try r.append("more\n")
+            r.tail.start()
+            r.settle()
+            #expect(r.got.all.map(\.0) == [.appended("more\n")])
+            #expect(!r.asks)
+        }
+    }
 
     /// Appends to a long file are followed, never reset, and ⌘S doesn't ask.
     @Test func plainAppendsStillFollow_GUARD471() throws {
@@ -180,6 +231,7 @@ import Testing
         #expect(try source("EditorTools.swift").contains("doc.noteDisk(shown.stamp, followCheck: shown.followCheck)"))
         let controller = try source("EditorWindowController.swift")
         #expect(controller.contains("FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck"))
+        #expect(try source("EditorTools.swift").contains("startBytes: data)"), "the tail starts from the bytes shown (astra-472)")
         #expect(controller.contains("settleFollowCheck(url)"), "Stop Follow checks the rest")
         // A session saved before the check is done must not trust the stamp.
         #expect(try source("AppDelegate.swift").contains("fileSize: d.sessionStamp.size"))

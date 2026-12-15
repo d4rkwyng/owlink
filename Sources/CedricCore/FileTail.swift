@@ -80,6 +80,8 @@ public final class FileTail: @unchecked Sendable {
     /// Up to how many bytes shown are all read again when the date moved and
     /// nothing was appended. Set by tests before `start()` only.
     var fullCheckCap = ShownBytes.fullCap
+    /// The read the caller shows, until `start()` has hashed it.
+    private var startBytes: Data?
 
     /// What the text shown after an event stands for.
     public struct Shown: Sendable, Equatable {
@@ -141,9 +143,14 @@ public final class FileTail: @unchecked Sendable {
     /// most common line ending. `held`: how many bytes that read had past
     /// the `offset` it shows (what decodeWhole left out): they count as
     /// read, so the file cut below them is a reset, and are reread with the
-    /// first append.
+    /// first append. `startBytes`: that read itself. With it, a rewrite
+    /// between the read and the tail's first look is a reset: the file is
+    /// compared with what the caller shows, not with itself (astra-472:
+    /// showing a long file takes a while, and the old text stayed under the
+    /// next append's stamp). Without it, such a rewrite goes unseen.
     public init(url: URL, encoding: TextEncoding = .utf8, offset: UInt64, held: UInt64 = 0,
                 callbackQueue: DispatchQueue = .main, startedFrom: DiskStamp? = nil, lineEnding: LineEnding = .lf,
+                startBytes: Data? = nil,
                 stamped: @escaping @Sendable (Event, Shown) -> Void) {
         self.url = url
         self.encoding = encoding
@@ -151,6 +158,7 @@ public final class FileTail: @unchecked Sendable {
         self.heldCount = held
         self.identity = startedFrom?.identity
         self.dominant = lineEnding
+        self.startBytes = startBytes
         self.callbackQueue = callbackQueue
         self.handler = stamped
     }
@@ -207,9 +215,14 @@ public final class FileTail: @unchecked Sendable {
             if identity == nil, let info = Self.fileInfo(url) {
                 identity = DiskStamp.FileID(device: info.device, inode: info.inode)
             }
-            // What the caller shows is the first bytes of the file as they
-            // are now (a rewrite before this point goes unseen).
-            if let (fh, st) = try? Self.openRegular(url) {
+            if let read = startBytes {
+                // No date yet: the first check always compares, whatever the
+                // file's date says.
+                shownBytes = ShownBytes(read.prefix(Int(offset - heldCount)))
+                startBytes = nil
+            } else if let (fh, st) = try? Self.openRegular(url) {
+                // What the caller shows is taken to be the first bytes of the
+                // file as they are now (a rewrite before this goes unseen).
                 if UInt64(st.st_size) >= offset {
                     shownBytes = ShownBytes(firstBytes: offset - heldCount, of: fh)
                     shownModified = DiskStamp(st).modified
