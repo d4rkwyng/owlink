@@ -9,10 +9,10 @@ import Testing
         let cache = MarkdownRules.FileIndexCache()
         let probe = UUID()
         let before = cache.index(probe, ["a.md", "guide.md", "z.md"])
-        #expect(MarkdownRules.nearestFile("guide.md", index: before) == "guide.md")
+        #expect(before.map(\.path) == ["a.md", "guide.md", "z.md"])
         let after = cache.index(probe, ["a.md", "manual.md", "z.md"])
         #expect(after.map(\.path) == ["a.md", "manual.md", "z.md"], "stale index: \(after.map(\.path))")
-        #expect(MarkdownRules.nearestFile("guide.md", index: after) != "guide.md")
+        #expect(MarkdownRules.nearestFile("manual.mdx", index: after) == "manual.md", "the renamed file is what is offered")
     }
 
     @Test func theSameListingKeepsTheIndexAndAnotherFolderDoesNot() {
