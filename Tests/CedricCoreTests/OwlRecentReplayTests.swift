@@ -109,6 +109,51 @@ import Testing
         }
     }
 
+    /// Grok a28 Medium: run at document start (empty before side) with a short
+    /// after side that ended at the document end; typing after it must not stale the hint.
+    @Test func typingAtEndAfterShortSuffixKeepsStartRun() throws {
+        let original = "the the end"
+        let shown = try shownRun(original, at: 0)
+        #expect(!OwlCoordinator.replay(shown, document: (original + "!") as NSString).isStale)
+    }
+
+    /// Guard: an edit inside the short suffix still rules the hint out.
+    @Test func editInsideShortSuffixStalesStartRun() throws {
+        let shown = try shownRun("the the end", at: 0)
+        #expect(OwlCoordinator.replay(shown, document: "the the exd" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "the the en!d" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "the the !end" as NSString).isStale)
+    }
+
+    /// Guard: text inserted before a run at the document start rules it out.
+    @Test func insertBeforeStartRunStales() throws {
+        let shown = try shownRun("the the end", at: 0)
+        #expect(OwlCoordinator.replay(shown, document: "Xthe the end" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "the the the the end" as NSString).isStale)
+    }
+
+    /// Edge: the run is the whole document (both sides empty). No context vouches for it,
+    /// so only the exact run at its offset counts: appended text keeps it, a change to it
+    /// or text before it rules it out.
+    @Test func wholeDocumentRun() throws {
+        let shown = try shownRun("the the", at: 0, length: 7)
+        #expect(!OwlCoordinator.replay(shown, document: "the the" as NSString).isStale)
+        #expect(!OwlCoordinator.replay(shown, document: "the the!" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "Xthe the" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "the thx" as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "" as NSString).isStale)
+    }
+
+    /// Mirror edge: run at the document end with a short prefix. Text typed before the
+    /// prefix moves the run, so the stored range no longer holds it: stale, as at the start.
+    @Test func typingBeforeShortPrefixOfEndRunStales() throws {
+        let original = "end the the"
+        let shown = try shownRun(original, at: 4, length: 7)
+        #expect(!OwlCoordinator.replay(shown, document: original as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: ("!" + original) as NSString).isStale)
+        #expect(OwlCoordinator.replay(shown, document: "ex the the" as NSString).isStale)
+    }
+
     @Test func nearbyWindowOffset() throws {
         let shown = try shownRun(Self.text, at: 4, textStart: 3)
         let r = OwlCoordinator.replay(shown, document: ("🦉 " + Self.text) as NSString)
