@@ -390,7 +390,7 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
+/// Polls `cond` (real time, 5 ms apart) until true or `seconds` pass on a monotonic clock (10 by default).
 /// It returns as soon as `cond` holds, so the window only matters when a
 /// busy CI runner stalls the work for seconds (2 s ran out in runs
 /// 44451577951, 44453003629). Use it only for waits that guard completion.
@@ -400,7 +400,11 @@ final class Box<T>: @unchecked Sendable {
 func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<Int(seconds * 200) {
+    // Bounded by a monotonic deadline, not an iteration count: a slow `cond` (loaded runner) used to stretch a
+    // "10 s" wait to 50 s+ (flake-10-slow). One last check at the deadline, so a condition that turns true right
+    // at the end still passes.
+    let deadline = ContinuousClock.now.advanced(by: .nanoseconds(Int64(seconds * 1_000_000_000)))
+    while ContinuousClock.now < deadline {
         if await cond() { return true }
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
