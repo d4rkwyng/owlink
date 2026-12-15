@@ -528,7 +528,7 @@ extension EditorWindowController {
         if owlChat?.hasProposals == true { owlChat?.refreshCards() }
         textView.undoManager?.removeAllActions()
         doc.markSaved()
-        doc.noteDisk(shown.stamp)
+        doc.noteDisk(shown.stamp, followCheck: shown.followCheck)
         setGuttersNeedDisplay()
         updateStatus()
         if atBottom {

@@ -45,7 +45,24 @@ final class EditorDocument {
     private(set) var diskStamp = DiskStamp(modified: nil)
     /// The file's date at the last read or save.
     var fileModified: Date? { diskStamp.modified }
-    func noteDisk(_ s: DiskStamp?) { diskStamp = s ?? DiskStamp(modified: nil) }
+    /// `followCheck`: what Follow File left to ask about this stamp.
+    func noteDisk(_ s: DiskStamp?, followCheck: FollowCheck? = nil) {
+        diskStamp = s ?? DiskStamp(modified: nil)
+        self.followCheck = followCheck
+    }
+    /// Set while `diskStamp` came from an append Follow File compared only in
+    /// part (a long file): the stamp stands for the text only once this says
+    /// so. Goes with the stamp it was noted with.
+    private(set) var followCheck: FollowCheck?
+    /// The check's answer for the stamp it came with: the file holds the
+    /// text shown, or it doesn't and the stamp matches no file from here on
+    /// (⌘S asks, a clean tab reloads).
+    func settleFollowCheck(holds: Bool) {
+        noteDisk(holds ? diskStamp : diskStamp.showing(nil))
+    }
+    /// The stamp the session keeps: one with a check still open matches no
+    /// file, since the check isn't kept (⌘S asks after a relaunch).
+    var sessionStamp: DiskStamp { followCheck == nil ? diskStamp : diskStamp.showing(nil) }
     /// The stamp this tab's last save left (DiskConflict: "since Owlink
     /// last saved it", and "saved from another Owlink tab" for the others).
     private(set) var lastSavedStamp: DiskStamp?

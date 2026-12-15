@@ -276,6 +276,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var diskBar: NoticeBar?
     /// The Changed on disk bar is up because the file is now another kind (a clean tab's reload asked first).
     var diskFormatChanged = false
+    /// A FollowCheck is being read off the main thread (one at a time).
+    private var followCheckRunning = false
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
@@ -1370,7 +1372,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // CleanSave decides (conflict, then nothing-to-save, else write): a
         // tab with nothing to save never rewrites the file, which would
         // replace its inode and lose a live writer's next append.
-        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: fileChangedOnDisk(url, current: seen?.stamp)) {
+        // With edits, what Follow File left to check is asked too (a read of
+        // the whole file, once, and only if the check begun when Follow
+        // stopped isn't done): after `seen`, so the writer sees a later write.
+        let changed = doc.isDirty
+            ? FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck, current: seen?.stamp, at: url)
+            : fileChangedOnDisk(url, current: seen?.stamp)
+        if doc.followCheck != nil, doc.isDirty, seen != nil { doc.settleFollowCheck(holds: !changed) }
+        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true
         case .write: return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
@@ -1503,6 +1512,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         case .same:
             // Moved back untouched: nothing was lost, drop the bar.
             if doc.missingOnDisk { fileCameBack() }
+            settleFollowCheck(url)
             return
         case .changed:
             if doc.missingOnDisk { fileCameBack(refresh: false) }
@@ -1550,6 +1560,31 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp == known else { return }
                 if self.doc.isDirty { self.changedUnderEdits(); return }
                 self.reloadClean(result, prepared: prepared)
+            }
+        }
+    }
+
+    /// The stamp is still the file's, but a long followed file was compared
+    /// only in part (FollowCheck): reads it all off the main thread, then
+    /// reloads a clean tab, or shows the bar over edits, if it isn't the text
+    /// Follow showed. ⌘S before that asks for itself (`save`).
+    private func settleFollowCheck(_ url: URL) {
+        guard let check = doc.followCheck, !followCheckRunning else { return }
+        let known = doc.diskStamp
+        followCheckRunning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let holds = check.stillOnDisk(at: url, known: known)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.followCheckRunning = false
+                // Followed again, saved or reloaded meanwhile: another stamp.
+                guard self.tail == nil, self.doc.fileURL == url else { return }
+                guard self.doc.diskStamp == known, self.doc.followCheck == check else {
+                    self.reloadIfChangedOnDisk(inBackground: true)
+                    return
+                }
+                self.doc.settleFollowCheck(holds: holds)
+                if !holds { self.reloadIfChangedOnDisk(inBackground: true) }
             }
         }
     }
