@@ -357,6 +357,61 @@ import Testing
                       expected: base.appendingPathComponent("B.app"))
     }
 
+    /// A symlink cycle inside Good.app: x -> y -> x. The walk has to stop at
+    /// its hop bound (40 readlink calls) and still report Good.app, the bundle
+    /// it saw. readlink is a counting wrapper that fails after 200 calls, so a
+    /// walk with no bound ends here instead of looping forever, and the count
+    /// shows it.
+    @Test func astra370SymlinkCycleStopsAtTheHopBound_GUARD() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let resources = base.appendingPathComponent("Good.app/Contents/Resources")
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        let x = resources.appendingPathComponent("x").path
+        let y = resources.appendingPathComponent("y").path
+        try fm.createSymbolicLink(atPath: x, withDestinationPath: y)
+        try fm.createSymbolicLink(atPath: y, withDestinationPath: x)
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path, withDestinationPath: x)
+        // The kernel cannot open a cycle, so the script text runs as `bash -c`
+        // with the cyclic path as $0.
+        let source = try String(contentsOf: installScript(base.appendingPathComponent("src")), encoding: .utf8)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("Good.app"), inlineScript: source,
+                      readlinkCap: 200)
+        let counted = try String(contentsOf: base.appendingPathComponent("readlink.count"), encoding: .utf8)
+        #expect(counted.trimmingCharacters(in: .whitespacesAndNewlines) == "40",
+                "readlink ran \(counted.debugDescription) times, not 40")
+    }
+
+    /// via -> "bin\n" (a real directory whose name ends in a newline). Inside
+    /// it, cedric -> tool, and tool is the script. The plain name bin is a
+    /// symlink into Bad.app, an unrelated app. The launcher is not in any
+    /// bundle, so it must use CEDRIC_APP, not the app that the newline-stripped
+    /// name "bin" happens to lead to.
+    @Test func astra370NewlineNamedDirBehindASymlinkDoesNotRememberAnotherApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let binNL = base.path + "/bin\n"
+        try fm.createDirectory(atPath: binNL, withIntermediateDirectories: true)
+        let installed = try installScript(URL(fileURLWithPath: binNL))
+        try fm.moveItem(atPath: installed.path, toPath: binNL + "/tool")
+        try fm.createSymbolicLink(atPath: binNL + "/cedric", withDestinationPath: "tool")
+        try fm.createDirectory(at: base.appendingPathComponent("Bad.app/Contents/Resources"),
+                               withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("bin").path,
+                                  withDestinationPath: "Bad.app/Contents/Resources")
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("via").path,
+                                  withDestinationPath: "bin\n")
+        let via = try fm.destinationOfSymbolicLink(atPath: base.appendingPathComponent("via").path)
+        try #require(via == "bin\n", "link target lost its trailing newline: \(via.debugDescription)")
+        let fallback = base.appendingPathComponent("Fallback.app")
+        try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+        try expectApp(launching: base.appendingPathComponent("via/cedric"), base: base,
+                      expected: fallback, env: ["CEDRIC_APP": fallback.path])
+    }
+
     func makeBase() throws -> URL {
         let base = fm.temporaryDirectory.appendingPathComponent("cedric-astra370-\(UUID().uuidString)")
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
@@ -411,14 +466,17 @@ import Testing
     /// line, resolved, must be `expected` resolved the same way. `argument`,
     /// when set, is the relative `$0`; otherwise `$0` is `launching`'s path.
     /// `env` is merged on top (CEDRIC_APP). `omitReadlink` leaves `readlink`
-    /// off PATH. The environment is built here, so PWD is set to the working
+    /// off PATH. `inlineScript` runs that text with `bash -c`, so `$0` can be a
+    /// path the kernel could not open. `readlinkCap` swaps readlink for a
+    /// counter (base/readlink.count) that fails after that many calls. The environment is built here, so PWD is set to the working
     /// directory. Returns stdout lines and stderr. A dispatch timer terminates
     /// the process after 20 seconds so a symlink loop fails this test instead
     /// of hanging the suite.
     @discardableResult
     func expectApp(launching launcher: URL, base: URL, expected: URL,
                    cwd: URL? = nil, argument: String? = nil, cdpath: String? = nil,
-                   env: [String: String] = [:], omitReadlink: Bool = false) throws -> (lines: [String], stderr: String) {
+                   env: [String: String] = [:], omitReadlink: Bool = false,
+                   inlineScript: String? = nil, readlinkCap: Int? = nil) throws -> (lines: [String], stderr: String) {
         let fakeBin = base.appendingPathComponent("fake-open")
         let fakeOpen = fakeBin.appendingPathComponent("open")
         try fm.createDirectory(at: fakeBin, withIntermediateDirectories: true)
@@ -427,7 +485,18 @@ import Testing
         try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: fakeOpen.path)
         try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("dirname").path,
                                   withDestinationPath: "/usr/bin/dirname")
-        if !omitReadlink {
+        if let cap = readlinkCap {
+            let wrapper = fakeBin.appendingPathComponent("readlink")
+            try """
+                #!/bin/sh
+                n=0; [ -f "$CEDRIC_TEST_COUNT" ] && read n < "$CEDRIC_TEST_COUNT"
+                n=$((n + 1)); echo "$n" > "$CEDRIC_TEST_COUNT"
+                [ "$n" -le \(cap) ] || exit 1
+                exec /usr/bin/readlink "$@"
+
+                """.write(to: wrapper, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: wrapper.path)
+        } else if !omitReadlink {
             try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("readlink").path,
                                       withDestinationPath: "/usr/bin/readlink")
         }
@@ -435,7 +504,7 @@ import Testing
         let directory = cwd ?? URL(fileURLWithPath: "/")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [argument ?? launcher.path]
+        p.arguments = inlineScript.map { ["-c", $0, argument ?? launcher.path] } ?? [argument ?? launcher.path]
         p.currentDirectoryURL = directory
         var environment = [
             "HOME": base.appendingPathComponent("home").path,
@@ -443,6 +512,7 @@ import Testing
             "PWD": directory.path,
             "CDPATH": cdpath ?? base.path,
         ]
+        if readlinkCap != nil { environment["CEDRIC_TEST_COUNT"] = base.appendingPathComponent("readlink.count").path }
         for (key, value) in env {
             environment[key] = value
         }
