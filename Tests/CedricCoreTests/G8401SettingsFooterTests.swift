@@ -1,8 +1,9 @@
 import Foundation
 import Testing
 
-/// g84-01: closing with unsaved changes keeps the recovery copy. The Saving
-/// footer used to say that copy is deleted when you save or close.
+/// g84-01: a failed save that is closed anyway keeps the recovery copy.
+/// Don't Save deletes it. The Saving footer used to say that copy is
+/// deleted when you save or close.
 @Suite struct G8401SettingsFooterTests {
     /// Repo root is three levels up from Tests/CedricCoreTests/this file.
     private static func settingsSource() throws -> String {
@@ -30,14 +31,23 @@ import Testing
         #expect(!source.contains("deletes it when you save or close"))
     }
 
-    // FIX 2: after the Saving footer anchor, the copy is deleted on save and kept on an unsaved close.
+    // FIX 2: on the Saving footer, the copy is deleted when saved and kept only if a save fails and you close anyway.
     @Test func g8401FooterSaysTheCopyIsKeptWhenClosingUnsaved() throws {
         let footer = Self.savingFooter(in: try Self.settingsSource())
-        let anchor = "Save Automatically on: changes are saved"
-        #expect(footer.contains(anchor))
-        let afterAnchor = footer.range(of: anchor).map { String(footer[$0.upperBound...]) } ?? ""
-        #expect(afterAnchor.contains("deletes it when"))
-        #expect(afterAnchor.range(of: "kept", options: .caseInsensitive) != nil)
+        #expect(footer.contains("deletes the copy when the changes are saved"))
+        #expect(footer.contains("If a save fails and you close anyway"))
+        #expect(footer.contains("kept and offered the next time you open the file"))
+    }
+
+    // Don't Save deletes the copy. The footer must not claim an unsaved close keeps it.
+    @Test func g8401FooterDoesNotClaimTheCopyIsKeptOnDontSave() throws {
+        let footer = Self.savingFooter(in: try Self.settingsSource())
+        #expect(!footer.contains("close with unsaved changes"))
+        #expect(!footer.contains("Don\u{2019}t Save"))
+        #expect(!footer.contains("Don't Save"))
+        for sentence in footer.components(separatedBy: ". ") where sentence.contains("kept") {
+            #expect(sentence.contains("save fails"))
+        }
     }
 
     // GUARD: the on-device copy is still excluded from backups.
