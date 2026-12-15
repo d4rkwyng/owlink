@@ -269,7 +269,8 @@ public enum FileCompare {
             let o = prepare(leftText: leftText, read: read, isCancelled: { job.isCancelled })
             completionQueue.async { if !job.isCancelled { completion(o) } }
         }
-        job.onCancel = { ComparePool.remove(item) }
+        // Weak: the item's closure holds the job, so a strong capture here would be a retain cycle.
+        job.onCancel = { [weak item] in if let item { ComparePool.remove(item) } }
         ComparePool.submit(item)
         return job
     }
