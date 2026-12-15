@@ -122,6 +122,8 @@ public struct ModelStore: Sendable {
         }
     }
 
+    func tightenExisting() {}
+
     func prepare() throws {
         try PrivateDirectory.make(partialDirectory)
         // An older version left Models at 0755. Tighten this folder the same
