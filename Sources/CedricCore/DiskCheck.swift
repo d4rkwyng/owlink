@@ -10,43 +10,185 @@ public struct ContentHasher: Sendable {
     public var digest: Data { Data(sha.finalize()) }
 
     public static func digest(of data: Data) -> Data { Data(SHA256.hash(data: data)) }
+
+    /// `data`'s digest and what `work` makes of the same bytes: side by side
+    /// for a big file, so opening one takes no longer than decoding it. (The
+    /// calling thread does one of the two itself: nothing waits for a free
+    /// thread of the pool.)
+    static func digest<T>(of data: Data, while work: () -> T) -> (digest: Data, made: T) {
+        guard data.count >= 4 << 20 else { return (digest(of: data), work()) }
+        var sum: Data?, made: T?
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            if i == 0 { made = work() } else { sum = digest(of: data) }
+        }
+        return (sum!, made!)
+    }
 }
 
 /// Whether an open file is still what its tab last read or wrote, looking
-/// at the bytes when its date, size and identity can't tell.
+/// at the bytes when its date, size and identity can't tell (pat-01,
+/// astra-593). A program that writes in place, keeps the size and puts the
+/// date back leaves only another change time, as do a chmod, a Finder tag,
+/// a rename (our own save's too) and iCloud's bookkeeping. So when only the
+/// change time moved, the file is read and its digest compared with the
+/// stamp's: the same bytes are no change, whoever touched them.
 public struct DiskCheck: Sendable {
     /// Why the file is looked at.
     public enum Purpose: Sendable {
-        /// Noticing a change (a window becoming key, the file watch).
+        /// Noticing a change (a window becoming key, the file watch). A
+        /// file iCloud has evicted isn't downloaded for this.
         case look
-        /// A save is about to write over it.
+        /// A save is about to write over it: on a volume whose change time
+        /// can't be relied on, the bytes are compared even when every
+        /// field matches.
         case save
     }
 
     public var status: DiskStamp.Status
-    /// The file as this check saw it (nil: it can't be read), for the writer (`seen`).
+    /// The file as this check saw it (nil: it can't be read), for the
+    /// writer (`seen`): any write after it, even one during the comparison,
+    /// has another change time.
     public var seen: DiskStamp.Exact?
     /// The stamp from the same `stat` as `seen`.
     public var current: DiskStamp?
-    /// What the tab should know the file by from now on.
+    /// What the tab should know the file by from now on: `known`, with the
+    /// change time brought up to date once the bytes were found the same
+    /// (so they aren't compared again for the same tag or chmod).
     public var stamp: DiskStamp?
 
+    /// `trustsChangeTime`: tests only (nil: by the volume).
     public static func run(known: DiskStamp?, at url: URL, for purpose: Purpose, trustsChangeTime: Bool? = nil) -> DiskCheck {
+        let path = SafePaths.writeTarget(for: url).path
+        // Again when the file was touched while its bytes were compared.
+        for _ in 0..<3 {
+            var st = stat()
+            guard stat(path, &st) == 0 else {
+                let exists = FileManager.default.fileExists(atPath: url.path)
+                return DiskCheck(status: DiskStamp.status(known: known, current: nil, exists: exists), stamp: known)
+            }
+            let current = DiskStamp(st)
+            func result(_ status: DiskStamp.Status, _ stamp: DiskStamp? = known) -> DiskCheck {
+                DiskCheck(status: status, seen: DiskStamp.Exact(st), current: current, stamp: stamp)
+            }
+            if DiskStamp.changed(known: known, current: current) { return result(.changed) }
+            // No change time known (a session saved before 0.7.5): as before.
+            guard let known, let then = known.changeTime else { return result(.same) }
+            if then == current.changeTime {
+                if purpose == .look || (trustsChangeTime ?? DiskContent.trustsChangeTime(path)) { return result(.same) }
+            } else if purpose == .look, DiskContent.isDataless(st) {
+                return result(.same)
+            }
+            // Nothing to compare the bytes with: ask rather than guess.
+            guard let digest = known.digest else { return result(then == current.changeTime ? .same : .changed) }
+            let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { return result(.changed) }
+            defer { close(fd) }
+            switch DiskContent.compare(fd, with: digest, expecting: st) {
+            case .same:
+                var stamp = known
+                stamp.changeTime = current.changeTime
+                return result(.same, stamp)
+            case .different: return result(.changed)
+            case .touched: continue
+            }
+        }
+        // Written to all the time.
         let now = DiskStamp.Exact.of(url)
-        let exists = now != nil || FileManager.default.fileExists(atPath: url.path)
-        return DiskCheck(status: DiskStamp.status(known: known, current: now?.stamp, exists: exists),
-                         seen: now?.exact, current: now?.stamp, stamp: known)
+        return DiskCheck(status: .changed, seen: now?.exact, current: now?.stamp, stamp: known)
     }
 
-    /// Whether `run` would have to read the file's bytes to tell.
-    public static func readsContent(known: DiskStamp?, at url: URL) -> Bool { false }
+    /// Whether `run` (to look) would have to read the file's bytes to tell:
+    /// for a big file the caller does that off the main thread.
+    public static func readsContent(known: DiskStamp?, at url: URL) -> Bool {
+        var st = stat()
+        guard let known, let then = known.changeTime, known.digest != nil,
+              stat(SafePaths.writeTarget(for: url).path, &st) == 0 else { return false }
+        return then != DiskStamp.ChangeTime(st) && !DiskStamp.changed(known: known, current: DiskStamp(st)) && !DiskContent.isDataless(st)
+    }
 
-    /// The file at `url` now, for an answer about it later (the conflict sheet, Keep Mine).
-    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20) -> DiskStamp? { DiskStamp.of(url) }
+    /// The file at `url` now, for an answer about it later (the conflict
+    /// sheet, Keep Mine): its stamp with its digest. Without one when it is
+    /// over `maxBytes`, can't be read or changes meanwhile: any later touch
+    /// then counts as a change, and the next ⌘S asks.
+    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20) -> DiskStamp? {
+        let path = SafePaths.writeTarget(for: url).path
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        var stamp = DiskStamp(st)
+        guard Int(st.st_size) <= maxBytes, !DiskContent.isDataless(st) else { return stamp }
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return stamp }
+        defer { close(fd) }
+        stamp.digest = DiskContent.digest(fd, expecting: st)
+        return stamp
+    }
+}
+
+/// A file's bytes on disk against a digest, through one open descriptor.
+enum DiskContent {
+    enum Comparison { case same, different, touched }
+
+    /// Whether the file open at `fd`, the one `st` describes, holds the
+    /// bytes `digest` was made of. `touched`: it isn't that file, or it
+    /// was written or touched since `st` (nothing is known then).
+    static func compare(_ fd: Int32, with digest: Data, expecting st: stat) -> Comparison {
+        guard st.st_mode & S_IFMT == S_IFREG else { return .different }
+        let seen = DiskStamp.Exact(st)
+        var now = stat()
+        guard fstat(fd, &now) == 0, seen.matches(now) else { return .touched }
+        guard let found = self.digest(fd, expecting: st) else {
+            // Unreadable is as good as different: never a reason to overwrite.
+            return fstat(fd, &now) == 0 && seen.matches(now) ? .different : .touched
+        }
+        return found == digest ? .same : .different
+    }
+
+    /// The digest of the whole file open at `fd`, read a piece at a time;
+    /// nil if it can't be read, or isn't exactly the file `st` describes
+    /// before and after.
+    static func digest(_ fd: Int32, expecting st: stat) -> Data? {
+        let seen = DiskStamp.Exact(st)
+        var now = stat()
+        guard st.st_mode & S_IFMT == S_IFREG, fstat(fd, &now) == 0, seen.matches(now) else { return nil }
+        var sha = SHA256()
+        var buffer = [UInt8](repeating: 0, count: min(max(Int(st.st_size), 1), 1 << 20))
+        var at: off_t = 0
+        while at < st.st_size {
+            let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, at) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { return nil }
+            buffer.withUnsafeBytes { sha.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[0..<n])) }
+            at += off_t(n)
+        }
+        guard at == st.st_size, fstat(fd, &now) == 0, seen.matches(now) else { return nil }
+        return Data(sha.finalize())
+    }
+
+    /// Whether every write on `path`'s volume shows in its change time.
+    /// APFS keeps one to the nanosecond. Others don't promise it: HFS+ has
+    /// whole seconds, FAT has none (the date stands in for it), and a
+    /// server's is whatever the server says.
+    static func trustsChangeTime(_ path: String) -> Bool {
+        var fs = statfs()
+        guard statfs(path, &fs) == 0 else { return false }
+        return withUnsafeBytes(of: &fs.f_fstypename) { $0.prefix(5).elementsEqual(Array("apfs\0".utf8)) }
+    }
+
+    /// iCloud has evicted the file's bytes (SF_DATALESS): reading it
+    /// downloads it. Evicting moves the change time and nothing else.
+    static func isDataless(_ st: stat) -> Bool {
+        #if os(macOS) || os(iOS)
+        return st.st_flags & 0x4000_0000 != 0
+        #else
+        return false
+        #endif
+    }
 }
 
 extension KeepOverDisk {
-    /// `action(edited:shown:now:)` from a check of the file against the stamp the sheet was put up with.
+    /// `action(edited:shown:now:)` from a save's check of the file against
+    /// the stamp the sheet was put up with: an edit that kept the date and
+    /// the size while the sheet was open asks again too.
     public static func action(edited: EditedState, check: DiskCheck) -> Action {
         if check.status == .changed { return .askAgain }
         return action(edited: edited, shown: check.stamp, now: check.current)

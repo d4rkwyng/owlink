@@ -132,7 +132,51 @@ extension DevChecks {
         steps += ownFailedSaveSteps(app)
         steps += reloadEndingSteps(app)
         steps += linkSteps(app)
+        steps += restoredDateSteps(app)
         run(steps)
+    }
+
+    /// pat-01: another process writes the open file in place, keeps its
+    /// size and puts its date back (`touch -r`): ⌘S asks. A chmod and
+    /// an extended attribute (as a Finder tag is), which move the same
+    /// change time, don't make it ask.
+    private static func restoredDateSteps(_ app: AppDelegate) -> [(@escaping () -> Void) -> Void] {
+        let url = write("restored-date.txt", "mine\n")
+        func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
+        func shell(_ script: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", script, "sh", url.path]
+            try? p.run()
+            p.waitUntilExit()
+        }
+        var tab: EditorWindowController!
+        return [
+            sync {
+                tab = app.open(url)
+                sized(tab)
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 4, length: 0))
+                type(" one")
+                shell("chmod 600 \"$1\" && xattr -w org.owlink.check v \"$1\"")
+                key("s", [.command])
+            },
+            sync {
+                expect(tab.window?.attachedSheet == nil && disk() == "mine one\n", "⌘S after a chmod and an attribute doesn't ask", disk())
+                type(" two")
+                let before = DiskStamp.of(url)
+                shell("cp -p \"$1\" \"$1.ref\" && printf 'MINE ONE\\n' > \"$1\" && touch -r \"$1.ref\" \"$1\" && rm \"$1.ref\"")
+                expect(!DiskStamp.changed(known: before, current: DiskStamp.of(url)) && disk() == "MINE ONE\n", "an edit in place with the date, size and inode kept", disk())
+                key("s", [.command])
+            },
+            sync {
+                expect(tab.window?.attachedSheet != nil && disk() == "MINE ONE\n", "⌘S after it asks and doesn't write over it", disk())
+                sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
+            },
+            sync {
+                expect(disk() == "mine one two\n" && !tab.doc.isDirty, "Keep What’s in This Tab then writes this tab's text", disk())
+            },
+        ]
     }
 
     /// 0.5.4 QA (should round 2): the failed-save-to-conflict path through

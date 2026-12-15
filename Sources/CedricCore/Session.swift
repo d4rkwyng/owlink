@@ -752,6 +752,8 @@ public final class SessionStore: @unchecked Sendable {
                     s.windows[w].tabs[t].fileModified = nil
                     s.windows[w].tabs[t].fileSize = nil
                     s.windows[w].tabs[t].fileID = nil
+                    s.windows[w].tabs[t].fileChangeTime = nil
+                    s.windows[w].tabs[t].fileDigest = nil
                 }
                 continue
             }
@@ -806,6 +808,8 @@ public final class SessionStore: @unchecked Sendable {
         t.fileModified = nil
         t.fileSize = nil
         t.fileID = nil
+        t.fileChangeTime = nil
+        t.fileDigest = nil
         return t
     }
 

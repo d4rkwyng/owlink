@@ -279,6 +279,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
+    /// A big file's bytes are being compared off the main thread (`reloadIfChangedOnDisk`).
+    private var comparingContent = false
     /// The find bar's search or Replace All now running off the main
     /// thread (Find section), and the typing pause it waits out first.
     var findToken: FindCancelToken?
@@ -1362,18 +1364,21 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if let reason = fileReadOnly { askSaveReadOnly(url, reason); return false }
         // The file changed since it was read or saved here: ask
         // (DiskChange.swift) rather than overwrite the change.
-        // One stat for the check and for the writer: it checks the file it
+        // One check for this and for the writer: it checks the file it
         // opens against the same stamp (a link pointed elsewhere since this
         // check isn't written through) and against this exact version (a
         // write in between, however small and quick, is a change).
-        let seen = DiskStamp.Exact.of(url)
+        // Against what this tab read or wrote, bytes included when only the
+        // change time moved: an edit that kept the size and put the date
+        // back is a change, a Finder tag or a chmod isn't.
+        let check = DiskCheck.run(known: doc.diskStamp, at: url, for: .save)
         // CleanSave decides (conflict, then nothing-to-save, else write): a
         // tab with nothing to save never rewrites the file, which would
         // replace its inode and lose a live writer's next append.
-        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: fileChangedOnDisk(url, current: seen?.stamp)) {
+        switch doc.cleanSaveAction(fileExists: check.seen != nil, changedOnDisk: check.status == .changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true
-        case .write: return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        case .write: return write(to: url, expecting: check.stamp, seen: check.seen)
         }
     }
 
@@ -1496,13 +1501,41 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// stamp hasn't moved meanwhile; edits made meanwhile get the bar.
     func reloadIfChangedOnDisk(inBackground: Bool = false) {
         guard tail == nil, let url = doc.fileURL else { return }
-        switch DiskStamp.status(known: doc.diskStamp, at: url) {
+        let known = doc.diskStamp
+        // Only its change time moved (a tag, a chmod, our own save's rename,
+        // or an edit that put the date back): the bytes decide, and a big
+        // file's are read off the main thread.
+        if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)), DiskCheck.readsContent(known: known, at: url) {
+            guard !comparingContent else { return }
+            comparingContent = true
+            catchUpReads += 1
+            DispatchQueue.global(qos: .userInitiated).async {
+                let check = DiskCheck.run(known: known, at: url, for: .look)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.comparingContent = false
+                    self.catchUpReads -= 1
+                    // Followed, saved, reloaded or retargeted meanwhile: not about this tab's file any more.
+                    guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known) else { return }
+                    self.diskChecked(check, url, inBackground: true)
+                }
+            }
+            return
+        }
+        diskChecked(DiskCheck.run(known: known, at: url, for: .look), url, inBackground: inBackground)
+    }
+
+    /// `reloadIfChangedOnDisk` once the file was looked at.
+    private func diskChecked(_ check: DiskCheck, _ url: URL, inBackground: Bool) {
+        switch check.status {
         case .missing:
             showFileMissing()
             return
         case .same:
             // Moved back untouched: nothing was lost, drop the bar.
             if doc.missingOnDisk { fileCameBack() }
+            // Its bytes were compared: not again for the same touch.
+            doc.noteDisk(check.stamp)
             return
         case .changed:
             if doc.missingOnDisk { fileCameBack(refresh: false) }

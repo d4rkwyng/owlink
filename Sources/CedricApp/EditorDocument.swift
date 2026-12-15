@@ -87,8 +87,8 @@ final class EditorDocument {
 
     var isDirty: Bool { edited.isDirty }
     /// What ⌘S does on this tab's own file (CleanSave): a tab with nothing to save never writes.
-    func keepOverDiskAction(shown: DiskStamp?, now: DiskStamp?) -> KeepOverDisk.Action {
-        KeepOverDisk.action(edited: edited, shown: shown, now: now)
+    func keepOverDiskAction(_ check: DiskCheck) -> KeepOverDisk.Action {
+        KeepOverDisk.action(edited: edited, check: check)
     }
     func cleanSaveAction(fileExists: Bool, changedOnDisk: Bool) -> CleanSave.Action {
         CleanSave.action(edited: edited, hasFile: fileURL != nil, fileExists: fileExists, changedOnDisk: changedOnDisk)

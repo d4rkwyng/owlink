@@ -73,8 +73,8 @@ final class NoticeBar: NSView {
 }
 
 /// Saving over changes on disk, and noticing them. ⌘S first compares
-/// the file on disk with what this tab last read or wrote (DiskStamp: date
-/// and size); if it changed, a sheet (worded by DiskConflict: never
+/// the file on disk with what this tab last read or wrote (DiskCheck: date,
+/// size and identity, and the bytes when only its change time moved); if it changed, a sheet (worded by DiskConflict: never
 /// "another app" when Owlink knows it changed the file itself) asks:
 /// Keep What’s in This Tab, Reload from Disk (one undoable edit) or Compare. When a window becomes key
 /// (or the app active), a tab with unsaved edits whose file changed shows
@@ -82,12 +82,9 @@ final class NoticeBar: NSView {
 /// Nothing is ever dropped silently. Works with the owl on or off.
 extension EditorWindowController {
     /// Whether `url` changed on disk since this tab read or saved it.
-    func fileChangedOnDisk(_ url: URL) -> Bool { fileChangedOnDisk(url, current: DiskStamp.of(url)) }
-
-    /// As `fileChangedOnDisk(_:)`, against a stamp the caller already took.
-    func fileChangedOnDisk(_ url: URL, current: DiskStamp?) -> Bool {
+    func fileChangedOnDisk(_ url: URL) -> Bool {
         guard url == doc.fileURL else { return false }
-        return DiskStamp.changed(known: doc.diskStamp, current: current)
+        return DiskCheck.run(known: doc.diskStamp, at: url, for: .look).status == .changed
     }
 
     static var conflictKeep: String { DiskConflict.keepTitle }
@@ -111,7 +108,7 @@ extension EditorWindowController {
         guard window.attachedSheet == nil else { NSSound.beep(); return }
         // The file this sheet asks about: Keep writes over this one, not over
         // whatever is there when the button is clicked.
-        let shown = DiskStamp.Exact.of(url)
+        let shown = DiskCheck.snapshot(url)
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = DiskConflict.message(name: doc.displayName)
@@ -136,12 +133,12 @@ extension EditorWindowController {
     /// asked about, even when the tab is clean (a failed reload left the old
     /// text on screen). If that file changed again while the sheet was open
     /// (saved from another window), ask again instead of overwriting it.
-    func write(toKeeping url: URL, shown: (exact: DiskStamp.Exact, stamp: DiskStamp)?) -> Bool {
-        let now = DiskStamp.Exact.of(url)
-        switch doc.keepOverDiskAction(shown: shown?.stamp, now: now?.stamp) {
+    func write(toKeeping url: URL, shown: DiskStamp?) -> Bool {
+        let check = DiskCheck.run(known: shown, at: url, for: .save)
+        switch doc.keepOverDiskAction(check) {
         case .askAgain: askSaveConflict(doc.fileURL ?? url); return false
         case .skip: return true
-        case .write(let expecting): return write(to: url, expecting: expecting, seen: shown?.exact)
+        case .write(let expecting): return write(to: url, expecting: expecting, seen: check.seen)
         }
     }
 
@@ -239,7 +236,7 @@ extension EditorWindowController {
 
     /// Keep Mine: the next ⌘S writes this tab's text without asking.
     func keepMineOverDisk() {
-        if let url = doc.fileURL { doc.noteDisk(DiskStamp.of(url)) }
+        if let url = doc.fileURL { doc.noteDisk(DiskCheck.snapshot(url)) }
         doc.changedOnDisk = false
         doc.markKeptMineOverDisk()
         hideDiskBar()

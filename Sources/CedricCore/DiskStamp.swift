@@ -53,12 +53,18 @@ public struct DiskStamp: Equatable, Sendable {
         a.modified == b.modified && a.size == b.size && a.identity == b.identity
     }
 
+    /// `==`, and the same change time and digest.
+    public func isExactly(_ other: DiskStamp) -> Bool {
+        self == other && changeTime == other.changeTime && digest == other.digest
+    }
+
     /// The stamp of the file `st` describes (from `stat` or `fstat`).
     public init(_ st: stat) {
         let t = st.st_mtimespec
         self.init(modified: Date(timeIntervalSince1970: TimeInterval(t.tv_sec) + TimeInterval(t.tv_nsec) / 1e9),
                   size: Int(st.st_size),
-                  identity: FileID(device: UInt64(UInt32(bitPattern: st.st_dev)), inode: UInt64(st.st_ino)))
+                  identity: FileID(device: UInt64(UInt32(bitPattern: st.st_dev)), inode: UInt64(st.st_ino)),
+                  changeTime: ChangeTime(st))
     }
 
     /// The file's stamp now; nil if it can't be read (gone, no access).
@@ -160,6 +166,10 @@ public struct DiskStamp: Equatable, Sendable {
     /// before 0.5.4 has neither): another file in its place, by an atomic
     /// replace or a retargeted link, is a change even with the same date
     /// and size.
+    ///
+    /// Fields only: an edit that kept the size and put the date back isn't
+    /// seen here. Anything that decides whether to write over the file
+    /// asks DiskCheck, which also looks at the change time and the bytes.
     public static func changed(known: DiskStamp?, current: DiskStamp?) -> Bool {
         guard let known, let current, let c = current.modified else { return false }
         guard let k = known.modified else { return true }
@@ -188,7 +198,7 @@ public struct DiskStamp: Equatable, Sendable {
         return changed(known: known, current: current) ? .changed : .same
     }
 
-    /// `status` for the file at `url` now.
+    /// `status` for the file at `url` now (fields only, as `changed`).
     public static func status(known: DiskStamp?, at url: URL) -> Status {
         status(known: known, current: of(url), exists: FileManager.default.fileExists(atPath: url.path))
     }

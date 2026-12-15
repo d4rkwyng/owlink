@@ -29,6 +29,10 @@ public final class FileTail: @unchecked Sendable {
     /// read Follow began with, then each reset's. Another file there is a
     /// rotation, even one that came before the watcher started.
     private var identity: DiskStamp.FileID?
+    /// The digest, so far, of the bytes shown (Shown.bytes of them), for
+    /// each event's stamp; nil while the text shown isn't the file's bytes,
+    /// or the caller didn't say what it had read (`startedHash`).
+    private var shownHash: ContentHasher?
     /// The most common line ending of the text shown (the start's, then
     /// each reset's): appended breaks of another kind are noted against it.
     private var dominant: LineEnding
@@ -140,7 +144,8 @@ public final class FileTail: @unchecked Sendable {
     /// for: how many of the file's bytes, and the stamp they were read at.
     /// `startedFrom`: the stamp of the read the caller shows (its first
     /// `offset` bytes): a file put in its place before the tail starts
-    /// watching is a reset, not an append to it. `lineEnding`: that text's
+    /// watching is a reset, not an append to it. `startedHash`: fed those
+    /// `offset` bytes, so the stamps carry a digest. `lineEnding`: that text's
     /// most common line ending. `held`: how many bytes that read had past
     /// the `offset` it shows (what decodeWhole left out): they count as
     /// read, so the file cut below them is a reset, and are reread with the
@@ -153,6 +158,7 @@ public final class FileTail: @unchecked Sendable {
         self.offset = offset + held
         self.heldCount = held
         self.identity = startedFrom?.identity
+        self.shownHash = startedHash ?? (offset == 0 ? ContentHasher() : nil)
         self.dominant = lineEnding
         self.callbackQueue = callbackQueue
         self.handler = stamped
@@ -393,6 +399,8 @@ public final class FileTail: @unchecked Sendable {
                 fingerprint = nil
                 takeFingerprint(fh, stamp)
                 dominant = d.lineEnding
+                shownHash = ContentHasher()
+                shownHash?.update(data.prefix(used))
                 emit(.reset(d.text), shown: UInt64(used), stamp, lineEnding: d.lineEnding, breaks: d.mixedLineEndings ? d.lineBreaks : nil,
                      encoding: d.encoding)
             } else {
@@ -403,6 +411,7 @@ public final class FileTail: @unchecked Sendable {
                 let raw = String(decoding: data, as: UTF8.self)
                 let le = TextCodec.detectLineEnding(raw).0
                 dominant = le
+                shownHash = nil
                 emit(.reset(TextCodec.normalizeLineEndings(raw)), shown: nil, stamp, lineEnding: le, breaks: nil)
             }
             return
@@ -458,6 +467,7 @@ public final class FileTail: @unchecked Sendable {
                 // from here on until a faithful reset (a later append
                 // stamped the whole file and ⌘S dropped them silently).
                 lossy = true
+                shownHash = nil
             }
             defer { takeFingerprint(fh, stamp) }
             guard var s = text, !s.isEmpty else { return }
@@ -469,6 +479,7 @@ public final class FileTail: @unchecked Sendable {
             guard !s.isEmpty else { return }
             var rec: TextCodec.BreakRecorder? = TextCodec.BreakRecorder(dominant: dominant, ascii: false)
             let appended = TextCodec.normalizeLineEndings(s, recording: &rec)
+            shownHash?.update(bytes.prefix(bytes.count - Int(heldCount)))
             let odd = rec.map { LineBreaks(dominant: dominant, others: $0.others) }
             emit(.appended(appended), shown: lossy ? nil : offset - heldCount, stamp,
                  lineEnding: nil, breaks: odd?.isMixed == true ? odd : nil)
@@ -550,7 +561,9 @@ public final class FileTail: @unchecked Sendable {
                       encoding: TextEncoding? = nil) {
         guard !stopped else { return }
         lossy = shown == nil
-        let h = handler, s = Shown(bytes: shown, stamp: stamp.showing(shown), lineEnding: lineEnding, lineBreaks: breaks,
+        var stamp = stamp.showing(shown)
+        if shown != nil { stamp.digest = shownHash?.digest }
+        let h = handler, s = Shown(bytes: shown, stamp: stamp, lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)
         callbackQueue.async { h(e, s) }
     }

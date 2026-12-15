@@ -138,6 +138,10 @@ public enum DocumentWrite {
     /// at another writable file after the tab's check otherwise had the
     /// save go there. Nil (Save As, a copy, an export): no such check.
     ///
+    /// When only its change time differs from that stamp's, its bytes are
+    /// compared with the stamp's digest (DiskContent): an edit in place that
+    /// kept the size and put the date back is not written over either.
+    ///
     /// `seen`: the file exactly as that ⌘S check saw it (DiskStamp.Exact
     /// from the same `stat`). The writer's file must match it to the
     /// nanosecond, size, inode and change time included, or nothing is
@@ -218,6 +222,9 @@ public enum DocumentWrite {
             if let expecting, checked.st_ino != 0, DiskStamp.changed(known: expecting, current: DiskStamp(checked)) {
                 throw writeError(EBUSY, url)
             }
+            if let expecting, checked.st_ino != 0, !sameBytes(name, in: dir, checked: checked, as: expecting) {
+                throw writeError(EBUSY, url)
+            }
             // …and exactly the file that check saw: any write since, even
             // the same size within the tolerance above, is a change.
             if let seen, checked.st_ino != 0, !seen.matches(checked) {
@@ -231,6 +238,19 @@ public enum DocumentWrite {
             return try overwrite(name, in: dir, checked: checked, with: data, url: url, faults: faults)
         }
         throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url, NSFilePathErrorKey: url.path])
+    }
+
+    /// Whether the file the writer found, whose date, size and identity
+    /// match `known`, holds the bytes `known` was made from: without reading
+    /// it when the change time matches too (or isn't known), else by its
+    /// digest. No digest, or a file that can't be read: not known to be.
+    private static func sameBytes(_ name: String, in dir: Int32, checked: stat, as known: DiskStamp) -> Bool {
+        guard known.modified != nil, let then = known.changeTime, then != DiskStamp.ChangeTime(checked) else { return true }
+        guard let digest = known.digest else { return false }
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return DiskContent.compare(fd, with: digest, expecting: checked) == .same
     }
 
     /// The folder a save checks and writes through. One this user may
@@ -313,7 +333,17 @@ public enum DocumentWrite {
         // The error carries the new file's stamp (`fileLeft(by:)`): the
         // next ⌘S says Owlink's own save didn't finish, not another app.
         guard flushed == 0 else { throw leftFile(DiskStamp(written), writeError(flushed, url)) }
-        return DiskStamp(written)
+        // Its change time is from before the rename, which moved it: taken
+        // after, it could be that of another program's edit made since. The
+        // next check compares the bytes once, then knows the new one.
+        return stamp(written, of: data)
+    }
+
+    /// The stamp of a file a save wrote `data` to.
+    private static func stamp(_ written: stat, of data: Data) -> DiskStamp {
+        var s = DiskStamp(written)
+        s.digest = ContentHasher.digest(of: data)
+        return s
     }
 
     /// The new file an atomic save writes beside the file, then renames
@@ -477,7 +507,7 @@ public enum DocumentWrite {
             throw leftFile(fd, error)
         }
         removeRecoveryCopy(recovery)
-        return DiskStamp(written)
+        return stamp(written, of: data)
     }
 
     /// For the app to call once at launch: a write past the file-size

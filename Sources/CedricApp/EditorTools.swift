@@ -455,7 +455,11 @@ extension EditorWindowController {
         doc.markSaved()
         // Stamped as the bytes shown, not the whole file: a half character
         // left for the first append isn't in this tab's text.
-        doc.noteDisk(stamp.showing(UInt64(used)))
+        var shownHash = ContentHasher()
+        shownHash.update(data.prefix(used))
+        var shownStamp = stamp.showing(UInt64(used))
+        shownStamp.digest = shownHash.digest
+        doc.noteDisk(shownStamp)
         updateTitle()
         setEditable(false)
         // setText dropped the cards proposed against the editable buffer;
@@ -469,7 +473,7 @@ extension EditorWindowController {
         // The bytes left out (a held CR, half a character) are read: a
         // file cut below them is a reset.
         let t = FileTail(url: url, encoding: doc.encoding, offset: UInt64(used), held: UInt64(data.count - used),
-                         startedFrom: stamp,
+                         startedFrom: stamp, startedHash: shownHash,
                          lineEnding: d.lineEnding) { (e: FileTail.Event, shown: FileTail.Shown) in
             MainActor.assumeIsolated { me.value?.tailEvent(e, shown: shown) }
         }

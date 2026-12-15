@@ -305,6 +305,15 @@ public enum FileReplace {
         !DiskStamp.changed(known: a, current: b) && a.size == b.size && (a.modified == nil) == (b.modified == nil)
     }
 
+    /// Whether the file at `url` is still the one whose bytes were hashed
+    /// (`checked`: its stamp from before they were read, with their
+    /// digest). An edit in place that kept the size and put the date back
+    /// is not (astra-593); a file that only got a tag or a chmod is.
+    static func unchanged(_ url: URL, since checked: DiskStamp) -> Bool {
+        let check = DiskCheck.run(known: checked, at: url, for: .save)
+        return check.status == .same && check.current.map { same(checked, $0) } == true
+    }
+
     // MARK: Plan
 
     /// One file the search found.
@@ -464,7 +473,7 @@ public enum FileReplace {
         var report = ReplaceReport()
         // A template the pattern can't fill is refused before any file is touched.
         if FindEngine.templateError(query.template, pattern: query.query, options: query.findOptions) != nil { return report }
-        struct Prepared { var file: ReplaceFile; var original: Data; var new: Data; var mode: mode_t; var count: Int }
+        struct Prepared { var file: ReplaceFile; var checked: DiskStamp; var original: Data; var new: Data; var mode: mode_t; var count: Int }
         var ready: [Prepared] = []
         let targets = files.filter { $0.disk != nil && !$0.edits.isEmpty }
         for (n, f) in targets.enumerated() {
@@ -472,14 +481,15 @@ public enum FileReplace {
             guard let disk = f.disk, !f.edits.isEmpty else { continue }
             func skip(_ r: ReplaceSkip) { report.skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: r)) }
             if let refusal = refusal(f.url, root: root) { skip(refusal); continue }
-            guard let now = DiskStamp.of(f.url), let data = try? Data(contentsOf: f.url) else { skip(.unreadable); continue }
+            guard var now = DiskStamp.of(f.url), let data = try? Data(contentsOf: f.url) else { skip(.unreadable); continue }
             guard same(disk.stamp, now), sha256(data) == disk.sha256 else { skip(.changedSincePreview); continue }
+            now.digest = disk.sha256
             guard let new = TextCodec.encode(applying(f.edits, to: f.sourceText), encoding: disk.encoding, lineEnding: disk.lineEnding) else {
                 skip(.cannotEncode); continue
             }
             var st = stat()
             guard stat(f.url.path, &st) == 0 else { skip(.unreadable); continue }
-            ready.append(Prepared(file: f, original: data, new: new, mode: st.st_mode & 0o7777, count: f.edits.count))
+            ready.append(Prepared(file: f, checked: now, original: data, new: new, mode: st.st_mode & 0o7777, count: f.edits.count))
         }
         guard !ready.isEmpty else { return report }
         sweepTempFiles(for: ready.map(\.file.url))
@@ -501,7 +511,7 @@ public enum FileReplace {
         for (k, p) in ready.enumerated() {
             defer { progress(ReplaceProgress(stage: .writing, done: k + 1, total: ready.count)) }
             // Last look just before the rename.
-            guard let now = DiskStamp.of(p.file.url), let disk = p.file.disk, same(disk.stamp, now) else {
+            guard unchanged(p.file.url, since: p.checked) else {
                 op.drop(index: k)
                 report.skipped.append(SkippedFile(url: p.file.url, relativePath: p.file.relativePath, reason: .changedSincePreview))
                 continue
@@ -513,7 +523,7 @@ public enum FileReplace {
                 // save made in between is skipped, not overwritten.
                 try atomicWrite(p.new, to: url, mode: p.mode, root: root) {
                     betweenWriteAndRename?(url)
-                    guard let nowStamp = DiskStamp.of(url), same(disk.stamp, nowStamp) else { throw TreeWrite.ChangedBeforeRename() }
+                    guard unchanged(url, since: p.checked) else { throw TreeWrite.ChangedBeforeRename() }
                 }
                 op.noteWritten(index: k, stamp: DiskStamp.of(p.file.url))
                 report.written.append(p.file.url)
