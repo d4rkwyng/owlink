@@ -34,12 +34,12 @@ import Testing
                 == "The typo would be fixed (once you press Apply)-please review.")
     }
 
-    /// Three claims are reworded ("Fixed-the", "Updated-at" as on main, "I fixed-it"); "Fixed-width" is a compound and stays.
+    /// Two function-word claims are reworded; "Fixed-width" and "Updated-at" are compounds and stay.
     @Test func fable12cMultiMatch_FIX() {
         #expect(OwlProposalWording.guardClaims(
             "Fixed-width text. Fixed-the typo. Updated-at is a column. I fixed-it too.",
             proposals: 1
-        ) == "Fixed-width text. Proposed fix: -the typo. Proposed update: -at is a column. I propose fixing-it too.")
+        ) == "Fixed-width text. Proposed fix: -the typo. Updated-at is a column. I propose fixing-it too.")
     }
 
     /// A bullet at the start of the text is not a lead, and "width" is not a function word, so neither item changes.
@@ -76,10 +76,10 @@ import Testing
                 == "Proposed fix: \u{2011}the typo")
     }
 
-    /// "at" is glue, as on main: "I updated-at the field" is a first-person claim and is reworded.
+    /// "at" is not a function word, so the first-person pattern does not match "updated-at".
     @Test func fable12cFirstPersonAt_GUARD() {
         #expect(OwlProposalWording.guardClaims("I updated-at the field", proposals: 1)
-                == "I propose updating-at the field")
+                == "I updated-at the field")
     }
 
     /// "width" is not a function word, so "I fixed-width" stays a compound adjective.
@@ -211,14 +211,11 @@ import Testing
         #expect(OwlProposalWording.guardClaims("Changed\u{2011}per request.", proposals: 1) == "Proposed change: \u{2011}per request.")
     }
 
-    /// "at", "in" and "on" are glue, as on main (6e9667f1 reworded every one of these): reworded.
-    @Test func fable12dAtInOn_FIX() {
-        #expect(OwlProposalWording.guardClaims("Updated-at is a column.", proposals: 1) == "Proposed update: -at is a column.")
-        #expect(OwlProposalWording.guardClaims("Updated-on is a column.", proposals: 1) == "Proposed update: -on is a column.")
-        #expect(OwlProposalWording.guardClaims("Fixed-in is a field.", proposals: 1) == "Proposed fix: -in is a field.")
-        #expect(OwlProposalWording.guardClaims("I fixed-at the config.", proposals: 1) == "I propose fixing-at the config.")
-        #expect(OwlProposalWording.guardClaims("The bug is now fixed-on the patch.", proposals: 1)
-                == "The bug would be fixed (once you press Apply)-on the patch.")
+    /// "at", "in" and "on" stay compounds: "Updated-at", "Updated-on" and "Fixed-in" are field names. Accepted false negative.
+    @Test func fable12dAtInOn_PIN() {
+        #expect(OwlProposalWording.guardClaims("Updated-at is a column.", proposals: 1) == "Updated-at is a column.")
+        #expect(OwlProposalWording.guardClaims("Updated-on is a column.", proposals: 1) == "Updated-on is a column.")
+        #expect(OwlProposalWording.guardClaims("Fixed-in is a field.", proposals: 1) == "Fixed-in is a field.")
     }
 
     /// The prepositions are whole-word matches: longer words after the hyphen stay compounds.
@@ -227,8 +224,5 @@ import Testing
         #expect(OwlProposalWording.guardClaims("Fixed-performance data.", proposals: 1) == "Fixed-performance data.")
         #expect(OwlProposalWording.guardClaims("Fixed-format text.", proposals: 1) == "Fixed-format text.")
         #expect(OwlProposalWording.guardClaims("Fixed-without help.", proposals: 1) == "Fixed-without help.")
-        #expect(OwlProposalWording.guardClaims("Fixed-index list.", proposals: 1) == "Fixed-index list.")
-        #expect(OwlProposalWording.guardClaims("Fixed-only list.", proposals: 1) == "Fixed-only list.")
-        #expect(OwlProposalWording.guardClaims("Fixed-atlas list.", proposals: 1) == "Fixed-atlas list.")
     }
 }
