@@ -236,7 +236,7 @@ public enum PDFTextExtraction {
     /// Blocks; never call from the cooperative pool. A Vision run waits on a
     /// semaphore, so on a 3-thread CI pool a few async callers deadlock the
     /// process (#227). Go through `extractRecognising`, or hop to a DispatchQueue.
-    @available(*, noasync, message: "blocks; call extractRecognising or hop to a DispatchQueue")
+    @available(*, noasync, message: "blocks; call the queue-based extract API or hop to a DispatchQueue")
     static func recognise(_ image: CGImage, perform: VisionPerform = performVision, onFallback: () -> Void = {}) throws -> String {
         // The Neural Engine run can fail transiently under load
         // (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
@@ -247,7 +247,7 @@ public enum PDFTextExtraction {
     }
 
     /// Blocks; never call from the cooperative pool (see `recognise(_:perform:onFallback:)`).
-    @available(*, noasync, message: "blocks; call extractRecognising or hop to a DispatchQueue")
+    @available(*, noasync, message: "blocks; call the queue-based extract API or hop to a DispatchQueue")
     static func recognise(_ image: CGImage, cpuOnly: Bool, perform: VisionPerform) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
