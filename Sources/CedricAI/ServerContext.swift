@@ -124,12 +124,30 @@ extension LocalModelClient {
         return report
     }
 
+    private static let unreadableLogged = Locked<Set<String>>([])
+
+    /// Logs the first unreadable 2xx answer from a server, once per server
+    /// for the life of the process (host and port only, never a body or a
+    /// header). True when this call logged it.
+    @discardableResult
+    static func noteUnreadableAnswer(from root: URL) -> Bool {
+        let server = "\(root.host ?? "?"):\(root.port ?? 0)"
+        guard unreadableLogged.mutate({ $0.insert(server).inserted }) else { return false }
+        ContextWindow.logger.info(
+            "server context: \(server, privacy: .private) answered a probe with a 2xx body that is not a context document; keeping the last known window")
+        return true
+    }
+
     func contextProbe(model: String, kind: LocalAISettings.Backend) async -> ServerContextProbeResult {
         (try? await withDeadline { () async throws -> ServerContextProbeResult in
             let pin = try await checkLocal()
             // Keep trying the same endpoints after a failure. Any report wins.
             var fallback: ServerContextProbeResult = .absent
-            func body(_ request: URLRequest) async -> Data? {
+            // `readable` says whether a 2xx body has the shape this endpoint
+            // answers with. One that doesn't (a portal's HTML, an empty body,
+            // other JSON) is an error like a failed request, not "the model
+            // isn't there": the last known window is kept.
+            func body(_ request: URLRequest, readable: ([String: Any]) -> Bool) async -> Data? {
                 guard let (data, response) = try? await fetch(request),
                       let status = (response as? HTTPURLResponse)?.statusCode,
                       (200..<300).contains(status) || (400..<500).contains(status),
@@ -137,25 +155,34 @@ extension LocalModelClient {
                     fallback = .error
                     return nil
                 }
-                return (200..<300).contains(status) ? data : nil
+                guard (200..<300).contains(status) else { return nil }
+                guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      readable(object) else {
+                    fallback = .error
+                    Self.noteUnreadableAnswer(from: serverRoot)
+                    return nil
+                }
+                return data
             }
+            func hasList(_ key: String) -> ([String: Any]) -> Bool { { $0[key] is [Any] } }
 
             if kind != .ollama {
                 let list = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/v0/models")))
-                if let data = await body(list), let r = ServerContextReport.lmStudio(data, model: model) {
+                if let data = await body(list, readable: hasList("data")), let r = ServerContextReport.lmStudio(data, model: model) {
                     return .report(r)
                 }
                 if kind == .lmStudio { return fallback }
             }
             let ps = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/ps")))
-            if let data = await body(ps), let loaded = ServerContextReport.ollamaLoaded(data, model: model) {
+            if let data = await body(ps, readable: hasList("models")), let loaded = ServerContextReport.ollamaLoaded(data, model: model) {
                 return .report(ServerContextReport(tokens: loaded, source: .loaded))
             }
             var show = URLRequest(url: serverRoot.appendingPathComponent("api/show"))
             show.httpMethod = "POST"
             show.setValue("application/json", forHTTPHeaderField: "Content-Type")
             show.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "name": model])
-            let shown = (await body(pin.apply(show))).flatMap(ServerContextReport.ollamaShow)
+            let shown = (await body(pin.apply(show)) { $0["model_info"] != nil || $0["parameters"] != nil || $0["details"] != nil })
+                .flatMap(ServerContextReport.ollamaShow)
             if let report = ServerContextReport.ollama(loaded: nil, show: shown) { return .report(report) }
             return fallback
         }) ?? .error
@@ -176,6 +203,12 @@ public final class ServerContextCache: @unchecked Sendable {
     /// The probe's whole deadline (name check and every request).
     public static let probeTimeout: TimeInterval = 3
 
+    /// Seconds of wall-clock time. Freshness and the 24 h age use this and
+    /// not `systemUptime`, which stops while the Mac sleeps (a Mac asleep
+    /// for two days would still hold the full window). A clock set back
+    /// gives a negative age, which counts as expired.
+    public static let wallClock: @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+
     private struct Entry {
         let known: (report: ServerContextReport, knownAt: TimeInterval)?
         let at: TimeInterval
@@ -188,7 +221,8 @@ public final class ServerContextCache: @unchecked Sendable {
         // The age limit can pass between retries, even while the entry is fresh.
         func report(at time: TimeInterval) -> ServerContextReport? {
             guard let known else { return nil }
-            guard failed, time - known.knownAt > ServerContextCache.maxKeptAge else { return known.report }
+            let age = time - known.knownAt
+            guard failed, age > ServerContextCache.maxKeptAge || age < 0 else { return known.report }
             return ServerContextReport(tokens: min(ServerContextReport.defaultLoadTokens, known.report.tokens),
                                        source: .serverDefault)
         }
@@ -209,7 +243,7 @@ public final class ServerContextCache: @unchecked Sendable {
     private let waitNow: @Sendable () -> TimeInterval
     private let waitSleep: @Sendable (TimeInterval) async -> Void
 
-    init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    init(now: @escaping @Sendable () -> TimeInterval = ServerContextCache.wallClock,
          defaultWait: TimeInterval = probeTimeout,
          waitNow: (@Sendable () -> TimeInterval)? = nil,
          waitSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
@@ -228,8 +262,8 @@ public final class ServerContextCache: @unchecked Sendable {
         if let waitNow {
             self.waitNow = waitNow
         } else {
-            // ContinuousClock from a fixed origin (it counts during sleep;
-            // systemUptime would not).
+            // ContinuousClock from a fixed origin: it counts during sleep.
+            // (Entry freshness and the 24 h age use `now`, the wall clock.)
             let origin = ContinuousClock.now
             self.waitNow = {
                 let d = origin.duration(to: .now).components
@@ -304,7 +338,8 @@ public final class ServerContextCache: @unchecked Sendable {
             let entry = entries[key]
             let time = now()
             let report = entry?.report(at: time)
-            if let entry, time - entry.at < entry.lifetime { return (report, nil) }
+            // An entry stamped in the future (the clock was set back) is stale.
+            if let entry, time >= entry.at, time - entry.at < entry.lifetime { return (report, nil) }
             if let t = running[key] { return (report, t) }
             let probe = self.probe
             let t = Task.detached(priority: .utility) { [weak self] () -> ServerContextReport? in
