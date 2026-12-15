@@ -131,7 +131,9 @@ public enum XLSXSheet {
     private static func csv(_ rows: [[String]], checkSize: (Int) throws -> Void) rethrows -> String {
         var out = ""
         var size = 0
+        var firstRow = true
         for row in rows {
+            defer { firstRow = false }
             // Account for the commas and final LF, including the LF of an empty row.
             size += max(1, row.count)
             try checkSize(size)
@@ -140,7 +142,7 @@ public enum XLSXSheet {
                 if !first { out += "," }
                 first = false
                 try checkSize(size + f.utf8.count)
-                let field = quote(f)
+                let field = quote(f, soleFirstLine: firstRow && row.count == 1)
                 size += field.utf8.count
                 try checkSize(size)
                 out += field
@@ -152,26 +154,41 @@ public enum XLSXSheet {
 
     /// A field is quoted when it contains a comma, a quote, a line break,
     /// a semicolon, a tab, or a pipe (quotes inside are doubled). The check
-    /// walks Unicode scalars: a delimiter joined to a combining mark is one
-    /// Character, and so is CRLF, and the sniffer reads UTF-16 units. The
-    /// sheet viewers sniff the delimiter of this text (file name "sheet.csv":
-    /// comma, tab, semicolon, and pipe, quotes respected). A bare semicolon,
-    /// tab, or pipe in a cell is read as another column.
-    static func quote(_ f: String) -> String {
-        guard f.unicodeScalars.contains(where: {
+    /// and the doubling walk Unicode scalars: a delimiter or a quote joined
+    /// to a combining mark is one Character, and so is CRLF, while the
+    /// sniffer reads UTF-16 units. The sheet viewers sniff the delimiter of
+    /// this text (file name "sheet.csv": comma, tab, semicolon, and pipe,
+    /// quotes respected). A bare semicolon, tab, or pipe in a cell is read
+    /// as another column. `soleFirstLine`: the field is the whole first line
+    /// of the text; if it starts with `sep=` (any case, after an optional
+    /// BOM) it is quoted too, because `CSV.dialect` takes that line for
+    /// Excel's delimiter hint and drops it.
+    static func quote(_ f: String, soleFirstLine: Bool = false) -> String {
+        let scalars = f.unicodeScalars
+        guard scalars.contains(where: {
             $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
-        }) || looksLikeSepHint(f) else { return f }
-        return "\"" + f.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }) || (soleFirstLine && startsWithSepHint(scalars)) else { return f }
+        var out = String.UnicodeScalarView()
+        out.append("\"")
+        for u in scalars {
+            if u == "\"" { out.append("\"") }
+            out.append(u)
+        }
+        out.append("\"")
+        return String(out)
     }
 
-    /// `CSV.dialect` reads a first line of `sep=X` (after an optional BOM) as
-    /// Excel's delimiter hint and drops it. A first cell of that shape, alone
-    /// on its line, would be taken for one, so any field that starts with
-    /// `sep=` (any case), optionally after a BOM, is quoted; a quote at the line start is no hint.
-    private static func looksLikeSepHint(_ f: String) -> Bool {
-        var s = Substring(f)
-        if s.unicodeScalars.first == "\u{FEFF}" { s = Substring(s.unicodeScalars.dropFirst()) }
-        return s.lowercased().hasPrefix("sep=")
+    /// `sep=` at the start (after an optional BOM), compared by scalar:
+    /// `sepHint` reads UTF-16 units, so `sep=` plus a combining mark counts.
+    private static func startsWithSepHint(_ scalars: String.UnicodeScalarView) -> Bool {
+        var it = scalars.makeIterator()
+        var u = it.next()
+        if u == "\u{FEFF}" { u = it.next() }
+        for want in "sep=".unicodeScalars {
+            guard let c = u, c.value < 128, Character(c).lowercased() == String(want) else { return false }
+            u = it.next()
+        }
+        return true
     }
 }
 

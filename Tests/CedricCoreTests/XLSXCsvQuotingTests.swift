@@ -73,9 +73,29 @@ import Testing
         #expect(roundTrip([["\u{FEFF}sep=:"], ["y"]]) == [["\u{FEFF}sep=:"], ["y"]])
     }
 
-    // Text that only resembles a hint, or sits past the first cell, stays bare.
+    // "sep=" plus a combining mark is one Swift Character, but the sniffer's
+    // hint check reads UTF-16 units and still takes U+0301 as the delimiter.
+    @Test func sepHintWithCombiningMarkIsQuoted_FIX() {
+        let rows = [["sep=\u{0301}"], ["a\u{0301}b"]]
+        #expect(XLSXSheet.csv([["sep=\u{0301}"]]) == "\"sep=\u{0301}\"\n")
+        #expect(roundTrip(rows) == rows)
+    }
+
+    // A quote plus a combining mark is one Character, which Foundation's
+    // replacingOccurrences does not match, so the quote went undoubled and
+    // closed the field early, exposing the ";".
+    @Test func quoteBeforeCombiningMarkIsDoubled_FIX() {
+        let rows = [["x\"\u{0301};y"], ["z"]]
+        #expect(XLSXSheet.csv([["x\"\u{0301};y"]]) == "\"x\"\"\u{0301};y\"\n")
+        #expect(roundTrip(rows) == rows)
+    }
+
+    // Text that only resembles a hint, or sits past the first line or in a
+    // row of several cells, stays bare.
     @Test func nonHintTextIsUnchanged_GUARD() {
-        #expect(XLSXSheet.csv([["sep"], ["x sep=:"], ["a", "sep=:"]]) == "sep\nx sep=:\na,sep=:\n")
+        #expect(XLSXSheet.csv([["sep"], ["x sep=:"], ["a", "sep=:"], ["sep=:"]]) == "sep\nx sep=:\na,sep=:\nsep=:\n")
+        #expect(XLSXSheet.csv([["sep=:", "b"]]) == "sep=:,b\n")
+        #expect(XLSXSheet.csv([["sep:"], ["b"]]) == "sep:\nb\n")
     }
 
     // No comma, quote, line break, semicolon, tab, or pipe: the bytes stay as the base writes them.
