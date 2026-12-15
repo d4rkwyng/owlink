@@ -1250,6 +1250,7 @@ public enum OwlTools {
             var lines: [Int] = []
             var seen = Set<Int>()
             var total = 0
+            var capped = false
             let deadline = Date().addingTimeInterval(searchBudget)
             var timedOut = false
             // .reportProgress: called now and then during a long match too,
@@ -1262,7 +1263,7 @@ public enum OwlTools {
                     total += 1
                     if lines.count < maxMatches { lines.append(line) }
                 }
-                if total > 999 { stop.pointee = true }
+                if total > 999 { capped = true; stop.pointee = true }
             }
             if timedOut { return fail("the search took too long and was stopped; use a plain query or a simpler regular expression") }
             let summary = String(localized: "Searched for “\(String(q.prefix(40)))”")
@@ -1272,7 +1273,8 @@ public enum OwlTools {
                 let t = s.substring(NSRange(location: r.location, length: min(r.length, 200)))
                 return "\(l)| \(t)"
             }.joined(separator: "\n")
-            if total > lines.count { body += "\n(\(total - lines.count) more lines match)" }
+            // The count stops at 1,000 matching lines: past it the number is a floor, not the total (astra-65).
+            if total > lines.count { body += "\n(\(capped ? "at least " : "")\(total - lines.count) more lines match)" }
             return OwlToolResult(text: cap(body), proposal: nil, summary: summary, ok: true, rows: IndexSet(lines))
         case .getOutline:
             let o = outlineRows(s)
