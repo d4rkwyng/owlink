@@ -43,19 +43,26 @@ public enum OwlProposalWording {
     /// Where a sentence (or a list item) starts.
     private static let lead = #"(^|[.!?]\s+|\n[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?)"#
 
-    /// "Fixed X", "Changed line N" at a sentence start. A "-" (U+002D) or
-    /// U+2011 and then a letter or digit ("fixed-width") is a compound word,
-    /// not a claim; the lookahead after the verb is what keeps it out.
+    private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|please|now|also|just|i|we|you|they|he|she|them|us|me"
+    private static let compound = #"(?![\x{002D}\x{2011}](?!(?:\#(glueWords))\b)[\p{L}\p{Nd}])"#
+
+    /// A verb, then "-" (U+002D) or U+2011, then a letter or digit is a
+    /// compound word and stays as written, unless the word after the hyphen
+    /// is a function word (`glueWords`). That shape is a claim and is
+    /// reworded. False negative: a hyphen before a content word stays
+    /// unreworded ("Updated-docs", "Fixed-typo", "Fixed-3 typos"). False
+    /// positive: a compound whose second part is a function word is
+    /// reworded ("Replaced-all").
     private static let bare = try! NSRegularExpression(
-        pattern: lead + #"(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b:?[ \t]*"#, options: [.caseInsensitive])
+        pattern: lead + #"(\#(pastAlternation))\#(compound)\b:?[ \t]*"#, options: [.caseInsensitive])
     /// "I fixed", "I've changed", "I have updated", "I just corrected".
     private static let firstPerson = try! NSRegularExpression(
-        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b"#,
+        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))\#(compound)\b"#,
         options: [.caseInsensitive])
     /// "has been fixed", "is now corrected" (not "was changed": that may be
     /// the file's history, not this answer's edit).
     private static let passive = try! NSRegularExpression(
-        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b"#,
+        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))\#(compound)\b"#,
         options: [.caseInsensitive])
 
     /// `answer` with claims of a finished edit reworded as proposals.
