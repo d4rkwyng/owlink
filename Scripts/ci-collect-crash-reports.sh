@@ -72,14 +72,18 @@ scan() { # fills $list with NUL-separated paths of matching files; prints the co
 
 start=$SECONDS
 count=$(scan)
+sig=$(tr '\0' '\n' < "$list" | sort | cksum)
 last_change=$SECONDS
 while :; do
     now=$SECONDS
     if [ "$count" -gt 0 ] && [ $((now - last_change)) -ge "$settle" ]; then break; fi
     if [ $((now - start)) -ge "$wait_secs" ]; then break; fi
-    sleep "$poll"
+    left=$((wait_secs - (SECONDS - start)))
+    if [ "$left" -lt "$poll" ]; then sleep "$left"; else sleep "$poll"; fi
     new=$(scan)
-    if [ "$new" != "$count" ]; then count="$new"; last_change=$SECONDS; fi
+    nsig=$(tr '\0' '\n' < "$list" | sort | cksum)
+    if [ "$nsig" != "$sig" ]; then sig="$nsig"; last_change=$SECONDS; fi
+    count="$new"
 done
 
 if [ "$count" -eq 0 ]; then

@@ -68,8 +68,8 @@ check "a filename with spaces is copied" "$r"
 fixture f
 echo 1 > "$d/now.ips"
 run --wait 30 --since "$marker"
-{ [ "$rc" = 0 ] && [ -f "$dest/now.ips" ] && [ "$secs" -lt 10 ]; } && r=ok || r="rc=$rc secs=$secs"
-check "an existing report settles early (well under --wait 30)" "$r"
+{ [ "$rc" = 0 ] && [ -f "$dest/now.ips" ] && [ "$secs" -ge 2 ] && [ "$secs" -lt 10 ]; } && r=ok || r="rc=$rc secs=$secs"
+check "an existing report settles after SETTLE_SECS, well under --wait 30" "$r"
 
 h1="$(hashes)"
 if [ "$h0" != "$h1" ]; then echo "FAIL: scripts changed during the run (freeze rule)"; echo "$h1"; bad=$((bad + 1)); fi
