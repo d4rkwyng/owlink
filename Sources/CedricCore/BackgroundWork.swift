@@ -117,18 +117,20 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     /// Starts the work and the clock; returns at once. A read already cancelled or timed out does nothing.
     public func start() {
         let deadline = DispatchTime.now() + timeout
-        let t = DispatchSource.makeTimerSource(queue: BoundedReadPool.timerQueue)
-        t.schedule(deadline: deadline)
-        t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         let j = BoundedReadPool.Job { [self] in
             if isFinished { return }
             let v = work()
             finish(v.map { .value($0) } ?? .failed)
         }
-        // Publish the timer and the queued job under the lock, and only if no outcome has won yet:
-        // otherwise a finish() that already ran could never clear them and they would keep `self` alive.
+        // Create and publish the timer and the queued job under the lock, and only if no outcome has
+        // won yet: otherwise a finish() that already ran could never clear them and they would keep
+        // `self` alive. (The timer is made here, not before, because a dispatch source that is
+        // released without ever being resumed crashes.)
         lock.lock()
         if finished { lock.unlock(); return }
+        let t = DispatchSource.makeTimerSource(queue: BoundedReadPool.timerQueue)
+        t.schedule(deadline: deadline)
+        t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         timer = t; queuedJob = j
         lock.unlock()
         t.resume()
