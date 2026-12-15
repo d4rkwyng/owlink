@@ -165,6 +165,54 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     }
 }
 
+/// The pool `FileCompare.prepareInBackground` runs on (flake-25, flake-31 remainder): at most `maxWorkers` dedicated
+/// threads, none from the shared GCD pool, and separate from `BoundedReadPool` so that hung reads holding all of
+/// that pool's workers cannot stall a compare. A compare waiting for a worker holds no thread; a cancelled one is
+/// removed from the queue and never runs. Same shape as `BoundedReadPool`.
+enum ComparePool {
+    static let maxWorkers = 4
+
+    final class Item: @unchecked Sendable {
+        let run: @Sendable () -> Void
+        init(_ run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var queue: [Item] = []
+    private nonisolated(unsafe) static var workers = 0
+
+    static func submit(_ item: Item) {
+        lock.lock()
+        queue.append(item)
+        let spawn = workers < maxWorkers
+        if spawn { workers += 1 }
+        lock.unlock()
+        if spawn { spawnWorker() }
+    }
+
+    static func remove(_ item: Item) {
+        lock.lock()
+        queue.removeAll { $0 === item }
+        lock.unlock()
+    }
+
+    private static func spawnWorker() {
+        let t = Thread {
+            while true {
+                lock.lock()
+                if queue.isEmpty { workers -= 1; lock.unlock(); return }
+                let item = queue.removeFirst()
+                lock.unlock()
+                item.run()
+            }
+        }
+        t.name = "owlink.compare.work"
+        t.qualityOfService = .userInitiated
+        t.stackSize = 512 * 1024
+        t.start()
+    }
+}
+
 /// File › Compare With › Choose File…: reading the chosen file and diffing it
 /// against the tab's text, off the main thread (astra-583: both ran there,
 /// and a large file blocked every window).
@@ -189,7 +237,8 @@ public enum FileCompare {
         private let lock = NSLock()
         private var flag = false
         public init() {}
-        public func cancel() { lock.lock(); flag = true; lock.unlock() }
+        fileprivate var onCancel: (@Sendable () -> Void)?
+        public func cancel() { lock.lock(); flag = true; let f = onCancel; lock.unlock(); f?() }
         public var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return flag }
     }
 
@@ -213,10 +262,15 @@ public enum FileCompare {
                                            completionQueue: DispatchQueue = .main,
                                            completion: @escaping @Sendable (Outcome) -> Void) -> Job {
         let job = Job()
-        DispatchQueue.global(qos: .userInitiated).async {
+        // On a dedicated pool, not the shared global pool (flake-25 / flake-31) and not BoundedReadPool: hung
+        // reads may hold all four of that pool's workers, and a compare must still run.
+        let item = ComparePool.Item {
+            if job.isCancelled { return }
             let o = prepare(leftText: leftText, read: read, isCancelled: { job.isCancelled })
             completionQueue.async { if !job.isCancelled { completion(o) } }
         }
+        job.onCancel = { ComparePool.remove(item) }
+        ComparePool.submit(item)
         return job
     }
 }

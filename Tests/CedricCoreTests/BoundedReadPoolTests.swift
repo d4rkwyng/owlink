@@ -73,6 +73,36 @@ import Testing
         Waits.signal(ran, "unrelated global-queue block ran while 4 reads were blocked")
     }
 
+    /// FIX583 / flake-31 remainder: `FileCompare.prepareInBackground` must need neither a thread from the shared
+    /// global pool nor a free `BoundedReadPool` worker. Every global userInitiated thread is parked (600 blockers,
+    /// above this host's kern.wq_max_threads of 512, as `Flake31StressTests` does) and all four read workers are held
+    /// by blocked reads. On the old code (`DispatchQueue.global(...).async`) the compare queues behind the blockers
+    /// and never completes until they let go; a compare that shared `BoundedReadPool` would wait for a read worker.
+    @Test func prepareInBackgroundCompletesWhileTheGlobalAndReadPoolsAreSaturated_FIX583() throws {
+        let release = DispatchSemaphore(value: 0)
+        let blockers = 600
+        let reads = Blockers()
+        defer { reads.releaseAll(); for _ in 0..<blockers { release.signal() } }
+        #expect(reads.waitAllStarted())
+        for _ in 0..<blockers {
+            DispatchQueue.global(qos: .userInitiated).async { _ = release.wait(timeout: .now() + 10) }
+        }
+        // Harness precondition: the global pool really is saturated (a probe block does not get a thread).
+        let probe = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async { probe.signal() }
+        #expect(probe.wait(timeout: .now() + 1) == .timedOut, "harness: the global pool was not saturated")
+        let done = DispatchSemaphore(value: 0)
+        let result = Box("none")
+        FileCompare.prepareInBackground(leftText: "a\nb\n", read: {
+            DecodedText(text: "a\nB\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: DispatchQueue(label: "pool-compare")) { o in
+            if case .ready = o { result.value = "ready" } else { result.value = "other" }
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 3) == .success, "prepareInBackground starved behind the saturated pools")
+        #expect(result.value == "ready", "\(result.value)")
+    }
+
     /// (2) A read queued behind four blocked reads whose timeout fires first
     /// never calls its work.
     @Test func expiredQueuedReadNeverRuns_FIX() throws {
