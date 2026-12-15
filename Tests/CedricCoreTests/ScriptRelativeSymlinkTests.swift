@@ -10,7 +10,11 @@ import Testing
 @Suite(.offPool) struct ScriptRelativeSymlinkTests {
     let fm = FileManager.default
 
-    @Test func theLauncherWorksThroughARelativeSymlinkFromAnotherDirectory() throws {
+    @Test func guardTheLauncherWorksWhenCalledByItsRealPath() throws { try launch(viaSymlink: false) }
+
+    @Test func theLauncherWorksThroughARelativeSymlinkFromAnotherDirectory() throws { try launch(viaSymlink: true) }
+
+    func launch(viaSymlink: Bool) throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let base = fm.temporaryDirectory.appendingPathComponent("cedric-relink-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: base) }
@@ -27,7 +31,7 @@ import Testing
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [bin.appendingPathComponent("cedric").path, "notes.txt"]
+        p.arguments = [viaSymlink ? bin.appendingPathComponent("cedric").path : resources.appendingPathComponent("cedric").path, "notes.txt"]
         p.currentDirectoryURL = URL(fileURLWithPath: "/")   // not the link's folder
         p.environment = ["HOME": home.path, "CEDRIC_DRY_RUN": "1", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         let out = Pipe(), err = Pipe()
@@ -38,7 +42,7 @@ import Testing
         _ = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
-        #expect(p.terminationStatus == 0, "the launcher exited \(p.terminationStatus) through a relative symlink")
+        #expect(p.terminationStatus == 0, "the launcher exited \(p.terminationStatus) (viaSymlink: \(viaSymlink))")
         #expect(text.contains("cedric://"), "stdout: \(text)")
     }
 }
