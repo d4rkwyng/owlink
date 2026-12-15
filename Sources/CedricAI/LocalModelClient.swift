@@ -73,7 +73,14 @@ public struct ConnectionReport: Sendable {
 public struct LocalModelClient: Sendable {
     public let baseURL: URL
     let session: URLSession
-    let timeout: TimeInterval
+    private(set) var timeout: TimeInterval
+    /// This client (its session, resolver, deadline and request-timeout
+    /// seams, stream limits) with only the overall deadline changed.
+    func with(timeout: TimeInterval) -> LocalModelClient {
+        var copy = self
+        copy.timeout = timeout
+        return copy
+    }
     /// Name lookup for `checkLocal`; tests put a slow one in.
     var resolver: @Sendable (String) async -> [String] = { await LocalEndpointPolicy.resolve($0) }
 
