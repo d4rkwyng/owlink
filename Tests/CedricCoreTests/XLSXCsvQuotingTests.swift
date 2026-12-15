@@ -62,6 +62,22 @@ import Testing
         #expect(roundTrip([["a\r\nb"]]) == [["a\r\nb"]])
     }
 
+    // A one-column sheet whose first cell is "sep=:" writes the line "sep=:".
+    // CSV.dialect reads that as Excel's delimiter hint, drops the line, and
+    // splits on ":". Quoted, the line starts with a quote and is not a hint.
+    @Test func sepHintFirstCellIsQuoted_FIX() {
+        let rows = [["sep=:"], ["a:b"], ["c:d"]]
+        #expect(XLSXSheet.csv([["sep=:"]]) == "\"sep=:\"\n")
+        #expect(roundTrip(rows) == rows)
+        #expect(roundTrip([["SEP=x"], ["y"]]) == [["SEP=x"], ["y"]])
+        #expect(roundTrip([["\u{FEFF}sep=:"], ["y"]]) == [["\u{FEFF}sep=:"], ["y"]])
+    }
+
+    // Text that only resembles a hint, or sits past the first cell, stays bare.
+    @Test func nonHintTextIsUnchanged_GUARD() {
+        #expect(XLSXSheet.csv([["sep"], ["x sep=:"], ["a", "sep=:"]]) == "sep\nx sep=:\na,sep=:\n")
+    }
+
     // No comma, quote, line break, semicolon, tab, or pipe: the bytes stay as the base writes them.
     @Test func plainFieldsAreUnchanged_GUARD() {
         #expect(XLSXSheet.csv([["a", "b c", "1.5"], ["", "x"]]) == "a,b c,1.5\n,x\n")

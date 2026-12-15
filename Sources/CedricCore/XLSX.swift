@@ -160,8 +160,18 @@ public enum XLSXSheet {
     static func quote(_ f: String) -> String {
         guard f.unicodeScalars.contains(where: {
             $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
-        }) else { return f }
+        }) || looksLikeSepHint(f) else { return f }
         return "\"" + f.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// `CSV.dialect` reads a first line of `sep=X` (after an optional BOM) as
+    /// Excel's delimiter hint and drops it. A first cell of that shape, alone
+    /// on its line, would be taken for one, so any field that starts with
+    /// `sep=` (any case), optionally after a BOM, is quoted; a quote at the line start is no hint.
+    private static func looksLikeSepHint(_ f: String) -> Bool {
+        var s = Substring(f)
+        if s.unicodeScalars.first == "\u{FEFF}" { s = Substring(s.unicodeScalars.dropFirst()) }
+        return s.lowercased().hasPrefix("sep=")
     }
 }
 
