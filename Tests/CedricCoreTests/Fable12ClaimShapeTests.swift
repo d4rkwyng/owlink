@@ -211,7 +211,7 @@ import Testing
         #expect(OwlProposalWording.guardClaims("Changed\u{2011}per request.", proposals: 1) == "Proposed change: \u{2011}per request.")
     }
 
-    /// "at", "in" and "on" stay compounds: "Updated-at", "Updated-on" and "Fixed-in" are field names. Accepted false negative.
+    /// "at", "in" and "on" stay compounds: base behaviour, removed on purpose by fable-12 (hyphen-joined adjective/field names such as "Updated-at", "Updated-on" and "Fixed-in" are not edit claims).
     @Test func fable12dAtInOn_PIN() {
         #expect(OwlProposalWording.guardClaims("Updated-at is a column.", proposals: 1) == "Updated-at is a column.")
         #expect(OwlProposalWording.guardClaims("Updated-on is a column.", proposals: 1) == "Updated-on is a column.")
