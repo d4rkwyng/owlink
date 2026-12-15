@@ -4,6 +4,8 @@ import PDFKit
 #endif
 #if canImport(Vision)
 import Vision
+import CoreML
+import os
 #endif
 
 /// Why "Open as Text" on a PDF produced what it did. Kept apart so the
@@ -96,7 +98,36 @@ public enum PDFTextExtraction {
         maxPages: Int = maxRecognisedPages,
         progress: @Sendable (Int, Int) -> Void = { _, _ in }
     ) async -> PDFTextOutcome {
-        await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0) }, progress: progress)
+        await extractRecognising(url: url, maxPages: maxPages, perform: performVision, onCPUFallback: logCPUFallback, progress: progress)
+    }
+
+    static let log = Logger(subsystem: "CedricCore", category: "PDFTextExtraction")
+
+    /// Called once per scanned document, after it finishes, when any page needed the CPU retry.
+    static func logCPUFallback(pages: Int) {
+        log.notice("PDF OCR: Neural Engine failed, retried on CPU (\(pages) pages)")
+    }
+
+    /// Counts the pages of one scan that fell back to the CPU.
+    private final class FallbackCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+
+    /// `perform` is the Vision seam; `onCPUFallback(pages)` is called once, after the scan, if any page needed the CPU.
+    static func extractRecognising(
+        url: URL,
+        maxPages: Int,
+        perform: @escaping VisionPerform,
+        onCPUFallback: (Int) -> Void,
+        progress: @Sendable (Int, Int) -> Void
+    ) async -> PDFTextOutcome {
+        let count = FallbackCount()
+        let outcome = await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.bump) }, progress: progress)
+        if count.value > 0 { onCPUFallback(count.value) }
+        return outcome
     }
 
     /// One page's recognition, which may throw (Vision does). Tests inject a
@@ -188,13 +219,41 @@ public enum PDFTextExtraction {
         return ctx.makeImage()
     }
 
+    /// Runs one prepared request on an image; `cpuOnly` keeps it off the Neural Engine.
+    /// Tests inject a failing one; production uses `performVision`.
+    typealias VisionPerform = @Sendable (_ request: VNRecognizeTextRequest, _ image: CGImage, _ cpuOnly: Bool) throws -> Void
+
+    /// Blocks (VNImageRequestHandler.perform); never call from the cooperative pool.
+    /// Not marked noasync: `extractRecognising` passes it as a function value.
+    static func performVision(_ request: VNRecognizeTextRequest, _ image: CGImage, _ cpuOnly: Bool) throws {
+        if cpuOnly, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true } else { return false } }) {
+            request.setComputeDevice(cpu, for: .main)
+        }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+    }
+
     /// One page's lines, top to bottom as Vision reports them.
-    static func recognise(_ image: CGImage) throws -> String {
+    /// Blocks; never call from the cooperative pool. A Vision run waits on a
+    /// semaphore, so on a 3-thread CI pool a few async callers deadlock the
+    /// process (#227). Go through `extractRecognising`, or hop to a DispatchQueue.
+    @available(*, noasync, message: "blocks; call the queue-based extract API or hop to a DispatchQueue")
+    static func recognise(_ image: CGImage, perform: VisionPerform = performVision, onFallback: () -> Void = {}) throws -> String {
+        // The Neural Engine run can fail transiently under load
+        // (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
+        // failed", 10; flake-pdf-01), and an immediate retry on the same engine
+        // failed again. Try the CPU before reporting the page as failed.
+        do { return try recognise(image, cpuOnly: false, perform: perform) }
+        catch { onFallback(); return try recognise(image, cpuOnly: true, perform: perform) }
+    }
+
+    /// Blocks; never call from the cooperative pool (see `recognise(_:perform:onFallback:)`).
+    @available(*, noasync, message: "blocks; call the queue-based extract API or hop to a DispatchQueue")
+    static func recognise(_ image: CGImage, cpuOnly: Bool, perform: VisionPerform) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        try perform(request, image, cpuOnly)
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 #endif
