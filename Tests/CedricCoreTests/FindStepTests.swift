@@ -73,6 +73,47 @@ import Testing
         }
     }
 
+    // MARK: Caret inside a match (astra-381)
+
+    /// "1234 5678": matches of `\d+` at {0,4} and {5,4}. The step is `boundedStep`, as the editor's Next / Previous.
+    func digitsStep(_ from: Int, backwards: Bool) throws -> NSRange? {
+        let text = "1234 5678"
+        let re = try FindEngine.regex("\\d+", FindOptions(regex: true))
+        let found = try FindEngine.boundedFind(re, in: text, timeLimit: 30)
+        #expect(found.ranges == [NSRange(location: 0, length: 4), NSRange(location: 5, length: 4)] && !found.capped)
+        return try FindEngine.boundedStep(re, in: text, found: found, from: from, backwards: backwards, timeLimit: 30)
+    }
+
+    /// FIX (pins today's behaviour): Next from a caret inside `1234` goes to the next whole match, never to `34`.
+    @Test func nextFromInsideAMatchGoesToTheNextWholeMatch() throws {
+        for from in [1, 2, 3] {
+            #expect(try digitsStep(from, backwards: false) == NSRange(location: 5, length: 4), "caret at \(from)")
+        }
+    }
+
+    /// FIX (pins today's behaviour): Previous from a caret inside the only earlier match skips it (as Next skips the
+    /// match the caret is in), so it wraps to the last match; never to `12`. By design (HK-47 2026-12-11).
+    @Test func previousFromInsideTheFirstMatchWrapsToTheLastMatch() throws {
+        for from in [1, 2, 3] {
+            #expect(try digitsStep(from, backwards: true) == NSRange(location: 5, length: 4), "caret at \(from)")
+        }
+    }
+
+    /// FIX (pins today's behaviour): Previous from inside the second match goes to the first whole match, not `56`.
+    @Test func previousFromInsideALaterMatchGoesToTheEarlierWholeMatch() throws {
+        for from in [6, 7, 8] {
+            #expect(try digitsStep(from, backwards: true) == NSRange(location: 0, length: 4), "caret at \(from)")
+        }
+    }
+
+    /// FIX (pins today's behaviour): a caret exactly at a match start: Next takes that match (location >= from),
+    /// Previous takes the one before it (a match must end at or before the caret).
+    @Test func caretAtAMatchStartNextTakesItAndPreviousTakesTheEarlierOne() throws {
+        #expect(try digitsStep(5, backwards: false) == NSRange(location: 5, length: 4))
+        #expect(try digitsStep(5, backwards: true) == NSRange(location: 0, length: 4))
+        #expect(try digitsStep(0, backwards: false) == NSRange(location: 0, length: 4))
+    }
+
     // MARK: Quick repeats
 
     /// The controller's model of the bar: a press that is told to start takes
