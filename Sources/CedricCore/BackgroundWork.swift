@@ -1,24 +1,69 @@
 import Foundation
 
-/// Hung reads park threads here, never on the shared global pool. Four
-/// may run. A later read queues until a slot frees or its own deadline
-/// passes (it does not fail). Past that deadline it returns without
-/// taking a slot. One pool for every value type: a generic type cannot
-/// store these statics.
+/// The bounded pool every `BoundedRead` runs its work on (flake-31). At most
+/// `maxWorkers` (4) dedicated threads exist at once, none of them from the
+/// shared GCD pool. A read that finds all four busy waits in `queue` as plain
+/// data: it holds no thread, and spawns none, until a worker frees up. A read
+/// that times out or is cancelled while queued is removed and never runs. A
+/// read that hangs in its own `work` keeps its worker until `work` returns
+/// (a blocking call cannot be interrupted), so hung reads cost at most
+/// `maxWorkers` threads however many are started. One pool for every value
+/// type: a generic type cannot store these statics.
 enum BoundedReadPool {
+    static let maxWorkers = 4
+
+    final class Job: @unchecked Sendable {
+        let run: @Sendable () -> Void
+        init(_ run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var queue: [Job] = []
+    private nonisolated(unsafe) static var workers = 0
+
+    /// Runs `job` on a worker as soon as one is free; starts a worker thread only
+    /// while fewer than `maxWorkers` exist.
+    static func submit(_ job: Job) {
+        lock.lock()
+        queue.append(job)
+        let spawn = workers < maxWorkers
+        if spawn { workers += 1 }
+        lock.unlock()
+        if spawn { spawnWorker() }
+    }
+
+    /// Drops a queued job (timeout or cancel while queued); a no-op once it runs.
+    static func remove(_ job: Job) {
+        lock.lock()
+        queue.removeAll { $0 === job }
+        lock.unlock()
+    }
+
+    private static func spawnWorker() {
+        let t = Thread {
+            while true {
+                lock.lock()
+                if queue.isEmpty { workers -= 1; lock.unlock(); return }
+                let job = queue.removeFirst()
+                lock.unlock()
+                job.run()
+            }
+        }
+        t.name = "owlink.boundedread.work"
+        t.qualityOfService = .userInitiated
+        t.stackSize = 512 * 1024
+        t.start()
+    }
+
     #if DEBUG
-    /// Test seam: how many queued reads are parked in the slot wait right now.
+    /// Test seam: how many reads wait in the queue right now (hold no thread).
     final class Parked: @unchecked Sendable {
-        private let lock = NSLock()
-        private var n = 0
-        func add(_ d: Int) { lock.lock(); n += d; lock.unlock() }
-        var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+        var count: Int { BoundedReadPool.lock.lock(); defer { BoundedReadPool.lock.unlock() }; return BoundedReadPool.queue.count }
     }
     static let parked = Parked()
+    /// Test seam: worker threads alive right now (never more than `maxWorkers`).
+    static var liveWorkers: Int { lock.lock(); defer { lock.unlock() }; return workers }
     #endif
-    static let workQueue = DispatchQueue(label: "owlink.boundedread.work",
-                                         qos: .userInitiated, attributes: .concurrent)
-    static let slots = DispatchSemaphore(value: 4)
     /// The timeout clock. Serial and off the global pool; handlers only
     /// record the outcome and call `onGiveUp`.
     static let timerQueue = DispatchQueue(label: "owlink.boundedread.timer", qos: .utility)
@@ -34,11 +79,10 @@ enum BoundedReadPool {
 /// once, on `completionQueue`: with the value, `.failed` (the work found
 /// nothing), `.timedOut` (the limit passed first: nothing partial is
 /// delivered, even if the work finishes later) or `.cancelled`. Work runs
-/// on a private 4-slot pool. A read queued behind hung reads parks a
-/// thread only until its own deadline, then returns without taking a
-/// slot. A cancelled queued read still parks until its deadline
-/// (bounded). A read waiting for a slot that times out or is cancelled
-/// never starts. `BoundedReadPool.parked` is a DEBUG-only test seam for that wait.
+/// on `BoundedReadPool`: at most 4 dedicated threads, none from the shared
+/// GCD pool. A read queued behind busy workers holds no thread; it is
+/// removed when it times out or is cancelled and then never starts.
+/// `BoundedReadPool.parked` and `.liveWorkers` are DEBUG-only test seams.
 public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     public enum Outcome: Sendable {
         case value(Value)
@@ -55,6 +99,7 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var finished = false
     private var timer: DispatchSourceTimer?
+    private var queuedJob: BoundedReadPool.Job?
 
     /// `onGiveUp`: called when the wait is abandoned (timeout or cancel), to
     /// release the worker if it can be (`NSFileCoordinator.cancel()`).
@@ -77,20 +122,13 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
         t.setEventHandler { [self] in if finish(.timedOut) { onGiveUp() } }
         lock.lock(); timer = t; lock.unlock()
         t.resume()
-        BoundedReadPool.workQueue.async { [self] in
-            #if DEBUG
-            BoundedReadPool.parked.add(1)
-            #endif
-            let got = BoundedReadPool.slots.wait(timeout: deadline) == .success
-            #if DEBUG
-            BoundedReadPool.parked.add(-1)
-            #endif
-            guard got else { return }
-            defer { BoundedReadPool.slots.signal() }
+        let j = BoundedReadPool.Job { [self] in
             if isFinished { return }
             let v = work()
             finish(v.map { .value($0) } ?? .failed)
         }
+        lock.lock(); queuedJob = j; lock.unlock()
+        BoundedReadPool.submit(j)
     }
 
     /// The user gave up waiting.
@@ -109,8 +147,10 @@ public final class BoundedRead<Value: Sendable>: @unchecked Sendable {
         if finished { lock.unlock(); return false }
         finished = true
         let t = timer; timer = nil
+        let q = queuedJob; queuedJob = nil
         lock.unlock()
         t?.cancel()
+        if let q { BoundedReadPool.remove(q) }
         let c = completion
         completionQueue.async { c(o) }
         return true
