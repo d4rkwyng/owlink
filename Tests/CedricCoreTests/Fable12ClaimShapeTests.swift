@@ -154,6 +154,12 @@ import Testing
                 == "Proposed fix: \u{FF0D}width fonts.")
     }
 
+    /// False negative, deferred: "as" is not in glueWords, so a hyphen-joined "Fixed-as requested." stays unreworded. Astra's review named it; the list is a heuristic, and any word added later flips this pin.
+    @Test func fable12cAsRequested_PIN() {
+        #expect(OwlProposalWording.guardClaims("Fixed-as requested.", proposals: 1)
+                == "Fixed-as requested.")
+    }
+
     /// U+00AD is invisible and ICU's \b does not break at it (measured), so the verb is not matched and the line is untouched, as before the compound rule.
     @Test func fable12cSoftHyphenU00AD_PIN() {
         #expect(OwlProposalWording.guardClaims("Fixed\u{00AD}width fonts.", proposals: 1)

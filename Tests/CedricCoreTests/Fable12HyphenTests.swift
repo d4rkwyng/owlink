@@ -2,7 +2,8 @@ import Testing
 @testable import CedricCore
 
 /// A past-tense verb glued to a letter or digit by a hyphen is a compound word,
-/// not a claim that an edit already happened.
+/// not a claim that an edit already happened, unless the word after the hyphen
+/// is a function word ("Fixed-the typo"); see `Fable12ClaimShapeTests`.
 @Suite struct Fable12HyphenTests {
     /// "Fixed-width" at a sentence start is a compound adjective, so the line stays as written.
     @Test func fable12SentenceStart_FIX() {
