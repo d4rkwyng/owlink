@@ -171,4 +171,58 @@ import Testing
         #expect(OwlProposalWording.guardClaims("Fixed\u{00AD}width fonts.", proposals: 1)
                 == "Fixed\u{00AD}width fonts.")
     }
+
+    /// "per" is a function word here: "Fixed-per your request." is a claim, as it was before the compound rule (r43 regression).
+    @Test func fable12dPerRequest_FIX() {
+        #expect(OwlProposalWording.guardClaims("Fixed-per your request.", proposals: 1)
+                == "Proposed fix: -per your request.")
+    }
+
+    /// "by" after a passive claim: "has been fixed-by removing ..." is still reworded (r43 regression).
+    @Test func fable12dPassiveBy_FIX() {
+        #expect(OwlProposalWording.guardClaims("The typo has been fixed-by removing the extra comma.", proposals: 1)
+                == "The typo would be fixed (once you press Apply)-by removing the extra comma.")
+    }
+
+    /// "with", "via" and "using" join a claim to its method: reworded.
+    @Test func fable12dWithViaUsing_FIX() {
+        #expect(OwlProposalWording.guardClaims("Fixed-with a guard.", proposals: 1) == "Proposed fix: -with a guard.")
+        #expect(OwlProposalWording.guardClaims("Updated-via the helper.", proposals: 1) == "Proposed update: -via the helper.")
+        #expect(OwlProposalWording.guardClaims("Corrected-using a regex.", proposals: 1) == "Proposed correction: -using a regex.")
+    }
+
+    /// "after" and "for" join a claim to its reason: reworded.
+    @Test func fable12dAfterFor_FIX() {
+        #expect(OwlProposalWording.guardClaims("Fixed-after review.", proposals: 1) == "Proposed fix: -after review.")
+        #expect(OwlProposalWording.guardClaims("Changed-for clarity.", proposals: 1) == "Proposed change: -for clarity.")
+    }
+
+    /// First-person and passive shapes with a preposition after the hyphen are reworded too.
+    @Test func fable12dFirstPersonPreposition_FIX() {
+        #expect(OwlProposalWording.guardClaims("I fixed-per the config.", proposals: 1) == "I propose fixing-per the config.")
+        #expect(OwlProposalWording.guardClaims("The bug is now fixed-via the patch.", proposals: 1)
+                == "The bug would be fixed (once you press Apply)-via the patch.")
+    }
+
+    /// Capitalisation does not matter, and neither does U+2011 as the hyphen.
+    @Test func fable12dPrepositionCase_FIX() {
+        #expect(OwlProposalWording.guardClaims("FIXED-PER your request.", proposals: 1) == "Proposed fix: -PER your request.")
+        #expect(OwlProposalWording.guardClaims("fixed-By your request.", proposals: 1) == "Proposed fix: -By your request.")
+        #expect(OwlProposalWording.guardClaims("Changed\u{2011}per request.", proposals: 1) == "Proposed change: \u{2011}per request.")
+    }
+
+    /// "at", "in" and "on" stay compounds: "Updated-at", "Updated-on" and "Fixed-in" are field names. Accepted false negative.
+    @Test func fable12dAtInOn_PIN() {
+        #expect(OwlProposalWording.guardClaims("Updated-at is a column.", proposals: 1) == "Updated-at is a column.")
+        #expect(OwlProposalWording.guardClaims("Updated-on is a column.", proposals: 1) == "Updated-on is a column.")
+        #expect(OwlProposalWording.guardClaims("Fixed-in is a field.", proposals: 1) == "Fixed-in is a field.")
+    }
+
+    /// The prepositions are whole-word matches: longer words after the hyphen stay compounds.
+    @Test func fable12dPrepositionPrefixWords_PIN() {
+        #expect(OwlProposalWording.guardClaims("Fixed-bypass list.", proposals: 1) == "Fixed-bypass list.")
+        #expect(OwlProposalWording.guardClaims("Fixed-performance data.", proposals: 1) == "Fixed-performance data.")
+        #expect(OwlProposalWording.guardClaims("Fixed-format text.", proposals: 1) == "Fixed-format text.")
+        #expect(OwlProposalWording.guardClaims("Fixed-without help.", proposals: 1) == "Fixed-without help.")
+    }
 }
