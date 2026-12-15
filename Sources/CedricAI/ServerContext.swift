@@ -132,7 +132,8 @@ extension LocalModelClient {
             func body(_ request: URLRequest) async -> Data? {
                 guard let (data, response) = try? await fetch(request),
                       let status = (response as? HTTPURLResponse)?.statusCode,
-                      status != 408, status != 429, !(500..<600).contains(status) else {
+                      (200..<300).contains(status) || (400..<500).contains(status),
+                      status != 408, status != 429 else {
                     fallback = .error
                     return nil
                 }
@@ -242,15 +243,20 @@ public final class ServerContextCache: @unchecked Sendable {
         "\(kind.rawValue) \(client.baseURL.absoluteString) \(model)"
     }
 
-    /// What is known now (nil: nothing yet, or the server doesn't say);
-    /// refreshes in the background when stale.
+    /// Returns the cached window or nil if nothing is known yet or the
+    /// server doesn't say. Refreshes in the background when stale.
+    /// After a failed probe, returns the last known window if it is at
+    /// most 24 hours old. For older windows, the cache generates a
+    /// `.serverDefault` report using the smaller of the default load and
+    /// the last known window. The server did not send this report.
     public func current(client: LocalModelClient, model: String, kind: LocalAISettings.Backend) -> ServerContextReport? {
         lookup(Self.key(client, model, kind), client, model, kind).report
     }
 
     /// Waits up to `wait` seconds (default `probeTimeout`) for a fresh
-    /// report (the engine being made, before the first question); a probe
-    /// still running after that finishes in the background.
+    /// report. A failed probe uses the same fallback as `current`.
+    /// If the wait expires first, returns nil and the probe finishes
+    /// in the background.
     public func refresh(client: LocalModelClient, model: String, kind: LocalAISettings.Backend,
                         wait: TimeInterval? = nil) async -> ServerContextReport? {
         // The deadline counts from this call (taken before the lookup), not

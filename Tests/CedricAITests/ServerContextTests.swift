@@ -168,6 +168,13 @@ import Testing
             #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error)
             #expect(await client.contextReport(model: "m", kind: .lmStudio) == nil)
         }
+        server.json("/api/v0/models", ["data": []], status: 302)
+        #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error)
+        #expect(await client.contextProbe(model: "m", kind: .custom) == .error, "later 404s cannot clear a redirect failure")
+        for status in [401, 403] {
+            server.json("/api/v0/models", ["data": []], status: status)
+            #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .absent)
+        }
         server.json("/api/v0/models", ["data": [["id": "other"]]])
         #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .absent)
         #expect(await client.contextReport(model: "m", kind: .lmStudio) == nil)
