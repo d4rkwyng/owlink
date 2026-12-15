@@ -69,6 +69,37 @@ import Testing
         #expect(SplitEditorState.ratio(position: 10, total: 0, thickness: 1) == 0.5)
     }
 
+    @Test func narrowPanesRoundTripThroughJSON() throws {
+        let minimum = SplitEditorState.minPane
+        let thickness = 1.0
+        for total in [1600.0, 2000.0, 4096.0] {
+            let room = total - thickness
+            for position in [minimum, 70.0, room - 70.0, room - minimum] {
+                let ratio = SplitEditorState.ratio(position: position, total: total, thickness: thickness)
+                let data = try JSONEncoder().encode(SplitEditorState(ratio: ratio))
+                let saved = try JSONDecoder().decode(SplitEditorState.self, from: data)
+                let restored = SplitEditorState.dividerPosition(ratio: saved.ratio, total: total, thickness: thickness)
+                #expect(restored == position)
+            }
+        }
+    }
+
+    @Test func invalidSavedRatiosKeepBothPanesUsable() {
+        let limit = Double.greatestFiniteMagnitude
+        for ratio in [-limit, -1.0, 2.0, limit, .nan, .infinity, -.infinity] {
+            let position = SplitEditorState.dividerPosition(ratio: ratio, total: 2001, thickness: 1)
+            #expect(position >= SplitEditorState.minPane)
+            #expect(2000 - position >= SplitEditorState.minPane)
+            if !ratio.isFinite { #expect(position == 1000) }
+        }
+    }
+
+    @Test func tooLittleRoomStillHalves() {
+        for ratio in [-1.0, 2.0, Double.nan, .infinity, -.infinity] {
+            #expect(SplitEditorState.dividerPosition(ratio: ratio, total: 101, thickness: 1) == 50)
+        }
+    }
+
     @Test func sessionRoundTrip() throws {
         let split = SplitEditorState(sideBySide: true, ratio: 0.3, topLine: 412, secondFocused: true)
         let tab = SessionTab(path: "/tmp/a.swift", topLine: 7, folds: [3], split: split)
