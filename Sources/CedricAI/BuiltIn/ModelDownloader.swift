@@ -85,6 +85,8 @@ public actor ModelDownloader {
         self.configuration = config
         self.freeSpace = freeSpace
         self.observer = observer
+        // A model an older build installed is tightened at launch, with no download.
+        store.tightenExisting()
     }
 
     public func setObserver(_ observer: Observer?) { self.observer = observer }
@@ -105,7 +107,12 @@ public actor ModelDownloader {
     /// for a non-Hugging Face URL or when the disk is too full.
     public func start(_ model: BuiltInModel) throws {
         guard transfers[model.id] == nil else { return }
-        if store.isInstalled(model) { set(model.id, .installed); return }
+        if store.isInstalled(model) {
+            // Tighten files an older build left wide. prepare() is below this return.
+            store.tightenExisting()
+            set(model.id, .installed)
+            return
+        }
         guard model.url.scheme == "https", model.url.host == ModelCatalog.allowedHost else {
             throw ModelDownloadError.disallowedHost
         }
