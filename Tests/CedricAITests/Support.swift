@@ -403,10 +403,11 @@ func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable (
     // Bounded by a monotonic deadline, not an iteration count: a slow `cond` (loaded runner) used to stretch a
     // "10 s" wait to 50 s+ (flake-10-slow). One last check at the deadline, so a condition that turns true right
     // at the end still passes.
-    let deadline = ContinuousClock.now.advanced(by: .nanoseconds(Int64(seconds * 1_000_000_000)))
+    let deadline = ContinuousClock.now.advanced(by: .nanoseconds(Int64(min(max(seconds, 0), 1e9) * 1_000_000_000)))
     while ContinuousClock.now < deadline {
         if await cond() { return true }
-        try? await Task.sleep(nanoseconds: 5_000_000)
+        // A cancelled task must not spin on instantly-throwing sleeps until the deadline: stop and make the final check.
+        do { try await Task.sleep(nanoseconds: 5_000_000) } catch { break }
     }
     if await cond() { return true }
     if record { Issue.record("eventually timed out after \(Int(seconds)) s: \(await observed()) [\(fileID):\(line)]") }

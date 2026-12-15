@@ -14,7 +14,7 @@ import Testing
             return false
         }
         #expect(ok == false)
-        #expect(polls.value < 20, "0.2 s budget made \(polls.value) polls")
+        #expect(polls.value >= 1 && polls.value < 20, "0.2 s budget made \(polls.value) polls")
     }
 
     @Test func conditionTrueInsideTheBudgetPasses() async {
@@ -25,21 +25,26 @@ import Testing
     }
 
     @Test func returnsAtOnceWhenTheConditionHolds() async {
-        let start = ContinuousClock.now
-        let ok = await eventually(seconds: 5, record: false) { true }
+        let polls = Box<Int>(0)
+        let ok = await eventually(seconds: 5, record: false) { polls.mutate { $0 += 1 }; return true }
         #expect(ok)
-        #expect(start.duration(to: .now) < .seconds(1))
+        #expect(polls.value == 1)
     }
 
     @Test func aFinalCheckIsMadeAfterTheDeadline() async {
-        // The condition only holds from 100 ms on, which is exactly the budget: the last poll must still see it.
-        let start = ContinuousClock.now
+        // A zero budget never enters the loop: the one final check must still run and may succeed (no timing involved).
         let polls = Box<Int>(0)
-        let ok = await eventually(seconds: 0.1, record: false) {
-            polls.mutate { $0 += 1 }
-            return start.duration(to: .now) >= .milliseconds(100)
-        }
+        let ok = await eventually(seconds: 0, record: false) { polls.mutate { $0 += 1 }; return true }
         #expect(ok)
-        #expect(polls.value >= 2)
+        #expect(polls.value == 1)
+    }
+
+    @Test func aCancelledWaitStopsAtOnce() async {
+        let polls = Box<Int>(0)
+        let t = Task { await eventually(seconds: 30, record: false) { polls.mutate { $0 += 1 }; return false } }
+        t.cancel()
+        let ok = await t.value
+        #expect(ok == false)
+        #expect(polls.value < 50, "a cancelled 30 s wait polled \(polls.value) times")
     }
 }
