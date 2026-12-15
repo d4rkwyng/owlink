@@ -255,8 +255,7 @@ public final class ServerContextCache: @unchecked Sendable {
          },
          probe: @escaping @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextProbeResult = {
              client, model, kind in
-             let quick = LocalModelClient(baseURL: client.baseURL, timeout: ServerContextCache.probeTimeout, session: client.session)
-             return await quick.contextProbe(model: model, kind: kind)
+             await ServerContextCache.probeClient(from: client).contextProbe(model: model, kind: kind)
          }) {
         self.now = now; self.probe = probe; self.defaultWait = defaultWait
         if let waitNow {
@@ -271,6 +270,15 @@ public final class ServerContextCache: @unchecked Sendable {
             }
         }
         self.waitSleep = waitSleep
+    }
+
+    /// The client the default probe asks with: the one it was given, with only
+    /// the overall deadline set to `probeTimeout`. Not a fresh client: that
+    /// would drop the given one's resolver, deadline and request-timeout
+    /// seams (tests built on `withoutRealDeadline` got a real 3 s deadline
+    /// back, CI run 49534443363). A client without overrides is unchanged.
+    static func probeClient(from client: LocalModelClient) -> LocalModelClient {
+        client.with(timeout: probeTimeout)
     }
 
     static func key(_ client: LocalModelClient, _ model: String, _ kind: LocalAISettings.Backend) -> String {

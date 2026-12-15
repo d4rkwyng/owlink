@@ -483,6 +483,34 @@ import Testing
         }
     }
 
+    /// The default probe asks with the client it is given (its resolver, its
+    /// deadline, its request timeout), not a fresh one: a fresh client put a
+    /// real 3 s wall-clock deadline and the system resolver back into tests
+    /// built on `withoutRealDeadline` (CI run 49534443363: a stalled runner
+    /// made `anUnreadableAnswerKeepsTheKnownWindowNotTheCap` fail). The
+    /// resolver here names a public address, so the name check refuses it
+    /// and the probe is an error; a fresh client would resolve `localhost`
+    /// itself and report 8192.
+    @Test func theDefaultProbeHonoursTheClientItIsGiven() async {
+        let server = StubServer()
+        server.json("/api/v0/models", ["data": [["id": "m", "state": "loaded", "loaded_context_length": 8_192]]])
+        var client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        client.resolver = { _ in ["8.8.8.8"] }
+        let contexts = ServerContextCache(now: { 1_000 }, defaultWait: 3_600)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == nil)
+    }
+
+    /// B must not quietly lengthen the probe: a client as the app makes it
+    /// (no overrides, the usual 20 s) is asked with exactly probeTimeout.
+    @Test func theDefaultProbeUsesExactlyTheProbeTimeout() {
+        let app = LocalModelClient(baseURL: URL(string: "http://localhost:1234/v1")!, timeout: 20)
+        let probe = ServerContextCache.probeClient(from: app)
+        #expect(probe.timeout == ServerContextCache.probeTimeout)
+        #expect(ServerContextCache.probeTimeout == 3)
+        #expect(probe.baseURL == app.baseURL)
+        #expect(probe.requestTimeout == nil, "an app client's own request timeout (the deadline) is unchanged")
+    }
+
     @Test func theDefaultClockIsTheWallClockSoSleepCounts() {
         let wall = ServerContextCache.wallClock()
         #expect(abs(wall - Date().timeIntervalSince1970) < 5)
