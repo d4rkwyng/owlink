@@ -26,7 +26,14 @@ public struct SessionTab: Codable, Equatable, Sendable {
     public var fileSize: Int?
     public var fileID: DiskStamp.FileID?
     /// What the file looked like when the buffer was saved.
-    public var diskStamp: DiskStamp { DiskStamp(modified: fileModified, size: fileSize, identity: fileID) }
+    public var diskStamp: DiskStamp {
+        DiskStamp(modified: fileModified, size: fileSize, identity: fileID, changeTime: fileChangeTime, digest: fileDigest)
+    }
+    /// The stamp's change time and content digest (DiskStamp), so an edit
+    /// that put the file's date back is still seen after a relaunch; nil in
+    /// sessions saved before 0.7.5.
+    public var fileChangeTime: DiskStamp.ChangeTime?
+    public var fileDigest: Data?
     /// Bookmarked lines (0-based); nil in sessions saved before bookmarks.
     public var bookmarks: [Int]?
     /// Indentation picked for this tab (nil: the file's own or the default).
@@ -92,6 +99,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
                 encoding: TextEncoding = .utf8, lineEnding: LineEnding = .lf, language: Language? = nil,
                 selectionLocation: Int = 0, selectionLength: Int = 0, topLine: Int = 0, fileModified: Date? = nil,
                 fileSize: Int? = nil, fileID: DiskStamp.FileID? = nil,
+                fileChangeTime: DiskStamp.ChangeTime? = nil, fileDigest: Data? = nil,
                 bookmarks: [Int]? = nil, indentation: Indentation? = nil, previewDetached: Bool? = nil, previewFrame: String? = nil,
                 previewShown: Bool? = nil, previewWidth: Double? = nil, pdf: PDFTabState? = nil,
                 image: ImageTabState? = nil, office: OfficeTabState? = nil, certificate: OfficeTabState? = nil, folds: [Int]? = nil,
@@ -109,6 +117,8 @@ public struct SessionTab: Codable, Equatable, Sendable {
         self.fileModified = fileModified
         self.fileSize = fileSize
         self.fileID = fileID
+        self.fileChangeTime = fileChangeTime
+        self.fileDigest = fileDigest
         self.bookmarks = bookmarks
         self.indentation = indentation
         self.previewDetached = previewDetached

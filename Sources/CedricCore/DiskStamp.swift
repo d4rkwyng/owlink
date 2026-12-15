@@ -20,11 +20,37 @@ public struct DiskStamp: Equatable, Sendable {
     public var modified: Date?
     public var size: Int?
     public var identity: FileID?
+    /// The file's change time (ctime) to the nanosecond. Any write moves it
+    /// and no program can set it back, unlike the date; but so do a chmod,
+    /// a Finder tag, a rename and iCloud's bookkeeping. So another change
+    /// time alone never means "changed": it means the bytes must be
+    /// compared (`digest`, DiskCheck). Nil: not known (a session saved
+    /// before 0.7.5, a search result).
+    public var changeTime: ChangeTime?
+    /// The SHA-256 of the file's bytes as this tab read or wrote them; nil
+    /// when they weren't all seen.
+    public var digest: Data?
 
-    public init(modified: Date?, size: Int? = nil, identity: FileID? = nil) {
+    public struct ChangeTime: Codable, Equatable, Sendable {
+        public var sec: Int
+        public var nsec: Int
+        public init(sec: Int, nsec: Int) { self.sec = sec; self.nsec = nsec }
+        public init(_ st: stat) { self.init(sec: st.st_ctimespec.tv_sec, nsec: st.st_ctimespec.tv_nsec) }
+    }
+
+    public init(modified: Date?, size: Int? = nil, identity: FileID? = nil, changeTime: ChangeTime? = nil, digest: Data? = nil) {
         self.modified = modified
         self.size = size
         self.identity = identity
+        self.changeTime = changeTime
+        self.digest = digest
+    }
+
+    /// The same date, size and identity. The change time and the digest
+    /// don't count: they say how to check the file, not which version a
+    /// stamp names (a save's own rename moves the change time).
+    public static func == (a: DiskStamp, b: DiskStamp) -> Bool {
+        a.modified == b.modified && a.size == b.size && a.identity == b.identity
     }
 
     /// The stamp of the file `st` describes (from `stat` or `fstat`).

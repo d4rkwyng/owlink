@@ -146,8 +146,8 @@ public final class FileTail: @unchecked Sendable {
     /// read, so the file cut below them is a reset, and are reread with the
     /// first append.
     public init(url: URL, encoding: TextEncoding = .utf8, offset: UInt64, held: UInt64 = 0,
-                callbackQueue: DispatchQueue = .main, startedFrom: DiskStamp? = nil, lineEnding: LineEnding = .lf,
-                stamped: @escaping @Sendable (Event, Shown) -> Void) {
+                callbackQueue: DispatchQueue = .main, startedFrom: DiskStamp? = nil, startedHash: ContentHasher? = nil,
+                lineEnding: LineEnding = .lf, stamped: @escaping @Sendable (Event, Shown) -> Void) {
         self.url = url
         self.encoding = encoding
         self.offset = offset + held
