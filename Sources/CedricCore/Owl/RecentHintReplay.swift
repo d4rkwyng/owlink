@@ -80,7 +80,7 @@ extension RulesHintProvider {
         let hint = OwlHint(id: jsonID, kind: .fix, title: String(localized: "Looks like JSON. Format it?"),
                            detail: String(localized: "Pretty-prints it with two-space indents; key order is kept."),
                            range: all, replacement: pretty, source: source)
-        return OwlCoordinator.Replay(hint: hint, documentRange: all, expected: text, isStale: false)
+        return OwlCoordinator.Replay(hint: hint, documentRange: all, expected: text, anchor: .empty, isStale: false)
     }
 
     /// A cheap look at a text too long to check again: one line (ignoring
@@ -97,15 +97,11 @@ extension RulesHintProvider {
         return doc.rangeOfCharacter(from: .newlines, options: .literal, range: NSRange(location: start, length: end - start)).location == NSNotFound
     }
 
-    /// Whether a fix computed for `expected` at `range` can still be
-    /// applied to `text` (Fix it, Show Me): the range holds exactly those
-    /// UTF-16 units (not a canonically equivalent spelling: Swift's `==`
-    /// took "Å" for "A" + ring, and Fix it wrote the old scalar back), and
-    /// for the JSON hint, whose replacement is the whole document
-    /// formatted, the range is still the whole document (text added after
-    /// it since the bubble came had its JSON prefix formatted).
-    public static func stillApplies(_ hint: OwlHint, range: NSRange, expected: String, in text: NSString) -> Bool {
-        guard NSMaxRange(range) <= text.length, (text.substring(with: range) as NSString).isEqual(to: expected) else { return false }
+    /// Fix it and Show Me require the exact UTF-16 units and a matching anchor.
+    /// A JSON replacement must still cover the whole document.
+    public static func stillApplies(_ hint: OwlHint, range: NSRange, expected: String, in text: NSString,
+                                    anchor: OwlCoordinator.Anchor = .empty) -> Bool {
+        guard anchor.matches(range: range, expected: expected, in: text) else { return false }
         if hint.id == jsonID, range != NSRange(location: 0, length: text.length) { return false }
         return true
     }
@@ -115,7 +111,7 @@ extension RulesHintProvider {
     public static func pastJSON(closed: Bool, source: String) -> OwlCoordinator.Replay {
         OwlCoordinator.Replay(hint: OwlHint(id: jsonID, kind: .tip, title: closed ? closedJSONTitle : staleJSONTitle,
                                             detail: nil, source: source),
-                              documentRange: nil, expected: nil, isStale: true)
+                              documentRange: nil, expected: nil, anchor: .empty, isStale: true)
     }
 
     /// Whether `hint` is the past JSON hint (no question: OK and Don't

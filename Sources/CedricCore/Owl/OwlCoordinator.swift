@@ -60,6 +60,39 @@ public final class OwlCoordinator {
     /// Hints that are shown once ever (the letter easter egg).
     public static let onceEver: Set<String> = [RulesHintProvider.letterID]
 
+    /// In-memory context for replay and bubble actions, never saved, logged or sent.
+    /// Identical occurrences with identical surroundings cannot be distinguished by content.
+    public struct Anchor: Equatable, Sendable {
+        fileprivate let before: [UInt16]
+        fileprivate let after: [UInt16]
+        public static let empty = Anchor(before: [], after: [])
+
+        /// Require the exact run and, if available, one complete nonempty side.
+        /// Either side alone suffices so typing on the other side is harmless.
+        func matches(range: NSRange, expected: String, in text: NSString) -> Bool {
+            func holds(_ units: some Collection<UInt16>, at start: Int) -> Bool {
+                guard start >= 0, start <= text.length - units.count else { return false }
+                return units.enumerated().allSatisfy { text.character(at: start + $0.offset) == $0.element }
+            }
+            guard range.length == expected.utf16.count, holds(expected.utf16, at: range.location) else { return false }
+            return (before.isEmpty && after.isEmpty)
+                || (!before.isEmpty && holds(before, at: range.location - before.count))
+                || (!after.isEmpty && holds(after, at: NSMaxRange(range)))
+        }
+    }
+
+    /// Capture up to 32 UTF-16 units on each side within the provider's window.
+    /// Keep raw units because a clip can split a surrogate pair.
+    public static func capture(_ hint: OwlHint, context: OwlContext) -> (documentRange: NSRange, expected: String, anchor: Anchor)? {
+        let text = context.text as NSString
+        guard let r = hint.range, r.location >= 0, r.length >= 0, r.location <= text.length - r.length,
+              let range = documentRange(hint, context: context) else { return nil }
+        let end = NSMaxRange(r)
+        let before = (max(0, r.location - 32)..<r.location).map { text.character(at: $0) }
+        let after = (end..<min(text.length, end + 32)).map { text.character(at: $0) }
+        return (range, text.substring(with: r), Anchor(before: before, after: after))
+    }
+
     /// A hint the owl showed, kept for the popover's "Recent hints" so it
     /// can be shown again without asking any provider.
     public struct Shown: Equatable, Sendable {
@@ -69,16 +102,18 @@ public final class OwlCoordinator {
         /// The hint's range in the document when it was shown (nil: none,
         /// or no context was given).
         public let documentRange: NSRange?
-        /// The text in `documentRange` then: a replay highlights and
-        /// applies only while the document still has it there.
+        /// The text in `documentRange` when shown.
         public let expected: String?
+        public let anchor: Anchor
 
-        public init(hint: OwlHint, documentID: UUID, date: Date, documentRange: NSRange? = nil, expected: String? = nil) {
+        public init(hint: OwlHint, documentID: UUID, date: Date, documentRange: NSRange? = nil,
+                    expected: String? = nil, anchor: Anchor = .empty) {
             self.hint = hint
             self.documentID = documentID
             self.date = date
             self.documentRange = documentRange
             self.expected = expected
+            self.anchor = anchor
         }
     }
 
@@ -89,26 +124,26 @@ public final class OwlCoordinator {
         /// Where it is in the document now (nil: no range, or stale).
         public let documentRange: NSRange?
         public let expected: String?
-        /// The hint had a range, and the text there has changed (or the
-        /// document is gone): title and detail only, no highlight, no Fix it.
+        public let anchor: Anchor
+        /// The range or its surroundings no longer match, or the document
+        /// is gone. Show only the title and detail.
         public let isStale: Bool
     }
 
     /// A recent hint, again. Never asks a provider and ignores `isEligible`
     /// (it was shown, so it is in `shownKeys`), the quiet hour and snoozes:
     /// the user asked for it. `document` is the document's text now (nil:
-    /// it is closed). With the range still holding the text it had, the
-    /// hint is returned as it was (highlight, Fix it); otherwise its title
-    /// and detail alone.
+    /// it is closed). A ranged hint keeps its highlight and Fix it only
+    /// while the expected text and anchor still match.
     public static func replay(_ shown: Shown, document: NSString?) -> Replay {
         let h = shown.hint
-        guard h.range != nil else { return Replay(hint: h, documentRange: nil, expected: nil, isStale: false) }
+        guard h.range != nil else { return Replay(hint: h, documentRange: nil, expected: nil, anchor: .empty, isStale: false) }
         if let doc = document, let r = shown.documentRange, let expected = shown.expected,
-           r.location >= 0, NSMaxRange(r) <= doc.length, doc.substring(with: r) == expected {
-            return Replay(hint: h, documentRange: r, expected: expected, isStale: false)
+           shown.anchor.matches(range: r, expected: expected, in: doc) {
+            return Replay(hint: h, documentRange: r, expected: expected, anchor: shown.anchor, isStale: false)
         }
         let bare = OwlHint(id: h.id, kind: h.kind, title: h.title, detail: h.detail, source: h.source)
-        return Replay(hint: bare, documentRange: nil, expected: nil, isStale: true)
+        return Replay(hint: bare, documentRange: nil, expected: nil, anchor: .empty, isStale: true)
     }
 
     public let registry: OwlProviderRegistry
@@ -249,20 +284,13 @@ public final class OwlCoordinator {
         return !shownKeys.contains(key(hint.id, documentID))
     }
 
-    /// `context`: the one the hint's range is relative to, kept (as a
-    /// document range and the text there) so the popover can show it again.
+    /// Remember the range, text and anchor from the provider's context for replay.
     public func markShown(_ hint: OwlHint, documentID: UUID, context: OwlContext? = nil) {
         shownKeys.insert(key(hint.id, documentID))
         recent.removeAll { $0.hint.id == hint.id && $0.documentID == documentID }
-        var docRange: NSRange?, expected: String?
-        if let context, let r = hint.range {
-            let ctx = context.text as NSString
-            if r.location >= 0, NSMaxRange(r) <= ctx.length {
-                docRange = Self.documentRange(hint, context: context)
-                expected = ctx.substring(with: r)
-            }
-        }
-        recent.insert(Shown(hint: hint, documentID: documentID, date: clock(), documentRange: docRange, expected: expected), at: 0)
+        let captured = context.flatMap { Self.capture(hint, context: $0) }
+        recent.insert(Shown(hint: hint, documentID: documentID, date: clock(), documentRange: captured?.documentRange,
+                            expected: captured?.expected, anchor: captured?.anchor ?? .empty), at: 0)
         if recent.count > recentLimit { recent.removeLast(recent.count - recentLimit) }
         if Self.onceEver.contains(hint.id) { neverShowAgain(hint.id) }
     }

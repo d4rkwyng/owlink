@@ -28,6 +28,109 @@ import Testing
     static let doubled = OwlHint(id: "rules.duplicate-word", kind: .fix, title: "“the” twice", detail: "The word “the” is repeated.",
                                  range: NSRange(location: 4, length: 8), replacement: "the ", source: "rules")
 
+    private func shownRun(_ text: String, at offset: Int, length: Int = 8, textStart: Int = 0) throws -> OwlCoordinator.Shown {
+        let (c, _) = make([])
+        let ctx = OwlContext(fileName: nil, language: "plain", text: text, textStart: textStart,
+                             visibleRange: NSRange(location: 0, length: 0), selection: nil, documentID: UUID(),
+                             editGeneration: 0, isWholeDocument: textStart == 0)
+        let h = hint("run", range: NSRange(location: offset, length: length), replacement: "the ")
+        c.markShown(h, documentID: ctx.documentID, context: ctx)
+        return try #require(c.recent.first)
+    }
+
+    @Test func shiftedLineDeleted() throws {
+        let b = "B: the the end\n"
+        let shown = try shownRun("A: the the end\n" + b, at: 3)
+        let r = OwlCoordinator.replay(shown, document: b as NSString)
+        #expect(r.isStale)
+        #expect(r.documentRange == nil && r.hint.replacement == nil)
+    }
+
+    @Test func shiftedAmongSeveralRuns() throws {
+        let a = "A: the the end\n"
+        let original = a + "B: the the end\nC: the the end\n"
+        let shown = try shownRun(original, at: a.utf16.count + 3)
+        let now = ("X: the the end\n" + original) as NSString
+        #expect(OwlCoordinator.replay(shown, document: now).isStale)
+    }
+
+    @Test func shiftedAtEndWithoutNewline() throws {
+        let last = "B: the the"
+        let first = "A: the the\n"
+        let original = first + last
+        let shown = try shownRun(original, at: 3, length: 7)
+        #expect(OwlCoordinator.replay(shown, document: last as NSString).isStale)
+
+        let end = try shownRun(original, at: first.utf16.count + 3, length: 7)
+        let inserted = ("X: the the\n" + original) as NSString
+        #expect(OwlCoordinator.replay(end, document: inserted).isStale)
+    }
+
+    @Test func nearbyTypingAfter() throws {
+        let shown = try shownRun(Self.text, at: 4)
+        #expect(!OwlCoordinator.replay(shown, document: "Fix the the new bug.\n").isStale)
+    }
+
+    @Test func nearbyTypingBefore() throws {
+        let shown = try shownRun(Self.text, at: 4)
+        #expect(!OwlCoordinator.replay(shown, document: "Fix:the the bug.\n").isStale)
+    }
+
+    @Test func nearbyDocumentEdges() throws {
+        for ending in ["", "\n"] {
+            let first = "the the end" + ending
+            let start = try shownRun(first, at: 0)
+            #expect(!OwlCoordinator.replay(start, document: first as NSString).isStale)
+            let last = "Fix the the" + ending
+            let end = try shownRun(last, at: 4, length: last.utf16.count - 4)
+            #expect(!OwlCoordinator.replay(end, document: last as NSString).isStale)
+        }
+    }
+
+    @Test func nearbyWindowOffset() throws {
+        let shown = try shownRun(Self.text, at: 4, textStart: 3)
+        let r = OwlCoordinator.replay(shown, document: ("🦉 " + Self.text) as NSString)
+        #expect(!r.isStale && r.documentRange == NSRange(location: 7, length: 8))
+    }
+
+    @Test func anchoredReplayKeepsOriginalSides() throws {
+        let shown = try shownRun(Self.text, at: 4)
+        let r = OwlCoordinator.replay(shown, document: "Fix the the new bug.\n")
+        let range = try #require(r.documentRange)
+        let expected = try #require(r.expected)
+        func applies(_ text: NSString) -> Bool {
+            RulesHintProvider.stillApplies(r.hint, range: range, expected: expected, in: text, anchor: r.anchor)
+        }
+        #expect(applies("Fix the the new bug.\n"))
+        #expect(applies("Fix:the the bug.\n"))
+        #expect(!applies("Fix:the the new bug.\n"))
+        #expect(!applies("Fix the two bug.\n"))
+    }
+
+    @Test func anchoredExactUnits() throws {
+        let shown = try shownRun("ÅÅ", at: 0, length: 1)
+        let range = try #require(shown.documentRange)
+        for changed in ["\u{212B}Å", "Å\u{212B}"] {
+            let text = changed as NSString
+            #expect(OwlCoordinator.replay(shown, document: text).isStale)
+            #expect(!RulesHintProvider.stillApplies(shown.hint, range: range, expected: "Å", in: text, anchor: shown.anchor))
+        }
+    }
+
+    @Test func anchoredClippedSurrogate() throws {
+        let prefix = "the the " + String(repeating: "x", count: 31)
+        let shown = try shownRun(prefix + "😀", at: 0)
+        let range = try #require(shown.documentRange)
+        // Only the high surrogate fits. The first two faces share it.
+        func applies(_ emoji: String) -> Bool {
+            RulesHintProvider.stillApplies(shown.hint, range: range, expected: "the the ",
+                                           in: (prefix + emoji) as NSString, anchor: shown.anchor)
+        }
+        #expect(applies("😀"))
+        #expect(applies("😃"))
+        #expect(!applies("🦉"))
+    }
+
     @Test func aShownHintReplaysWithoutBeingEligibleOrAskingAgain() async throws {
         let (c, p) = make([Self.doubled])
         let doc = UUID()
