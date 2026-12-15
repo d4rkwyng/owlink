@@ -114,6 +114,28 @@ import Testing
         #expect(out.value == Data("ok".utf8))
     }
 
+    /// flake-31 review: a read cancelled before start() does nothing and is not kept alive by the
+    /// timer or the queued job.
+    @Test func cancelBeforeStartRunsNothingAndLeaksNothing_FIX31() throws {
+        let ran = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let outcome = Box("none")
+        weak var weakRead: BoundedRead<Int>?
+        do {
+            let read = BoundedRead<Int>(timeout: 30, completionQueue: DispatchQueue(label: "pool-cancel-first"),
+                                        work: { ran.signal(); return 1 },
+                                        completion: { o in if case .cancelled = o { outcome.value = "cancelled" }; done.signal() })
+            weakRead = read
+            read.cancel()
+            read.start()
+        }
+        Waits.signal(done, "the cancelled read completed")
+        #expect(outcome.value == "cancelled")
+        #expect(ran.wait(timeout: .now() + 0.3) == .timedOut, "a cancelled read ran its work")
+        Waits.poll("the cancelled read was released", timeout: 3, observed: { "alive=\(weakRead != nil)" }) { weakRead == nil }
+        #expect(weakRead == nil, "a read cancelled before start is still retained")
+    }
+
     #if DEBUG
     /// Live threads in this process named like a BoundedRead worker (mach task_threads plus the pthread name),
     /// independent of the pool's own counter and unaffected by threads other suites create in parallel.
