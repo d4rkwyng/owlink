@@ -412,6 +412,115 @@ import Testing
                       expected: fallback, env: ["CEDRIC_APP": fallback.path])
     }
 
+    // MARK: astra-893 / 894 / 898 / 901: launcher path handling
+
+    /// astra-893. /T/bin/cedric -> "via/../Real.app/Contents/Resources/cedric".
+    /// /T/bin/via is a link to the real directory /T/via, so the kernel joins
+    /// that ".." to /T, not /T/bin. A decoy bundle sits at /T/bin/Real.app, which
+    /// a logical cd of the joined text reaches. /T/Real.app/Contents/Resources is
+    /// a link to /T/payload, which holds the script. The app is /T/Real.app.
+    @Test func astra893RelativeTargetThroughADirectoryLinkThenDotDotKeepsTheBundle_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let payload = try installScript(base.appendingPathComponent("payload"))
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: base.appendingPathComponent("via"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("via").path,
+                                  withDestinationPath: base.appendingPathComponent("via").path)
+        try fm.createDirectory(at: bin.appendingPathComponent("Real.app/Contents/Resources"),
+                               withIntermediateDirectories: true)
+        try fm.createDirectory(at: base.appendingPathComponent("Real.app/Contents"),
+                               withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("Real.app/Contents/Resources").path,
+                                  withDestinationPath: base.appendingPathComponent("payload").path)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: "via/../Real.app/Contents/Resources/cedric")
+        try #require(fm.fileExists(atPath: payload.path))
+        try #require(fm.fileExists(atPath: bin.appendingPathComponent("cedric").path),
+                     "the link does not reach the script")
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("Real.app"), cwd: base)
+    }
+
+    /// astra-894. $0 is /T/bin<newline>/cedric, a link to the relative
+    /// Good.app/Contents/Resources/cedric. Plain /T/bin does not exist.
+    @Test func astra894NewlineNamedDirWithRelativeTargetFindsTheApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let binNL = base.path + "/bin\n"
+        try fm.createDirectory(atPath: binNL, withIntermediateDirectories: true)
+        _ = try installScript(URL(fileURLWithPath: binNL + "/Good.app/Contents/Resources"))
+        try fm.createSymbolicLink(atPath: binNL + "/cedric",
+                                  withDestinationPath: "Good.app/Contents/Resources/cedric")
+        try #require(fm.fileExists(atPath: base.path + "/bin") == false)
+        try expectApp(launching: URL(fileURLWithPath: binNL + "/cedric"), base: base,
+                      expected: URL(fileURLWithPath: binNL + "/Good.app"),
+                      cwd: URL(fileURLWithPath: binNL, isDirectory: true))
+    }
+
+    /// astra-894 with a decoy: plain /T/bin exists and holds a Good.app of its
+    /// own. The launcher must not pick that one.
+    @Test func astra894NewlineNamedDirNeverPicksTheStrippedNameDecoy_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let binNL = base.path + "/bin\n"
+        try fm.createDirectory(atPath: binNL, withIntermediateDirectories: true)
+        _ = try installScript(URL(fileURLWithPath: binNL + "/Good.app/Contents/Resources"))
+        try fm.createSymbolicLink(atPath: binNL + "/cedric",
+                                  withDestinationPath: "Good.app/Contents/Resources/cedric")
+        try fm.createDirectory(at: base.appendingPathComponent("bin/Good.app/Contents/Resources"),
+                               withIntermediateDirectories: true)
+        try expectApp(launching: URL(fileURLWithPath: binNL + "/cedric"), base: base,
+                      expected: URL(fileURLWithPath: binNL + "/Good.app"),
+                      cwd: URL(fileURLWithPath: binNL, isDirectory: true))
+    }
+
+    /// astra-898. $0 = /base/via/cedric; via -> "deep/bin<newline>". In it,
+    /// cedric -> "../Real.app/Contents/Resources/cedric". deep/Real.app/Contents/
+    /// Resources is a link to /base/payload, which holds the script. A plain,
+    /// empty deep/bin exists. The app is deep/Real.app.
+    @Test func astra898NewlineNamedLinkDirWithDotDotTargetFindsTheApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        _ = try installScript(base.appendingPathComponent("payload"))
+        let deep = base.appendingPathComponent("deep")
+        try fm.createDirectory(atPath: deep.path + "/bin\n", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: deep.path + "/bin", withIntermediateDirectories: true)
+        try fm.createDirectory(at: deep.appendingPathComponent("Real.app/Contents"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: deep.path + "/Real.app/Contents/Resources",
+                                  withDestinationPath: base.appendingPathComponent("payload").path)
+        try fm.createSymbolicLink(atPath: deep.path + "/bin\n/cedric",
+                                  withDestinationPath: "../Real.app/Contents/Resources/cedric")
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("via").path,
+                                  withDestinationPath: "deep/bin\n")
+        let via = try fm.destinationOfSymbolicLink(atPath: base.appendingPathComponent("via").path)
+        try #require(via == "deep/bin\n", "link target lost its trailing newline: \(via.debugDescription)")
+        try expectApp(launching: base.appendingPathComponent("via/cedric"), base: base,
+                      expected: deep.appendingPathComponent("Real.app"))
+    }
+
+    /// astra-901. $0 = /T/bin<newline>/cedric -> "tool", a standalone script
+    /// outside any bundle. Plain /T/bin is a link to Bad.app/Contents/Resources.
+    /// A stripped directory name would open Bad.app; CEDRIC_APP is right.
+    @Test func astra901NewlineNamedDirOfDollarZeroNeverOpensTheStrippedNameApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let binNL = base.path + "/bin\n"
+        try fm.createDirectory(atPath: binNL, withIntermediateDirectories: true)
+        let installed = try installScript(URL(fileURLWithPath: binNL))
+        try fm.moveItem(atPath: installed.path, toPath: binNL + "/tool")
+        try fm.createSymbolicLink(atPath: binNL + "/cedric", withDestinationPath: "tool")
+        try fm.createDirectory(at: base.appendingPathComponent("Bad.app/Contents/Resources"),
+                               withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("bin").path,
+                                  withDestinationPath: "Bad.app/Contents/Resources")
+        let fallback = base.appendingPathComponent("Fallback.app")
+        try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+        try expectApp(launching: URL(fileURLWithPath: binNL + "/cedric"), base: base,
+                      expected: fallback, env: ["CEDRIC_APP": fallback.path])
+    }
+
     func makeBase() throws -> URL {
         let base = fm.temporaryDirectory.appendingPathComponent("cedric-astra370-\(UUID().uuidString)")
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
