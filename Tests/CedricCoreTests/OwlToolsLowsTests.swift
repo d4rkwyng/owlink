@@ -41,4 +41,36 @@ import Testing
         let r = OwlTools.run(call("get_lines", ["start": .number(1), "end": .number(2)]), on: doc)
         #expect(r.lines == 1...2 && r.rows == IndexSet(integersIn: 1...2))
     }
+
+    // MARK: fable-16 and sonnet-03 (one fix: propose_edit reads line endings as LF, and a bare line break is a change)
+
+    private func anchored(_ text: String, find: String, replace: String) -> Result<OwlEditProposal, OwlEditProposal.Refusal> {
+        OwlEditProposal.anchored(find: find, replace: replace, in: snap(text))
+    }
+
+    @Test func aFindCopiedWithCRLFIsFound() throws {
+        let p = try anchored("one\ntwo\nthree\n", find: "one\r\ntwo", replace: "one\r\nTWO").get()
+        #expect(p.original == "one\ntwo" && p.replacement == "one\nTWO")
+        #expect(p.range == NSRange(location: 0, length: 7))
+    }
+
+    @Test func aReplacementNeverCarriesACROrCRLFIntoTheDocument() throws {
+        let crlf = try anchored("one\ntwo\n", find: "two", replace: "x\r\ny\r\nz").get()
+        #expect(crlf.replacement == "x\ny\nz")
+        let cr = try anchored("one\ntwo\n", find: "two", replace: "x\ry").get()
+        #expect(cr.replacement == "x\ny")
+        // The text a CR-bearing document really holds is still found as written.
+        let literal = try anchored("a\rb\n", find: "a\rb", replace: "a\rB").get()
+        #expect(literal.original == "a\rb" && literal.replacement == "a\rB")
+    }
+
+    @Test func aNewlineAddedToAnUnchangedFindIsALineBreakAfterIt() throws {
+        let p = try anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Notes\n").get()
+        #expect(p.original == "# Notes" && p.replacement == "# Notes\n")
+        // A changed replacement still loses a trailing newline the model added, and a true no-op is still refused.
+        let changed = try anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Garden\n").get()
+        #expect(changed.replacement == "# Garden")
+        if case .failure(let why) = anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Notes") { #expect(why == .noChange) }
+        else { Issue.record("an identical replacement was accepted") }
+    }
 }

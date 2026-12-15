@@ -649,11 +649,17 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     fileprivate static func anchored(find: String, replace: String, reason: String,
                                      in s: OwlDocumentSnapshot, findLimit: Int) -> Result<OwlEditProposal, Refusal> {
+        // The document's text holds only LF (a file's CRLF or CR is read as LF and written back on save), so a find the
+        // model copied with CRLF is found, and a replacement never carries a CR into the file (fable-16, sonnet-03).
+        let (rawFind, rawReplace) = (find, replace)
+        let find = lineFeeds(find), replace = lineFeeds(replace)
         guard !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.empty) }
         guard (find as NSString).length <= findLimit, (replace as NSString).length <= OwlTools.maxReplaceLength
         else { return .failure(.tooLong) }
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
+        // Text that really holds a CR (not read as LF) is still found as the model wrote it.
+        if rawFind != find { tries.append((rawFind, rawReplace)) }
         let bare = OwlTools.stripLineNumbers(find)
         if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace))) }
         for t in tries where t.find.hasSuffix("\n") && t.find.count > 1 {
@@ -665,7 +671,12 @@ public struct OwlEditProposal: Sendable, Equatable {
             if hits.count > 1 { ambiguous = true; continue }
             guard let r = hits.first else { continue }
             var replacement = t.replace
-            if replacement.hasSuffix("\n"), !t.find.hasSuffix("\n") { replacement.removeLast() }
+            if replacement.hasSuffix("\n"), !t.find.hasSuffix("\n") {
+                // A trailing newline the model adds to a changed replacement is dropped. One added to an otherwise
+                // unchanged find is the request for a line break after it, and stays (fable-16).
+                let stripped = String(replacement.dropLast())
+                if stripped != t.find { replacement = stripped }
+            }
             guard replacement != t.find else { return .failure(.noChange) }
             let first = s.lineNumber(at: r.location)
             let last = s.lineNumber(at: max(r.location, NSMaxRange(r) - 1))
@@ -677,6 +688,12 @@ public struct OwlEditProposal: Sendable, Equatable {
             return .success(p)
         }
         return .failure(ambiguous ? .notUnique : .notFound)
+    }
+
+    /// `text` with every CRLF and lone CR read as LF.
+    static func lineFeeds(_ text: String) -> String {
+        guard text.utf8.contains(13) else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
     /// Where `needle` occurs in `text` (overlapping matches count), at most
