@@ -283,6 +283,23 @@ import Vision
     }
 
     #if canImport(Vision)
+    private final class ImageBox: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    /// `PDFTextExtraction.recognise` blocks (Vision waits on a semaphore); an
+    /// async test must never call it on the cooperative pool, where a 3-thread
+    /// CI runner deadlocks (#227). Production runs it on its own queue; so do these.
+    private func recogniseOffPool(_ image: CGImage, perform: @escaping PDFTextExtraction.VisionPerform) async throws -> String {
+        let box = ImageBox(image)
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result { try PDFTextExtraction.recognise(box.image, perform: perform) })
+            }
+        }
+    }
+
     /// flake-pdf-01: on geonosis under load the Neural Engine run fails
     /// (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
     /// failed", 10) and the immediate retry went back to the same engine.
@@ -293,7 +310,7 @@ import Vision
         let page = try #require(PDFDocument(url: url)?.page(at: 0))
         let image = try #require(PDFTextExtraction.render(page))
         let modes = Locked<[Bool]>([])
-        let text = try PDFTextExtraction.recognise(image, perform: { request, img, cpuOnly in
+        let text = try await recogniseOffPool(image, perform: { request, img, cpuOnly in
             modes.set(modes.value + [cpuOnly])
             if !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
             try PDFTextExtraction.performVision(request, img, cpuOnly)
@@ -331,8 +348,8 @@ import Vision
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let page = try #require(PDFDocument(url: url)?.page(at: 0))
         let image = try #require(PDFTextExtraction.render(page))
-        #expect(throws: VisionBoom.self) {
-            _ = try PDFTextExtraction.recognise(image, perform: { _, _, _ in throw VisionBoom() })
+        await #expect(throws: VisionBoom.self) {
+            _ = try await recogniseOffPool(image, perform: { _, _, _ in throw VisionBoom() })
         }
     }
 
@@ -342,7 +359,7 @@ import Vision
         let page = try #require(PDFDocument(url: url)?.page(at: 0))
         let image = try #require(PDFTextExtraction.render(page))
         let modes = Locked<[Bool]>([])
-        _ = try PDFTextExtraction.recognise(image, perform: { request, img, cpuOnly in
+        _ = try await recogniseOffPool(image, perform: { request, img, cpuOnly in
             modes.set(modes.value + [cpuOnly]); try PDFTextExtraction.performVision(request, img, cpuOnly)
         })
         #expect(modes.value == [false])
