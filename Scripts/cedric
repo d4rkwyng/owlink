@@ -24,17 +24,59 @@ set -euo pipefail
 # redirect cd or write a path into this result.
 here=$(
     unset CDPATH
+    # Directory of one path. Logical when it is the same directory the kernel
+    # opened, so a symlinked Resources stays on that path; otherwise physical.
+    # If that choice is not a bundle's Resources and the other one is, use it.
+    _resdir() {
+        local d log phy pick alt
+        d=$(dirname "$1")
+        log=$(cd "$d" 2>/dev/null && pwd) || log=
+        if [ -n "$log" ] && [ "$log" -ef "$d" ]; then
+            pick=$log
+            phy=$(cd -P "$d" 2>/dev/null && pwd) || phy=
+            alt=$phy
+        else
+            phy=$(cd -P "$d" && pwd) || exit 1
+            pick=$phy
+            alt=$log
+        fi
+        case "$pick" in
+            (*.app/Contents/Resources) ;;
+            (*) case "$alt" in
+                    (*.app/Contents/Resources) pick=$alt ;;
+                esac ;;
+        esac
+        printf '%s\n' "$pick"
+    }
     _p=$0
-    while [ -L "$_p" ]; do
+    _seen=
+    _hops=0
+    # Follow every symlink, joining a relative target as text. Remember the
+    # last bundle Resources seen, including the directory of $0. Stop after
+    # 40 hops, past macOS's 32-link limit: a target name ending in a newline
+    # would otherwise repeat forever, because command substitution strips it.
+    # A missing readlink keeps the path so far.
+    while :; do
+        _d=$(_resdir "$_p") || exit 1
+        case "$_d" in
+            (*.app/Contents/Resources) _seen=$_d ;;
+        esac
+        [ -L "$_p" ] || break
+        _hops=$((_hops + 1))
+        [ "$_hops" -le 40 ] || break
         _t=$(readlink "$_p") || break
-        case "$_t" in (/*) ;; (*) _t=$(dirname "$_p")/$_t ;; esac
+        case "$_t" in
+            (/*) ;;
+            (*) _t=$(dirname "$_p")/$_t ;;
+        esac
         _p=$_t
     done
-    _d=$(dirname "$_p")
-    # Keep the path as written (a bundle may hold a symlinked Resources), unless
-    # bash's textual ".." would land somewhere else than the kernel does.
-    _l=$(cd "$_d" 2>/dev/null && pwd) && [ "$_l/${_p##*/}" -ef "$_p" ] || _l=$(cd -P "$_d" && pwd) || exit 1
-    printf '%s\n' "$_l"
+    # The final directory when it is a bundle Resources (it was stored last),
+    # else the last one remembered, else the final directory.
+    if [ -n "$_seen" ]; then
+        _d=$_seen
+    fi
+    printf '%s\n' "$_d"
 )
 case "$here" in
     *.app/Contents/Resources) TARGET=(-a "${here%/Contents/Resources}") ;;
