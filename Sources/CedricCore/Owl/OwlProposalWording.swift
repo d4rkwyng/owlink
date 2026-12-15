@@ -43,16 +43,21 @@ public enum OwlProposalWording {
     /// Where a sentence (or a list item) starts.
     private static let lead = #"(^|[.!?]\s+|\n[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?)"#
 
-    private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|as|please|now|also|just|i|we|you|they|he|she|them|us|me"
+    private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|as|per|by|with|via|using|after|for|please|now|also|just|i|we|you|they|he|she|them|us|me"
     private static let compound = #"(?![\x{002D}\x{2011}](?!(?:\#(glueWords))\b)[\p{L}\p{Nd}])"#
 
     /// A verb, then "-" (U+002D) or U+2011, then a letter or digit is a
     /// compound word and stays as written, unless the word after the hyphen
     /// is a function word (`glueWords`). That shape is a claim and is
-    /// reworded. False negative: a hyphen before a content word stays
-    /// unreworded ("Updated-docs", "Fixed-typo", "Fixed-3 typos"). False
-    /// positive: a compound whose second part is a function word is
-    /// reworded ("Replaced-all").
+    /// reworded: articles and pronouns ("Fixed-the typo"), and the
+    /// prepositions that join a claim to its method or reason ("Fixed-per
+    /// your request", "has been fixed-by removing", "Updated-via", "-with",
+    /// "-using", "-after", "-for"). "at", "in" and "on" are deliberately not
+    /// glue: "Updated-at", "Updated-on" and "Fixed-in" are field names.
+    /// Known false negatives: a hyphen before a content word or digit stays
+    /// unreworded ("Updated-docs", "Fixed-typo", "Fixed-3 typos"), as do
+    /// the "-at/-in/-on" forms. Known false positive: a compound whose
+    /// second part is a glue word is reworded ("Replaced-all", "Fixed-for-all").
     private static let bare = try! NSRegularExpression(
         pattern: lead + #"(\#(pastAlternation))\#(compound)\b:?[ \t]*"#, options: [.caseInsensitive])
     /// "I fixed", "I've changed", "I have updated", "I just corrected".
