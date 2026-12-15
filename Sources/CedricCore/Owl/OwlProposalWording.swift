@@ -43,17 +43,19 @@ public enum OwlProposalWording {
     /// Where a sentence (or a list item) starts.
     private static let lead = #"(^|[.!?]\s+|\n[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?)"#
 
-    /// "Fixed X", "Changed line N" at a sentence start.
+    /// "Fixed X", "Changed line N" at a sentence start. A "-" (U+002D) or
+    /// U+2011 and then a letter or digit ("fixed-width") is a compound word,
+    /// not a claim; the lookahead after the verb is what keeps it out.
     private static let bare = try! NSRegularExpression(
-        pattern: lead + #"(\#(pastAlternation))\b:?[ \t]*"#, options: [.caseInsensitive])
+        pattern: lead + #"(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b:?[ \t]*"#, options: [.caseInsensitive])
     /// "I fixed", "I've changed", "I have updated", "I just corrected".
     private static let firstPerson = try! NSRegularExpression(
-        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))\b"#,
+        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b"#,
         options: [.caseInsensitive])
     /// "has been fixed", "is now corrected" (not "was changed": that may be
     /// the file's history, not this answer's edit).
     private static let passive = try! NSRegularExpression(
-        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))\b"#,
+        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))(?![\x{002D}\x{2011}][\p{L}\p{Nd}])\b"#,
         options: [.caseInsensitive])
 
     /// `answer` with claims of a finished edit reworded as proposals.
