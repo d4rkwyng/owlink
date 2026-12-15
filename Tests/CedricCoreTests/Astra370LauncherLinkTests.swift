@@ -17,7 +17,8 @@ import Testing
         try fm.createDirectory(at: bin, withIntermediateDirectories: true)
         try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
                                   withDestinationPath: "../lib/Owlink.app/Contents/Resources/cedric")
-        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("lib/Owlink.app"))
     }
 
     /// Link, then a link in another folder, then the script. One folder name has a space.
@@ -33,7 +34,8 @@ import Testing
                                   withDestinationPath: "../lib/Owlink.app/Contents/Resources/cedric")
         try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
                                   withDestinationPath: "../other folder/cedric")
-        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("lib/Owlink.app"))
     }
 
     /// The folder that holds the relative link is reached through a directory
@@ -61,9 +63,8 @@ import Testing
         let physicalPwd = try pwdAfterCD("-P", path: logical)
         try #require(physicalPwd.contains("/deep/nest/lib/Owlink.app/"), "a physical cd missed the real app: \(physicalPwd)")
 
-        let lines = try expectApp(launching: base.appendingPathComponent("via/cedric"), base: base)
-        #expect(lines.dropFirst().first?.hasSuffix("/deep/nest/lib/Owlink.app") == true,
-                "stdout selected the decoy: \(lines)")
+        try expectApp(launching: base.appendingPathComponent("via/cedric"), base: base,
+                      expected: nest.appendingPathComponent("lib/Owlink.app"))
     }
 
     /// An absolute symlink already names the script.
@@ -75,7 +76,8 @@ import Testing
         try fm.createDirectory(at: bin, withIntermediateDirectories: true)
         try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
                                   withDestinationPath: script.path)
-        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("lib/Owlink.app"))
     }
 
     /// The script's own path, not a symlink.
@@ -83,7 +85,50 @@ import Testing
         let base = try makeBase()
         defer { try? fm.removeItem(at: base) }
         let script = try installScript(base.appendingPathComponent("lib/Owlink.app/Contents/Resources"))
-        try expectApp(launching: script, base: base)
+        try expectApp(launching: script, base: base,
+                      expected: base.appendingPathComponent("lib/Owlink.app"))
+    }
+
+    /// `$0` is the relative string `bin/cedric`, and CDPATH names a decoy tree.
+    /// Bash searches CDPATH for `bin/../lib/...` before the working directory,
+    /// so that decoy app wins unless the script unsets CDPATH.
+    @Test func astra370RelativeInvocationWithCDPATH_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        _ = try installScript(base.appendingPathComponent("lib/Owlink.app/Contents/Resources"))
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: "../lib/Owlink.app/Contents/Resources/cedric")
+        let decoy = base.appendingPathComponent("decoy")
+        try fm.createDirectory(at: decoy.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: decoy.appendingPathComponent("lib/Owlink.app/Contents/Resources"), withIntermediateDirectories: true)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("lib/Owlink.app"),
+                      cwd: base, argument: "bin/cedric", cdpath: decoy.path)
+    }
+
+    /// Dev.app/Contents/Resources is a directory symlink to the folder that
+    /// holds the script. An absolute link points at that script. The unresolved
+    /// app path must end in "/Dev.app" (resolving symlinks would not change
+    /// Dev.app itself).
+    @Test func astra370SymlinkedResourcesKeepsTheBundle_GUARD() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let payload = base.appendingPathComponent("payload")
+        _ = try installScript(payload)
+        let contents = base.appendingPathComponent("Dev.app/Contents")
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        let resources = contents.appendingPathComponent("Resources")
+        try fm.createSymbolicLink(atPath: resources.path, withDestinationPath: payload.path)
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: resources.appendingPathComponent("cedric").path)
+        let lines = try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                                  expected: base.appendingPathComponent("Dev.app"))
+        #expect(lines.dropFirst().first?.hasSuffix("/Dev.app") == true,
+                "unresolved app path lost Dev.app: \(lines)")
     }
 
     func makeBase() throws -> URL {
@@ -118,24 +163,33 @@ import Testing
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Runs the copied launcher with no arguments. A fake `open` is first on PATH.
+    /// Runs the copied launcher with no arguments. PATH is only the fake bin
+    /// (`open`, plus `dirname` and `readlink` linked at the system tools), so a
+    /// broken `open` cannot fall through to `/usr/bin/open`. The second output
+    /// line, resolved, must be `expected` resolved the same way. `argument`,
+    /// when set, is the relative `$0`; otherwise `$0` is `launching`'s path.
     @discardableResult
-    func expectApp(launching launcher: URL, base: URL) throws -> [String] {
+    func expectApp(launching launcher: URL, base: URL, expected: URL,
+                   cwd: URL? = nil, argument: String? = nil, cdpath: String? = nil) throws -> [String] {
         let fakeBin = base.appendingPathComponent("fake-open")
         let fakeOpen = fakeBin.appendingPathComponent("open")
         try fm.createDirectory(at: fakeBin, withIntermediateDirectories: true)
         try "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n"
             .write(to: fakeOpen, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: fakeOpen.path)
+        try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("dirname").path,
+                                  withDestinationPath: "/usr/bin/dirname")
+        try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("readlink").path,
+                                  withDestinationPath: "/usr/bin/readlink")
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [launcher.path]
-        p.currentDirectoryURL = URL(fileURLWithPath: "/")
+        p.arguments = [argument ?? launcher.path]
+        p.currentDirectoryURL = cwd ?? URL(fileURLWithPath: "/")
         p.environment = [
             "HOME": base.appendingPathComponent("home").path,
-            "PATH": fakeBin.path + ":/usr/bin:/bin:/usr/sbin:/sbin",
-            "CDPATH": base.path,
+            "PATH": fakeBin.path,
+            "CDPATH": cdpath ?? base.path,
         ]
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
@@ -149,7 +203,10 @@ import Testing
         #expect(p.terminationStatus == 0, "the launcher exited \(p.terminationStatus), stdout: \(text)")
         #expect(lines.count == 2, "stdout: \(text)")
         #expect(lines.first == "-a", "stdout: \(text)")
-        #expect(lines.dropFirst().first?.hasSuffix("/lib/Owlink.app") == true, "stdout: \(text)")
+        let appLine = try #require(lines.dropFirst().first, "stdout: \(text)")
+        let reported = URL(fileURLWithPath: appLine).resolvingSymlinksInPath()
+        let wanted = expected.resolvingSymlinksInPath()
+        #expect(reported == wanted, "app \(reported.path) != \(wanted.path); stdout: \(text)")
         return lines
     }
 }
