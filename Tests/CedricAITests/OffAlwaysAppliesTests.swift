@@ -61,10 +61,8 @@ import CedricCore
         func edit() async {
             await bridge.contextChanged(context(gen: 1))
             let clock = self.clock
-            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
-            _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
-            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // Positive signals, one clock step at a time (see advanceTheEditToSettled): never a fixed sleep.
+            await advanceTheEditToSettled(bridge, clock: clock)
         }
 
         /// `edit()` for a test that asserts NOTHING was sent. It first waits (recorded, bounded) until the
@@ -117,6 +115,25 @@ import CedricCore
         await rig.edit()
         let sent = await eventually(seconds: 30, observed: { "posts \(await rig.posts)" }) { await rig.posts >= 1 }
         #expect(sent, "automatic checks on, valid saved address: the edit must reach the server")
+    }
+
+    /// flake-30 / flake-consent-01 / flake-offalways-01: the rig's clock must not move while the request is in flight.
+    /// A slow answer (2 s real time, as on a loaded runner) used to be cut off by the request's own 30 s timeout
+    /// sleeper, which the old `edit()` fired by advancing the fake clock 3 x 100 s after 60 ms pauses. The request must
+    /// run to its end: `.delivered`, never `.timedOut`.
+    @Test(.timeLimit(.minutes(2))) func aSlowRequestIsNotTimedOutByTheRigsClock_FIX() async {
+        let rig = Rig()
+        rig.server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#), delay: 2)
+        await rig.start()
+        await rig.edit()
+        let bridge = rig.bridge
+        let recorded = await eventually(seconds: 30, observed: { "the check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck != nil }
+        }
+        #expect(recorded)
+        #expect(rig.bridge.lastCheck?.outcome == .delivered(count: 0),
+                "the slow request must run to its end on the test clock, got \(String(describing: rig.bridge.lastCheck?.outcome))")
+        #expect(rig.posts == 1, "posts \(rig.posts)")
     }
 
     /// FIX: Check automatically turned off with an unparsable address typed in.
