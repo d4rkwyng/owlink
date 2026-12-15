@@ -30,8 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
-      - name: Job-start marker (crash reports older than this are not collected)
-        run: touch "$RUNNER_TEMP/job-start"
+      - name: Job-start marker and names of the crash reports that already exist
+        run: |
+          touch "$RUNNER_TEMP/job-start"
+          Scripts/ci-collect-crash-reports.sh --list-names "$RUNNER_TEMP/job-start.names" || true
 
       - name: Workflow lint (no comment inside a continued command)
         run: python3 Scripts/workflow-lint.py
@@ -93,7 +95,7 @@ jobs:
         run: |
           # ReportCrash writes the report seconds after the process dies: wait for it
           # (up to 60 s, stops 5 s after the last new one). Always exits 0.
-          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" || true
+          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" --known "$RUNNER_TEMP/job-start.names" || true
           ls -la crash-reports
 
       - name: Upload test log and crash reports
@@ -120,8 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
 
-      - name: Job-start marker (crash reports older than this are not collected)
-        run: touch "$RUNNER_TEMP/job-start"
+      - name: Job-start marker and names of the crash reports that already exist
+        run: |
+          touch "$RUNNER_TEMP/job-start"
+          Scripts/ci-collect-crash-reports.sh --list-names "$RUNNER_TEMP/job-start.names" || true
 
       - name: Toolchain
         run: swift --version && sw_vers && xcode-select -p && echo "macOS SDK $(xcrun --show-sdk-version) (Apple Intelligence engine needs 26+)"
@@ -166,7 +170,7 @@ jobs:
         run: |
           # ReportCrash writes the report seconds after the process dies: wait for it
           # (up to 60 s, stops 5 s after the last new one). Always exits 0.
-          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" || true
+          Scripts/ci-collect-crash-reports.sh crash-reports --wait 60 --since "$RUNNER_TEMP/job-start" --known "$RUNNER_TEMP/job-start.names" || true
           ls -la crash-reports
 
       - name: Upload test log and crash reports

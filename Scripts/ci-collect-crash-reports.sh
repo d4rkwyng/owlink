@@ -12,6 +12,13 @@
 #
 # --since  marker file (the job-start marker); falls back to Package.swift when
 #          missing. With neither, nothing is filtered by age (a warning says so).
+# --known  file of report basenames (one per line) that existed at job start. Only a
+#          report NOT in it starts the settle window (a pre-existing report whose mtime
+#          ReportCrash bumped must not end the wait before the real one is written).
+#          Every report newer than the marker is still copied. Without it: unchanged.
+# --list-names <file>
+#          instead of collecting: write the basenames of every report in the scanned
+#          dirs (and Retired/) to <file>, then exit 0. The job-start step uses this.
 # Env      CRASH_DIRS  colon-separated directories to scan (default: the user and
 #                      system DiagnosticReports); each one's Retired/ is scanned too.
 #          POLL_SECS, SETTLE_SECS  (tests shorten these)
@@ -21,10 +28,14 @@
 dest=""
 wait_secs=60
 since=""
+known=""
+names_out=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --wait) wait_secs="${2:-}"; shift 2 || break ;;
         --since) since="${2:-}"; shift 2 || break ;;
+        --known) known="${2:-}"; shift 2 || break ;;
+        --list-names) names_out="${2:-}"; shift 2 || break ;;
         -*) echo "ci-collect-crash-reports: unknown option $1 (ignored)" >&2; shift ;;
         *) if [ -z "$dest" ]; then dest="$1"; fi; shift ;;
     esac
@@ -33,6 +44,22 @@ case "$wait_secs" in ''|*[!0-9]*) echo "ci-collect-crash-reports: bad --wait, us
 poll="${POLL_SECS:-2}"; settle="${SETTLE_SECS:-5}"
 case "$poll" in ''|*[!0-9]*|0) poll=2 ;; esac
 case "$settle" in ''|*[!0-9]*) settle=5 ;; esac
+dirs="${CRASH_DIRS:-$HOME/Library/Logs/DiagnosticReports:/Library/Logs/DiagnosticReports}"
+if [ -n "$names_out" ]; then
+    : > "$names_out" 2>/dev/null || { echo "ci-collect-crash-reports: cannot write $names_out"; exit 0; }
+    oldifs="$IFS"; IFS=:
+    for d in $dirs; do
+        IFS="$oldifs"
+        for sub in "$d" "$d/Retired"; do
+            [ -d "$sub" ] || continue
+            find "$sub" -maxdepth 1 -type f \( -name '*.ips' -o -name '*.crash' \) -exec basename {} \; 2>/dev/null >> "$names_out"
+        done
+        IFS=:
+    done
+    IFS="$oldifs"
+    echo "ci-collect-crash-reports: $(wc -l < "$names_out" | tr -d ' ') existing report name(s) recorded in $names_out"
+    exit 0
+fi
 if [ -z "$dest" ]; then echo "ci-collect-crash-reports: usage: <dest> [--wait SECS] [--since FILE]" >&2; exit 0; fi
 mkdir -p "$dest" 2>/dev/null || { echo "ci-collect-crash-reports: cannot create $dest"; exit 0; }
 
@@ -67,7 +94,15 @@ scan() { # fills $list with NUL-separated paths of matching files; prints the co
         IFS=:
     done
     IFS="$oldifs"
-    tr -cd '\0' < "$list" | wc -c | tr -d ' '
+    if [ -z "$known" ]; then
+        tr -cd '\0' < "$list" | wc -c | tr -d ' '
+    else # only reports whose name was not there at job start count as "found"
+        local f fresh=0
+        while IFS= read -r -d '' f; do
+            grep -qxF -- "$(basename "$f")" "$known" 2>/dev/null || fresh=$((fresh + 1))
+        done < "$list"
+        echo "$fresh"
+    fi
 }
 
 start=$SECONDS
@@ -86,7 +121,7 @@ while :; do
     count="$new"
 done
 
-if [ "$count" -eq 0 ]; then
+if [ ! -s "$list" ]; then
     echo "ci-collect-crash-reports: no crash report appeared in $((SECONDS - start)) s (dirs: $dirs)"
     exit 0
 fi

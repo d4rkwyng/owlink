@@ -71,6 +71,27 @@ run --wait 30 --since "$marker"
 { [ "$rc" = 0 ] && [ -f "$dest/now.ips" ] && [ "$secs" -ge 2 ] && [ "$secs" -lt 10 ]; } && r=ok || r="rc=$rc secs=$secs"
 check "an existing report settles after SETTLE_SECS, well under --wait 30" "$r"
 
+# g: a known (pre-existing) report with a bumped mtime must not end the wait; the real one 4 s later is copied
+fixture g
+echo old > "$d/old-known.ips"; touch -t 202001010000 "$d/old-known.ips"
+CRASH_DIRS="$d" "$collect" --list-names "$tmp/g/names" >/dev/null 2>&1
+touch "$d/old-known.ips"   # ReportCrash bumps the old report's mtime after the marker
+( sleep 4; echo real > "$d/real.ips" ) &
+bg=$!
+run --wait 12 --since "$marker" --known "$tmp/g/names"
+wait "$bg"
+{ [ "$rc" = 0 ] && [ -f "$dest/real.ips" ] && [ "$secs" -ge 4 ]; } && r=ok || r="rc=$rc secs=$secs, copied: $(listing)"
+check "bumped known report does not end the wait; real report 4 s later is copied (elapsed >= 4)" "$r"
+
+# h: the bumped known report is the only one: waits the full --wait
+fixture h
+echo old > "$d/old-known.ips"; touch -t 202001010000 "$d/old-known.ips"
+CRASH_DIRS="$d" "$collect" --list-names "$tmp/h/names" >/dev/null 2>&1
+touch "$d/old-known.ips"
+run --wait 4 --since "$marker" --known "$tmp/h/names"
+{ [ "$rc" = 0 ] && [ "$secs" -ge 4 ]; } && r=ok || r="rc=$rc secs=$secs"
+check "bumped known report is the only one: waits the full --wait 4" "$r"
+
 h1="$(hashes)"
 if [ "$h0" != "$h1" ]; then echo "FAIL: scripts changed during the run (freeze rule)"; echo "$h1"; bad=$((bad + 1)); fi
 if [ "$bad" = 0 ]; then echo "ALL PASS"; exit 0; fi
