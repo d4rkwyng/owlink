@@ -97,7 +97,14 @@ extension RulesHintProvider {
         return doc.rangeOfCharacter(from: .newlines, options: .literal, range: NSRange(location: start, length: end - start)).location == NSNotFound
     }
 
-    /// Fix it and Show Me require the exact UTF-16 units and a matching anchor.
+    /// Fix it and Show Me require the exact UTF-16 run. One matching informative
+    /// side is enough. A side must span 32 units or be nonempty and still reach
+    /// the document edge where it was clipped. Ignore sides clipped by a context
+    /// window away from a document edge. With no informative side, including the
+    /// default `.empty` anchor, check only the exact run.
+    /// An edit within 32 units that changes the only informative side rules out
+    /// the hint. For Fix it, the owl says the text changed and checks again.
+    /// Identical runs in a purely repeating neighborhood cannot be told apart.
     /// A JSON replacement must still cover the whole document.
     public static func stillApplies(_ hint: OwlHint, range: NSRange, expected: String, in text: NSString,
                                     anchor: OwlCoordinator.Anchor = .empty) -> Bool {

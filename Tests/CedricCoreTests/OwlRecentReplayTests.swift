@@ -66,6 +66,28 @@ import Testing
         #expect(OwlCoordinator.replay(end, document: inserted).isStale)
     }
 
+    @Test func shiftedLastRunSharesShortSuffix() throws {
+        let original = "A: the the end\nB: the the end\n"
+        let shown = try shownRun(original, at: 18)
+        let now = ("X: the the end\n" + original) as NSString
+        #expect(OwlCoordinator.replay(shown, document: now).isStale)
+    }
+
+    @Test func nearbyClippedWindowFallsBackToContent() throws {
+        // The window around B in A, B, C includes four units on each side.
+        let shown = try shownRun("\nB: the the end\n", at: 4, textStart: 14)
+        // Insert X and drop C so A takes B's place without changing the length.
+        let now = "X: the the end\nA: the the end\nB: the the end\n" as NSString
+        let r = OwlCoordinator.replay(shown, document: now)
+        #expect(!r.isStale && r.documentRange == NSRange(location: 18, length: 8))
+    }
+
+    @Test func nearbyTypingAfterAtEnd() throws {
+        let original = "A: the the\nB: the the"
+        let shown = try shownRun(original, at: 14, length: 7)
+        #expect(!OwlCoordinator.replay(shown, document: (original + " end") as NSString).isStale)
+    }
+
     @Test func nearbyTypingAfter() throws {
         let shown = try shownRun(Self.text, at: 4)
         #expect(!OwlCoordinator.replay(shown, document: "Fix the the new bug.\n").isStale)

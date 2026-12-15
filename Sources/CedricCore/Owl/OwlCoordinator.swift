@@ -63,21 +63,34 @@ public final class OwlCoordinator {
     /// In-memory context for replay and bubble actions, never saved, logged or sent.
     /// Identical occurrences with identical surroundings cannot be distinguished by content.
     public struct Anchor: Equatable, Sendable {
+        fileprivate static let sideLength = 32
+        // Empty sides are ignored. Only document edges can leave a short, nonempty side.
         fileprivate let before: [UInt16]
         fileprivate let after: [UInt16]
         public static let empty = Anchor(before: [], after: [])
 
-        /// Require the exact run and, if available, one complete nonempty side.
-        /// Either side alone suffices so typing on the other side is harmless.
+        /// Require the exact UTF-16 run. One matching informative side is enough.
+        /// A full 32-unit side is informative. A shorter nonempty side must have
+        /// reached a document edge and must still reach it to match. Ignore empty
+        /// sides and sides clipped by a context window away from a document edge.
+        /// With no informative side, including the default `.empty` anchor, check
+        /// only the exact run. A purely repeating neighborhood makes identical
+        /// runs indistinguishable.
+        /// An edit within 32 units that changes the only informative side rules
+        /// out the hint. For Fix it, the owl says the text changed and checks again.
         func matches(range: NSRange, expected: String, in text: NSString) -> Bool {
             func holds(_ units: some Collection<UInt16>, at start: Int) -> Bool {
                 guard start >= 0, start <= text.length - units.count else { return false }
                 return units.enumerated().allSatisfy { text.character(at: start + $0.offset) == $0.element }
             }
             guard range.length == expected.utf16.count, holds(expected.utf16, at: range.location) else { return false }
+            let beforeStart = range.location - before.count
+            let end = NSMaxRange(range)
             return (before.isEmpty && after.isEmpty)
-                || (!before.isEmpty && holds(before, at: range.location - before.count))
-                || (!after.isEmpty && holds(after, at: NSMaxRange(range)))
+                || (!before.isEmpty && (before.count == Self.sideLength || beforeStart == 0)
+                    && holds(before, at: beforeStart))
+                || (!after.isEmpty && (after.count == Self.sideLength || end == text.length - after.count)
+                    && holds(after, at: end))
         }
     }
 
@@ -87,9 +100,13 @@ public final class OwlCoordinator {
         let text = context.text as NSString
         guard let r = hint.range, r.location >= 0, r.length >= 0, r.location <= text.length - r.length,
               let range = documentRange(hint, context: context) else { return nil }
+        func side(_ indices: Range<Int>, edgeKnown: Bool) -> [UInt16] {
+            guard indices.count == Anchor.sideLength || edgeKnown else { return [] }
+            return indices.map { text.character(at: $0) }
+        }
         let end = NSMaxRange(r)
-        let before = (max(0, r.location - 32)..<r.location).map { text.character(at: $0) }
-        let after = (end..<min(text.length, end + 32)).map { text.character(at: $0) }
+        let before = side(max(0, r.location - Anchor.sideLength)..<r.location, edgeKnown: context.textStart == 0)
+        let after = side(end..<min(text.length, end + Anchor.sideLength), edgeKnown: context.isWholeDocument)
         return (range, text.substring(with: r), Anchor(before: before, after: after))
     }
 
