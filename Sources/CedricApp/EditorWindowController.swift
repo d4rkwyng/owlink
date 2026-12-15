@@ -1505,7 +1505,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // Only its change time moved (a tag, a chmod, our own save's rename,
         // or an edit that put the date back): the bytes decide, and a big
         // file's are read off the main thread.
-        if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)), DiskCheck.readsContent(known: known, at: url) {
+        if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)) {
+            if let quick = DiskCheck.quickLook(known: known, at: url) { diskChecked(quick, url, inBackground: inBackground); return }
             guard !comparingContent else { return }
             comparingContent = true
             catchUpReads += 1
@@ -1580,7 +1581,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 self.catchUpReads -= 1
                 // Followed again, saved, reloaded or retargeted meanwhile:
                 // this read is no longer the catch-up for this tab.
-                guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp == known else { return }
+                guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known) else { return }
                 if self.doc.isDirty { self.changedUnderEdits(); return }
                 self.reloadClean(result, prepared: prepared)
             }

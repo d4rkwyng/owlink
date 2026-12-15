@@ -128,7 +128,7 @@ import Testing
             #expect(KeepOverDisk.action(edited: EditedState(), check: check) == .askAgain)
             // Too big to hash for the sheet: nothing to compare the bytes with, so it asks.
             let unhashed = DiskCheck.snapshot(url, maxBytes: 4)
-            #expect(unhashed?.digest == nil)
+            #expect(unhashed.digest == nil)
             editKeepingDate(url, Self.mine)
             #expect(DiskCheck.run(known: unhashed, at: url, for: .save).status == .changed)
         }
@@ -148,7 +148,7 @@ import Testing
     }
 
     /// Follows `url` from a read, appends, and returns the stamp the append came with.
-    private func followed(_ url: URL, appending more: String) throws -> DiskStamp {
+    private func followed(_ url: URL, appending more: String, first: () -> Void = {}) throws -> DiskStamp {
         final class Got: @unchecked Sendable { var stamp: DiskStamp? }
         let got = Got()
         let queue = DispatchQueue(label: "ctime-follow")
@@ -157,6 +157,7 @@ import Testing
         hash.update(data)
         let tail = FileTail(url: url, offset: UInt64(data.count), callbackQueue: queue, startedFrom: start, startedHash: hash,
                             stamped: { _, shown in got.stamp = shown.stamp })
+        first()
         let h = try FileHandle(forWritingTo: url)
         try h.seekToEnd(); try h.write(contentsOf: Data(more.utf8)); try h.close()
         tail.start()
@@ -208,6 +209,109 @@ import Testing
             #expect(DiskCheck.run(known: known, at: url, for: .save, trustsChangeTime: false).status == .changed)
             known.digest = ContentHasher.digest(of: Data(Self.theirs.utf8))
             #expect(DiskCheck.run(known: known, at: url, for: .save, trustsChangeTime: false).status == .same)
+        }
+    }
+
+    /// A middle edit the fingerprint doesn't cover, then an append: the
+    /// append's stamp must not vouch for the bytes Follow didn't read again.
+    @Test func anAppendUnderFollowDoesNotHideAnEarlierEdit() throws {
+        try scratch { dir in
+            let url = try file(dir, String(repeating: "x", count: 10 << 20))
+            let stamp = try followed(url, appending: "more\n") {
+                let fd = open(url.path, O_WRONLY | O_CLOEXEC)
+                #expect(pwrite(fd, "Y", 1, 9 << 20) == 1)
+                close(fd)
+            }
+            #expect(stamp.size == (10 << 20) + 5)
+            #expect(save("my edit\n", to: url, known: stamp) == .asked)
+        }
+    }
+
+    /// The same volume: the writer compares the bytes itself, last thing before the rename.
+    @Test func theWriterComparesTheBytesWhereTheChangeTimeSaysNothing() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            var known = try #require(try DocumentRead.read(url).1)
+            var faults = DocumentWrite.Faults()
+            faults.distrustChangeTime = true
+            editKeepingDate(url, Self.theirs)
+            known.changeTime = DiskStamp.of(url)?.changeTime
+            #expect(throws: (any Error).self) { try DocumentWrite.write(Data("my edit\n".utf8), to: url, faults: faults, expecting: known) }
+            #expect(try Data(contentsOf: url) == Data(Self.theirs.utf8))
+            #expect(try names(dir) == ["note.txt"], "no temporary file left")
+            known.digest = ContentHasher.digest(of: Data(Self.theirs.utf8))
+            _ = try DocumentWrite.write(Data("my edit\n".utf8), to: url, faults: faults, expecting: known)
+            #expect(try Data(contentsOf: url) == Data("my edit\n".utf8))
+            // Keep there: the sheet's stamp has a digest whatever the size.
+            #expect(DiskCheck.snapshot(url, maxBytes: 4, trustsChangeTime: false).digest != nil)
+        }
+    }
+
+    /// The in-place save compares the bytes it is about to write over, whatever the times say.
+    @Test func theInPlaceSaveRefusesBytesTheTabNeverHad() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            var known = try #require(try DocumentRead.read(url).1)
+            editKeepingDate(url, Self.theirs)
+            known.changeTime = DiskStamp.of(url)?.changeTime
+            #expect(Darwin.chmod(dir.path, 0o555) == 0)
+            #expect(throws: (any Error).self) { try DocumentWrite.write(Data("my edit\n".utf8), to: url, expecting: known) }
+            #expect(try Data(contentsOf: url) == Data(Self.theirs.utf8))
+            // A save's stamp never vouches for the time after its write.
+            known.digest = ContentHasher.digest(of: Data(Self.theirs.utf8))
+            let saved = try DocumentWrite.write(Data("my edit\n".utf8), to: url, expecting: known)
+            #expect(saved.changeTime != DiskStamp.of(url)?.changeTime)
+            #expect(DiskCheck.run(known: saved, at: url, for: .save).status == .same)
+        }
+    }
+
+    /// The conflict sheet came up with no file there; one that appears before Keep is asked about.
+    @Test func aFileThatAppearedUnderTheSheetIsAskedAbout() throws {
+        try scratch { dir in
+            let url = dir.appendingPathComponent("note.txt")
+            let shown = DiskCheck.snapshot(url)
+            let gone = KeepOverDisk.action(edited: EditedState(), check: DiskCheck.run(known: shown, at: url, for: .save))
+            #expect(gone == .write(expecting: shown), "still nothing there: written")
+            _ = try file(dir, Self.theirs)
+            #expect(KeepOverDisk.action(edited: EditedState(), check: DiskCheck.run(known: shown, at: url, for: .save)) == .askAgain)
+            #expect(throws: (any Error).self) { try DocumentWrite.write(Data("my edit\n".utf8), to: url, expecting: shown) }
+            #expect(try Data(contentsOf: url) == Data(Self.theirs.utf8))
+        }
+    }
+
+    /// The folder moved aside just before the rename: the check looks where the rename writes, not at the path.
+    @Test func replaceInFilesChecksTheFileInTheFolderItRenamesIn() throws {
+        try scratch { dir in
+            let sub = dir.appendingPathComponent("sub"), aside = dir.appendingPathComponent("aside")
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let url = try file(sub, "owl one\n")
+            let q = ReplaceQuery(query: "owl", template: "cat")
+            let plan = try FileReplace.plan(q, root: dir, candidates: [.init(url: url, relativePath: "sub/note.txt", searchStamp: DiskStamp.of(url))])
+            let store = ReplaceUndoStore(root: dir.appendingPathComponent(".undo"))
+            let report = FileReplace.apply(plan.files, query: q, root: dir, store: store, betweenWriteAndRename: { u in
+                #expect(rename(sub.path, aside.path) == 0 && mkdir(sub.path, 0o755) == 0)
+                let moved = aside.appendingPathComponent("note.txt")
+                #expect(rename(moved.path, u.path) == 0)
+                try? Data("someone else's\n".utf8).write(to: moved)
+            })
+            #expect(report.written.isEmpty)
+            #expect(try Data(contentsOf: aside.appendingPathComponent("note.txt")) == Data("someone else's\n".utf8))
+        }
+    }
+
+    /// A big file's check on the main thread never reads it.
+    @Test func aQuickLookSaysWhenTheBytesMustBeRead() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            let known = try #require(try DocumentRead.read(url).1)
+            #expect(DiskCheck.quickLook(known: known, at: url)?.status == .same)
+            try apply(.xattr, to: url)
+            #expect(DiskCheck.quickLook(known: known, at: url) == nil)
+            #expect(DiskCheck.quickLook(known: DiskCheck.run(known: known, at: url, for: .look).stamp, at: url)?.status == .same)
+            try Data("longer than it was before\n".utf8).write(to: url)
+            #expect(DiskCheck.quickLook(known: known, at: url)?.status == .changed)
+            try FileManager.default.removeItem(at: url)
+            #expect(DiskCheck.quickLook(known: known, at: url)?.status == .missing)
         }
     }
 

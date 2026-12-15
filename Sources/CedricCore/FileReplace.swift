@@ -481,7 +481,9 @@ public enum FileReplace {
             guard let disk = f.disk, !f.edits.isEmpty else { continue }
             func skip(_ r: ReplaceSkip) { report.skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: r)) }
             if let refusal = refusal(f.url, root: root) { skip(refusal); continue }
-            guard var now = DiskStamp.of(f.url), let data = try? Data(contentsOf: f.url) else { skip(.unreadable); continue }
+            // The bytes and their stamp from one descriptor.
+            guard let (data, read) = try? TextCodec.snapshotStamped(of: f.url) else { skip(.unreadable); continue }
+            var now = read
             guard same(disk.stamp, now), sha256(data) == disk.sha256 else { skip(.changedSincePreview); continue }
             now.digest = disk.sha256
             guard let new = TextCodec.encode(applying(f.edits, to: f.sourceText), encoding: disk.encoding, lineEnding: disk.lineEnding) else {
@@ -521,10 +523,7 @@ public enum FileReplace {
                 // The stamp check above was before the temp file was written (big
                 // files take a while): look again right before the rename, so a
                 // save made in between is skipped, not overwritten.
-                try atomicWrite(p.new, to: url, mode: p.mode, root: root) {
-                    betweenWriteAndRename?(url)
-                    guard unchanged(url, since: p.checked) else { throw TreeWrite.ChangedBeforeRename() }
-                }
+                try atomicWrite(p.new, to: url, mode: p.mode, root: root, expecting: p.checked) { betweenWriteAndRename?(url) }
                 op.noteWritten(index: k, stamp: DiskStamp.of(p.file.url))
                 report.written.append(p.file.url)
                 report.replacements += p.count
@@ -601,8 +600,10 @@ public enum FileReplace {
     ///
     /// `beforeRename` runs after the temp file is complete and just before
     /// the rename; if it throws, the temp file is removed and the file is
-    /// left as it was.
-    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil,
+    /// left as it was. `expecting`: after that, the file in the open folder
+    /// must still be the one this stamp describes, bytes included when its
+    /// change time moved (DiskContent.holds), or ChangedBeforeRename.
+    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil, expecting: DiskStamp? = nil,
                                    beforeRename: (() throws -> Void)? = nil) throws {
         let dirfd: Int32
         if let root {
@@ -613,7 +614,7 @@ public enum FileReplace {
         }
         guard dirfd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { close(dirfd) }
-        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, beforeRename: beforeRename)
+        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, expecting: expecting, beforeRename: beforeRename)
     }
 }
 
@@ -678,7 +679,8 @@ enum TreeWrite {
     /// before it (faccessat, not following a link): a file made read-only
     /// since the earlier checks throws `ReadOnly` and is left alone
     /// (release review 0.2.1 M2).
-    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, beforeRename: (() throws -> Void)? = nil) throws {
+    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, expecting: DiskStamp? = nil,
+                        beforeRename: (() throws -> Void)? = nil) throws {
         // One name, by the bytes openat and renameat get: a NUL would cut it
         // short and a slash before a combining mark would make it a path
         // (Astra batch 6 must-fix 1).
@@ -721,6 +723,12 @@ enum TreeWrite {
         // The fd stays open until the owner record is off, just before the rename.
         if ok, let beforeRename {
             do { try beforeRename() } catch { close(fd); unlinkat(dirfd, tmp, 0); throw error }
+        }
+        // Through the folder the rename uses: the path may lead elsewhere by now.
+        if ok, let expecting, DiskContent.holds(expecting, name: name, in: dirfd, trusted: DiskContent.trustsChangeTime(dirfd)) != true {
+            close(fd)
+            unlinkat(dirfd, tmp, 0)
+            throw ChangedBeforeRename()
         }
         if ok, faccessat(dirfd, name, W_OK, AT_SYMLINK_NOFOLLOW) != 0 {
             close(fd)

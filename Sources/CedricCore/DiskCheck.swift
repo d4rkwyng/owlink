@@ -97,25 +97,36 @@ public struct DiskCheck: Sendable {
         return DiskCheck(status: .changed, seen: now?.exact, current: now?.stamp, stamp: known)
     }
 
-    /// Whether `run` (to look) would have to read the file's bytes to tell:
-    /// for a big file the caller does that off the main thread.
-    public static func readsContent(known: DiskStamp?, at url: URL) -> Bool {
+    /// `run` to look, unless that takes reading the file's bytes: then nil,
+    /// and for a big file the caller runs it off the main thread. Decided
+    /// from one `stat`, so a touch landing meanwhile can't make it read.
+    public static func quickLook(known: DiskStamp?, at url: URL) -> DiskCheck? {
         var st = stat()
-        guard let known, let then = known.changeTime, known.digest != nil,
-              stat(SafePaths.writeTarget(for: url).path, &st) == 0 else { return false }
-        return then != DiskStamp.ChangeTime(st) && !DiskStamp.changed(known: known, current: DiskStamp(st)) && !DiskContent.isDataless(st)
+        guard stat(SafePaths.writeTarget(for: url).path, &st) == 0 else {
+            let exists = FileManager.default.fileExists(atPath: url.path)
+            return DiskCheck(status: DiskStamp.status(known: known, current: nil, exists: exists), stamp: known)
+        }
+        let current = DiskStamp(st)
+        let changed = DiskStamp.changed(known: known, current: current)
+        if !changed, let known, known.digest != nil, let then = known.changeTime, then != current.changeTime, !DiskContent.isDataless(st) { return nil }
+        // Without a digest another change time counts as a change (`run`).
+        let moved = known?.digest == nil && known?.changeTime != nil && known?.changeTime != current.changeTime && !DiskContent.isDataless(st)
+        return DiskCheck(status: changed || moved ? .changed : .same, seen: DiskStamp.Exact(st), current: current, stamp: known)
     }
 
     /// The file at `url` now, for an answer about it later (the conflict
     /// sheet, Keep Mine): its stamp with its digest. Without one when it is
     /// over `maxBytes`, can't be read or changes meanwhile: any later touch
-    /// then counts as a change, and the next ⌘S asks.
-    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20) -> DiskStamp? {
+    /// then counts as a change, and the next ⌘S asks. (On a volume whose
+    /// change time may not show a touch, hashed whatever its size.) No file
+    /// there: a stamp without a date, so one that appears since is a change.
+    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20, trustsChangeTime: Bool? = nil) -> DiskStamp {
         let path = SafePaths.writeTarget(for: url).path
         var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
+        guard stat(path, &st) == 0 else { return DiskStamp(modified: nil) }
         var stamp = DiskStamp(st)
-        guard Int(st.st_size) <= maxBytes, !DiskContent.isDataless(st) else { return stamp }
+        guard !DiskContent.isDataless(st),
+              Int(st.st_size) <= maxBytes || !(trustsChangeTime ?? DiskContent.trustsChangeTime(path)) else { return stamp }
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return stamp }
         defer { close(fd) }
@@ -164,14 +175,47 @@ enum DiskContent {
         return Data(sha.finalize())
     }
 
+    /// Whether `name` in the open folder `dir` is still the file `known`
+    /// describes: its fields, and its bytes when its change time moved or
+    /// (`trusted` false) says nothing. For a writer's last look, through
+    /// the folder it renames in. Nil: there is no such file to look at.
+    static func holds(_ known: DiskStamp, name: String, in dir: Int32, trusted: Bool) -> Bool? {
+        for _ in 0..<3 {
+            var st = stat()
+            guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
+            let current = DiskStamp(st)
+            if DiskStamp.changed(known: known, current: current) { return false }
+            guard known.modified != nil, let then = known.changeTime else { return true }
+            if then == current.changeTime, trusted || known.digest == nil { return true }
+            guard let digest = known.digest else { return false }
+            let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
+            switch compare(fd, with: digest, expecting: st) {
+            case .same: return true
+            case .different: return false
+            case .touched: continue
+            }
+        }
+        return false
+    }
+
     /// Whether every write on `path`'s volume shows in its change time.
     /// APFS keeps one to the nanosecond. Others don't promise it: HFS+ has
     /// whole seconds, FAT has none (the date stands in for it), and a
     /// server's is whatever the server says.
     static func trustsChangeTime(_ path: String) -> Bool {
         var fs = statfs()
-        guard statfs(path, &fs) == 0 else { return false }
-        return withUnsafeBytes(of: &fs.f_fstypename) { $0.prefix(5).elementsEqual(Array("apfs\0".utf8)) }
+        return statfs(path, &fs) == 0 && isAPFS(fs)
+    }
+
+    static func trustsChangeTime(_ fd: Int32) -> Bool {
+        var fs = statfs()
+        return fstatfs(fd, &fs) == 0 && isAPFS(fs)
+    }
+
+    private static func isAPFS(_ fs: statfs) -> Bool {
+        withUnsafeBytes(of: fs.f_fstypename) { $0.prefix(5).elementsEqual(Array("apfs\0".utf8)) }
     }
 
     /// iCloud has evicted the file's bytes (SF_DATALESS): reading it

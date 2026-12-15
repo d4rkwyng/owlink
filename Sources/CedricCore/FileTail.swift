@@ -33,6 +33,11 @@ public final class FileTail: @unchecked Sendable {
     /// each event's stamp; nil while the text shown isn't the file's bytes,
     /// or the caller didn't say what it had read (`startedHash`).
     private var shownHash: ContentHasher?
+    /// The file's change time when it was last read whole. An append's
+    /// stamp keeps this one, never its own: the bytes before the append
+    /// weren't read again (the fingerprint covers only the head and tail),
+    /// so ⌘S after Follow must compare the file with the digest first.
+    private var wholeReadAt: DiskStamp.ChangeTime?
     /// The most common line ending of the text shown (the start's, then
     /// each reset's): appended breaks of another kind are noted against it.
     private var dominant: LineEnding
@@ -158,6 +163,7 @@ public final class FileTail: @unchecked Sendable {
         self.offset = offset + held
         self.heldCount = held
         self.identity = startedFrom?.identity
+        self.wholeReadAt = startedFrom?.changeTime
         self.shownHash = startedHash ?? (offset == 0 ? ContentHasher() : nil)
         self.dominant = lineEnding
         self.callbackQueue = callbackQueue
@@ -384,6 +390,7 @@ public final class FileTail: @unchecked Sendable {
             // Stopped while the read ran: nothing of it is shown or kept.
             guard !stopped else { return }
             resetPending = false
+            wholeReadAt = stamp.changeTime
             // The new file is the one followed only once it is read: had
             // its identity been taken before a failed read, the next check
             // appended its bytes past the old offset to the old file's
@@ -563,6 +570,7 @@ public final class FileTail: @unchecked Sendable {
         lossy = shown == nil
         var stamp = stamp.showing(shown)
         if shown != nil { stamp.digest = shownHash?.digest }
+        stamp.changeTime = wholeReadAt
         let h = handler, s = Shown(bytes: shown, stamp: stamp, lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)
         callbackQueue.async { h(e, s) }
