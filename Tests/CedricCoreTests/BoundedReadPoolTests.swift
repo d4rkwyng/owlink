@@ -114,6 +114,38 @@ import Testing
         #expect(result.value == "ready", "\(result.value)")
     }
 
+    /// FIX583: compares are not capped. Four compares hung in their own `read` (a dead mount; cancel cannot unblock a
+    /// running read) must not stop a fifth from completing. The hung reads are released at the end (10 s backstop),
+    /// and no `#expect` runs before they are.
+    @Test func aFifthCompareCompletesWhileFourAreHungInTheirRead_FIX583() throws {
+        let release = DispatchSemaphore(value: 0)
+        let hung = 4
+        let hungStarted = DispatchSemaphore(value: 0)
+        defer { for _ in 0..<hung { release.signal() } }
+        for i in 0..<hung {
+            FileCompare.prepareInBackground(leftText: "a", read: {
+                hungStarted.signal()
+                _ = release.wait(timeout: .now() + 10)
+                return DecodedText(text: "b", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+            }, completionQueue: DispatchQueue(label: "pool-hung-\(i)")) { _ in }
+        }
+        var allHung = true
+        for _ in 0..<hung { allHung = (hungStarted.wait(timeout: .now() + 10) == .success) && allHung }
+        let done = DispatchSemaphore(value: 0)
+        let result = Box("none")
+        FileCompare.prepareInBackground(leftText: "a\nb\n", read: {
+            DecodedText(text: "a\nB\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: DispatchQueue(label: "pool-fifth")) { o in
+            if case .ready = o { result.value = "ready" } else { result.value = "other" }
+            done.signal()
+        }
+        let completed = done.wait(timeout: .now() + 5) == .success
+        for _ in 0..<hung { release.signal() }
+        #expect(allHung, "the four hung compares did not all reach their read")
+        #expect(completed, "a fifth compare starved behind four hung ones")
+        #expect(result.value == "ready", "\(result.value)")
+    }
+
     /// (2) A read queued behind four blocked reads whose timeout fires first
     /// never calls its work.
     @Test func expiredQueuedReadNeverRuns_FIX() throws {
