@@ -27,6 +27,7 @@ here=$(
     # Directory of one path. Logical when it is the same directory the kernel
     # opened, so a symlinked Resources stays on that path; otherwise physical.
     # If that choice is not a bundle's Resources and the other one is, use it.
+    # A logical directory rejected by -ef is never used.
     _resdir() {
         local d log phy pick alt
         d=$(dirname "$1")
@@ -36,9 +37,9 @@ here=$(
             phy=$(cd -P "$d" 2>/dev/null && pwd) || phy=
             alt=$phy
         else
-            phy=$(cd -P "$d" && pwd) || exit 1
+            phy=$(cd -P "$d" && pwd) || return 1
             pick=$phy
-            alt=$log
+            alt=
         fi
         case "$pick" in
             (*.app/Contents/Resources) ;;
@@ -52,27 +53,44 @@ here=$(
     _seen=
     _hops=0
     # Follow every symlink, joining a relative target as text. Remember the
-    # last bundle Resources seen, including the directory of $0. Stop after
-    # 40 hops, past macOS's 32-link limit: a target name ending in a newline
-    # would otherwise repeat forever, because command substitution strips it.
-    # A missing readlink keeps the path so far.
+    # last bundle Resources seen, including the directory of $0. Also remember
+    # the bundle the kernel reaches for a relative target, joined to the link's
+    # physical directory: a later logical ".." can name a different directory.
+    # Stop after 40 hops, past macOS's 32-link limit. readlink -n writes the
+    # target unchanged, and the sentinel keeps a trailing newline that command
+    # substitution would strip. A missing readlink keeps the path so far. One
+    # directory that cannot be entered does not stop the walk.
     while :; do
-        _d=$(_resdir "$_p") || exit 1
+        _d=$(_resdir "$_p") || _d=
         case "$_d" in
             (*.app/Contents/Resources) _seen=$_d ;;
         esac
         [ -L "$_p" ] || break
         _hops=$((_hops + 1))
         [ "$_hops" -le 40 ] || break
-        _t=$(readlink "$_p") || break
+        _t=$(readlink -n "$_p" 2>/dev/null && echo x) || break
+        _t=${_t%x}
         case "$_t" in
             (/*) ;;
-            (*) _t=$(dirname "$_p")/$_t ;;
+            (*)
+                _k=$(cd -P "$(dirname "$_p")" 2>/dev/null && pwd) || _k=
+                if [ -n "$_k" ]; then
+                    _kd=$(_resdir "$_k/$_t") || _kd=
+                    case "$_kd" in
+                        (*.app/Contents/Resources) _seen=$_kd ;;
+                    esac
+                fi
+                _t=$(dirname "$_p")/$_t
+                ;;
         esac
         _p=$_t
     done
     # The final directory when it is a bundle Resources (it was stored last),
-    # else the last one remembered, else the final directory.
+    # else the last one remembered, else the final directory. Exit only when
+    # the final directory failed and nothing was remembered.
+    if [ -z "$_d" ] && [ -z "$_seen" ]; then
+        exit 1
+    fi
     if [ -n "$_seen" ]; then
         _d=$_seen
     fi
