@@ -2,11 +2,9 @@ import Foundation
 import Testing
 @testable import CedricCore
 
-/// astra-370 (BJ-07): `cedric` finds its app with
-/// `dirname "$(readlink "$0")"`. A relative symlink target is relative to
-/// the link's folder, but readlink prints it as written and the script
-/// resolves it against the current directory, so the launcher fails when
-/// invoked through a relative symlink from another working directory.
+/// astra-370 (BJ-07): a relative symlink to `cedric` is resolved from the
+/// link's folder, not the caller's working directory, so the launcher still
+/// finds its Owlink.app when invoked through that link from another directory.
 @Suite(.offPool) struct ScriptRelativeSymlinkTests {
     let fm = FileManager.default
 

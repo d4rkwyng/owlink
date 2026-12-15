@@ -131,6 +131,113 @@ import Testing
                 "unresolved app path lost Dev.app: \(lines)")
     }
 
+    /// A logical Resources decoy whose cedric links at the real script must not win.
+    @Test func astra370LogicalDirDecoyWithCedricLinkFindsTheRealApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let nest = base.appendingPathComponent("deep/nest")
+        let script = try installScript(nest.appendingPathComponent("lib/Owlink.app/Contents/Resources"))
+        let bin = nest.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: "../lib/Owlink.app/Contents/Resources/cedric")
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("via").path,
+                                  withDestinationPath: "deep/nest/bin")
+        let decoy = base.appendingPathComponent("lib/Owlink.app/Contents/Resources")
+        try fm.createDirectory(at: decoy, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: decoy.appendingPathComponent("cedric").path,
+                                  withDestinationPath: script.path)
+        let logical = base.appendingPathComponent("via").path + "/../lib/Owlink.app/Contents/Resources"
+        let logicalPwd = try pwdAfterCD("", path: logical)
+        try #require(!logicalPwd.contains("/deep/nest/"), "a logical cd reached the real app: \(logicalPwd)")
+        let physicalPwd = try pwdAfterCD("-P", path: logical)
+        try #require(physicalPwd.contains("/deep/nest/lib/Owlink.app/"), "a physical cd missed the real app: \(physicalPwd)")
+        try #require(try sameFile(decoy.appendingPathComponent("cedric").path, logical + "/cedric"),
+                     "the decoy cedric is not the real script, so a file check would not pass")
+        try #require(try sameFile(decoy.path, logical) == false,
+                     "the logical directory is the real one, so this does not catch a directory check")
+        try expectApp(launching: base.appendingPathComponent("via/cedric"), base: base,
+                      expected: nest.appendingPathComponent("lib/Owlink.app"))
+    }
+
+    /// A directory symlink's logical path is not a bundle; the physical Resources beats CEDRIC_APP.
+    @Test func astra370LogicalDirNotABundleUsesPhysicalBeforeCedricApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let script = try installScript(base.appendingPathComponent("Real.app/Contents/Resources"))
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("link").path,
+                                  withDestinationPath: script.deletingLastPathComponent().path)
+        let fallback = base.appendingPathComponent("Fallback.app")
+        try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+        let logical = try pwdAfterCD("", path: base.appendingPathComponent("link").path, pwd: "-L")
+        try #require(!logical.hasSuffix(".app/Contents/Resources"), "logical dir was a bundle path: \(logical)")
+        let physical = try pwdAfterCD("-P", path: base.appendingPathComponent("link").path)
+        try #require(physical.hasSuffix("Real.app/Contents/Resources"), "physical dir missed Real.app: \(physical)")
+        try expectApp(launching: base.appendingPathComponent("link/cedric"), base: base,
+                      expected: base.appendingPathComponent("Real.app"),
+                      env: ["CEDRIC_APP": fallback.path])
+    }
+
+    /// bin/cedric points at Dev.app's launcher, which points outside the bundle; remember Dev.app.
+    @Test func astra370LauncherSymlinkedOutOfItsBundleRemembersTheApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let script = try installScript(base.appendingPathComponent("shared"))
+        let resources = base.appendingPathComponent("Dev.app/Contents/Resources")
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: resources.appendingPathComponent("cedric").path,
+                                  withDestinationPath: script.path)
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: resources.appendingPathComponent("cedric").path)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("Dev.app"))
+    }
+
+    /// A decoy bundle whose script links into the real bundle still opens the real app.
+    @Test func astra370DecoyBundleLinkingTheRealScriptKeepsTheRealApp_GUARD() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let script = try installScript(base.appendingPathComponent("Real.app/Contents/Resources"))
+        let decoy = base.appendingPathComponent("Decoy.app/Contents/Resources")
+        try fm.createDirectory(at: decoy, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: decoy.appendingPathComponent("cedric").path,
+                                  withDestinationPath: script.path)
+        try expectApp(launching: decoy.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("Real.app"))
+    }
+
+    /// A link target whose name ends in a newline must exit and still select its app.
+    @Test func astra370LinkTargetEndingInANewlineFindsTheApp_FIX() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let resources = base.appendingPathComponent("Dev.app/Contents/Resources")
+        let installed = try installScript(resources)
+        let weird = resources.path + "/cedric\n"
+        try fm.moveItem(atPath: installed.path, toPath: weird)
+        try fm.createSymbolicLink(atPath: installed.path, withDestinationPath: "cedric\n")
+        let target = try fm.destinationOfSymbolicLink(atPath: installed.path)
+        try #require(target == "cedric\n", "symlink target lost its trailing newline: \(target.debugDescription)")
+        try expectApp(launching: resources.appendingPathComponent("cedric"), base: base,
+                      expected: base.appendingPathComponent("Dev.app"))
+    }
+
+    /// With readlink missing, an absolute link falls through and open gets CEDRIC_APP.
+    @Test func astra370MissingReadlinkFallsBackToCedricApp_GUARD() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let script = try installScript(base.appendingPathComponent("lib/Owlink.app/Contents/Resources"))
+        let bin = base.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: bin.appendingPathComponent("cedric").path,
+                                  withDestinationPath: script.path)
+        let fallback = base.appendingPathComponent("Fallback.app")
+        try fm.createDirectory(at: fallback, withIntermediateDirectories: true)
+        try expectApp(launching: bin.appendingPathComponent("cedric"), base: base,
+                      expected: fallback, env: ["CEDRIC_APP": fallback.path], omitReadlink: true)
+    }
+
     func makeBase() throws -> URL {
         let base = fm.temporaryDirectory.appendingPathComponent("cedric-astra370-\(UUID().uuidString)")
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
@@ -146,11 +253,12 @@ import Testing
         return dest
     }
 
-    /// Where `cd` of `path` lands. `flags` is "" or "-P".
-    func pwdAfterCD(_ flags: String, path: String) throws -> String {
+    /// Where `cd` of `path` lands. `flags` is "" or "-P". `pwd` is "-P" (physical)
+    /// or "-L" (the path cd kept, including a final directory symlink).
+    func pwdAfterCD(_ flags: String, path: String, pwd: String = "-P") throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = ["-c", "cd \(flags) -- \"$1\" && pwd -P", "_", path]
+        p.arguments = ["-c", "cd \(flags) -- \"$1\" && pwd \(pwd)", "_", path]
         p.currentDirectoryURL = URL(fileURLWithPath: "/")
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
@@ -163,14 +271,33 @@ import Testing
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether bash `[ -ef ]` says the two paths are the same file.
+    func sameFile(_ a: String, _ b: String) throws -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", "if [ \"$1\" -ef \"$2\" ]; then printf yes; else printf no; fi", "_", a, b]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        try #require(p.terminationStatus == 0, "same-file check exited \(p.terminationStatus)")
+        return String(decoding: data, as: UTF8.self) == "yes"
+    }
+
     /// Runs the copied launcher with no arguments. PATH is only the fake bin
     /// (`open`, plus `dirname` and `readlink` linked at the system tools), so a
     /// broken `open` cannot fall through to `/usr/bin/open`. The second output
     /// line, resolved, must be `expected` resolved the same way. `argument`,
     /// when set, is the relative `$0`; otherwise `$0` is `launching`'s path.
+    /// `env` is merged on top (CEDRIC_APP). `omitReadlink` leaves `readlink`
+    /// off PATH. A dispatch timer terminates the process after 20 seconds so a
+    /// symlink loop fails this test instead of hanging the suite.
     @discardableResult
     func expectApp(launching launcher: URL, base: URL, expected: URL,
-                   cwd: URL? = nil, argument: String? = nil, cdpath: String? = nil) throws -> [String] {
+                   cwd: URL? = nil, argument: String? = nil, cdpath: String? = nil,
+                   env: [String: String] = [:], omitReadlink: Bool = false) throws -> [String] {
         let fakeBin = base.appendingPathComponent("fake-open")
         let fakeOpen = fakeBin.appendingPathComponent("open")
         try fm.createDirectory(at: fakeBin, withIntermediateDirectories: true)
@@ -179,26 +306,40 @@ import Testing
         try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: fakeOpen.path)
         try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("dirname").path,
                                   withDestinationPath: "/usr/bin/dirname")
-        try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("readlink").path,
-                                  withDestinationPath: "/usr/bin/readlink")
+        if !omitReadlink {
+            try fm.createSymbolicLink(atPath: fakeBin.appendingPathComponent("readlink").path,
+                                      withDestinationPath: "/usr/bin/readlink")
+        }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
         p.arguments = [argument ?? launcher.path]
         p.currentDirectoryURL = cwd ?? URL(fileURLWithPath: "/")
-        p.environment = [
+        var environment = [
             "HOME": base.appendingPathComponent("home").path,
             "PATH": fakeBin.path,
             "CDPATH": cdpath ?? base.path,
         ]
+        for (key, value) in env {
+            environment[key] = value
+        }
+        p.environment = environment
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
         p.standardError = err
+        let deadline = LauncherDeadline(p)
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "astra370.launcher.deadline"))
+        timer.schedule(deadline: .now() + 20)
+        timer.setEventHandler { deadline.fire() }
+        timer.resume()
+        defer { timer.cancel() }
         try p.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         _ = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
+        try #require(!deadline.didFire,
+                     "the launcher was still running after 20 seconds; it was terminated so the suite would not hang")
         let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         #expect(p.terminationStatus == 0, "the launcher exited \(p.terminationStatus), stdout: \(text)")
         #expect(lines.count == 2, "stdout: \(text)")
@@ -208,5 +349,28 @@ import Testing
         let wanted = expected.resolvingSymlinksInPath()
         #expect(reported == wanted, "app \(reported.path) != \(wanted.path); stdout: \(text)")
         return lines
+    }
+}
+
+/// Stops a launcher that is still running when the test's deadline fires.
+private final class LauncherDeadline: @unchecked Sendable {
+    private let process: Process
+    private let lock = NSLock()
+    private var fired = false
+
+    init(_ process: Process) { self.process = process }
+
+    func fire() {
+        guard process.isRunning else { return }
+        lock.lock()
+        fired = true
+        lock.unlock()
+        process.terminate()
+    }
+
+    var didFire: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return fired
     }
 }
