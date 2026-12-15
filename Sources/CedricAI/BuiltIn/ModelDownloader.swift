@@ -258,7 +258,10 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         queue.addOperation { [self] in
             do {
                 let fm = FileManager.default
-                if !fm.fileExists(atPath: partial.path) { fm.createFile(atPath: partial.path, contents: nil) }
+                if !fm.fileExists(atPath: partial.path) {
+                    // createFile's default mode follows the umask (0644). Owner-only from the start.
+                    fm.createFile(atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                }
                 let h = try FileHandle(forUpdating: partial)
                 // Re-hash what is already there, so the checksum covers the whole file.
                 var offset: Int64 = 0

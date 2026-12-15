@@ -124,6 +124,9 @@ public struct ModelStore: Sendable {
 
     func prepare() throws {
         try PrivateDirectory.make(partialDirectory)
+        // An older version left Models at 0755. Tighten this folder the same
+        // way as the partial folder: this user's real directory, never a symlink.
+        try PrivateDirectory.make(directory)
         #if os(iOS)
         // iOS: gigabytes of re-downloadable weights stay out of iCloud backups.
         PrivateDirectory.excludeFromBackup(directory)
@@ -136,7 +139,11 @@ public struct ModelStore: Sendable {
         let dest = fileURL(for: model)
         if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
         try fm.moveItem(at: partial, to: dest)
+        // The move keeps the partial's mode (0644 from an older download).
+        // A chmod that fails leaves the file in place; the install still stands.
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
         try model.sha256.write(to: markerURL(for: model), atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: markerURL(for: model).path)
         // Models are re-downloadable; keep them out of Time Machine.
         var url = dest
         var values = URLResourceValues()
