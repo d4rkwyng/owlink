@@ -73,7 +73,13 @@ here=$(
         case "$_t" in
             (/*) ;;
             (*)
-                _k=$(cd -P "$(dirname "$_p")" 2>/dev/null && pwd) || _k=
+                # The sentinel keeps a newline that ends the directory's name.
+                # Such a name cannot be joined back as text (dirname and
+                # command substitution strip it), so it is not remembered.
+                _k=$(cd -P "$(dirname "$_p")" 2>/dev/null && pwd && echo x) || _k=
+                _k=${_k%x}
+                _k=${_k%$'\n'}
+                case "$_k" in (*$'\n') _k= ;; esac
                 if [ -n "$_k" ]; then
                     _kd=$(_resdir "$_k/$_t") || _kd=
                     case "$_kd" in
