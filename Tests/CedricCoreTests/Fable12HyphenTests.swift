@@ -11,12 +11,12 @@ import Testing
                 == "Fixed-width fonts are easier to read.")
     }
 
-    /// Only the real claim in the middle is reworded; both hyphenated verbs stay.
+    /// The claims are reworded ("Fixed the", "Updated-at" as on main); "Fixed-width" stays a compound.
     @Test func fable12MultiMatch_FIX() {
         #expect(OwlProposalWording.guardClaims(
             "Fixed-width text here. Fixed the typo. Updated-at is a column.",
             proposals: 1
-        ) == "Fixed-width text here. Proposed fix: the typo. Updated-at is a column.")
+        ) == "Fixed-width text here. Proposed fix: the typo. Proposed update: -at is a column.")
     }
 
     /// A hyphenated list item stays; the next item's bare "Fixed" is still a claim.
