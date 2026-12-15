@@ -645,9 +645,13 @@ import Testing
                      "the launcher was still running after 20 seconds; it was terminated so the suite would not hang")
         let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         #expect(p.terminationStatus == 0, "the launcher exited \(p.terminationStatus), stdout: \(text)")
-        #expect(lines.count == 2, "stdout: \(text)")
+        // The app path may itself hold newlines (a directory named "bin\n"):
+        // everything after the "-a" line is that one path.
+        let expectedLines = 1 + expected.path.filter { $0 == "\n" }.count + 1
+        #expect(lines.count == expectedLines, "stdout: \(text)")
         #expect(lines.first == "-a", "stdout: \(text)")
-        let appLine = try #require(lines.dropFirst().first, "stdout: \(text)")
+        let appLine = lines.dropFirst().joined(separator: "\n")
+        try #require(!appLine.isEmpty, "stdout: \(text)")
         let reported = URL(fileURLWithPath: appLine).resolvingSymlinksInPath()
         let wanted = expected.resolvingSymlinksInPath()
         #expect(reported == wanted, "app \(reported.path) != \(wanted.path); stdout: \(text)")
