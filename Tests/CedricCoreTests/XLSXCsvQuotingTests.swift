@@ -90,11 +90,19 @@ import Testing
         #expect(roundTrip(rows) == rows)
     }
 
-    // Text that only resembles a hint, or sits past the first line or in a
-    // row of several cells, stays bare.
+    // First row of two cells, "sep=" and "": the line is "sep=,", which the sniffer takes
+    // as a hint with comma as the delimiter, dropping the row.
+    @Test func sepEqualsCommaFirstRowIsQuoted_FIX() {
+        let rows = [["sep=", ""], ["a", "b"]]
+        #expect(XLSXSheet.csv(rows) == "\"sep=\",\na,b\n")
+        #expect(roundTrip(rows) == rows)
+    }
+
+    // Text that only resembles a hint, or is not the first cell of the
+    // first row, stays bare.
     @Test func nonHintTextIsUnchanged_GUARD() {
         #expect(XLSXSheet.csv([["sep"], ["x sep=:"], ["a", "sep=:"], ["sep=:"]]) == "sep\nx sep=:\na,sep=:\nsep=:\n")
-        #expect(XLSXSheet.csv([["sep=:", "b"]]) == "sep=:,b\n")
+        #expect(XLSXSheet.csv([["x", "sep=:"], ["sep=:", "b"]]) == "x,sep=:\nsep=:,b\n")
         #expect(XLSXSheet.csv([["sep:"], ["b"]]) == "sep:\nb\n")
     }
 

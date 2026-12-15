@@ -139,10 +139,11 @@ public enum XLSXSheet {
             try checkSize(size)
             var first = true
             for f in row {
+                let startsFirstLine = firstRow && first
                 if !first { out += "," }
                 first = false
                 try checkSize(size + f.utf8.count)
-                let field = quote(f, soleFirstLine: firstRow && row.count == 1)
+                let field = quote(f, startsFirstLine: startsFirstLine)
                 size += field.utf8.count
                 try checkSize(size)
                 out += field
@@ -159,15 +160,15 @@ public enum XLSXSheet {
     /// sniffer reads UTF-16 units. The sheet viewers sniff the delimiter of
     /// this text (file name "sheet.csv": comma, tab, semicolon, and pipe,
     /// quotes respected). A bare semicolon, tab, or pipe in a cell is read
-    /// as another column. `soleFirstLine`: the field is the whole first line
-    /// of the text; if it starts with `sep=` (any case, after an optional
-    /// BOM) it is quoted too, because `CSV.dialect` takes that line for
-    /// Excel's delimiter hint and drops it.
-    static func quote(_ f: String, soleFirstLine: Bool = false) -> String {
+    /// as another column. `startsFirstLine`: the field opens the text; if it
+    /// starts with `sep=` (any case, after an optional BOM) it is quoted too,
+    /// because `CSV.dialect` takes a first line of `sep=X` (X may be the
+    /// joining comma, as in `sep=,`) for Excel's delimiter hint and drops it.
+    static func quote(_ f: String, startsFirstLine: Bool = false) -> String {
         let scalars = f.unicodeScalars
         guard scalars.contains(where: {
             $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
-        }) || (soleFirstLine && startsWithSepHint(scalars)) else { return f }
+        }) || (startsFirstLine && startsWithSepHint(scalars)) else { return f }
         var out = String.UnicodeScalarView()
         out.append("\"")
         for u in scalars {
