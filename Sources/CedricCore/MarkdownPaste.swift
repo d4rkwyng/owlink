@@ -11,9 +11,10 @@ public enum MarkdownPaste {
 
     /// A URL pasted over a one-line selection of text that isn't a URL
     /// itself: `[selection](url)`, caret after it. Nil otherwise, and in
-    /// a code span (the caller skips fenced code).
+    /// front matter or a code span (the caller skips fenced code).
     public static func linkPaste(in text: NSString, selection sel: NSRange, pasted: String) -> TextEdit? {
         guard MarkdownLists.valid(sel, in: text), sel.length > 0, sel.length <= 4096, MarkdownFormat.isURL(pasted) else { return nil }
+        if let end = ProseMask.frontMatterEnd(text), sel.location < end { return nil }
         let selected = text.substring(with: sel)
         guard selected.rangeOfCharacter(from: .newlines) == nil, !MarkdownFormat.isURL(selected),
               !inCodeSpan(text, at: sel.location) else { return nil }
