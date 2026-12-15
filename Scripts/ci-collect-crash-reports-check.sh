@@ -10,7 +10,7 @@ collect="${COLLECT:-$here/ci-collect-crash-reports.sh}"
 self="$here/$(basename "$0")"
 hashes() { shasum -a 256 "$self" "$collect"; }
 h0="$(hashes)"; echo "$h0"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/ccr-check.XXXXXX")" || exit 2
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/ccr-check.XXXXXX")" || { echo "FAIL mktemp -d failed"; exit 2; }
 trap 'rm -rf "$tmp"' EXIT
 bad=0
 check() { if [ "$2" = ok ]; then echo "PASS: $1"; else echo "FAIL: $1 ($2)"; bad=$((bad + 1)); fi; }

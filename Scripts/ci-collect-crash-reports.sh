@@ -46,7 +46,8 @@ else
 fi
 
 dirs="${CRASH_DIRS:-$HOME/Library/Logs/DiagnosticReports:/Library/Logs/DiagnosticReports}"
-list="$(mktemp "${TMPDIR:-/tmp}/ccr.XXXXXX")" || { echo "ci-collect-crash-reports: mktemp failed"; exit 0; }
+# The match list lives in dest (no mktemp: this script must never fail the job).
+list="$dest/.ccr-list.$$"
 trap 'rm -f "$list"' EXIT
 
 scan() { # fills $list with NUL-separated paths of matching files; prints the count
