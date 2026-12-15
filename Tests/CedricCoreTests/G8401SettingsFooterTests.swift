@@ -46,7 +46,9 @@ import Testing
         let footer = Self.savingFooter(in: try Self.settingsSource())
         #expect(!footer.contains("close with unsaved changes"))
         #expect(!footer.contains("until changes are saved"))
+        // The source text holds paragraph breaks as the two characters backslash and n, so turn those into real newlines first.
         let pieces = footer
+            .replacingOccurrences(of: "\\n", with: "\n")
             .components(separatedBy: CharacterSet(charactersIn: "\n"))
             .flatMap { $0.components(separatedBy: ". ") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
