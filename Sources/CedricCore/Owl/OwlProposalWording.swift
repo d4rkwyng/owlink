@@ -43,7 +43,7 @@ public enum OwlProposalWording {
     /// Where a sentence (or a list item) starts.
     private static let lead = #"(^|[.!?]\s+|\n[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?)"#
 
-    private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|please|now|also|just|i|we|you|they|he|she|them|us|me"
+    private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|as|please|now|also|just|i|we|you|they|he|she|them|us|me"
     private static let compound = #"(?![\x{002D}\x{2011}](?!(?:\#(glueWords))\b)[\p{L}\p{Nd}])"#
 
     /// A verb, then "-" (U+002D) or U+2011, then a letter or digit is a
