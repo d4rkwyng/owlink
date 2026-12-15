@@ -40,7 +40,8 @@ import Testing
         #expect(!later() && send.refusalCount(.quiet) == 1)
         send.setQuiet(until: nil)
 
-        let file = try #require(send.sendGate(userAsked: false, document: doc, fileAllows: { false }))
+        let never: @Sendable () -> Bool = { false }
+        let file = try #require(send.sendGate(userAsked: false, document: doc, fileAllows: never))
         #expect(!file() && send.refusalCount(.fileNotChecked) == 1)
         #expect(total(send) == 7)
     }
