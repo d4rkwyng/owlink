@@ -543,7 +543,12 @@ public final class FileTail: @unchecked Sendable {
         lossy = shown == nil
         let h = handler, s = Shown(bytes: shown, stamp: stamp.showing(shown), lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding, followCheck: followCheck)
-        callbackQueue.async { h(e, s) }
+        // Asked again when it runs: one still queued when Follow stopped
+        // must not reach a tail started since (its text would show twice).
+        callbackQueue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            h(e, s)
+        }
     }
 }
 

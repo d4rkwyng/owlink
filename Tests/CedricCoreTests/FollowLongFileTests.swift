@@ -136,6 +136,23 @@ import Testing
         #expect(grown.shown == onDisk || grown.asks, "never the old text under a stamp ⌘S trusts")
     }
 
+    /// An event still queued when Follow stops is never delivered: the next
+    /// tail has read its text already.
+    @Test func noEventAfterStop_FIX472() throws {
+        let r = try Rig(size: 64)
+        defer { r.done() }
+        r.tail.start()
+        r.settle()
+        r.callbacks.suspend()
+        try r.append("more\n")
+        r.tail.poll()
+        _ = r.tail.isWatching
+        r.tail.stop()
+        r.callbacks.resume()
+        r.callbacks.sync {}
+        #expect(r.got.all.isEmpty)
+    }
+
     // MARK: GUARD
 
     /// A file that only grew before the first look is an append.
@@ -233,6 +250,7 @@ import Testing
         #expect(controller.contains("FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck"))
         #expect(try source("EditorTools.swift").contains("startBytes: data)"), "the tail starts from the bytes shown (astra-472)")
         #expect(controller.contains("settleFollowCheck(url)"), "Stop Follow checks the rest")
+        #expect(controller.contains("settleFollowCheck(holds: !changed && seen != nil)"), "a file not there isn't checked")
         // A session saved before the check is done must not trust the stamp.
         #expect(try source("AppDelegate.swift").contains("fileSize: d.sessionStamp.size"))
         #expect(try source("ClosedTabs.swift").contains("fileSize: d.sessionStamp.size"))

@@ -1382,7 +1382,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let changed = doc.isDirty
             ? FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck, current: seen?.stamp, at: url)
             : fileChangedOnDisk(url, current: seen?.stamp)
-        if doc.followCheck != nil, doc.isDirty, seen != nil { doc.settleFollowCheck(holds: !changed) }
+        // Nothing at the path to check: should the file come back before the
+        // write, the writer must not take it for the one stamped.
+        if doc.followCheck != nil, doc.isDirty { doc.settleFollowCheck(holds: !changed && seen != nil) }
         switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true
@@ -1582,8 +1584,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 guard let self else { return }
                 self.followCheckRunning = false
                 // Followed again, saved or reloaded meanwhile: another stamp.
-                guard self.tail == nil, self.doc.fileURL == url else { return }
-                guard self.doc.diskStamp == known, self.doc.followCheck == check else {
+                // Its own check, if it has one, waited for this one.
+                guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp == known, self.doc.followCheck == check else {
                     self.reloadIfChangedOnDisk(inBackground: true)
                     return
                 }
