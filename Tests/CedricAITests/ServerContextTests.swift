@@ -159,6 +159,183 @@ import Testing
     }
 }
 
+@Suite(.timely, .timeLimit(.minutes(1))) struct ServerContextProbeResultTests {
+    @Test func failedRequestsAndMissingModelsAreDistinct() async {
+        let server = StubServer()
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        for status in [500, 503, 408, 429] {
+            server.json("/api/v0/models", ["data": []], status: status)
+            #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error)
+            #expect(await client.contextReport(model: "m", kind: .lmStudio) == nil)
+        }
+        server.json("/api/v0/models", ["data": []], status: 302)
+        #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error)
+        #expect(await client.contextProbe(model: "m", kind: .custom) == .error, "later 404s cannot clear a redirect failure")
+        for status in [401, 403] {
+            server.json("/api/v0/models", ["data": []], status: status)
+            #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .absent)
+        }
+        server.json("/api/v0/models", ["data": [["id": "other"]]])
+        #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .absent)
+        #expect(await client.contextReport(model: "m", kind: .lmStudio) == nil)
+    }
+
+    @Test func aReportWinsOverAnEarlierFailure() async {
+        let server = StubServer()
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        server.json("/api/v0/models", ["data": []], status: 500)
+        #expect(await client.contextProbe(model: "m", kind: .custom) == .error, "later 404s cannot clear a failure")
+        server.json("/api/ps", ["models": [["model": "m", "context_length": 8_192]]])
+        let result = await client.contextProbe(model: "m", kind: .custom)
+        #expect(result == .report(ServerContextReport(tokens: 8_192, source: .loaded)))
+        #expect(server.recorded.map { $0.path } == ["/api/v0/models", "/api/ps", "/api/show", "/api/v0/models", "/api/ps"])
+    }
+
+    /// A 2xx answer that is not the endpoint's document (a captive portal's
+    /// HTML, an empty body, other JSON) is an error, never "the model isn't there".
+    @Test func anUnreadable2xxAnswerIsAnError() async {
+        let bodies: [(String, Data)] = [
+            ("html", Data("<html><body>Sign in</body></html>".utf8)),
+            ("empty", Data()),
+            ("other json", Data(#"{"hello": 1}"#.utf8)),
+            ("json array", Data("[1, 2]".utf8)),
+            ("wrong type", Data(#"{"data": "x", "models": 3}"#.utf8)),
+        ]
+        for (label, body) in bodies {
+            for kind in [LocalAISettings.Backend.lmStudio, .ollama, .custom] {
+                let server = StubServer()
+                for path in ["/api/v0/models", "/api/ps", "/api/show"] {
+                    server.route(path) { _, _ in StubServer.Response(status: 200, body: body) }
+                }
+                let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+                #expect(await client.contextProbe(model: "m", kind: kind) == .error, "\(label) \(kind)")
+                #expect(await client.contextReport(model: "m", kind: kind) == nil)
+            }
+        }
+        // Only the last endpoint is unreadable: later 404s cannot clear it.
+        let server = StubServer()
+        server.json("/api/ps", ["models": []])
+        server.route("/api/show") { _, _ in StubServer.Response(status: 200, body: Data("<html>".utf8)) }
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        #expect(await client.contextProbe(model: "m", kind: .ollama) == .error)
+    }
+
+    /// Each endpoint is validated on its own: an unreadable /api/ps must not
+    /// pass just because /api/show also fails, and a list of non-objects or
+    /// an error document with a "details" string is not a context document.
+    @Test func eachEndpointIsCheckedOnItsOwnAndByShape() async {
+        let bad: [(String, Data)] = [
+            ("html", Data("<html>".utf8)),
+            ("non-object list", Data(#"{"data": [1, 2], "models": [1, 2]}"#.utf8)),
+            ("null entries", Data(#"{"data": [null], "models": [null]}"#.utf8)),
+        ]
+        for (label, body) in bad {
+            for kind in [LocalAISettings.Backend.ollama, .custom] {
+                let server = StubServer()   // /api/show and the others 404
+                server.route("/api/ps") { _, _ in StubServer.Response(status: 200, body: body) }
+                let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+                #expect(await client.contextProbe(model: "m", kind: kind) == .error, "ps \(label) \(kind)")
+            }
+            let lm = StubServer()
+            lm.route("/api/v0/models") { _, _ in StubServer.Response(status: 200, body: body) }
+            let client = LocalModelClient(baseURL: lm.baseURL, session: lm.session).withoutRealDeadline()
+            #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error, "list \(label)")
+        }
+        for shown in [#"{"details": "authentication required"}"#, #"{"parameters": {"x": 1}}"#, #"{"model_info": null}"#, #"{"error": "x"}"#] {
+            let server = StubServer()
+            server.json("/api/ps", ["models": []])
+            server.route("/api/show") { _, _ in StubServer.Response(status: 200, body: Data(shown.utf8)) }
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            #expect(await client.contextProbe(model: "m", kind: .ollama) == .error, "show \(shown)")
+        }
+    }
+
+    @Test func aReadableAnswerWithoutTheModelIsStillAbsent() async {
+        let server = StubServer()
+        server.json("/api/v0/models", ["data": []])
+        server.json("/api/ps", ["models": []])
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .absent)
+        #expect(await client.contextProbe(model: "m", kind: .custom) == .absent)
+        let empty = StubServer()
+        empty.json("/api/ps", ["models": []])
+        empty.json("/api/show", ["details": [String: String]()])
+        let ollama = LocalModelClient(baseURL: empty.baseURL, session: empty.session).withoutRealDeadline()
+        #expect(await ollama.contextProbe(model: "m", kind: .ollama) == .report(ServerContextReport(tokens: 4_096, source: .serverDefault)))
+    }
+
+    @Test func anUnreadableAnswerIsLoggedOncePerServerAndNeverSendsMore() async {
+        let server = StubServer()
+        server.route("/api/v0/models") { _, _ in StubServer.Response(status: 200, body: Data("<html>".utf8)) }
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        _ = await client.contextProbe(model: "m", kind: .lmStudio)
+        #expect(!LocalModelClient.noteUnreadableAnswer(from: server.baseURL), "the probe already logged this server")
+        _ = await client.contextProbe(model: "m", kind: .lmStudio)
+        #expect(!LocalModelClient.noteUnreadableAnswer(from: server.baseURL))
+        #expect(server.recorded.map { $0.path } == ["/api/v0/models", "/api/v0/models"], "no extra request")
+        let other = StubServer()
+        #expect(LocalModelClient.noteUnreadableAnswer(from: other.baseURL), "a new server logs its first")
+        #expect(!LocalModelClient.noteUnreadableAnswer(from: other.baseURL))
+    }
+
+    @Test func aDeadlineIsAnError() async {
+        let server = StubServer()
+        server.json("/api/v0/models", ["data": [["id": "m"]]], delay: 3_600)
+        let client = LocalModelClient(baseURL: server.baseURL, timeout: 0.2, session: server.session)
+        #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error)
+    }
+
+    @Test func transportAndLocalCheckFailuresAreErrors() async {
+        let server = StubServer()
+        // The stub protocol rejects ports without a registered server.
+        let url = URL(string: "http://localhost:9999/v1")!
+        let client = LocalModelClient(baseURL: url, session: server.session).withoutRealDeadline()
+        #expect(await client.contextProbe(model: "m", kind: .ollama) == .error)
+        var unresolved = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        unresolved.resolver = { _ in [] }
+        #expect(await unresolved.contextProbe(model: "m", kind: .lmStudio) == .error)
+        #expect(server.recorded.isEmpty)
+    }
+
+    @Test func eachBackendSendsOnlyItsOriginalRequestsOn404() async throws {
+        let cases: [(LocalAISettings.Backend, [String])] = [
+            (.lmStudio, ["/api/v0/models"]),
+            (.ollama, ["/api/ps", "/api/show"]),
+            (.custom, ["/api/v0/models", "/api/ps", "/api/show"]),
+        ]
+        for (kind, paths) in cases {
+            let server = StubServer()
+            let requests = Locked<[URLRequest]>([])
+            for path in paths {
+                server.route(path) { request, _ in
+                    requests.mutate { $0.append(request) }
+                    return StubServer.Response(status: 404, body: Data())
+                }
+            }
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            #expect(await client.contextProbe(model: "m", kind: kind) == .absent)
+            let recorded = server.recorded
+            #expect(recorded.map { $0.path } == paths)
+            let received = requests.mutate { $0 }
+            #expect(received.count == paths.count)
+            for (request, sent) in zip(received, recorded) {
+                #expect(request.url?.absoluteString == "http://127.0.0.1:\(server.port)\(sent.path)")
+                #expect(request.value(forHTTPHeaderField: "Host") == "localhost:\(server.port)")
+                if sent.path == "/api/show" {
+                    #expect(request.httpMethod == "POST")
+                    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+                    let data = try #require(sent.body)
+                    let fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+                    #expect(fields == ["model": "m", "name": "m"])
+                } else {
+                    #expect(request.httpMethod == "GET")
+                    #expect(sent.body == nil)
+                }
+            }
+        }
+    }
+}
+
 // `.timely`: under a busy ios-test simulator these cache tests sat behind
 // other suites and hit the 1-minute suite limit without finishing (run
 // 46566398574). The 5-minute limit is the CI-runner budget for scheduling;
@@ -168,13 +345,16 @@ import Testing
         let lock = NSLock()
         var time: TimeInterval = 1_000
         var calls = 0
-        var answer: ServerContextReport? = ServerContextReport(tokens: 4_096, source: .loaded)
+        private var answer: ServerContextProbeResult = .report(ServerContextReport(tokens: 4_096, source: .loaded))
         var now: TimeInterval { lock.withLock { time } }
-        func probe() -> ServerContextReport? { lock.withLock { answer } }
+        func probe() -> ServerContextProbeResult { lock.withLock { answer } }
         func called() { lock.withLock { calls += 1 } }
         func advance(_ s: TimeInterval) { lock.withLock { time += s } }
         var count: Int { lock.withLock { calls } }
-        func set(_ r: ServerContextReport?) { lock.withLock { answer = r } }
+        func set(_ r: ServerContextReport?) {
+            lock.withLock { answer = r.map(ServerContextProbeResult.report) ?? .absent }
+        }
+        func fail() { lock.withLock { answer = .error } }
     }
 
     let client = LocalModelClient(baseURL: URL(string: "http://localhost:1234/v1")!)
@@ -228,6 +408,185 @@ import Testing
         fake.advance(301)
         await engine.discoverContext()
         #expect(engine.contextBudget == 32_000, "the server stopped saying: the cap again")
+    }
+
+    @Test func aFailedProbeKeepsTheLastKnownWindow() async {
+        let fake = Fake()
+        let contexts = cache(fake)
+        let engine = ServerChatEngine(client: client, model: "m", kind: .lmStudio, contexts: contexts)
+        let known = ServerContextReport(tokens: 4_096, source: .loaded)
+        await engine.discoverContext()
+        #expect(engine.contextBudget == 4_608)
+        fake.fail()
+        fake.advance(301)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+        #expect(contexts.current(client: client, model: "m", kind: .lmStudio) == known)
+        #expect(engine.contextBudget == 4_608)
+        #expect(fake.count == 2)
+        fake.advance(29)
+        await engine.discoverContext()
+        #expect(fake.count == 2)
+        fake.advance(1)
+        await engine.discoverContext()
+        #expect(fake.count == 3)
+        #expect(engine.contextBudget == 4_608)
+    }
+
+    @Test func aWindowKeptThroughErrorsIsCappedAfter24Hours() async {
+        for (tokens, limit) in [(32_768, ServerContextReport.defaultLoadTokens), (2_048, 2_048)] {
+            let fake = Fake()
+            let contexts = cache(fake)
+            let known = ServerContextReport(tokens: tokens, source: .loaded)
+            let capped = ServerContextReport(tokens: limit, source: .serverDefault)
+            fake.set(known)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+            fake.fail()
+            fake.advance(301)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+            fake.advance(86_399 - 301)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+            fake.advance(1)
+            #expect(contexts.current(client: client, model: "m", kind: .lmStudio) == known)
+            fake.advance(1)
+            #expect(contexts.current(client: client, model: "m", kind: .lmStudio) == capped)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == capped)
+            #expect(fake.count == 3, "the window aged out between retries")
+            fake.advance(30)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == capped)
+            #expect(fake.count == 4)
+        }
+    }
+
+    @Test func anUnreadableAnswerKeepsTheKnownWindowNotTheCap() async {
+        let bodies: [(String, Data)] = [
+            ("html", Data("<html><body>Sign in</body></html>".utf8)),
+            ("empty", Data()),
+            ("other json", Data(#"{"hello": 1}"#.utf8)),
+        ]
+        for (label, body) in bodies {
+            let server = StubServer()
+            server.json("/api/v0/models", ["data": [["id": "m", "state": "loaded", "loaded_context_length": 8_192]]])
+            let real = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            let fake = Fake()
+            let contexts = ServerContextCache(now: { fake.now }, defaultWait: 3_600)
+            let known = ServerContextReport(tokens: 8_192, source: .loaded)
+            #expect(await contexts.refresh(client: real, model: "m", kind: .lmStudio) == known, "\(label)")
+            server.route("/api/v0/models") { _, _ in StubServer.Response(status: 200, body: body) }
+            fake.advance(301)
+            #expect(await contexts.refresh(client: real, model: "m", kind: .lmStudio) == known, "\(label): kept, not the cap")
+            #expect(ServerChatEngine(client: real, model: "m", kind: .lmStudio, contexts: contexts).contextBudget
+                    == ContextWindow.serverBudget(contextTokens: 8_192), "\(label)")
+            // A real "not listed" answer still clears it.
+            server.json("/api/v0/models", ["data": []])
+            fake.advance(31)
+            #expect(await contexts.refresh(client: real, model: "m", kind: .lmStudio) == nil, "\(label)")
+        }
+    }
+
+    /// The default probe asks with the client it is given (its resolver, its
+    /// deadline, its request timeout), not a fresh one: a fresh client put a
+    /// real 3 s wall-clock deadline and the system resolver back into tests
+    /// built on `withoutRealDeadline` (CI run 49534443363: a stalled runner
+    /// made `anUnreadableAnswerKeepsTheKnownWindowNotTheCap` fail). The
+    /// resolver here names a public address, so the name check refuses it
+    /// and the probe is an error; a fresh client would resolve `localhost`
+    /// itself and report 8192.
+    @Test func theDefaultProbeHonoursTheClientItIsGiven() async {
+        let server = StubServer()
+        server.json("/api/v0/models", ["data": [["id": "m", "state": "loaded", "loaded_context_length": 8_192]]])
+        var client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        client.resolver = { _ in ["8.8.8.8"] }
+        let contexts = ServerContextCache(now: { 1_000 }, defaultWait: 3_600)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == nil)
+    }
+
+    /// B must not quietly lengthen the probe: a client as the app makes it
+    /// (no overrides, the usual 20 s) is asked with exactly probeTimeout.
+    @Test func theDefaultProbeUsesExactlyTheProbeTimeout() {
+        let app = LocalModelClient(baseURL: URL(string: "http://localhost:1234/v1")!, timeout: 20)
+        let probe = ServerContextCache.probeClient(from: app)
+        #expect(probe.timeout == ServerContextCache.probeTimeout)
+        #expect(ServerContextCache.probeTimeout == 3)
+        #expect(probe.baseURL == app.baseURL)
+        #expect(probe.requestTimeout == nil, "an app client's own request timeout (the deadline) is unchanged")
+    }
+
+    @Test func theDefaultClockIsTheWallClockSoSleepCounts() {
+        let wall = ServerContextCache.wallClock()
+        #expect(abs(wall - Date().timeIntervalSince1970) < 5)
+        #expect(wall > 1_000_000_000, "seconds since 1970, not systemUptime (which stops during sleep)")
+    }
+
+    @Test func aCacheMadeWithoutAClockUsesTheWallClock() {
+        let contexts = ServerContextCache(probe: { _, _, _ in .absent })
+        #expect(abs(contexts.now() - Date().timeIntervalSince1970) < 5, "the initializer's default, not systemUptime")
+    }
+
+    @Test func theAgeLimitIsCountedOnTheInjectedClock() async {
+        // Over 24 h expired; exactly 24 h stays; a clock set back is expired.
+        for (jump, expired) in [(86_401.0, true), (86_400.0, false), (86_399.0, false), (-1.0, true), (-100_000.0, true)] {
+            let fake = Fake()
+            let contexts = cache(fake)
+            let known = ServerContextReport(tokens: 32_768, source: .loaded)
+            let capped = ServerContextReport(tokens: ServerContextReport.defaultLoadTokens, source: .serverDefault)
+            fake.set(known)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+            fake.fail()
+            fake.advance(301)
+            #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+            fake.advance(jump - 301)
+            #expect(contexts.current(client: client, model: "m", kind: .lmStudio) == (expired ? capped : known), "age \(jump)")
+        }
+    }
+
+    @Test func anEntryFromTheFutureIsStaleAndAsksAgain() async {
+        let fake = Fake()
+        let contexts = cache(fake)
+        let known = ServerContextReport(tokens: 4_096, source: .loaded)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+        #expect(fake.count == 1)
+        fake.advance(-3_600)   // the clock was set back an hour
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == known)
+        #expect(fake.count == 2, "not fresh for another hour")
+    }
+
+    @Test func anAbsentAnswerStillFallsBackToTheCap() async {
+        let fake = Fake()
+        let contexts = cache(fake)
+        let engine = ServerChatEngine(client: client, model: "m", kind: .lmStudio, contexts: contexts)
+        await engine.discoverContext()
+        fake.fail()
+        fake.advance(301)
+        await engine.discoverContext()
+        #expect(engine.contextBudget == 4_608)
+        fake.set(nil)
+        fake.advance(30)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == nil)
+        #expect(engine.contextBudget == 32_000)
+        fake.fail()
+        fake.advance(30)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == nil)
+        #expect(engine.contextBudget == 32_000, "a later failure cannot restore a cleared report")
+    }
+
+    @Test func aSuccessAfterErrorsResetsTheKnownWindow() async {
+        let fake = Fake()
+        let contexts = cache(fake)
+        _ = await contexts.refresh(client: client, model: "m", kind: .lmStudio)
+        fake.fail()
+        fake.advance(86_401)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio)?.source == .serverDefault)
+        let replacement = ServerContextReport(tokens: 8_192, source: .loaded)
+        fake.set(replacement)
+        fake.advance(30)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == replacement)
+        fake.fail()
+        fake.advance(299)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == replacement)
+        #expect(fake.count == 3, "a success restores the loaded lifetime")
+        fake.advance(2)
+        #expect(await contexts.refresh(client: client, model: "m", kind: .lmStudio) == replacement)
+        #expect(fake.count == 4, "the new window has its own age")
     }
 
     @Test func aLoadedReportIsKeptFiveMinutesAGuessThirtySeconds() async {
