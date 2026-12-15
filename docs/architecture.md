@@ -995,7 +995,15 @@ exits 1 on a clash with another item or with a system shortcut (Lock Screen
   offset, holding back a character or CRLF cut in half; a smaller size or a
   new inode (truncate, replace) re-reads the whole file; delete or rename
   (rotation) polls every 250 ms until the path exists again and starts
-  over. The tab is read-only while following, stays clean, and appends
+  over. The bytes shown are hashed as they are read (`ShownBytes`), starting
+  with the read the tab shows, and compared with the file when it grows or
+  its date moves: all of them up to 8 MiB; past that the first 8 MiB and
+  last 64 KiB after an append (a log of several GB is not read on every
+  line), and all of them up to 64 MiB when only the date moved. A mismatch
+  starts over. An append to a file past 8 MiB carries a `FollowCheck`, kept
+  beside the tab's stamp: the whole file is read once, off the main thread
+  when Follow stops or by a ⌘S that comes first, before that stamp counts.
+  The tab is read-only while following, stays clean, and appends
   without `didChangeText` (the line index and colouring update from the
   storage edit). It scrolls to the end only if it was at the end.
 
