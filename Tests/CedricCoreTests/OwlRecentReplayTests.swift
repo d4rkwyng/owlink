@@ -109,6 +109,14 @@ import Testing
         }
     }
 
+    /// Grok a28 Medium: run at document start (empty before side) with a short
+    /// after side that ended at the document end; typing after it must not stale the hint.
+    @Test func typingAtEndAfterShortSuffixKeepsStartRun() throws {
+        let original = "the the end"
+        let shown = try shownRun(original, at: 0)
+        #expect(!OwlCoordinator.replay(shown, document: (original + "!") as NSString).isStale)
+    }
+
     @Test func nearbyWindowOffset() throws {
         let shown = try shownRun(Self.text, at: 4, textStart: 3)
         let r = OwlCoordinator.replay(shown, document: ("🦉 " + Self.text) as NSString)
