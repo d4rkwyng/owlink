@@ -46,10 +46,11 @@ import Testing
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }   // flake-25: never leave the reader parked
         let readerDone = Box(false)
         let events = Box<[FileTail.Event]>([])
         let tail = FileTail(url: url, offset: 4, callbackQueue: DispatchQueue(label: "t590")) { events.value.append($0) }
-        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 30); readerDone.value = true }
+        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 5); readerDone.value = true }
         tail.start()
         Thread.sleep(forTimeInterval: 0.1)
         // Truncated: the next check is a reset, whose read is slow.
@@ -95,13 +96,14 @@ import Testing
 
     @Test func boundedReadFreesCallerAndTimesOut_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the worker parked on the global pool
         let workDone = Box(false)
         let gaveUp = Box(false)
         let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 0.15, completionQueue: DispatchQueue(label: "t566"),
                                      onGiveUp: { gaveUp.value = true },
-                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("late".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("late".utf8) },
                                      completion: { o in
             switch o { case .value: outcomes.value.append("value"); case .failed: outcomes.value.append("failed")
                        case .timedOut: outcomes.value.append("timedOut"); case .cancelled: outcomes.value.append("cancelled") }
@@ -126,11 +128,12 @@ import Testing
 
     @Test func boundedReadCancel_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the worker parked on the global pool
         let workDone = Box(false)
         let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "t566c"),
-                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("x".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("x".utf8) },
                                      completion: { o in
             if case .cancelled = o { outcomes.value.append("cancelled") } else { outcomes.value.append("other") }
             done.signal()
@@ -163,13 +166,14 @@ import Testing
 
     @MainActor @Test func compareReadsAndDiffsOffMain_FIX583() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the reader parked on the global pool
         let readOnMain = Box<Bool?>(nil)
         let readerDone = Box(false)
         let done = DispatchSemaphore(value: 0)
         let t0 = Date()
         FileCompare.prepareInBackground(leftText: "a\nb\nc\n", read: {
             readOnMain.value = Thread.isMainThread
-            _ = gate.wait(timeout: .now() + 30)
+            _ = gate.wait(timeout: .now() + 5)
             readerDone.value = true
             return DecodedText(text: "a\nB\nc\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
         }, completionQueue: DispatchQueue(label: "t583")) { _ in done.signal() }

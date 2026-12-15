@@ -144,7 +144,9 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
     /// the rename is resolved beneath the document's folder, so a moved-out
     /// "images" (gone, or swapped for a link out) gets nothing, and the
     /// staging file is removed.
-    @Test(.enabled(if: ImageStore.containmentEnforced, needsContainment)) func anImagesFolderMovedOutBeforePublishReceivesNothing() throws {
+    @Test(arguments: storeModes) func anImagesFolderMovedOutBeforePublishReceivesNothing(mode: StoreMode) throws {
+        use(mode)
+        defer { ImageStore.forceFallback = false }
         let (d, doc, outside) = try layout()
         defer { try? fm.removeItem(at: d) }
         let pic = d.appendingPathComponent("p.png")
@@ -153,6 +155,7 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         defer { ImageStore.beforePublish = nil }
         // Moved out, nothing in its place.
         var store = try ImageStore.open(in: doc)
+        #expect(store.kernel == (mode == .kernel), "opened in \(mode)")
         ImageStore.beforePublish = { try? FileManager.default.moveItem(at: images, to: moved) }
         #expect(throws: ImageStore.Failure.destinationChanged) { _ = try store.copy(from: pic, name: "p.png") }
         #expect(fm.fileExists(atPath: moved.path), "the move happened")
@@ -162,6 +165,7 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         try fm.removeItem(at: moved)
         ImageStore.beforePublish = nil
         store = try ImageStore.open(in: doc)
+        #expect(store.kernel == (mode == .kernel), "opened in \(mode)")
         ImageStore.beforePublish = {
             try? FileManager.default.moveItem(at: images, to: moved)
             try? FileManager.default.createSymbolicLink(at: images, withDestinationURL: moved)
@@ -176,6 +180,7 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         try fm.removeItem(at: moved)
         ImageStore.beforePublish = nil
         store = try ImageStore.open(in: doc)
+        #expect(store.kernel == (mode == .kernel), "opened in \(mode)")
         ImageStore.beforePublish = {
             try? FileManager.default.moveItem(at: images, to: moved)
             try? FileManager.default.createDirectory(at: images, withIntermediateDirectories: false)

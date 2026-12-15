@@ -1243,10 +1243,13 @@ extension DevChecks {
             sync {
                 let rtf = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
                 expect(rtf?.string.contains("let answer = 42") == true, "Copy as Rich Text puts RTF on the pasteboard", rtf?.string ?? "-")
-                let colours = Set((0..<(rtf?.length ?? 0)).compactMap { rtf?.attribute(.foregroundColor, at: $0, effectiveRange: nil) as? NSColor })
-                expect(colours.count >= 2, "with the code's colours", "\(colours.count) colours")
-                expect(pb.string(forType: .html)?.contains("tk-keyword") == true && pb.string(forType: .string)?.contains("let answer") == true,
-                       "and HTML and plain text too")
+                // scrub-callers-01: the rich-text HTML is RichCopyHTML's allowlist rebuild, so no class, style or
+                // other attribute (code colours go with them); a code block stays a <pre><code>.
+                let richHTML = pb.string(forType: .html) ?? ""
+                expect(richHTML.contains("<pre><code>") && richHTML.contains("let answer") && !richHTML.contains("tk-keyword")
+                       && !richHTML.contains("class=") && !richHTML.contains("style") && !richHTML.contains("data-line")
+                       && pb.string(forType: .string)?.contains("let answer") == true,
+                       "and a bare-tag HTML and plain text too", String(richHTML.prefix(200)))
                 // Export as HTML: a standalone light page; script forbidden by CSP, none in it.
                 let page = EditorWindowController.exportPage(markdown: tab.text, title: tab.exportBaseName)
                 expect(page.contains("<title>report</title>") && page.contains("color-scheme: light") && page.contains("script-src 'none'")
