@@ -220,6 +220,36 @@ import Testing
         #expect(await client.contextProbe(model: "m", kind: .ollama) == .error)
     }
 
+    /// Each endpoint is validated on its own: an unreadable /api/ps must not
+    /// pass just because /api/show also fails, and a list of non-objects or
+    /// an error document with a "details" string is not a context document.
+    @Test func eachEndpointIsCheckedOnItsOwnAndByShape() async {
+        let bad: [(String, Data)] = [
+            ("html", Data("<html>".utf8)),
+            ("non-object list", Data(#"{"data": [1, 2], "models": [1, 2]}"#.utf8)),
+            ("null entries", Data(#"{"data": [null], "models": [null]}"#.utf8)),
+        ]
+        for (label, body) in bad {
+            for kind in [LocalAISettings.Backend.ollama, .custom] {
+                let server = StubServer()   // /api/show and the others 404
+                server.route("/api/ps") { _, _ in StubServer.Response(status: 200, body: body) }
+                let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+                #expect(await client.contextProbe(model: "m", kind: kind) == .error, "ps \(label) \(kind)")
+            }
+            let lm = StubServer()
+            lm.route("/api/v0/models") { _, _ in StubServer.Response(status: 200, body: body) }
+            let client = LocalModelClient(baseURL: lm.baseURL, session: lm.session).withoutRealDeadline()
+            #expect(await client.contextProbe(model: "m", kind: .lmStudio) == .error, "list \(label)")
+        }
+        for shown in [#"{"details": "authentication required"}"#, #"{"parameters": {"x": 1}}"#, #"{"model_info": null}"#, #"{"error": "x"}"#] {
+            let server = StubServer()
+            server.json("/api/ps", ["models": []])
+            server.route("/api/show") { _, _ in StubServer.Response(status: 200, body: Data(shown.utf8)) }
+            let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+            #expect(await client.contextProbe(model: "m", kind: .ollama) == .error, "show \(shown)")
+        }
+    }
+
     @Test func aReadableAnswerWithoutTheModelIsStillAbsent() async {
         let server = StubServer()
         server.json("/api/v0/models", ["data": []])
@@ -457,6 +487,11 @@ import Testing
         let wall = ServerContextCache.wallClock()
         #expect(abs(wall - Date().timeIntervalSince1970) < 5)
         #expect(wall > 1_000_000_000, "seconds since 1970, not systemUptime (which stops during sleep)")
+    }
+
+    @Test func aCacheMadeWithoutAClockUsesTheWallClock() {
+        let contexts = ServerContextCache(probe: { _, _, _ in .absent })
+        #expect(abs(contexts.now() - Date().timeIntervalSince1970) < 5, "the initializer's default, not systemUptime")
     }
 
     @Test func theAgeLimitIsCountedOnTheInjectedClock() async {

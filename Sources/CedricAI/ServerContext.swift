@@ -164,7 +164,7 @@ extension LocalModelClient {
                 }
                 return data
             }
-            func hasList(_ key: String) -> ([String: Any]) -> Bool { { $0[key] is [Any] } }
+            func hasList(_ key: String) -> ([String: Any]) -> Bool { { $0[key] is [[String: Any]] } }
 
             if kind != .ollama {
                 let list = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/v0/models")))
@@ -181,7 +181,7 @@ extension LocalModelClient {
             show.httpMethod = "POST"
             show.setValue("application/json", forHTTPHeaderField: "Content-Type")
             show.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "name": model])
-            let shown = (await body(pin.apply(show)) { $0["model_info"] != nil || $0["parameters"] != nil || $0["details"] != nil })
+            let shown = (await body(pin.apply(show)) { $0["model_info"] is [String: Any] || $0["parameters"] is String || $0["details"] is [String: Any] })
                 .flatMap(ServerContextReport.ollamaShow)
             if let report = ServerContextReport.ollama(loaded: nil, show: shown) { return .report(report) }
             return fallback
@@ -231,7 +231,7 @@ public final class ServerContextCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var running: [String: Task<ServerContextReport?, Never>] = [:]
-    private let now: @Sendable () -> TimeInterval
+    let now: @Sendable () -> TimeInterval
     private let probe: @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextProbeResult
     /// How long `refresh` waits when not told (tests: long, so only the
     /// probe decides).
