@@ -19,35 +19,22 @@ set -euo pipefail
 
 # The app this script lives in ("Owlink.app"), else CEDRIC_APP (a name or
 # path), else whichever copy Launch Services knows by the bundle id.
-# Follow every symlink to that app's Resources directory. A relative target
-# is joined to the directory of the link that holds it, and that directory
-# is physical, so ".." walks a directory symlink the way the kernel does.
-# CDPATH is cleared so it cannot redirect cd or write a path into this result.
+# Follow each symlink, joining a relative target as text: the kernel resolves
+# that string the same way it resolved the link. CDPATH is unset so it cannot
+# redirect cd or write a path into this result.
 here=$(
-    CDPATH=
-    _p="$0"
-    # Leading "(" keeps the ")" of each pattern from closing "$( )".
-    case "$_p" in
-        (/*) ;;
-        (*)
-            _d=$(pwd -P)
-            case "$_d" in
-                (/) _p="/$_p" ;;
-                (*) _p="$_d/$_p" ;;
-            esac
-            ;;
-    esac
-    _i=0
+    unset CDPATH
+    _p=$0
     while [ -L "$_p" ]; do
-        _i=$((_i + 1))
-        [ "$_i" -le 32 ] || exit 1
-        _t=$(readlink "$_p") || exit 1
-        case "$_t" in
-            (/*) _p="$_t" ;;
-            (*) _p="$(cd -P "$(dirname "$_p")" && pwd -P)/$_t" ;;
-        esac
+        _t=$(readlink "$_p") || break
+        case "$_t" in (/*) ;; (*) _t=$(dirname "$_p")/$_t ;; esac
+        _p=$_t
     done
-    cd -P "$(dirname "$_p")" && pwd -P
+    _d=$(dirname "$_p")
+    # Keep the path as written (a bundle may hold a symlinked Resources), unless
+    # bash's textual ".." would land somewhere else than the kernel does.
+    _l=$(cd "$_d" 2>/dev/null && pwd) && [ "$_l/${_p##*/}" -ef "$_p" ] || _l=$(cd -P "$_d" && pwd) || exit 1
+    printf '%s\n' "$_l"
 )
 case "$here" in
     *.app/Contents/Resources) TARGET=(-a "${here%/Contents/Resources}") ;;
