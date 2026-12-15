@@ -390,17 +390,21 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
-/// It returns as soon as `cond` holds, so the window only matters when a
-/// busy CI runner stalls the work for seconds (2 s ran out in runs
-/// 44451577951, 44453003629). Use it only for waits that guard completion.
+/// Polls `cond` (real time) until true or `seconds` pass on a ContinuousClock
+/// deadline (30 by default). The window is honest wall time, so it has to
+/// cover CI runner stalls (2 s ran out in runs 44451577951, 44453003629; a
+/// stalled runner timed out four default-window waits together in PR 213).
+/// It returns as soon as `cond` holds, so a long window costs nothing when
+/// the runner is healthy. Use it only for waits that guard completion.
 /// On timeout it records an issue naming the call site and `observed()`,
 /// unless `record` is false (a deliberately bounded best-effort wait whose
 /// caller treats a timeout as a normal outcome).
-func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
+func eventually(seconds: Double = 30, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<Int(seconds * 200) {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(seconds)
+    while clock.now < deadline {
         if await cond() { return true }
         try? await Task.sleep(nanoseconds: 5_000_000)
     }
