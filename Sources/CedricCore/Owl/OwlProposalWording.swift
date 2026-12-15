@@ -53,8 +53,8 @@ public enum OwlProposalWording {
     /// hyphen-joined word is left as written: content words and digits
     /// ("Updated-docs", "Fixed-3 typos", "Fixed-width") and prepositions
     /// ("Fixed-per your request", "has been fixed-by removing", "Updated-at",
-    /// "-with", "-via", "-using", "-after", "-for", "-in", "-on"). Base
-    /// reworded those too and mangled them with a dangling hyphen ("Proposed
+    /// "-with", "-via", "-using", "-after", "-for", "-in", "-on"). Main
+    /// before fable-12 (6e9667f1) reworded those too and mangled them with a dangling hyphen ("Proposed
     /// fix: -per ...", "fixed (once you press Apply)-by ..."); a hyphen-joined
     /// adjective or field name is not an edit claim. False positive: a
     /// compound whose second part is a glue word is reworded ("Replaced-all").

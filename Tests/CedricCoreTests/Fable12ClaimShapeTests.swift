@@ -174,32 +174,32 @@ import Testing
 
     /// "per", "by", "with", "via", "using", "after" and "for" after the hyphen are left alone: a hyphen-joined word is not an
     /// edit claim, and rewording it only mangles it ("Fixed-per your request." became "Proposed fix: -per your request." on
-    /// base, with a dangling hyphen). The fable-12 fix removed that on purpose.
+    /// main before fable-12 (6e9667f1), with a dangling hyphen). The fable-12 fix removed that on purpose.
     @Test func fable12dPerRequest_PIN() {
         #expect(OwlProposalWording.guardClaims("Fixed-per your request.", proposals: 1)
                 == "Fixed-per your request.")
     }
 
-    /// Passive claim with "by": base gave "would be fixed (once you press Apply)-by removing ...", a dangling ")-". Left alone.
+    /// Passive claim with "by": main before fable-12 (6e9667f1) gave "would be fixed (once you press Apply)-by removing ...", a dangling ")-". Left alone.
     @Test func fable12dPassiveBy_PIN() {
         #expect(OwlProposalWording.guardClaims("The typo has been fixed-by removing the extra comma.", proposals: 1)
                 == "The typo has been fixed-by removing the extra comma.")
     }
 
-    /// "with", "via" and "using": base mangled each to "Proposed fix: -with ..."; left alone.
+    /// "with", "via" and "using": main before fable-12 (6e9667f1) mangled each to "Proposed fix: -with ..."; left alone.
     @Test func fable12dWithViaUsing_PIN() {
         #expect(OwlProposalWording.guardClaims("Fixed-with a guard.", proposals: 1) == "Fixed-with a guard.")
         #expect(OwlProposalWording.guardClaims("Updated-via the helper.", proposals: 1) == "Updated-via the helper.")
         #expect(OwlProposalWording.guardClaims("Corrected-using a regex.", proposals: 1) == "Corrected-using a regex.")
     }
 
-    /// "after" and "for": base mangled each ("Proposed fix: -after review."); left alone.
+    /// "after" and "for": main before fable-12 (6e9667f1) mangled each ("Proposed fix: -after review."); left alone.
     @Test func fable12dAfterFor_PIN() {
         #expect(OwlProposalWording.guardClaims("Fixed-after review.", proposals: 1) == "Fixed-after review.")
         #expect(OwlProposalWording.guardClaims("Changed-for clarity.", proposals: 1) == "Changed-for clarity.")
     }
 
-    /// First-person and passive shapes: base gave "I propose fixing-per ..." and "would be fixed (...)-via ..."; left alone.
+    /// First-person and passive shapes: main before fable-12 (6e9667f1) gave "I propose fixing-per ..." and "would be fixed (...)-via ..."; left alone.
     @Test func fable12dFirstPersonPreposition_PIN() {
         #expect(OwlProposalWording.guardClaims("I fixed-per the config.", proposals: 1) == "I fixed-per the config.")
         #expect(OwlProposalWording.guardClaims("The bug is now fixed-via the patch.", proposals: 1)
@@ -213,11 +213,17 @@ import Testing
         #expect(OwlProposalWording.guardClaims("Changed\u{2011}per request.", proposals: 1) == "Changed\u{2011}per request.")
     }
 
-    /// "at", "in" and "on" stay compounds: base behaviour, removed on purpose by fable-12 (hyphen-joined adjective/field names such as "Updated-at", "Updated-on" and "Fixed-in" are not edit claims). Same for the per/by forms above.
+    /// "at", "in" and "on" stay compounds: main before fable-12 (6e9667f1) reworded them; removed on purpose by fable-12 (hyphen-joined adjective/field names such as "Updated-at", "Updated-on" and "Fixed-in" are not edit claims). Same for the per/by forms above.
     @Test func fable12dAtInOn_PIN() {
         #expect(OwlProposalWording.guardClaims("Updated-at is a column.", proposals: 1) == "Updated-at is a column.")
         #expect(OwlProposalWording.guardClaims("Updated-on is a column.", proposals: 1) == "Updated-on is a column.")
         #expect(OwlProposalWording.guardClaims("Fixed-in is a field.", proposals: 1) == "Fixed-in is a field.")
+    }
+
+    /// Control: the same words without a hyphen are real claims, and are reworded as they were on main before fable-12 (6e9667f1).
+    @Test func fable12dUnhyphenatedControls_PIN() {
+        #expect(OwlProposalWording.guardClaims("Fixed by the patch.", proposals: 1) == "Proposed fix: by the patch.")
+        #expect(OwlProposalWording.guardClaims("Updated per the spec.", proposals: 1) == "Proposed update: per the spec.")
     }
 
     /// The prepositions are whole-word matches: longer words after the hyphen stay compounds.
