@@ -104,9 +104,10 @@ final class AskCutOffAndStopTests: XCTestCase {
 
     func testAnAnswerFromTheOldServerIsNotShownAfterTheServerMoved() async {
         let a = Box(server(1234))
+        let moved = server(4321)
         let m = model(a) {
             let e = ScriptedEngine(destination: OwlChatDestination.of(self.server(1234)), ending: .answer("Answer from the old server."))
-            e.beforeEnding = { a.value = self.server(4321) }   // the saved server moves while the answer is coming
+            e.beforeEnding = { a.value = moved }   // the saved server moves while the answer is coming
             return e
         }
         m.ask("Q")
