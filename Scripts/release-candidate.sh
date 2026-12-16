@@ -323,5 +323,5 @@ case "${1-}" in
     attach) shift; cmd_attach "$@" ;;
     verify) shift; cmd_verify "$@" ;;
     --self-test) exec "$HERE/Scripts/release-candidate-check.sh" ;;
-    *) sed -n '2,60p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,48p' "$0" >&2; exit 2 ;;
 esac

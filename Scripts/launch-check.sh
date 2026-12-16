@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
         --release) RELEASE=1 ;;
         --seconds) SECONDS_UP=$2; shift ;;
         --runs) RUNS=$2; shift ;;
-        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
         *.app|*.app/) APP=${1%/}; BUILD=0 ;;
         *) echo "launch-check.sh: unknown option $1" >&2; exit 2 ;;
     esac
