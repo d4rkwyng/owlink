@@ -883,7 +883,16 @@ public enum OwlChatRunner {
             turn = try await OwlAskTurnGate.guarded(req.askGate) {
                 try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
             }
-        } catch is OwlAskStopped { return nil }
+        } catch is OwlAskStopped {
+            return nil
+        } catch let e as LocalAIError {
+            // The first answer finished and is on screen: a retry that ends early (limit, cut off, server error, unreadable
+            // tool call) leaves it standing. Cancel, and every other error, still stop the turn.
+            switch e {
+            case .cutAtLimit, .cutOff, .serverError, .badToolCall: return nil
+            default: throw e
+            }
+        }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
     }
