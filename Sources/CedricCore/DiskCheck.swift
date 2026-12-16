@@ -67,8 +67,9 @@ public struct DiskCheck: Sendable {
     }
 
     /// `run` for the main thread: nil when it would take reading the bytes
-    /// of a big file (`DiskReloadPolicy.backgroundThreshold`), and the
-    /// caller runs it off the main thread instead. Decided from the same
+    /// of a big file (`DiskReloadPolicy.backgroundThreshold`), or of one
+    /// iCloud has evicted, whatever its size (the read downloads it), and
+    /// the caller runs it off the main thread instead. Decided from the same
     /// `stat` as the check, so a file that grows or a touch that lands
     /// meanwhile can't make it read a big one.
     public static func runWithoutBigRead(known: DiskStamp?, at url: URL, for purpose: Purpose, trustsChangeTime: Bool? = nil) -> DiskCheck? {
@@ -100,7 +101,7 @@ public struct DiskCheck: Sendable {
             }
             // Nothing to compare the bytes with: ask rather than guess.
             guard let digest = known.digest else { return result(.changed) }
-            if let limit, Int64(st.st_size) >= limit { return nil }
+            if let limit, Int64(st.st_size) >= limit || dataless(st) { return nil }
             let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { return result(.changed) }
             defer { close(fd) }
@@ -170,22 +171,28 @@ public struct DiskCheck: Sendable {
 
     /// What a tab was when a check of its file started off the main thread.
     /// The result is used only if all of it still holds: otherwise the tab
-    /// was saved, reloaded, saved elsewhere or edited meanwhile, and the
-    /// result is about something else.
+    /// was saved, reloaded or saved elsewhere meanwhile, and the result is
+    /// about something else. An edit of the tab's text doesn't matter: the
+    /// question is about the file, and a save writes the text as it is
+    /// when it writes.
     public struct Ticket: Sendable {
         let url: URL?
         let stamp: DiskStamp
-        let revision: Int
 
-        public init(url: URL?, stamp: DiskStamp, revision: Int) {
+        public init(url: URL?, stamp: DiskStamp) {
             self.url = url
             self.stamp = stamp
-            self.revision = revision
         }
 
-        public func holds(url: URL?, stamp: DiskStamp, revision: Int) -> Bool {
-            self.url == url && self.stamp.isExactly(stamp) && self.revision == revision
+        public func holds(url: URL?, stamp: DiskStamp) -> Bool {
+            self.url == url && self.stamp.isExactly(stamp)
         }
+    }
+
+    /// Whether iCloud has evicted the file at `url`: reading it downloads it.
+    public static func isEvicted(_ url: URL) -> Bool {
+        var st = stat()
+        return stat(SafePaths.writeTarget(for: url).path, &st) == 0 && DiskContent.isDataless(st)
     }
 }
 

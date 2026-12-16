@@ -109,7 +109,7 @@ extension EditorWindowController {
         // The file this sheet asks about: Keep writes over this one, not over
         // whatever is there when the button is clicked.
         if let shown = DiskCheck.snapshotWithoutBigRead(url) { askSaveConflict(url, shown: shown); return }
-        checkOffMain(url, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {},
+        checkOffMain(url, saves: false, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {},
                      stale: { [weak self] in _ = self?.save() },
                      done: { [weak self] shown in self?.askSaveConflict(url, shown: shown) })
     }
@@ -147,7 +147,7 @@ extension EditorWindowController {
     func write(toKeeping url: URL, shown: DiskStamp?) -> Bool {
         guard offMainCheck == nil else { NSSound.beep(); return false }
         guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {
-            checkOffMain(url, read: { DiskCheck.run(known: shown, at: url, for: .save, progress: $0) }, cancelled: {},
+            checkOffMain(url, saves: true, read: { DiskCheck.run(known: shown, at: url, for: .save, progress: $0) }, cancelled: {},
                          stale: { [weak self] in _ = self?.save() },
                          done: { [weak self] check in self?.write(toKeeping: url, checked: check) })
             return false
@@ -258,12 +258,12 @@ extension EditorWindowController {
 
     /// Keep Mine: the next ⌘S writes this tab's text without asking.
     /// The bar stays until a big file has been read off the main thread,
-    /// and if the tab changed meanwhile: Keep Mine can be pressed again.
+    /// and if the tab was reloaded or saved meanwhile.
     func keepMineOverDisk() {
         guard let url = doc.fileURL else { keepMine(over: nil); return }
         guard offMainCheck == nil else { NSSound.beep(); return }
         if let stamp = DiskCheck.snapshotWithoutBigRead(url) { keepMine(over: stamp); return }
-        checkOffMain(url, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
+        checkOffMain(url, saves: false, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
                      done: { [weak self] stamp in self?.keepMine(over: stamp) })
     }
 

@@ -287,6 +287,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// A save's, the conflict sheet's or Keep Mine's check of a big file,
     /// running off the main thread (`checkOffMain`).
     private(set) var offMainCheck: OpenProgressPanel?
+    /// That check is for a write (⌘S, Keep), not only for a question.
+    private var offMainCheckSaves = false
     /// The tab was closed while a save's check ran: it closes once saved.
     private var closeOnceSaved = false
     /// The find bar's search or Replace All now running off the main
@@ -1366,18 +1368,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Runs `read`, which reads the whole file at `url`, off the main
     /// thread, with the open panel's progress bar and Cancel when it takes
     /// a while, then on the main thread one of: `done`, if the tab is still
-    /// what it was (DiskCheck.Ticket); `stale`, if it was edited, saved or
-    /// reloaded meanwhile, and the result is dropped; `cancelled`. None if
-    /// the tab closed or the app is quitting: an unsaved text is kept then
-    /// as for any close. One runs at a time per tab.
-    func checkOffMain<T: Sendable>(_ url: URL, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping @MainActor () -> Void,
+    /// what it was (DiskCheck.Ticket); `stale`, if it was saved or reloaded
+    /// meanwhile, and the result is dropped; `cancelled`. None if the tab
+    /// closed or the app is quitting: an unsaved text is kept then as for
+    /// any close. One runs at a time per tab. `saves`: a write follows, so
+    /// a ⌘W meanwhile waits for it.
+    func checkOffMain<T: Sendable>(_ url: URL, saves: Bool, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping @MainActor () -> Void,
                                    stale: @escaping @MainActor () -> Void, done: @escaping @MainActor (T) -> Void) {
         guard offMainCheck == nil else { NSSound.beep(); return }
-        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp, revision: doc.textRevision)
+        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp)
         let progress = LoadProgress()
         let panel = OpenProgressPanel(window: String(localized: "Checking a File"), title: String(localized: "Checking “\(doc.displayName)” for changes on disk"),
                                       detail: nil, progress: progress) {}
         offMainCheck = panel
+        offMainCheckSaves = saves
         catchUpReads += 1
         panel.show()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1390,17 +1394,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                     self.catchUpReads -= 1
                     let closing = self.closeOnceSaved
                     self.closeOnceSaved = false
-                    guard let app = NSApp.delegate as? AppDelegate, !app.terminating, app.tabs.contains(where: { $0 === self }) else { return }
+                    func isOpen(_ app: AppDelegate) -> Bool { app.tabs.contains { $0 === self } }
+                    guard let app = NSApp.delegate as? AppDelegate, !app.terminating, isOpen(app) else { return }
                     if progress.isCancelled { cancelled(); return }
-                    guard ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, revision: self.doc.textRevision) else {
-                        self.closeOnceSaved = closing
-                        stale()
-                        // Nothing was started again.
-                        if self.offMainCheck == nil { self.closeOnceSaved = false }
-                        return
+                    if ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp) { done(result) } else { stale() }
+                    guard closing else { return }
+                    if self.offMainCheck != nil {
+                        // The save started over: the ⌘W still waits for it.
+                        self.closeOnceSaved = self.offMainCheckSaves
+                    } else if !self.doc.isDirty, isOpen(app) {
+                        self.window?.performClose(nil)
                     }
-                    done(result)
-                    if closing, !self.doc.isDirty { self.window?.performClose(nil) }
                 }
             }
         }
@@ -1408,9 +1412,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     /// ⌘S. True when there is nothing left to save. A big file whose bytes
     /// must be compared first is checked off the main thread: then false
-    /// for now, and `later` gets the answer. An edit made meanwhile starts
-    /// the check over (`tries`), so what is written is always the text as
-    /// it is now, over a file checked since.
+    /// for now, and `later` gets the answer. What is written is the text
+    /// as it is then. A reload or another save meanwhile starts the check
+    /// over (`tries`).
     @discardableResult
     func save(tries: Int = 3, later: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
@@ -1430,7 +1434,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         guard offMainCheck == nil else { NSSound.beep(); return false }
         let known = doc.diskStamp
         guard let check = DiskCheck.runWithoutBigRead(known: known, at: url, for: .save) else {
-            checkOffMain(url, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
+            checkOffMain(url, saves: true, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
                          stale: { [weak self] in
                              guard let self else { return }
                              guard tries > 1 else { self.sayNotSaved(); later?(false); return }
@@ -1444,10 +1448,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         return save(to: url, checked: check)
     }
 
-    /// The text kept changing while its file was checked: the save gave up.
+    /// The tab was reloaded or saved each time its file was checked: the save gave up.
     func sayNotSaved() {
         NSSound.beep()
-        showNotice(String(localized: "“\(doc.displayName)” was not saved: it kept changing while its file was being checked."),
+        showNotice(String(localized: "“\(doc.displayName)” was not saved: the file kept changing while it was being checked."),
                    buttons: [(String(localized: "Save"), { [weak self] in self?.noticeBar?.isHidden = true; _ = self?.save() })])
     }
 
@@ -1647,7 +1651,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(stamp)
             return
         }
-        guard inBackground else {
+        // A file iCloud has evicted is downloaded by the read, whatever its size.
+        guard inBackground || DiskCheck.isEvicted(url) else {
             // A held binary file may not have a real encoding yet (0.6.1:
             // open skipped the decode). Detect this version's format, as
             // reloadClean's held branch already applies "its own format".
@@ -1853,7 +1858,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let allow = (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender) { return allow }
         // ⌘S, then ⌘W while its check still runs: closes once it is saved.
-        if offMainCheck != nil { closeOnceSaved = true; return false }
+        // A check that only asks (the sheet's, Keep Mine's) is dropped instead.
+        if offMainCheck != nil, offMainCheckSaves { closeOnceSaved = true; return false }
         guard doc.isDirty, !(doc.fileURL == nil && textView.string.isEmpty) else { return true }
         // Hot close (ClosedTabs.swift): the unsaved text is kept for File ›
         // Reopen Closed Tab. Only if it can't be written do we ask.
@@ -1876,6 +1882,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // A search or Replace All still running would hold the shared find queue to its time limit.
         cancelFind()
         cancelBookmarkSearch()
+        offMainCheck?.cancel()
         filterLinesTask?.cancel()
         wikiHideCompletion()
         if let o = wiki.observer { NotificationCenter.default.removeObserver(o); wiki.observer = nil }

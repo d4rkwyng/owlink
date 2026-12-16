@@ -383,18 +383,17 @@ import Testing
         try scratch { dir in
             let url = try file(dir)
             let stamp = try #require(try DocumentRead.read(url).1)
-            let ticket = DiskCheck.Ticket(url: url, stamp: stamp, revision: 7)
-            #expect(ticket.holds(url: url, stamp: stamp, revision: 7))
-            #expect(!ticket.holds(url: url, stamp: stamp, revision: 8), "edited")
-            #expect(!ticket.holds(url: dir.appendingPathComponent("other.txt"), stamp: stamp, revision: 7), "saved elsewhere")
-            #expect(!ticket.holds(url: nil, stamp: stamp, revision: 7))
+            let ticket = DiskCheck.Ticket(url: url, stamp: stamp)
+            #expect(ticket.holds(url: url, stamp: stamp))
+            #expect(!ticket.holds(url: dir.appendingPathComponent("other.txt"), stamp: stamp), "saved elsewhere")
+            #expect(!ticket.holds(url: nil, stamp: stamp))
             // The same date, size and file, so equal as stamps, but another read or save.
             var later = stamp
             later.changeTime = nil
-            #expect(later == stamp && !ticket.holds(url: url, stamp: later, revision: 7))
+            #expect(later == stamp && !ticket.holds(url: url, stamp: later))
             later = stamp
             later.digest = ContentHasher.digest(of: Data("x".utf8))
-            #expect(later == stamp && !ticket.holds(url: url, stamp: later, revision: 7))
+            #expect(later == stamp && !ticket.holds(url: url, stamp: later))
         }
     }
 
