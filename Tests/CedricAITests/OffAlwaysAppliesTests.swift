@@ -24,6 +24,7 @@ import CedricCore
 
         /// `sleepGate`: the scheduler's timers register on the test clock only once it opens (an event held back).
         init(sleepGate: SleepGate? = nil) {
+            let clock = self.clock
             server.route("/v1/chat/completions") { _, _ in
                 .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
             }

@@ -475,7 +475,8 @@ func noSendReadyToAdvance(_ bridge: LocalAIOwlBridge, clock: FakeClock) async ->
 func advanceTheEditToSettled(_ bridge: LocalAIOwlBridge, clock: FakeClock, fileID: String = #fileID, line: Int = #line) async {
     var advances = 0
     while advances < 4 {
-        let ready = await eventually(seconds: 30, observed: { "edit step \(advances + 1), before the clock moves: \(await bridge.debugPendingSummary()); sleepers \(clock.pendingSleepers)" },
+        let step = advances + 1
+        let ready = await eventually(seconds: 30, observed: { "edit step \(step), before the clock moves: \(await bridge.debugPendingSummary()); sleepers \(clock.pendingSleepers)" },
                                      fileID: fileID, line: line) {
             await noSendReadyToAdvance(bridge, clock: clock)
         }
