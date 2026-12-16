@@ -1284,9 +1284,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 }
             } else if let error {
                 // A script check cut short still never reads as "safe".
-                let partial = !streamed.isEmpty
-                    ? OwlChatRunner.storedText(answer: "", streamed: streamed, guard: safeClaimGuard, forced: forcedVerdict) : streamed
-                let text = partial.isEmpty ? error : partial + " (" + error + ")"
+                let text = AIResultCurrency.failedTurnText(streamed: streamed, error: error, stopped: stopped,
+                                                           guard: safeClaimGuard, forced: forcedVerdict)
                 // Over the answer being written; a script check stopped
                 // during its offline scan has none yet.
                 if OwlChatStore.shared.history(id).last?.role == .owl {
