@@ -509,3 +509,13 @@ struct FrozenClock: OwlClock {
         try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
     }
 }
+
+/// Time that moves a fixed step each time it is read; never sleeps.
+final class TickingClock: OwlClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var t: TimeInterval = 100
+    private let step: TimeInterval
+    init(step: TimeInterval) { self.step = step }
+    var now: TimeInterval { lock.withLock { defer { t += step }; return t } }
+    func sleep(seconds: TimeInterval) async throws {}
+}
