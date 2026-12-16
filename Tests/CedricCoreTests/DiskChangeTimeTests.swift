@@ -358,6 +358,26 @@ import Testing
         }
     }
 
+    /// Reading a file iCloud has evicted downloads it: never on the main thread, however small.
+    @Test func anEvictedFileIsNeverReadByTheMainThreadsCheck() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            let known = try #require(try DocumentRead.read(url).1)
+            func status(_ p: DiskCheck.Purpose, main: Bool, trusted: Bool = true) -> DiskStamp.Status? {
+                DiskCheck.check(known, at: url, for: p, readingBelow: main ? DiskReloadPolicy.backgroundThreshold : nil, nil, trusted, dataless: { _ in true })?.status
+            }
+            #expect(status(.save, main: true) == .same, "nothing moved: no read")
+            #expect(status(.save, main: true, trusted: false) == nil)
+            // Evicting moves the change time and nothing else.
+            try apply(.xattr, to: url)
+            #expect(status(.save, main: true) == nil)
+            #expect(status(.save, main: false) == .same, "off the main thread: read")
+            #expect(status(.look, main: true) == .same, "a look never downloads it")
+            try Data("longer than it was before\n".utf8).write(to: url)
+            #expect(status(.save, main: true) == .changed, "changed: asked without a read")
+        }
+    }
+
     /// A result is used only for the tab as it was when its check started.
     @Test func aResultForATabThatMovedOnIsDropped() throws {
         try scratch { dir in

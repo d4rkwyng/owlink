@@ -75,8 +75,9 @@ public struct DiskCheck: Sendable {
         check(known, at: url, for: purpose, readingBelow: DiskReloadPolicy.backgroundThreshold, nil, trustsChangeTime)
     }
 
-    private static func check(_ known: DiskStamp?, at url: URL, for purpose: Purpose, readingBelow limit: Int64?,
-                              _ progress: LoadProgress?, _ trustsChangeTime: Bool?) -> DiskCheck? {
+    /// `dataless`: tests put their own answer in (no test can evict a file).
+    static func check(_ known: DiskStamp?, at url: URL, for purpose: Purpose, readingBelow limit: Int64?, _ progress: LoadProgress?,
+                      _ trustsChangeTime: Bool?, dataless: (stat) -> Bool = DiskContent.isDataless) -> DiskCheck? {
         let path = SafePaths.writeTarget(for: url).path
         // Again when the file was touched while its bytes were compared.
         for _ in 0..<3 {
@@ -94,7 +95,7 @@ public struct DiskCheck: Sendable {
             guard let known, let then = known.changeTime else { return result(.same) }
             if then == current.changeTime {
                 if purpose == .look || (trustsChangeTime ?? DiskContent.trustsChangeTime(path)) { return result(.same) }
-            } else if purpose == .look, DiskContent.isDataless(st) {
+            } else if purpose == .look, dataless(st) {
                 return result(.same)
             }
             // Nothing to compare the bytes with: ask rather than guess.
