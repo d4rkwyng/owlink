@@ -1370,8 +1370,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// reloaded meanwhile, and the result is dropped; `cancelled`. None if
     /// the tab closed or the app is quitting: an unsaved text is kept then
     /// as for any close. One runs at a time per tab.
-    func checkOffMain<T: Sendable>(_ url: URL, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping () -> Void,
-                                   stale: @escaping () -> Void, done: @escaping (T) -> Void) {
+    func checkOffMain<T: Sendable>(_ url: URL, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping @MainActor () -> Void,
+                                   stale: @escaping @MainActor () -> Void, done: @escaping @MainActor (T) -> Void) {
         guard offMainCheck == nil else { NSSound.beep(); return }
         let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp, revision: doc.textRevision)
         let progress = LoadProgress()
@@ -1412,7 +1412,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// the check over (`tries`), so what is written is always the text as
     /// it is now, over a file checked since.
     @discardableResult
-    func save(tries: Int = 3, later: ((Bool) -> Void)? = nil) -> Bool {
+    func save(tries: Int = 3, later: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
         guard let url = doc.fileURL else { return saveAs() }
         // A file that became read-only (or always was): never write over it.
