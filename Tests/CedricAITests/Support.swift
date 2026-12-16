@@ -539,3 +539,35 @@ struct FrozenClock: OwlClock {
         try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
     }
 }
+
+// MARK: - Holding an event back (flake-consent-01)
+
+/// Holds `GatedSleepClock.sleep` until `open()`: the scheduler's timer goes to sleep on the test clock only then.
+final class SleepGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func open() {
+        let all: [CheckedContinuation<Void, Never>] = lock.withLock { isOpen = true; let w = waiting; waiting = []; return w }
+        for c in all { c.resume() }
+    }
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let go: Bool = lock.withLock { if isOpen { return true }; waiting.append(c); return false }
+            if go { c.resume() }
+        }
+    }
+}
+
+/// The test clock, except that a sleeper registers on it only once `gate` is open (a timer task that the loaded
+/// runner has not run yet, held back on purpose). `advance` and `pendingSleepers` stay on `inner`.
+struct GatedSleepClock: OwlClock {
+    let inner: FakeClock
+    let gate: SleepGate
+    var now: TimeInterval { inner.now }
+    func sleep(seconds: TimeInterval) async throws {
+        await gate.wait()
+        try await inner.sleep(seconds: seconds)
+    }
+}
+
