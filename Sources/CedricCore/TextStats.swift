@@ -123,6 +123,10 @@ public enum TextStats {
 
     static func classify(_ s: Unicode.Scalar) -> Kind {
         let v = s.value
+        // The katakana middle dot separates words. Combining dakuten and the
+        // halfwidth voiced marks continue the kana before them.
+        if v == 0x30FB { return .other }
+        if v == 0x3099 || v == 0x309A || v == 0xFF9E || v == 0xFF9F { return .mark }
         // Kana (hiragana, katakana, their extensions, halfwidth katakana).
         if (0x3040...0x30FF).contains(v) || (0x31F0...0x31FF).contains(v) || (0xFF66...0xFF9F).contains(v) {
             // The prolonged sound mark and iteration marks lengthen the word before.
