@@ -56,25 +56,52 @@ import CedricCore
         #expect(AIResultCurrency.sameEngine(bad("abc"), bad("abc")))
     }
 
+    @Test func theSamePathWithATrailingSlashIsTheSameServer() {
+        func at(_ u: String) -> LocalAISettings { LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: u)!, model: "m") }
+        #expect(AIResultCurrency.sameEngine(at("http://studio.local:8080/v1"), at("http://STUDIO.local:8080/v1/")))
+    }
+
+    @Test func anotherPathOrQueryOnTheSameHostIsAnotherModelList() {
+        func at(_ u: String) -> LocalAISettings { LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: u)!, model: "m") }
+        #expect(!AIResultCurrency.sameEngine(at("http://studio.local:8080/team-a/v1"), at("http://studio.local:8080/team-b/v1")))
+        #expect(!AIResultCurrency.sameEngine(at("http://studio.local:8080/v1?org=a"), at("http://studio.local:8080/v1?org=b")))
+    }
+
+    // Only the newest of a series of runs writes its result (the iOS Test Connection line).
+    @Test func onlyTheNewestRunIsLatest() {
+        var runs = AIResultCurrency.Latest()
+        let first = runs.begin()
+        #expect(runs.isLatest(first))
+        let second = runs.begin()
+        #expect(!runs.isLatest(first), "an older run may still write its result")
+        #expect(runs.isLatest(second))
+    }
+
+    @Test func aTurnCutOffMidStreamKeepsWhatArrivedAndSaysSo() {
+        let text = AIResultCurrency.failedTurnText(streamed: "The answer is", error: "The answer was cut off before it finished.",
+                                                   keepsPartial: true, guard: nil, forced: nil)
+        #expect(text == "The answer is (The answer was cut off before it finished.)")
+    }
+
     // MARK: astra-820
 
     @Test func aFailedTurnShowsTheErrorAlone() {
         let text = AIResultCurrency.failedTurnText(streamed: "The first half of the answer", error: "The AI server is not on this Mac or the local network.",
-                                                   stopped: false, guard: nil, forced: nil)
+                                                   keepsPartial: false, guard: nil, forced: nil)
         #expect(text == "The AI server is not on this Mac or the local network.", "the streamed part was kept: \(text)")
     }
 
     @Test func aTimedOutTurnShowsTheErrorAlone() {
-        let text = AIResultCurrency.failedTurnText(streamed: "Half", error: "The model took too long to answer.", stopped: false, guard: nil, forced: nil)
+        let text = AIResultCurrency.failedTurnText(streamed: "Half", error: "The model took too long to answer.", keepsPartial: false, guard: nil, forced: nil)
         #expect(text == "The model took too long to answer.")
     }
 
     @Test func guardAUserStopKeepsWhatStreamed() {
-        let text = AIResultCurrency.failedTurnText(streamed: "Half", error: "Stopped.", stopped: true, guard: nil, forced: nil)
+        let text = AIResultCurrency.failedTurnText(streamed: "Half", error: "Stopped.", keepsPartial: true, guard: nil, forced: nil)
         #expect(text == "Half (Stopped.)")
     }
 
     @Test func guardNothingStreamedShowsTheError() {
-        #expect(AIResultCurrency.failedTurnText(streamed: "", error: "Boom", stopped: false, guard: nil, forced: nil) == "Boom")
+        #expect(AIResultCurrency.failedTurnText(streamed: "", error: "Boom", keepsPartial: false, guard: nil, forced: nil) == "Boom")
     }
 }

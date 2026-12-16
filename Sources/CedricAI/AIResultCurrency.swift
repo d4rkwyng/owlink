@@ -5,6 +5,14 @@ import CedricCore
 /// (astra-783, astra-820): the same engine and server the request was made for, and an answer that really
 /// finished. Pure decisions, so the Mac panels and the iOS views share one rule and a test can drive it.
 public enum AIResultCurrency {
+    /// Numbers a series of runs of one kind (Test Connection): only the newest may write its result.
+    public struct Latest: Sendable {
+        private var n = 0
+        public init() {}
+        public mutating func begin() -> Int { n += 1; return n }
+        public func isLatest(_ run: Int) -> Bool { run == n }
+    }
+
     /// Test Connection's report for `started`: nil when the saved settings (`now`, read after the wait) name a
     /// different engine or server, because its model list is the old server's and must not be stored or offered.
     public static func connectionReport(started: LocalAISettings, now: () -> LocalAISettings,
@@ -24,14 +32,17 @@ public enum AIResultCurrency {
         if a.baseURL.host?.isEmpty ?? true || b.baseURL.host?.isEmpty ?? true {
             return a.baseURL.absoluteString == b.baseURL.absoluteString
         }
+        // The model list comes from this address: a proxy may serve other models at another path or query on one host.
+        func route(_ u: URL) -> String { u.path.hasSuffix("/") ? String(u.path.dropLast()) : u.path }
         return LocalEndpointPolicy.destinationKey(a.baseURL) == LocalEndpointPolicy.destinationKey(b.baseURL)
+            && route(a.baseURL) == route(b.baseURL) && a.baseURL.query == b.baseURL.query
     }
 
     /// What the transcript's note says for an Ask turn that ended with `error`. `streamed` is the text that
-    /// arrived first. A user Stop keeps it (and says "Stopped."); a failure does not.
-    public static func failedTurnText(streamed: String, error: String, stopped: Bool,
+    /// arrived first. A user Stop and an answer cut off mid-stream keep it (followed by the error, in brackets); any other failure does not.
+    public static func failedTurnText(streamed: String, error: String, keepsPartial: Bool,
                                       guard mode: ScriptVerdict.Guard?, forced: ScriptVerdict.Reason?) -> String {
-        guard stopped, !streamed.isEmpty else { return error }
+        guard keepsPartial, !streamed.isEmpty else { return error }
         let partial = OwlChatRunner.storedText(answer: "", streamed: streamed, guard: mode, forced: forced)
         return partial.isEmpty ? error : partial + " (" + error + ")"
     }

@@ -764,6 +764,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         OwlChatStore.shared.append(OwlChatEntry(role: .user, text: question), to: id)
         render()
         running = true
+        // This turn has streamed nothing yet: the previous answer's text must not come back as its Stop note (astra F7).
+        streamed = ""
+        pendingText = ""
+        verdictStream = nil
         updateButtons()
         lifecycle.start { [weak self] ticket in
             let report = await Task.detached(priority: .userInitiated) { ScriptSafety.check(text, language: language) }.value
@@ -1041,6 +1045,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 }
                 // Stop after the run returned but before this resumed: the
                 // combined answer is not published as finished; the notes stay.
+                if !result.stopped, result.error == nil, let why = req.askGate?.stopReason() {
+                    self.finish(ticket, nil, error: why)   // the server moved during the last part (astra F2)
+                    return
+                }
                 let shown = result.published(cancelled: Task.isCancelled)
                 self.finish(ticket, shown.outcome, error: nil, stopped: shown.stopped, failed: shown.error != nil)
                 return
@@ -1055,8 +1063,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 let outcome = try await OwlChatRunner.run(req, engine: engine, model: engine.scoreKey) { [weak self] ev in
                     DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(ev, ticket) } }
                 }
+                // The server may have moved while the last answer was coming: it is not shown as an answer then (astra F2).
+                let moved = req.askGate?.stopReason()
                 // Events queued before this point are delivered first.
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(ticket, outcome, error: nil) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(ticket, moved == nil ? outcome : nil, error: moved) } }
+            } catch LocalAIError.cutOff {
+                self.finish(ticket, nil, error: Self.describe(LocalAIError.cutOff), cutOff: true)
             } catch is CancellationError {
                 self.finish(ticket, nil, error: String(localized: "Stopped."))
             } catch LocalAIError.cancelled {
@@ -1106,6 +1118,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     nonisolated static func describe(_ e: Error) -> String {
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
+        case LocalAIError.cutOff: return String(localized: "The answer was cut off before it finished.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
         case let stopped as OwlAskStopped: return stopped.reason
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
@@ -1244,15 +1257,17 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     /// Request `ticket` ended: only if it is still the panel's request.
     private func finish(_ ticket: OwlAskLifecycle.Ticket, _ outcome: OwlChatOutcome?, error: String?,
-                        stopped: Bool = false, failed: Bool = false) {
+                        stopped: Bool = false, failed: Bool = false, cutOff: Bool = false) {
         guard lifecycle.isCurrent(ticket) else { return }
         let cancelled = Task.isCancelled
         lifecycle.finished(ticket)
-        finish(outcome, error: error, stopped: stopped || cancelled, failed: failed)
+        finish(outcome, error: error, stopped: stopped || cancelled, failed: failed, cutOff: cutOff)
     }
 
-    private func finish(_ outcome: OwlChatOutcome?, error: String?, stopped: Bool = false, failed: Bool = false) {
+    /// `cutOff`: the stream ended before its finish marker (astra F1): what arrived stays, marked by the error; no answer.
+    private func finish(_ outcome: OwlChatOutcome?, error: String?, stopped: Bool = false, failed: Bool = false, cutOff: Bool = false) {
         guard running else { return }
+        let keepsPartial = stopped || cutOff
         var outcome = outcome
         let droppedProposals = !(outcome?.proposals.isEmpty ?? true)
             && !OwlBufferReplacement.proposalsSurvive(startGeneration: askBufferReplacements,
@@ -1284,7 +1299,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 }
             } else if let error {
                 // A script check cut short still never reads as "safe".
-                let text = AIResultCurrency.failedTurnText(streamed: streamed, error: error, stopped: stopped,
+                let text = AIResultCurrency.failedTurnText(streamed: streamed, error: error, keepsPartial: keepsPartial,
                                                            guard: safeClaimGuard, forced: forcedVerdict)
                 // Over the answer being written; a script check stopped
                 // during its offline scan has none yet.

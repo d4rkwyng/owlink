@@ -517,14 +517,22 @@ final class AskCedricModel: ObservableObject {
                 }
                 try? await Task.sleep(for: .milliseconds(50))   // let queued text land first
                 guard self.requestID == id else { return }
+                // The server may have moved while the last answer was coming: not shown as an answer then (astra F2).
+                if let why = req.askGate?.stopReason() { self.finish(error: why); return }
                 let keep = OwlBufferReplacement.proposalsSurvive(startGeneration: startReplacements,
                                                                  currentGeneration: self.bufferReplacements)
                 self.publish(answer: outcome.answer, proposals: keep ? outcome.proposals : [], into: answerID)
                 if !keep, !outcome.proposals.isEmpty { self.entries.append(Entry(role: .note, text: OwlBufferReplacement.droppedNote)) }
             } catch is CancellationError {
-                if self.requestID == id { self.finish(error: String(localized: "Stopped.")) }
+                // Stop: what already showed stays (astra F3).
+                await Task.yield()   // text queued before the stop lands first
+                if self.requestID == id { self.finish(error: String(localized: "Stopped."), keepsPartial: true) }
             } catch let stopped as OwlAskStopped {
                 if self.requestID == id { self.finish(error: stopped.reason) }
+            } catch LocalAIError.cutOff {
+                // The stream ended before its finish marker: the text stays, marked, and it is no answer (astra F1).
+                await Task.yield()
+                if self.requestID == id { self.finish(error: AIStatus.describe(LocalAIError.cutOff), keepsPartial: true) }
             } catch {
                 if self.requestID == id { self.finish(error: AIStatus.describe(error)) }
             }
@@ -613,6 +621,10 @@ final class AskCedricModel: ObservableObject {
             finish(error: result.error ?? String(localized: "Stopped."))
             return true
         }
+        if !result.stopped, result.error == nil, let why = request.askGate?.stopReason() {
+            finish(error: why)   // the server moved during the last part (astra F2)
+            return true
+        }
         if let answerID { publish(answer: answer, proposals: result.outcome.proposals, into: answerID) }
         return true
     }
@@ -630,10 +642,11 @@ final class AskCedricModel: ObservableObject {
         entries[entries.count - 1] = last
     }
 
-    private func finish(error: String) {
+    private func finish(error: String, keepsPartial: Bool = false) {
         if var last = entries.last, last.role == .owl {
             last.role = .note
-            last.text = error
+            last.text = AIResultCurrency.failedTurnText(streamed: last.text, error: error, keepsPartial: keepsPartial,
+                                                        guard: nil, forced: nil)
             entries[entries.count - 1] = last
         }
     }

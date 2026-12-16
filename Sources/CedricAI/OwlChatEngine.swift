@@ -1153,11 +1153,13 @@ extension LocalModelClient {
             var lastTouch: UInt64 = 0
             var pending: [UInt8] = []
             var done = false
+            var sawStream = false   // any SSE `data:` line (a plain JSON body has none)
             // One line (SSE `data:` or a plain JSON body); true at "[DONE]".
             func take(_ raw: [UInt8]) -> Bool {
                 var line = String(decoding: raw, as: UTF8.self)
                 if line.hasSuffix("\r") { line.removeLast() }
                 if let p = SSEParser.payload(line) {
+                    sawStream = true
                     let t = acc.add(p)
                     if !t.isEmpty { onText(t) }
                     return p == "[DONE]"
@@ -1196,6 +1198,10 @@ extension LocalModelClient {
             // The answer has streamed by now; a public peer still fails the
             // request, so nothing from it is kept or applied.
             try await guardian.checkPeers()
+            // A stream that ends with neither a finish_reason nor [DONE] was cut off (the server stopped, a proxy dropped
+            // it): the text that arrived stays on screen, but it is not an answer, and a half-sent tool call is not run.
+            // A plain JSON body (no `data:` lines) has no such marker to look for.
+            if sawStream, !acc.finished { throw LocalAIError.cutOff }
             return acc
         } catch let e as LocalAIError {
             throw e

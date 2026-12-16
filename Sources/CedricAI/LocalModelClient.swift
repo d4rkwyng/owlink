@@ -46,6 +46,8 @@ public enum LocalAIError: Error, Sendable, Equatable {
     case timedOut
     case cancelled
     case transport(String)
+    /// A streamed answer ended without its finish marker (astra-ai-mediums F1): what arrived is a part, never an answer.
+    case cutOff
 }
 
 public struct ChatMessage: Sendable, Equatable, Encodable {
