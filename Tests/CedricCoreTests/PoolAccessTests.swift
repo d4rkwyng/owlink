@@ -22,13 +22,13 @@ import Testing
     @Test func anExclusiveHolderKeepsEveryUserOutUntilItLetsGo_FIX() async {
         let gate = PoolAccessGate()
         let log = Log()
-        await gate.acquire(exclusive: true)
-        let user = Task { await gate.with(exclusive: false) { await log.add("shared ran") } }
-        let counter = Task { await gate.with(exclusive: true) { await log.add("exclusive ran") } }
+        try? await gate.acquire(exclusive: true)
+        let user = Task { try await gate.with(exclusive: false) { await log.add("shared ran") } }
+        let counter = Task { try await gate.with(exclusive: true) { await log.add("exclusive ran") } }
         await Self.until("both queued behind the exclusive holder") { await gate.waiting == 2 }
         #expect(await log.events.isEmpty, "a user ran while the pool was held exclusively: \(await log.events)")
         await gate.release(exclusive: true)
-        await user.value; await counter.value
+        _ = try? await user.value; _ = try? await counter.value
         #expect(await log.events == ["shared ran", "exclusive ran"], "FIFO after release: \(await log.events)")
         let h = await gate.holders
         #expect(h.shared == 0 && !h.exclusive && await gate.waiting == 0)
@@ -37,28 +37,89 @@ import Testing
     @Test func sharedUsersRunTogetherAndKeepAnExclusiveHolderWaiting_FIX() async {
         let gate = PoolAccessGate()
         let log = Log()
-        await gate.acquire(exclusive: false)
-        await gate.acquire(exclusive: false)
+        try? await gate.acquire(exclusive: false)
+        try? await gate.acquire(exclusive: false)
         #expect(await gate.holders.shared == 2, "two ordinary users share the pool")
-        let exclusive = Task { await gate.with(exclusive: true) { await log.add("exclusive ran") } }
+        let exclusive = Task { try await gate.with(exclusive: true) { await log.add("exclusive ran") } }
         await Self.until("the exclusive holder is queued") { await gate.waiting == 1 }
         // A later ordinary user does not overtake the queued exclusive holder (no starvation of the stress test).
-        let late = Task { await gate.with(exclusive: false) { await log.add("late shared ran") } }
+        let late = Task { try await gate.with(exclusive: false) { await log.add("late shared ran") } }
         await Self.until("the late user is queued behind it") { await gate.waiting == 2 }
         #expect(await log.events.isEmpty)
         await gate.release(exclusive: false)
         #expect(await log.events.isEmpty, "one shared user left: the exclusive holder still waits")
         await gate.release(exclusive: false)
-        await exclusive.value; await late.value
+        _ = try? await exclusive.value; _ = try? await late.value
         #expect(await log.events == ["exclusive ran", "late shared ran"])
     }
 
     @Test func aThrowingBodyStillReleasesThePool() async {
         struct Boom: Error {}
         let gate = PoolAccessGate()
-        _ = try? await gate.with(exclusive: true) { throw Boom() } as Void
+        do { try await gate.with(exclusive: true) { throw Boom() } as Void } catch { #expect(error is Boom) }
         let h = await gate.holders
         #expect(!h.exclusive && h.shared == 0)
+    }
+
+    /// A body that fails gives the pool back: the next user is not stuck behind a dead holder.
+    @Test func aBodyThatThrowsWhileHoldingThePoolReleasesItForTheNextUser_FIX() async throws {
+        struct Boom: Error {}
+        let gate = PoolAccessGate()
+        let first = Task { try await gate.with(exclusive: true) { throw Boom() } as Void }
+        _ = await first.result
+        try await gate.with(exclusive: true) {}   // would wait forever if the failed holder had kept it
+        #expect(await gate.holders == (0, false))
+    }
+
+    /// A task cancelled while it WAITS for the pool leaves the queue, never runs its body, and does not hold the pool.
+    @Test func aTaskCancelledWhileWaitingLeavesTheQueueAndNeverHolds_FIX() async throws {
+        let gate = PoolAccessGate()
+        let log = Log()
+        try await gate.acquire(exclusive: true)
+        let waiter = Task { try await gate.with(exclusive: true) { await log.add("cancelled waiter ran") } }
+        let behind = Task { try await gate.with(exclusive: false) { await log.add("shared behind ran") } }
+        await Self.until("both queued") { await gate.waiting == 2 }
+        waiter.cancel()
+        await Self.until("the cancelled waiter left the queue") { await gate.waiting == 1 }
+        #expect(await log.events.isEmpty)
+        switch await waiter.result {
+        case .success: Issue.record("a cancelled waiter ran its body")
+        case .failure(let e): #expect(e is CancellationError, "\(e)")
+        }
+        await gate.release(exclusive: true)
+        try await behind.value
+        #expect(await log.events == ["shared behind ran"], "\(await log.events)")
+        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
+    }
+
+    /// A task that is already cancelled never takes the pool at all.
+    @Test func aTaskCancelledBeforeItAsksNeverTakesThePool_FIX() async {
+        let gate = PoolAccessGate()
+        let t = Task {
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000) }
+            try await gate.with(exclusive: true) {}
+        }
+        t.cancel()
+        _ = await t.result
+        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
+    }
+
+    /// A task cancelled while it HOLDS the pool gives it back when its body ends.
+    @Test func aTaskCancelledWhileHoldingReleasesWhenItsBodyEnds_FIX() async throws {
+        let gate = PoolAccessGate()
+        let inside = Log()
+        let holder = Task { try await gate.with(exclusive: true) {
+            await inside.add("in")
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000) }
+        } }
+        await Self.until("the holder is inside") { await inside.events == ["in"] }
+        #expect(await gate.holders == (0, true))
+        let next = Task { try await gate.with(exclusive: false) {} }
+        await Self.until("the next user waits") { await gate.waiting == 1 }
+        holder.cancel()
+        try await holder.value
+        try await next.value
+        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
     }
 
     #if os(macOS)

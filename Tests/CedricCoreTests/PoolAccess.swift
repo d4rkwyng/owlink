@@ -12,11 +12,13 @@ import Testing
 // cooperative pool of a CI runner is not used up by tests that are only waiting their turn.
 
 /// Reader/writer lock with strict FIFO grants (a queued exclusive holder is not overtaken by later
-/// shared ones, so the stress test cannot be starved by a stream of ordinary tests).
+/// shared ones, so the stress test cannot be starved by a stream of ordinary tests). A task that is
+/// cancelled while it waits leaves the queue and never holds the pool; a holder always gives it back
+/// when its body returns or throws (`with`).
 actor PoolAccessGate {
     static let shared = PoolAccessGate()
 
-    private struct Waiter { let exclusive: Bool; let id: Int; let resume: CheckedContinuation<Void, Never> }
+    private struct Waiter { let exclusive: Bool; let id: Int; let resume: CheckedContinuation<Void, Error> }
     private var sharedHolders = 0
     private var exclusiveHeld = false
     private var queue: [Waiter] = []
@@ -30,21 +32,8 @@ actor PoolAccessGate {
         exclusive ? (!exclusiveHeld && sharedHolders == 0) : !exclusiveHeld
     }
 
-    func acquire(exclusive: Bool) async {
-        if queue.isEmpty, canGrant(exclusive: exclusive) {
-            if exclusive { exclusiveHeld = true } else { sharedHolders += 1 }
-            return
-        }
-        nextID += 1
-        let id = nextID
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            queue.append(Waiter(exclusive: exclusive, id: id, resume: c))
-        }
-        // Granted by `release`, which already counted this holder.
-    }
-
-    func release(exclusive: Bool) {
-        if exclusive { exclusiveHeld = false } else { sharedHolders -= 1 }
+    /// Hands the pool to the waiters at the head of the queue that can have it now.
+    private func grantWaiting() {
         while let head = queue.first, canGrant(exclusive: head.exclusive) {
             queue.removeFirst()
             if head.exclusive { exclusiveHeld = true } else { sharedHolders += 1 }
@@ -52,8 +41,42 @@ actor PoolAccessGate {
         }
     }
 
-    func with<T: Sendable>(exclusive: Bool, _ body: @Sendable () async throws -> T) async rethrows -> T {
-        await acquire(exclusive: exclusive)
+    private func cancelWaiter(_ id: Int) {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }   // already granted: its holder releases
+        let w = queue.remove(at: i)
+        w.resume.resume(throwing: CancellationError())
+        grantWaiting()   // a cancelled exclusive waiter may have been the only thing holding shared ones back
+    }
+
+    func acquire(exclusive: Bool) async throws {
+        try Task.checkCancellation()
+        if queue.isEmpty, canGrant(exclusive: exclusive) {
+            if exclusive { exclusiveHeld = true } else { sharedHolders += 1 }
+            return
+        }
+        nextID += 1
+        let id = nextID
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                // Runs on the actor: a cancel that came before this point is seen here, one that comes after is
+                // handled by `cancelWaiter`, which the actor runs only after this closure has queued the waiter.
+                if Task.isCancelled { c.resume(throwing: CancellationError()); return }
+                queue.append(Waiter(exclusive: exclusive, id: id, resume: c))
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+        // Granted by `grantWaiting`, which already counted this holder.
+    }
+
+    func release(exclusive: Bool) {
+        if exclusive { exclusiveHeld = false } else { sharedHolders -= 1 }
+        grantWaiting()
+    }
+
+    /// Holds the pool for `body`; gives it back when `body` returns, throws, or its task is cancelled.
+    func with<T: Sendable>(exclusive: Bool, _ body: @Sendable () async throws -> T) async throws -> T {
+        try await acquire(exclusive: exclusive)
         defer { release(exclusive: exclusive) }
         return try await body()
     }
@@ -67,12 +90,7 @@ struct PoolAccessTrait: TestTrait, SuiteTrait, TestScoping {
     func provideScope(for test: Test, testCase: Test.Case?,
                       performing function: @Sendable () async throws -> Void) async throws {
         guard testCase != nil else { try await function(); return }
-        await PoolAccessGate.shared.acquire(exclusive: exclusive)
-        do { try await function() } catch {
-            await PoolAccessGate.shared.release(exclusive: exclusive)
-            throw error
-        }
-        await PoolAccessGate.shared.release(exclusive: exclusive)
+        try await PoolAccessGate.shared.with(exclusive: exclusive) { try await function() }
     }
 }
 
