@@ -11,17 +11,22 @@ public struct ContentHasher: Sendable {
 
     public static func digest(of data: Data) -> Data { Data(SHA256.hash(data: data)) }
 
-    /// `data`'s digest and what `work` makes of the same bytes: side by side
+    /// `data`'s digest and what `work` makes of the same bytes.
+    static func digest<T>(of data: Data, while work: @Sendable () -> T) -> (digest: Data, made: T) {
+        sideBySide(data.count, { digest(of: data) }, work)
+    }
+
+    /// What `hash` and `work` make of the same `count` bytes: side by side
     /// for a big file, so opening one takes no longer than decoding it. (The
     /// calling thread does one of the two itself: nothing waits for a free
     /// thread of the pool.)
-    static func digest<T>(of data: Data, while work: @Sendable () -> T) -> (digest: Data, made: T) {
-        guard data.count >= 4 << 20 else { return (digest(of: data), work()) }
+    static func sideBySide<H, T>(_ count: Int, _ hash: @Sendable () -> H, _ work: @Sendable () -> T) -> (H, T) {
+        guard count >= 4 << 20 else { return (hash(), work()) }
         // Each is set by one of the two, and read once both are done.
-        nonisolated(unsafe) var sum: Data?
+        nonisolated(unsafe) var sum: H?
         nonisolated(unsafe) var made: T?
         DispatchQueue.concurrentPerform(iterations: 2) { i in
-            if i == 0 { made = work() } else { sum = digest(of: data) }
+            if i == 0 { made = work() } else { sum = hash() }
         }
         return (sum!, made!)
     }

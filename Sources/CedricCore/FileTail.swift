@@ -29,13 +29,9 @@ public final class FileTail: @unchecked Sendable {
     /// read Follow began with, then each reset's. Another file there is a
     /// rotation, even one that came before the watcher started.
     private var identity: DiskStamp.FileID?
-    /// The digest, so far, of the bytes shown (Shown.bytes of them), for
-    /// each event's stamp; nil while the text shown isn't the file's bytes,
-    /// or the caller didn't say what it had read (`startedHash`).
-    private var shownHash: ContentHasher?
     /// The file's change time when it was last read whole. An append's
     /// stamp keeps this one, never its own: the bytes before the append
-    /// weren't read again (the fingerprint covers only the head and tail),
+    /// weren't all read again (ShownBytes: the head and tail),
     /// so ⌘S after Follow must compare the file with the digest first.
     private var wholeReadAt: DiskStamp.ChangeTime?
     /// The most common line ending of the text shown (the start's, then
@@ -76,27 +72,24 @@ public final class FileTail: @unchecked Sendable {
     /// appended to the old text, stamped as current.
     private var resetPending = false
 
-    /// A check of the bytes already shown, so a writer that rewrote them in
-    /// place (same size, same file) is usually seen: appends are read only from
-    /// `offset`, and the size and identity don't change, so without this the
-    /// old text stayed, the next append was stamped as the whole file, and
-    /// ⌘S wrote the old bytes back with no question (Astra 2026-12-05).
-    /// The first and last bytes shown, hashed (the head up to 8 MiB, the
-    /// tail up to 64 KiB), taken when the tail starts and after each event.
-    /// Not a full check: in a file over 8 MiB plus 64 KiB, a same-size edit
-    /// between the head and the tail is NOT seen (astra-471, open), and a
-    /// rewrite before the first fingerprint is taken is not seen (astra-472).
-    struct Fingerprint: Equatable {
-        static let headCap: UInt64 = 8 << 20
-        static let tailCap: UInt64 = 64 << 10
-        var end: UInt64          // bytes shown
-        var head: UInt64         // hash of [0, min(end, headCap))
-        var tailHash: UInt64     // hash of [end - min(end, tailCap), end)
-    }
-    private var fingerprint: Fingerprint?
-    /// The file's date when `fingerprint` was last taken or confirmed: an
+    /// The bytes already shown, hashed as they were read, so a writer that
+    /// rewrote them in place (same size, same file) is seen: appends are read
+    /// only from `offset`, and the size and identity don't change, so without
+    /// this the old text stayed, the next append was stamped as the whole
+    /// file, and ⌘S wrote the old bytes back with no question (Astra
+    /// 2026-12-05). How much of the file each check reads again: ShownBytes.
+    private var shownBytes: ShownBytes?
+    /// `shownBytes` are the bytes the text shown was made of, so their
+    /// digest goes into each event's stamp. False when the caller didn't
+    /// say what it had read (`started`), and while the text isn't the
+    /// file's bytes.
+    private var shownIsText: Bool
+    /// The file's date when `shownBytes` was last taken or confirmed: an
     /// unchanged date (and size) with nothing appended needs no recheck.
-    private var fingerprintModified: Date?
+    private var shownModified: Date?
+    /// Up to how many bytes shown are all read again when the date moved and
+    /// nothing was appended. Set by tests before `start()` only.
+    var fullCheckCap = ShownBytes.fullCap
 
     /// What the text shown after an event stands for.
     public struct Shown: Sendable, Equatable {
@@ -149,14 +142,19 @@ public final class FileTail: @unchecked Sendable {
     /// for: how many of the file's bytes, and the stamp they were read at.
     /// `startedFrom`: the stamp of the read the caller shows (its first
     /// `offset` bytes): a file put in its place before the tail starts
-    /// watching is a reset, not an append to it. `startedHash`: fed those
-    /// `offset` bytes, so the stamps carry a digest. `lineEnding`: that text's
+    /// watching is a reset, not an append to it. `lineEnding`: that text's
     /// most common line ending. `held`: how many bytes that read had past
     /// the `offset` it shows (what decodeWhole left out): they count as
     /// read, so the file cut below them is a reset, and are reread with the
-    /// first append.
+    /// first append. `started`: those `offset` bytes (`decodeShown`).
+    /// With them the stamps carry a digest, and a rewrite
+    /// between the read and the tail's first look is a reset: the file is
+    /// compared with what the caller shows, not with itself (astra-472:
+    /// showing a long file takes a while, and the old text stayed under the
+    /// next append's stamp). Without it, such a rewrite goes unseen, and the
+    /// stamps have no digest: a save compares what it can, or asks.
     public init(url: URL, encoding: TextEncoding = .utf8, offset: UInt64, held: UInt64 = 0,
-                callbackQueue: DispatchQueue = .main, startedFrom: DiskStamp? = nil, startedHash: ContentHasher? = nil,
+                callbackQueue: DispatchQueue = .main, startedFrom: DiskStamp? = nil, started: ShownBytes? = nil,
                 lineEnding: LineEnding = .lf, stamped: @escaping @Sendable (Event, Shown) -> Void) {
         self.url = url
         self.encoding = encoding
@@ -164,7 +162,9 @@ public final class FileTail: @unchecked Sendable {
         self.heldCount = held
         self.identity = startedFrom?.identity
         self.wholeReadAt = startedFrom?.changeTime
-        self.shownHash = startedHash ?? (offset == 0 ? ContentHasher() : nil)
+        let start = started ?? (offset == 0 ? ShownBytes(Data()) : nil)
+        self.shownBytes = start?.count == offset ? start : nil
+        self.shownIsText = self.shownBytes != nil
         self.dominant = lineEnding
         self.callbackQueue = callbackQueue
         self.handler = stamped
@@ -222,47 +222,20 @@ public final class FileTail: @unchecked Sendable {
             if identity == nil, let info = Self.fileInfo(url) {
                 identity = DiskStamp.FileID(device: info.device, inode: info.inode)
             }
-            // What the caller shows is the first bytes of the file as they
-            // are now (a rewrite before this point goes unseen).
-            if let (fh, st) = try? Self.openRegular(url) {
-                if UInt64(st.st_size) >= offset { takeFingerprint(fh, DiskStamp(st)) }
+            // With the bytes shown, no date yet: the first check always
+            // compares, whatever the file's date says.
+            if shownBytes == nil, let (fh, st) = try? Self.openRegular(url) {
+                // What the caller shows is taken to be the first bytes of the
+                // file as they are now (a rewrite before this goes unseen).
+                if UInt64(st.st_size) >= offset {
+                    shownBytes = ShownBytes(firstBytes: offset - heldCount, of: fh)
+                    shownModified = DiskStamp(st).modified
+                }
                 try? fh.close()
             }
             watch()
             check()
         }
-    }
-
-    /// FNV-1a over `fh`'s bytes in `range`, nil if they can't be read.
-    static func hash(_ fh: FileHandle, _ range: Range<UInt64>) -> UInt64? {
-        var h: UInt64 = 0xcbf29ce484222325
-        var at = range.lowerBound
-        do {
-            try fh.seek(toOffset: at)
-            while at < range.upperBound {
-                let n = Int(min(range.upperBound - at, 1 << 20))
-                guard let chunk = try fh.read(upToCount: n), !chunk.isEmpty else { return nil }
-                chunk.withUnsafeBytes { for b in $0 { h = (h ^ UInt64(b)) &* 0x100000001b3 } }
-                at += UInt64(chunk.count)
-            }
-        } catch { return nil }
-        return h
-    }
-
-    private func currentFingerprint(_ fh: FileHandle, end: UInt64, reusing old: Fingerprint? = nil) -> Fingerprint? {
-        let headLen = min(end, Fingerprint.headCap)
-        let head: UInt64
-        if let old, old.end >= Fingerprint.headCap, headLen == Fingerprint.headCap { head = old.head }
-        else if let h = Self.hash(fh, 0..<headLen) { head = h } else { return nil }
-        let tailLen = min(end, Fingerprint.tailCap)
-        guard let tail = Self.hash(fh, (end - tailLen)..<end) else { return nil }
-        return Fingerprint(end: end, head: head, tailHash: tail)
-    }
-
-    /// Takes the check of the bytes shown now (offset less the held ones).
-    private func takeFingerprint(_ fh: FileHandle, _ stamp: DiskStamp) {
-        fingerprint = currentFingerprint(fh, end: offset - heldCount, reusing: fingerprint)
-        fingerprintModified = stamp.modified
     }
 
     /// Stops following. Returns at once, whatever `queue` is busy with (a
@@ -398,42 +371,46 @@ public final class FileTail: @unchecked Sendable {
             identity = stamp.identity
             // The same decode Follow starts with: a character cut in half
             // at the end (the writer still busy) waits for the next append.
-            if let (d, used) = Self.decodeWhole(data, as: encoding) {
+            if let (d, used, read) = Self.decodeShown(data, as: encoding) {
                 // All of it read; what wasn't shown is held, as an append
                 // holds it.
                 offset = UInt64(data.count)
                 heldCount = UInt64(data.count - used)
-                fingerprint = nil
-                takeFingerprint(fh, stamp)
+                shownBytes = read
+                shownIsText = true
+                shownModified = stamp.modified
                 dominant = d.lineEnding
-                shownHash = ContentHasher()
-                shownHash?.update(data.prefix(used))
                 emit(.reset(d.text), shown: UInt64(used), stamp, lineEnding: d.lineEnding, breaks: d.mixedLineEndings ? d.lineBreaks : nil,
                      encoding: d.encoding)
             } else {
                 offset = UInt64(data.count)
                 heldCount = 0
-                fingerprint = nil
-                takeFingerprint(fh, stamp)
+                shownBytes = ShownBytes(data)
+                shownModified = stamp.modified
                 let raw = String(decoding: data, as: UTF8.self)
                 let le = TextCodec.detectLineEnding(raw).0
                 dominant = le
-                shownHash = nil
+                shownIsText = false
                 emit(.reset(TextCodec.normalizeLineEndings(raw)), shown: nil, stamp, lineEnding: le, breaks: nil)
             }
             return
         }
         // The bytes already shown must still be the file's first bytes: a
         // writer that overwrote them in place changed neither the size nor
-        // the identity. Only the head and tail are compared (see Fingerprint). Checked when something was appended, or the date
-        // moved, so a quiet file costs nothing.
-        if let fp = fingerprint, size > offset || stamp.modified != fingerprintModified {
-            if currentFingerprint(fh, end: fp.end) != fp {
+        // the identity. Checked when something was appended, or the date
+        // moved, so a quiet file costs nothing. An append to a long file
+        // compares its start and end only; its stamp keeps the change time
+        // of the last whole read, so a save compares the rest. A date that
+        // moved with nothing appended is no append (a rewrite, or `touch`):
+        // all of it is read, up to `fullCheckCap`.
+        // Nothing to compare with (the first read failed): read it all.
+        if size > offset || stamp.modified != shownModified {
+            guard let seen = shownBytes, seen.stillFirst(in: fh, all: size <= offset && seen.count <= fullCheckCap) else {
                 resetPending = true
                 check()
                 return
             }
-            if size <= offset { fingerprintModified = stamp.modified }
+            if size <= offset { shownModified = stamp.modified }
         }
         guard size > offset else { return }
         do {
@@ -474,19 +451,24 @@ public final class FileTail: @unchecked Sendable {
                 // from here on until a faithful reset (a later append
                 // stamped the whole file and ⌘S dropped them silently).
                 lossy = true
-                shownHash = nil
+                shownIsText = false
             }
-            defer { takeFingerprint(fh, stamp) }
-            guard var s = text, !s.isEmpty else { return }
+            // What is shown from here on, from the bytes just read (never
+            // the file read again, which may have changed since).
+            func note() {
+                shownBytes?.add(bytes.prefix(bytes.count - Int(heldCount)))
+                shownModified = stamp.modified
+            }
+            guard var s = text, !s.isEmpty else { note(); return }
             // A CR at the very end may be the first half of a CRLF.
             if s.hasSuffix("\r"), let cr = "\r".data(using: encoding.foundation) {
                 s.removeLast()
                 heldCount += UInt64(cr.count)
             }
+            note()
             guard !s.isEmpty else { return }
             var rec: TextCodec.BreakRecorder? = TextCodec.BreakRecorder(dominant: dominant, ascii: false)
             let appended = TextCodec.normalizeLineEndings(s, recording: &rec)
-            shownHash?.update(bytes.prefix(bytes.count - Int(heldCount)))
             let odd = rec.map { LineBreaks(dominant: dominant, others: $0.others) }
             emit(.appended(appended), shown: lossy ? nil : offset - heldCount, stamp,
                  lineEnding: nil, breaks: odd?.isMixed == true ? odd : nil)
@@ -553,6 +535,18 @@ public final class FileTail: @unchecked Sendable {
         return decodePrefix(data, encoding, decode)
     }
 
+    /// `decodeWhole` and the bytes it shows, hashed beside the decode: the
+    /// start of Follow (on the main thread) and a reset take no longer.
+    public static func decodeShown(_ data: Data, as encoding: TextEncoding) -> (DecodedText, Int, ShownBytes)? {
+        // All but the end, where a few bytes may be held back.
+        let sure = max(0, data.count - 16)
+        let both = ContentHasher.sideBySide(data.count, { ShownBytes(data.prefix(sure)) }, { decodeWhole(data, as: encoding) })
+        guard let (d, used) = both.1 else { return nil }
+        var read = both.0
+        if used >= sure { read.add(data.prefix(used).dropFirst(sure)) } else { read = ShownBytes(data.prefix(used)) }
+        return (d, used, read)
+    }
+
     /// Where a CR that ends `data`'s whole characters starts (UTF-16: the
     /// CR may come before an odd byte, the first half of an LF). Nil: no
     /// such CR.
@@ -569,11 +563,16 @@ public final class FileTail: @unchecked Sendable {
         guard !stopped else { return }
         lossy = shown == nil
         var stamp = stamp.showing(shown)
-        if shown != nil { stamp.digest = shownHash?.digest }
+        if shown != nil, shownIsText { stamp.digest = shownBytes?.digest }
         stamp.changeTime = wholeReadAt
         let h = handler, s = Shown(bytes: shown, stamp: stamp, lineEnding: lineEnding, lineBreaks: breaks,
                                    encoding: encoding)
-        callbackQueue.async { h(e, s) }
+        // Asked again when it runs: one still queued when Follow stopped
+        // must not reach a tail started since (its text would show twice).
+        callbackQueue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            h(e, s)
+        }
     }
 }
 

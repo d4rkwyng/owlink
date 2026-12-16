@@ -547,8 +547,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func observePane(_ pane: EditorPane) {
         let nc = NotificationCenter.default
         let scrollView = pane.scrollView, textView = pane.textView
-        // Before NSTextView registers its undo (LineBreakTracking.swift).
-        textView.beforeChange = { [weak self] ranges in self?.textWillChange(ranges) }
+        // Before NSTextView registers its undo (LineBreakTracking.swift,
+        // EditingFeatures.swift).
+        textView.beforeChange = { [weak self] ranges, strings in
+            self?.textWillChange(ranges)
+            self?.bookmarksWillChange(ranges, strings)
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         pane.observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self, weak pane] _ in
             MainActor.assumeIsolated { if let pane { self?.scrolled(pane) } }
@@ -1769,11 +1773,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             let all = NSRange(location: 0, length: storage.length)
             let formatBefore = doc.format
             textView.breakUndoCoalescing()
+            // Bookmarks stay with the lines that are still there, as in any
+            // edit made in one go (replaceAsOneStep).
+            var marks = editing.bookmarks.isEmpty ? nil
+                : editing.bookmarks.replacing(all, with: d.text, in: storage.string as NSString, firstLine: 0)
             let replaced = replacingFromDisk { () -> Bool in
+                if marks != nil, textView.isEditable, !textView.hasMarkedText() { registerBookmarks(editing.bookmarks, setNow: true) }
                 guard textView.shouldChangeText(in: all, replacementString: d.text) else { return false }
                 largeModeReplacingAll {
                     storage.replaceCharacters(in: all, with: NSAttributedString(string: d.text, attributes: baseAttributes()))
                     textView.didChangeText()
+                }
+                marks?.clamp(lineCount: lineIndex.lineCount)
+                if let marks {
+                    editing.bookmarks = marks
+                    setGuttersNeedDisplay()
+                    registerBookmarks(marks, setNow: false)
                 }
                 textView.undoManager?.setActionName(String(localized: "Reload"))
                 return true
@@ -2316,9 +2331,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // Replace the selection if it is a match, then move to the next.
         if let m = FindEngine.match(re, in: ns, exactly: sel) {
             let rep = FindEngine.replacement(for: m, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options)
-            if textView.shouldChangeText(in: sel, replacementString: rep) {
-                textView.textStorage?.replaceCharacters(in: sel, with: NSAttributedString(string: rep, attributes: baseAttributes()))
-                textView.didChangeText()
+            if replaceAsOneStep(sel, with: rep, actionName: nil) {
                 textView.setSelectedRange(NSRange(location: sel.location + (rep as NSString).length, length: 0))
             }
         }

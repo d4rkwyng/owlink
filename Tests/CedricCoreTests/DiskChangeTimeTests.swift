@@ -153,9 +153,7 @@ import Testing
         let got = Got()
         let queue = DispatchQueue(label: "ctime-follow")
         let (data, start) = try FileTail.readStamped(url)
-        var hash = ContentHasher()
-        hash.update(data)
-        let tail = FileTail(url: url, offset: UInt64(data.count), callbackQueue: queue, startedFrom: start, startedHash: hash,
+        let tail = FileTail(url: url, offset: UInt64(data.count), callbackQueue: queue, startedFrom: start, started: ShownBytes(data),
                             stamped: { _, shown in got.stamp = shown.stamp })
         first()
         let h = try FileHandle(forWritingTo: url)

@@ -405,6 +405,45 @@ extension DevChecks {
                 key("z", [.command, .shift])
                 expect(marks == [4], "redo drops it again", "\(marks)")
             },
+            // Plain typing too (astra-837): a line joined to the one above,
+            // and several lines typed over.
+            sync {
+                focus(tab)
+                tab.editing.bookmarks = Bookmarks([1, 2, 4])
+                tab.textView.setSelectedRange(NSRange(location: tab.lineIndex.starts[2], length: 0))
+                tab.textView.deleteBackward(nil)
+                expect(marks == [1, 3], "⌫ joins line 2 to line 1", "\(marks)")
+            },
+            sync {
+                key("z", [.command])
+                expect(marks == [1, 2, 4], "undo gives line 2 its bookmark back", "\(marks)")
+            },
+            sync {
+                key("z", [.command, .shift])
+                expect(marks == [1, 3], "redo joins them again", "\(marks)")
+            },
+            sync {
+                key("z", [.command])
+                tab.textView.setSelectedRange(NSRange(location: tab.lineIndex.starts[1] + 1, length: tab.lineIndex.starts[3] - tab.lineIndex.starts[1]))
+                type("x")
+            },
+            sync {
+                key("z", [.command])
+                expect(marks == [1, 2, 4], "undo of typing over lines 1–3 keeps all three", "\(marks)")
+            },
+            // The owl's fix over several lines.
+            sync {
+                tab = app.open(write("marks-fix.txt", "one  \ntwo  \nthree  \nfour\n"))!
+                focus(tab)
+                tab.editing.bookmarks = Bookmarks([1, 2])
+                let e = OwlEdit.minimal(in: tab.text as NSString, range: NSRange(location: 0, length: 20), replacement: "one\ntwo\nthree\n")
+                tab.replaceAsOneStep(e.range, with: e.replacement, actionName: "Fix")
+                expect(tab.text == "one\ntwo\nthree\nfour\n" && marks == [1, 2], "a fix over three lines keeps the bookmarks", "\(marks)")
+            },
+            sync {
+                key("z", [.command])
+                expect(tab.text.hasPrefix("one  \n") && marks == [1, 2], "and so does its undo", "\(marks)")
+            },
         ]
     }
 

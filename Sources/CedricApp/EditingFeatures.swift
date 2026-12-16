@@ -476,7 +476,7 @@ extension EditorWindowController {
     /// runs after the text's own undo, and one made after it runs after
     /// the text's redo. `setNow`: this run sets `marks`; each run
     /// registers the opposite, for the next undo or redo.
-    private func registerBookmarks(_ marks: Bookmarks, setNow: Bool) {
+    func registerBookmarks(_ marks: Bookmarks, setNow: Bool) {
         textView.undoManager?.registerUndo(withTarget: self) { tab in
             MainActor.assumeIsolated {
                 if setNow {
@@ -487,6 +487,36 @@ extension EditorWindowController {
                     tab.onChange?(tab)
                 }
                 tab.registerBookmarks(marks, setNow: !setNow)
+            }
+        }
+    }
+
+    /// A change is about to be made, before NSTextView registers its undo:
+    /// one that joins or deletes bookmarked lines starts an undo step of its
+    /// own, with a record ahead of the text's, so undo gives the bookmarks
+    /// back once the text is (astra-837). Typing inside a line does neither.
+    func bookmarksWillChange(_ ranges: [NSValue], _ strings: [String]?) {
+        guard !loading, !editing.bookmarks.isEmpty, let strings, strings.count == ranges.count,
+              let um = textView.undoManager, um.isUndoRegistrationEnabled, !um.isUndoing, !um.isRedoing,
+              textView.isEditable,
+              let lost = editing.bookmarks.lost(byReplacing: zip(ranges, strings).map { ($0.rangeValue, $1) }, lines: lineIndex)
+        else { return }
+        for pane in panes { pane.textView.breakUndoCoalescing() }
+        registerLostBookmarks(lost, undoing: true)
+    }
+
+    /// The record for `bookmarksWillChange`: each undo gives the bookmarks
+    /// back; a redo changes the text alone, which moves them as the edit did.
+    private func registerLostBookmarks(_ lost: Bookmarks.Lost, undoing: Bool) {
+        textView.undoManager?.registerUndo(withTarget: self) { tab in
+            MainActor.assumeIsolated {
+                if undoing {
+                    lost.giveBack(to: &tab.editing.bookmarks)
+                    tab.editing.bookmarks.clamp(lineCount: tab.lineIndex.lineCount)
+                    tab.setGuttersNeedDisplay()
+                    tab.onChange?(tab)
+                }
+                tab.registerLostBookmarks(lost, undoing: !undoing)
             }
         }
     }
