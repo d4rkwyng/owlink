@@ -103,7 +103,7 @@ import CedricCore
         let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, describeError: { _ in "x" }) { _, _ in }
         #expect(engine.calls >= 4, "\(engine.calls) calls: the review ended at the section that hit the limit")
         let a = result.outcome.answer
-        #expect(a.contains("cut off at the model’s length limit"), a)
+        #expect(a.contains("cut off at the model’s length limit"), "\(a)")
         #expect(a.contains("\(part.first)–\(part.last)"), "the note names the section's lines: \(a)")
         #expect(!a.contains("Cut note 2"), "a cut section's text was used as its note: \(a)")
         #expect(!result.stopped)
@@ -121,7 +121,7 @@ import CedricCore
         #expect(result.error?.contains("cut at the limit") == true, "\(result.error ?? "no error")")
         #expect(!a.contains("Cut note 4"), "a cut combine call was used as the answer: \(a)")
         let sections = result.outcome.sections.map(\.text).joined(separator: " ")
-        #expect(sections.contains("Section note 1.") && sections.contains("Section note 3."), sections)
-        #expect(a.contains("not combined"), a)
+        #expect(sections.contains("Section note 1.") && sections.contains("Section note 3."), "\(sections)")
+        #expect(a.contains("not combined"), "\(a)")
     }
 }
