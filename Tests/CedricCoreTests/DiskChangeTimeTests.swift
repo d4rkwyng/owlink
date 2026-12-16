@@ -242,6 +242,14 @@ import Testing
             known.digest = ContentHasher.digest(of: Data(Self.theirs.utf8))
             _ = try DocumentWrite.write(Data("my edit\n".utf8), to: url, faults: faults, expecting: known)
             #expect(try Data(contentsOf: url) == Data("my edit\n".utf8))
+            // Nothing to compare the bytes with there: never written over.
+            var unhashed = try #require(DiskStamp.of(url))
+            #expect(unhashed.digest == nil && unhashed.changeTime != nil)
+            #expect(DiskCheck.run(known: unhashed, at: url, for: .save, trustsChangeTime: false).status == .changed)
+            #expect(throws: (any Error).self) { try DocumentWrite.write(Data("again\n".utf8), to: url, faults: faults, expecting: unhashed) }
+            unhashed.changeTime = nil   // an older session's stamp: as before
+            #expect(DiskCheck.run(known: unhashed, at: url, for: .save, trustsChangeTime: false).status == .same)
+            #expect(try Data(contentsOf: url) == Data("my edit\n".utf8))
             // Keep there: the sheet's stamp has a digest whatever the size.
             #expect(DiskCheck.snapshot(url, maxBytes: 4, trustsChangeTime: false).digest != nil)
         }

@@ -724,18 +724,18 @@ enum TreeWrite {
         if ok, let beforeRename {
             do { try beforeRename() } catch { close(fd); unlinkat(dirfd, tmp, 0); throw error }
         }
-        // Through the folder the rename uses: the path may lead elsewhere by now.
-        if ok, let expecting, DiskContent.holds(expecting, name: name, in: dirfd, trusted: DiskContent.trustsChangeTime(dirfd)) != true {
-            close(fd)
-            unlinkat(dirfd, tmp, 0)
-            throw ChangedBeforeRename()
-        }
         if ok, faccessat(dirfd, name, W_OK, AT_SYMLINK_NOFOLLOW) != 0 {
             close(fd)
             unlinkat(dirfd, tmp, 0)
             throw ReadOnly()
         }
         if ok { fremovexattr(fd, FileReplace.ownerAttribute, 0) }
+        // The last look, through the folder the rename uses: the path may lead elsewhere by now.
+        if ok, let expecting, DiskContent.holds(expecting, name: name, in: dirfd, trusted: DiskContent.trustsChangeTime(dirfd)) != true {
+            close(fd)
+            unlinkat(dirfd, tmp, 0)
+            throw ChangedBeforeRename()
+        }
         close(fd)
         guard ok, renameat(dirfd, tmp, dirfd, name) == 0 else {
             unlinkat(dirfd, tmp, 0)

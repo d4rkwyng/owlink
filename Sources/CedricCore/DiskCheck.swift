@@ -79,7 +79,7 @@ public struct DiskCheck: Sendable {
                 return result(.same)
             }
             // Nothing to compare the bytes with: ask rather than guess.
-            guard let digest = known.digest else { return result(then == current.changeTime ? .same : .changed) }
+            guard let digest = known.digest else { return result(.changed) }
             let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { return result(.changed) }
             defer { close(fd) }
@@ -177,24 +177,31 @@ enum DiskContent {
 
     /// Whether `name` in the open folder `dir` is still the file `known`
     /// describes: its fields, and its bytes when its change time moved or
-    /// (`trusted` false) says nothing. For a writer's last look, through
+    /// (`trusted` false) says nothing; with no digest to compare them
+    /// with, not known to be. For a writer's last look, through
     /// the folder it renames in. Nil: there is no such file to look at.
     static func holds(_ known: DiskStamp, name: String, in dir: Int32, trusted: Bool) -> Bool? {
         for _ in 0..<3 {
             var st = stat()
-            guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
+            var code: Int32 = 0
+            repeat { code = fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ? 0 : errno } while code == EINTR
+            // Only "no such file" is gone; a look that failed has seen nothing.
+            guard code == 0 else { return code == ENOENT ? nil : false }
             let current = DiskStamp(st)
             if DiskStamp.changed(known: known, current: current) { return false }
             guard known.modified != nil, let then = known.changeTime else { return true }
-            if then == current.changeTime, trusted || known.digest == nil { return true }
+            if then == current.changeTime, trusted { return true }
             guard let digest = known.digest else { return false }
             let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { return false }
             defer { close(fd) }
             switch compare(fd, with: digest, expecting: st) {
-            case .same: return true
+            case .same:
+                // Still the file at this name, not one put there while it was read.
+                var now = stat()
+                if fstatat(dir, name, &now, AT_SYMLINK_NOFOLLOW) == 0, DiskStamp.Exact(st).matches(now) { return true }
             case .different: return false
-            case .touched: continue
+            case .touched: break
             }
         }
         return false
@@ -203,7 +210,9 @@ enum DiskContent {
     /// Whether every write on `path`'s volume shows in its change time.
     /// APFS keeps one to the nanosecond. Others don't promise it: HFS+ has
     /// whole seconds, FAT has none (the date stands in for it), and a
-    /// server's is whatever the server says.
+    /// server's is whatever the server says. There an edit made while a
+    /// save's last comparison runs, with the date put back, can still be
+    /// missed: no stat shows it.
     static func trustsChangeTime(_ path: String) -> Bool {
         var fs = statfs()
         return statfs(path, &fs) == 0 && isAPFS(fs)

@@ -461,6 +461,14 @@ public enum DocumentWrite {
         // The checked regular file: back to ordinary blocking I/O.
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else { throw writeError(errno, url) }
+        // What the recovery copy must hold (below): the bytes the tab knows,
+        // or, when its stamp has no digest (Keep over a big file), the
+        // checked file's, read before anything else here takes time.
+        var digest = expecting?.digest
+        if expecting != nil, digest == nil {
+            digest = DiskContent.digest(fd, expecting: checked)
+            guard digest != nil else { throw writeError(EBUSY, url) }
+        }
         if faults?.skipSizeLimit != true, !withinFileSizeLimit(data.count) { throw writeError(EFBIG, url) }
         var fs = statfs()
         if fstatfs(fd, &fs) == 0, !enoughSpace(for: data.count, in: fs) { throw writeError(ENOSPC, url) }
@@ -487,7 +495,7 @@ public enum DocumentWrite {
         // And its bytes are the ones the tab knows: the times above were
         // taken after the space checks, so an edit made during those, with
         // the same size, would be in the recovery copy and then lost.
-        if let digest = expecting?.digest, DiskContent.digest(fd, expecting: now) != digest {
+        if let digest, DiskContent.digest(fd, expecting: now) != digest {
             removeRecoveryCopy(recovery)
             throw writeError(EBUSY, url)
         }

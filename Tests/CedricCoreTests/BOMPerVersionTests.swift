@@ -142,8 +142,10 @@ import Testing
             let (d, used) = try #require(FileTail.decodeWhole(data, as: opened.encoding))
             tab = Tab(d, stamp: stamp.showing(UInt64(used)))
             let events = self.events
+            var shownHash = ContentHasher()
+            shownHash.update(data.prefix(used))
             tail = FileTail(url: url, encoding: d.encoding, offset: UInt64(used), held: UInt64(data.count - used),
-                            callbackQueue: callbacks, startedFrom: stamp, lineEnding: d.lineEnding,
+                            callbackQueue: callbacks, startedFrom: stamp, startedHash: shownHash, lineEnding: d.lineEnding,
                             stamped: { events.add($0, $1) })
             tail.start()
         }

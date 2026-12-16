@@ -281,6 +281,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var catchUpReads = 0
     /// A big file's bytes are being compared off the main thread (`reloadIfChangedOnDisk`).
     private var comparingContent = false
+    /// Counts looks at the file, so a slow comparison's answer is dropped
+    /// when a later look (the file gone, say) has been acted on.
+    private var diskLooks = 0
     /// The find bar's search or Replace All now running off the main
     /// thread (Find section), and the typing pause it waits out first.
     var findToken: FindCancelToken?
@@ -1506,9 +1509,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // or an edit that put the date back): the bytes decide, and a big
         // file's are read off the main thread.
         if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)) {
-            if let quick = DiskCheck.quickLook(known: known, at: url) { diskChecked(quick, url, inBackground: inBackground); return }
+            if let quick = DiskCheck.quickLook(known: known, at: url) {
+                diskLooks += 1
+                diskChecked(quick, url, inBackground: inBackground)
+                return
+            }
             guard !comparingContent else { return }
             comparingContent = true
+            diskLooks += 1
+            let look = diskLooks
             catchUpReads += 1
             DispatchQueue.global(qos: .userInitiated).async {
                 let check = DiskCheck.run(known: known, at: url, for: .look)
@@ -1517,7 +1526,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                     self.comparingContent = false
                     self.catchUpReads -= 1
                     // Followed, saved, reloaded or retargeted meanwhile: not about this tab's file any more.
-                    guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known) else { return }
+                    guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known), self.diskLooks == look else { return }
                     self.diskChecked(check, url, inBackground: true)
                 }
             }
