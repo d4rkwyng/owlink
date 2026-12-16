@@ -368,11 +368,12 @@ import CedricCore
         let panel = OwlAskCancelTests.Panel()
         let first = Held()
         panel.ask(Self.request("Do these notes mention copper tape?"), engine: first)
-        while !first.answered.mutate({ $0 }) { try await Task.sleep(nanoseconds: 2_000_000) }
+        #expect(await eventually { first.answered.mutate({ $0 }) }, "the first run answered and is held open")
         let second = Scripted(first: "Beds are watered weekly.")
         panel.ask(Self.request("What about the beds?"), engine: second)
         first.release.mutate { $0 = true }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        // Both runs are over (the first was cancelled while held, the second answered): only then is "no retry" settled.
+        #expect(await eventually { @MainActor in panel.runsEnded == 2 }, "both runs ended")
         #expect(first.turns.mutate { $0 } == 1)           // no retry turn
         #expect(second.turns.count == 1)                   // the new question's own answer, not a retry
         #expect(panel.answers.count == 1 && panel.answers[0].contains("Beds are watered weekly."))

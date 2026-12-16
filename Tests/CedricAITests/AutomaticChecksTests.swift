@@ -295,7 +295,8 @@ import CedricCore
 
     @Test func anEditCancelsAnAskedForCheckWithAutomaticOff() async {
         let registry = OwlProviderRegistry()
-        let provider = SlowProvider(delay: 0.3)
+        // Held open until the test releases it: no timing decides whether the answer comes before the edit.
+        let provider = GatedProvider()
         let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in provider })
         let got = Box(0)
         bridge.onHints = { _, _ in got.mutate { $0 += 1 } }
@@ -305,18 +306,24 @@ import CedricCore
         let doc = UUID()
         #expect(bridge.checkNow(context("if i <= n { print(indexValue) }", gen: 1, doc: doc)))
         #expect(await eventually { @MainActor in bridge.thinking.contains(doc) })
+        #expect(await eventually { provider.calls == 1 }, "the provider was asked")
         #expect(bridge.wantsContext(for: doc) && !bridge.wantsContext(for: UUID()))
-        // The user types while it runs: the answer is for old text, so it's cancelled.
+        // The user types while it runs: the answer is for old text, so it's cancelled. The provider
+        // is still held, so only the edit can end the check: "not thinking" cannot come from an answer.
         bridge.contextChanged(context("if i <= n {} x", gen: 2, doc: doc))
         #expect(await eventually { @MainActor in !bridge.thinking.contains(doc) })
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        // Let it answer late (a cancelled provider answers nothing), then wait for the positive signal:
+        // no forwarded edit on its way, no timer armed, no request in flight.
+        provider.release()
+        #expect(await eventually(observed: { await bridge.debugPendingSummary() }) { @MainActor in await bridge.debugNothingPending() })
         #expect(got.value == 0)
         // And no automatic check started from the edit.
         #expect(provider.calls == 1)
         // Edits with nothing asked for still don't reach the scheduler or the model.
         #expect(!bridge.wantsContext(for: doc))
-        bridge.contextChanged(context(gen: 3, doc: doc))
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        let decision = await noSendEdit(bridge) { bridge.contextChanged(context(gen: 3, doc: doc)) }
+        #expect(decision == .declined)
+        #expect(await eventually(observed: { await bridge.debugPendingSummary() }) { @MainActor in await bridge.debugNothingPending() })
         #expect(provider.calls == 1)
     }
 }
