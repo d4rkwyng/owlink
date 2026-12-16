@@ -56,20 +56,47 @@ import Testing
         OwlEditProposal.anchored(find: find, replace: replace, in: snap(text))
     }
 
-    @Test func aFindCopiedWithCRLFIsFound() throws {
+    @Test func aFindCopiedWithCRLFIsFoundAsTheBuffersOwnText() throws {
         let p = try anchored("one\ntwo\nthree\n", find: "one\r\ntwo", replace: "one\r\nTWO").get()
-        #expect(p.original == "one\ntwo" && p.replacement == "one\nTWO")
+        #expect(p.original == "one\ntwo", "original is the buffer's text, which textHits searches for again")
         #expect(p.range == NSRange(location: 0, length: 7))
+        #expect(p.replacement == "one\r\nTWO", "the replacement stays as the model gave it")
     }
 
-    @Test func aReplacementNeverCarriesACROrCRLFIntoTheDocument() throws {
+    @Test func whatGoesIntoTheBufferHasNoCR() throws {
         let crlf = try anchored("one\ntwo\n", find: "two", replace: "x\r\ny\r\nz").get()
-        #expect(crlf.replacement == "x\ny\nz")
+        #expect(crlf.replacement == "x\r\ny\r\nz" && crlf.insertion == "x\ny\nz")
         let cr = try anchored("one\ntwo\n", find: "two", replace: "x\ry").get()
-        #expect(cr.replacement == "x\ny")
-        // The text a CR-bearing document really holds is still found as written.
-        let literal = try anchored("a\rb\n", find: "a\rb", replace: "a\rB").get()
-        #expect(literal.original == "a\rb" && literal.replacement == "a\rB")
+        #expect(cr.insertion == "x\ny")
+        #expect(crlf.diffLines.map(\.text).contains("x") && !crlf.diffLines.contains { $0.text.contains("\r") })
+    }
+
+    /// Applies `p` as the panels do (the buffer text with `range` replaced by `insertion`), then saves as the tab does.
+    private func applyAndSave(_ file: Data, find: String, replace: String) throws -> [UInt8] {
+        let d = try #require(TextCodec.decode(file))
+        let s = OwlDocumentSnapshot(text: d.text, generation: 1, fileName: "n.txt", language: "plain")
+        let p = try OwlEditProposal.anchored(find: find, replace: replace, in: s).get()
+        guard case .ready(let range) = p.state(text: d.text as NSString, generation: 1) else { Issue.record("not ready"); return [] }
+        let after = (d.text as NSString).replacingCharacters(in: range, with: p.insertion)
+        let out = try #require(TextCodec.encodeDocument(after, encoding: d.encoding, lineEnding: d.lineEnding, lineBreaks: d.lineBreaks))
+        return [UInt8](out)
+    }
+
+    @Test func aCRLFDocumentEditedThroughProposeEditStaysCRLFThroughout() throws {
+        let file = Data("one\r\ntwo\r\nthree\r\n".utf8)
+        // The model copied the find with CRLF and wrote its replacement with CRLF (or with LF).
+        for replace in ["TWO\r\nTWO2", "TWO\nTWO2"] {
+            let out = try applyAndSave(file, find: "one\r\ntwo", replace: "one\r\n" + replace)
+            #expect(out == Array("one\r\nTWO\r\nTWO2\r\nthree\r\n".utf8), "\(out)")
+            #expect(!out.contains(13) || zip(out, out.dropFirst()).allSatisfy { $0.0 != 13 || $0.1 == 10 }, "a CR not followed by LF: \(out)")
+            #expect(zip(out, [0] + out).allSatisfy { $0.0 != 10 || $0.1 == 13 }, "an LF without its CR: \(out)")
+        }
+    }
+
+    @Test func anLFDocumentEditedWithACRLFReplacementStaysLF() throws {
+        let out = try applyAndSave(Data("one\ntwo\nthree\n".utf8), find: "two", replace: "x\r\ny")
+        #expect(out == Array("one\nx\ny\nthree\n".utf8), "\(out)")
+        #expect(!out.contains(13))
     }
 
     @Test func aNewlineAddedToAnUnchangedFindIsALineBreakAfterIt() throws {

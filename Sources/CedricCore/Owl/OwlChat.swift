@@ -649,17 +649,15 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     fileprivate static func anchored(find: String, replace: String, reason: String,
                                      in s: OwlDocumentSnapshot, findLimit: Int) -> Result<OwlEditProposal, Refusal> {
-        // The document's text holds only LF (a file's CRLF or CR is read as LF and written back on save), so a find the
-        // model copied with CRLF is found, and a replacement never carries a CR into the file (fable-16, sonnet-03).
-        let (rawFind, rawReplace) = (find, replace)
-        let find = lineFeeds(find), replace = lineFeeds(replace)
+        // The document's text holds only LF (TextCodec.decode normalizes a file's CRLF or CR to LF; save writes the file's
+        // ending back), so a find the model copied with CRLF is compared as LF and matches the buffer's own text. The
+        // replacement stays as the model gave it; `insertion` is what goes into the buffer (fable-16, sonnet-03).
+        let find = lineFeeds(find)
         guard !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.empty) }
         guard (find as NSString).length <= findLimit, (replace as NSString).length <= OwlTools.maxReplaceLength
         else { return .failure(.tooLong) }
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
-        // Text that really holds a CR (not read as LF) is still found as the model wrote it.
-        if rawFind != find { tries.append((rawFind, rawReplace)) }
         let bare = OwlTools.stripLineNumbers(find)
         if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace))) }
         for t in tries where t.find.hasSuffix("\n") && t.find.count > 1 {
@@ -675,9 +673,9 @@ public struct OwlEditProposal: Sendable, Equatable {
                 // A trailing newline the model adds to a changed replacement is dropped. One added to an otherwise
                 // unchanged find is the request for a line break after it, and stays (fable-16).
                 let stripped = String(replacement.dropLast())
-                if stripped != t.find { replacement = stripped }
+                if lineFeeds(stripped) != t.find { replacement = stripped }
             }
-            guard replacement != t.find else { return .failure(.noChange) }
+            guard lineFeeds(replacement) != t.find else { return .failure(.noChange) }
             let first = s.lineNumber(at: r.location)
             let last = s.lineNumber(at: max(r.location, NSMaxRange(r) - 1))
             let why = String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(OwlTools.maxReasonLength))
@@ -691,7 +689,7 @@ public struct OwlEditProposal: Sendable, Equatable {
     }
 
     /// `text` with every CRLF and lone CR read as LF.
-    static func lineFeeds(_ text: String) -> String {
+    public static func lineFeeds(_ text: String) -> String {
         guard text.utf8.contains(13) else { return text }
         return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
@@ -801,9 +799,13 @@ public struct OwlEditProposal: Sendable, Equatable {
         NSIntersectionRange(range, other.range).length > 0 || range.location == other.range.location
     }
 
-    /// The diff rows (LineDiff) between the original and the replacement.
+    /// What goes into the document for `replacement`: the buffer holds LF only (a CRLF or CR file is read as LF and written
+    /// back with its own ending on save), so a CR the model wrote would save as a doubled or stray one (sonnet-03).
+    public var insertion: String { Self.lineFeeds(replacement) }
+
+    /// The diff rows (LineDiff) between the original and what will be inserted.
     public var diffLines: [(kind: LineDiff.RowKind, text: String)] {
-        let a = LineDiff.lines(original), b = LineDiff.lines(replacement)
+        let a = LineDiff.lines(original), b = LineDiff.lines(insertion)
         var out: [(LineDiff.RowKind, String)] = []
         for row in LineDiff.rows(LineDiff.diff(a, b)) {
             switch row.kind {

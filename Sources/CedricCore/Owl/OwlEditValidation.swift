@@ -191,9 +191,9 @@ public enum OwlEditValidation {
                                 script: (any OwlScriptSyntaxChecker)?) -> OwlEditCheck {
         let ns = s.text as NSString
         guard NSMaxRange(p.range) <= ns.length else { return .clean }
-        let after = ns.replacingCharacters(in: p.range, with: p.replacement)
+        let after = ns.replacingCharacters(in: p.range, with: p.insertion)
         return validate(language: s.language, fileName: s.fileName, before: s.text, after: after,
-                        original: p.original, replacement: p.replacement, firstLine: p.firstLine, script: script)
+                        original: p.original, replacement: p.insertion, firstLine: p.firstLine, script: script)
     }
 
     /// The whole document before and after, and the edited fragment
