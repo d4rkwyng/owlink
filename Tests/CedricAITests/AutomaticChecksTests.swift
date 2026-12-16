@@ -302,15 +302,20 @@ import CedricCore
         bridge.onHints = { _, _ in got.mutate { $0 += 1 } }
         var s = BridgeTests.fast
         s.automaticChecks = false
+        // Longer than this test's own 10 s wait limit: the scheduler's request timeout must not be able to end
+        // the held request and stand in for the edit's cancel.
+        s.timeout = 60
         await bridge.apply(s)
         let doc = UUID()
         #expect(bridge.checkNow(context("if i <= n { print(indexValue) }", gen: 1, doc: doc)))
         #expect(await eventually { @MainActor in bridge.thinking.contains(doc) })
         #expect(await eventually { provider.calls == 1 }, "the provider was asked")
         #expect(bridge.wantsContext(for: doc) && !bridge.wantsContext(for: UUID()))
-        // The user types while it runs: the answer is for old text, so it's cancelled. The provider
-        // is still held, so only the edit can end the check: "not thinking" cannot come from an answer.
+        // The user types while it runs: the answer is for old text, so it's cancelled. The provider is held
+        // and the request timeout is long, so neither an answer nor a timeout can end the check: the edit's
+        // cancel reaches the provider (it records that), and only then does the check end.
         bridge.contextChanged(context("if i <= n {} x", gen: 2, doc: doc))
+        #expect(await eventually { provider.sawCancel }, "the edit cancelled the held request")
         #expect(await eventually { @MainActor in !bridge.thinking.contains(doc) })
         // Let it answer late (a cancelled provider answers nothing), then wait for the positive signal:
         // no forwarded edit on its way, no timer armed, no request in flight.
