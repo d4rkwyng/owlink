@@ -261,6 +261,39 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 30_000_000)
         #expect(provider.calls == [2, 2])
     }
+
+    /// The provider has answered (it ignores cancellation) and the request is interrupted before
+    /// `OwlScheduler.race` hands that answer to `finish`: `finish` must drop it. Held open by `HeldClock`
+    /// (the request timer), so the interruption cannot come before or after by luck of timing.
+    private func interruptedAfterTheAnswer(_ interrupt: (OwlScheduler, UUID) async -> Void) async {
+        let provider = LateAnswerProvider(), clock = HeldClock()
+        let delivered = Box(0), outcomes = Box<[OwlScheduler.Outcome]>([])
+        let s = OwlScheduler(provider: provider, config: .init(automatic: false), clock: clock, power: FakePower(),
+                             onOutcome: { _, o in outcomes.mutate { $0.append(o) } },
+                             sendAllowed: { _ in true },
+                             deliver: { _, _ in delivered.mutate { $0 += 1 } })
+        let doc = UUID()
+        #expect(await s.checkNow(context(gen: 1, doc: doc)))
+        #expect(await eventually { provider.calls == 1 && clock.sleeps == 1 }, "the request is waiting on its provider and its timer")
+        provider.answer()
+        #expect(await eventually { provider.returned }, "the provider answered")
+        await interrupt(s, doc)
+        clock.free()
+        #expect(await eventually { outcomes.value.count == 1 }, "the request ended")
+        #expect(outcomes.value == [.cancelled], "outcomes: \(outcomes.value)")
+        #expect(delivered.value == 0, "a late answer was delivered")
+        #expect(provider.calls == 1)
+    }
+
+    @Test func aLateAnswerAfterAnEditIsNotDelivered() async {
+        await interruptedAfterTheAnswer { s, doc in await s.contextChanged(context(gen: 2, doc: doc)) }
+    }
+
+    /// Cancelled with the same generation (the app went inactive): `current` is still true, so only the
+    /// cancelled check keeps the answer back.
+    @Test func aLateAnswerAfterTheAppWentInactiveIsNotDelivered() async {
+        await interruptedAfterTheAnswer { s, _ in await s.setAppActive(false) }
+    }
 }
 
 @MainActor
