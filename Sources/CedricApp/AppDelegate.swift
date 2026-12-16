@@ -1122,6 +1122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                               selectionLocation: sel.location, selectionLength: sel.length,
                                               topLine: t.primaryTopLine, fileModified: d.fileModified,
                                               fileSize: d.diskStamp.size, fileID: d.diskStamp.identity,
+                                              fileChangeTime: d.diskStamp.changeTime, fileDigest: d.diskStamp.digest,
                                               bookmarks: t.editing.bookmarks.isEmpty ? nil : t.editing.bookmarks.lines,
                                               indentation: d.indentation,
                                               previewDetached: t.previewDetached ? true : nil,

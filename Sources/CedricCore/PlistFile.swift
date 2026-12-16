@@ -216,8 +216,10 @@ public enum PlistFile {
     public static func load(_ url: URL) -> (text: String, data: Data, stamp: DiskStamp)? {
         // The header first: any other file isn't read for this.
         guard hasMagic(url),
-              let (data, stamp) = try? TextCodec.snapshotStamped(of: url, maxBytes: maxBytes),
+              let (data, read) = try? TextCodec.snapshotStamped(of: url, maxBytes: maxBytes),
               isBinaryPlist(data), let text = try? xmlText(fromBinary: data) else { return nil }
+        var stamp = read
+        stamp.digest = ContentHasher.digest(of: data)
         return (text, data, stamp)
     }
 }

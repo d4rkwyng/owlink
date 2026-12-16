@@ -138,6 +138,12 @@ public enum DocumentWrite {
     /// at another writable file after the tab's check otherwise had the
     /// save go there. Nil (Save As, a copy, an export): no such check.
     ///
+    /// When only its change time differs from that stamp's, its bytes are
+    /// compared with the stamp's digest (DiskContent): an edit in place that
+    /// kept the size and put the date back is not written over either. The
+    /// in-place save always compares them, and so does any save on a volume
+    /// whose change time can't be relied on.
+    ///
     /// `seen`: the file exactly as that ⌘S check saw it (DiskStamp.Exact
     /// from the same `stat`). The writer's file must match it to the
     /// nanosecond, size, inode and change time included, or nothing is
@@ -175,6 +181,11 @@ public enum DocumentWrite {
         /// The atomic save's flush of the folder after the rename fails
         /// with EIO (the new file is in place, maybe not on the disk).
         public var failFolderFlush = false
+        /// Treat the volume as one whose change time can't be relied on.
+        public var distrustChangeTime = false
+        /// Called by the in-place save once it knows which bytes it may
+        /// write over, before its size and space checks.
+        public var beforeSpaceChecks: (@Sendable () -> Void)?
         public init(failWriteAfter: Int? = nil, failRestore: Bool = false, skipSizeLimit: Bool = false,
                     preRenameStatErrors: [Int32] = [], pauseAfter: Int? = nil, paused: (@Sendable (Int) -> Void)? = nil,
                     failFileFlush: Bool = false, failFolderFlush: Bool = false) {
@@ -218,17 +229,20 @@ public enum DocumentWrite {
             if let expecting, checked.st_ino != 0, DiskStamp.changed(known: expecting, current: DiskStamp(checked)) {
                 throw writeError(EBUSY, url)
             }
+            if let expecting, checked.st_ino != 0, DiskContent.holds(expecting, name: name, in: dir, trusted: true) == false {
+                throw writeError(EBUSY, url)
+            }
             // …and exactly the file that check saw: any write since, even
             // the same size within the tolerance above, is a change.
             if let seen, checked.st_ino != 0, !seen.matches(checked) {
                 throw writeError(EBUSY, url)
             }
             afterCheck?()
-            if let stamp = try replace(name, in: dir, with: data, url: url, checked: checked, faults: faults) { return stamp }
+            if let stamp = try replace(name, in: dir, with: data, url: url, checked: checked, expecting: expecting, faults: faults) { return stamp }
             // The folder refuses a new file (0555, or search-only 0100):
             // write the checked file in place, through the same folder.
             guard checked.st_ino != 0 else { throw writeError(EACCES, url) }
-            return try overwrite(name, in: dir, checked: checked, with: data, url: url, faults: faults)
+            return try overwrite(name, in: dir, checked: checked, expecting: expecting, with: data, url: url, faults: faults)
         }
         throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url, NSFilePathErrorKey: url.path])
     }
@@ -255,7 +269,7 @@ public enum DocumentWrite {
     /// The new file's stamp; nil, with nothing written, when the folder
     /// refuses a new file (`overwrite` then writes the checked file in place).
     private static func replace(_ name: String, in dir: Int32, with data: Data, url: URL, checked: stat,
-                                faults: Faults?) throws -> DiskStamp? {
+                                expecting: DiskStamp?, faults: Faults?) throws -> DiskStamp? {
         let temp = tempPrefix + UUID().uuidString
         let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
         guard fd >= 0 else {
@@ -298,6 +312,13 @@ public enum DocumentWrite {
             throw error
         }
         guard close(fd) == 0 else { throw writeError(errno, url) }
+        // On a volume whose change time can't be relied on, the look below
+        // can't see an edit that kept the size and put the date back: the
+        // bytes are compared once more, now that the new file is ready.
+        if let expecting, checked.st_ino != 0, faults?.distrustChangeTime == true || !DiskContent.trustsChangeTime(dir),
+           DiskContent.holds(expecting, name: name, in: dir, trusted: false) == false {
+            throw writeError(EBUSY, url)
+        }
         // Just before the rename: no other file put in the checked one's
         // place meanwhile (EBUSY). Narrows the window to the rename itself.
         guard try nothingElseAt(name, in: dir, checked: checked, url: url, failing: faults?.preRenameStatErrors ?? [])
@@ -313,7 +334,17 @@ public enum DocumentWrite {
         // The error carries the new file's stamp (`fileLeft(by:)`): the
         // next ⌘S says Owlink's own save didn't finish, not another app.
         guard flushed == 0 else { throw leftFile(DiskStamp(written), writeError(flushed, url)) }
-        return DiskStamp(written)
+        // Its change time is from before the rename, which moved it: taken
+        // after, it could be that of another program's edit made since. The
+        // next check compares the bytes once, then knows the new one.
+        return stamp(written, of: data)
+    }
+
+    /// The stamp of a file a save wrote `data` to.
+    private static func stamp(_ written: stat, of data: Data) -> DiskStamp {
+        var s = DiskStamp(written)
+        s.digest = ContentHasher.digest(of: data)
+        return s
     }
 
     /// The new file an atomic save writes beside the file, then renames
@@ -413,7 +444,7 @@ public enum DocumentWrite {
     ///
     /// Not covered (0.6): another program writing the file during the
     /// save; its changes can be lost, as with any in-place write.
-    private static func overwrite(_ name: String, in dir: Int32, checked: stat, with data: Data, url: URL,
+    private static func overwrite(_ name: String, in dir: Int32, checked: stat, expecting: DiskStamp?, with data: Data, url: URL,
                                   faults: Faults?) throws -> DiskStamp {
         let fd = openat(dir, name, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw writeError(errno, url) }
@@ -433,6 +464,15 @@ public enum DocumentWrite {
         // The checked regular file: back to ordinary blocking I/O.
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else { throw writeError(errno, url) }
+        // What the recovery copy must hold (below): the bytes the tab knows,
+        // or, when its stamp has no digest (Keep over a big file), the
+        // checked file's, read before anything else here takes time.
+        var digest = expecting?.digest
+        if expecting != nil, digest == nil {
+            digest = DiskContent.digest(fd, expecting: checked)
+            guard digest != nil else { throw writeError(EBUSY, url) }
+        }
+        faults?.beforeSpaceChecks?()
         if faults?.skipSizeLimit != true, !withinFileSizeLimit(data.count) { throw writeError(EFBIG, url) }
         var fs = statfs()
         if fstatfs(fd, &fs) == 0, !enoughSpace(for: data.count, in: fs) { throw writeError(ENOSPC, url) }
@@ -453,6 +493,13 @@ public enum DocumentWrite {
         guard fstat(fd, &now) == 0, now.st_size == before.st_size,
               now.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec, now.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
               now.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec, now.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec else {
+            removeRecoveryCopy(recovery)
+            throw writeError(EBUSY, url)
+        }
+        // And its bytes are the ones the tab knows: the times above were
+        // taken after the space checks, so an edit made during those, with
+        // the same size, would be in the recovery copy and then lost.
+        if let digest, DiskContent.digest(fd, expecting: now) != digest {
             removeRecoveryCopy(recovery)
             throw writeError(EBUSY, url)
         }
@@ -477,7 +524,11 @@ public enum DocumentWrite {
             throw leftFile(fd, error)
         }
         removeRecoveryCopy(recovery)
-        return DiskStamp(written)
+        // The change time from before the write: the one after it could be
+        // that of another program's write during the flush (as `replace`).
+        var saved = stamp(written, of: data)
+        saved.changeTime = DiskStamp.ChangeTime(now)
+        return saved
     }
 
     /// For the app to call once at launch: a write past the file-size
