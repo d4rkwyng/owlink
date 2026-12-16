@@ -10,15 +10,24 @@ public enum AIResultCurrency {
                                         test: () async -> ConnectionReport,
                                         isolation: isolated (any Actor)? = #isolation) async -> ConnectionReport? {
         let report = await test()
-        return report
+        return sameEngine(started, now()) ? report : nil
+    }
+
+    /// Both name the same engine and, for a server engine, the same server (`LocalEndpointPolicy.destinationKey`:
+    /// scheme, host and port). The model, interval and switches do not matter: they do not change what a server
+    /// answers to "which models do you have".
+    public static func sameEngine(_ a: LocalAISettings, _ b: LocalAISettings) -> Bool {
+        guard a.backend == b.backend else { return false }
+        guard a.backend.usesServer else { return true }
+        return LocalEndpointPolicy.destinationKey(a.baseURL) == LocalEndpointPolicy.destinationKey(b.baseURL)
     }
 
     /// What the transcript's note says for an Ask turn that ended with `error`. `streamed` is the text that
     /// arrived first. A user Stop keeps it (and says "Stopped."); a failure does not.
     public static func failedTurnText(streamed: String, error: String, stopped: Bool,
                                       guard mode: ScriptVerdict.Guard?, forced: ScriptVerdict.Reason?) -> String {
-        let partial = !streamed.isEmpty
-            ? OwlChatRunner.storedText(answer: "", streamed: streamed, guard: mode, forced: forced) : streamed
+        guard stopped, !streamed.isEmpty else { return error }
+        let partial = OwlChatRunner.storedText(answer: "", streamed: streamed, guard: mode, forced: forced)
         return partial.isEmpty ? error : partial + " (" + error + ")"
     }
 }

@@ -161,6 +161,9 @@ final class EditorOwl {
             if quiet && AIStore.load(from: self.defaults) != settings { return }
             let found = await provider.hints(for: window.context)
             guard !Task.isCancelled else { return }
+            // The answer is about the text the owl was sent. If the document was edited while it was away, a range in it
+            // may now hold other text, so Fix it would edit the wrong place: drop it (astra-765; the Mac's acceptAI rule).
+            guard snap().generation == s.generation else { return }
             if found.isEmpty, !quiet { self.onNote?(String(localized: "Cedric found nothing to point out.")) }
             self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: provider.name)
         } } } }

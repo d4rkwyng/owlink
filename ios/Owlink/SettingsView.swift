@@ -461,8 +461,13 @@ struct SettingsView: View {
     private func test() {
         testResult = String(localized: "Testing…")
         let engine = AIEngines.engine(for: ai)
+        let started = ai
         Task {
-            let r = await engine.test()
+            // The address (or engine) changed while it ran: its answer is the old server's (astra-783).
+            guard let r = await AIResultCurrency.connectionReport(started: started, now: { ai }, test: { await engine.test() }) else {
+                testResult = String(localized: "The address changed. Test again.")
+                return
+            }
             if let e = r.error {
                 testResult = AIStatus.describe(e)
             } else {
