@@ -1394,7 +1394,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                     self.catchUpReads -= 1
                     let closing = self.closeOnceSaved
                     self.closeOnceSaved = false
-                    func isOpen(_ app: AppDelegate) -> Bool { app.tabs.contains { $0 === self } }
+                    @MainActor func isOpen(_ app: AppDelegate) -> Bool { app.tabs.contains { $0 === self } }
                     guard let app = NSApp.delegate as? AppDelegate, !app.terminating, isOpen(app) else { return }
                     if progress.isCancelled { cancelled(); return }
                     if ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp) { done(result) } else { stale() }
