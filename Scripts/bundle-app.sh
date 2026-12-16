@@ -63,7 +63,7 @@ while [ $# -gt 0 ]; do
         --out) OUT=$2; shift ;;
         --no-sign) SIGN=none ;;
         --release) CHECKS=0 ;;
-        -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
         *) echo "bundle-app.sh: unknown option $1" >&2; exit 2 ;;
     esac
     shift
