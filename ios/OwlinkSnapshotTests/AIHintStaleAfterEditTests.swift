@@ -12,6 +12,13 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         return (UserDefaults(suiteName: name)!, name)
     }
 
+    private final class NoteLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _all: [String] = []
+        var all: [String] { lock.withLock { _all } }
+        func add(_ s: String) { lock.withLock { _all.append(s) } }
+    }
+
     private final class Text: @unchecked Sendable {
         private let lock = NSLock()
         private var _text: String, _generation = 1
@@ -67,6 +74,7 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
         let text = Text(base())
         let owl = owl(d)
+        let notes = NoteLog(); owl.onNote = { notes.add($0) }
         let gate = Gate()
         // The hint points at the phrase at the start of the text the owl was sent.
         owl.providerOverride = { _ in LateProvider(gate: gate, range: NSRange(location: 0, length: (self.phrase as NSString).length)) }
@@ -76,6 +84,24 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         gate.open()
         try? await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(owl.hints.isEmpty, "a hint for the old text was shown: \(owl.hints.map(\.hint.title))")
+        XCTAssertEqual(notes.all, ["The text changed while Cedric was looking. Check again."], "the user who asked is told why nothing showed")
+        owl.cancel()
+    }
+
+    func testAnAutomaticAnswerAfterAnEditIsDroppedWithoutANote() async {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        let text = Text(base())
+        let owl = owl(d)
+        let notes = NoteLog(); owl.onNote = { notes.add($0) }
+        let gate = Gate()
+        owl.providerOverride = { _ in LateProvider(gate: gate, range: NSRange(location: 0, length: (self.phrase as NSString).length)) }
+        owl.askAI({ self.snapshot(text) }, quiet: true)
+        await wait("the request started", { gate.started })
+        text.edit("Intro. " + base())
+        gate.open()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertTrue(owl.hints.isEmpty)
+        XCTAssertEqual(notes.all, [], "an automatic check says nothing")
         owl.cancel()
     }
 

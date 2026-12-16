@@ -465,7 +465,7 @@ struct SettingsView: View {
         Task {
             // The address (or engine) changed while it ran: its answer is the old server's (astra-783).
             guard let r = await AIResultCurrency.connectionReport(started: started, now: { ai }, test: { await engine.test() }) else {
-                testResult = String(localized: "The address changed. Test again.")
+                testResult = String(localized: "Your AI settings changed. Test Connection again.")
                 return
             }
             if let e = r.error {

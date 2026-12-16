@@ -50,6 +50,12 @@ import CedricCore
         #expect(r != nil)
     }
 
+    @Test func twoAddressesWithNoHostAreNotTheSameServer() {
+        func bad(_ s: String) -> LocalAISettings { LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: s)!, model: "m") }
+        #expect(!AIResultCurrency.sameEngine(bad("abc"), bad("def")), "two unparseable addresses counted as one server")
+        #expect(AIResultCurrency.sameEngine(bad("abc"), bad("abc")))
+    }
+
     // MARK: astra-820
 
     @Test func aFailedTurnShowsTheErrorAlone() {

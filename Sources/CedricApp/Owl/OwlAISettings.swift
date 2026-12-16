@@ -624,7 +624,7 @@ final class AISettingsSection: NSObject {
             testing = false
             testButton.isEnabled = true
             // The address (or engine) changed while it ran: its models belong to the old server (astra-783).
-            guard let r = tested else { status(String(localized: "The address changed. Test Connection again.")); refresh(); return }
+            guard let r = tested else { status(String(localized: "Your AI settings changed. Test Connection again.")); refresh(); return }
             report = r
             if let e = r.error {
                 status(builtIn ? String(localized: "Couldn’t run the model (\(Self.describe(e))).")

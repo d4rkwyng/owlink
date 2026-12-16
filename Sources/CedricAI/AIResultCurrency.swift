@@ -14,11 +14,13 @@ public enum AIResultCurrency {
     }
 
     /// Both name the same engine and, for a server engine, the same server (`LocalEndpointPolicy.destinationKey`:
-    /// scheme, host and port). The model, interval and switches do not matter: they do not change what a server
+    /// scheme, host and port; addresses with no host by their text). The model, interval and switches do not matter: they do not change what a server
     /// answers to "which models do you have".
     public static func sameEngine(_ a: LocalAISettings, _ b: LocalAISettings) -> Bool {
         guard a.backend == b.backend else { return false }
         guard a.backend.usesServer else { return true }
+        // An address with no host has one `destinationKey` whatever it says: compare what was typed instead.
+        if a.baseURL.host?.isEmpty ?? true || b.baseURL.host?.isEmpty ?? true { return a.baseURL.absoluteString == b.baseURL.absoluteString }
         return LocalEndpointPolicy.destinationKey(a.baseURL) == LocalEndpointPolicy.destinationKey(b.baseURL)
     }
 
