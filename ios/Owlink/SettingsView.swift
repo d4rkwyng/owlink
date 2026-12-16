@@ -30,6 +30,10 @@ enum AIStatus {
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
         case LocalAIError.cutOff: return String(localized: "The answer was cut off before it finished.")
+        case LocalAIError.cutAtLimit: return String(localized: "The answer was cut off at the model’s length limit.")
+        case LocalAIError.serverError(let m):
+            return m.isEmpty ? String(localized: "The AI server reported an error.") : String(localized: "The AI server reported an error: \(m)")
+        case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on the local network.")
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")

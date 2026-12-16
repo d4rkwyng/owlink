@@ -1201,6 +1201,13 @@ extension LocalModelClient {
             // A stream that ends with neither a finish_reason nor [DONE] was cut off (the server stopped, a proxy dropped
             // it): the text that arrived stays on screen, but it is not an answer, and a half-sent tool call is not run.
             // A plain JSON body (no `data:` lines) has no such marker to look for.
+            if let p = acc.problem {
+                switch p {
+                case .serverError(let m): throw LocalAIError.serverError(m)
+                case .lengthLimit: throw LocalAIError.cutAtLimit
+                case .badToolCall: throw LocalAIError.badToolCall
+                }
+            }
             if sawStream, !acc.finished { throw LocalAIError.cutOff }
             return acc
         } catch let e as LocalAIError {

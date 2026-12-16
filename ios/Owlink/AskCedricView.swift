@@ -529,12 +529,11 @@ final class AskCedricModel: ObservableObject {
                 if self.requestID == id { self.finish(error: String(localized: "Stopped."), keepsPartial: true) }
             } catch let stopped as OwlAskStopped {
                 if self.requestID == id { self.finish(error: stopped.reason) }
-            } catch LocalAIError.cutOff {
-                // The stream ended before its finish marker: the text stays, marked, and it is no answer (astra F1).
-                await Task.yield()
-                if self.requestID == id { self.finish(error: AIStatus.describe(LocalAIError.cutOff), keepsPartial: true) }
             } catch {
-                if self.requestID == id { self.finish(error: AIStatus.describe(error)) }
+                // A cut-off, limit-stopped or server-error stream keeps what arrived, marked by the error; it is no answer (astra F1).
+                let keeps = AIResultCurrency.keepsPartial(for: error)
+                if keeps { await Task.yield() }
+                if self.requestID == id { self.finish(error: AIStatus.describe(error), keepsPartial: keeps) }
             }
         } }
     }

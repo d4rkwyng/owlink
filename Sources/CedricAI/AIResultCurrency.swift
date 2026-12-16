@@ -38,6 +38,15 @@ public enum AIResultCurrency {
             && route(a.baseURL) == route(b.baseURL) && a.baseURL.query == b.baseURL.query
     }
 
+    /// An error that ended a turn after part of the answer arrived, where that part is kept (marked by the error): a stream
+    /// that was cut off, stopped at the server's limit, or broke with a server error. Other failures show the error alone.
+    public static func keepsPartial(for error: Error) -> Bool {
+        switch error as? LocalAIError {
+        case .cutOff?, .cutAtLimit?, .serverError?: return true
+        default: return false
+        }
+    }
+
     /// What the transcript's note says for an Ask turn that ended with `error`. `streamed` is the text that
     /// arrived first. A user Stop and an answer cut off mid-stream keep it (followed by the error, in brackets); any other failure does not.
     public static func failedTurnText(streamed: String, error: String, keepsPartial: Bool,

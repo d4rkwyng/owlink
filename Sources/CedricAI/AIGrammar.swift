@@ -42,9 +42,14 @@ public enum AIGrammar {
         // The client asks the same gate again after its name lookup, right before the POST (and before a retry).
         let check = sendAllowed.map { SendGate.Check($0) }
         let wire = messages(text: capped, model: engine.scoreKey, server: engine.usesServer)
-        let turn = try await SendGate.$consent.withValue(consent) { try await SendGate.$current.withValue(check) {
-            try await engine.turn(wire, tools: [], toolbox: nil, maxTokens: 500) { _ in }
-        } }
+        let turn: OwlTurn
+        do {
+            turn = try await SendGate.$consent.withValue(consent) { try await SendGate.$current.withValue(check) {
+                try await engine.turn(wire, tools: [], toolbox: nil, maxTokens: 500) { _ in }
+            } }
+        } catch LocalAIError.cutAtLimit {
+            return []   // the 500-token budget is on purpose: a list cut at it is not used
+        }
         guard case .answer(let raw) = turn else { return [] }
         return parse(raw, text: capped as NSString)
     }

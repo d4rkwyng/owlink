@@ -647,7 +647,9 @@ final class AISettingsSection: NSObject {
         case .transport(let s): return s
         case .badResponse: return String(localized: "unexpected answer")
         case .cancelled: return String(localized: "cancelled")
-        case .cutOff: return String(localized: "cut off")
+        case .cutOff, .cutAtLimit: return String(localized: "cut off")
+        case .serverError: return String(localized: "server error")
+        case .badToolCall: return String(localized: "unreadable tool call")
         }
     }
 }

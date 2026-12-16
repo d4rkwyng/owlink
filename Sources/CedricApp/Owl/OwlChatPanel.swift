@@ -1067,8 +1067,6 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 let moved = req.askGate?.stopReason()
                 // Events queued before this point are delivered first.
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(ticket, moved == nil ? outcome : nil, error: moved) } }
-            } catch LocalAIError.cutOff {
-                self.finish(ticket, nil, error: Self.describe(LocalAIError.cutOff), cutOff: true)
             } catch is CancellationError {
                 self.finish(ticket, nil, error: String(localized: "Stopped."))
             } catch LocalAIError.cancelled {
@@ -1076,7 +1074,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             } catch BuiltInError.cancelled {
                 self.finish(ticket, nil, error: String(localized: "Stopped."))
             } catch {
-                self.finish(ticket, nil, error: Self.describe(error))
+                // A cut-off, limit-stopped or server-error stream keeps what arrived, marked by the error (astra F1).
+                self.finish(ticket, nil, error: Self.describe(error), cutOff: AIResultCurrency.keepsPartial(for: error))
             }
         } }
     }
@@ -1119,6 +1118,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
         case LocalAIError.cutOff: return String(localized: "The answer was cut off before it finished.")
+        case LocalAIError.cutAtLimit: return String(localized: "The answer was cut off at the model’s length limit.")
+        case LocalAIError.serverError(let m):
+            return m.isEmpty ? String(localized: "The AI server reported an error.") : String(localized: "The AI server reported an error: \(m)")
+        case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
         case let stopped as OwlAskStopped: return stopped.reason
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")

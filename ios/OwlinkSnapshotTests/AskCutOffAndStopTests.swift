@@ -5,7 +5,7 @@ import CedricAI
 /// Ask Cedric on iPhone and iPad: an answer cut off mid-stream is no answer but keeps the text that showed (marked);
 /// Stop keeps what showed; an answer whose server moved while it was coming is not shown; other failures show the error alone.
 private final class ScriptedEngine: OwlChatEngine, @unchecked Sendable {
-    enum Ending { case cutOff, http500, waitForever, answer(String) }
+    enum Ending { case cutOff, http500, serverError, atLimit, waitForever, answer(String) }
     let destination: String
     let title = "Scripted"
     let scoreKey = "fake"
@@ -21,6 +21,8 @@ private final class ScriptedEngine: OwlChatEngine, @unchecked Sendable {
         switch ending {
         case .cutOff: throw LocalAIError.cutOff
         case .http500: throw LocalAIError.http(500)
+        case .serverError: throw LocalAIError.serverError("out of memory")
+        case .atLimit: throw LocalAIError.cutAtLimit
         default:
             while true { try await Task.sleep(for: .milliseconds(20)) }   // until Stop cancels it
         }
@@ -62,6 +64,24 @@ final class AskCutOffAndStopTests: XCTestCase {
         XCTAssertEqual(last?.role, .note, "a cut-off answer was shown as an answer")
         XCTAssertEqual(last?.text, "Half of the answer. (The answer was cut off before it finished.)")
         XCTAssertTrue(last?.cards.isEmpty ?? true)
+    }
+
+    func testAServerErrorAfterTextKeepsTheTextAndShowsTheServersMessage() async {
+        let a = Box(server(1234))
+        let m = model(a) { ScriptedEngine(destination: OwlChatDestination.of(self.server(1234)), ending: .serverError) }
+        m.ask("Q")
+        await m.task?.value
+        XCTAssertEqual(m.entries.last?.role, .note)
+        XCTAssertEqual(m.entries.last?.text, "Half of the answer. (The AI server reported an error: out of memory)")
+    }
+
+    func testAnAnswerStoppedAtTheLimitKeepsTheTextMarked() async {
+        let a = Box(server(1234))
+        let m = model(a) { ScriptedEngine(destination: OwlChatDestination.of(self.server(1234)), ending: .atLimit) }
+        m.ask("Q")
+        await m.task?.value
+        XCTAssertEqual(m.entries.last?.role, .note)
+        XCTAssertEqual(m.entries.last?.text, "Half of the answer. (The answer was cut off at the model’s length limit.)")
     }
 
     func testStopKeepsTheTextThatAlreadyShowed() async {
