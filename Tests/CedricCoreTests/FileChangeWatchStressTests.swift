@@ -4,9 +4,10 @@ import Testing
 
 /// ci-02 / flake-08: stress the DispatchSource lifecycle of FileChangeWatch (pipe in the file's place,
 /// stop/retarget racing the off-main open, events racing cancel).
-@MainActor
-@Suite(.serialized) struct FileChangeWatchStressTests {
-    func dir() throws -> URL {
+/// An extension of the serialized FileChangeWatchTests, not a suite of its own: both read the process-wide
+/// `openDescriptors` / `pendingCloses`, and two suites run in parallel (a baseline then counts the other's watch).
+extension FileChangeWatchTests {
+    func stressDir() throws -> URL {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("fcws-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
@@ -18,7 +19,7 @@ import Testing
     }
 
     @Test func aPipeInTheFilesPlaceSurvivesRepeatedStartStopAndSwap() async throws {
-        let d = try dir()
+        let d = try stressDir()
         #expect(await settle())
         let before = FileChangeWatch.openDescriptors
         for i in 0..<300 {
@@ -42,7 +43,7 @@ import Testing
     }
 
     @Test func eventsRacingCancelAndRetargetLeaveNoDescriptors() async throws {
-        let d = try dir()
+        let d = try stressDir()
         #expect(await settle())
         let before = FileChangeWatch.openDescriptors
         let a = d.appendingPathComponent("a"), b = d.appendingPathComponent("b")
