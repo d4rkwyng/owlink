@@ -15,9 +15,11 @@ public struct ContentHasher: Sendable {
     /// for a big file, so opening one takes no longer than decoding it. (The
     /// calling thread does one of the two itself: nothing waits for a free
     /// thread of the pool.)
-    static func digest<T>(of data: Data, while work: () -> T) -> (digest: Data, made: T) {
+    static func digest<T>(of data: Data, while work: @Sendable () -> T) -> (digest: Data, made: T) {
         guard data.count >= 4 << 20 else { return (digest(of: data), work()) }
-        var sum: Data?, made: T?
+        // Each is set by one of the two, and read once both are done.
+        nonisolated(unsafe) var sum: Data?
+        nonisolated(unsafe) var made: T?
         DispatchQueue.concurrentPerform(iterations: 2) { i in
             if i == 0 { made = work() } else { sum = digest(of: data) }
         }

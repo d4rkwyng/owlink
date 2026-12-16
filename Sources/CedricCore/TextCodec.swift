@@ -543,7 +543,7 @@ public enum TextCodec {
         try progress?.check()
         guard let data = read else { return (heldBinary, readStamp) }
         // Probed (forOpen without an encoding): `data` passed `looksBinary` already.
-        let decoded = {
+        let decoded = { @Sendable in
             forOpen && !probe ? decodeForOpen(data, as: encoding, shareBytes: shareBytes) : decode(data, as: encoding, shareBytes: shareBytes)
         }
         guard hashing else { return (decoded(), readStamp) }
