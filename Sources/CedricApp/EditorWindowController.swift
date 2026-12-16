@@ -1382,9 +1382,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let changed = doc.isDirty
             ? FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck, current: seen?.stamp, at: url)
             : fileChangedOnDisk(url, current: seen?.stamp)
-        // Nothing at the path to check: should the file come back before the
-        // write, the writer must not take it for the one stamped.
-        if doc.followCheck != nil, doc.isDirty { doc.settleFollowCheck(holds: !changed && seen != nil) }
+        // Nothing at the path to check (a clean tab is written then, too):
+        // should the file come back before the write, the writer must not
+        // take it for the one stamped.
+        if doc.followCheck != nil, doc.isDirty || seen == nil { doc.settleFollowCheck(holds: !changed && seen != nil) }
         switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true

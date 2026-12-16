@@ -153,6 +153,19 @@ import Testing
         #expect(r.got.all.isEmpty)
     }
 
+    /// The path gone while ⌘S looks, then back: the writer refuses the file
+    /// the open check was about, and still writes one that stays gone.
+    @Test func aFileGoneWhileAskedIsNotTrusted_GUARD471() throws {
+        let r = try Rig()
+        defer { r.done() }
+        let unsettled = r.stamp.showing(nil)
+        #expect(throws: (any Error).self) { try DocumentWrite.write(Data("old".utf8), to: r.url, expecting: unsettled) }
+        #expect(try Data(contentsOf: r.url) == r.data)
+        try FileManager.default.removeItem(at: r.url)
+        _ = try DocumentWrite.write(Data("kept\n".utf8), to: r.url, expecting: unsettled)
+        #expect(try Data(contentsOf: r.url) == Data("kept\n".utf8))
+    }
+
     // MARK: GUARD
 
     /// A file that only grew before the first look is an append.
@@ -250,7 +263,8 @@ import Testing
         #expect(controller.contains("FollowCheck.changed(known: doc.diskStamp, check: doc.followCheck"))
         #expect(try source("EditorTools.swift").contains("startBytes: data)"), "the tail starts from the bytes shown (astra-472)")
         #expect(controller.contains("settleFollowCheck(url)"), "Stop Follow checks the rest")
-        #expect(controller.contains("settleFollowCheck(holds: !changed && seen != nil)"), "a file not there isn't checked")
+        #expect(controller.contains("doc.isDirty || seen == nil { doc.settleFollowCheck(holds: !changed && seen != nil) }"),
+                "a file not there isn't checked, with edits or without")
         // A session saved before the check is done must not trust the stamp.
         #expect(try source("AppDelegate.swift").contains("fileSize: d.sessionStamp.size"))
         #expect(try source("ClosedTabs.swift").contains("fileSize: d.sessionStamp.size"))
