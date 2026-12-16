@@ -32,4 +32,17 @@ public enum CleanSave {
         guard hasFile, fileExists, !edited.isDirty else { return .write }
         return .skip
     }
+
+    /// Whether ⌘S may leave the comparison of a big file's bytes to the
+    /// background look (a change found there reloads the tab, as any change
+    /// under a clean tab does) and say there is nothing to save: only when
+    /// the tab has nothing to write and nothing about its file is
+    /// unresolved. Without this, ⌘S on a long log being followed read all of
+    /// it for nothing, and its next line made the save ask or give up.
+    /// Asked when the file is there and its date, size and identity are the
+    /// known ones. `edited` covers Keep Mine. `reloadFailed`: the text on
+    /// screen may be older than the file, with the tab clean; ⌘S must ask.
+    public static func comparesLater(edited: EditedState, changedOnDisk: Bool, missingOnDisk: Bool, saveFailed: Bool, reloadFailed: Bool) -> Bool {
+        !edited.isDirty && !changedOnDisk && !missingOnDisk && !saveFailed && !reloadFailed
+    }
 }

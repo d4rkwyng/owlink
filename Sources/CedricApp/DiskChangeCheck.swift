@@ -208,6 +208,7 @@ extension DevChecks {
         steps += linkSteps(app)
         steps += restoredDateSteps(app)
         steps += bigFileSteps(app)
+        steps += unresolvedSaveSteps(app)
         run(steps)
     }
 

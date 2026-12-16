@@ -62,6 +62,11 @@ public struct DiskCheck: Sendable {
     /// change time brought up to date once the bytes were found the same
     /// (so they aren't compared again for the same tag or chmod).
     public var stamp: DiskStamp?
+    /// What the writer may write over (`expecting`). No file was there: none
+    /// at all, so one that comes back before the write (a share mounted
+    /// again, a move undone) is refused, even with the bytes the tab knows:
+    /// nobody compared them, and the next ⌘S does.
+    public var expected: DiskStamp? { seen == nil ? DiskStamp(modified: nil) : stamp }
 
     /// `progress`: how far the read of the bytes has got, and a cancel,
     /// after which the result means nothing. `trustsChangeTime`: tests
@@ -205,6 +210,12 @@ public struct DiskCheck: Sendable {
 enum DiskContent {
     enum Comparison { case same, different, touched }
 
+    #if DEBUG
+    /// Tests only: called before a file's bytes are read to be hashed, by
+    /// the task that set it (tests run side by side).
+    @TaskLocal static var willRead: (@Sendable () -> Void)?
+    #endif
+
     /// Whether the file open at `fd`, the one `st` describes, holds the
     /// bytes `digest` was made of. `touched`: it isn't that file, or it
     /// was written or touched since `st` (nothing is known then).
@@ -224,6 +235,9 @@ enum DiskContent {
     /// nil if it can't be read, or isn't exactly the file `st` describes
     /// before and after, or `progress` was cancelled.
     static func digest(_ fd: Int32, expecting st: stat, _ progress: LoadProgress? = nil) -> Data? {
+        #if DEBUG
+        willRead?()
+        #endif
         let seen = DiskStamp.Exact(st)
         var now = stat()
         guard st.st_mode & S_IFMT == S_IFREG, fstat(fd, &now) == 0, seen.matches(now) else { return nil }

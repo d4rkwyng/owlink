@@ -93,10 +93,19 @@ final class EditorDocument {
     func cleanSaveAction(fileExists: Bool, changedOnDisk: Bool) -> CleanSave.Action {
         CleanSave.action(edited: edited, hasFile: fileURL != nil, fileExists: fileExists, changedOnDisk: changedOnDisk)
     }
+    /// Nothing to save and nothing unresolved: ⌘S leaves a big comparison to the background.
+    var comparesLater: Bool {
+        CleanSave.comparesLater(edited: edited, changedOnDisk: changedOnDisk, missingOnDisk: missingOnDisk,
+                                saveFailed: failedSaveStamp != nil, reloadFailed: reloadFailed)
+    }
     /// When the document last went from saved to unsaved (the owl's "Save a copy?").
     private(set) var unsavedSince: Date?
     /// The file changed on disk while the tab had unsaved edits (clean tabs just reload).
     var changedOnDisk = false
+    /// The last reload didn't happen (the file couldn't be read, or the text
+    /// wasn't replaced): the text on screen may be the old one though the
+    /// tab is clean. Until the next read or save that worked (`markSaved`).
+    var reloadFailed = false
     /// The file was deleted or moved away while open (the "deleted" bar
     /// was shown; the tab was made unsaved so its text survives).
     var missingOnDisk = false
@@ -210,7 +219,7 @@ final class EditorDocument {
     /// The saved text is kept as chunk hashes, not a copy (checks).
     var keepsSavedFingerprint: Bool { edited.keepsFingerprint }
 
-    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; missingOnDisk = false; dirtyOnlyForMissing = false }
+    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; reloadFailed = false; missingOnDisk = false; dirtyOnlyForMissing = false }
     /// Restored from a session buffer: unsaved by definition.
     func markDirtyFromSession() {
         changeCount += 1

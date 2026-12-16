@@ -616,6 +616,7 @@ enum DevChecks {
             },
         ]
         steps += steps2
+        steps += followLongFile(app)
         steps += followHeldBytes(app)
         steps += followLineBreaks(app)
         steps += bomPerVersion(app)

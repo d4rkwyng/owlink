@@ -1438,6 +1438,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         guard offMainCheck == nil else { NSSound.beep(); return false }
         let known = doc.diskStamp
         guard let check = DiskCheck.runWithoutBigRead(known: known, at: url, for: .save) else {
+            // Nothing to save (a followed log, say): looked at in the
+            // background, once Follow has stopped; a change reloads the tab.
+            if doc.comparesLater { reloadIfChangedOnDisk(inBackground: true); return true }
             checkOffMain(url, saves: true, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
                          stale: { [weak self] in
                              guard let self else { return }
@@ -1467,8 +1470,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         switch doc.cleanSaveAction(fileExists: check.seen != nil, changedOnDisk: check.status == .changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true
-        case .write: return write(to: url, expecting: check.stamp, seen: check.seen)
+        case .write:
+            let saved = write(to: url, expecting: check.expected, seen: check.seen)
+            if !saved, check.seen == nil { failedToSaveMissing(url) }
+            return saved
         }
+    }
+
+    /// The file was gone when ⌘S looked, and couldn't be written back: the
+    /// text is nowhere else, so the tab is unsaved from here on.
+    private func failedToSaveMissing(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { showFileMissing(); return }
+        let plan = DiskLossGuard.afterFailedSaveOfMissing()
+        if plan.markUnsaved, !doc.isDirty { doc.markDirtyFromSession() }
+        if plan.schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
     }
 
     @discardableResult
@@ -1726,6 +1741,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // Changed into something that can't be read (a link pointed
             // at a folder): say so rather than keep it quiet. The text
             // stays; Reload shows the error, Keep Mine keeps this text.
+            doc.reloadFailed = true
             if !doc.changedOnDisk { doc.changedOnDisk = true; showDiskBar() }
             // The text on screen is the only copy of what the file held: never clean,
             // and its buffer is scheduled now (astra-586). `fileCameBack` may just have cleared the missing-only flag.
@@ -1793,7 +1809,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 textView.undoManager?.setActionName(String(localized: "Reload"))
                 return true
             }
-            guard replaced else { NSSound.beep(); return false }
+            guard replaced else { doc.reloadFailed = true; NSSound.beep(); return false }
             doc.apply(d)
             // ⌘Z gives the old text its own format back (breaks, encoding
             // and BOM, the guess), ⌘⇧Z these.
@@ -1812,6 +1828,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             onChange?(self)
             return true
         } catch {
+            doc.reloadFailed = true
             showError(error)
             return false
         }

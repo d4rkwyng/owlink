@@ -229,12 +229,14 @@ public enum DocumentWrite {
             if let expecting, checked.st_ino != 0, DiskStamp.changed(known: expecting, current: DiskStamp(checked)) {
                 throw writeError(EBUSY, url)
             }
-            if let expecting, checked.st_ino != 0, DiskContent.holds(expecting, name: name, in: dir, trusted: true) == false {
+            // …and exactly the file that check saw: any write since, even
+            // the same size within the tolerance above, is a change. Before
+            // the bytes: the app's save runs on the main thread, and a late
+            // touch would have it read a big file only to refuse it.
+            if let seen, checked.st_ino != 0, !seen.matches(checked) {
                 throw writeError(EBUSY, url)
             }
-            // …and exactly the file that check saw: any write since, even
-            // the same size within the tolerance above, is a change.
-            if let seen, checked.st_ino != 0, !seen.matches(checked) {
+            if let expecting, checked.st_ino != 0, DiskContent.holds(expecting, name: name, in: dir, trusted: true) == false {
                 throw writeError(EBUSY, url)
             }
             afterCheck?()
