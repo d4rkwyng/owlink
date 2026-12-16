@@ -416,8 +416,11 @@ extension EditorWindowController {
         // text's undo ahead of that record and an undo then restores the
         // bookmarks before the text moves them again (tools-check bookmarks).
         let accepted = textView.isEditable && !textView.hasMarkedText()
+        let text = storage.string as NSString
+        let moves = !editing.bookmarks.isEmpty
+            && (NSMaxRange(range) > text.length || Bookmarks.canMove(replacing: text.substring(with: range), with: replacement))
         let marks: Bookmarks? = accepted
-            ? (bookmarks ?? (editing.bookmarks.isEmpty ? nil
+            ? (bookmarks ?? (!moves ? nil
                 : editing.bookmarks.replacing(range, with: replacement, in: storage.string as NSString,
                                               firstLine: lineIndex.line(containing: range.location))))
             : nil

@@ -8,7 +8,7 @@ import Testing
 /// Replace in Files wrote over the edit without a word. The change time
 /// gives it away; since a chmod or a Finder tag moves that too, the bytes
 /// decide. Real files; the save below is the app's (EditorWindowController.save).
-@Suite struct DiskChangeTimeTests {
+@Suite(.timeLimit(.minutes(2))) struct DiskChangeTimeTests {
     static let mine = "line one\nline two\n", theirs = "LINE ONE\nLINE TWO\n"   // 18 bytes each
 
     private func scratch(_ body: (URL) throws -> Void) throws {
@@ -516,7 +516,7 @@ import Testing
         }
     }
 
-    /// A session from before 0.7.5 has no change time: compared as before, never asked about for that.
+    /// A stamp with no change time is compared as before; what a session from before 0.7.5 gets is in RestoredStampTests.
     @Test func aStampWithoutAChangeTimeIsComparedAsBefore() throws {
         try scratch { dir in
             let url = try file(dir)

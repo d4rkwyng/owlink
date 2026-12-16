@@ -888,11 +888,13 @@ public final class ReplaceUndoStore: @unchecked Sendable {
             if quiet { m.entries[k].restored = true; continue }
             var st = stat()
             guard lstat(e.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
-                  let current = try? Data(contentsOf: url) else {
+                  let (current, read) = try? TextCodec.snapshotStamped(of: url) else {
                 if !quiet { skip(.changedSinceReplace) }
                 m.entries[k].restored = true
                 continue
             }
+            var checked = read
+            checked.digest = FileReplace.sha256(current)
             let sha = FileReplace.sha256(current).sha256Hex
             if sha == e.originalSHA256 { m.entries[k].restored = true; continue }
             guard sha == e.writtenSHA256 else {
@@ -916,8 +918,10 @@ public final class ReplaceUndoStore: @unchecked Sendable {
                 // The hash above was taken before the temp file was written: look
                 // again right before the rename, so a save made in between is
                 // reported and left alone, not overwritten (fail closed).
+                // `expecting`: through the open folder too, as the path can
+                // lead to a copy once the folder was moved.
                 try FileReplace.atomicWrite(original, to: url, mode: st.st_mode & 0o7777,
-                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) }) {
+                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) }, expecting: checked) {
                     betweenWriteAndRename?(url)
                     var now = stat()
                     guard lstat(e.path, &now) == 0, now.st_mode & S_IFMT == S_IFREG, now.st_nlink == 1,

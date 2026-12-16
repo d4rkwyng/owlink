@@ -147,6 +147,7 @@ extension EditorWindowController {
     func write(toKeeping url: URL, shown: DiskStamp?) -> Bool {
         guard offMainCheck == nil else { NSSound.beep(); return false }
         guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {
+            keepTextUnsaved()
             checkOffMain(url, saves: true, read: { DiskCheck.run(known: shown, at: url, for: .save, progress: $0) }, cancelled: {},
                          stale: { [weak self] in _ = self?.save() },
                          done: { [weak self] check in self?.write(toKeeping: url, checked: check) })
@@ -263,8 +264,23 @@ extension EditorWindowController {
         guard let url = doc.fileURL else { keepMine(over: nil); return }
         guard offMainCheck == nil else { NSSound.beep(); return }
         if let stamp = DiskCheck.snapshotWithoutBigRead(url) { keepMine(over: stamp); return }
+        // Kept over the file as it is at the click, not as it is once the
+        // background gets to it: written again since, the bar stays up.
+        let clicked = DiskStamp.of(url)
+        keepTextUnsaved()
         checkOffMain(url, saves: false, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
-                     done: { [weak self] stamp in self?.keepMine(over: stamp) })
+                     done: { [weak self] stamp in
+                         guard DiskCheck.keeps(clicked: clicked, read: stamp) else { NSSound.beep(); return }
+                         self?.keepMine(over: stamp)
+                     })
+    }
+
+    /// The user chose this tab's text over a big file's, which is still to
+    /// be read: unsaved from the click on, so a close or quit before that
+    /// keeps the text of a tab that was clean.
+    private func keepTextUnsaved() {
+        doc.markKeptMineOverDisk()
+        if DiskLossGuard.afterKeepMine().schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
     }
 
     private func keepMine(over stamp: DiskStamp?) {

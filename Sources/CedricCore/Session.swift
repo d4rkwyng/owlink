@@ -34,6 +34,11 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// sessions saved before 0.7.5.
     public var fileChangeTime: DiskStamp.ChangeTime?
     public var fileDigest: Data?
+    /// When a stamp without a change time was last known to be the file's:
+    /// when the tab was closed or its session saved. Set by `loadForLaunch`
+    /// and kept in the session, as the tab can be saved again before it is
+    /// rebuilt (DiskStamp.restored). Nil for any other tab.
+    public var fileKnownAt: Date?
     /// Bookmarked lines (0-based); nil in sessions saved before bookmarks.
     public var bookmarks: [Int]?
     /// Indentation picked for this tab (nil: the file's own or the default).
@@ -610,8 +615,11 @@ public final class SessionStore: @unchecked Sendable {
             hold = "the session folder couldn’t be listed: \(error.localizedDescription)"
         }
         let heldJournals = heldJournalsSeen.map(readJournal)
+        // Before it is read, and long before the next save replaces it.
+        let savedAt = DiskStamp.of(sessionFile)?.modified
         for j in heldJournals { committedGeneration = max(committedGeneration, (j.generation ?? 0) - 1) }
-        if let (s, generation, adopted) = loadManifest() {
+        if let (read, generation, adopted) = loadManifest() {
+            let s = Self.notingKnownTimes(read, savedAt: savedAt)
             // An impossible number: no journal counts as spent, and the
             // next commit is numbered from the journals (a journal at or
             // above it is applied once more, then removed by it).
@@ -712,6 +720,19 @@ public final class SessionStore: @unchecked Sendable {
         }
         guard aside != nil || hold != nil || !listed.isEmpty else { return .none }
         return .recover(setAside: aside, buffers: listed)
+    }
+
+    /// `session` with `fileKnownAt` filled in for the unsaved tabs whose
+    /// stamp has no change time (a session saved before 0.7.5).
+    static func notingKnownTimes(_ session: Session, savedAt: Date?) -> Session {
+        func note(_ t: inout SessionTab) {
+            guard t.hasBuffer, t.fileModified != nil, t.fileChangeTime == nil, t.fileKnownAt == nil else { return }
+            t.fileKnownAt = t.closed ?? savedAt
+        }
+        var s = session
+        for w in s.windows.indices { for t in s.windows[w].tabs.indices { note(&s.windows[w].tabs[t]) } }
+        for t in (s.closedTabs ?? []).indices { note(&s.closedTabs![t]) }
+        return s
     }
 
     /// `session` with the journaled ids in `journal` (whose buffer files

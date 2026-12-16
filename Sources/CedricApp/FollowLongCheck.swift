@@ -95,7 +95,28 @@ extension DevChecks {
         let inside = folder.appendingPathComponent("note.txt")
         func disk(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "-" }
         var tab: EditorWindowController!
+        // A link pointed at a big file and back while that one is read, with
+        // Follow on and off in between (the same stamp as before).
+        let near = write("link-a.txt", "the first file\n"), far = write("link-b.txt", String(repeating: "other\n", count: 1 << 20))
+        let link = dir.appendingPathComponent("link.txt")
+        func point(at target: URL) {
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        }
         return [
+            sync {
+                point(at: near)
+                tab = app.open(link)
+                focus(tab)
+                point(at: far)
+                tab.reloadIfChangedOnDisk(inBackground: true)
+                expect(tab.catchUpReads == 1, "link: the other file is being read")
+                point(at: near)
+                tab.toggleFollow()
+                tab.toggleFollow()
+            },
+            waitFor("link: that read is done", 15) { tab.catchUpReads == 0 },
+            sync { expect(tab.text == "the first file\n" && !tab.isFollowing, "link: the other file's text is dropped", String(tab.text.prefix(20))) },
             sync {
                 tab = app.open(url)
                 sized(tab)
@@ -117,6 +138,17 @@ extension DevChecks {
             waitFor("failed reload: …and asks", 15) { tab.offMainCheck == nil && tab.window?.attachedSheet != nil },
             sync {
                 expect(disk(url).hasPrefix("Y123"), "failed reload: nothing was written", String(disk(url).prefix(10)))
+                sheetButton(tab, "Cancel")?.performClick(nil)
+                // Keep Mine, and another program writes while it is read.
+                tab.keepMineOverDisk()
+                expect(tab.doc.isDirty && tab.offMainCheck != nil, "Keep Mine on a big file: the clean tab is unsaved at once")
+                editKeepingDate(url, at: 0, "Z")
+            },
+            waitFor("Keep Mine on a big file: read", 15) { tab.offMainCheck == nil },
+            sync { expect(!tab.save() && tab.offMainCheck != nil, "Keep Mine on a big file: ⌘S after a write since checks it") },
+            waitFor("Keep Mine on a big file: …and asks", 15) { tab.offMainCheck == nil && tab.window?.attachedSheet != nil },
+            sync {
+                expect(disk(url).hasPrefix("Z123"), "Keep Mine on a big file: the other program's bytes survive", String(disk(url).prefix(10)))
                 sheetButton(tab, "Cancel")?.performClick(nil)
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try? Data("kept\n".utf8).write(to: inside)

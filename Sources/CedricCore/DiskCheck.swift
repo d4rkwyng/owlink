@@ -102,7 +102,7 @@ public struct DiskCheck: Sendable {
                 DiskCheck(status: status, seen: DiskStamp.Exact(st), current: current, stamp: stamp)
             }
             if DiskStamp.changed(known: known, current: current) { return result(.changed) }
-            // No change time known (a session saved before 0.7.5): as before.
+            // No change time known (DiskStamp.restored says when): as before.
             guard let known, let then = known.changeTime else { return result(.same) }
             if then == current.changeTime {
                 if purpose == .look || (trustsChangeTime ?? DiskContent.trustsChangeTime(path)) { return result(.same) }
@@ -132,15 +132,20 @@ public struct DiskCheck: Sendable {
     /// `run` to look, unless that takes reading the file's bytes: then nil,
     /// and for a big file the caller runs it off the main thread. Decided
     /// from one `stat`, so a touch landing meanwhile can't make it read.
-    public static func quickLook(known: DiskStamp?, at url: URL) -> DiskCheck? {
+    /// `.save` (a clean tab's ⌘S, left to the background): nil too where
+    /// the change time can't be relied on, as `run` compares the bytes there.
+    public static func quickLook(known: DiskStamp?, at url: URL, for purpose: Purpose = .look, trustsChangeTime: Bool? = nil) -> DiskCheck? {
         var st = stat()
-        guard stat(SafePaths.writeTarget(for: url).path, &st) == 0 else {
+        let path = SafePaths.writeTarget(for: url).path
+        guard stat(path, &st) == 0 else {
             let exists = FileManager.default.fileExists(atPath: url.path)
             return DiskCheck(status: DiskStamp.status(known: known, current: nil, exists: exists), stamp: known)
         }
         let current = DiskStamp(st)
         let changed = DiskStamp.changed(known: known, current: current)
         if !changed, let known, known.digest != nil, let then = known.changeTime, then != current.changeTime, !DiskContent.isDataless(st) { return nil }
+        if !changed, case .save = purpose, let known, known.digest != nil, known.changeTime != nil,
+           !(trustsChangeTime ?? DiskContent.trustsChangeTime(path)) { return nil }
         // Without a digest another change time counts as a change (`run`).
         let moved = known?.digest == nil && known?.changeTime != nil && known?.changeTime != current.changeTime && !DiskContent.isDataless(st)
         return DiskCheck(status: changed || moved ? .changed : .same, seen: DiskStamp.Exact(st), current: current, stamp: known)
@@ -166,17 +171,32 @@ public struct DiskCheck: Sendable {
 
     private static func stamp(of url: URL, maxBytes: Int, readingBelow limit: Int64?, _ progress: LoadProgress?, _ trustsChangeTime: Bool?) -> DiskStamp? {
         let path = SafePaths.writeTarget(for: url).path
-        var st = stat()
-        guard stat(path, &st) == 0 else { return DiskStamp(modified: nil) }
-        var stamp = DiskStamp(st)
-        guard !DiskContent.isDataless(st),
-              Int(st.st_size) <= maxBytes || !(trustsChangeTime ?? DiskContent.trustsChangeTime(path)) else { return stamp }
-        if let limit, Int64(st.st_size) >= limit { return nil }
-        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return stamp }
-        defer { close(fd) }
-        stamp.digest = DiskContent.digest(fd, expecting: st, progress)
+        var stamp = DiskStamp(modified: nil)
+        // Again when the file was touched (a tag, a chmod) while its bytes
+        // were read: without its digest, Keep would ask about the same bytes.
+        for _ in 0..<3 {
+            var st = stat()
+            guard stat(path, &st) == 0 else { return DiskStamp(modified: nil) }
+            stamp = DiskStamp(st)
+            guard !DiskContent.isDataless(st),
+                  Int(st.st_size) <= maxBytes || !(trustsChangeTime ?? DiskContent.trustsChangeTime(path)) else { return stamp }
+            if let limit, Int64(st.st_size) >= limit { return nil }
+            let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { return stamp }
+            defer { close(fd) }
+            stamp.digest = DiskContent.digest(fd, expecting: st, progress)
+            var now = stat()
+            if stamp.digest != nil || progress?.isCancelled == true || fstat(fd, &now) != 0 || DiskStamp.Exact(st).matches(now) { return stamp }
+        }
         return stamp
+    }
+
+    /// Keep Mine on a big file: whether the file read in the background is
+    /// still the version that was there at the click. Another one written
+    /// in between is a change nobody has seen.
+    public static func keeps(clicked: DiskStamp?, read: DiskStamp) -> Bool {
+        guard let clicked else { return false }
+        return clicked == read && clicked.changeTime == read.changeTime
     }
 
     /// What a tab was when a check of its file started off the main thread.
@@ -188,14 +208,19 @@ public struct DiskCheck: Sendable {
     public struct Ticket: Sendable {
         let url: URL?
         let stamp: DiskStamp
+        let replacements: Int
 
-        public init(url: URL?, stamp: DiskStamp) {
+        /// `replacements`: how many times the tab's whole text was
+        /// replaced, for a read that will replace it again: a link pointed
+        /// at another file and back leaves the same stamp.
+        public init(url: URL?, stamp: DiskStamp, replacements: Int = 0) {
             self.url = url
             self.stamp = stamp
+            self.replacements = replacements
         }
 
-        public func holds(url: URL?, stamp: DiskStamp) -> Bool {
-            self.url == url && self.stamp.isExactly(stamp)
+        public func holds(url: URL?, stamp: DiskStamp, replacements: Int = 0) -> Bool {
+            self.url == url && self.stamp.isExactly(stamp) && self.replacements == replacements
         }
     }
 

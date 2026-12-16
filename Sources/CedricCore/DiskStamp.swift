@@ -36,6 +36,10 @@ public struct DiskStamp: Equatable, Sendable {
         public var nsec: Int
         public init(sec: Int, nsec: Int) { self.sec = sec; self.nsec = nsec }
         public init(_ st: stat) { self.init(sec: st.st_ctimespec.tv_sec, nsec: st.st_ctimespec.tv_nsec) }
+        /// No file's: whether this one was touched can't be told, so its
+        /// bytes are compared, or with no digest a save asks (DiskCheck).
+        public static let unknown = ChangeTime(sec: 0, nsec: 0)
+        var date: Date { Date(timeIntervalSince1970: TimeInterval(sec) + TimeInterval(nsec) / 1e9) }
     }
 
     public init(modified: Date?, size: Int? = nil, identity: FileID? = nil, changeTime: ChangeTime? = nil, digest: Data? = nil) {
@@ -144,11 +148,30 @@ public struct DiskStamp: Equatable, Sendable {
     /// 0.5.3 took the link's own date, not its target's, so it could match
     /// a different file's date (⌘S then wrote over that file without
     /// asking) or never match. Such a stamp is unverified: it matches no
-    /// file (size -1), so the first ⌘S asks before writing. Any other
-    /// stamp is kept as it is.
-    public static func restored(_ stamp: DiskStamp, for url: URL, fileManager fm: FileManager = .default) -> DiskStamp {
-        guard stamp.isDateOnly, SafePaths.writeTarget(for: url, fileManager: fm) != url.standardizedFileURL else { return stamp }
-        return DiskStamp(modified: stamp.modified ?? .distantPast, size: -1, identity: nil)
+    /// file (size -1), so the first ⌘S asks before writing.
+    ///
+    /// Any other stamp without a change time (a session saved before
+    /// 0.7.5) is settled by `knownAt`, when the stamp was last known to be
+    /// the file's (`SessionTab.fileKnownAt`). Not touched since: the file's
+    /// change time now is taken over. Touched since, not there to look at,
+    /// or no usable time: `ChangeTime.unknown`. Either one is kept by the
+    /// next session save. An edit made while the older version still ran,
+    /// before `knownAt`, can't be told. Where the change time can't be
+    /// relied on (not APFS) an untouched file's stamp stays as it is: with
+    /// a change time and no digest, every save there would ask.
+    public static func restored(_ stamp: DiskStamp, for url: URL, knownAt: Date? = nil, now: Date = Date(),
+                                trustsChangeTime: Bool? = nil, fileManager fm: FileManager = .default) -> DiskStamp {
+        let target = SafePaths.writeTarget(for: url, fileManager: fm)
+        if stamp.isDateOnly, target != url.standardizedFileURL {
+            return DiskStamp(modified: stamp.modified ?? .distantPast, size: -1, identity: nil)
+        }
+        guard stamp.modified != nil, stamp.changeTime == nil else { return stamp }
+        var s = stamp
+        s.changeTime = .unknown
+        // A time still to come is a clock that was wrong.
+        guard let knownAt, knownAt <= now, let touched = of(url)?.changeTime, touched.date <= knownAt else { return s }
+        s.changeTime = (trustsChangeTime ?? DiskContent.trustsChangeTime(target.path)) ? touched : nil
+        return s
     }
 
     /// Dates round-trip through the session file as Doubles: anything

@@ -1440,7 +1440,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         guard let check = DiskCheck.runWithoutBigRead(known: known, at: url, for: .save) else {
             // Nothing to save (a followed log, say): looked at in the
             // background, once Follow has stopped; a change reloads the tab.
-            if doc.comparesLater { reloadIfChangedOnDisk(inBackground: true); return true }
+            if doc.comparesLater {
+                reloadIfChangedOnDisk(inBackground: true, for: DiskCheck.isEvicted(url) ? .look : .save)
+                return true
+            }
             checkOffMain(url, saves: true, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
                          stale: { [weak self] in
                              guard let self else { return }
@@ -1449,7 +1452,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                              let saved = self.save(tries: tries - 1, later: later)
                              if self.offMainCheck == nil { later?(saved) }
                          },
-                         done: { [weak self] check in if let self { later?(self.save(to: url, checked: check)) } })
+                         done: { [weak self] check in
+                             guard let self else { return }
+                             // On its own line: `later?(…)` without a `later`
+                             // never evaluates its argument, so ⌘S saved nothing.
+                             let saved = self.save(to: url, checked: check)
+                             later?(saved)
+                         })
             return false
         }
         return save(to: url, checked: check)
@@ -1603,7 +1612,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// (stopping Follow on a big live log) and the text is replaced when
     /// they're done, if the tab is still clean, not following, and its
     /// stamp hasn't moved meanwhile; edits made meanwhile get the bar.
-    func reloadIfChangedOnDisk(inBackground: Bool = false) {
+    /// `purpose`: `.save` compares the bytes as a save does, also on a
+    /// volume whose change time says nothing.
+    func reloadIfChangedOnDisk(inBackground: Bool = false, for purpose: DiskCheck.Purpose = .look) {
         // A save's check of the same file is running: it finds the change.
         guard tail == nil, offMainCheck == nil, let url = doc.fileURL else { return }
         let known = doc.diskStamp
@@ -1611,7 +1622,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // or an edit that put the date back): the bytes decide, and a big
         // file's are read off the main thread.
         if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)) {
-            if let quick = DiskCheck.quickLook(known: known, at: url) {
+            if let quick = DiskCheck.quickLook(known: known, at: url, for: purpose) {
                 diskLooks += 1
                 diskChecked(quick, url, inBackground: inBackground)
                 return
@@ -1619,22 +1630,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             guard !comparingContent else { return }
             comparingContent = true
             diskLooks += 1
-            let look = diskLooks
+            let look = diskLooks, ticket = DiskCheck.Ticket(url: url, stamp: known, replacements: doc.bufferReplacements)
             catchUpReads += 1
             DispatchQueue.global(qos: .userInitiated).async {
-                let check = DiskCheck.run(known: known, at: url, for: .look)
+                let check = DiskCheck.run(known: known, at: url, for: purpose)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.comparingContent = false
                     self.catchUpReads -= 1
                     // Followed, saved, reloaded or retargeted meanwhile: not about this tab's file any more.
-                    guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known), self.diskLooks == look else { return }
+                    guard self.tail == nil, self.diskLooks == look,
+                          ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, replacements: self.doc.bufferReplacements) else { return }
                     self.diskChecked(check, url, inBackground: true)
                 }
             }
             return
         }
-        diskChecked(DiskCheck.run(known: known, at: url, for: .look), url, inBackground: inBackground)
+        diskChecked(DiskCheck.run(known: known, at: url, for: purpose), url, inBackground: inBackground)
     }
 
     /// `reloadIfChangedOnDisk` once the file was looked at.
@@ -1678,7 +1690,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             reloadClean(try? rereadForReload(url, shareBytes: false), prepared: nil)
             return
         }
-        let known = doc.diskStamp
+        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp, replacements: doc.bufferReplacements)
         let (encoding, chosen, wasBinary) = rereadSettings()
         let held: Bool = { if case .held = binary { return true }; return false }()
         catchUpReads += 1
@@ -1692,8 +1704,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 guard let self else { return }
                 self.catchUpReads -= 1
                 // Followed again, saved, reloaded or retargeted meanwhile:
-                // this read is no longer the catch-up for this tab.
-                guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp.isExactly(known) else { return }
+                // this read is no longer the catch-up for this tab. (A link
+                // pointed elsewhere and back leaves the same stamp.)
+                guard self.tail == nil,
+                      ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, replacements: self.doc.bufferReplacements) else { return }
                 if self.doc.isDirty { self.changedUnderEdits(); return }
                 self.reloadClean(result, prepared: prepared)
             }

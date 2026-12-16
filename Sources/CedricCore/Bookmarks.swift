@@ -88,6 +88,13 @@ public struct Bookmarks: Equatable, Sendable {
         }
     }
 
+    /// Whether replacing `old` with `new` can move or drop a bookmark: not
+    /// within one line. The edit's undo then needs no record of them all,
+    /// which would take away one the user set on another line since.
+    public static func canMove(replacing old: String, with new: String) -> Bool {
+        old.utf16.contains(10) || new.utf16.contains(10)
+    }
+
     /// What undoing this edit would lose, nil if nothing (as for nearly all
     /// typing). `edits`: each range and what replaces it, all in the text
     /// before the edit, whose lines `index` has. They don't overlap.

@@ -1566,8 +1566,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else if text != nil {
             doc.encoding = st.encoding
             doc.lineEnding = st.lineEnding
-            // A pre-0.5.4 date-only stamp through a link: unverified (⌘S asks).
-            doc.noteDisk(doc.fileURL.map { DiskStamp.restored(st.diskStamp, for: $0) } ?? st.diskStamp)
+            // A stamp from before 0.7.5 (no change time): ⌘S asks if the
+            // file was touched since the session was saved or the tab closed.
+            doc.noteDisk(doc.fileURL.map { DiskStamp.restored(st.diskStamp, for: $0, knownAt: st.fileKnownAt ?? st.closed) } ?? st.diskStamp)
         }
         if fromBuffer { text = doc.restoreFormat(st, buffer: text) } else { _ = doc.restoreFormat(st, buffer: nil) }
         guard let body = text else { return nil } // the file is gone and there was no buffer

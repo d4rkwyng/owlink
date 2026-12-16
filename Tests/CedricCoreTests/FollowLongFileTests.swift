@@ -7,7 +7,7 @@ import Testing
 /// never end up under a stamp that lets ⌘S write the old text over it. The
 /// app (not linkable from tests) asks `DiskCheck` in `save()`; the
 /// `wired` test reads its source for that.
-@Suite(.serialized) struct FollowLongFileTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct FollowLongFileTests {
     final class Got: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [(FileTail.Event, FileTail.Shown)] = []

@@ -444,6 +444,15 @@ extension DevChecks {
                 key("z", [.command])
                 expect(tab.text.hasPrefix("one  \n") && marks == [1, 2], "and so does its undo", "\(marks)")
             },
+            // Within one line: a bookmark set since stays.
+            sync {
+                tab.replaceAsOneStep(NSRange(location: 0, length: 3), with: "ONE", actionName: "Fix")
+                tab.editing.bookmarks = Bookmarks([1, 2, 3])
+            },
+            sync {
+                key("z", [.command])
+                expect(tab.text.hasPrefix("one  \n") && marks == [1, 2, 3], "undo of a fix within a line leaves a bookmark set since", "\(marks)")
+            },
         ]
     }
 
