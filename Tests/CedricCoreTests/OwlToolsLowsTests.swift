@@ -108,4 +108,30 @@ import Testing
         if case .failure(let why) = anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Notes") { #expect(why == .noChange) }
         else { Issue.record("an identical replacement was accepted") }
     }
+
+    @Test func aCRLFTrailingBreakIsTreatedLikeAnLFOne() throws {
+        // "\r\n" is one Character: it was never seen as a trailing newline, so it slipped through as a line break.
+        let changed = try anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Garden\r\n").get()
+        #expect(changed.insertion == "# Garden", "\(changed.replacement.debugDescription)")
+        let lineBreak = try anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Notes\r\n").get()
+        #expect(lineBreak.insertion == "# Notes\n", "an unchanged find plus a break is still the request for a line break")
+        if case .failure(let why) = anchored("# Notes", find: "# Notes\r\n", replace: "# Notes\r\n") { #expect(why == .noChange) }
+        else { Issue.record("an identical CRLF pair was accepted") }
+    }
+
+    /// Revalidation after the document changed checked the raw replacement: a lone CR hid the "repeats the following
+    /// lines" check that the first validation (on the insertion) had found.
+    @Test func revalidationChecksWhatApplyInserts() throws {
+        let text = "alpha\nbeta\n"
+        func md(_ t: String, generation: Int) -> OwlDocumentSnapshot {
+            OwlDocumentSnapshot(text: t, generation: generation, fileName: "n.md", language: "markdown")
+        }
+        var p = try OwlEditProposal.anchored(find: "alpha", replace: "alpha\rbeta", in: md(text, generation: 1)).get()
+        p.check = OwlEditValidation.validate(p, in: md(text, generation: 1), script: nil)
+        #expect(p.check.hardIssue != nil, "the first validation should refuse a replacement that repeats the next line: \(p.check)")
+        let later = md("alpha\nbeta\n\n", generation: 2)
+        let again = p.revalidated(text: later.text as NSString, generation: 2, language: "markdown", fileName: "n.md", script: nil)
+        #expect(again.check.hardIssue != nil, "revalidation lost the check: \(again.check)")
+        #expect(again.check.hardIssue?.described == p.check.hardIssue?.described)
+    }
 }

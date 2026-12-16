@@ -876,12 +876,12 @@ extension OwlEditProposal {
             guard hits.count == 1, let h = hits.first else { return self }
             r = h
         }
-        let after = text.replacingCharacters(in: r, with: replacement)
+        let after = text.replacingCharacters(in: r, with: insertion)
         var line = 1
         for u in text.substring(to: r.location).utf16 where u == 10 { line += 1 }
         var p = self
         p.check = OwlEditValidation.validate(language: language, fileName: fileName, before: text as String, after: after,
-                                             original: original, replacement: replacement, firstLine: line, script: script)
+                                             original: original, replacement: insertion, firstLine: line, script: script)
         p.checkedAs = target
         return p
     }

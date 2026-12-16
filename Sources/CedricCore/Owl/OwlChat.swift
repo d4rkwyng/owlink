@@ -661,7 +661,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         let bare = OwlTools.stripLineNumbers(find)
         if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace))) }
         for t in tries where t.find.hasSuffix("\n") && t.find.count > 1 {
-            tries.append((String(t.find.dropLast()), t.replace.hasSuffix("\n") ? String(t.replace.dropLast()) : t.replace))
+            tries.append((String(t.find.dropLast()), lineFeeds(t.replace).hasSuffix("\n") ? String(t.replace.dropLast()) : t.replace))
         }
         var ambiguous = false
         for t in tries {
@@ -669,7 +669,8 @@ public struct OwlEditProposal: Sendable, Equatable {
             if hits.count > 1 { ambiguous = true; continue }
             guard let r = hits.first else { continue }
             var replacement = t.replace
-            if replacement.hasSuffix("\n"), !t.find.hasSuffix("\n") {
+            // "\r\n" is one Character, so a CRLF break is looked for in the LF reading.
+            if lineFeeds(replacement).hasSuffix("\n"), !t.find.hasSuffix("\n") {
                 // A trailing newline the model adds to a changed replacement is dropped. One added to an otherwise
                 // unchanged find is the request for a line break after it, and stays (fable-16).
                 let stripped = String(replacement.dropLast())

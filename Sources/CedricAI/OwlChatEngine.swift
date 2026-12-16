@@ -835,7 +835,7 @@ public enum OwlChatRunner {
     /// everything the model was sent (prompt, history, tool results).
     static func groundingSource(_ req: OwlChatRequest, messages: [OwlChatMessage], proposals: [OwlEditProposal] = []) -> OwlGrounding.Source {
         // An edit's new text is the model's own, and an answer may quote it.
-        var texts: [String?] = [req.snapshot.text] + proposals.map(\.replacement)
+        var texts: [String?] = [req.snapshot.text] + proposals.map(\.insertion)
         for m in messages {
             switch m {
             case .system(let t), .user(let t), .assistant(let t): texts.append(t)
