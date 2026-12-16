@@ -153,8 +153,8 @@ public struct DiskStamp: Equatable, Sendable {
     /// Any other stamp without a change time (a session saved before
     /// 0.7.5) is settled by `knownAt`, when the stamp was last known to be
     /// the file's (`SessionTab.fileKnownAt`). Not touched since: the file's
-    /// change time now is taken over. Touched since, not there to look at,
-    /// or no usable time: `ChangeTime.unknown`. Either one is kept by the
+    /// change time now is taken over. Touched since, another file or none
+    /// there to look at, or no usable time: `ChangeTime.unknown`. Either one is kept by the
     /// next session save. An edit made while the older version still ran,
     /// before `knownAt`, can't be told. Where the change time can't be
     /// relied on (not APFS) an untouched file's stamp stays as it is: with
@@ -169,7 +169,9 @@ public struct DiskStamp: Equatable, Sendable {
         var s = stamp
         s.changeTime = .unknown
         // A time still to come is a clock that was wrong.
-        guard let knownAt, knownAt <= now, let touched = of(url)?.changeTime, touched.date <= knownAt else { return s }
+        // Another file (a link pointed elsewhere since) says nothing about this one.
+        guard let knownAt, knownAt <= now, let file = of(url), !changed(known: stamp, current: file),
+              let touched = file.changeTime, touched.date <= knownAt else { return s }
         s.changeTime = (trustsChangeTime ?? DiskContent.trustsChangeTime(target.path)) ? touched : nil
         return s
     }

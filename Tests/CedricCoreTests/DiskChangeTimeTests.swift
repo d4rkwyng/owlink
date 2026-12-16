@@ -111,6 +111,9 @@ import Testing
             let tab = SessionTab(path: url.path, hasBuffer: true, fileModified: known.modified, fileSize: known.size, fileID: known.identity,
                                  fileChangeTime: known.changeTime, fileDigest: known.digest)
             let restored = try JSONDecoder().decode(SessionTab.self, from: JSONEncoder().encode(tab)).diskStamp
+            // The session itself carries both: a lost change time is caught by DiskStamp.restored too, which would hide it here.
+            #expect(known.changeTime != nil && known.digest != nil && restored.isExactly(known))
+            #expect(DiskStamp.restored(restored, for: url).isExactly(known))
             #expect(DiskCheck.run(known: restored, at: url, for: .save).status == .same)
             editKeepingDate(url, Self.theirs)
             #expect(save("my edit\n", to: url, known: DiskStamp.restored(restored, for: url)) == .asked)

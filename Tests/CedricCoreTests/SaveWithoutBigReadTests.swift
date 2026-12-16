@@ -184,9 +184,8 @@ import Testing
         }
         let change = try source("DiskChange.swift")
         #expect(change.contains("guard DiskCheck.keeps(clicked: clicked, read: stamp) else"))
-        // Keep Mine and the sheet's Keep: unsaved before the file is read.
-        #expect(change.components(separatedBy: "            keepTextUnsaved()\n").count == 2)
-        #expect(change.contains("        keepTextUnsaved()\n        checkOffMain("))
+        // Keep Mine: unsaved before the file is read.
+        #expect(change.contains("        let clicked = DiskStamp.of(url)\n        keepTextUnsaved()\n        if let stamp = DiskCheck.snapshotWithoutBigRead(url) {"))
     }
 
     /// Where the change time says nothing, the look a clean tab's ⌘S leaves
@@ -250,5 +249,64 @@ import Testing
         let controller = try source("EditorWindowController.swift")
         #expect(controller.components(separatedBy: "replacements: doc.bufferReplacements)").count == 3)
         #expect(controller.components(separatedBy: "ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, replacements: self.doc.bufferReplacements) else { return }").count == 3)
+    }
+
+    // MARK: The second review
+
+    /// A small file written again while Keep Mine reads it: the read is of
+    /// the newer version, which nobody has seen.
+    @Test func keepMineOnASmallFileIsAboutTheClickToo_FIXS1A() throws {
+        try scratch { dir in
+            let url = dir.appendingPathComponent("note.txt"), reads = Reads()
+            try Data("theirs\n".utf8).write(to: url)
+            let clicked = DiskStamp.of(url)
+            let read = DiskContent.$willRead.withValue({
+                reads.count += 1
+                if reads.count == 1 { try? Data("newer, longer\n".utf8).write(to: url) }
+            }) { DiskCheck.snapshotWithoutBigRead(url) }
+            let stamp = try #require(read)
+            #expect(reads.count >= 1 && !DiskCheck.keeps(clicked: clicked, read: stamp))
+            // Gone at the click and still gone: kept, as before.
+            try FileManager.default.removeItem(at: url)
+            #expect(DiskCheck.keeps(clicked: DiskStamp.of(url), read: DiskCheck.snapshot(url)))
+            try Data("back\n".utf8).write(to: url)
+            #expect(!DiskCheck.keeps(clicked: nil, read: DiskCheck.snapshot(url)))
+        }
+        let change = try source("DiskChange.swift")
+        #expect(change.contains("if let stamp = DiskCheck.snapshotWithoutBigRead(url) {\n            guard DiskCheck.keeps(clicked: clicked, read: stamp) else"))
+        #expect(change.components(separatedBy: "guard DiskCheck.keeps(clicked: clicked, read: stamp) else").count == 3)
+    }
+
+    /// What the app tells EditedState about a missing file (the decision
+    /// itself: EditedIndicatorTests).
+    @Test func wiredInTheApp_FIXS3S5() throws {
+        let document = try source("EditorDocument.swift"), change = try source("DiskChange.swift"), controller = try source("EditorWindowController.swift")
+        // The conflict sheet's Keep, before anything can fail; Keep Open; a save that failed.
+        #expect(change.contains("keepTextUnsaved()\n        guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {"))
+        #expect(change.contains("(Self.missingKeep, { [weak self] in\n                self?.doc.keepTextOfMissing()\n"))
+        #expect(controller.contains("if !saved, doc.missingOnDisk { doc.keepTextOfMissing() }"))
+        // The look says which file is back.
+        #expect(controller.contains("if doc.missingOnDisk { fileCameBack(unchanged: true) }"))
+        #expect(controller.contains("if doc.missingOnDisk { fileCameBack(unchanged: false, refresh: false) }"))
+        #expect(document.contains("updateEdited { $0.fileIsBack(unchanged: unchanged) }"))
+    }
+
+    /// A tab with edits is marked too when its file goes: nothing in the app skips it.
+    @Test func wiredInTheApp_FIXM6() throws {
+        let document = try source("EditorDocument.swift"), change = try source("DiskChange.swift")
+        #expect(document.contains("func markDirtyForMissing() -> Bool {\n        var became = false\n        updateEdited { became = $0.fileWentMissing() }\n"))
+        #expect(change.contains("doc.missingOnDisk = true\n        if doc.markDirtyForMissing() {\n"))
+    }
+
+    /// A plain look that saw nothing doesn't drop a save's comparison that
+    /// is still running; one that saw something does.
+    @Test func aWeakerLookLeavesASavesComparisonAlone_FIXS4B() throws {
+        #expect(!DiskCheck.counts(.same, for: .look, during: .save))
+        #expect(DiskCheck.counts(.changed, for: .look, during: .save) && DiskCheck.counts(.missing, for: .look, during: .save))
+        #expect(DiskCheck.counts(.same, for: .save, during: .save))
+        #expect(DiskCheck.counts(.same, for: .look, during: .look) && DiskCheck.counts(.same, for: .look, during: nil))
+        let controller = try source("EditorWindowController.swift")
+        #expect(controller.contains("guard doc.missingOnDisk || DiskCheck.counts(quick.status, for: purpose, during: comparingFor) else { return }\n                diskLooks += 1"))
+        #expect(controller.contains("comparingFor = purpose\n") && controller.contains("self.comparingFor = nil\n"))
     }
 }

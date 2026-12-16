@@ -619,7 +619,7 @@ public final class SessionStore: @unchecked Sendable {
         let savedAt = DiskStamp.of(sessionFile)?.modified
         for j in heldJournals { committedGeneration = max(committedGeneration, (j.generation ?? 0) - 1) }
         if let (read, generation, adopted) = loadManifest() {
-            let s = Self.notingKnownTimes(read, savedAt: savedAt)
+            let s = Self.notingKnownTimes(read, savedAt: savedAt, now: now)
             // An impossible number: no journal counts as spent, and the
             // next commit is numbered from the journals (a journal at or
             // above it is applied once more, then removed by it).
@@ -722,12 +722,16 @@ public final class SessionStore: @unchecked Sendable {
         return .recover(setAside: aside, buffers: listed)
     }
 
-    /// `session` with `fileKnownAt` filled in for the unsaved tabs whose
-    /// stamp has no change time (a session saved before 0.7.5).
-    static func notingKnownTimes(_ session: Session, savedAt: Date?) -> Session {
+    /// `session` with `fileKnownAt` filled in for the tabs whose stamp has
+    /// no change time (a session saved before 0.7.5): clean ones too, as the
+    /// journal may hold a first edit. With no usable time the change time
+    /// is `unknown` from now on: a time still to come (a clock that was
+    /// wrong) must not become usable later.
+    static func notingKnownTimes(_ session: Session, savedAt: Date?, now: Date) -> Session {
         func note(_ t: inout SessionTab) {
-            guard t.hasBuffer, t.fileModified != nil, t.fileChangeTime == nil, t.fileKnownAt == nil else { return }
-            t.fileKnownAt = t.closed ?? savedAt
+            guard t.fileModified != nil, t.fileChangeTime == nil else { return }
+            t.fileKnownAt = t.fileKnownAt ?? t.closed ?? savedAt
+            if t.fileKnownAt.map({ $0 <= now }) != true { t.fileChangeTime = .unknown }
         }
         var s = session
         for w in s.windows.indices { for t in s.windows[w].tabs.indices { note(&s.windows[w].tabs[t]) } }

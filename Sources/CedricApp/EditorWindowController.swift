@@ -281,6 +281,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var catchUpReads = 0
     /// A big file's bytes are being compared off the main thread (`reloadIfChangedOnDisk`).
     private var comparingContent = false
+    /// What that comparison is for, while it runs.
+    private var comparingFor: DiskCheck.Purpose?
     /// Counts looks at the file, so a slow comparison's answer is dropped
     /// when a later look (the file gone, say) has been acted on.
     private var diskLooks = 0
@@ -1482,6 +1484,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         case .write:
             let saved = write(to: url, expecting: check.expected, seen: check.seen)
             if !saved, check.seen == nil { failedToSaveMissing(url) }
+            // The user wants this text in the file: one that comes back must not replace it.
+            if !saved, doc.missingOnDisk { doc.keepTextOfMissing() }
             return saved
         }
     }
@@ -1623,12 +1627,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // file's are read off the main thread.
         if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)) {
             if let quick = DiskCheck.quickLook(known: known, at: url, for: purpose) {
+                // (A missing file that is back still drops its bar.)
+                guard doc.missingOnDisk || DiskCheck.counts(quick.status, for: purpose, during: comparingFor) else { return }
                 diskLooks += 1
                 diskChecked(quick, url, inBackground: inBackground)
                 return
             }
             guard !comparingContent else { return }
             comparingContent = true
+            comparingFor = purpose
             diskLooks += 1
             let look = diskLooks, ticket = DiskCheck.Ticket(url: url, stamp: known, replacements: doc.bufferReplacements)
             catchUpReads += 1
@@ -1637,6 +1644,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.comparingContent = false
+                    self.comparingFor = nil
                     self.catchUpReads -= 1
                     // Followed, saved, reloaded or retargeted meanwhile: not about this tab's file any more.
                     guard self.tail == nil, self.diskLooks == look,
@@ -1657,12 +1665,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             return
         case .same:
             // Moved back untouched: nothing was lost, drop the bar.
-            if doc.missingOnDisk { fileCameBack() }
+            if doc.missingOnDisk { fileCameBack(unchanged: true) }
             // Its bytes were compared: not again for the same touch.
             doc.noteDisk(check.stamp)
             return
         case .changed:
-            if doc.missingOnDisk { fileCameBack(refresh: false) }
+            if doc.missingOnDisk { fileCameBack(unchanged: false, refresh: false) }
         }
         if doc.isDirty {
             changedUnderEdits()

@@ -113,10 +113,6 @@ final class EditorDocument {
     var saveBlockedAsBinary = false
     /// The user chose Allow Editing on a binary file: saving its text over it is their call.
     var binaryEditingAllowed = false
-    /// The "deleted" bar made a clean tab unsaved (not the user, not the
-    /// session): when the file comes back, the tab is clean again unless
-    /// its text really differs.
-    var dirtyOnlyForMissing = false
     /// Text › Indentation, picked for this tab (nil: the file's own, else Settings').
     var indentation: Indentation?
     /// What the text's first lines use (Indentation.detect), read the first
@@ -219,7 +215,7 @@ final class EditorDocument {
     /// The saved text is kept as chunk hashes, not a copy (checks).
     var keepsSavedFingerprint: Bool { edited.keepsFingerprint }
 
-    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; reloadFailed = false; missingOnDisk = false; dirtyOnlyForMissing = false }
+    func markSaved() { edited.saved(currentText?(), breaks: lineBreaks, ending: lineEnding, encoding: encoding); unsavedSince = nil; changedOnDisk = false; reloadFailed = false; missingOnDisk = false }
     /// Restored from a session buffer: unsaved by definition.
     func markDirtyFromSession() {
         changeCount += 1
@@ -233,23 +229,24 @@ final class EditorDocument {
         updateEdited { $0.keepMine() }
     }
 
-    /// The file is gone from its path: unsaved so the text survives; a
-    /// tab that was already unsaved is left as it was.
-    func markDirtyForMissing() {
-        guard !isDirty else { return }
-        dirtyOnlyForMissing = true
-        markDirtyFromSession()
+    /// The file is gone from its path: unsaved so the text survives,
+    /// whatever the tab was. True if that made it unsaved.
+    func markDirtyForMissing() -> Bool {
+        var became = false
+        updateEdited { became = $0.fileWentMissing() }
+        if became { changeCount += 1 }
+        return became
     }
 
-    /// The missing file is back at its path: a tab that was made unsaved
-    /// only for its absence is clean again (whatever else differs from
-    /// the saved text still keeps it unsaved).
-    func fileCameBack() {
+    /// The user chose to keep the text of a file that is gone (Keep Open, a save that failed).
+    func keepTextOfMissing() { updateEdited { $0.keepTextOfMissing() } }
+
+    /// There is a file at its path again, `unchanged` or another one: what
+    /// that leaves unsaved is EditedState.fileIsBack's decision.
+    func fileCameBack(unchanged: Bool) {
         missingOnDisk = false
-        guard dirtyOnlyForMissing else { return }
-        dirtyOnlyForMissing = false
         changeCount += 1
-        updateEdited { $0.releaseForced() }
+        updateEdited { $0.fileIsBack(unchanged: unchanged) }
     }
 
     /// Applies `change` and keeps `unsavedSince` in step with the flag.

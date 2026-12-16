@@ -47,8 +47,14 @@ public struct EditedState {
     public private(set) var textDiffers = false
     /// Encoding or line endings changed: written on save, not visible in the text.
     public private(set) var formatChanged = false
-    /// Unsaved whatever the text says (session buffer, missing file).
+    /// Unsaved whatever the text says, until a save (session buffer, Keep Mine).
     public private(set) var forced = false
+    /// The file is gone from its path: unsaved until it is back
+    /// (`fileIsBack`). `kept`: the user chose to keep the text (Keep Open, a
+    /// save that failed), so another file there must not replace it.
+    /// Not saved in the session: a restored buffer is `forced`, which is stronger.
+    enum Missing { case noticed, kept }
+    private(set) var missing: Missing?
     /// A mixed file's odd line breaks at the baseline (LineBreaks.others;
     /// empty when none), and whether they differ now: the text has every
     /// break as LF, so a CRLF deleted and Return typed back in its place
@@ -87,7 +93,7 @@ public struct EditedState {
         saved(savedText.map { NSString(string: $0) })
     }
 
-    public var isDirty: Bool { textDiffers || breaksDiffer || encodingDiffers || formatChanged || forced }
+    public var isDirty: Bool { textDiffers || breaksDiffer || encodingDiffers || formatChanged || forced || missing != nil }
 
     /// Whether the saved text is kept as a fingerprint (not a copy).
     public var keepsFingerprint: Bool { savedPrint != nil }
@@ -136,6 +142,7 @@ public struct EditedState {
         encodingDiffers = false
         formatChanged = false
         forced = false
+        missing = nil
     }
 
     /// The text's storage changed: `range` is what the changed part covers
@@ -206,9 +213,27 @@ public struct EditedState {
     /// tab clean. Unsaved until the next save writes this tab's text.
     public mutating func keepMine() { forced = true }
 
-    /// Lets go of `forceDirty`: unsaved only while the text, breaks or
-    /// encoding really differ from the saved ones.
-    public mutating func releaseForced() { forced = false }
+    /// The file is gone: the text here may be the only copy, also in a tab
+    /// with edits (undone while it is gone, they must not leave it clean).
+    /// True if this is what made the tab unsaved.
+    @discardableResult
+    public mutating func fileWentMissing() -> Bool {
+        let was = isDirty
+        if missing == nil { missing = .noticed }
+        return !was
+    }
+
+    /// The user chose to keep the text of a file that is gone.
+    public mutating func keepTextOfMissing() { missing = .kept }
+
+    /// There is a file at the path again. The same one, or one nobody was
+    /// asked about: unsaved only for another reason (`forced`, or the text,
+    /// breaks or encoding really differ). Another one after the user kept
+    /// the text: unsaved until a save, so it is asked about, not reloaded.
+    public mutating func fileIsBack(unchanged: Bool) {
+        if missing == .kept, !unchanged { forced = true }
+        missing = nil
+    }
 }
 
 /// A text's UTF-16 contents as one 64-bit hash per chunk: what EditedState

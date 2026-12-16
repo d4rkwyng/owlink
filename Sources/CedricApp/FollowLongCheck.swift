@@ -163,6 +163,56 @@ extension DevChecks {
             },
             waitFor("missing folder: the error is dismissed", 15) { tab.window?.attachedSheet == nil },
             sync { expect(tab.save() && !tab.doc.isDirty && disk(inside) == "kept\n", "missing folder: back again, ⌘S saves", disk(inside)) },
+            // Gone, then another file in its place and Keep Mine before
+            // anything noticed it: the next looks don't make the tab clean.
+            sync {
+                try? FileManager.default.removeItem(at: inside)
+                tab.reloadIfChangedOnDisk()
+                expect(tab.doc.missingOnDisk && tab.doc.isDirty, "kept over a file that is back: the file is gone")
+                try? Data("somebody else's\n".utf8).write(to: inside)
+                tab.keepMineOverDisk()
+                tab.reloadIfChangedOnDisk()
+                expect(tab.doc.isDirty && tab.text == "kept\n", "kept over a file that is back: the tab stays unsaved", tab.text)
+                try? Data("and again\n".utf8).write(to: inside)
+                tab.reloadIfChangedOnDisk()
+                expect(tab.doc.isDirty && tab.text == "kept\n", "kept over a file that is back: …and is never reloaded over", tab.text)
+            },
+            // Keep Open on the deleted bar, then another file, then (no choice made) one more.
+            sync {
+                tab.reloadFromDisk()
+                expect(!tab.doc.isDirty && tab.text == "and again\n", "Keep Open: starts clean", tab.text)
+                try? FileManager.default.removeItem(at: inside)
+                tab.reloadIfChangedOnDisk()
+                tab.diskBar?.button("Keep Open")?.performClick(nil)
+                try? Data("another file\n".utf8).write(to: inside)
+                tab.reloadIfChangedOnDisk()
+                expect(tab.doc.isDirty && tab.text == "and again\n", "Keep Open: another file doesn't replace the text", tab.text)
+                expect(tab.doc.changedOnDisk && tab.diskBar?.isHidden == false, "Keep Open: …the Changed on disk bar asks")
+                tab.reloadFromDisk()
+                try? FileManager.default.removeItem(at: inside)
+                tab.reloadIfChangedOnDisk()
+                try? Data("recreated\n".utf8).write(to: inside)
+                tab.reloadIfChangedOnDisk()
+                expect(!tab.doc.isDirty && tab.text == "recreated\n", "no choice made: a file deleted and written again reloads", tab.text)
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("x")
+            },
+            // Edited, then the file goes and comes back; then it goes and the edit is undone.
+            sync {
+                let away = folder.appendingPathComponent("note-away.txt")
+                @MainActor func move(_ a: URL, _ b: URL) { try? FileManager.default.moveItem(at: a, to: b); tab.reloadIfChangedOnDisk() }
+                move(inside, away)
+                expect(tab.doc.missingOnDisk && tab.text == "xrecreated\n", "undone while gone: edited, and the file is gone", tab.text)
+                move(away, inside)
+                expect(!tab.doc.missingOnDisk && tab.doc.isDirty, "undone while gone: the file back leaves the edited tab unsaved")
+                move(inside, away)
+                tab.textView.undoManager?.undo()
+                expect(tab.text == "recreated\n" && tab.doc.isDirty && tab.window?.title.hasSuffix(EditedIndicator.mark) == true,
+                       "undone while gone: the only copy of the text is unsaved", tab.window?.title ?? "-")
+                move(away, inside)
+                expect(!tab.doc.missingOnDisk && !tab.doc.isDirty, "undone while gone: the same file back, clean again")
+            },
         ]
     }
 }

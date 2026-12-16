@@ -191,11 +191,18 @@ public struct DiskCheck: Sendable {
         return stamp
     }
 
-    /// Keep Mine on a big file: whether the file read in the background is
-    /// still the version that was there at the click. Another one written
-    /// in between is a change nobody has seen.
+    /// Whether a look may answer for the tab while a comparison (`running`:
+    /// its purpose) is still on: not a plain look that saw nothing while a
+    /// save's comparison runs, which would drop the answer that says more.
+    public static func counts(_ found: DiskStamp.Status, for purpose: Purpose, during running: Purpose?) -> Bool {
+        !(running == .save && purpose == .look && found == .same)
+    }
+
+    /// Keep Mine: whether the file read for it is still the version that
+    /// was there at the click (nil: none was). Another one written in
+    /// between is a change nobody has seen.
     public static func keeps(clicked: DiskStamp?, read: DiskStamp) -> Bool {
-        guard let clicked else { return false }
+        guard let clicked else { return read.modified == nil }
         return clicked == read && clicked.changeTime == read.changeTime
     }
 

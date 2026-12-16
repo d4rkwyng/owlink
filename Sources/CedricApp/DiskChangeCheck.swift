@@ -43,7 +43,8 @@ extension DevChecks {
     /// while ⌘S checks it.
     static func bigSave(_ app: AppDelegate) {
         let body = String(repeating: "0123456789abcde\n", count: 5 << 16)
-        let url = write("big-close.txt", body)
+        let url = write("big-close.txt", body), undoneURL = write("undone.txt", "undone\n")
+        var undone: EditorWindowController!
         func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
         var tab: EditorWindowController!
         func openAndType(_ s: String) {
@@ -60,6 +61,35 @@ extension DevChecks {
                 expect(DevEnvironment.values["CEDRIC_NO_SESSION_SAVE"] != "1", "session saving is on for this check")
                 // Another tab, so that closing this one isn't closing the last.
                 _ = app.open(write("other.txt", "other\n"))
+                undone = app.open(undoneURL)
+                focus(undone)
+                undone.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("x")
+            },
+            // Deleted, the edit undone: the only copy, so a close that can't keep it asks.
+            sync {
+                try? FileManager.default.removeItem(at: undoneURL)
+                undone.reloadIfChangedOnDisk()
+                undone.textView.undoManager?.undo()
+                expect(undone.text == "undone\n" && undone.doc.isDirty, "deleted, then undone: unsaved", undone.text)
+                app.store.checkFailWrites = true
+                var asked = false
+                let answer = Timer(timeInterval: 0.5, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        guard NSApp.modalWindow != nil else { return }
+                        guard let cancel = button(in: NSApp.modalWindow, "Cancel") else { NSApp.abortModal(); return }
+                        asked = true
+                        cancel.performClick(nil)
+                    }
+                }
+                RunLoop.main.add(answer, forMode: .common)
+                undone.window?.performClose(nil)
+                answer.invalidate()
+                app.store.checkFailWrites = false
+                expect(asked && app.tabs.contains { $0 === undone }, "deleted, then undone: the close asks, and Cancel keeps the tab")
+                if asked { expect(undone.save() && !undone.doc.isDirty, "deleted, then undone: ⌘S writes the file again") }
+            },
+            sync {
                 openAndType("a")
                 // Its text can't be kept for Reopen Closed Tab: the close asks.
                 app.store.checkFailWrites = true

@@ -146,8 +146,9 @@ extension EditorWindowController {
     @discardableResult
     func write(toKeeping url: URL, shown: DiskStamp?) -> Bool {
         guard offMainCheck == nil else { NSSound.beep(); return false }
+        // Also if the write fails: the text was chosen over the file's.
+        keepTextUnsaved()
         guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {
-            keepTextUnsaved()
             checkOffMain(url, saves: true, read: { DiskCheck.run(known: shown, at: url, for: .save, progress: $0) }, cancelled: {},
                          stale: { [weak self] in _ = self?.save() },
                          done: { [weak self] check in self?.write(toKeeping: url, checked: check) })
@@ -213,8 +214,7 @@ extension EditorWindowController {
     func showFileMissing() {
         guard !doc.missingOnDisk else { return }
         doc.missingOnDisk = true
-        if !doc.isDirty {
-            doc.markDirtyForMissing()
+        if doc.markDirtyForMissing() {
             updateTitle()
             updateStatus()
             onChange?(self)
@@ -229,6 +229,7 @@ extension EditorWindowController {
         }
         bar.show(String(localized: "“\(doc.displayName)” was deleted or moved. Its text is still here, unsaved."), buttons: [
             (Self.missingKeep, { [weak self] in
+                self?.doc.keepTextOfMissing()
                 self?.hideDiskBar()
                 if let self { self.window?.makeFirstResponder(self.textView) }
             }),
@@ -241,12 +242,14 @@ extension EditorWindowController {
                              userInfo: [.announcement: bar.label.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    /// The missing file is back (moved back, or Undo of Move to Trash): the
-    /// bar goes, and a tab that was made unsaved only because the file was
-    /// gone is clean again. With `refresh`, the title and status follow.
-    func fileCameBack(refresh: Bool = true) {
+    /// The missing file is back (moved back, or Undo of Move to Trash), or
+    /// another one is (not `unchanged`): the bar goes, and a tab that was
+    /// made unsaved only because the file was gone is clean again, unless
+    /// the user kept its text and this is another file. With `refresh`, the
+    /// title and status follow.
+    func fileCameBack(unchanged: Bool, refresh: Bool = true) {
         let wasDirty = doc.isDirty
-        doc.fileCameBack()
+        doc.fileCameBack(unchanged: unchanged)
         hideDiskBar()
         guard refresh else { return }
         if wasDirty != doc.isDirty { updateTitle(); updateStatus(); onChange?(self) }
@@ -263,11 +266,15 @@ extension EditorWindowController {
     func keepMineOverDisk() {
         guard let url = doc.fileURL else { keepMine(over: nil); return }
         guard offMainCheck == nil else { NSSound.beep(); return }
-        if let stamp = DiskCheck.snapshotWithoutBigRead(url) { keepMine(over: stamp); return }
-        // Kept over the file as it is at the click, not as it is once the
-        // background gets to it: written again since, the bar stays up.
+        // Kept over the file as it is at the click, not as it is once it
+        // is read: written again since, the bar stays up.
         let clicked = DiskStamp.of(url)
         keepTextUnsaved()
+        if let stamp = DiskCheck.snapshotWithoutBigRead(url) {
+            guard DiskCheck.keeps(clicked: clicked, read: stamp) else { NSSound.beep(); return }
+            keepMine(over: stamp)
+            return
+        }
         checkOffMain(url, saves: false, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
                      done: { [weak self] stamp in
                          guard DiskCheck.keeps(clicked: clicked, read: stamp) else { NSSound.beep(); return }
@@ -275,9 +282,9 @@ extension EditorWindowController {
                      })
     }
 
-    /// The user chose this tab's text over a big file's, which is still to
-    /// be read: unsaved from the click on, so a close or quit before that
-    /// keeps the text of a tab that was clean.
+    /// The user chose this tab's text over the file's: unsaved from the
+    /// click on, so a close or quit before the file was read, or a write
+    /// that fails, keeps the text of a tab that was clean.
     private func keepTextUnsaved() {
         doc.markKeptMineOverDisk()
         if DiskLossGuard.afterKeepMine().schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }

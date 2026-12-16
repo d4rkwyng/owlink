@@ -154,11 +154,73 @@ import Testing
             let (url, store) = try note(dir)
             let now = try #require(DiskStamp.of(url))
             let new = SessionTab(path: url.path, hasBuffer: true, fileModified: now.modified, fileSize: now.size, fileID: now.identity, fileChangeTime: now.changeTime)
-            var clean = try oldTab(url)
-            clean.hasBuffer = false
-            let s = try relaunched(Session(windows: [SessionWindow(tabs: [new, clean, SessionTab(untitledName: "Untitled", hasBuffer: true)])]), in: store)
-            #expect(s.allTabs.count == 3 && s.allTabs.allSatisfy { $0.fileKnownAt == nil })
+            let s = try relaunched(Session(windows: [SessionWindow(tabs: [new, SessionTab(untitledName: "Untitled", hasBuffer: true)])]), in: store)
+            #expect(s.allTabs.count == 2 && s.allTabs.allSatisfy { $0.fileKnownAt == nil })
             #expect(stamp(new, url).isExactly(new.diskStamp))
+        }
+    }
+
+    // MARK: The second review
+
+    /// A link pointed at another file when the tab is restored: that file's
+    /// change time says nothing about the one the tab was read from.
+    @Test func aLinkPointedElsewhereAtLaunchIsAskedAbout_FIXS2A() throws {
+        try scratch { dir in
+            let a = dir.appendingPathComponent("a.txt"), b = dir.appendingPathComponent("b.txt"), link = dir.appendingPathComponent("link.txt")
+            try Data("other file\n".utf8).write(to: b)
+            try Data("mine\n".utf8).write(to: a)
+            func point(at target: URL) throws {
+                try? FileManager.default.removeItem(at: link)
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            }
+            try point(at: a)
+            let old = try oldTab(link).diskStamp, savedAt = Date()
+            editKeepingDate(a, "them\n")
+            try point(at: b)
+            for trusted in [false, true] {
+                let known = DiskStamp.restored(old, for: link, knownAt: savedAt, trustsChangeTime: trusted)
+                #expect(known.changeTime == .unknown)
+                try point(at: a)
+                #expect(status(known, link) == .changed)
+                try point(at: b)
+            }
+        }
+    }
+
+    /// A closing date still to come is settled at launch, for good: once it
+    /// has passed it says nothing about edits made before.
+    @Test func aClosingDateStillToComeIsSettledAtLaunch_FIXS2B() throws {
+        try scratch { dir in
+            let (url, store) = try note(dir)
+            var closed = try oldTab(url)
+            closed.closed = Date() + 3600
+            let s = try relaunched(Session(windows: [], closedTabs: [closed]), in: store)
+            let t = try #require(s.closedTabs?.first)
+            #expect(t.fileChangeTime == .unknown)
+            editKeepingDate(url, "them\n")
+            let known = DiskStamp.restored(t.diskStamp, for: url, knownAt: t.fileKnownAt ?? t.closed, now: Date() + 7200)
+            #expect(status(known, url) == .changed)
+            // And it is saved that way.
+            #expect(try relaunched(s, in: store).closedTabs?.first?.fileChangeTime == .unknown)
+        }
+    }
+
+    /// The first edit of a clean tab, journaled, then a crash before the
+    /// session that names it: the file nobody touched isn't asked about.
+    @Test func aFirstEditBroughtBackByTheJournalAsksNothing_FIXS4A() throws {
+        try scratch { dir in
+            let (url, folder) = try note(dir)
+            var tab = try oldTab(url)
+            tab.hasBuffer = false
+            let store = SessionStore(directory: folder)
+            try store.save(Session(windows: [SessionWindow(tabs: [tab])]))
+            try store.writeBuffer(tab.id, text: "my edit\n", path: url.path)
+            guard case .session(let s, _) = SessionStore(directory: folder).loadForLaunch() else { throw CocoaError(.fileReadCorruptFile) }
+            let t = try #require(s.allTabs.first)
+            #expect(t.hasBuffer)
+            #expect(status(stamp(t, url), url) == .same)
+            editKeepingDate(url, "them\n")
+            #expect(status(stamp(t, url), url) == .changed)
         }
     }
 
