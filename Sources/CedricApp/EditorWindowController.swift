@@ -284,6 +284,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Counts looks at the file, so a slow comparison's answer is dropped
     /// when a later look (the file gone, say) has been acted on.
     private var diskLooks = 0
+    /// A save's, the conflict sheet's or Keep Mine's check of a big file,
+    /// running off the main thread (`checkOffMain`).
+    private(set) var offMainCheck: OpenProgressPanel?
+    /// The tab was closed while a save's check ran: it closes once saved.
+    private var closeOnceSaved = false
     /// The find bar's search or Replace All now running off the main
     /// thread (Find section), and the typing pause it waits out first.
     var findToken: FindCancelToken?
@@ -1358,8 +1363,56 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     // MARK: Saving
 
+    /// Runs `read`, which reads the whole file at `url`, off the main
+    /// thread, with the open panel's progress bar and Cancel when it takes
+    /// a while, then on the main thread one of: `done`, if the tab is still
+    /// what it was (DiskCheck.Ticket); `stale`, if it was edited, saved or
+    /// reloaded meanwhile, and the result is dropped; `cancelled`. None if
+    /// the tab closed or the app is quitting: an unsaved text is kept then
+    /// as for any close. One runs at a time per tab.
+    func checkOffMain<T: Sendable>(_ url: URL, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping () -> Void,
+                                   stale: @escaping () -> Void, done: @escaping (T) -> Void) {
+        guard offMainCheck == nil else { NSSound.beep(); return }
+        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp, revision: doc.textRevision)
+        let progress = LoadProgress()
+        let panel = OpenProgressPanel(window: String(localized: "Checking a File"), title: String(localized: "Checking “\(doc.displayName)” for changes on disk"),
+                                      detail: nil, progress: progress) {}
+        offMainCheck = panel
+        catchUpReads += 1
+        panel.show()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = read(progress)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    panel.close()
+                    guard let self else { return }
+                    self.offMainCheck = nil
+                    self.catchUpReads -= 1
+                    let closing = self.closeOnceSaved
+                    self.closeOnceSaved = false
+                    guard let app = NSApp.delegate as? AppDelegate, !app.terminating, app.tabs.contains(where: { $0 === self }) else { return }
+                    if progress.isCancelled { cancelled(); return }
+                    guard ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, revision: self.doc.textRevision) else {
+                        self.closeOnceSaved = closing
+                        stale()
+                        // Nothing was started again.
+                        if self.offMainCheck == nil { self.closeOnceSaved = false }
+                        return
+                    }
+                    done(result)
+                    if closing, !self.doc.isDirty { self.window?.performClose(nil) }
+                }
+            }
+        }
+    }
+
+    /// ⌘S. True when there is nothing left to save. A big file whose bytes
+    /// must be compared first is checked off the main thread: then false
+    /// for now, and `later` gets the answer. An edit made meanwhile starts
+    /// the check over (`tries`), so what is written is always the text as
+    /// it is now, over a file checked since.
     @discardableResult
-    func save() -> Bool {
+    func save(tries: Int = 3, later: ((Bool) -> Void)? = nil) -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
         guard let url = doc.fileURL else { return saveAs() }
         // A file that became read-only (or always was): never write over it.
@@ -1374,7 +1427,32 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // Against what this tab read or wrote, bytes included when only the
         // change time moved: an edit that kept the size and put the date
         // back is a change, a Finder tag or a chmod isn't.
-        let check = DiskCheck.run(known: doc.diskStamp, at: url, for: .save)
+        guard offMainCheck == nil else { NSSound.beep(); return false }
+        let known = doc.diskStamp
+        guard let check = DiskCheck.runWithoutBigRead(known: known, at: url, for: .save) else {
+            checkOffMain(url, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
+                         stale: { [weak self] in
+                             guard let self else { return }
+                             guard tries > 1 else { self.sayNotSaved(); later?(false); return }
+                             // Not pending again: that is the answer.
+                             let saved = self.save(tries: tries - 1, later: later)
+                             if self.offMainCheck == nil { later?(saved) }
+                         },
+                         done: { [weak self] check in if let self { later?(self.save(to: url, checked: check)) } })
+            return false
+        }
+        return save(to: url, checked: check)
+    }
+
+    /// The text kept changing while its file was checked: the save gave up.
+    func sayNotSaved() {
+        NSSound.beep()
+        showNotice(String(localized: "“\(doc.displayName)” was not saved: it kept changing while its file was being checked."),
+                   buttons: [(String(localized: "Save"), { [weak self] in self?.noticeBar?.isHidden = true; _ = self?.save() })])
+    }
+
+    /// `save` once the file was looked at.
+    private func save(to url: URL, checked check: DiskCheck) -> Bool {
         // CleanSave decides (conflict, then nothing-to-save, else write): a
         // tab with nothing to save never rewrites the file, which would
         // replace its inode and lose a live writer's next append.
@@ -1503,7 +1581,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// they're done, if the tab is still clean, not following, and its
     /// stamp hasn't moved meanwhile; edits made meanwhile get the bar.
     func reloadIfChangedOnDisk(inBackground: Bool = false) {
-        guard tail == nil, let url = doc.fileURL else { return }
+        // A save's check of the same file is running: it finds the change.
+        guard tail == nil, offMainCheck == nil, let url = doc.fileURL else { return }
         let known = doc.diskStamp
         // Only its change time moved (a tag, a chmod, our own save's rename,
         // or an edit that put the date back): the bytes decide, and a big
@@ -1773,6 +1852,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let allow = (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender) { return allow }
+        // ⌘S, then ⌘W while its check still runs: closes once it is saved.
+        if offMainCheck != nil { closeOnceSaved = true; return false }
         guard doc.isDirty, !(doc.fileURL == nil && textView.string.isEmpty) else { return true }
         // Hot close (ClosedTabs.swift): the unsaved text is kept for File ›
         // Reopen Closed Tab. Only if it can't be written do we ask.
@@ -1785,7 +1866,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         a.addButton(withTitle: String(localized: "Don’t Save"))
         a.buttons[2].hasDestructiveAction = true
         switch a.runModal() {
-        case .alertFirstButtonReturn: return save()
+        case .alertFirstButtonReturn: return save(later: { [weak self] saved in if saved { self?.window?.performClose(nil) } })
         case .alertThirdButtonReturn: return true
         default: return false
         }

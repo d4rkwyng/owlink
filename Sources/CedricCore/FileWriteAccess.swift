@@ -183,6 +183,9 @@ public enum DocumentWrite {
         public var failFolderFlush = false
         /// Treat the volume as one whose change time can't be relied on.
         public var distrustChangeTime = false
+        /// Called by the in-place save once it knows which bytes it may
+        /// write over, before its size and space checks.
+        public var beforeSpaceChecks: (@Sendable () -> Void)?
         public init(failWriteAfter: Int? = nil, failRestore: Bool = false, skipSizeLimit: Bool = false,
                     preRenameStatErrors: [Int32] = [], pauseAfter: Int? = nil, paused: (@Sendable (Int) -> Void)? = nil,
                     failFileFlush: Bool = false, failFolderFlush: Bool = false) {
@@ -469,6 +472,7 @@ public enum DocumentWrite {
             digest = DiskContent.digest(fd, expecting: checked)
             guard digest != nil else { throw writeError(EBUSY, url) }
         }
+        faults?.beforeSpaceChecks?()
         if faults?.skipSizeLimit != true, !withinFileSizeLimit(data.count) { throw writeError(EFBIG, url) }
         var fs = statfs()
         if fstatfs(fd, &fs) == 0, !enoughSpace(for: data.count, in: fs) { throw writeError(ENOSPC, url) }

@@ -323,6 +323,113 @@ import Testing
         }
     }
 
+    // MARK: Big files: off the main thread
+
+    /// The main thread's check gives up (nil) exactly when the bytes of a big file would be read.
+    @Test func aBigFileIsNeverReadByTheMainThreadsCheck() throws {
+        try scratch { dir in
+            let limit = Int(DiskReloadPolicy.backgroundThreshold)
+            for (size, big) in [(limit - 1, false), (limit, true), (limit + 1, true)] {
+                let url = dir.appendingPathComponent("\(size).txt")
+                try Data(repeating: 0x61, count: size).write(to: url)
+                let known = try #require(try DocumentRead.read(url).1)
+                func quick(_ p: DiskCheck.Purpose, _ trusted: Bool, _ k: DiskStamp? = nil) -> DiskStamp.Status? {
+                    DiskCheck.runWithoutBigRead(known: k ?? known, at: url, for: p, trustsChangeTime: trusted)?.status
+                }
+                // Untouched, change time reliable: the fields decide, whatever the size.
+                #expect(quick(.save, true) == .same && quick(.look, true) == .same && quick(.look, false) == .same)
+                // A save where it isn't: the bytes.
+                #expect(quick(.save, false) == (big ? nil : .same), "\(size)")
+                try apply(.xattr, to: url)
+                #expect(quick(.save, true) == (big ? nil : .same), "\(size)")
+                #expect(quick(.look, true) == (big ? nil : .same), "\(size)")
+                // Nothing to compare with, or another size: no read needed to ask.
+                var unhashed = known
+                unhashed.digest = nil
+                #expect(quick(.save, true, unhashed) == .changed)
+                #expect((DiskCheck.snapshotWithoutBigRead(url) == nil) == big, "\(size)")
+                if !big { #expect(DiskCheck.snapshotWithoutBigRead(url)?.digest == known.digest) }
+                // Off the main thread: the answer, and the stamp the next check needs no read for.
+                let full = DiskCheck.run(known: known, at: url, for: .save)
+                #expect(full.status == .same && quick(.save, true, full.stamp) == .same)
+                try Data("short\n".utf8).write(to: url)
+                #expect(quick(.save, true) == .changed && quick(.save, false) == .changed)
+            }
+        }
+    }
+
+    /// A result is used only for the tab as it was when its check started.
+    @Test func aResultForATabThatMovedOnIsDropped() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            let stamp = try #require(try DocumentRead.read(url).1)
+            let ticket = DiskCheck.Ticket(url: url, stamp: stamp, revision: 7)
+            #expect(ticket.holds(url: url, stamp: stamp, revision: 7))
+            #expect(!ticket.holds(url: url, stamp: stamp, revision: 8), "edited")
+            #expect(!ticket.holds(url: dir.appendingPathComponent("other.txt"), stamp: stamp, revision: 7), "saved elsewhere")
+            #expect(!ticket.holds(url: nil, stamp: stamp, revision: 7))
+            // The same date, size and file, so equal as stamps, but another read or save.
+            var later = stamp
+            later.changeTime = nil
+            #expect(later == stamp && !ticket.holds(url: url, stamp: later, revision: 7))
+            later = stamp
+            later.digest = ContentHasher.digest(of: Data("x".utf8))
+            #expect(later == stamp && !ticket.holds(url: url, stamp: later, revision: 7))
+        }
+    }
+
+    /// The panel's bar follows the read, and Cancel stops it part way.
+    @Test func aBigReadReportsProgressAndStopsWhenCancelled() throws {
+        try scratch { dir in
+            let url = dir.appendingPathComponent("big.txt"), size = 5 << 20
+            try Data(repeating: 0x61, count: size).write(to: url)
+            let whole = LoadProgress()
+            let digest = try #require(DiskCheck.snapshot(url, progress: whole).digest)
+            #expect(digest == ContentHasher.digest(of: Data(repeating: 0x61, count: size)))
+            #expect(whole.bytesDone == size && whole.bytesTotal == size)
+            let cut = LoadProgress()
+            cut.onAdvanceForTests = { [weak cut] done, _ in if done >= 2 << 20 { cut?.cancel() } }
+            #expect(DiskCheck.snapshot(url, progress: cut).digest == nil)
+            #expect(cut.isCancelled && cut.bytesDone == 2 << 20)
+        }
+    }
+
+    // MARK: The writer's last look
+
+    /// Only "no such file" means there is none: a look that failed never lets a save through.
+    @Test func aLastLookThatFailedIsNoPermission() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            let known = try #require(try DocumentRead.read(url).1)
+            let fd = open(dir.path, O_RDONLY | O_DIRECTORY)
+            defer { close(fd) }
+            #expect(DiskContent.holds(known, name: "note.txt", in: fd, trusted: true) == true)
+            #expect(DiskContent.holds(known, name: "none.txt", in: fd, trusted: true) == nil)
+            #expect(Darwin.chmod(dir.path, 0) == 0)
+            let blind = DiskContent.holds(known, name: "note.txt", in: fd, trusted: true)
+            #expect(Darwin.chmod(dir.path, 0o755) == 0)
+            #expect(blind == false)
+        }
+    }
+
+    /// Keep over a file whose stamp has no digest, saved in place: an edit
+    /// during the space checks, date put back, isn't written over.
+    @Test func anEditDuringTheInPlaceSavesSpaceChecksIsSeen() throws {
+        try scratch { dir in
+            let url = try file(dir)
+            let shown = try #require(DiskStamp.of(url))
+            #expect(shown.digest == nil)
+            #expect(Darwin.chmod(dir.path, 0o555) == 0)
+            var faults = DocumentWrite.Faults()
+            faults.beforeSpaceChecks = { self.editKeepingDate(url, Self.theirs) }
+            #expect(throws: (any Error).self) { try DocumentWrite.write(Data("my edit\n".utf8), to: url, faults: faults, expecting: shown) }
+            #expect(try Data(contentsOf: url) == Data(Self.theirs.utf8))
+            let now = try #require(DiskStamp.of(url))
+            _ = try DocumentWrite.write(Data("my edit\n".utf8), to: url, expecting: now)
+            #expect(try Data(contentsOf: url) == Data("my edit\n".utf8), "nothing in between: written")
+        }
+    }
+
     // MARK: Must not ask
 
     enum Touch: String, CaseIterable, Sendable { case nothing, xattr, finderTag, chmod, sameBytesRewritten, movedAwayAndBack, hardLinked }

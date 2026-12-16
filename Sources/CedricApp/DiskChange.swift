@@ -108,7 +108,15 @@ extension EditorWindowController {
         guard window.attachedSheet == nil else { NSSound.beep(); return }
         // The file this sheet asks about: Keep writes over this one, not over
         // whatever is there when the button is clicked.
-        let shown = DiskCheck.snapshot(url)
+        if let shown = DiskCheck.snapshotWithoutBigRead(url) { askSaveConflict(url, shown: shown); return }
+        checkOffMain(url, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {},
+                     stale: { [weak self] in _ = self?.save() },
+                     done: { [weak self] shown in self?.askSaveConflict(url, shown: shown) })
+    }
+
+    private func askSaveConflict(_ url: URL, shown: DiskStamp) {
+        guard let window else { return }
+        guard window.attachedSheet == nil else { NSSound.beep(); return }
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = DiskConflict.message(name: doc.displayName)
@@ -133,8 +141,22 @@ extension EditorWindowController {
     /// asked about, even when the tab is clean (a failed reload left the old
     /// text on screen). If that file changed again while the sheet was open
     /// (saved from another window), ask again instead of overwriting it.
+    /// False too while a big file is being checked off the main thread; if
+    /// the tab changed meanwhile, ⌘S's check starts over and asks again.
+    @discardableResult
     func write(toKeeping url: URL, shown: DiskStamp?) -> Bool {
-        let check = DiskCheck.run(known: shown, at: url, for: .save)
+        guard offMainCheck == nil else { NSSound.beep(); return false }
+        guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {
+            checkOffMain(url, read: { DiskCheck.run(known: shown, at: url, for: .save, progress: $0) }, cancelled: {},
+                         stale: { [weak self] in _ = self?.save() },
+                         done: { [weak self] check in self?.write(toKeeping: url, checked: check) })
+            return false
+        }
+        return write(toKeeping: url, checked: check)
+    }
+
+    @discardableResult
+    private func write(toKeeping url: URL, checked check: DiskCheck) -> Bool {
         switch doc.keepOverDiskAction(check) {
         case .askAgain: askSaveConflict(doc.fileURL ?? url); return false
         case .skip: return true
@@ -235,8 +257,18 @@ extension EditorWindowController {
     }
 
     /// Keep Mine: the next ⌘S writes this tab's text without asking.
+    /// The bar stays until a big file has been read off the main thread,
+    /// and if the tab changed meanwhile: Keep Mine can be pressed again.
     func keepMineOverDisk() {
-        if let url = doc.fileURL { doc.noteDisk(DiskCheck.snapshot(url)) }
+        guard let url = doc.fileURL else { keepMine(over: nil); return }
+        guard offMainCheck == nil else { NSSound.beep(); return }
+        if let stamp = DiskCheck.snapshotWithoutBigRead(url) { keepMine(over: stamp); return }
+        checkOffMain(url, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
+                     done: { [weak self] stamp in self?.keepMine(over: stamp) })
+    }
+
+    private func keepMine(over stamp: DiskStamp?) {
+        if let stamp { doc.noteDisk(stamp) }
         doc.changedOnDisk = false
         doc.markKeptMineOverDisk()
         hideDiskBar()

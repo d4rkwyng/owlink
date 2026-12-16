@@ -133,6 +133,7 @@ extension DevChecks {
         steps += reloadEndingSteps(app)
         steps += linkSteps(app)
         steps += restoredDateSteps(app)
+        steps += bigFileSteps(app)
         run(steps)
     }
 
@@ -176,6 +177,70 @@ extension DevChecks {
             sync {
                 expect(disk() == "mine one two\n" && !tab.doc.isDirty, "Keep What’s in This Tab then writes this tab's text", disk())
             },
+        ]
+    }
+
+    /// A file of 5 MB whose bytes must be compared: ⌘S, the sheet, Keep
+    /// and Keep Mine return at once (`offMainCheck`) and finish when the
+    /// file has been read; an edit made meanwhile is saved too, and ⌘W
+    /// meanwhile closes the tab once it is saved.
+    private static func bigFileSteps(_ app: AppDelegate) -> [(@escaping () -> Void) -> Void] {
+        let body = String(repeating: "0123456789abcde\n", count: 5 << 16)
+        let url = write("big-check.txt", body)
+        func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
+        func shell(_ script: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", script, "sh", url.path]
+            try? p.run()
+            p.waitUntilExit()
+        }
+        /// The first byte, in place, with the date put back.
+        func edit(_ c: String) {
+            shell("touch -r \"$1\" \"$1.ref\" && printf '\(c)' | dd of=\"$1\" bs=1 conv=notrunc 2>/dev/null && touch -r \"$1.ref\" \"$1\" && rm \"$1.ref\"")
+        }
+        var tab: EditorWindowController!
+        func idle() -> Bool { tab.offMainCheck == nil }
+        return [
+            sync {
+                tab = app.open(url)
+                sized(tab)
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("a")
+                shell("xattr -w org.owlink.check v \"$1\"")
+                expect(!tab.save() && !idle(), "big file: ⌘S after an attribute compares the bytes off the main thread")
+                type("b")
+            },
+            waitFor("big file: the check is done") { idle() && !tab.doc.isDirty },
+            sync {
+                expect(tab.window?.attachedSheet == nil && disk() == "ab" + body, "big file: saved, with the edit made meanwhile", String(disk().prefix(20)))
+                type("c")
+                edit("X")
+                expect(!tab.save() && !idle(), "big file: ⌘S after an edit that put the date back is checked off the main thread")
+            },
+            waitFor("big file: it asks") { idle() && tab.window?.attachedSheet != nil },
+            sync {
+                expect(disk() == "Xb" + body, "big file: …and wrote nothing", String(disk().prefix(20)))
+                shell("chmod 600 \"$1\"")
+                sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
+            },
+            waitFor("big file: Keep writes this tab's text") { idle() && !tab.doc.isDirty && disk() == "abc" + body },
+            sync {
+                type("d")
+                edit("Y")
+                tab.keepMineOverDisk()
+                expect(!idle(), "big file: Keep Mine reads the file off the main thread")
+            },
+            waitFor("big file: Keep Mine is done") { idle() },
+            sync {
+                shell("xattr -w org.owlink.check w \"$1\"")
+                expect(!tab.save() && !idle(), "big file: ⌘S is checking")
+                tab.window?.performClose(nil)
+                expect(app.tabs.contains { $0 === tab }, "big file: ⌘W meanwhile waits for it")
+            },
+            waitFor("big file: closed once saved") { !app.tabs.contains { $0 === tab } },
+            sync { expect(disk() == "abcd" + body, "big file: …and the file has the text", String(disk().prefix(20))) },
         ]
     }
 

@@ -58,8 +58,25 @@ public struct DiskCheck: Sendable {
     /// (so they aren't compared again for the same tag or chmod).
     public var stamp: DiskStamp?
 
-    /// `trustsChangeTime`: tests only (nil: by the volume).
-    public static func run(known: DiskStamp?, at url: URL, for purpose: Purpose, trustsChangeTime: Bool? = nil) -> DiskCheck {
+    /// `progress`: how far the read of the bytes has got, and a cancel,
+    /// after which the result means nothing. `trustsChangeTime`: tests
+    /// only (nil: by the volume).
+    public static func run(known: DiskStamp?, at url: URL, for purpose: Purpose, progress: LoadProgress? = nil, trustsChangeTime: Bool? = nil) -> DiskCheck {
+        // Nil only for a limit.
+        check(known, at: url, for: purpose, readingBelow: nil, progress, trustsChangeTime) ?? DiskCheck(status: .changed, stamp: known)
+    }
+
+    /// `run` for the main thread: nil when it would take reading the bytes
+    /// of a big file (`DiskReloadPolicy.backgroundThreshold`), and the
+    /// caller runs it off the main thread instead. Decided from the same
+    /// `stat` as the check, so a file that grows or a touch that lands
+    /// meanwhile can't make it read a big one.
+    public static func runWithoutBigRead(known: DiskStamp?, at url: URL, for purpose: Purpose, trustsChangeTime: Bool? = nil) -> DiskCheck? {
+        check(known, at: url, for: purpose, readingBelow: DiskReloadPolicy.backgroundThreshold, nil, trustsChangeTime)
+    }
+
+    private static func check(_ known: DiskStamp?, at url: URL, for purpose: Purpose, readingBelow limit: Int64?,
+                              _ progress: LoadProgress?, _ trustsChangeTime: Bool?) -> DiskCheck? {
         let path = SafePaths.writeTarget(for: url).path
         // Again when the file was touched while its bytes were compared.
         for _ in 0..<3 {
@@ -82,10 +99,11 @@ public struct DiskCheck: Sendable {
             }
             // Nothing to compare the bytes with: ask rather than guess.
             guard let digest = known.digest else { return result(.changed) }
+            if let limit, Int64(st.st_size) >= limit { return nil }
             let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { return result(.changed) }
             defer { close(fd) }
-            switch DiskContent.compare(fd, with: digest, expecting: st) {
+            switch DiskContent.compare(fd, with: digest, expecting: st, progress) {
             case .same:
                 var stamp = known
                 stamp.changeTime = current.changeTime
@@ -122,18 +140,51 @@ public struct DiskCheck: Sendable {
     /// then counts as a change, and the next ⌘S asks. (On a volume whose
     /// change time may not show a touch, hashed whatever its size.) No file
     /// there: a stamp without a date, so one that appears since is a change.
-    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20, trustsChangeTime: Bool? = nil) -> DiskStamp {
+    public static func snapshot(_ url: URL, maxBytes: Int = 64 << 20, progress: LoadProgress? = nil, trustsChangeTime: Bool? = nil) -> DiskStamp {
+        stamp(of: url, maxBytes: maxBytes, readingBelow: nil, progress, trustsChangeTime) ?? DiskStamp(modified: nil)
+    }
+
+    /// `snapshot` for the main thread: nil when it would take reading a big
+    /// file, as `runWithoutBigRead`. The caller takes it off the main
+    /// thread then, with no `maxBytes`, so the writer needn't read the file
+    /// to have something to compare with.
+    public static func snapshotWithoutBigRead(_ url: URL) -> DiskStamp? {
+        stamp(of: url, maxBytes: .max, readingBelow: DiskReloadPolicy.backgroundThreshold, nil, nil)
+    }
+
+    private static func stamp(of url: URL, maxBytes: Int, readingBelow limit: Int64?, _ progress: LoadProgress?, _ trustsChangeTime: Bool?) -> DiskStamp? {
         let path = SafePaths.writeTarget(for: url).path
         var st = stat()
         guard stat(path, &st) == 0 else { return DiskStamp(modified: nil) }
         var stamp = DiskStamp(st)
         guard !DiskContent.isDataless(st),
               Int(st.st_size) <= maxBytes || !(trustsChangeTime ?? DiskContent.trustsChangeTime(path)) else { return stamp }
+        if let limit, Int64(st.st_size) >= limit { return nil }
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return stamp }
         defer { close(fd) }
-        stamp.digest = DiskContent.digest(fd, expecting: st)
+        stamp.digest = DiskContent.digest(fd, expecting: st, progress)
         return stamp
+    }
+
+    /// What a tab was when a check of its file started off the main thread.
+    /// The result is used only if all of it still holds: otherwise the tab
+    /// was saved, reloaded, saved elsewhere or edited meanwhile, and the
+    /// result is about something else.
+    public struct Ticket: Sendable {
+        let url: URL?
+        let stamp: DiskStamp
+        let revision: Int
+
+        public init(url: URL?, stamp: DiskStamp, revision: Int) {
+            self.url = url
+            self.stamp = stamp
+            self.revision = revision
+        }
+
+        public func holds(url: URL?, stamp: DiskStamp, revision: Int) -> Bool {
+            self.url == url && self.stamp.isExactly(stamp) && self.revision == revision
+        }
     }
 }
 
@@ -144,12 +195,12 @@ enum DiskContent {
     /// Whether the file open at `fd`, the one `st` describes, holds the
     /// bytes `digest` was made of. `touched`: it isn't that file, or it
     /// was written or touched since `st` (nothing is known then).
-    static func compare(_ fd: Int32, with digest: Data, expecting st: stat) -> Comparison {
+    static func compare(_ fd: Int32, with digest: Data, expecting st: stat, _ progress: LoadProgress? = nil) -> Comparison {
         guard st.st_mode & S_IFMT == S_IFREG else { return .different }
         let seen = DiskStamp.Exact(st)
         var now = stat()
         guard fstat(fd, &now) == 0, seen.matches(now) else { return .touched }
-        guard let found = self.digest(fd, expecting: st) else {
+        guard let found = self.digest(fd, expecting: st, progress) else {
             // Unreadable is as good as different: never a reason to overwrite.
             return fstat(fd, &now) == 0 && seen.matches(now) ? .different : .touched
         }
@@ -158,20 +209,23 @@ enum DiskContent {
 
     /// The digest of the whole file open at `fd`, read a piece at a time;
     /// nil if it can't be read, or isn't exactly the file `st` describes
-    /// before and after.
-    static func digest(_ fd: Int32, expecting st: stat) -> Data? {
+    /// before and after, or `progress` was cancelled.
+    static func digest(_ fd: Int32, expecting st: stat, _ progress: LoadProgress? = nil) -> Data? {
         let seen = DiskStamp.Exact(st)
         var now = stat()
         guard st.st_mode & S_IFMT == S_IFREG, fstat(fd, &now) == 0, seen.matches(now) else { return nil }
         var sha = SHA256()
         var buffer = [UInt8](repeating: 0, count: min(max(Int(st.st_size), 1), 1 << 20))
         var at: off_t = 0
+        progress?.begin(total: Int(st.st_size))
         while at < st.st_size {
+            if progress?.isCancelled == true { return nil }
             let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, at) }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { return nil }
             buffer.withUnsafeBytes { sha.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[0..<n])) }
             at += off_t(n)
+            progress?.advance(to: Int(at))
         }
         guard at == st.st_size, fstat(fd, &now) == 0, seen.matches(now) else { return nil }
         return Data(sha.finalize())
