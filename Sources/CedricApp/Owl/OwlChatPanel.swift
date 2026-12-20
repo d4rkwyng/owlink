@@ -1466,8 +1466,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return false
         }
         let p = c.proposal
-        guard tab.replaceAsOneStep(range, with: p.replacement, actionName: String(localized: "Cedric’s Edit")) else { return false }
-        let r = NSRange(location: range.location, length: (p.replacement as NSString).length)
+        guard tab.replaceAsOneStep(range, with: p.insertion, actionName: String(localized: "Cedric’s Edit")) else { return false }
+        let r = NSRange(location: range.location, length: (p.insertion as NSString).length)
         tab.textView.setSelectedRange(r)
         tab.reveal(r)
         remove(c)

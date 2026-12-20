@@ -98,8 +98,14 @@ public enum OwlChunkedReview {
         String(localized: "Reviewed lines \(first)–\(last) of \(total); the rest was not reviewed.")
     }
 
+    /// The note put before a whole-document answer cut short when the parts reviewed do not make one
+    /// run of lines (a too-long line was skipped between them): a count, never a range that spans the gap.
+    public static func partialCountNote(reviewed: Int, total: Int) -> String {
+        String(localized: "Reviewed \(reviewed) of \(total) lines.")
+    }
+
     /// `text` with each row that is one of the notes above
-    /// (`tooLongNote`, `partialNote`) blanked out, its length kept: what
+    /// (`tooLongNote`, `partialNote`, `partialCountNote`) blanked out, its length kept: what
     /// the review says about its own coverage, not about what a line
     /// says. "Line 3 was too long for this model and was not reviewed."
     /// is no evidence that line 3 was read, and a later answer may not
@@ -138,7 +144,7 @@ public enum OwlChunkedReview {
         return orders(numbers).contains { n in
             switch n.count {
             case 1: return row == tooLongNote(first: n[0], last: n[0]) || row == cutAtLimitNote(first: n[0], last: n[0])
-            case 2: return row == tooLongNote(first: n[0], last: n[1]) || row == cutAtLimitNote(first: n[0], last: n[1])
+            case 2: return row == tooLongNote(first: n[0], last: n[1]) || row == cutAtLimitNote(first: n[0], last: n[1]) || row == partialCountNote(reviewed: n[0], total: n[1])
             default: return row == partialNote(first: n[0], last: n[1], total: n[2])
             }
         }
