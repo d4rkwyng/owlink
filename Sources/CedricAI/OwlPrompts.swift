@@ -234,11 +234,16 @@ public enum OwlPrompts {
         return s
     }
 
-    /// `body` in a fence longer than any backtick run inside it, under a label.
-    static func dataBlock(_ label: String, _ body: String) -> String {
+    /// A backtick fence longer than any backtick run inside `body`, and at least three.
+    static func fence(around body: String) -> String {
         var longest = 0, run = 0
         for c in body { if c == "`" { run += 1; longest = max(longest, run) } else { run = 0 } }
-        let fence = String(repeating: "`", count: max(3, longest + 1))
+        return String(repeating: "`", count: max(3, longest + 1))
+    }
+
+    /// `body` in a fence longer than any backtick run inside it, under a label.
+    static func dataBlock(_ label: String, _ body: String) -> String {
+        let fence = fence(around: body)
         return "\(label):\n\(fence)text\n\(body)\n\(fence)"
     }
 
@@ -264,7 +269,9 @@ public enum OwlPrompts {
         user += "Shown: \(context.scope.rawValue), lines \(context.firstLine)-\(context.lastLine)"
         if let total = totalLines, partial { user += " of \(total)" }
         if context.truncated { user += " (trimmed; use tools or ask for less)" }
-        user += "\n```\n\(context.numbered)\n```\n\n"
+        // One backtick longer than any run in the text, so a line of the document can never close the block (fable-14).
+        let fence = fence(around: context.numbered)
+        user += "\n\(fence)\n\(context.numbered)\n\(fence)\n\n"
         if let digest { user += digest + "\n\n" }
         if let checks { user += checks + "\n\n" }
         user += question

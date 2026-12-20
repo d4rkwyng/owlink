@@ -1,42 +1,37 @@
-import Darwin
 import Foundation
 import Testing
 @testable import CedricCore
 
-private func threadCPU() -> Double {
-    var ts = timespec()
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)
-    return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
-}
-
 @Suite struct QuickOpenLongQueryTests {
-    @Test("FIX - A long query costs as much as its first 128 characters")
-    func fixLongQueryCostsAsMuchAsCappedQuery() async {
+    /// Was a timing test (median of thread CPU times, limit 2x): it failed on an efficiency core (flake-quickopen-01).
+    /// The cost of a query is set by the folded query every matcher receives (`CommandMatcher.fold`, and `hasSlash`
+    /// for path mode): both cap at 128 characters before any scoring, so what is checked is exactly that.
+    @Test("FIX - A long query reaches the matcher as its first 128 characters")
+    func fixLongQueryCostsAsMuchAsCappedQuery() {
         let query500 = String(repeating: "abcde", count: 100)
         let query128 = String(query500.prefix(128))
+        // What every scorer is handed: 128 characters, equal to the capped query's, whitespace not counted.
+        #expect(CommandMatcher.fold(query500).count == 128)
+        #expect(CommandMatcher.fold(query500) == CommandMatcher.fold(query128))
+        #expect(CommandMatcher.fold("  " + query500 + " ") == CommandMatcher.fold(query128))
+        // Path mode looks at the same 128 characters, not further.
+        let a128 = String(repeating: "a", count: 128), a127 = String(repeating: "a", count: 127)
+        #expect(!CommandMatcher.hasSlash(a128 + "/"))
+        #expect(CommandMatcher.hasSlash(a127 + "/"))
+        #expect(CommandMatcher.hasSlash("   " + a127 + "/"))
+        #expect(!CommandMatcher.hasSlash("   " + a128 + "/"))
+
+        // Every entry point that takes the raw query: the file index (rank and score) and the command index.
         let name = query500.map { "\($0)x" }.joined()
         let idx = FileMatchIndex(paths: (0..<4).map { "\($0)/\(name)" })
-
-        // On a thread of its own, not the cooperative pool (a CPU-bound sync
-        // test there stalls other tests); thread CPU time is per thread, so
-        // it is measured inside that thread.
-        let (median500, median128, counts) = await withCheckedContinuation { (c: CheckedContinuation<(Double, Double, [Int]), Never>) in
-            Thread.detachNewThread {
-                func measure(_ query: String) -> (Double, Int) {
-                    let start = threadCPU()
-                    let result = idx.rank(query)
-                    return (threadCPU() - start, result.count)
-                }
-                var long: [Double] = [], capped: [Double] = [], counts: [Int] = []
-                for _ in 0..<3 {
-                    let l = measure(query500), k = measure(query128)
-                    long.append(l.0); capped.append(k.0); counts += [l.1, k.1]
-                }
-                c.resume(returning: (long.sorted()[1], capped.sorted()[1], counts))
-            }
-        }
-        #expect(counts.allSatisfy { $0 == 4 })
-        #expect(median500 <= 2 * median128)
+        let ranked = idx.rank(query500)
+        #expect(ranked.count == 4)
+        #expect(ranked == idx.rank(query128))
+        #expect(idx.score(query500, 0) == idx.score(query128, 0))
+        #expect(idx.score(query500, 0) != nil)
+        let commands = CommandIndex((0..<4).map { .init(id: "c\($0)", title: name, path: "Menu") })
+        #expect(commands.rank(query: query500).count == 4)
+        #expect(commands.rank(query: query500) == commands.rank(query: query128))
     }
 
     @Test("FIX - Queries past the limit match like their first 128 characters")
