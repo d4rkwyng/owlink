@@ -109,7 +109,8 @@ func blockThread(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
         let t0 = ContinuousClock.now
         let ok = await eventually(seconds: 0.05, record: false) { false }
         #expect(!ok)
-        #expect(ContinuousClock.now - t0 < .seconds(20))
+        // Wall cap for seconds: 0.05 is 60.05 s; a loaded 3-core CI runner can stall 30+ s at startup.
+        #expect(ContinuousClock.now - t0 < .seconds(65))
     }
 
     // Blocks a thread on purpose: off the cooperative pool, so this test does not cause the stalls it guards against.
