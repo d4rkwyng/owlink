@@ -25,7 +25,10 @@ public enum XLSXSheet {
         guard let path, zip.entry(path) != nil else { throw XLSXError.noSheet }
         let shared = try part(zip, "xl/sharedStrings.xml").map { try sharedStrings($0, limits: zip.limits) } ?? []
         let rows = try cells(zip.contents(of: path), shared: shared, limits: zip.limits)
-        return (name ?? "Sheet1", csv(rows))
+        let output = try csv(rows) { size in
+            guard size <= zip.limits.maxTextCharacters else { throw OfficeLimitError.tooLarge(.text) }
+        }
+        return (name ?? "Sheet1", output)
     }
 
     public static func firstSheetCSV(url: URL) throws -> (name: String, csv: String) {
@@ -119,26 +122,74 @@ public enum XLSXSheet {
         return (row - 1, col - 1)
     }
 
-    /// Rows as CSV: commas, LF line endings, fields with a comma, quote
-    /// or line break quoted (quotes doubled).
+    /// Rows as CSV: commas, LF line endings. A field with a comma, a quote,
+    /// a line break, a semicolon, a tab, or a pipe is quoted (quotes doubled).
     public static func csv(_ rows: [[String]]) -> String {
+        csv(rows) { _ in }
+    }
+
+    private static func csv(_ rows: [[String]], checkSize: (Int) throws -> Void) rethrows -> String {
         var out = ""
-        out.reserveCapacity(rows.count * (rows.first?.count ?? 0) * 2)
+        var size = 0
+        var firstRow = true
         for row in rows {
+            defer { firstRow = false }
+            // Account for the commas and final LF, including the LF of an empty row.
+            size += max(1, row.count)
+            try checkSize(size)
             var first = true
             for f in row {
+                let startsFirstLine = firstRow && first
                 if !first { out += "," }
                 first = false
-                out += quote(f)
+                try checkSize(size + f.utf8.count)
+                let field = quote(f, startsFirstLine: startsFirstLine)
+                size += field.utf8.count
+                try checkSize(size)
+                out += field
             }
             out += "\n"
         }
         return out
     }
 
-    static func quote(_ f: String) -> String {
-        guard f.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) else { return f }
-        return "\"" + f.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    /// A field is quoted when it contains a comma, a quote, a line break,
+    /// a semicolon, a tab, or a pipe (quotes inside are doubled). The check
+    /// and the doubling walk Unicode scalars: a delimiter or a quote joined
+    /// to a combining mark is one Character, and so is CRLF, while the
+    /// sniffer reads UTF-16 units. The sheet viewers sniff the delimiter of
+    /// this text (file name "sheet.csv": comma, tab, semicolon, and pipe,
+    /// quotes respected). A bare semicolon, tab, or pipe in a cell is read
+    /// as another column. `startsFirstLine`: the field opens the text; if it
+    /// starts with `sep=` (any case, after an optional BOM) it is quoted too,
+    /// because `CSV.dialect` takes a first line of `sep=X` (X may be the
+    /// joining comma, as in `sep=,`) for Excel's delimiter hint and drops it.
+    static func quote(_ f: String, startsFirstLine: Bool = false) -> String {
+        let scalars = f.unicodeScalars
+        guard scalars.contains(where: {
+            $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" || $0 == ";" || $0 == "\t" || $0 == "|"
+        }) || (startsFirstLine && startsWithSepHint(scalars)) else { return f }
+        var out = String.UnicodeScalarView()
+        out.append("\"")
+        for u in scalars {
+            if u == "\"" { out.append("\"") }
+            out.append(u)
+        }
+        out.append("\"")
+        return String(out)
+    }
+
+    /// `sep=` at the start (after an optional BOM), compared by scalar:
+    /// `sepHint` reads UTF-16 units, so `sep=` plus a combining mark counts.
+    private static func startsWithSepHint(_ scalars: String.UnicodeScalarView) -> Bool {
+        var it = scalars.makeIterator()
+        var u = it.next()
+        if u == "\u{FEFF}" { u = it.next() }
+        for want in "sep=".unicodeScalars {
+            guard let c = u, c.value < 128, Character(c).lowercased() == String(want) else { return false }
+            u = it.next()
+        }
+        return true
     }
 }
 

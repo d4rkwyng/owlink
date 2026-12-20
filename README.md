@@ -75,6 +75,28 @@ open dist/Owlink.app
 
 More in the manual: [Building from source](docs/MANUAL.md#building-from-source).
 
+### The owl checks
+
+`Scripts/owl-check.sh` drives the owl end to end in a check build. It builds
+the app itself, or takes `BIN=/path/to/CedricApp` for a prebuilt one (a VM
+run that must not build). A bare binary has no `Owlink.app` Resources, so the
+script stages `Resources/AI/models.json` beside it and points `CEDRIC_OWL_DIR`
+at `Resources/Owl`; if either is missing it exits 2 ("FATAL owl art or
+AI/models.json not found"), and the app itself exits 2 if it finds neither.
+Without them about two dozen checks fail for that reason alone.
+With a supplied `BIN` the script prints one `owl-check: BIN=<path> sha256=<hex> mtime=<UTC>` line and, if that binary is older than the HEAD commit, a loud `WARNING ... it may be stale` on stdout and stderr (warning only; the exit code is unchanged; `Scripts/verify-owl-bin-info-check.sh` tests it).
+
+`Scripts/owl-check-bundle.sh` checks the other half: that a `bundle-app.sh`
+build carries the owl art (every pose and strip) and `AI/models.json` in
+`Contents/Resources`, by launching its executable with
+`CEDRIC_OWL_CHECK_RESOURCES=1` (compiled into check builds only). CI runs it
+in the `release-config` job of `tests.yml`, which also checks that the true
+release app does not contain that switch (`owl-check-bundle.sh --absent`).
+
+It does not cover the AI and chat sections of owl-check (a release build has
+no fake AI), or the true `--release` binary itself: it checks the shared
+lookup code through a release build with the check switches, not the shipped binary.
+
 ## Privacy
 
 Owlink has no accounts or analytics, and Cedric runs on your Mac. On

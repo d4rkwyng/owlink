@@ -11,11 +11,6 @@ extension AppDelegate {
     /// At most this many markers held at once (a flood of URLs can't grow it).
     static let waiterLimit = 64
 
-    /// A marker the script made (CLIHandoff: cedric-wait.* in the user's
-    /// temp folder, after resolving `..` and symlinks; a regular file with
-    /// one link, this user's).
-    static func isWaitMarker(_ path: String) -> Bool { CLIHandoff.inspect(path, kind: .wait) != nil }
-
     func addWaiter(_ marker: String, for tab: EditorWindowController) { addWaiter(marker, forID: tab.doc.id) }
 
     /// A tab by its id (a PDF tab's, too).

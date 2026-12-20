@@ -79,11 +79,21 @@ import CedricCore
             try? await Task.sleep(nanoseconds: 150_000_000)
         }
 
+        /// `edit()` for a test that asserts NOTHING was sent: returns the bridge's recorded decision for it (r1213-09).
+        func editExpectingNoSend(fileID: String = #fileID, line: Int = #line) async -> LocalAIOwlBridge.DebugContextDecision? {
+            await noSendEdit(bridge, fileID: fileID, line: line) { await self.edit() }
+        }
+
+        /// One more full debounce interval, settled on the positive nothing-pending signal (r1213-09).
+        func holdOneMoreDebounce(fileID: String = #fileID, line: Int = #line) async {
+            await noSendHold(bridge, clock: clock, fileID: fileID, line: line)
+        }
+
         func finish() { TestDefaults.remove(suite) }
     }
 
     /// Consent for A (the upgrade carried it over), then the address moves to B.
-    @Test(.timeLimit(.minutes(1))) func switchingTheAddressToAnotherServerAsksAgainAndSendsNothingUntilAllowed() async {
+    @Test(.timeLimit(.minutes(2))) func switchingTheAddressToAnotherServerAsksAgainAndSendsNothingUntilAllowed() async {
         let rig = Rig()
         defer { rig.finish() }
         let sA = rig.settings(rig.a)
@@ -96,11 +106,16 @@ import CedricCore
         #expect(rig.asked.isEmpty, "guard: nothing to ask while A is the server")
 
         let sB = await rig.switchAddress(to: rig.b, from: sA)
-        await rig.edit()
+        // The bridge passes the edit on (consent is enforced at send time, by the scheduler's gate and the client),
+        // so the zero below is read after the send path had the edit, not before it was even handed over.
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .forwarded, "the edit for B must reach the scheduler, whose gate holds it: got \(String(describing: decision))")
         #expect(rig.posts(rig.b) == 0, "B was never allowed: \(rig.posts(rig.b)) POST(s) reached it")
         #expect(rig.asked.count == 1, "the re-ask appears once: \(rig.asked.count)")
         #expect(rig.asked.first?.baseURL == sB.baseURL)
         #expect(rig.bridge.statusLine()?.contains("waiting for you to allow") == true, "\(rig.bridge.statusLine() ?? "nil")")
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts(rig.b) == 0, "B was never allowed, after one more debounce: \(rig.posts(rig.b)) POST(s) reached it")
 
         // Dropped, not queued: allowing B does not send the earlier edit.
         LocalAISettings.recordServerConsent(in: rig.defaults, for: sB.baseURL)
@@ -127,7 +142,7 @@ import CedricCore
     }
 
     /// Migration: the old global consent counts only for the server saved at the upgrade.
-    @Test(.timeLimit(.minutes(1))) func theOldGlobalConsentCarriesOverOnlyToTheServerSavedAtUpgrade() async {
+    @Test(.timeLimit(.minutes(2))) func theOldGlobalConsentCarriesOverOnlyToTheServerSavedAtUpgrade() async {
         let rig = Rig()
         defer { rig.finish() }
         let sA = rig.settings(rig.a)
@@ -137,9 +152,12 @@ import CedricCore
         #expect(LocalAISettings.hasServerConsent(for: rig.a.baseURL, in: rig.defaults), "the saved server keeps its consent")
         #expect(!LocalAISettings.hasServerConsent(for: rig.b.baseURL, in: rig.defaults), "another server was never confirmed")
         let sB = await rig.switchAddress(to: rig.b, from: sA)
-        await rig.edit()
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .forwarded, "the edit for B must reach the scheduler, whose gate holds it: got \(String(describing: decision))")
         #expect(rig.posts(rig.b) == 0, "\(rig.posts(rig.b)) POST(s) reached a server nobody confirmed")
         #expect(rig.asked.count == 1)
+        await rig.holdOneMoreDebounce()
+        #expect(rig.posts(rig.b) == 0, "after one more debounce: \(rig.posts(rig.b)) POST(s) reached a server nobody confirmed")
         #expect(sB.baseURL == rig.b.baseURL)
     }
 

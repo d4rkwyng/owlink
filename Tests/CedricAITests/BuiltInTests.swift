@@ -28,30 +28,23 @@ func testModel(id: String = "m-\(UUID().uuidString.prefix(8))", body: Data, sha:
 /// Serves registered blobs over a fake HTTP stack with `Range` support,
 /// in chunks with a delay so a test can pause mid-transfer.
 final class BlobProtocol: URLProtocol, @unchecked Sendable {
+    static let dropByteLimit = 1 << 20
+
     struct Blob: Sendable {
         var data: Data
         var chunk = 4096
         var delay: TimeInterval = 0.002
         var ignoreRange = false
         var status = 200
-        /// Drop the connection after this many bytes of this response.
+        /// Start checking for a drop after this many bytes.
         var dropAfter: Int?
-        /// The drop happens only once this says the client has taken the
-        /// bytes sent so far (or the task stopped). URLSession buffers what
-        /// a protocol hands it and delivers it to the task delegate later;
-        /// an error that arrives first discards the buffer, so the delegate
-        /// never sees those bytes. A real dropped connection comes after
-        /// bytes the app has already received, which is what the test is
-        /// about. The double has no deadline of its own: a 5 s one dropped
-        /// "as if ready", and a starved runner (every downloader test took
-        /// ~55 s, CI run 46281721263) had delivered nothing by then, so
-        /// the partial was empty. The wait ends only when this is true or
-        /// the load is stopped. What bounds it is URLSession's request
-        /// timeout (ModelDownloader's own setting): a client that never
-        /// writes goes idle, URLSession stops the load, and
-        /// `stoppedUnready` reports it, so the test fails instead of
-        /// hanging.
+        /// Wait for the client to write data before simulating a disconnect.
+        /// In CI run 46281721263, every downloader test took ~55 s on a
+        /// starved runner, and the old 5 s deadline dropped the connection
+        /// "as if ready" with an empty partial. Allow 120 s for delivery.
         var dropWhen: (@Sendable () -> Bool)?
+        /// Report either limit from the test, since the protocol runs on a detached thread.
+        let dropFailure = Box<Comment?>(nil)
         /// Stop sending after this many bytes until the test sets it to nil
         /// (`update`) or the task stops (pause, cancel); at most 180 s
         /// (CI-runner budget: URLSession can sit on already-sent chunks
@@ -132,20 +125,35 @@ final class BlobProtocol: URLProtocol, @unchecked Sendable {
                 }
                 if let drop = blob.dropAfter, sent >= drop {
                     if let ready = blob.dropWhen {
-                        // No deadline here: only `ready` or a stop ends the
-                        // wait. `stopLoading` records a stop that comes first.
+                        let deadline = ContinuousClock.now + .seconds(120)
+                        let limit = min(Self.dropByteLimit, body.count)
                         Self.lock.withLock { awaitingDrop.mutate { $0 = true } }
-                        while !stopped.value {
-                            if ready() { break }
-                            Thread.sleep(forTimeInterval: 0.001)
+                        defer { Self.lock.withLock { awaitingDrop.mutate { $0 = false } } }
+                        while !stopped.value, !ready() {
+                            guard sent < limit, ContinuousClock.now < deadline else {
+                                let reason = sent >= limit ? "reached the byte limit" : "missed its 120 s deadline"
+                                blob.dropFailure.mutate {
+                                    $0 = "BlobProtocol.dropWhen \(reason) after sending \(sent) bytes without a partial"
+                                }
+                                client?.urlProtocol(me.value, didFailWithError: URLError(.timedOut))
+                                return
+                            }
+                            // An error can discard URLSession's buffer. Feed 16 bytes
+                            // every 150 ms so even a 55 s stall stays within the
+                            // asserted 40 KiB prefix. Then use full chunks to flush
+                            // larger buffers while there is still time.
+                            let n = min(sent < 40_960 ? 16 : blob.chunk, limit - sent)
+                            client?.urlProtocol(me.value, didLoad: body.subdata(in: sent..<sent + n))
+                            sent += n
+                            Thread.sleep(forTimeInterval: 0.15)
                         }
-                        Self.lock.withLock { awaitingDrop.mutate { $0 = false } }
                         if stopped.value { return }
                     }
                     client?.urlProtocol(me.value, didFailWithError: URLError(.networkConnectionLost))
                     return
                 }
-                let n = min(blob.chunk, body.count - sent)
+                let end = min(blob.dropAfter ?? body.count, body.count)
+                let n = min(blob.chunk, end - sent)
                 client?.urlProtocol(me.value, didLoad: body.subdata(in: sent..<sent + n))
                 sent += n
                 if blob.delay > 0 { Thread.sleep(forTimeInterval: blob.delay) }
@@ -399,22 +407,27 @@ func randomBlob(_ n: Int) -> Data {
         #expect(try Data(contentsOf: store.fileURL(for: model)) == body)
     }
 
+    // GUARD: A dropped connection keeps the written prefix for a Range resume.
     @Test func droppedConnectionKeepsPartialForResume() async throws {
-        let body = randomBlob(100_000)
+        // Leave a suffix to resume even if the whole 1 MiB budget is sent.
+        let body = randomBlob(BlobProtocol.dropByteLimit + 100_000)
         let model = testModel(body: body)
         let dir = tempDir()
         let store = ModelStore(directory: dir)
-        // The connection drops only once the downloader has written some of
-        // what arrived, however long that takes: a starved runner needed
-        // more than the 5 s the fake server used to wait (CI run 46281721263).
-        BlobProtocol.serve(model.url.path, .init(data: body, delay: 0, dropAfter: 40_960,
-                                                 dropWhen: { store.partialBytes(model) > 0 }))
+        let blob = BlobProtocol.Blob(data: body, delay: 0, dropAfter: 32_768,
+                                     dropWhen: { store.partialBytes(model) > 0 })
+        BlobProtocol.serve(model.url.path, blob)
         let dl = downloader(dir)
         try await dl.start(model)
         let s = await dl.waitUntilSettled(model)
+        if let failure = blob.dropFailure.value { Issue.record(failure); return }
         #expect(!BlobProtocol.stoppedUnready(model.url.path), "the downloader wrote nothing before the request timed out")
         guard case .failed(.transport) = s else { Issue.record("expected transport failure, got \(s)"); return }
         let kept = store.partialBytes(model)
+        print("flake28 kept=\(kept)")  // real values in every log (HK-47 2026-12-13)
+        // If CI ever fails this with kept > 40_960, that is harness buffering, not a product bug:
+        // the drop now feeds past dropAfter (up to dropByteLimit) until the store sees bytes.
+        // Then bound this by the feed cap and cite that CI run (HK-47 2026-12-13).
         #expect(kept > 0 && kept <= 40_960)
         BlobProtocol.update(model.url.path) { $0.dropAfter = nil }
         try await dl.start(model)
@@ -753,10 +766,29 @@ struct LiveAppleTests {
                 == "Last checked 2 h ago · LM Studio · timed out")
     }
 
+    /// A bridge with a pinned wall clock (flake-10): the status line's age is read from `wall`, never from the
+    /// runner's clock, so a slow CI run cannot turn "0 s" into "52 s".
+    @MainActor private func checkedBridge(wall: Box<Date>) async -> LocalAIOwlBridge {
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(),
+                                      wallClock: { wall.value },
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
+                                      makeProvider: { _ in FakeProvider() })
+        var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
+        s.minInterval = 0.1
+        await bridge.apply(s)
+        let checked = Box(0)
+        bridge.onCheck = { checked.mutate { $0 += 1 } }
+        bridge.contextChanged(context())
+        #expect(await eventually { checked.value == 1 })
+        return bridge
+    }
+
     @MainActor @Test func bridgeReportsChecks() async throws {
         let registry = OwlProviderRegistry()
+        let wall = Box(Date(timeIntervalSince1970: 1_800_000_000))
         // Apple Intelligence injected as available: the runner's own state must not matter.
-        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), wallClock: { wall.value },
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in FakeProvider() })
         #expect(bridge.statusLine() == nil)
         var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
@@ -767,10 +799,39 @@ struct LiveAppleTests {
         bridge.onCheck = { checked.mutate { $0 += 1 } }
         bridge.contextChanged(context())
         #expect(await eventually { checked.value == 1 })
-        #expect(bridge.statusLine()?.hasPrefix("Last checked 0 s ago · Apple Intelligence · 1 suggestion") == true)
+        // The pinned clock has not moved, so the age is exactly 0 s however long the runner took.
+        #expect(bridge.statusLine() == "Last checked 0 s ago · Apple Intelligence · 1 suggestion")
         var off = s; off.enabled = false
         await bridge.apply(off)
         #expect(bridge.statusLine() == nil)
+    }
+
+    /// flake-10: 66 s after the check (the slowest CI run) the line reads "1 min", deterministically.
+    @MainActor @Test func statusLineAgeFollowsInjectedClock() async {
+        let wall = Box(Date(timeIntervalSince1970: 1_800_000_000))
+        let bridge = await checkedBridge(wall: wall)
+        wall.mutate { $0 += 66 }
+        #expect(bridge.statusLine() == "Last checked 1 min ago · Apple Intelligence · 1 suggestion")
+        wall.mutate { $0 += 3600 - 66 }
+        #expect(bridge.statusLine() == "Last checked 1 h ago · Apple Intelligence · 1 suggestion")
+    }
+
+    /// flake-10: with no clock injected the check is stamped with the real time and the text is the same as ever.
+    @MainActor @Test func statusLineDefaultClockIsRealTime() async {
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(),
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
+                                      makeProvider: { _ in FakeProvider() })
+        var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
+        s.minInterval = 0.1
+        await bridge.apply(s)
+        let checked = Box(0)
+        bridge.onCheck = { checked.mutate { $0 += 1 } }
+        bridge.contextChanged(context())
+        #expect(await eventually { checked.value == 1 })
+        let stamped = bridge.lastCheck?.date ?? .distantPast
+        #expect(abs(stamped.timeIntervalSinceNow) < 3600, "recorded with the real clock")
+        #expect(bridge.statusLine(now: stamped) == "Last checked 0 s ago · Apple Intelligence · 1 suggestion")
+        #expect(bridge.statusLine(now: stamped.addingTimeInterval(66)) == "Last checked 1 min ago · Apple Intelligence · 1 suggestion")
     }
 
     /// The path Intel and older Macs (and Macs with Apple Intelligence off)

@@ -108,6 +108,10 @@ public struct ServerContextReport: Sendable, Equatable {
     }
 }
 
+enum ServerContextProbeResult: Sendable, Equatable {
+    case report(ServerContextReport), absent, error
+}
+
 extension LocalModelClient {
     /// Asks the server for `model`'s context window: LM Studio's native
     /// list, Ollama's `/api/ps` and `/api/show` (which one by `kind`; a
@@ -116,37 +120,78 @@ extension LocalModelClient {
     /// all under this client's one deadline. nil for anything else: a
     /// server that doesn't say, an error, a timeout. Never throws.
     public func contextReport(model: String, kind: LocalAISettings.Backend) async -> ServerContextReport? {
-        try? await withDeadline {
+        guard case let .report(report) = await contextProbe(model: model, kind: kind) else { return nil }
+        return report
+    }
+
+    private static let unreadableLogged = Locked<Set<String>>([])
+
+    /// Logs the first unreadable 2xx answer from a server, once per server
+    /// for the life of the process (host and port only, never a body or a
+    /// header). True when this call logged it.
+    @discardableResult
+    static func noteUnreadableAnswer(from root: URL) -> Bool {
+        let server = "\(root.host ?? "?"):\(root.port ?? 0)"
+        guard unreadableLogged.mutate({ $0.insert(server).inserted }) else { return false }
+        ContextWindow.logger.info(
+            "server context: \(server, privacy: .private) answered a probe with a 2xx body that is not a context document; treating it as a failed probe (the last known window is kept unless another endpoint answers)")
+        return true
+    }
+
+    func contextProbe(model: String, kind: LocalAISettings.Backend) async -> ServerContextProbeResult {
+        (try? await withDeadline { () async throws -> ServerContextProbeResult in
             let pin = try await checkLocal()
+            // Keep trying the same endpoints after a failure. Any report wins.
+            var fallback: ServerContextProbeResult = .absent
+            // `readable` says whether a 2xx body has the shape this endpoint
+            // answers with. One that doesn't (a portal's HTML, an empty body,
+            // other JSON) is an error like a failed request, not "the model
+            // isn't there": the last known window is kept unless a later
+            // endpoint answers with a report.
+            func body(_ request: URLRequest, readable: ([String: Any]) -> Bool) async -> Data? {
+                guard let (data, response) = try? await fetch(request),
+                      let status = (response as? HTTPURLResponse)?.statusCode,
+                      (200..<300).contains(status) || (400..<500).contains(status),
+                      status != 408, status != 429 else {
+                    fallback = .error
+                    return nil
+                }
+                guard (200..<300).contains(status) else { return nil }
+                guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      readable(object) else {
+                    fallback = .error
+                    Self.noteUnreadableAnswer(from: serverRoot)
+                    return nil
+                }
+                return data
+            }
+            func hasList(_ key: String) -> ([String: Any]) -> Bool { { $0[key] is [[String: Any]] } }
+
             if kind != .ollama {
                 let list = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/v0/models")))
-                if let data = try? await fetchOK(list), let r = ServerContextReport.lmStudio(data, model: model) { return r }
-                if kind == .lmStudio { return nil }
+                if let data = await body(list, readable: hasList("data")), let r = ServerContextReport.lmStudio(data, model: model) {
+                    return .report(r)
+                }
+                if kind == .lmStudio { return fallback }
             }
             let ps = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/ps")))
-            let loaded = (try? await fetchOK(ps)).flatMap { ServerContextReport.ollamaLoaded($0, model: model) }
-            if let loaded { return ServerContextReport(tokens: loaded, source: .loaded) }
+            if let data = await body(ps, readable: hasList("models")), let loaded = ServerContextReport.ollamaLoaded(data, model: model) {
+                return .report(ServerContextReport(tokens: loaded, source: .loaded))
+            }
             var show = URLRequest(url: serverRoot.appendingPathComponent("api/show"))
             show.httpMethod = "POST"
             show.setValue("application/json", forHTTPHeaderField: "Content-Type")
             show.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "name": model])
-            let shown = (try? await fetchOK(pin.apply(show))).flatMap(ServerContextReport.ollamaShow)
-            return ServerContextReport.ollama(loaded: nil, show: shown)
-        }
-    }
-
-    /// A 2xx body, else throws.
-    private func fetchOK(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await fetch(request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw LocalAIError.badResponse
-        }
-        return data
+            let shown = (await body(pin.apply(show)) { $0["model_info"] is [String: Any] || $0["parameters"] is String || $0["details"] is [String: Any] })
+                .flatMap(ServerContextReport.ollamaShow)
+            if let report = ServerContextReport.ollama(loaded: nil, show: shown) { return .report(report) }
+            return fallback
+        }) ?? .error
     }
 }
 
 /// The context reports, per server and model, for a while: a loaded
-/// model's for 5 minutes, a guess (not loaded yet) or no answer for 30 s,
+/// model's for 5 minutes, a guess, no answer or a failed probe for 30 s,
 /// so a model loaded later with another context is seen soon. Reading is a
 /// lock, never a request: `current` starts a refresh in the background
 /// when the entry is stale and returns what it has.
@@ -155,15 +200,40 @@ public final class ServerContextCache: @unchecked Sendable {
 
     static let loadedLifetime: TimeInterval = 300
     static let guessLifetime: TimeInterval = 30
+    static let maxKeptAge: TimeInterval = 24 * 3600
     /// The probe's whole deadline (name check and every request).
     public static let probeTimeout: TimeInterval = 3
 
-    private struct Entry { var report: ServerContextReport?; var at: TimeInterval }
+    /// Seconds of wall-clock time. Freshness and the 24 h age use this and
+    /// not `systemUptime`, which stops while the Mac sleeps (a Mac asleep
+    /// for two days would still hold the full window). A clock set back
+    /// gives a negative age, which counts as expired.
+    public static let wallClock: @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }
+
+    private struct Entry {
+        let known: (report: ServerContextReport, knownAt: TimeInterval)?
+        let at: TimeInterval
+        var failed = false
+
+        var lifetime: TimeInterval {
+            !failed && known?.report.source == .loaded ? ServerContextCache.loadedLifetime : ServerContextCache.guessLifetime
+        }
+
+        // The age limit can pass between retries, even while the entry is fresh.
+        func report(at time: TimeInterval) -> ServerContextReport? {
+            guard let known else { return nil }
+            let age = time - known.knownAt
+            guard failed, age > ServerContextCache.maxKeptAge || age < 0 else { return known.report }
+            return ServerContextReport(tokens: min(ServerContextReport.defaultLoadTokens, known.report.tokens),
+                                       source: .serverDefault)
+        }
+    }
+
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var running: [String: Task<ServerContextReport?, Never>] = [:]
-    private let now: @Sendable () -> TimeInterval
-    private let probe: @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextReport?
+    let now: @Sendable () -> TimeInterval
+    private let probe: @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextProbeResult
     /// How long `refresh` waits when not told (tests: long, so only the
     /// probe decides).
     private let defaultWait: TimeInterval
@@ -174,7 +244,7 @@ public final class ServerContextCache: @unchecked Sendable {
     private let waitNow: @Sendable () -> TimeInterval
     private let waitSleep: @Sendable (TimeInterval) async -> Void
 
-    init(now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    init(now: @escaping @Sendable () -> TimeInterval = ServerContextCache.wallClock,
          defaultWait: TimeInterval = probeTimeout,
          waitNow: (@Sendable () -> TimeInterval)? = nil,
          waitSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
@@ -184,17 +254,16 @@ public final class ServerContextCache: @unchecked Sendable {
              guard seconds > 0 else { return }
              try? await Task.sleep(for: .seconds(seconds), clock: .continuous)
          },
-         probe: @escaping @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextReport? = {
+         probe: @escaping @Sendable (LocalModelClient, String, LocalAISettings.Backend) async -> ServerContextProbeResult = {
              client, model, kind in
-             let quick = LocalModelClient(baseURL: client.baseURL, timeout: ServerContextCache.probeTimeout, session: client.session)
-             return await quick.contextReport(model: model, kind: kind)
+             await ServerContextCache.probeClient(from: client).contextProbe(model: model, kind: kind)
          }) {
         self.now = now; self.probe = probe; self.defaultWait = defaultWait
         if let waitNow {
             self.waitNow = waitNow
         } else {
-            // ContinuousClock from a fixed origin (it counts during sleep;
-            // systemUptime would not).
+            // ContinuousClock from a fixed origin: it counts during sleep.
+            // (Entry freshness and the 24 h age use `now`, the wall clock.)
             let origin = ContinuousClock.now
             self.waitNow = {
                 let d = origin.duration(to: .now).components
@@ -204,24 +273,33 @@ public final class ServerContextCache: @unchecked Sendable {
         self.waitSleep = waitSleep
     }
 
+    /// The client the default probe asks with: the one it was given, with only
+    /// the overall deadline set to `probeTimeout`. Not a fresh client: that
+    /// would drop the given one's resolver, deadline and request-timeout
+    /// seams (tests built on `withoutRealDeadline` got a real 3 s deadline
+    /// back, CI run 49534443363). A client without overrides is unchanged.
+    static func probeClient(from client: LocalModelClient) -> LocalModelClient {
+        client.with(timeout: probeTimeout)
+    }
+
     static func key(_ client: LocalModelClient, _ model: String, _ kind: LocalAISettings.Backend) -> String {
         "\(kind.rawValue) \(client.baseURL.absoluteString) \(model)"
     }
 
-    private func fresh(_ e: Entry) -> Bool {
-        let life = e.report?.source == .loaded ? Self.loadedLifetime : Self.guessLifetime
-        return now() - e.at < life
-    }
-
-    /// What is known now (nil: nothing yet, or the server doesn't say);
-    /// refreshes in the background when stale.
+    /// Returns the cached window or nil if nothing is known yet or the
+    /// server doesn't say. Refreshes in the background when stale.
+    /// After a failed probe, returns the last known window if it is at
+    /// most 24 hours old. For older windows, the cache generates a
+    /// `.serverDefault` report using the smaller of the default load and
+    /// the last known window. The server did not send this report.
     public func current(client: LocalModelClient, model: String, kind: LocalAISettings.Backend) -> ServerContextReport? {
-        lookup(Self.key(client, model, kind), client, model, kind).entry?.report
+        lookup(Self.key(client, model, kind), client, model, kind).report
     }
 
     /// Waits up to `wait` seconds (default `probeTimeout`) for a fresh
-    /// report (the engine being made, before the first question); a probe
-    /// still running after that finishes in the background.
+    /// report. A failed probe uses the same fallback as `current`.
+    /// If the wait expires first, returns nil and the probe finishes
+    /// in the background.
     public func refresh(client: LocalModelClient, model: String, kind: LocalAISettings.Backend,
                         wait: TimeInterval? = nil) async -> ServerContextReport? {
         // The deadline counts from this call (taken before the lookup), not
@@ -231,7 +309,7 @@ public final class ServerContextCache: @unchecked Sendable {
         // monotonic wait (freshness still uses `now`).
         let start = waitNow()
         let found = lookup(Self.key(client, model, kind), client, model, kind)
-        guard let task = found.probe else { return found.entry?.report }
+        guard let task = found.probe else { return found.report }
         let budget = max(0, wait ?? defaultWait)
         let deadline = start + budget
         // Whichever ends first: the probe, or the wait (nil; the probe
@@ -260,37 +338,50 @@ public final class ServerContextCache: @unchecked Sendable {
         }
     }
 
-    /// The entry, and the probe to wait for when it isn't fresh (the one
+    /// The effective report and the probe to wait for when stale (the one
     /// running, or a new one), in one hold of the lock: checked apart, a
     /// probe ending between the check and the start would be asked again.
     private func lookup(_ key: String, _ client: LocalModelClient, _ model: String,
-                        _ kind: LocalAISettings.Backend) -> (entry: Entry?, probe: Task<ServerContextReport?, Never>?) {
+                        _ kind: LocalAISettings.Backend) -> (report: ServerContextReport?, probe: Task<ServerContextReport?, Never>?) {
         lock.withLock {
             let entry = entries[key]
-            if let entry, fresh(entry) { return (entry, nil) }
-            if let t = running[key] { return (entry, t) }
+            let time = now()
+            let report = entry?.report(at: time)
+            // An entry stamped in the future (the clock was set back) is stale.
+            if let entry, time >= entry.at, time - entry.at < entry.lifetime { return (report, nil) }
+            if let t = running[key] { return (report, t) }
             let probe = self.probe
             let t = Task.detached(priority: .utility) { [weak self] () -> ServerContextReport? in
-                let report = await probe(client, model, kind)
-                self?.store(key, report)
-                return report
+                let result = await probe(client, model, kind)
+                return self?.store(key, result)
             }
             running[key] = t
-            return (entry, t)
+            return (report, t)
         }
     }
 
-    private func store(_ key: String, _ report: ServerContextReport?) {
-        let previous: ServerContextReport?? = lock.withLock {
-            let old = entries[key].map(\.report)
-            entries[key] = Entry(report: report, at: now())
+    private func store(_ key: String, _ result: ServerContextProbeResult) -> ServerContextReport? {
+        let (previous, report) = lock.withLock {
+            let old = entries[key]
+            let time = now()
+            let entry: Entry
+            switch result {
+            case .report(let report):
+                entry = Entry(known: (report, time), at: time)
+            case .absent:
+                entry = Entry(known: nil, at: time)
+            case .error:
+                entry = Entry(known: old?.known, at: time, failed: true)
+            }
+            entries[key] = entry
             running[key] = nil
-            return old
+            return (old.flatMap { $0.report(at: $0.at) }, entry.report(at: time))
         }
-        guard previous != .some(report), let report else { return }
+        guard let report, previous != report else { return report }
         let budget = ContextWindow.serverBudget(contextTokens: report.tokens)
         let source = report.source.rawValue
         ContextWindow.logger.info(
             "server context \(report.tokens, privacy: .public) tokens (\(source, privacy: .public)): budget \(budget, privacy: .public) units")
+        return report
     }
 }

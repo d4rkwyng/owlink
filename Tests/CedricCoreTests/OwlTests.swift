@@ -333,4 +333,38 @@ func context(_ text: String, language: String = "plain") -> OwlContext { window(
         #expect(c.acceptAI([h], context: ctx, length: 1000, generation: 7) == nil)
         #expect(c.recent.first?.hint.source == "local:m")
     }
+
+    private func rig() -> (OwlCoordinator, OwlContext, OwlHint, () -> Void) {
+        let (d, suite) = TestDefaults.make("cedric-accept-")
+        let c = OwlCoordinator(defaults: d)
+        c.registry.register(Marker(), isAI: true)
+        c.source = .rulesAndAI
+        let ctx = OwlContext(fileName: "a.txt", language: "text", text: "the cat sat", textStart: 0,
+                             visibleRange: NSRange(location: 0, length: 11), selection: nil, documentID: UUID(), editGeneration: 7)
+        let tip = OwlHint(id: "tip1", kind: .tip, title: "A general tip", range: nil, replacement: nil, source: "local:m")
+        return (c, ctx, tip, { TestDefaults.remove(suite) })
+    }
+
+    /// astra-694: a rangeless AI hint skipped the generation check, so an answer about text edited since was shown.
+    @Test func acceptAIDropsARangelessHintForAnEditedDocument() {
+        let (c, ctx, tip, done) = rig()
+        defer { done() }
+        #expect(c.acceptAI([tip], context: ctx, length: 11, generation: 8) == nil, "edited since: nothing shown")
+        #expect(c.recent.isEmpty, "and nothing recorded in Recent Hints")
+    }
+
+    /// Guard: the same generation (a scroll, or no edit) still shows a rangeless AI hint.
+    @Test func acceptAIStillShowsARangelessHintForTheSameGeneration() {
+        let (c, ctx, tip, done) = rig()
+        defer { done() }
+        #expect(c.acceptAI([tip], context: ctx, length: 11, generation: 7) == tip)
+        #expect(c.recent.first?.hint.id == "tip1")
+    }
+
+    /// Guard: a rangeless RULES hint keeps matching through `accept` whatever the generation.
+    @Test func acceptStillShowsAStaleRangelessRulesHint() {
+        let (c, ctx, tip, done) = rig()
+        defer { done() }
+        #expect(c.accept([tip], context: ctx, length: 11, generation: 9) == tip)
+    }
 }

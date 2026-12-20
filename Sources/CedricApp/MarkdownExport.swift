@@ -143,13 +143,15 @@ extension EditorWindowController {
     }
 
     /// Renders `markdown` and puts RTF, HTML and plain text on the pasteboard.
-    /// Main thread only: AppKit's HTML importer runs there. Nothing remote,
-    /// so the importer does not fetch a tracking image. When `write` is
+    /// Main thread only: AppKit's HTML importer runs there. The importer is
+    /// given `RichCopyHTML` only (an allowlist rebuild: bare tags, `a href`
+    /// and local or `data:` `img src`), never the scrub's output: the system
+    /// importer fetches remote resources that the scrub misses. When `write` is
     /// set (an async copy), the pasteboard is written only if that change
     /// count is still current and this tab is still active — checked after
     /// the HTML import, which can spin the run loop.
     private func writeRichText(markdown: String, title: String, vault: WikiVault?, write: PasteboardWrite? = nil) {
-        let page = HTMLScrub.noScriptNoRemote(Self.exportPage(markdown: markdown, title: title, vault: vault))
+        let page = RichCopyHTML.make(markdown: markdown, vault: vault)
         guard let attributed = NSAttributedString(html: Data(page.utf8), options: [.characterEncoding: String.Encoding.utf8.rawValue],
                                                   documentAttributes: nil) else { NSSound.beep(); return }
         if let write, !pasteboardWriteIsCurrent(write) { return }

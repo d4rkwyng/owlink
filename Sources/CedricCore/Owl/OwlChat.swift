@@ -488,6 +488,9 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// The snapshot's edit generation.
     public let generation: Int
     public let anchor: Anchor
+    // A find can deliberately start or end inside a word. Protect only the boundaries it had.
+    private var requiresStartBoundary = false
+    private var requiresEndBoundary = false
     /// The edit validation's verdict (`OwlEditValidation`); clean unless
     /// the propose_edit handler or the quick action's block path set it.
     public var check: OwlEditCheck = .clean
@@ -635,21 +638,30 @@ public struct OwlEditProposal: Sendable, Equatable {
         return Set(re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
     }
 
-    /// propose_edit: `find` (exact text, once in the snapshot) replaced by
-    /// `replace`. Forgiving about what small models add: "12| " line
-    /// numbers copied from the shown text (dropped from both when every
-    /// line of `find` has one), and a final newline `find` doesn't have.
+    /// Try the literal find first. If every non-empty find line is numbered,
+    /// also try without its numbers. Only strip the replacement on that
+    /// fallback, and only if every non-empty replacement line is numbered.
+    /// Retry either form without a final newline if needed.
     public static func anchored(find: String, replace: String, reason: String = "",
                                 in s: OwlDocumentSnapshot) -> Result<OwlEditProposal, Refusal> {
+        anchored(find: find, replace: replace, reason: reason, in: s, findLimit: OwlTools.maxFindLength)
+    }
+
+    fileprivate static func anchored(find: String, replace: String, reason: String,
+                                     in s: OwlDocumentSnapshot, findLimit: Int) -> Result<OwlEditProposal, Refusal> {
+        // The document's text holds only LF (TextCodec.decode normalizes a file's CRLF or CR to LF; save writes the file's
+        // ending back), so a find the model copied with CRLF is compared as LF and matches the buffer's own text. The
+        // replacement stays as the model gave it; `insertion` is what goes into the buffer (fable-16, sonnet-03).
+        let find = lineFeeds(find)
         guard !find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.empty) }
-        guard (find as NSString).length <= OwlTools.maxFindLength, (replace as NSString).length <= OwlTools.maxReplaceLength
+        guard (find as NSString).length <= findLimit, (replace as NSString).length <= OwlTools.maxReplaceLength
         else { return .failure(.tooLong) }
         let text = s.text as NSString
         var tries: [(find: String, replace: String)] = [(find, replace)]
         let bare = OwlTools.stripLineNumbers(find)
         if bare != find { tries.append((bare, OwlTools.stripLineNumbers(replace))) }
         for t in tries where t.find.hasSuffix("\n") && t.find.count > 1 {
-            tries.append((String(t.find.dropLast()), t.replace.hasSuffix("\n") ? String(t.replace.dropLast()) : t.replace))
+            tries.append((String(t.find.dropLast()), lineFeeds(t.replace).hasSuffix("\n") ? String(t.replace.dropLast()) : t.replace))
         }
         var ambiguous = false
         for t in tries {
@@ -657,15 +669,30 @@ public struct OwlEditProposal: Sendable, Equatable {
             if hits.count > 1 { ambiguous = true; continue }
             guard let r = hits.first else { continue }
             var replacement = t.replace
-            if replacement.hasSuffix("\n"), !t.find.hasSuffix("\n") { replacement.removeLast() }
-            guard replacement != t.find else { return .failure(.noChange) }
+            // "\r\n" is one Character, so a CRLF break is looked for in the LF reading.
+            if lineFeeds(replacement).hasSuffix("\n"), !t.find.hasSuffix("\n") {
+                // A trailing newline the model adds to a changed replacement is dropped. One added to an otherwise
+                // unchanged find is the request for a line break after it, and stays (fable-16).
+                let stripped = String(replacement.dropLast())
+                if lineFeeds(stripped) != t.find { replacement = stripped }
+            }
+            guard lineFeeds(replacement) != t.find else { return .failure(.noChange) }
             let first = s.lineNumber(at: r.location)
             let last = s.lineNumber(at: max(r.location, NSMaxRange(r) - 1))
             let why = String(reason.trimmingCharacters(in: .whitespacesAndNewlines).prefix(OwlTools.maxReasonLength))
-            return .success(OwlEditProposal(range: r, original: t.find, replacement: replacement, reason: why,
-                                            firstLine: first, lastLine: last, generation: s.generation, anchor: .text))
+            var p = OwlEditProposal(range: r, original: t.find, replacement: replacement, reason: why,
+                                    firstLine: first, lastLine: last, generation: s.generation, anchor: .text)
+            p.requiresStartBoundary = !insideWord(at: r.location, in: text)
+            p.requiresEndBoundary = !insideWord(at: NSMaxRange(r), in: text)
+            return .success(p)
         }
         return .failure(ambiguous ? .notUnique : .notFound)
+    }
+
+    /// `text` with every CRLF and lone CR read as LF.
+    public static func lineFeeds(_ text: String) -> String {
+        guard text.utf8.contains(13) else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
     /// Where `needle` occurs in `text` (overlapping matches count), at most
@@ -714,7 +741,9 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
     /// never taken for it: that is stale.
     public func textHits(in text: NSString, generation: Int) -> [NSRange] {
-        guard let scopeText, let scopeRange else { return Self.occurrences(of: original, in: text) }
+        guard let scopeText, let scopeRange else {
+            return checkingBoundaries(Self.occurrences(of: original, in: text), in: text)
+        }
         var window = scopeRange
         if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
             let found = Self.occurrences(of: scopeText, in: text)
@@ -730,7 +759,22 @@ public struct OwlEditProposal: Sendable, Equatable {
             window = w
         }
         let inside = text.substring(with: window) as NSString
-        return Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
+        let hits = Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
+        return checkingBoundaries(hits, in: text)
+    }
+
+    private static func insideWord(at offset: Int, in text: NSString) -> Bool {
+        offset > 0 && offset < text.length && Occurrences.isWordUnit(text.character(at: offset - 1))
+            && Occurrences.isWordUnit(text.character(at: offset))
+    }
+
+    // Check the unique hit in document coordinates, including neighbors outside a selection.
+    // Filtering before counting could turn an ambiguous match into a unique one.
+    func checkingBoundaries(_ hits: [NSRange], in text: NSString) -> [NSRange] {
+        guard hits.count == 1, let hit = hits.first else { return hits }
+        if requiresStartBoundary && Self.insideWord(at: hit.location, in: text) { return [] }
+        if requiresEndBoundary && Self.insideWord(at: NSMaxRange(hit), in: text) { return [] }
+        return hits
     }
 
     /// A ready state, unless the validation failed (then Apply stays off).
@@ -756,9 +800,13 @@ public struct OwlEditProposal: Sendable, Equatable {
         NSIntersectionRange(range, other.range).length > 0 || range.location == other.range.location
     }
 
-    /// The diff rows (LineDiff) between the original and the replacement.
+    /// What goes into the document for `replacement`: the buffer holds LF only (a CRLF or CR file is read as LF and written
+    /// back with its own ending on save), so a CR the model wrote would save as a doubled or stray one (sonnet-03).
+    public var insertion: String { Self.lineFeeds(replacement) }
+
+    /// The diff rows (LineDiff) between the original and what will be inserted.
     public var diffLines: [(kind: LineDiff.RowKind, text: String)] {
-        let a = LineDiff.lines(original), b = LineDiff.lines(replacement)
+        let a = LineDiff.lines(original), b = LineDiff.lines(insertion)
         var out: [(LineDiff.RowKind, String)] = []
         for row in LineDiff.rows(LineDiff.diff(a, b)) {
             switch row.kind {
@@ -946,12 +994,17 @@ public enum OwlTools {
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {
-        let lines = s.components(separatedBy: "\n")
-        let re = try! NSRegularExpression(pattern: #"^\s*\d+\| ?"#)
-        let numbered = lines.allSatisfy { $0.isEmpty || re.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
-        guard numbered, lines.contains(where: { !$0.isEmpty }) else { return s }
-        return lines.map { re.stringByReplacingMatches(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length), withTemplate: "") }
-            .joined(separator: "\n")
+        let prefix = /\s*\d+\| ?/
+        var result = ""
+        var start = s.startIndex
+        // Copy the original separators, including blank lines, between prefixes.
+        for line in s.split(whereSeparator: \.isNewline) {
+            guard let match = line.prefixMatch(of: prefix) else { return s }
+            result += s[start..<line.startIndex]
+            start = match.range.upperBound
+        }
+        result += s[start...]
+        return result
     }
 
     /// Whether the coverage note applies ("I can see lines 1–40 of 111…").
@@ -1172,7 +1225,8 @@ public enum OwlTools {
     /// refusals come back as `ok: false` with a short reason the model
     /// can act on.
     public static func run(_ call: OwlToolCall, on s: OwlDocumentSnapshot, allowed: Set<OwlToolName> = Set(OwlToolName.allCases),
-                           searchBudget: TimeInterval = searchTimeLimit, isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
+                           inlineSelection: String? = nil, searchBudget: TimeInterval = searchTimeLimit,
+                           isCancelled: @Sendable () -> Bool = { false }) -> OwlToolResult {
         func fail(_ why: String) -> OwlToolResult { OwlToolResult(text: "error: " + why, proposal: nil, summary: why, ok: false) }
         guard let name = OwlToolName(rawValue: call.name) else { return fail("unknown tool \(call.name.prefix(40))") }
         guard allowed.contains(name) else { return fail("\(name.rawValue) is not available for this question") }
@@ -1195,10 +1249,19 @@ public enum OwlTools {
             let last = min(s.lineCount, max(start, min(end, start + maxLines - 1)))
             let text = s.numbered(lines: start, last)
             // A capped result showed fewer lines: count only the ones that arrived whole.
-            let shown = text.utf8.count > maxOutputBytes ? start + max(0, cap(text).components(separatedBy: "\n").count - 3) : last
+            var shown = last
+            // A first line longer than the cap comes back cut in the middle: it was not read in full, so nothing counts
+            // as read or shown (opus-17).
+            var firstRowCut = false
+            if text.utf8.count > maxOutputBytes {
+                let kept = cap(text).components(separatedBy: "\n")
+                firstRowCut = kept[0] != text.components(separatedBy: "\n")[0]
+                shown = firstRowCut ? start - 1 : start + max(0, kept.count - 3)
+            }
             return OwlToolResult(text: cap(text), proposal: nil,
                                  summary: String(localized: "Looked at lines \(start)–\(last)"), ok: true,
-                                 lines: shown >= start ? start...shown : nil, rows: IndexSet(integersIn: start...last))
+                                 lines: shown >= start ? start...shown : nil,
+                                 rows: firstRowCut ? IndexSet() : IndexSet(integersIn: start...last))
         case .searchDocument:
             guard let q = a["query"]?.string, !q.isEmpty else { return fail("search_document needs a query") }
             guard q.count <= maxPatternLength else { return fail("query too long") }
@@ -1216,6 +1279,7 @@ public enum OwlTools {
             var lines: [Int] = []
             var seen = Set<Int>()
             var total = 0
+            var capped = false
             let deadline = Date().addingTimeInterval(searchBudget)
             var timedOut = false
             // .reportProgress: called now and then during a long match too,
@@ -1228,7 +1292,7 @@ public enum OwlTools {
                     total += 1
                     if lines.count < maxMatches { lines.append(line) }
                 }
-                if total > 999 { stop.pointee = true }
+                if total > 999 { capped = true; stop.pointee = true }
             }
             if timedOut { return fail("the search took too long and was stopped; use a plain query or a simpler regular expression") }
             let summary = String(localized: "Searched for “\(String(q.prefix(40)))”")
@@ -1238,8 +1302,11 @@ public enum OwlTools {
                 let t = s.substring(NSRange(location: r.location, length: min(r.length, 200)))
                 return "\(l)| \(t)"
             }.joined(separator: "\n")
-            if total > lines.count { body += "\n(\(total - lines.count) more lines match)" }
-            return OwlToolResult(text: cap(body), proposal: nil, summary: summary, ok: true, rows: IndexSet(lines))
+            // The count stops at 1,000 matching lines: past it the number is a floor, not the total (astra-65).
+            // The count line is kept outside the cap: long hits must not push it into the cut (Grok review).
+            let more = total > lines.count ? "\n(\(capped ? "at least " : "")\(total - lines.count) more lines match)" : ""
+            return OwlToolResult(text: cap(body, bytes: maxOutputBytes - more.utf8.count) + more, proposal: nil, summary: summary, ok: true,
+                                 rows: IndexSet(lines))
         case .getOutline:
             let o = outlineRows(s)
             return OwlToolResult(text: cap(o.text), proposal: nil, summary: String(localized: "Read the outline"), ok: true, rows: o.rows)
@@ -1261,9 +1328,13 @@ public enum OwlTools {
                 || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
                 return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
             }
-            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s) {
+            // Rewrite Selection must echo the entire selection. Only that exact find gets more room.
+            let exactInline = s.selection.length > maxFindLength && s.selection.length <= maxEditLength
+                && find == inlineSelection && find.utf16.elementsEqual(s.substring(s.selection).utf16)
+            let findLimit = exactInline ? s.selection.length : maxFindLength
+            switch OwlEditProposal.anchored(find: find, replace: replace, reason: a["reason"]?.string ?? "", in: s, findLimit: findLimit) {
             case .failure(.empty): return fail("find is empty; copy the exact text to change from the document")
-            case .failure(.tooLong): return fail("too long: find at most \(maxFindLength) characters, replace at most \(maxReplaceLength); propose a smaller change")
+            case .failure(.tooLong): return fail("too long: find at most \(findLimit) characters, replace at most \(maxReplaceLength); propose a smaller change")
             case .failure(.notFound): return fail("find was not found; copy it exactly from the document, without the \"12| \" line numbers (call get_lines to see the text)")
             case .failure(.notUnique): return fail("find occurs more than once; include more of the surrounding text so it occurs only once")
             case .failure(.noChange): return fail("replace is the same as find")

@@ -38,6 +38,16 @@ import Testing
         #expect(!SessionStore.defaultDirectory(environment: release).path.hasPrefix("/tmp/x"))
     }
 
+    /// The bundled-resources check (Scripts/owl-check-bundle.sh) is a check-build
+    /// switch: a release build neither allows nor passes it, and the string is
+    /// compiled out of its binary (owl-check-bundle.sh --absent, run by CI).
+    @Test func releaseBuildIgnoresTheOwlResourcesCheck() {
+        let key = "CEDRIC_OWL_CHECK_RESOURCES"
+        #expect(!DevEnvironment.releaseAllowed.contains(key))
+        #expect(DevEnvironment.filter([key: "1"], checksEnabled: false)[key] == nil)
+        #expect(DevEnvironment.filter([key: "1"], checksEnabled: true)[key] == "1")
+    }
+
     // MARK: 2. PDF links
 
     @Test func pdfLinksAskRevealOrIgnore() throws {

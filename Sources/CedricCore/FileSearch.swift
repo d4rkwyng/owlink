@@ -48,18 +48,22 @@ public struct FileSearchResult: Sendable, Equatable {
     public var line: Int
     /// 1-based, in UTF-16 units, of the first match on the line.
     public var column: Int
-    /// The line, cut to 400 characters around the first match.
+    /// The line, cut to 400 UTF-16 units around the first match.
     public var text: String
     /// The matches within `text`.
     public var ranges: [NSRange]
-    /// Every match on the line, in UTF-16 offsets into the whole decoded
-    /// file (line endings normalised to LF, BOM dropped).
+    /// Up to the first 400 nonempty matches on the line, in UTF-16 offsets
+    /// into the decoded file (line endings normalized to LF, BOM dropped).
     public var matchRanges: [NSRange] = []
+    /// The whole match `column` points at, in the same offsets as
+    /// `matchRanges`: not cut to the line or to `text`, so a match over
+    /// several lines (or past the 400 units kept) can still be selected whole.
+    public var primaryRange: NSRange?
     /// The file's modification date and size when it was searched.
     public var stamp: DiskStamp?
 
     public init(url: URL, relativePath: String, line: Int, column: Int, text: String, ranges: [NSRange],
-                matchRanges: [NSRange] = [], stamp: DiskStamp? = nil) {
+                matchRanges: [NSRange] = [], primaryRange: NSRange? = nil, stamp: DiskStamp? = nil) {
         self.url = url
         self.relativePath = relativePath
         self.line = line
@@ -67,6 +71,7 @@ public struct FileSearchResult: Sendable, Equatable {
         self.text = text
         self.ranges = ranges
         self.matchRanges = matchRanges
+        self.primaryRange = primaryRange
         self.stamp = stamp
     }
 }
@@ -77,14 +82,17 @@ public struct FileSearchSummary: Sendable, Equatable {
     public var results = 0
     public var skippedBinary = 0
     public var skippedLarge = 0
-    /// The files counted in `skippedBinary` and `skippedLarge`, each with
-    /// its reason (.binary or .tooLarge), in path order.
+    public var skippedUnreadable = 0
+    /// Files skipped as .binary, .tooLarge, or .unreadable, in path order.
     public var skippedFiles: [SkippedFile] = []
     public var truncated = false
     public var cancelled = false
 }
 
 public final class FileSearch: @unchecked Sendable {
+    // Nonempty matches do not overlap, so the preview fits at most this many.
+    private static let previewLength = 400
+
     public let options: FileSearchOptions
     private let lock = NSLock()
     private var _cancelled = false
@@ -165,7 +173,12 @@ public final class FileSearch: @unchecked Sendable {
         for (url, rel, size, modified) in files {
             if isCancelled { summary.cancelled = true; break }
             func skip(_ reason: ReplaceSkip) {
-                if reason == .tooLarge { summary.skippedLarge += 1 } else { summary.skippedBinary += 1 }
+                switch reason {
+                case .binary: summary.skippedBinary += 1
+                case .tooLarge: summary.skippedLarge += 1
+                case .unreadable: summary.skippedUnreadable += 1
+                default: break
+                }
                 summary.skippedFiles.append(SkippedFile(url: url, relativePath: rel, reason: reason))
             }
             if size > options.maxFileSize { skip(.tooLarge); continue }
@@ -180,7 +193,7 @@ public final class FileSearch: @unchecked Sendable {
             do {
                 data = try TextCodec.snapshot(of: url, maxBytes: options.maxFileSize)
             } catch {
-                if TextCodec.isTooLarge(error) { skip(.tooLarge) }
+                skip(TextCodec.isTooLarge(error) ? .tooLarge : .unreadable)
                 continue
             }
             readHooks?.after?(url)
@@ -197,33 +210,45 @@ public final class FileSearch: @unchecked Sendable {
                 if index == nil { index = LineIndex(text) }
                 let line = index!.line(containing: r.location)
                 let content = index!.contentRange(ofLine: line)
-                // One result per line; it carries every match on the line.
+                // One result per matching line.
                 if line == lastLine { return }
                 lastLine = line
                 fileHit = true
-                // All matches on this line, relative to the line.
+                // FileReplace searches each candidate file again when planning edits.
                 var ranges: [NSRange] = []
                 var fileRanges: [NSRange] = []
-                re.enumerateMatches(in: decoded.text, range: content) { mm, _, _ in
+                re.enumerateMatches(in: decoded.text, range: content) { mm, _, lineStop in
                     if let rr = mm?.range, rr.length > 0 {
                         fileRanges.append(rr)
                         ranges.append(NSRange(location: rr.location - content.location, length: rr.length))
+                        if fileRanges.count == Self.previewLength { lineStop.pointee = true }
+                    }
+                }
+                // A match over several lines (or past the snippet) is not found again
+                // inside this one line: keep the match found, its part on the line to highlight.
+                if !fileRanges.contains(where: { $0.location == r.location }) {
+                    fileRanges.append(r)
+                    fileRanges.sort { $0.location < $1.location }
+                    let onLine = min(NSMaxRange(r), NSMaxRange(content)) - r.location
+                    if onLine > 0 {
+                        ranges.append(NSRange(location: r.location - content.location, length: onLine))
+                        ranges.sort { $0.location < $1.location }
                     }
                 }
                 var lineText = text.substring(with: content)
                 var shift = 0
                 let lineLen = (lineText as NSString).length
-                if lineLen > 400 {
+                if lineLen > Self.previewLength {
                     let first = ranges.first?.location ?? 0
-                    shift = max(0, min(first - 100, lineLen - 400))
-                    lineText = (lineText as NSString).substring(with: NSRange(location: shift, length: 400))
+                    shift = max(0, min(first - 100, lineLen - Self.previewLength))
+                    lineText = (lineText as NSString).substring(with: NSRange(location: shift, length: Self.previewLength))
                     ranges = ranges.compactMap {
                         let loc = $0.location - shift
-                        return loc >= 0 && loc + $0.length <= 400 ? NSRange(location: loc, length: $0.length) : nil
+                        return loc >= 0 && loc + $0.length <= Self.previewLength ? NSRange(location: loc, length: $0.length) : nil
                     }
                 }
                 found(FileSearchResult(url: url, relativePath: rel, line: line + 1, column: r.location - content.location + 1,
-                                       text: lineText, ranges: ranges, matchRanges: fileRanges,
+                                       text: lineText, ranges: ranges, matchRanges: fileRanges, primaryRange: r,
                                        stamp: DiskStamp(modified: modified, size: size)))
                 summary.results += 1
                 if summary.results >= self.options.maxResults { summary.truncated = true; stop = true; flag.pointee = true }

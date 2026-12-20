@@ -46,7 +46,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
     let overlay = OwlOverlay()
     let owl = OwlView(frame: NSRect(x: 0, y: 0, width: OwlController.size, height: OwlController.size))
     private(set) var bubble: OwlBubble?
-    private var presented: (hint: OwlHint, range: NSRange?, expected: String?)?
+    private var presented: (hint: OwlHint, range: NSRange?, expected: String?, anchor: OwlCoordinator.Anchor)?
     /// The hint in the bubble and its range in the document (checks).
     var presentedHint: (hint: OwlHint, documentRange: NSRange?)? { presented.map { ($0.hint, $0.range) } }
     private var observers: [NSObjectProtocol] = []
@@ -689,14 +689,9 @@ final class OwlController: NSObject, NSPopoverDelegate {
     /// coordinates) back into the document.
     func present(_ hint: OwlHint, context: OwlContext) {
         guard let tab else { return }
-        var docRange: NSRange?, expected: String?
-        if let r = hint.range {
-            let ctx = context.text as NSString
-            guard NSMaxRange(r) <= ctx.length else { return }
-            docRange = OwlCoordinator.documentRange(hint, context: context) ?? r
-            expected = ctx.substring(with: r)
-        }
-        presented = (hint, docRange, expected)
+        let captured = OwlCoordinator.capture(hint, context: context)
+        guard hint.range == nil || captured != nil else { return }
+        presented = (hint, captured?.documentRange, captured?.expected, captured?.anchor ?? .empty)
         // Offered once per file, ever.
         if hint.id == SafetyRules.downloadedScriptID, let path = tab.doc.fileURL?.path { DownloadedScriptOffers.note(path) }
         showBubble(hint, buttons: buttons(for: hint, tab: tab))
@@ -711,7 +706,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
     /// blocks nothing). OK, or the close button, dismisses it.
     func showNotice(id: String, title: String, detail: String) {
         let hint = OwlHint(id: id, kind: .warning, title: title, detail: detail, source: "notice")
-        presented = (hint, nil, nil)
+        presented = (hint, nil, nil, .empty)
         showBubble(hint, buttons: [OwlBubble.Button(title: String(localized: "OK"), isDefault: true) { [weak self] in self?.hideBubble() }])
     }
 
@@ -724,8 +719,8 @@ final class OwlController: NSObject, NSPopoverDelegate {
     /// bubble, without asking any provider (it is already in the
     /// coordinator's shown set, so `isEligible` would say no). Its own tab
     /// if that is another open one (brought to the front); its stored title
-    /// and detail here if its document is closed. A range that no longer
-    /// holds the text it had: title and detail only, never dropped.
+    /// and detail here if its document is closed. A stale range or anchor
+    /// leaves only the title and detail, subject to the JSON recheck.
     func replay(_ shown: OwlCoordinator.Shown) {
         closePopover()
         guard let tab else { return }
@@ -783,7 +778,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
     private func showReplay(_ r: OwlCoordinator.Replay, own: Bool) {
         guard let tab else { return }
         replays += 1
-        presented = (r.hint, r.documentRange, r.expected)
+        presented = (r.hint, r.documentRange, r.expected, r.anchor)
         let buttons = own ? buttons(for: r.hint, tab: tab, isStale: r.isStale)
             : [OwlBubble.Button(title: String(localized: "OK"), isDefault: true) { [weak self] in self?.hideBubble() }]
         showBubble(r.hint, buttons: buttons)
@@ -984,7 +979,10 @@ final class OwlController: NSObject, NSPopoverDelegate {
         defer { hideBubble() }
         guard let p = presented, let range = p.range, let expected = p.expected, let tv = tab?.textView else { return false }
         let ns = tv.string as NSString
-        guard NSMaxRange(range) <= ns.length, ns.substring(with: range) == expected else { NSSound.beep(); return false }
+        guard RulesHintProvider.stillApplies(p.hint, range: range, expected: expected, in: ns, anchor: p.anchor) else {
+            NSSound.beep()
+            return false
+        }
         // A doubled word: the words themselves ("the the"), not the span
         // the fix rewrites (which starts after the first one).
         let target = p.hint.id == RulesHintProvider.duplicateWordID
@@ -1005,7 +1003,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
         guard let p = presented, let range = p.range, let expected = p.expected, let rep = p.hint.replacement,
               let tv = tab?.textView, let storage = tv.textStorage else { return false }
         let ns = tv.string as NSString
-        guard RulesHintProvider.stillApplies(p.hint, range: range, expected: expected, in: ns) else {
+        guard RulesHintProvider.stillApplies(p.hint, range: range, expected: expected, in: ns, anchor: p.anchor) else {
             // Not a silent no-op: say so, keep the bubble open, and let the owl look again.
             NSSound.beep()
             keepOpen = true

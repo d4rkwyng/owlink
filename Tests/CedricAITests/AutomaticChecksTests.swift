@@ -261,6 +261,39 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 30_000_000)
         #expect(provider.calls == [2, 2])
     }
+
+    /// The provider has answered (it ignores cancellation) and the request is interrupted before
+    /// `OwlScheduler.race` hands that answer to `finish`: `finish` must drop it. Held open by `HeldClock`
+    /// (the request timer), so the interruption cannot come before or after by luck of timing.
+    private func interruptedAfterTheAnswer(_ interrupt: (OwlScheduler, UUID) async -> Void) async {
+        let provider = LateAnswerProvider(), clock = HeldClock()
+        let delivered = Box(0), outcomes = Box<[OwlScheduler.Outcome]>([])
+        let s = OwlScheduler(provider: provider, config: .init(automatic: false), clock: clock, power: FakePower(),
+                             onOutcome: { _, o in outcomes.mutate { $0.append(o) } },
+                             sendAllowed: { _ in true },
+                             deliver: { _, _ in delivered.mutate { $0 += 1 } })
+        let doc = UUID()
+        #expect(await s.checkNow(context(gen: 1, doc: doc)))
+        #expect(await eventually { provider.calls == 1 && clock.sleeps == 1 }, "the request is waiting on its provider and its timer")
+        provider.answer()
+        #expect(await eventually { provider.returned }, "the provider answered")
+        await interrupt(s, doc)
+        clock.free()
+        #expect(await eventually { outcomes.value.count == 1 }, "the request ended")
+        #expect(outcomes.value == [.cancelled], "outcomes: \(outcomes.value)")
+        #expect(delivered.value == 0, "a late answer was delivered")
+        #expect(provider.calls == 1)
+    }
+
+    @Test func aLateAnswerAfterAnEditIsNotDelivered() async {
+        await interruptedAfterTheAnswer { s, doc in await s.contextChanged(context(gen: 2, doc: doc)) }
+    }
+
+    /// Cancelled with the same generation (the app went inactive): `current` is still true, so only the
+    /// cancelled check keeps the answer back.
+    @Test func aLateAnswerAfterTheAppWentInactiveIsNotDelivered() async {
+        await interruptedAfterTheAnswer { s, _ in await s.setAppActive(false) }
+    }
 }
 
 @MainActor
@@ -295,28 +328,40 @@ import CedricCore
 
     @Test func anEditCancelsAnAskedForCheckWithAutomaticOff() async {
         let registry = OwlProviderRegistry()
-        let provider = SlowProvider(delay: 0.3)
+        // Held open until the test releases it: no timing decides whether the answer comes before the edit.
+        let provider = GatedProvider()
         let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), makeProvider: { _ in provider })
         let got = Box(0)
         bridge.onHints = { _, _ in got.mutate { $0 += 1 } }
         var s = BridgeTests.fast
         s.automaticChecks = false
+        // Longer than this test's own 10 s wait limit: the scheduler's request timeout must not be able to end
+        // the held request and stand in for the edit's cancel.
+        s.timeout = 60
         await bridge.apply(s)
         let doc = UUID()
         #expect(bridge.checkNow(context("if i <= n { print(indexValue) }", gen: 1, doc: doc)))
         #expect(await eventually { @MainActor in bridge.thinking.contains(doc) })
+        #expect(await eventually { provider.calls == 1 }, "the provider was asked")
         #expect(bridge.wantsContext(for: doc) && !bridge.wantsContext(for: UUID()))
-        // The user types while it runs: the answer is for old text, so it's cancelled.
+        // The user types while it runs: the answer is for old text, so it's cancelled. The provider is held
+        // and the request timeout is long, so neither an answer nor a timeout can end the check: the edit's
+        // cancel reaches the provider (it records that), and only then does the check end.
         bridge.contextChanged(context("if i <= n {} x", gen: 2, doc: doc))
+        #expect(await eventually { provider.sawCancel }, "the edit cancelled the held request")
         #expect(await eventually { @MainActor in !bridge.thinking.contains(doc) })
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        // Let it answer late (a cancelled provider answers nothing), then wait for the positive signal:
+        // no forwarded edit on its way, no timer armed, no request in flight.
+        provider.release()
+        #expect(await eventually(observed: { await bridge.debugPendingSummary() }) { @MainActor in await bridge.debugNothingPending() })
         #expect(got.value == 0)
         // And no automatic check started from the edit.
         #expect(provider.calls == 1)
         // Edits with nothing asked for still don't reach the scheduler or the model.
         #expect(!bridge.wantsContext(for: doc))
-        bridge.contextChanged(context(gen: 3, doc: doc))
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        let decision = await noSendEdit(bridge) { bridge.contextChanged(context(gen: 3, doc: doc)) }
+        #expect(decision == .declined)
+        #expect(await eventually(observed: { await bridge.debugPendingSummary() }) { @MainActor in await bridge.debugNothingPending() })
         #expect(provider.calls == 1)
     }
 }

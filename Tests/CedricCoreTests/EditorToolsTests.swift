@@ -365,6 +365,40 @@ import Testing
         #expect(sum.skippedFiles.allSatisfy { $0.url.lastPathComponent == $0.relativePath })
     }
 
+    @Test func unreadableFileIsListedAndExcludedFromFilesSearched() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let locked = root.appendingPathComponent("a.txt")
+        let term = Data("needle".utf8)
+        try term.write(to: root.appendingPathComponent("b.txt"))
+        try #require(fm.createFile(atPath: locked.path, contents: term, attributes: [.posixPermissions: 0o600]))
+        try #require(chmod(locked.path, 0) == 0)
+        defer { _ = chmod(locked.path, 0o600) }
+        guard !fm.isReadableFile(atPath: locked.path) else { return }
+
+        let (rs, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(rs.map(\.relativePath) == ["b.txt"])
+        #expect(sum.filesSearched == 1)
+        #expect(sum.filesMatched == 1)
+        #expect(sum.skippedBinary == 0)
+        #expect(sum.skippedLarge == 0)
+        #expect(sum.skippedFiles.map(\.relativePath) == ["a.txt"])
+        #expect(sum.skippedFiles.map(\.reason) == [.unreadable])
+    }
+
+    @Test func readableFilesKeepTheirSearchSummary() throws {
+        let root = tempDir()
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data("needle".utf8).write(to: root.appendingPathComponent("hit.txt"))
+        try Data("other".utf8).write(to: root.appendingPathComponent("miss.txt"))
+        let (_, sum) = try search(FileSearchOptions(root: root, query: "needle"))
+        #expect(sum == FileSearchSummary(filesSearched: 2, filesMatched: 1, results: 1))
+    }
+
     @Test func caseRegexAndGlobs() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -414,6 +448,43 @@ import Testing
         #expect(try rels(FileSearchOptions(root: root, query: "needle", include: ["**/\u{301}m/a.txt"], exclude: [])) == bytes(["\u{301}m/a.txt"]))
         #expect(FileSearch.glob("**/\u{301}n/b.txt", "x/\u{301}n/b.txt"))
         #expect(FileSearch.glob("**/\u{301}n/*.txt", "\u{301}n/a.txt"))
+    }
+
+    @Test func boundsRangesOnDenseLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let text = String(repeating: "a", count: 200_000)
+        try text.write(to: root.appendingPathComponent("dense.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 1)
+        #expect(row.column == 1)
+        #expect(row.text == String(repeating: "a", count: 400))
+        #expect(row.ranges.count == 400)
+        #expect(row.matchRanges.count == 400)
+    }
+
+    @Test func keepsPreviewAndFileOffsetsForShortLine() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "top\n🐦a aa".write(to: root.appendingPathComponent("short.txt"), atomically: true, encoding: .utf8)
+
+        let (rows, summary) = try search(FileSearchOptions(root: root, query: "a"))
+        #expect(rows.count == 1)
+        #expect(summary.results == 1)
+        let row = try #require(rows.first)
+        #expect(row.line == 2)
+        #expect(row.column == 3)
+        #expect(row.text == "🐦a aa")
+        let previewRanges = [2, 4, 5].map { NSRange(location: $0, length: 1) }
+        let fileRanges = [6, 8, 9].map { NSRange(location: $0, length: 1) }
+        #expect(row.ranges == previewRanges)
+        #expect(row.matchRanges == fileRanges)
     }
 
     @Test func capsResults() throws {
@@ -1508,16 +1579,29 @@ import Testing
 @Suite struct XMLEntityExpansionTests {
     static let xml = TextToolTests.laughs(levels: 5)
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
+    /// The refusal is the entity-loop category: "entity" and "loop",
+    /// case-insensitive, not libxml2's exact sentence.
     @Test func owlXMLErrorReturns() {
         let start = Date()
-        _ = OwlEditValidation.xmlError(Self.xml)
+        let error = OwlEditValidation.xmlError(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(error?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
+        #expect(error?.message.localizedCaseInsensitiveContains("loop") == true, "refused, not accepted")
     }
 
+    /// astra-221, FIX: a fast return is not enough. Accepting this
+    /// billion-laughs DOCTYPE (a nil result) fails the test. The 30-second
+    /// bound stays, so a parser that expands the entities still fails.
+    /// xmlProblem maps the entity codes, including the loop, to one
+    /// category sentence. Match "entity", not that sentence's quote glyphs.
     @Test func configXMLProblemReturns() {
         let start = Date()
-        _ = ConfigRules.xmlProblem(Self.xml)
+        let problem = ConfigRules.xmlProblem(Self.xml)
         #expect(Date().timeIntervalSince(start) < 30)
+        #expect(problem?.message.localizedCaseInsensitiveContains("entity") == true, "refused, not accepted")
     }
 
     @Test func safeXMLRefusesTheDoctype() {
