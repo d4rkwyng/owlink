@@ -333,14 +333,48 @@ import Vision
         #expect(logged.value == [3], "one log line for the document, naming 3 pages")
     }
 
+    /// flake-pdf-03: Vision is stubbed here (only `perform` and `readText`), so a Neural Engine
+    /// failure under parallel load can't add a CPU retry; page selection, fallback and logging are real.
+    /// `readText` hands out one line per page, in page order (pages run one at a time).
+    private func stubbedLines(_ lines: [String]) -> PDFTextExtraction.TextReader {
+        let next = Locked<Int>(0)
+        return { _ in
+            let i = next.value
+            next.set(i + 1)
+            return i < lines.count ? [lines[i]] : []
+        }
+    }
+
     @Test func aDocumentThatNeverFallsBackLogsNothing() async throws {
         let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "no-fb.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let logged = Locked<[Int]>([])
-        _ = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { request, img, cpuOnly in
-            try PDFTextExtraction.performVision(request, img, cpuOnly)
-        }, onCPUFallback: { logged.set(logged.value + [$0]) }, progress: { _, _ in })
+        let modes = Locked<[Bool]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { _, _, cpuOnly in
+            modes.set(modes.value + [cpuOnly])
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, readText: stubbedLines(["One", "Two"]), progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.text == "One\n\nTwo")
+        #expect(modes.value == [false, false], "one default-engine run per page")
         #expect(logged.value.isEmpty)
+    }
+
+    /// The Neural Engine run fails once; that page is retried on the CPU, the text is still read,
+    /// and the document logs one fallback.
+    @Test func aNeuralEngineFailureRetriesOnTheCPULogsOnceAndStillReadsTheText() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "one-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        let modes = Locked<[Bool]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { _, _, cpuOnly in
+            let first = modes.value.isEmpty
+            modes.set(modes.value + [cpuOnly])
+            if first && !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, readText: stubbedLines(["One", "Two"]), progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.text == "One\n\nTwo")
+        #expect(modes.value == [false, true, false], "page 1: engine then CPU; page 2: engine only")
+        #expect(logged.value == [1], "one log line, naming the one page that fell back")
     }
 
     @Test func recogniseThrowsWhenTheCPURunFailsToo() async throws {

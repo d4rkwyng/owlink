@@ -40,7 +40,7 @@ extension AppDelegate {
             guard let tab = reopenClosed(binding.tabID) else { return }
             // Reopened as untitled (the file is open again in another tab): leave it for the user.
             guard tab.doc.fileURL != nil else { return }
-            if tab.save() { tab.window?.performClose(nil) }
+            if tab.save(later: { [weak tab] saved in if saved { tab?.window?.performClose(nil) } }) { tab.window?.performClose(nil) }
         case .refuse:
             NSSound.beep()
         }

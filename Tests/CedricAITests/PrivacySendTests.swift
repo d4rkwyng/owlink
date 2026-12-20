@@ -137,7 +137,9 @@ import CedricCore
         enum DuringFirstPost { case nothing, quietBegins, quietBeginsAndEnds, automaticOff, hintsOffInThisFile }
         let doc = UUID()
 
-        init(_ during: DuringFirstPost) {
+        /// `firstPostDelay`: how long the server holds the schema POST before answering 400, so a test cannot count
+        /// POSTs before the retry decision has been made (astra-702).
+        init(_ during: DuringFirstPost, firstPostDelay: TimeInterval = 0) {
             let send = self.send, doc = self.doc
             server.route("/v1/chat/completions") { _, body in
                 let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
@@ -151,7 +153,7 @@ import CedricCore
                     case .automaticOff: send.setAutomaticOn(false)          // the Quiet epoch does not move
                     case .hintsOffInThisFile: send.setHintsOff(doc, true)   // "Not in This File": nor here
                     }
-                    return .init(status: 400, body: Data())
+                    return .init(status: 400, body: Data(), delay: firstPostDelay)
                 }
                 return .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
             }
@@ -209,14 +211,21 @@ import CedricCore
     }
 
     private func expectNoRetry(_ during: Rig.DuringFirstPost) async {
-        let rig = Rig(during)
+        // A delayed 400: counting right after the first record would pass even if the retry went out afterwards.
+        let rig = Rig(during, firstPostDelay: 0.4)
         await rig.scheduler.contextChanged(context(gen: 1, doc: rig.doc))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
         rig.clock.advance(5)
         _ = await eventually { rig.server.recorded.count >= 1 }
+        // The recorded 400 (as in the Quiet test above), then room for a wrong retry to arrive.
+        #expect(await eventually { !rig.recorder.errors.isEmpty }, "the first POST's 400 never surfaced")
         try? await Task.sleep(nanoseconds: 150_000_000)
         let posts = rig.server.recorded.filter { $0.path == "/v1/chat/completions" }.count
         #expect(posts == 1, "\(during) during the first POST: \(posts) POSTs reached the server")
+        let errs = rig.recorder.errors
+        #expect(errs.count == 1, "thrown errors: \(errs)")
+        if case LocalAIError.http(let code)? = errs.first { #expect(code == 400) }
+        else { Issue.record("expected LocalAIError.http(400), got \(errs)") }
         #expect(rig.send.quietEpoch == 0, "the Quiet epoch must not have moved, or this test proves nothing")
     }
 
