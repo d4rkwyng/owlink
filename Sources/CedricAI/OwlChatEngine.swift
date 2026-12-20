@@ -1231,7 +1231,9 @@ extension LocalModelClient {
                 switch p {
                 case .serverError(let m): throw LocalAIError.serverError(m)
                 case .lengthLimit: throw LocalAIError.cutAtLimit
-                case .badToolCall: throw LocalAIError.badToolCall
+                case .badToolCall:
+                    if sawStream, !acc.finished { throw LocalAIError.cutOff }
+                    throw LocalAIError.badToolCall
                 }
             }
             if sawStream, !acc.finished { throw LocalAIError.cutOff }
