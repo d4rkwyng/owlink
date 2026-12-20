@@ -30,8 +30,8 @@ import Testing
         #expect(events.isEmpty, "a user ran while the pool was held exclusively: \(events)")
         await gate.release(exclusive: true)
         _ = try? await user.value; _ = try? await counter.value
-        let events = await log.events
-        #expect(events == ["shared ran", "exclusive ran"], "FIFO after release: \(events)")
+        let after = await log.events
+        #expect(after == ["shared ran", "exclusive ran"], "FIFO after release: \(after)")
         let h = await gate.holders
         let waiting = await gate.waiting
         #expect(h.shared == 0 && !h.exclusive && waiting == 0)
