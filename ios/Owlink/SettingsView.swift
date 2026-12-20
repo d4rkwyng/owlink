@@ -29,6 +29,11 @@ enum AIStatus {
     static func describe(_ e: Error) -> String {
         switch e {
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
+        case LocalAIError.cutOff: return String(localized: "The answer was cut off before it finished.")
+        case LocalAIError.cutAtLimit: return String(localized: "The answer was cut off at the model’s length limit.")
+        case LocalAIError.serverError(let m):
+            return m.isEmpty ? String(localized: "The AI server reported an error.") : String(localized: "The AI server reported an error: \(m)")
+        case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on the local network.")
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
@@ -87,6 +92,7 @@ struct SettingsView: View {
     @State private var showAutomaticServerNotice = false
     @State private var address = ""
     @State private var testResult: String?
+    @State private var testRuns = AIResultCurrency.Latest()
     @StateObject private var models = ModelsModel()
 
     private var defaultIndentWidth: Int {
@@ -287,8 +293,8 @@ struct SettingsView: View {
                         TextField("http://192.168.1.20:1234/v1", text: $address)
                             .accessibilityLabel(String(localized: "Server address"))
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .onSubmit(applyAddress)
-                        Button(String(localized: "Test Connection")) { applyAddress(); test() }
+                            .onSubmit { _ = applyAddress() }
+                        Button(String(localized: "Test Connection")) { if applyAddress() { test() } }
                         if let testResult { Text(testResult).font(.footnote).foregroundStyle(.secondary) }
                     } header: {
                         Text(String(localized: "Server on Your Network"))
@@ -444,11 +450,12 @@ struct SettingsView: View {
         save()
     }
 
-    private func applyAddress() {
+    /// False when the typed address was rejected: nothing may be tested then (the old server is not the one typed).
+    private func applyAddress() -> Bool {
         switch ServerAddressDraft.commit(address, into: &ai) {
-        case .applied: save()
-        case .rejected(let why): testResult = why
-        case .unchanged: break
+        case .applied: save(); return true
+        case .rejected(let why): testResult = why; return false
+        case .unchanged: return true
         }
     }
 
@@ -461,8 +468,16 @@ struct SettingsView: View {
     private func test() {
         testResult = String(localized: "Testing…")
         let engine = AIEngines.engine(for: ai)
+        let started = ai
+        let run = testRuns.begin()
         Task {
-            let r = await engine.test()
+            // The address (or engine) changed while it ran: its answer is the old server's (astra-783).
+            let tested = await AIResultCurrency.connectionReport(started: started, now: { ai }, test: { await engine.test() })
+            guard testRuns.isLatest(run) else { return }   // a newer test owns the result line (astra F5)
+            guard let r = tested else {
+                testResult = String(localized: "Your AI settings changed. Test Connection again.")
+                return
+            }
             if let e = r.error {
                 testResult = AIStatus.describe(e)
             } else {

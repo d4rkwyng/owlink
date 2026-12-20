@@ -706,6 +706,14 @@ public enum OwlChatRunner {
             let shown = gate.feed(t, allowed: citable(), documentLines: req.snapshot.countedLines)
             if !shown.isEmpty { emit(OwlCitations.hidingFlags(shown)) }
         }
+        // Flush any held citation / secret-mask tail whenever the turn loop ends, including cut-off, error or Stop.
+        let flushHeld: @Sendable () -> Void = {
+            let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
+            if !rest.isEmpty { emit(OwlCitations.hidingFlags(rest)) }
+            let held = shownFilter.finish()
+            if !held.isEmpty { onEvent(.text(held)) }
+        }
+        defer { flushHeld() }
         var rounds = 0
         var answer = ""
         // The one propose_edit-only round after a refusal in the last round.
@@ -746,10 +754,7 @@ public enum OwlChatRunner {
             }
             break
         }
-        let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
-        if !rest.isEmpty { emit(OwlCitations.hidingFlags(rest)) }
-        let held = shownFilter.finish()
-        if !held.isEmpty { onEvent(.text(held)) }
+        flushHeld()
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
@@ -900,7 +905,16 @@ public enum OwlChatRunner {
             turn = try await OwlAskTurnGate.guarded(req.askGate) {
                 try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
             }
-        } catch is OwlAskStopped { return nil }
+        } catch is OwlAskStopped {
+            return nil
+        } catch let e as LocalAIError {
+            // The first answer finished and is on screen: a retry that ends early (limit, cut off, server error, unreadable
+            // tool call) leaves it standing. Cancel, and every other error, still stop the turn.
+            switch e {
+            case .cutAtLimit, .cutOff, .serverError, .badToolCall: return nil
+            default: throw e
+            }
+        }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
     }
@@ -1170,11 +1184,13 @@ extension LocalModelClient {
             var lastTouch: UInt64 = 0
             var pending: [UInt8] = []
             var done = false
+            var sawStream = false   // any SSE `data:` line (a plain JSON body has none)
             // One line (SSE `data:` or a plain JSON body); true at "[DONE]".
             func take(_ raw: [UInt8]) -> Bool {
                 var line = String(decoding: raw, as: UTF8.self)
                 if line.hasSuffix("\r") { line.removeLast() }
                 if let p = SSEParser.payload(line) {
+                    sawStream = true
                     let t = acc.add(p)
                     if !t.isEmpty { onText(t) }
                     return p == "[DONE]"
@@ -1213,6 +1229,19 @@ extension LocalModelClient {
             // The answer has streamed by now; a public peer still fails the
             // request, so nothing from it is kept or applied.
             try await guardian.checkPeers()
+            // A stream that ends with neither a finish_reason nor [DONE] was cut off (the server stopped, a proxy dropped
+            // it): the text that arrived stays on screen, but it is not an answer, and a half-sent tool call is not run.
+            // A plain JSON body (no `data:` lines) has no such marker to look for.
+            if let p = acc.problem {
+                switch p {
+                case .serverError(let m): throw LocalAIError.serverError(m)
+                case .lengthLimit: throw LocalAIError.cutAtLimit
+                case .badToolCall:
+                    if sawStream, !acc.finished { throw LocalAIError.cutOff }
+                    throw LocalAIError.badToolCall
+                }
+            }
+            if sawStream, !acc.finished { throw LocalAIError.cutOff }
             return acc
         } catch let e as LocalAIError {
             throw e

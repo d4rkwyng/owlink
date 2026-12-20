@@ -151,6 +151,7 @@ public enum OwlChunkedReviewRunner {
         var notes: [OwlChatSection] = []
         var completed: [OwlChunkedReview.Part] = []
         var skipped: [OwlChunkedReview.Part] = []
+        var cutParts: [OwlChunkedReview.Part] = []   // a part whose own answer stopped at the model's length limit
         var stopped = false
         var errorMessage: String?
         var secretsHidden = false
@@ -174,6 +175,11 @@ public enum OwlChunkedReviewRunner {
                 completed.append(part)
                 try Task.checkCancellation()
             } catch {
+                if !isCancel(error), (error as? LocalAIError) == .cutAtLimit {
+                    // A long section writing past the model's limit is ordinary: only that section is lost, and says so.
+                    cutParts.append(part)
+                    continue
+                }
                 if isCancel(error) {
                     stopped = true
                 } else {
@@ -234,7 +240,11 @@ public enum OwlChunkedReviewRunner {
                 let lines = skipped.map { OwlChunkedReview.tooLongNote(first: $0.first, last: $0.last) }.joined(separator: "\n")
                 text = lines + (text.isEmpty ? "" : "\n\n" + text)
             }
-            if !complete, skipped.isEmpty || stopped || error != nil {
+            if !cutParts.isEmpty {
+                let lines = cutParts.map { OwlChunkedReview.cutAtLimitNote(first: $0.first, last: $0.last) }.joined(separator: "\n")
+                text = lines + (text.isEmpty ? "" : "\n\n" + text)
+            }
+            if !complete, (skipped.isEmpty && cutParts.isEmpty) || stopped || error != nil {
                 let note: String
                 if covered.rangeView.count > 1 {
                     // A skipped too-long line sits between the parts read: a range would span it (astra-21, astra-817).

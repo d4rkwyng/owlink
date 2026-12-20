@@ -53,17 +53,46 @@ public struct OpenAIStreamAccumulator: Sendable {
     public private(set) var content = ""
     private var calls: [Int: (id: String, name: String, args: String)] = [:]
     public private(set) var finished = false
+    /// The last `finish_reason` seen. Any value finishes the stream (an unknown one from an unusual server too);
+    /// "error" and "length" also make it a problem (`problem`).
+    public private(set) var finishReason: String?
+    private var errorMessage: String?
+    private var sawError = false
     public init() {}
+
+    /// Why what arrived must not be taken as an answer, though the stream may have "finished".
+    public enum Problem: Equatable, Sendable { case serverError(String), lengthLimit, badToolCall }
+
+    public var problem: Problem? {
+        if sawError || finishReason == "error" { return .serverError(Self.safeMessage(errorMessage ?? "")) }
+        if finishReason == "length" { return .lengthLimit }
+        if calls.values.contains(where: { !$0.name.isEmpty && !$0.args.isEmpty && OwlJSON.parse($0.args) == nil }) { return .badToolCall }
+        return nil
+    }
+
+    /// A server's own words, safe to put in the transcript: control characters and line breaks become spaces, runs of
+    /// spaces one space, and at most 120 characters (a server may echo the prompt in its error).
+    public static func safeMessage(_ raw: String) -> String {
+        let cleaned = raw.unicodeScalars.map { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format ? " " : String($0) }.joined()
+        let one = cleaned.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        return one.count > 120 ? String(one.prefix(120)) + "…" : one
+    }
 
     /// Takes one chunk's JSON; returns the new text in it.
     @discardableResult
     public mutating func add(_ json: String) -> String {
         if json == "[DONE]" { finished = true; return "" }
-        guard let obj = OwlJSON.parse(json), let choice = obj["choices"].flatMap({ c -> OwlJSON? in
+        guard let obj = OwlJSON.parse(json) else { return "" }
+        // `{"error": {"message": ...}}`, alone or next to choices (mlx-serve sends both on a failure mid-stream).
+        if let e = obj["error"], !(e == .null) {
+            sawError = true
+            errorMessage = e["message"]?.string ?? e.string ?? errorMessage
+        }
+        guard let choice = obj["choices"].flatMap({ c -> OwlJSON? in
             if case .array(let a) = c { return a.first }
             return nil
         }) else { return "" }
-        if choice["finish_reason"]?.string != nil { finished = true }
+        if let reason = choice["finish_reason"]?.string { finished = true; finishReason = reason }
         // Ollama's native /api/chat isn't used; a non-stream body here is "message".
         let delta = choice["delta"] ?? choice["message"]
         var new = ""
