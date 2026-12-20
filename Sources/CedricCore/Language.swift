@@ -87,7 +87,7 @@ public enum LanguageDetector {
         let words = firstLine.dropFirst(2).split(whereSeparator: { $0 == " " || $0 == "\t" })
         guard var prog = words.first.map({ String($0.split(separator: "/").last ?? $0) }) else { return nil }
         if prog == "env", words.count > 1 {
-            prog = words.dropFirst().first { !$0.hasPrefix("-") }.map(String.init) ?? prog
+            prog = words.dropFirst().first { !$0.hasPrefix("-") && !$0.contains("=") }.map(String.init) ?? prog
         }
         if prog.hasPrefix("python") { return .python }
         if ["sh", "bash", "zsh", "ksh", "dash", "fish"].contains(prog) { return .shell }

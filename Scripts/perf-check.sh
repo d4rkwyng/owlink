@@ -24,7 +24,7 @@ FILE=
 while [ $# -gt 0 ]; do
     case "$1" in
         --file) FILE=$2; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) APP=${1%/} ;;
     esac
     shift
