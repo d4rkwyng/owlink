@@ -26,10 +26,12 @@ import Testing
         let user = Task { try await gate.with(exclusive: false) { await log.add("shared ran") } }
         let counter = Task { try await gate.with(exclusive: true) { await log.add("exclusive ran") } }
         await Self.until("both queued behind the exclusive holder") { await gate.waiting == 2 }
-        #expect(await log.events.isEmpty, "a user ran while the pool was held exclusively: \(await log.events)")
+        let events = await log.events
+        #expect(events.isEmpty, "a user ran while the pool was held exclusively: \(events)")
         await gate.release(exclusive: true)
         _ = try? await user.value; _ = try? await counter.value
-        #expect(await log.events == ["shared ran", "exclusive ran"], "FIFO after release: \(await log.events)")
+        let events = await log.events
+        #expect(events == ["shared ran", "exclusive ran"], "FIFO after release: \(events)")
         let h = await gate.holders
         let waiting = await gate.waiting
         #expect(h.shared == 0 && !h.exclusive && waiting == 0)
@@ -89,7 +91,8 @@ import Testing
         }
         await gate.release(exclusive: true)
         try await behind.value
-        #expect(await log.events == ["shared behind ran"], "\(await log.events)")
+        let events = await log.events
+        #expect(events == ["shared behind ran"], "\(events)")
         let holders = await gate.holders
         let waiting = await gate.waiting
         #expect(holders == (0, false) && waiting == 0)
