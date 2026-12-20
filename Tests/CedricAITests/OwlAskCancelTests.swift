@@ -44,10 +44,13 @@ import CedricCore
         var transcript: [String] = []
         var answers: [String] = []
         var errors: [String] = []
+        /// Runs whose task has returned (answered, failed or cancelled): a positive "it is over" signal.
+        var runsEnded = 0
 
         func ask(_ req: OwlChatRequest, engine: any OwlChatEngine) {
             transcript.append("You: " + req.question)
             life.start { [self] ticket in
+                defer { runsEnded += 1 }
                 do {
                     let o = try await OwlChatRunner.run(req, engine: engine) { ev in
                         guard case .text(let t) = ev else { return }

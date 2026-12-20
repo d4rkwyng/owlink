@@ -525,25 +525,31 @@ public enum TextCodec {
     }
 
     /// `readText` and the stamp of the file the bytes came from (the same
-    /// descriptor: `snapshotStamped`).
+    /// descriptor: `snapshotStamped`). `hashing`: the stamp carries the
+    /// digest of those bytes (a tab's read: DiskCheck compares it later).
     public static func readTextStamped(at url: URL, as encoding: TextEncoding? = nil, shareBytes: Bool = false,
-                                       hooks: ReadHooks? = nil, forOpen: Bool = false,
+                                       hooks: ReadHooks? = nil, forOpen: Bool = false, hashing: Bool = false,
                                        progress: LoadProgress? = nil) throws -> (text: DecodedText?, stamp: DiskStamp) {
         hooks?.before?(url)
         // forOpen: a binary file is not decoded until Open Anyway (0.6.1),
         // and (0.6.5) not read past its first 8 KB: the hex view reads the
         // file itself, a page at a time.
         let probe = forOpen && encoding == nil
-        let (read, stamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: probe, progress: progress) }
+        let (read, readStamp) = try OpenSignpost.interval("raw read") { try snapshotStamped(of: url, maxBytes: nil, stopAtBinary: probe, progress: progress) }
         hooks?.after?(url)
         // The bytes are in: decoding can't be stopped part way, but a cancel
         // made meanwhile is honored before it starts.
         progress?.setPhase(.preparing)
         try progress?.check()
-        guard let data = read else { return (heldBinary, stamp) }
+        guard let data = read else { return (heldBinary, readStamp) }
         // Probed (forOpen without an encoding): `data` passed `looksBinary` already.
-        let text = forOpen && !probe ? decodeForOpen(data, as: encoding, shareBytes: shareBytes)
-            : decode(data, as: encoding, shareBytes: shareBytes)
+        let decoded = { @Sendable in
+            forOpen && !probe ? decodeForOpen(data, as: encoding, shareBytes: shareBytes) : decode(data, as: encoding, shareBytes: shareBytes)
+        }
+        guard hashing else { return (decoded(), readStamp) }
+        var stamp = readStamp
+        let (digest, text) = ContentHasher.digest(of: data, while: decoded)
+        stamp.digest = digest
         return (text, stamp)
     }
 

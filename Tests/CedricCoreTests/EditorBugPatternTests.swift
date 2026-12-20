@@ -32,7 +32,7 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
 
     /// ⌘S: the tab's check first (the sheet), then the writer's own (expecting).
     private func save(_ text: String, to url: URL, known: DiskStamp) -> (sheet: Bool, wrote: Bool) {
-        let sheet = DiskStamp.changed(known: known, current: DiskStamp.of(url))
+        let sheet = DiskCheck.run(known: known, at: url, for: .save).status == .changed
         if sheet { return (true, false) }
         let wrote = (try? DocumentWrite.write(Data(text.utf8), to: url, expecting: known)) != nil
         return (false, wrote)
@@ -90,12 +90,9 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
     }
 
     /// A tool that rewrites the bytes in place, same length, and puts the old date back (`touch -r`,
-    /// `rsync -t --inplace`, a backup restore). Size, date and inode all match the tab's stamp, so the
-    /// tab's check (DiskStamp.changed) and the writer's `expecting` both pass and ⌘S replaces the file
-    /// with no sheet. The change time (ctime) differs, but the tab's stamp does not keep it
-    /// (DiskStamp.Exact is taken at the ⌘S check, not at the read).
-    @Test(.disabled(if: !Findings.run, "finding: stamp-ctime (Low): same-size in-place write with the date restored is not seen"))
-    func aSameSizeInPlaceRewriteWithTheDateRestoredGetsTheSheet() throws {
+    /// `rsync -t --inplace`, a backup restore). Size, date and inode all match the tab's stamp: the change
+    /// time (ctime) differs, so the bytes are compared (DiskCheck). Was finding stamp-ctime (pat-01).
+    @Test func aSameSizeInPlaceRewriteWithTheDateRestoredGetsTheSheet() throws {
         try scratch { dir in
             let (url, known) = try open(dir)
             let h = try FileHandle(forWritingTo: url)

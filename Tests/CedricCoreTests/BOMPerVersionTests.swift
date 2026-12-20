@@ -139,11 +139,11 @@ import Testing
 
         init(_ url: URL, tab opened: Tab) throws {
             let (data, stamp) = try FileTail.readStamped(url)
-            let (d, used) = try #require(FileTail.decodeWhole(data, as: opened.encoding))
+            let (d, used, shownBytes) = try #require(FileTail.decodeShown(data, as: opened.encoding))
             tab = Tab(d, stamp: stamp.showing(UInt64(used)))
             let events = self.events
             tail = FileTail(url: url, encoding: d.encoding, offset: UInt64(used), held: UInt64(data.count - used),
-                            callbackQueue: callbacks, startedFrom: stamp, lineEnding: d.lineEnding,
+                            callbackQueue: callbacks, startedFrom: stamp, started: shownBytes, lineEnding: d.lineEnding,
                             stamped: { events.add($0, $1) })
             tail.start()
         }

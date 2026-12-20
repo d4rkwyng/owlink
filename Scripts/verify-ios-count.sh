@@ -24,13 +24,19 @@ ios_count_log() {
     echo "$xc $st $((xc + st))"
 }
 
-# ios_targets_to_run <tag-run 0|1> <coreai-needed 0|1>  (1 = yes for both)
-# Prints the targets stage 6 runs, one line, space separated. Snapshot always
-# (when stage 6 runs at all); Core and AI only when the diff needs them, or on a
-# tag-time verify, which always runs all three.
+# ios_targets_to_run <tag-run 0|1> <coreai 0|1> [<snapshot 0|1>]
+# Prints the targets stage 6 runs, one line, space separated, or an empty
+# line when none run. OwlinkSnapshotTests comes first when tag=1 or snapshot
+# is 1 (the default, so a two-argument call still includes it). Then
+# "OwlinkCoreTests OwlinkAITests" when tag=1 or coreai=1.
 ios_targets_to_run() {
-    if [ "$1" = 1 ] || [ "$2" = 1 ]; then echo "OwlinkSnapshotTests OwlinkCoreTests OwlinkAITests"
-    else echo "OwlinkSnapshotTests"; fi
+    local tag="$1" coreai="$2" snap="${3:-1}" out=""
+    if [ "$tag" = 1 ] || [ "$snap" = 1 ]; then out="OwlinkSnapshotTests"; fi
+    if [ "$tag" = 1 ] || [ "$coreai" = 1 ]; then
+        if [ -n "$out" ]; then out="$out OwlinkCoreTests OwlinkAITests"
+        else out="OwlinkCoreTests OwlinkAITests"; fi
+    fi
+    echo "$out"
 }
 
 # ios_tag_stamp_ok <stamp-file>: 0 only when the stamp shows all three iOS targets

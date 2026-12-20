@@ -152,7 +152,7 @@ extension EditorTextView {
         }
         guard NSMaxRange(p) <= ns.length else { return }
         let text = ns.substring(with: p)
-        let whole = multiNeedle?.text == text ? multiNeedle!.wholeWord : false
+        let whole = multiNeedle?.text == text ? MultiCaret.keepsWholeWord(multiNeedle!.wholeWord, selection: p, in: ns) : false
         multiNeedle = (text, whole)
         guard carets.count < caretCap,
               let r = MultiCaret.nextOccurrence(of: text, wholeWord: whole, in: ns, after: NSMaxRange(p), existing: carets.map(\.range))
@@ -172,7 +172,7 @@ extension EditorTextView {
             p = w
             whole = true
         } else if let n = multiNeedle, NSMaxRange(p) <= ns.length, n.text == ns.substring(with: p) {
-            whole = n.wholeWord
+            whole = MultiCaret.keepsWholeWord(n.wholeWord, selection: p, in: ns)
         }
         let text = ns.substring(with: p)
         multiNeedle = (text, whole)
@@ -357,10 +357,14 @@ extension EditorTextView {
         case "insertTab:", "insertTabIgnoringFieldEditor:":
             let ind = indentation?() ?? Indentation(usesTabs: true, width: 4)
             let spaces = !ind.usesTabs && (tabInsertsSpaces?() ?? true)
-            let edits = carets.map { c -> MultiCaret.Edit in
-                guard spaces else { return MultiCaret.Edit(replacing: c.range, with: "\t") }
-                let col = MultiCaret.visualColumn(of: c.range.location, in: ns, lines: lines, tabWidth: ind.width)
-                return MultiCaret.Edit(replacing: c.range, with: String(repeating: " ", count: ind.width - col % ind.width))
+            let edits: [MultiCaret.Edit]
+            if spaces {
+                let columns = MultiCaret.visualColumns(of: carets.map(\.range.location), in: ns, lines: lines, tabWidth: ind.width)
+                edits = zip(carets, columns).map { c, col in
+                    MultiCaret.Edit(replacing: c.range, with: String(repeating: " ", count: ind.width - col % ind.width))
+                }
+            } else {
+                edits = MultiCaret.insert("\t", at: carets)
             }
             applyMulti(edits, primary: p, actionName: String(localized: "Typing"))
         case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:": delete(.backward)
