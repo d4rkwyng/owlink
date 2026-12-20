@@ -289,9 +289,14 @@ public final class OwlCoordinator {
         return hint
     }
 
-    /// `accept` for hints from an AI source: dropped unless "Rules + AI" is on.
+    /// `accept` for hints from an AI source: dropped unless "Rules + AI" is on. An answer is about the
+    /// text it was asked about, so once the document has been edited (`generation` is the document's
+    /// live one) every hint is dropped, a rangeless one too (astra-694): `matchesDocument` only tests
+    /// the generation for a hint with a range. A scroll (same generation) drops nothing. Rules hints
+    /// through `accept` keep their own rule: a rangeless one always matches.
     public func acceptAI(_ hints: [OwlHint], context: OwlContext, length: Int, generation: Int) -> OwlHint? {
         guard source == .rulesAndAI, registry.hasAIProvider else { return nil }
+        guard generation == context.editGeneration else { return nil }
         return accept(hints, context: context, length: length, generation: generation)
     }
 

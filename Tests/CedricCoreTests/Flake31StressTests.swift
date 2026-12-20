@@ -8,7 +8,7 @@ import Testing
 /// completion on a private serial queue, same 10 s bound) must still finish. On the old BoundedRead
 /// every queued read parked a GCD worker until its deadline, so past ~64 reads both compares timed out.
 /// Every blocker is released on the way out.
-@Suite(.serialized, .offPool) struct Flake31StressTests {
+@Suite(.serialized, .offPool, .poolExclusive) struct Flake31StressTests {
     /// Same bound `twoTabsBothComplete_FIX` passes to `Waits.signal`.
     static let bound: TimeInterval = 10
     /// Backstop if a release is skipped. Long enough to outlast saturation plus both waits.

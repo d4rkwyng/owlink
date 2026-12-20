@@ -127,6 +127,8 @@ public struct EnvelopeStreamParser: Sendable {
             if c == "\\" {
                 guard let e = it.next() else { break }
                 switch e {
+                case "b": out.append("\u{08}")
+                case "f": out.append("\u{0C}")
                 case "n": out.append("\n")
                 case "t": out.append("\t")
                 case "r": break

@@ -19,7 +19,14 @@ public struct GitLocation: Equatable, Sendable {
     /// Walks up from `file`'s folder to the nearest `.git` (a folder, or a
     /// `gitdir: …` file). File-system lookups only: no git process.
     public static func find(for file: URL, fileManager fm: FileManager = .default) -> GitLocation? {
-        var dir = file.standardizedFileURL.deletingLastPathComponent()
+        // Preserve the original path when possible. A link into a subfolder
+        // can hide the repository root from the first walk.
+        walkUp(from: file.standardizedFileURL.deletingLastPathComponent(), fileManager: fm)
+            ?? walkUp(from: file.deletingLastPathComponent().resolvingSymlinksInPath(), fileManager: fm)
+    }
+
+    private static func walkUp(from folder: URL, fileManager fm: FileManager) -> GitLocation? {
+        var dir = folder
         while true {
             let dotGit = dir.appendingPathComponent(".git")
             var isDir: ObjCBool = false
