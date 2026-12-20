@@ -168,29 +168,50 @@ public enum WordGoal {
     /// Goals outside this range aren't kept.
     public static let range = 1...10_000_000
 
-    /// A goal typed in the popover: digits (grouping separators and
-    /// spaces allowed); nil or 0 clears it.
+    /// A goal typed in the popover: decimal digits in any script (grouping
+    /// separators and spaces allowed); nil or 0 clears it.
     public static func parse(_ s: String) -> Int? {
         guard let n = digitsValue(s), range.contains(n) else { return nil }
         return n
     }
 
     /// True when the text is a request to clear the goal: empty, or a
-    /// number that is 0 (what the Mac's field treats as "off").
+    /// number that is 0 in any script (what the Mac's field treats as "off").
     public static func clears(_ s: String) -> Bool {
         let digits = stripped(s)
         if digits.isEmpty { return true }
-        return digits.allSatisfy { $0 == "0" }
+        return digits.unicodeScalars.allSatisfy { decimalDigit($0) == 0 }
     }
 
     private static func stripped(_ s: String) -> String {
-        s.filter { !$0.isWhitespace && $0 != "," && $0 != "." && $0 != "\u{2019}" && $0 != "'" && $0 != "\u{202F}" && $0 != "\u{00A0}" }
+        s.filter {
+            !$0.isWhitespace && $0 != "," && $0 != "." && $0 != "\u{2019}" && $0 != "'"
+                && $0 != "\u{202F}" && $0 != "\u{00A0}" && $0 != "\u{066B}" && $0 != "\u{066C}"
+        }
+    }
+
+    /// 0...9 when `scalar` is a Unicode decimal digit (any script). Nil for
+    /// letters and for numerics that are not decimal digits ("½", "①", "Ⅷ").
+    private static func decimalDigit(_ scalar: Unicode.Scalar) -> Int? {
+        guard scalar.properties.numericType == .decimal,
+              let number = scalar.properties.numericValue,
+              let digit = Int(exactly: number), (0...9).contains(digit) else { return nil }
+        return digit
     }
 
     private static func digitsValue(_ s: String) -> Int? {
         let digits = stripped(s)
-        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        return Int(digits)
+        guard !digits.isEmpty else { return nil }
+        var value = 0
+        for scalar in digits.unicodeScalars {
+            guard let digit = decimalDigit(scalar) else { return nil }
+            let (next, overflow) = value.multipliedReportingOverflow(by: 10)
+            if overflow { return nil }
+            let (sum, sumOverflow) = next.addingReportingOverflow(digit)
+            if sumOverflow { return nil }
+            value = sum
+        }
+        return value
     }
 
     /// 0…1, for the ring.
