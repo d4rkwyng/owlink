@@ -39,11 +39,15 @@ import CedricCore
         let c = client(delta)
         let engine = ServerChatEngine(client: c, model: "m", kind: .lmStudio)
         let req = AskGateTests.request()
+        let shown = Locked("")
         do {
-            let o = try await OwlChatRunner.run(req, engine: engine) { _ in }
+            let o = try await OwlChatRunner.run(req, engine: engine) { ev in
+                if case .text(let t) = ev { shown.mutate { $0 += t } }
+            }
             Issue.record("a cut-off stream became an answer: \(o.answer)")
         } catch LocalAIError.cutOff {
         } catch { Issue.record("unexpected error: \(error)") }
+        #expect(shown.mutate { $0 }.hasSuffix("The answer is"), "held tail must flush on cut-off")
     }
 
     // Servers that finish properly, or answer in one JSON body, are untouched.

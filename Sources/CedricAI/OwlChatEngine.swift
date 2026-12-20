@@ -706,6 +706,14 @@ public enum OwlChatRunner {
             let shown = gate.feed(t, allowed: citable(), documentLines: req.snapshot.countedLines)
             if !shown.isEmpty { emit(OwlCitations.hidingFlags(shown)) }
         }
+        // Flush any held citation / secret-mask tail whenever the turn loop ends, including cut-off, error or Stop.
+        let flushHeld: @Sendable () -> Void = {
+            let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
+            if !rest.isEmpty { emit(OwlCitations.hidingFlags(rest)) }
+            let held = shownFilter.finish()
+            if !held.isEmpty { onEvent(.text(held)) }
+        }
+        defer { flushHeld() }
         var rounds = 0
         var answer = ""
         // The one propose_edit-only round after a refusal in the last round.
@@ -746,10 +754,7 @@ public enum OwlChatRunner {
             }
             break
         }
-        let rest = gate.finish(allowed: citable(), documentLines: req.snapshot.countedLines)
-        if !rest.isEmpty { emit(OwlCitations.hidingFlags(rest)) }
-        let held = shownFilter.finish()
-        if !held.isEmpty { onEvent(.text(held)) }
+        flushHeld()
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false

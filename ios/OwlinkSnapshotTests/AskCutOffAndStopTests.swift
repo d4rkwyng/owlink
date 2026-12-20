@@ -88,7 +88,7 @@ final class AskCutOffAndStopTests: XCTestCase {
         let a = Box(server(1234))
         let m = model(a) { ScriptedEngine(destination: OwlChatDestination.of(self.server(1234)), ending: .waitForever) }
         m.ask("Q")
-        await wait("the first words showed", { m.entries.last?.text == "Half of the answer." })
+        await wait("the first words showed", { m.entries.last?.text.hasPrefix("Half of the") == true })
         m.stop()
         await m.task?.value
         XCTAssertEqual(m.entries.last?.text, "Half of the answer. (Stopped.)", "Stop threw away the text already shown")
