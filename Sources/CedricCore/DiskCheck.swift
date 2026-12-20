@@ -243,9 +243,16 @@ enum DiskContent {
     enum Comparison { case same, different, touched }
 
     #if DEBUG
+    /// Tests only: holds the hook a test sets, so the task-local keeps a
+    /// nominal value, never a bare closure (TaskLocalTypeLintTests).
+    struct WillRead: Sendable {
+        let run: @Sendable () -> Void
+        init(_ run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
     /// Tests only: called before a file's bytes are read to be hashed, by
     /// the task that set it (tests run side by side).
-    @TaskLocal static var willRead: (@Sendable () -> Void)?
+    @TaskLocal static var willRead: WillRead?
     #endif
 
     /// Whether the file open at `fd`, the one `st` describes, holds the
@@ -268,7 +275,7 @@ enum DiskContent {
     /// before and after, or `progress` was cancelled.
     static func digest(_ fd: Int32, expecting st: stat, _ progress: LoadProgress? = nil) -> Data? {
         #if DEBUG
-        willRead?()
+        willRead?.run()
         #endif
         let seen = DiskStamp.Exact(st)
         var now = stat()

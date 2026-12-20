@@ -144,7 +144,7 @@ import Testing
             let before = try #require(known.changeTime)
             for _ in 0..<1000 where DiskStamp.of(url)?.changeTime == before { #expect(chmod(url.path, 0o600) == 0) }
             try #require(DiskStamp.of(url)?.changeTime != before)
-            try DiskContent.$willRead.withValue({ reads.count += 1 }) {
+            try DiskContent.$willRead.withValue(DiskContent.WillRead { reads.count += 1 }) {
                 #expect(throws: (any Error).self) {
                     try DocumentWrite.write(Data("mine\n".utf8), to: url, expecting: check.expected, seen: check.seen)
                 }
@@ -206,7 +206,7 @@ import Testing
         try scratch { dir in
             let url = dir.appendingPathComponent("note.txt"), reads = Reads()
             try Data("theirs\n".utf8).write(to: url)
-            let shown = DiskContent.$willRead.withValue({
+            let shown = DiskContent.$willRead.withValue(DiskContent.WillRead {
                 reads.count += 1
                 if reads.count == 1 { _ = chmod(url.path, 0o600) }
             }) { DiskCheck.snapshot(url) }
@@ -260,7 +260,7 @@ import Testing
             let url = dir.appendingPathComponent("note.txt"), reads = Reads()
             try Data("theirs\n".utf8).write(to: url)
             let clicked = DiskStamp.of(url)
-            let read = DiskContent.$willRead.withValue({
+            let read = DiskContent.$willRead.withValue(DiskContent.WillRead {
                 reads.count += 1
                 if reads.count == 1 { try? Data("newer, longer\n".utf8).write(to: url) }
             }) { DiskCheck.snapshotWithoutBigRead(url) }
