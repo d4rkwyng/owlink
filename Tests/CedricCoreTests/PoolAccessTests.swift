@@ -31,7 +31,8 @@ import Testing
         _ = try? await user.value; _ = try? await counter.value
         #expect(await log.events == ["shared ran", "exclusive ran"], "FIFO after release: \(await log.events)")
         let h = await gate.holders
-        #expect(h.shared == 0 && !h.exclusive && await gate.waiting == 0)
+        let waiting = await gate.waiting
+        #expect(h.shared == 0 && !h.exclusive && waiting == 0)
     }
 
     @Test func sharedUsersRunTogetherAndKeepAnExclusiveHolderWaiting_FIX() async {
@@ -89,7 +90,9 @@ import Testing
         await gate.release(exclusive: true)
         try await behind.value
         #expect(await log.events == ["shared behind ran"], "\(await log.events)")
-        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
+        let holders = await gate.holders
+        let waiting = await gate.waiting
+        #expect(holders == (0, false) && waiting == 0)
     }
 
     /// A task that is already cancelled never takes the pool at all.
@@ -101,7 +104,9 @@ import Testing
         }
         t.cancel()
         _ = await t.result
-        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
+        let holders = await gate.holders
+        let waiting = await gate.waiting
+        #expect(holders == (0, false) && waiting == 0)
     }
 
     /// A task cancelled while it HOLDS the pool gives it back when its body ends.
@@ -119,7 +124,9 @@ import Testing
         holder.cancel()
         try await holder.value
         try await next.value
-        #expect(await gate.holders == (0, false) && await gate.waiting == 0)
+        let holders = await gate.holders
+        let waiting = await gate.waiting
+        #expect(holders == (0, false) && waiting == 0)
     }
 
     #if os(macOS)
