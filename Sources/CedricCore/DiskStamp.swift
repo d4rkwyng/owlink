@@ -20,11 +20,46 @@ public struct DiskStamp: Equatable, Sendable {
     public var modified: Date?
     public var size: Int?
     public var identity: FileID?
+    /// The file's change time (ctime) to the nanosecond. Any write moves it
+    /// and no program can set it back, unlike the date; but so do a chmod,
+    /// a Finder tag, a rename and iCloud's bookkeeping. So another change
+    /// time alone never means "changed": it means the bytes must be
+    /// compared (`digest`, DiskCheck). Nil: not known (a session saved
+    /// before 0.7.5, a search result).
+    public var changeTime: ChangeTime?
+    /// The SHA-256 of the file's bytes as this tab read or wrote them; nil
+    /// when they weren't all seen.
+    public var digest: Data?
 
-    public init(modified: Date?, size: Int? = nil, identity: FileID? = nil) {
+    public struct ChangeTime: Codable, Equatable, Sendable {
+        public var sec: Int
+        public var nsec: Int
+        public init(sec: Int, nsec: Int) { self.sec = sec; self.nsec = nsec }
+        public init(_ st: stat) { self.init(sec: st.st_ctimespec.tv_sec, nsec: st.st_ctimespec.tv_nsec) }
+        /// No file's: whether this one was touched can't be told, so its
+        /// bytes are compared, or with no digest a save asks (DiskCheck).
+        public static let unknown = ChangeTime(sec: 0, nsec: 0)
+        var date: Date { Date(timeIntervalSince1970: TimeInterval(sec) + TimeInterval(nsec) / 1e9) }
+    }
+
+    public init(modified: Date?, size: Int? = nil, identity: FileID? = nil, changeTime: ChangeTime? = nil, digest: Data? = nil) {
         self.modified = modified
         self.size = size
         self.identity = identity
+        self.changeTime = changeTime
+        self.digest = digest
+    }
+
+    /// The same date, size and identity. The change time and the digest
+    /// don't count: they say how to check the file, not which version a
+    /// stamp names (a save's own rename moves the change time).
+    public static func == (a: DiskStamp, b: DiskStamp) -> Bool {
+        a.modified == b.modified && a.size == b.size && a.identity == b.identity
+    }
+
+    /// `==`, and the same change time and digest.
+    public func isExactly(_ other: DiskStamp) -> Bool {
+        self == other && changeTime == other.changeTime && digest == other.digest
     }
 
     /// The stamp of the file `st` describes (from `stat` or `fstat`).
@@ -32,7 +67,8 @@ public struct DiskStamp: Equatable, Sendable {
         let t = st.st_mtimespec
         self.init(modified: Date(timeIntervalSince1970: TimeInterval(t.tv_sec) + TimeInterval(t.tv_nsec) / 1e9),
                   size: Int(st.st_size),
-                  identity: FileID(device: UInt64(UInt32(bitPattern: st.st_dev)), inode: UInt64(st.st_ino)))
+                  identity: FileID(device: UInt64(UInt32(bitPattern: st.st_dev)), inode: UInt64(st.st_ino)),
+                  changeTime: ChangeTime(st))
     }
 
     /// The file's stamp now; nil if it can't be read (gone, no access).
@@ -112,11 +148,32 @@ public struct DiskStamp: Equatable, Sendable {
     /// 0.5.3 took the link's own date, not its target's, so it could match
     /// a different file's date (⌘S then wrote over that file without
     /// asking) or never match. Such a stamp is unverified: it matches no
-    /// file (size -1), so the first ⌘S asks before writing. Any other
-    /// stamp is kept as it is.
-    public static func restored(_ stamp: DiskStamp, for url: URL, fileManager fm: FileManager = .default) -> DiskStamp {
-        guard stamp.isDateOnly, SafePaths.writeTarget(for: url, fileManager: fm) != url.standardizedFileURL else { return stamp }
-        return DiskStamp(modified: stamp.modified ?? .distantPast, size: -1, identity: nil)
+    /// file (size -1), so the first ⌘S asks before writing.
+    ///
+    /// Any other stamp without a change time (a session saved before
+    /// 0.7.5) is settled by `knownAt`, when the stamp was last known to be
+    /// the file's (`SessionTab.fileKnownAt`). Not touched since: the file's
+    /// change time now is taken over. Touched since, another file or none
+    /// there to look at, or no usable time: `ChangeTime.unknown`. Either one is kept by the
+    /// next session save. An edit made while the older version still ran,
+    /// before `knownAt`, can't be told. Where the change time can't be
+    /// relied on (not APFS) an untouched file's stamp stays as it is: with
+    /// a change time and no digest, every save there would ask.
+    public static func restored(_ stamp: DiskStamp, for url: URL, knownAt: Date? = nil, now: Date = Date(),
+                                trustsChangeTime: Bool? = nil, fileManager fm: FileManager = .default) -> DiskStamp {
+        let target = SafePaths.writeTarget(for: url, fileManager: fm)
+        if stamp.isDateOnly, target != url.standardizedFileURL {
+            return DiskStamp(modified: stamp.modified ?? .distantPast, size: -1, identity: nil)
+        }
+        guard stamp.modified != nil, stamp.changeTime == nil else { return stamp }
+        var s = stamp
+        s.changeTime = .unknown
+        // A time still to come is a clock that was wrong.
+        // Another file (a link pointed elsewhere since) says nothing about this one.
+        guard let knownAt, knownAt <= now, let file = of(url), !changed(known: stamp, current: file),
+              let touched = file.changeTime, touched.date <= knownAt else { return s }
+        s.changeTime = (trustsChangeTime ?? DiskContent.trustsChangeTime(target.path)) ? touched : nil
+        return s
     }
 
     /// Dates round-trip through the session file as Doubles: anything
@@ -134,6 +191,10 @@ public struct DiskStamp: Equatable, Sendable {
     /// before 0.5.4 has neither): another file in its place, by an atomic
     /// replace or a retargeted link, is a change even with the same date
     /// and size.
+    ///
+    /// Fields only: an edit that kept the size and put the date back isn't
+    /// seen here. Anything that decides whether to write over the file
+    /// asks DiskCheck, which also looks at the change time and the bytes.
     public static func changed(known: DiskStamp?, current: DiskStamp?) -> Bool {
         guard let known, let current, let c = current.modified else { return false }
         guard let k = known.modified else { return true }
@@ -162,7 +223,7 @@ public struct DiskStamp: Equatable, Sendable {
         return changed(known: known, current: current) ? .changed : .same
     }
 
-    /// `status` for the file at `url` now.
+    /// `status` for the file at `url` now (fields only, as `changed`).
     public static func status(known: DiskStamp?, at url: URL) -> Status {
         status(known: known, current: of(url), exists: FileManager.default.fileExists(atPath: url.path))
     }

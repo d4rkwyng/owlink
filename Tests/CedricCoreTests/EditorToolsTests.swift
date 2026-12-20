@@ -1474,7 +1474,7 @@ import Testing
     /// neither the size nor the identity, so Follow never saw it, and a later
     /// append was stamped as the whole file with the old text: a save wrote
     /// the old bytes back. The shown bytes' head and tail are checked, and a
-    /// rewrite there resets (a middle edit in a file over ~8 MiB is not seen: astra-471).
+    /// rewrite there resets (a middle edit in a longer file: FollowLongFileTests).
     @Test func anInPlaceSameSizeOverwriteThenAppendIsAReset() throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

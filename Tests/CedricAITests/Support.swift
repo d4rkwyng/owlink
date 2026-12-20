@@ -572,3 +572,61 @@ struct GatedSleepClock: OwlClock {
     }
 }
 
+// MARK: - A late answer that cancellation does not stop (flake-20)
+
+/// A provider that ignores cancellation, as a model that keeps computing does: it answers only after
+/// `answer()`, whether or not its request was cancelled meanwhile.
+final class LateAnswerProvider: OwlHintProvider, @unchecked Sendable {
+    let name = "local:late"
+    private let lock = NSLock()
+    private var _calls = 0
+    private var _answer = false
+    private var _returned = false
+    var calls: Int { lock.withLock { _calls } }
+    /// `hints(for:)` has returned its answer.
+    var returned: Bool { lock.withLock { _returned } }
+    func answer() { lock.withLock { _answer = true } }
+
+    func hints(for context: OwlContext) async -> [OwlHint] {
+        lock.withLock { _calls += 1 }
+        while !lock.withLock({ _answer }) { try? await Task.sleep(nanoseconds: 2_000_000); await Task.yield() }
+        lock.withLock { _returned = true }
+        return [OwlHint(id: "late-\(context.editGeneration)", kind: .tip, title: "t", detail: nil,
+                        range: nil, replacement: nil, source: name)]
+    }
+}
+
+/// A clock whose `sleep` ignores cancellation and returns only after `free()`: it holds the scheduler's
+/// request timer open, so a test can interleave an interruption between the provider's answer and `race`
+/// returning it to `OwlScheduler.finish`.
+final class HeldClock: OwlClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var freed = false
+    private var _sleeps = 0
+    var now: TimeInterval { 1_000 }
+    /// `sleep` calls started.
+    var sleeps: Int { lock.withLock { _sleeps } }
+
+    func sleep(seconds: TimeInterval) async throws {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let resumeNow: Bool = lock.withLock {
+                _sleeps += 1
+                if freed { return true }
+                waiting.append(c)
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+
+    func free() {
+        let all: [CheckedContinuation<Void, Never>] = lock.withLock {
+            freed = true
+            let w = waiting
+            waiting = []
+            return w
+        }
+        for c in all { c.resume() }
+    }
+}

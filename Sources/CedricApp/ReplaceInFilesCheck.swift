@@ -682,16 +682,4 @@ extension DevChecks {
             },
         ]
     }
-
-    /// A Phase 0 menu item: it exists, has its shortcut (if any) and
-    /// validates to disabled until its feature lands (still used by the
-    /// other 0.2.0 stub checks until they are replaced).
-    static func expectScaffold(_ app: AppDelegate, _ action: Selector, _ name: String,
-                               _ key: String = "", _ mods: NSEvent.ModifierFlags = []) {
-        guard let i = menuItem(action: action) else { expect(false, "\(name) is in the menu"); return }
-        let ok = i.keyEquivalent == key && (key.isEmpty || i.keyEquivalentModifierMask == mods)
-        expect(ok, "\(name) is in the menu" + (key.isEmpty ? "" : " as \(MenuShortcuts.name(i))"),
-               "\(MenuShortcuts.name(i)) \(i.keyEquivalent.unicodeScalars.map { $0.value })")
-        expect(!app.validateMenuItem(i), "\(name) is disabled (scaffold)")
-    }
 }
