@@ -236,7 +236,10 @@ public enum OwlChunkedReviewRunner {
             }
             if !complete, skipped.isEmpty || stopped || error != nil {
                 let note: String
-                if let first = completed.first, let last = completed.last {
+                if covered.rangeView.count > 1 {
+                    // A skipped too-long line sits between the parts read: a range would span it (astra-21, astra-817).
+                    note = OwlChunkedReview.partialCountNote(reviewed: covered.count, total: plan.totalLines)
+                } else if let first = completed.first, let last = completed.last {
                     note = OwlChunkedReview.partialNote(first: first.first, last: last.last, total: plan.totalLines)
                 } else {
                     note = String(localized: "No document lines were reviewed.")

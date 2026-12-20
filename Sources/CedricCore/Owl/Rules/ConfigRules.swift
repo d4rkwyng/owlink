@@ -335,6 +335,21 @@ enum ConfigRules {
         return (line, message)
     }
 
+    private static let plistTags: Set<String> = ["plist", "dict", "array", "key", "string", "integer", "real", "true", "false", "data", "date"]
+    private static let commentsAndCDATA = try! NSRegularExpression(pattern: #"<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>"#)
+    private static let openTag = try! NSRegularExpression(pattern: #"<([A-Za-z][A-Za-z0-9_.:-]*)"#)
+
+    /// The first element in `text` that a property list does not have (outside comments and CDATA), or nil.
+    static func unknownPlistTag(in text: String) -> String? {
+        let ns = text as NSString
+        let bare = commentsAndCDATA.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "") as NSString
+        for m in openTag.matches(in: bare as String, range: NSRange(location: 0, length: bare.length)) {
+            let name = bare.substring(with: m.range(at: 1))
+            if !plistTags.contains(name) { return name }
+        }
+        return nil
+    }
+
     static let xmlInvalid = LintRule(xmlInvalidID, wholeDocument: true, applies: { l, name in
         l == "xml" || RulesHintProvider.ext(name) == "svg"
     }) { input in
@@ -352,8 +367,10 @@ enum ConfigRules {
         }
         if plist, let data = t.data(using: .utf8) {
             do { _ = try PropertyListSerialization.propertyList(from: data, format: nil) } catch {
-                return LintFinding(kind: .warning, title: String(localized: "This plist is valid XML but not a valid plist."),
-                                   detail: String(localized: "macOS can’t read it as a property list: a <key> without a value, or a tag a plist doesn’t allow."))
+                // Name the tag when one is not a plist tag (`<number>` for `<integer>`), else the general causes.
+                let detail = unknownPlistTag(in: t).map { String(localized: "macOS can’t read it as a property list: <\($0)> is not a tag a plist allows.") }
+                    ?? String(localized: "macOS can’t read it as a property list: a <key> without a value, or a tag a plist doesn’t allow.")
+                return LintFinding(kind: .warning, title: String(localized: "This plist is valid XML but not a valid plist."), detail: detail)
             }
         }
         return nil
