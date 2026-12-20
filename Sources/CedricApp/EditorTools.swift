@@ -181,9 +181,10 @@ extension AppDelegate: NSMenuDelegate {
         // Keep the results beside the file they lead to.
         if let p = findInFiles, p.isShown { tab.dockSidePanel(p) }
         tab.goToLine(r.line, column: r.column)
-        if let first = r.ranges.first {
+        // The whole match when the result carries it (several lines, or past the snippet).
+        if let length = r.primaryRange?.length ?? r.ranges.first?.length {
             let start = tab.lineIndex.starts[max(0, min(r.line - 1, tab.lineIndex.lineCount - 1))]
-            let range = NSRange(location: start + r.column - 1, length: first.length)
+            let range = NSRange(location: start + r.column - 1, length: length)
             if NSMaxRange(range) <= tab.lineIndex.length {
                 tab.textView.setSelectedRange(range)
                 tab.textView.showFindIndicator(for: range)

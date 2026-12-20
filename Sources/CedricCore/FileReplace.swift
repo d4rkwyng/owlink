@@ -1001,3 +1001,30 @@ public final class ReplaceUndoStore: @unchecked Sendable {
 extension Data {
     var sha256Hex: String { map { String(format: "%02x", $0) }.joined() }
 }
+
+// MARK: - Summary lines
+
+/// The count lines of Replace in Files, one place for the panel's preview
+/// summary and the finished-replace message, so the singular and the plural
+/// are chosen the same way in both.
+public enum ReplaceSummary {
+    /// "N replacements in M files." for the preview.
+    public static func preview(replacements n: Int, files: Int) -> String {
+        switch (n == 1, files == 1) {
+        case (true, true): return String(localized: "1 replacement in 1 file.")
+        case (true, false): return String(localized: "1 replacement in \(files) files.")
+        case (false, true): return String(localized: "\(n) replacements in 1 file.")
+        case (false, false): return String(localized: "\(n) replacements in \(files) files.")
+        }
+    }
+
+    /// "Replaced N matches in M files." once the replace has run.
+    public static func done(matches n: Int, files: Int) -> String {
+        switch (n == 1, files == 1) {
+        case (true, true): return String(localized: "Replaced 1 match in 1 file.")
+        case (true, false): return String(localized: "Replaced 1 match in \(files) files.")
+        case (false, true): return String(localized: "Replaced \(n) matches in 1 file.")
+        case (false, false): return String(localized: "Replaced \(n) matches in \(files) files.")
+        }
+    }
+}
