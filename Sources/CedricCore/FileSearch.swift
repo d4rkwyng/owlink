@@ -55,11 +55,15 @@ public struct FileSearchResult: Sendable, Equatable {
     /// Up to the first 400 nonempty matches on the line, in UTF-16 offsets
     /// into the decoded file (line endings normalized to LF, BOM dropped).
     public var matchRanges: [NSRange] = []
+    /// The whole match `column` points at, in the same offsets as
+    /// `matchRanges`: not cut to the line or to `text`, so a match over
+    /// several lines (or past the 400 units kept) can still be selected whole.
+    public var primaryRange: NSRange?
     /// The file's modification date and size when it was searched.
     public var stamp: DiskStamp?
 
     public init(url: URL, relativePath: String, line: Int, column: Int, text: String, ranges: [NSRange],
-                matchRanges: [NSRange] = [], stamp: DiskStamp? = nil) {
+                matchRanges: [NSRange] = [], primaryRange: NSRange? = nil, stamp: DiskStamp? = nil) {
         self.url = url
         self.relativePath = relativePath
         self.line = line
@@ -67,6 +71,7 @@ public struct FileSearchResult: Sendable, Equatable {
         self.text = text
         self.ranges = ranges
         self.matchRanges = matchRanges
+        self.primaryRange = primaryRange
         self.stamp = stamp
     }
 }
@@ -219,6 +224,17 @@ public final class FileSearch: @unchecked Sendable {
                         if fileRanges.count == Self.previewLength { lineStop.pointee = true }
                     }
                 }
+                // A match over several lines (or past the snippet) is not found again
+                // inside this one line: keep the match found, its part on the line to highlight.
+                if !fileRanges.contains(where: { $0.location == r.location }) {
+                    fileRanges.append(r)
+                    fileRanges.sort { $0.location < $1.location }
+                    let onLine = min(NSMaxRange(r), NSMaxRange(content)) - r.location
+                    if onLine > 0 {
+                        ranges.append(NSRange(location: r.location - content.location, length: onLine))
+                        ranges.sort { $0.location < $1.location }
+                    }
+                }
                 var lineText = text.substring(with: content)
                 var shift = 0
                 let lineLen = (lineText as NSString).length
@@ -232,7 +248,7 @@ public final class FileSearch: @unchecked Sendable {
                     }
                 }
                 found(FileSearchResult(url: url, relativePath: rel, line: line + 1, column: r.location - content.location + 1,
-                                       text: lineText, ranges: ranges, matchRanges: fileRanges,
+                                       text: lineText, ranges: ranges, matchRanges: fileRanges, primaryRange: r,
                                        stamp: DiskStamp(modified: modified, size: size)))
                 summary.results += 1
                 if summary.results >= self.options.maxResults { summary.truncated = true; stop = true; flag.pointee = true }

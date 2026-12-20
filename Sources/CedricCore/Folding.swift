@@ -154,7 +154,10 @@ public final class FoldScanner {
         case .sections:
             let n = index.lineCount
             let sections = (0..<n).filter(isSection)
-            for l in sections { if let r = sectionRegion(l, sections: sections), r.last > l { out.append(r) } }
+            for i in sections.indices {
+                let line = sections[i]
+                if let r = sectionRegion(line, sections: sections[(i + 1)...]), r.last > line { out.append(r) }
+            }
         case .headings: out = allHeadingRegions()
         }
         out.sort { $0.header < $1.header }
@@ -427,19 +430,23 @@ public final class FoldScanner {
         return l
     }
 
-    private func sectionRegion(_ line: Int, sections: [Int]?) -> FoldRegion? {
+    // Restore must reach the boundary before trimming blank lines. Only EOF
+    // can be reached exactly at the exclusive scan stop.
+    private func boundedRegion(header: Int, before next: Int) -> FoldRegion? {
+        let stop = min(index.lineCount, header + 1 + Self.scanLimit)
+        if next >= stop, stop < index.lineCount { return nil }
+        return FoldRegion(header: header, last: lastNonBlank(from: next - 1, above: header))
+    }
+
+    private func sectionRegion(_ line: Int, sections following: ArraySlice<Int>?) -> FoldRegion? {
         guard isSection(line) else { return nil }
-        var next = index.lineCount
-        if let sections, let k = sections.firstIndex(where: { $0 > line }) {
-            next = sections[k]
-        } else if sections == nil {
-            let stop = min(index.lineCount, line + 1 + Self.scanLimit)
-            var m = line + 1
-            while m < stop, !isSection(m) { m += 1 }
-            if m == stop, stop < index.lineCount { return nil }
-            next = m
+        if let following {
+            return boundedRegion(header: line, before: following.first ?? index.lineCount)
         }
-        return FoldRegion(header: line, last: lastNonBlank(from: next - 1, above: line))
+        let stop = min(index.lineCount, line + 1 + Self.scanLimit)
+        var m = line + 1
+        while m < stop, !isSection(m) { m += 1 }
+        return boundedRegion(header: line, before: m)
     }
 
     // MARK: Markdown headings
@@ -478,8 +485,7 @@ public final class FoldScanner {
         var stack: [(line: Int, level: Int)] = []
         func close(before next: Int) {
             let top = stack.removeLast()
-            let last = lastNonBlank(from: next - 1, above: top.line)
-            if last > top.line { out.append(FoldRegion(header: top.line, last: last)) }
+            if let r = boundedRegion(header: top.line, before: next), r.last > top.line { out.append(r) }
         }
         for l in 0..<index.lineCount {
             scanSteps += 1
