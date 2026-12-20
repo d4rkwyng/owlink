@@ -23,7 +23,9 @@ import Testing
         let gate = PoolAccessGate()
         let log = Log()
         try? await gate.acquire(exclusive: true)
+        // Queue the shared user first, then the exclusive one, so FIFO order is fixed.
         let user = Task { try await gate.with(exclusive: false) { await log.add("shared ran") } }
+        await Self.until("the shared user queued behind the exclusive holder") { await gate.waiting == 1 }
         let counter = Task { try await gate.with(exclusive: true) { await log.add("exclusive ran") } }
         await Self.until("both queued behind the exclusive holder") { await gate.waiting == 2 }
         let events = await log.events

@@ -529,10 +529,10 @@ public struct GitProbe: Sendable {
             } else {
                 return nil
             }
-        } else if let l = GitRunner.run(["ls-files", "-z", "--", name], cwd: dir), l.status == 0, !l.output.isEmpty {
+        } else if let l = GitRunner.run(["--literal-pathspecs", "ls-files", "-z", "--", name], cwd: dir), l.status == 0, !l.output.isEmpty {
             // Staged, not yet committed: every line is new.
             p.base = Data()
-        } else if let i = GitRunner.run(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--", name], cwd: dir),
+        } else if let i = GitRunner.run(["--literal-pathspecs", "ls-files", "-z", "-o", "-i", "--exclude-standard", "--", name], cwd: dir),
                   i.status == 0, !i.output.isEmpty {
             p.status.ignored = true
         } else {
