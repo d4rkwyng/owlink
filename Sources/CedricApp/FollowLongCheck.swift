@@ -97,8 +97,8 @@ extension DevChecks {
         var tab: EditorWindowController!
         // A link pointed at a big file and back while that one is read, with
         // Follow on and off in between (the same stamp as before).
-        let near = write("link-a.txt", "the first file\n"), far = write("link-b.txt", String(repeating: "other\n", count: 1 << 20))
-        let link = dir.appendingPathComponent("link.txt")
+        let near = write("follow-link-a.txt", "the first file\n"), far = write("follow-link-b.txt", String(repeating: "other\n", count: 1 << 20))
+        let link = dir.appendingPathComponent("follow-link.txt")
         func point(at target: URL) {
             try? FileManager.default.removeItem(at: link)
             try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
@@ -131,13 +131,21 @@ extension DevChecks {
                 _ = chmod(url.path, 0)
                 expect(!tab.reloadFromDisk(), "failed reload: the file can't be read")
                 _ = chmod(url.path, 0o644)
+                expect(!tab.doc.isDirty && tab.doc.reloadFailed && tab.text.hasPrefix("X123"), "failed reload: the old text is on screen in a clean tab")
                 if let w = tab.window, let sheet = w.attachedSheet { w.endSheet(sheet) }
-                expect(!tab.doc.isDirty && tab.text.hasPrefix("X123"), "failed reload: the old text is on screen in a clean tab")
+            },
+            // The ask needs the error's sheet gone: until it is, ⌘S only beeps.
+            waitFor("failed reload: the error is dismissed", 15) { tab.window?.attachedSheet == nil && tab.catchUpReads == 0 },
+            sync {
+                // The file can be read again, so a look since may have reloaded it: the same state once more.
+                editKeepingDate(url, at: 0, "W")
+                tab.doc.reloadFailed = true
+                expect(!tab.doc.isDirty && !tab.text.hasPrefix("W"), "failed reload: an older text than the file's, clean")
                 expect(!tab.save() && tab.offMainCheck != nil, "failed reload: ⌘S checks the file")
             },
             waitFor("failed reload: …and asks", 15) { tab.offMainCheck == nil && tab.window?.attachedSheet != nil },
             sync {
-                expect(disk(url).hasPrefix("Y123"), "failed reload: nothing was written", String(disk(url).prefix(10)))
+                expect(disk(url).hasPrefix("W123"), "failed reload: nothing was written", String(disk(url).prefix(10)))
                 sheetButton(tab, "Cancel")?.performClick(nil)
                 // Keep Mine, and another program writes while it is read.
                 tab.keepMineOverDisk()
