@@ -447,7 +447,7 @@ extension EditorWindowController {
         // (the writer still busy) is left for the first append, which
         // starts from `used`. Not text: the tab, its edits and its stamp
         // stay as they were and Follow doesn't start.
-        guard let (d, used) = FileTail.decodeWhole(data, as: doc.encoding) else {
+        guard let (d, used, shownBytes) = FileTail.decodeShown(data, as: doc.encoding) else {
             showError(EditorDocument.LoadError.notText(url))
             return
         }
@@ -456,7 +456,9 @@ extension EditorWindowController {
         doc.markSaved()
         // Stamped as the bytes shown, not the whole file: a half character
         // left for the first append isn't in this tab's text.
-        doc.noteDisk(stamp.showing(UInt64(used)))
+        var shownStamp = stamp.showing(UInt64(used))
+        shownStamp.digest = shownBytes.digest
+        doc.noteDisk(shownStamp)
         updateTitle()
         setEditable(false)
         // setText dropped the cards proposed against the editable buffer;
@@ -470,7 +472,7 @@ extension EditorWindowController {
         // The bytes left out (a held CR, half a character) are read: a
         // file cut below them is a reset.
         let t = FileTail(url: url, encoding: doc.encoding, offset: UInt64(used), held: UInt64(data.count - used),
-                         startedFrom: stamp,
+                         startedFrom: stamp, started: shownBytes,
                          lineEnding: d.lineEnding) { (e: FileTail.Event, shown: FileTail.Shown) in
             MainActor.assumeIsolated { me.value?.tailEvent(e, shown: shown) }
         }
