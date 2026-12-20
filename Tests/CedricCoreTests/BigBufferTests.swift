@@ -44,10 +44,10 @@ import Testing
         /// not a crash. nil: not mapped.
         func byte(at address: UnsafeMutableRawPointer) -> UInt8? {
             var value: UInt8 = 0
-            var got: mach_vm_size_t = 0
+            var got: vm_size_t = 0
             let kr = withUnsafeMutablePointer(to: &value) {
-                mach_vm_read_overwrite(mach_task_self_, mach_vm_address_t(UInt(bitPattern: address)), 1,
-                                       mach_vm_address_t(UInt(bitPattern: $0)), &got)
+                vm_read_overwrite(mach_task_self_, vm_address_t(UInt(bitPattern: address)), 1,
+                                  vm_address_t(UInt(bitPattern: $0)), &got)
             }
             return kr == KERN_SUCCESS && got == 1 ? value : nil
         }
