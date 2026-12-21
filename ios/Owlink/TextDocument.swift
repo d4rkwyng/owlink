@@ -18,12 +18,13 @@ final class TextDocument: UIDocument {
     }
 
     enum OpenError: LocalizedError {
-        case binary, undecodable, utf32, unencodable(TextEncoding)
+        case binary, undecodable, utf32, directory, unencodable(TextEncoding)
         var errorDescription: String? {
             switch self {
             case .binary: return String(localized: "This file looks like a binary file, not text.")
             case .undecodable: return String(localized: "Owlink couldn’t read this file as text.")
             case .utf32: return String(localized: "This file isn’t text Owlink can edit (UTF-32). It was left unchanged.")
+            case .directory: return String(localized: "This item is a folder or package, not a text file. It was left unchanged.")
             case .unencodable(let e): return String(localized: "Some characters can’t be saved as \(e.displayName). Choose UTF-8 in the document menu.")
             }
         }
@@ -260,7 +261,18 @@ final class TextDocument: UIDocument {
 
     override func load(fromContents contents: Any, ofType typeName: String?) throws {
         let data: Data
-        if let d = contents as? Data { data = d } else if let w = contents as? FileWrapper, let d = w.regularFileContents { data = d } else { data = Data() }
+        if let d = contents as? Data {
+            data = d
+        } else if let w = contents as? FileWrapper {
+            // A directory/package wrapper (e.g. an AppleScript .scptd bundle) is not a regular file;
+            // reading regularFileContents on a non-regular FileWrapper raises NSInternalInconsistencyException (astra-420).
+            guard w.isRegularFile, let d = w.regularFileContents else {
+                throw w.isDirectory ? OpenError.directory : OpenError.undecodable
+            }
+            data = d
+        } else {
+            throw OpenError.undecodable
+        }
         // UTF-32 is refused, never read as UTF-16 (TextCodec.hasUTF32BOM): say so, and nothing is written.
         if TextCodec.hasUTF32BOM(data) { throw OpenError.utf32 }
         guard let decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
