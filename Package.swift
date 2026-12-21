@@ -8,7 +8,7 @@ let checks: [SwiftSetting] = [.define("CEDRIC_CHECKS", .when(configuration: .deb
 let package = Package(
     name: "cedric",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS("26.0")],
     products: [
         .library(name: "CedricCore", targets: ["CedricCore"]),
         .library(name: "CedricAI", targets: ["CedricAI"]),

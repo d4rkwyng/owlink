@@ -8,7 +8,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
 | Version | 0.7.3 (26), set in `ios/Scripts/gen-xcodeproj.py` (`VERSION`, `BUILD`) |
-| Devices | iPhone and iPad (universal), iOS 17 or later |
+| Devices | iPhone and iPad (universal), iOS 26 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
 The project file is generated: edit `ios/Scripts/gen-xcodeproj.py` and run

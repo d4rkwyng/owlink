@@ -9,9 +9,11 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update (0.7.4).
 
 ### Changed
+- iOS: minimum is now iOS 26 (the oldest iOS we can test; iOS 17 and 18 simulators are no longer offered by Xcode 27).
 - Copy as Rich Text no longer carries code-block colours (privacy: only plain formatting is copied).
 
 ### Fixed
+- iPhone and iPad: closing the file viewer while Quick Look was still appearing no longer crashes on iOS 26. The viewer now lets Quick Look finish and go first, then closes.
 - **On the Mac, saving no longer overwrites another program's edit that kept the file's size and put its date back** (`touch -r`, `rsync -t --inplace`, some restores). Owlink compared the date, the size and which file it is, all of which such an edit leaves alone. It now also looks at the file's change time, which no program can set back, and when only that moved it compares the file's bytes with what the tab last read or saved: different bytes ask, as for any other change. A Finder tag, a permission change, a rename and back, or Owlink's own save moves the change time too, but the bytes are the same, so nothing asks. Replace in Files does the same for a file edited while the originals are being backed up. A file of 4 MB or more is compared in the background, with a progress bar and Cancel when it takes a while; what you type meanwhile is saved too. So is a file iCloud has removed from this Mac, whatever its size, since comparing it downloads it.
 - **On the Mac, unsaved text that came back from a version before 0.7.5 could overwrite an edit another program made to the file since**, if that edit kept the size and the date. If the file was touched after that version last saved its session, the first save now asks.
 - **On the Mac, Undo of Replace in Files could write over an edit in a folder that was moved while it ran.** It now checks the file it is about to replace, not only the one at the old path.

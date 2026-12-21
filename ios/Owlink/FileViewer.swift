@@ -137,6 +137,20 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     func close() {
         recognition.cancel()
         pdfViewer?.cancelSearch()
+        // iOS 26: Quick Look can still be presenting when the viewer is
+        // closed (its presentation runs past the first moments on screen).
+        // Dismissing the viewer then tears Quick Look down mid-transition,
+        // and Quick Look aborts ("Trying to dismiss the presentation
+        // controller while transitioning already", then an assertion in
+        // _morphPreviewFromCurrentState). Let Quick Look go first, then
+        // close the viewer.
+        if let ql = presentedQuickLook, ql.presentingViewController != nil {
+            ql.dismiss(animated: false) { [weak self, scope] in
+                guard let self else { scope.stop(); return }
+                self.dismiss(animated: true) { [scope] in scope.stop() }
+            }
+            return
+        }
         dismiss(animated: true) { [scope] in scope.stop() }
     }
 

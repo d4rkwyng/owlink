@@ -14,7 +14,7 @@ TEAM = 'V868MD2SHX'
 BUNDLE_ID = 'app.owlink.ios'
 VERSION = '0.7.3'
 BUILD = '26'
-IOS = '17.0'
+IOS = '26.0'
 
 def oid(name):
     return hashlib.md5(name.encode()).hexdigest()[:24].upper()
@@ -220,7 +220,7 @@ app = {
     'SUPPORTS_MACCATALYST': 'NO', 'SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD': 'NO', 'SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD': 'NO',
 }
 unit = {'PRODUCT_NAME': '$(TARGET_NAME)', 'GENERATE_INFOPLIST_FILE': 'YES', 'BUNDLE_LOADER': '', 'TEST_HOST': '',
-        'SWIFT_VERSION': '6.0', 'IPHONEOS_DEPLOYMENT_TARGET': '18.0'}
+        'SWIFT_VERSION': '6.0', 'IPHONEOS_DEPLOYMENT_TARGET': '26.0'}
 uitest = {'PRODUCT_NAME': '$(TARGET_NAME)', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'Owlink',
           'PRODUCT_BUNDLE_IDENTIFIER': BUNDLE_ID + '.uitests'}
 
