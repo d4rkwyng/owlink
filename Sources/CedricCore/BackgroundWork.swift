@@ -213,10 +213,19 @@ public enum FileCompare {
                                            completionQueue: DispatchQueue = .main,
                                            completion: @escaping @Sendable (Outcome) -> Void) -> Job {
         let job = Job()
-        DispatchQueue.global(qos: .userInitiated).async {
+        // One dedicated thread per compare, not the shared GCD pool (flake-25 / flake-31) and not a capped pool:
+        // `read` can hang on a dead mount and cancel cannot unblock it, so a cap would let a few hung compares
+        // stall every later one. Compares are started one at a time by a user action (File > Compare With >
+        // Choose File), so the number of threads is bounded by use. The thread ends when the compare does.
+        let t = Thread {
+            if job.isCancelled { return }
             let o = prepare(leftText: leftText, read: read, isCancelled: { job.isCancelled })
             completionQueue.async { if !job.isCancelled { completion(o) } }
         }
+        t.name = "owlink.compare.work"
+        t.qualityOfService = .userInitiated
+        t.stackSize = 512 * 1024
+        t.start()
         return job
     }
 }

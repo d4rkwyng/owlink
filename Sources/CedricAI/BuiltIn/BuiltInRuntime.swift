@@ -221,11 +221,6 @@ public actor BuiltInModelHost {
     /// A load the watchdog gave up on is still running.
     public var hasStuckLoad: Bool { stuck != nil }
 
-    public func setIdleTimeout(_ seconds: TimeInterval) {
-        idleTimeout = seconds
-        armIdleTimer()
-    }
-
     public func generate(modelAt path: URL, _ request: GenerationRequest,
                          onText: (@Sendable (String) -> Void)? = nil) async throws -> GenerationResult {
         active += 1

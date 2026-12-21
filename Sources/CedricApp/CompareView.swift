@@ -114,6 +114,8 @@ final class DiffView: NSView {
     let font = Settings.shared.font
     let lineHeight: CGFloat
     let numberWidth: CGFloat
+    private var lastJump: (block: Int, top: Int)?
+    private var topRow: Int { Int(visibleRect.minY / lineHeight) }
 
     init(left: [String], right: [String], rows: [LineDiff.Row], palette: EditorPalette) {
         self.left = left
@@ -138,16 +140,12 @@ final class DiffView: NSView {
     }
 
     func jumpToDifference(forward: Bool) {
-        let top = Int(visibleRect.minY / lineHeight)
-        let idx: Int?
-        if forward {
-            // The start of the next block of differences below the top row.
-            idx = rows.indices.first { $0 > top && rows[$0].kind != .same && rows[$0 - 1].kind == .same }
-        } else {
-            idx = rows.indices.last { $0 < top && rows[$0].kind != .same && ($0 == 0 || rows[$0 - 1].kind == .same) }
+        guard let i = LineDiff.adjacentBlock(in: rows, top: topRow, lastJump: lastJump, forward: forward) else {
+            NSSound.beep()
+            return
         }
-        guard let i = idx else { NSSound.beep(); return }
         scroll(NSPoint(x: 0, y: max(0, CGFloat(i) * lineHeight - 3 * lineHeight)))
+        lastJump = (i, topRow)
     }
 
     override func draw(_ dirtyRect: NSRect) {
