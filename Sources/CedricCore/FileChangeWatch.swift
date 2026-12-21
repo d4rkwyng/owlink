@@ -197,7 +197,9 @@ public final class FileChangeWatch {
         // can block.
         if let known = knownStamp?() {
             var st = Darwin.stat()
-            if fstat(fd, &st) == 0, DiskStamp.changed(known: known, current: DiskStamp(st)) { schedule() }
+            // Another change time alone too: the callback compares the bytes (DiskCheck).
+            if fstat(fd, &st) == 0, DiskStamp.changed(known: known, current: DiskStamp(st))
+                || known.changeTime.map({ $0 != DiskStamp.ChangeTime(st) }) == true { schedule() }
         }
     }
 

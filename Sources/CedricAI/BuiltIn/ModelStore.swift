@@ -122,8 +122,40 @@ public struct ModelStore: Sendable {
         }
     }
 
+    /// An older build left this folder at 0755 and its weights, marker and
+    /// load-check at 0644. Best effort: the folder becomes 0700, and each
+    /// regular file directly inside it whose name ends in `.gguf`,
+    /// `.verified` or `.loadcheck` and that has a group or other permission
+    /// bit becomes 0600. A missing folder stays missing. Never throws,
+    /// deletes, or follows a symbolic link.
+    func tightenExisting() {
+        var st = stat()
+        let path = directory.path
+        // make() creates a missing folder. Only an existing real directory
+        // (lstat, so not a symbolic link) is tightened.
+        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return }
+        try? PrivateDirectory.make(directory)
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: path) else { return }
+        for name in names {
+            let modelFile = name.hasSuffix(".gguf") || name.hasSuffix(".verified")
+                || name.hasSuffix(".loadcheck")
+            guard modelFile else { continue }
+            let child = directory.appendingPathComponent(name).path
+            var file = stat()
+            guard lstat(child, &file) == 0, file.st_mode & S_IFMT == S_IFREG else { continue }
+            // Any group or other bit. chmod on an owner-only file would move
+            // ctime and throw away the load-check stamp.
+            guard file.st_mode & 0o077 != 0 else { continue }
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: child)
+        }
+    }
+
     func prepare() throws {
         try PrivateDirectory.make(partialDirectory)
+        // An older version left Models at 0755. Tighten this folder the same
+        // way as the partial folder: this user's real directory, never a symlink.
+        try PrivateDirectory.make(directory)
         #if os(iOS)
         // iOS: gigabytes of re-downloadable weights stay out of iCloud backups.
         PrivateDirectory.excludeFromBackup(directory)
@@ -136,7 +168,11 @@ public struct ModelStore: Sendable {
         let dest = fileURL(for: model)
         if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
         try fm.moveItem(at: partial, to: dest)
+        // The move keeps the partial's mode (0644 from an older download).
+        // A chmod that fails leaves the file in place; the install still stands.
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
         try model.sha256.write(to: markerURL(for: model), atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: markerURL(for: model).path)
         // Models are re-downloadable; keep them out of Time Machine.
         var url = dest
         var values = URLResourceValues()

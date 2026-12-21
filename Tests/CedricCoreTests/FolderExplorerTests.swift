@@ -319,7 +319,7 @@ private func model(_ paths: [String]) -> FolderNode {
     /// is 40x, which a quadratic one (100x) still fails. The base is big enough
     /// to time reliably (a 2,000-event base took 9 ms, so one lucky quiet run
     /// against a loaded large run read 87x, flake-15) and floored at 10 ms.
-    @Test func aBurstOfThousandsCoalescesLinearly() {
+    @Test(.offPool) func aBurstOfThousandsCoalescesLinearly() {
         let small = timeCoalesce(10_000)
         let large = timeCoalesce(100_000)
         #expect(small.out.count == 500)

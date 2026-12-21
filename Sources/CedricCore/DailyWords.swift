@@ -5,9 +5,10 @@ import Foundation
 /// The count is the net of word-count changes since each document was last
 /// noted. It never goes below zero: deleting more than was written today
 /// stops at zero, and that debt does not carry forward. A new local day
-/// (`yyyy-MM-dd` in the calendar you pass, so midnight is local midnight)
-/// starts again at zero. Opening a document does not count the words
-/// already in it; the first note only records a baseline.
+/// (`yyyy-MM-dd`, Gregorian, in the time zone of the calendar you pass,
+/// so midnight is local midnight) starts again at zero. Opening a document
+/// does not count the words already in it; the first note only records a
+/// baseline.
 public struct DailyWords: Equatable, Sendable {
     public var day: String
     /// Net words added on `day`. Never negative.
@@ -18,9 +19,13 @@ public struct DailyWords: Equatable, Sendable {
         self.words = max(0, words)
     }
 
-    /// `yyyy-MM-dd` for `date` in `calendar` (that calendar's time zone).
+    /// Gregorian `yyyy-MM-dd` for `date` in `calendar`'s time zone.
+    /// The identifier is ignored, so a Buddhist, Japanese, or Hebrew
+    /// calendar does not store the same local day under another year.
     public static func dayString(for date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        var g = Calendar(identifier: .gregorian)
+        g.timeZone = calendar.timeZone
+        let c = g.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 

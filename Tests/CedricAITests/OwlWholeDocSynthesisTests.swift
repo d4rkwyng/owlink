@@ -6,7 +6,7 @@ import CedricCore
 /// Whole-document asks as map-reduce (0.5.3): every line read in parts,
 /// one combined answer first, the parts' notes kept below; Summarise on
 /// the same path; citations kept to the lines each call was given.
-@Suite struct OwlWholeDocSynthesisTests {
+@Suite(.offPool) struct OwlWholeDocSynthesisTests {
     /// Records every call. Part calls answer with `partReply` (given the
     /// part's lines); a combine call (final or group merge) with `reduceReply`.
     final class Recorder: OwlChatEngine, @unchecked Sendable {

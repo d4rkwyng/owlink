@@ -50,6 +50,8 @@ public final class LocalAIOwlBridge {
     private let serverConsent: @Sendable (LocalAISettings) -> Bool
     private let resolveEngine: EngineResolver
     private let clock: any OwlClock
+    /// Wall-clock time for the "Last checked … ago" line: stamps each check and ages it. A test pins it.
+    private let wallClock: @Sendable () -> Date
     private let power: any PowerSource
     private var applyToken = 0
     private var appActive = true
@@ -62,6 +64,7 @@ public final class LocalAIOwlBridge {
 
     public init(registry: OwlProviderRegistry, automaticSend: AutomaticSend,
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
+                wallClock: @escaping @Sendable () -> Date = { Date() },
                 engine: @escaping EngineResolver = { AIEngines.engine(for: $0) },
                 makeProvider: @escaping ProviderFactory = { await LocalAIOwl.makeProvider(settings: $0) },
                 serverConsent: @escaping @Sendable (LocalAISettings) -> Bool = { _ in false }) {
@@ -70,6 +73,7 @@ public final class LocalAIOwlBridge {
         self.resolveEngine = engine
         self.clock = clock
         self.power = power
+        self.wallClock = wallClock
         self.makeProvider = makeProvider
         self.serverConsent = serverConsent
     }
@@ -249,7 +253,7 @@ public final class LocalAIOwlBridge {
 
     private func recordCheck(_ outcome: OwlScheduler.Outcome, token: Int) {
         guard token == applyToken, scheduler != nil, outcome != .cancelled else { return }
-        lastCheck = (Date(), outcome)
+        lastCheck = (wallClock(), outcome)
         onCheck?()
     }
 
@@ -257,7 +261,7 @@ public final class LocalAIOwlBridge {
     /// ago · Apple Intelligence · no suggestions"; nil while the AI is off.
     /// `autoReviewCapped`: about a document over the auto-review cap, which
     /// is only checked when asked, whatever the automatic setting.
-    public func statusLine(now: Date = Date(), autoReviewCapped: Bool = false) -> String? {
+    public func statusLine(now: Date? = nil, autoReviewCapped: Bool = false) -> String? {
         guard let engine = engineTitle, scheduler != nil else { return nil }
         if paused { return "\(engine) · paused" }
         if settings.enabled, settings.automaticChecks, settings.backend.usesServer, !consentOK {
@@ -270,7 +274,7 @@ public final class LocalAIOwlBridge {
         guard let last = lastCheck else {
             return isAutomatic && !autoReviewCapped ? "\(engine) · waiting for a pause in typing" : "\(engine) · checks only when you ask"
         }
-        return Self.statusLine(engine: engine, outcome: last.outcome, age: now.timeIntervalSince(last.date))
+        return Self.statusLine(engine: engine, outcome: last.outcome, age: (now ?? wallClock()).timeIntervalSince(last.date))
     }
 
     nonisolated public static func statusLine(engine: String, outcome: OwlScheduler.Outcome, age: TimeInterval) -> String {

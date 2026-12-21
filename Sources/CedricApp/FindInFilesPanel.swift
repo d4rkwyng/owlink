@@ -467,7 +467,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let plan else { return }
         let files = nodes.filter { $0.kind == .file && $0.children.contains(where: \.checked) }.count
         let n = checkedCount
-        var s = n == 1 ? String(localized: "1 replacement in \(files) file.") : String(localized: "\(n) replacements in \(files) files.")
+        var s = ReplaceSummary.preview(replacements: n, files: files)
         if n != plan.replacementCount { s += " " + String(localized: "(\(plan.replacementCount - n) unchecked)") }
         var skipped: [String] = []
         func count(_ r: ReplaceSkip) -> Int { skippedFiles.filter { $0.reason == r }.count }

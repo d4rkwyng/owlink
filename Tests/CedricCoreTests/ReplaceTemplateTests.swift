@@ -100,6 +100,50 @@ import Testing
         #expect(m.range(at: 1) == NSRange(location: 0, length: 3))
     }
 
+    /// astra-09: single Replace re-checks the selection in its place in the whole text, so a lookbehind sees
+    /// the text before the selection (`.anchored` with `.withTransparentBounds`, Find.swift:59).
+    @Test func rifSingleReplaceSeesALookbehindBeforeTheSelection() throws {
+        let re = try rx("(?<=a)b")
+        let text = "ab cb" as NSString
+        #expect(FindEngine.match(re, in: text, exactly: NSRange(location: 1, length: 1))?.range == NSRange(location: 1, length: 1))
+        #expect(FindEngine.match(re, in: text, exactly: NSRange(location: 4, length: 1)) == nil, "the b after c is not a match")
+    }
+
+    /// astra-09: `^` is decided by the whole text, not the selection's edge: a selection mid-line is not a `^` match.
+    @Test func rifSingleReplaceHonoursACaretAnchorInTheWholeText() throws {
+        let re = try rx("^a")
+        let text = "ab\nxa\na" as NSString
+        #expect(FindEngine.match(re, in: text, exactly: NSRange(location: 0, length: 1))?.range == NSRange(location: 0, length: 1))
+        #expect(FindEngine.match(re, in: text, exactly: NSRange(location: 4, length: 1)) == nil, "a mid-line `a` is not at a line start")
+        #expect(FindEngine.match(re, in: text, exactly: NSRange(location: 6, length: 1))?.range == NSRange(location: 6, length: 1))
+    }
+
+    /// astra-09: Replace All with a lookbehind and with `^` (anchorsMatchLines) replaces only the real matches.
+    @Test func rifReplaceAllHonoursALookbehindAndALineStartAnchor() throws {
+        #expect(try run("ab cb ab", "(?<=a)b", "X") == "aX cb aX")
+        #expect(try run("ab\nxa\na", "^a", "Y") == "Yb\nxa\nY")
+    }
+
+    // MARK: Go to Line column (astra-118)
+
+    /// GUARD (pins today's behaviour): Go to Line's column is a UTF-16 offset in the line, as the editor computes it
+    /// (`contentRange(ofLine:)` plus `OneBased.index(column, count: length + 1)`, EditorWindowController.swift:1937-1939):
+    /// 1:3 lands after a leading emoji (2 units); 1:2 is the offset between its surrogates (not snapped). Mirrors
+    /// the call in CedricApp, which SwiftPM cannot reach.
+    @Test func goToLineColumnIsAUTF16OffsetInTheLine() {
+        let text = "x\n\u{1F600}abc\nlast" as NSString
+        let idx = LineIndex(text)
+        func loc(_ line: Int, _ col: Int) -> Int {
+            let r = idx.contentRange(ofLine: OneBased.index(line, count: idx.lineCount))
+            return r.location + OneBased.index(col, count: r.length + 1)
+        }
+        #expect(loc(2, 1) == 2)
+        #expect(loc(2, 2) == 3, "between the emoji's surrogates")
+        #expect(loc(2, 3) == 4, "after the emoji")
+        #expect(loc(2, 4) == 5)
+        #expect(loc(2, 99) == 7, "past the end clamps to the line end")
+    }
+
     @Test func rifGroupOneStillInsertsGroupOne() throws {
         #expect(try run("ab cd", "(\\w)(\\w)", "$2$1") == "ba dc")
         #expect(try run("ab", "(a)b", "[$0|$1]") == "[ab|a]")

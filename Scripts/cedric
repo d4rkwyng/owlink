@@ -19,7 +19,55 @@ set -euo pipefail
 
 # The app this script lives in ("Owlink.app"), else CEDRIC_APP (a name or
 # path), else whichever copy Launch Services knows by the bundle id.
-here=$(cd "$(dirname "$(readlink "$0" 2>/dev/null || echo "$0")")" && pwd)
+# Walk the links inside this subshell. CDPATH must not redirect cd or
+# write a path into the result.
+here=$(
+    unset CDPATH
+    _p=$0
+    _seen=.
+    _hops=0
+    while :; do
+        # Consume directory components without passing names through command
+        # substitution, which strips trailing newlines. Keep a symlinked
+        # Resources spelled as such, but follow directory links before "..".
+        case "$_p" in
+            (/*) cd -- / || exit 0 ;;
+        esac
+        while [[ $_p == */* ]]; do
+            _part=${_p%%/*}
+            _p=${_p#*/}
+            case "$_part" in
+                (''|.) continue ;;
+                (..) cd -P -- .. ;;
+                (*) cd -- "./$_part" ;;
+            esac 2>/dev/null || exit 0
+        done
+        [ -n "$_p" ] || exit 0
+
+        # Remember the last bundle on the chain, preferring its logical
+        # spelling. Start the next relative target in the physical directory
+        # of this link. If we lose track of the directory, let the caller
+        # fall back instead of reporting an earlier bundle.
+        _logical=$PWD
+        cd -P -- . 2>/dev/null || exit 0
+        [ "$_logical" -ef . ] && [ "$PWD" -ef . ] || exit 0
+        if [[ $_logical == *.app/Contents/Resources ]]; then
+            _seen=$_logical
+        elif [[ $PWD == *.app/Contents/Resources ]]; then
+            _seen=$PWD
+        fi
+
+        # Stop after 40 hops, past macOS's 32-link limit. readlink -n and
+        # the sentinel preserve trailing newlines in the target. Fall back
+        # if we cannot read a link that might lead to a different bundle.
+        [ -L "./$_p" ] || break
+        _hops=$((_hops + 1))
+        [ "$_hops" -le 40 ] || break
+        _t=$(readlink -n "./$_p" 2>/dev/null && echo x) || exit 0
+        _p=${_t%x}
+    done
+    printf '%s\n' "$_seen"
+)
 case "$here" in
     *.app/Contents/Resources) TARGET=(-a "${here%/Contents/Resources}") ;;
     *) if [ -n "${CEDRIC_APP:-}" ]; then TARGET=(-a "$CEDRIC_APP"); else TARGET=(-b net.mindtricks.cedric); fi ;;

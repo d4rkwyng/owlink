@@ -8,7 +8,7 @@ import Testing
 /// work on its own bounded pool (4 slots). Every blocked wait here has a ~10 s
 /// timeout and every blocker is released in teardown, so a deadlock fails
 /// instead of hanging.
-@Suite(.serialized) struct BoundedReadPoolTests {
+@Suite(.serialized, .offPool, .poolExclusive) struct BoundedReadPoolTests {
     static let slots = 4
 
     final class Box<T>: @unchecked Sendable {
@@ -113,6 +113,99 @@ import Testing
         Waits.signal(done, "a new read was delivered after the blockers released")
         #expect(out.value == Data("ok".utf8))
     }
+
+    /// flake-31 review: a read cancelled before start() does nothing and is not kept alive by the
+    /// timer or the queued job.
+    @Test func cancelBeforeStartRunsNothingAndLeaksNothing_FIX31() throws {
+        let ran = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let outcome = Box("none")
+        weak var weakRead: BoundedRead<Int>?
+        do {
+            let read = BoundedRead<Int>(timeout: 30, completionQueue: DispatchQueue(label: "pool-cancel-first"),
+                                        work: { ran.signal(); return 1 },
+                                        completion: { o in if case .cancelled = o { outcome.value = "cancelled" }; done.signal() })
+            weakRead = read
+            read.cancel()
+            read.start()
+        }
+        Waits.signal(done, "the cancelled read completed")
+        #expect(outcome.value == "cancelled")
+        #expect(ran.wait(timeout: .now() + 0.3) == .timedOut, "a cancelled read ran its work")
+        Waits.poll("the cancelled read was released", timeout: 3, observed: { "alive=\(weakRead != nil)" }) { weakRead == nil }
+        #expect(weakRead == nil, "a read cancelled before start is still retained")
+    }
+
+    #if DEBUG
+    /// Live threads in this process named like a BoundedRead worker (mach task_threads plus the pthread name),
+    /// independent of the pool's own counter and unaffected by threads other suites create in parallel.
+    static func workerThreadCount() -> Int {
+        var list: thread_act_array_t?
+        var n: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &list, &n) == KERN_SUCCESS, let list else { return -1 }
+        defer { vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)), vm_size_t(Int(n) * MemoryLayout<thread_t>.size)) }
+        var count = 0
+        for i in 0..<Int(n) {
+            guard let pt = pthread_from_mach_thread_np(list[i]) else { continue }
+            var name = [CChar](repeating: 0, count: 64)
+            if pthread_getname_np(pt, &name, 64) == 0, String(cString: name) == "owlink.boundedread.work" { count += 1 }
+        }
+        return count
+    }
+
+    /// flake-31: 50 concurrent hung reads never hold more than the pool's bound in live
+    /// threads, and the queued ones hold none. Checked by the pool's own counter and by counting
+    /// live threads with the worker name in the process.
+    @Test func fiftyHungReadsNeverExceedTheThreadBound_FIX31() throws {
+        let release = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        let sink = DispatchQueue(label: "pool-fifty")
+        var reads: [BoundedRead<Int>] = []
+        for _ in 0..<50 {
+            reads.append(BoundedRead<Int>(timeout: 30, completionQueue: sink, work: {
+                started.signal()
+                _ = release.wait(timeout: .now() + 20)
+                return 0
+            }, completion: { _ in }))
+        }
+        defer { for r in reads { r.cancel() }; for _ in 0..<50 { release.signal() } }
+        for r in reads { r.start() }
+        for i in 0..<Self.slots { Waits.signal(started, "hung read \(i) started") }
+        // The other 46 must stay queued, running nothing and holding no thread.
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(started.wait(timeout: .now()) == .timedOut, "a fifth read started while four were hung")
+        #expect(BoundedReadPool.liveWorkers <= Self.slots, "liveWorkers=\(BoundedReadPool.liveWorkers)")
+        #expect(BoundedReadPool.parked.count == 46, "queued=\(BoundedReadPool.parked.count)")
+        let named = Self.workerThreadCount()
+        #expect(named >= 1 && named <= Self.slots, "threads named owlink.boundedread.work: \(named) for 50 hung reads")
+    }
+
+    /// flake-31: when the hung reads' timeouts fire, the queued ones leave the queue and never start;
+    /// the four hung workers stay (a blocking call cannot be interrupted) but nothing is replaced.
+    @Test func timedOutHungReadsLeaveNoQueueAndNoExtraThreads_FIX31() throws {
+        let release = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        let sink = DispatchQueue(label: "pool-fifty-timeout")
+        var reads: [BoundedRead<Int>] = []
+        for _ in 0..<50 {
+            reads.append(BoundedRead<Int>(timeout: 1, completionQueue: sink, work: {
+                started.signal()
+                _ = release.wait(timeout: .now() + 8)
+                return 0
+            }, completion: { _ in }))
+        }
+        defer { for r in reads { r.cancel() }; for _ in 0..<50 { release.signal() } }
+        for r in reads { r.start() }
+        for i in 0..<Self.slots { Waits.signal(started, "hung read \(i) started") }
+        Waits.poll("the queued reads left the queue at their timeout", timeout: 4,
+                   observed: { "queued=\(BoundedReadPool.parked.count)" }) { BoundedReadPool.parked.count == 0 }
+        #expect(BoundedReadPool.parked.count == 0)
+        #expect(BoundedReadPool.liveWorkers <= Self.slots, "liveWorkers=\(BoundedReadPool.liveWorkers)")
+        release.signal(); release.signal(); release.signal(); release.signal()
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(started.wait(timeout: .now()) == .timedOut, "an expired queued read ran its work")
+    }
+    #endif
 
     #if DEBUG
     /// (4) A read queued behind four hung reads gives up its slot wait at its
