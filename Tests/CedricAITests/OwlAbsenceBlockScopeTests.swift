@@ -56,7 +56,13 @@ extension OwlAbsenceRetryTests {
     @Test func aVisibleAskNeverSendsTheBlockLookupLines() async throws {
         let said = "The document does not mention the db service or its image."
         let engine = Scripted(first: said, second: "The db service uses postgres:16 (line 56).")
-        let req = Self.request("Which image does the db service use?", visible: 14, doc: Self.bigComposeDoc)
+        let ns = Self.bigComposeDoc as NSString
+        var end = 0
+        for _ in 0..<14 { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+        let snap = OwlDocumentSnapshot(text: Self.bigComposeDoc, generation: 1, visible: NSRange(location: 0, length: end),
+                                       fileName: "compose.yml", language: "yaml")
+        let ctx = OwlChatContext.build(snap, scope: .visible, budget: 5_000)!
+        let req = OwlChatRequest(question: "Which image does the db service use?", context: ctx, snapshot: snap, useTools: true, prose: true)
         #expect(req.context.scope == .visible && req.context.lastLine == 14)
         let out = try await OwlChatRunner.run(req, engine: engine) { _ in }
         let all = engine.turns.flatMap { $0 }.map { "\($0)" }.joined(separator: "\n")

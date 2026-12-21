@@ -34,8 +34,26 @@ import CedricCore
         #expect(!wire.contains("Copper tape helped") && !wire.contains("Slugs ate"), "a line from outside the selection was sent")
     }
 
-    /// Control: the same question and answer with the visible scope still retries.
-    @Test func theVisibleScopeStillRetries() async throws {
+    /// astra-857: a visible-text Ask also never triggers an absence retry reading outside the visible range.
+    @Test func aVisibleAskNeverRetriesWithLinesFromOutsideTheVisibleRange() async throws {
+        let doc = OwlAbsenceRetryTests.doc
+        let ns = doc as NSString
+        var end = 0
+        for _ in 0..<10 { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+        let s = OwlDocumentSnapshot(text: doc, generation: 1, visible: NSRange(location: 0, length: end),
+                                    fileName: "garden.md", language: "markdown")
+        let ctx = OwlChatContext.build(s, scope: .visible, budget: 5_000)!
+        let req = OwlChatRequest(question: "Do these notes mention copper tape anywhere?", context: ctx, snapshot: s, useTools: true, prose: true)
+        let engine = OwlAbsenceRetryTests.Scripted(first: "The document doesn't mention copper tape.")
+        let out = try await OwlChatRunner.run(req, engine: engine) { _ in }
+        #expect(!out.absenceRetried)
+        #expect(engine.turns.count == 1, "one turn only: no retry prompt")
+        let wire = engine.turns.flatMap { $0 }.map { "\($0)" }.joined(separator: "\n")
+        #expect(!wire.contains("Copper tape helped") && !wire.contains("Slugs ate"), "a line outside the visible range was sent")
+    }
+
+    /// Control: the same question and answer with a trimmed whole-document scope still retries.
+    @Test func theWholeDocumentScopeStillRetries() async throws {
         let engine = OwlAbsenceRetryTests.Scripted(first: "The document doesn't mention copper tape.")
         let out = try await OwlChatRunner.run(OwlAbsenceRetryTests.request("Do these notes mention copper tape anywhere?"), engine: engine) { _ in }
         #expect(out.absenceRetried)

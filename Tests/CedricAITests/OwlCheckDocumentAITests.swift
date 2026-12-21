@@ -71,8 +71,9 @@ import CedricCore
     @Test func gatedModelsReadASectionAppleKeepsTheDigest() async throws {
         let s = OwlAskScopeAITests.snap()
         let ctx = OwlChatContext.build(s, scope: .visible, budget: 5_000)!
+        let wholePartial = OwlChatContext.build(s, scope: .wholeDocument, budget: (s.numbered(lines: 1, 20) as NSString).length)!
         let q = "What does the Genesis section list?"
-        let gated = OwlChatRequest(question: q, context: ctx, snapshot: s, useTools: true, prose: true)
+        let gated = OwlChatRequest(question: q, context: wholePartial, snapshot: s, useTools: true, prose: true)
         #expect(gated.tools.contains(.readSection))
         let probe = OwlAskScopeAITests.Probe(call: OwlToolCall(name: "read_section", arguments: .object(["heading": .string("genesis")])))
         let out = try await OwlChatRunner.run(gated, engine: probe) { _ in }

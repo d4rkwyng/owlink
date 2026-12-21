@@ -265,7 +265,8 @@ extension OwlToolEval {
                                  maxTokens: maxTokens, scan: report.findings.isEmpty && !report.truncated ? nil : ScriptSafety.summary(report),
                                  scanHasHigh: report.hasHigh, scanTruncated: report.truncated)
         } else {
-            let ctx = OwlChatContext.build(snap, scope: c.action == nil ? .visible : .wholeDocument, budget: 6000)!
+            let shownBudget = c.action == nil ? (snap.numbered(lines: 1, min(shown, snap.countedLines)) as NSString).length : 6000
+            let ctx = OwlChatContext.build(snap, scope: .wholeDocument, budget: max(shownBudget, 1))!
             req = OwlChatRequest(question: c.question, action: c.action, context: ctx, snapshot: snap, useTools: true,
                                  prose: d.language == "plain", maxTokens: maxTokens)
         }
