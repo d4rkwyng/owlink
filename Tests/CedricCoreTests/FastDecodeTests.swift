@@ -7,7 +7,7 @@ import Testing
 /// the same text, encoding, line ending and mixed flag, or nil, for every
 /// input, with the interesting byte at every position around the 8-byte
 /// words the scan reads.
-@Suite struct FastDecodeTests {
+@Suite(.offPool) struct FastDecodeTests {
     /// TextCodec.decode as it was (Foundation decoding, then line endings).
     enum Reference {
         static func isValidUTF8(_ data: Data) -> Bool {

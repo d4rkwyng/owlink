@@ -279,6 +279,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Background catch-up reads (reloadIfChangedOnDisk(inBackground:))
     /// not yet back on the main thread; the checks wait for none.
     var catchUpReads = 0
+    /// A big file's bytes are being compared off the main thread (`reloadIfChangedOnDisk`).
+    private var comparingContent = false
+    /// What that comparison is for, while it runs.
+    private var comparingFor: DiskCheck.Purpose?
+    /// Counts looks at the file, so a slow comparison's answer is dropped
+    /// when a later look (the file gone, say) has been acted on.
+    private var diskLooks = 0
+    /// A save's, the conflict sheet's or Keep Mine's check of a big file,
+    /// running off the main thread (`checkOffMain`).
+    private(set) var offMainCheck: OpenProgressPanel?
+    /// That check is for a write (⌘S, Keep), not only for a question.
+    private var offMainCheckSaves = false
+    /// The tab was closed while a save's check ran: it closes once saved.
+    private var closeOnceSaved = false
     /// The find bar's search or Replace All now running off the main
     /// thread (Find section), and the typing pause it waits out first.
     var findToken: FindCancelToken?
@@ -535,8 +549,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func observePane(_ pane: EditorPane) {
         let nc = NotificationCenter.default
         let scrollView = pane.scrollView, textView = pane.textView
-        // Before NSTextView registers its undo (LineBreakTracking.swift).
-        textView.beforeChange = { [weak self] ranges in self?.textWillChange(ranges) }
+        // Before NSTextView registers its undo (LineBreakTracking.swift,
+        // EditingFeatures.swift).
+        textView.beforeChange = { [weak self] ranges, strings in
+            self?.textWillChange(ranges)
+            self?.bookmarksWillChange(ranges, strings)
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         pane.observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self, weak pane] _ in
             MainActor.assumeIsolated { if let pane { self?.scrolled(pane) } }
@@ -1353,8 +1371,58 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     // MARK: Saving
 
+    /// Runs `read`, which reads the whole file at `url`, off the main
+    /// thread, with the open panel's progress bar and Cancel when it takes
+    /// a while, then on the main thread one of: `done`, if the tab is still
+    /// what it was (DiskCheck.Ticket); `stale`, if it was saved or reloaded
+    /// meanwhile, and the result is dropped; `cancelled`. None if the tab
+    /// closed or the app is quitting: an unsaved text is kept then as for
+    /// any close. One runs at a time per tab. `saves`: a write follows, so
+    /// a ⌘W meanwhile waits for it.
+    func checkOffMain<T: Sendable>(_ url: URL, saves: Bool, read: @escaping @Sendable (LoadProgress) -> T, cancelled: @escaping @MainActor () -> Void,
+                                   stale: @escaping @MainActor () -> Void, done: @escaping @MainActor (T) -> Void) {
+        guard offMainCheck == nil else { NSSound.beep(); return }
+        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp)
+        let progress = LoadProgress()
+        let panel = OpenProgressPanel(window: String(localized: "Checking a File"), title: String(localized: "Checking “\(doc.displayName)” for changes on disk"),
+                                      detail: nil, progress: progress) {}
+        offMainCheck = panel
+        offMainCheckSaves = saves
+        catchUpReads += 1
+        panel.show()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = read(progress)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    panel.close()
+                    guard let self else { return }
+                    self.offMainCheck = nil
+                    self.catchUpReads -= 1
+                    let closing = self.closeOnceSaved
+                    self.closeOnceSaved = false
+                    @MainActor func isOpen(_ app: AppDelegate) -> Bool { app.tabs.contains { $0 === self } }
+                    guard let app = NSApp.delegate as? AppDelegate, !app.terminating, isOpen(app) else { return }
+                    if progress.isCancelled { cancelled(); return }
+                    if ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp) { done(result) } else { stale() }
+                    guard closing else { return }
+                    if self.offMainCheck != nil {
+                        // The save started over: the ⌘W still waits for it.
+                        self.closeOnceSaved = self.offMainCheckSaves
+                    } else if !self.doc.isDirty, isOpen(app) {
+                        self.window?.performClose(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    /// ⌘S. True when there is nothing left to save. A big file whose bytes
+    /// must be compared first is checked off the main thread: then false
+    /// for now, and `later` gets the answer. What is written is the text
+    /// as it is then. A reload or another save meanwhile starts the check
+    /// over (`tries`).
     @discardableResult
-    func save() -> Bool {
+    func save(tries: Int = 3, later: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
         guard let url = doc.fileURL else { return saveAs() }
         // A file that became read-only (or always was): never write over it.
@@ -1362,19 +1430,73 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if let reason = fileReadOnly { askSaveReadOnly(url, reason); return false }
         // The file changed since it was read or saved here: ask
         // (DiskChange.swift) rather than overwrite the change.
-        // One stat for the check and for the writer: it checks the file it
+        // One check for this and for the writer: it checks the file it
         // opens against the same stamp (a link pointed elsewhere since this
         // check isn't written through) and against this exact version (a
         // write in between, however small and quick, is a change).
-        let seen = DiskStamp.Exact.of(url)
+        // Against what this tab read or wrote, bytes included when only the
+        // change time moved: an edit that kept the size and put the date
+        // back is a change, a Finder tag or a chmod isn't.
+        guard offMainCheck == nil else { NSSound.beep(); return false }
+        let known = doc.diskStamp
+        guard let check = DiskCheck.runWithoutBigRead(known: known, at: url, for: .save) else {
+            // Nothing to save (a followed log, say): looked at in the
+            // background, once Follow has stopped; a change reloads the tab.
+            if doc.comparesLater {
+                reloadIfChangedOnDisk(inBackground: true, for: DiskCheck.isEvicted(url) ? .look : .save)
+                return true
+            }
+            checkOffMain(url, saves: true, read: { DiskCheck.run(known: known, at: url, for: .save, progress: $0) }, cancelled: { later?(false) },
+                         stale: { [weak self] in
+                             guard let self else { return }
+                             guard tries > 1 else { self.sayNotSaved(); later?(false); return }
+                             // Not pending again: that is the answer.
+                             let saved = self.save(tries: tries - 1, later: later)
+                             if self.offMainCheck == nil { later?(saved) }
+                         },
+                         done: { [weak self] check in
+                             guard let self else { return }
+                             // On its own line: `later?(…)` without a `later`
+                             // never evaluates its argument, so ⌘S saved nothing.
+                             let saved = self.save(to: url, checked: check)
+                             later?(saved)
+                         })
+            return false
+        }
+        return save(to: url, checked: check)
+    }
+
+    /// The tab was reloaded or saved each time its file was checked: the save gave up.
+    func sayNotSaved() {
+        NSSound.beep()
+        showNotice(String(localized: "“\(doc.displayName)” was not saved: the file kept changing while it was being checked."),
+                   buttons: [(String(localized: "Save"), { [weak self] in self?.noticeBar?.isHidden = true; _ = self?.save() })])
+    }
+
+    /// `save` once the file was looked at.
+    private func save(to url: URL, checked check: DiskCheck) -> Bool {
         // CleanSave decides (conflict, then nothing-to-save, else write): a
         // tab with nothing to save never rewrites the file, which would
         // replace its inode and lose a live writer's next append.
-        switch doc.cleanSaveAction(fileExists: seen != nil, changedOnDisk: fileChangedOnDisk(url, current: seen?.stamp)) {
+        switch doc.cleanSaveAction(fileExists: check.seen != nil, changedOnDisk: check.status == .changed) {
         case .askConflict: askSaveConflict(url); return false
         case .skip: return true
-        case .write: return write(to: url, expecting: doc.diskStamp, seen: seen?.exact)
+        case .write:
+            let saved = write(to: url, expecting: check.expected, seen: check.seen)
+            if !saved, check.seen == nil { failedToSaveMissing(url) }
+            // The user wants this text in the file: one that comes back must not replace it.
+            if !saved, doc.missingOnDisk { doc.keepTextOfMissing() }
+            return saved
         }
+    }
+
+    /// The file was gone when ⌘S looked, and couldn't be written back: the
+    /// text is nowhere else, so the tab is unsaved from here on.
+    private func failedToSaveMissing(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { showFileMissing(); return }
+        let plan = DiskLossGuard.afterFailedSaveOfMissing()
+        if plan.markUnsaved, !doc.isDirty { doc.markDirtyFromSession() }
+        if plan.schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
     }
 
     @discardableResult
@@ -1494,18 +1616,61 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// (stopping Follow on a big live log) and the text is replaced when
     /// they're done, if the tab is still clean, not following, and its
     /// stamp hasn't moved meanwhile; edits made meanwhile get the bar.
-    func reloadIfChangedOnDisk(inBackground: Bool = false) {
-        guard tail == nil, let url = doc.fileURL else { return }
-        switch DiskStamp.status(known: doc.diskStamp, at: url) {
+    /// `purpose`: `.save` compares the bytes as a save does, also on a
+    /// volume whose change time says nothing.
+    func reloadIfChangedOnDisk(inBackground: Bool = false, for purpose: DiskCheck.Purpose = .look) {
+        // A save's check of the same file is running: it finds the change.
+        guard tail == nil, offMainCheck == nil, let url = doc.fileURL else { return }
+        let known = doc.diskStamp
+        // Only its change time moved (a tag, a chmod, our own save's rename,
+        // or an edit that put the date back): the bytes decide, and a big
+        // file's are read off the main thread.
+        if DiskReloadPolicy.readsInBackground(fileSize: known.size.map(Int64.init)) {
+            if let quick = DiskCheck.quickLook(known: known, at: url, for: purpose) {
+                // (A missing file that is back still drops its bar.)
+                guard doc.missingOnDisk || DiskCheck.counts(quick.status, for: purpose, during: comparingFor) else { return }
+                diskLooks += 1
+                diskChecked(quick, url, inBackground: inBackground)
+                return
+            }
+            guard !comparingContent else { return }
+            comparingContent = true
+            comparingFor = purpose
+            diskLooks += 1
+            let look = diskLooks, ticket = DiskCheck.Ticket(url: url, stamp: known, replacements: doc.bufferReplacements)
+            catchUpReads += 1
+            DispatchQueue.global(qos: .userInitiated).async {
+                let check = DiskCheck.run(known: known, at: url, for: purpose)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.comparingContent = false
+                    self.comparingFor = nil
+                    self.catchUpReads -= 1
+                    // Followed, saved, reloaded or retargeted meanwhile: not about this tab's file any more.
+                    guard self.tail == nil, self.diskLooks == look,
+                          ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, replacements: self.doc.bufferReplacements) else { return }
+                    self.diskChecked(check, url, inBackground: true)
+                }
+            }
+            return
+        }
+        diskChecked(DiskCheck.run(known: known, at: url, for: purpose), url, inBackground: inBackground)
+    }
+
+    /// `reloadIfChangedOnDisk` once the file was looked at.
+    private func diskChecked(_ check: DiskCheck, _ url: URL, inBackground: Bool) {
+        switch check.status {
         case .missing:
             showFileMissing()
             return
         case .same:
             // Moved back untouched: nothing was lost, drop the bar.
-            if doc.missingOnDisk { fileCameBack() }
+            if doc.missingOnDisk { fileCameBack(unchanged: true) }
+            // Its bytes were compared: not again for the same touch.
+            doc.noteDisk(check.stamp)
             return
         case .changed:
-            if doc.missingOnDisk { fileCameBack(refresh: false) }
+            if doc.missingOnDisk { fileCameBack(unchanged: false, refresh: false) }
         }
         if doc.isDirty {
             changedUnderEdits()
@@ -1525,14 +1690,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(stamp)
             return
         }
-        guard inBackground else {
+        // A file iCloud has evicted is downloaded by the read, whatever its size.
+        guard inBackground || DiskCheck.isEvicted(url) else {
             // A held binary file may not have a real encoding yet (0.6.1:
             // open skipped the decode). Detect this version's format, as
             // reloadClean's held branch already applies "its own format".
             reloadClean(try? rereadForReload(url, shareBytes: false), prepared: nil)
             return
         }
-        let known = doc.diskStamp
+        let ticket = DiskCheck.Ticket(url: url, stamp: doc.diskStamp, replacements: doc.bufferReplacements)
         let (encoding, chosen, wasBinary) = rereadSettings()
         let held: Bool = { if case .held = binary { return true }; return false }()
         catchUpReads += 1
@@ -1546,8 +1712,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 guard let self else { return }
                 self.catchUpReads -= 1
                 // Followed again, saved, reloaded or retargeted meanwhile:
-                // this read is no longer the catch-up for this tab.
-                guard self.tail == nil, self.doc.fileURL == url, self.doc.diskStamp == known else { return }
+                // this read is no longer the catch-up for this tab. (A link
+                // pointed elsewhere and back leaves the same stamp.)
+                guard self.tail == nil,
+                      ticket.holds(url: self.doc.fileURL, stamp: self.doc.diskStamp, replacements: self.doc.bufferReplacements) else { return }
                 if self.doc.isDirty { self.changedUnderEdits(); return }
                 self.reloadClean(result, prepared: prepared)
             }
@@ -1595,6 +1763,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // Changed into something that can't be read (a link pointed
             // at a folder): say so rather than keep it quiet. The text
             // stays; Reload shows the error, Keep Mine keeps this text.
+            doc.reloadFailed = true
             if !doc.changedOnDisk { doc.changedOnDisk = true; showDiskBar() }
             // The text on screen is the only copy of what the file held: never clean,
             // and its buffer is scheduled now (astra-586). `fileCameBack` may just have cleared the missing-only flag.
@@ -1642,16 +1811,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             let all = NSRange(location: 0, length: storage.length)
             let formatBefore = doc.format
             textView.breakUndoCoalescing()
+            // Bookmarks stay with the lines that are still there, as in any
+            // edit made in one go (replaceAsOneStep).
+            var marks = editing.bookmarks.isEmpty ? nil
+                : editing.bookmarks.replacing(all, with: d.text, in: storage.string as NSString, firstLine: 0)
             let replaced = replacingFromDisk { () -> Bool in
+                if marks != nil, textView.isEditable, !textView.hasMarkedText() { registerBookmarks(editing.bookmarks, setNow: true) }
                 guard textView.shouldChangeText(in: all, replacementString: d.text) else { return false }
                 largeModeReplacingAll {
                     storage.replaceCharacters(in: all, with: NSAttributedString(string: d.text, attributes: baseAttributes()))
                     textView.didChangeText()
                 }
+                marks?.clamp(lineCount: lineIndex.lineCount)
+                if let marks {
+                    editing.bookmarks = marks
+                    setGuttersNeedDisplay()
+                    registerBookmarks(marks, setNow: false)
+                }
                 textView.undoManager?.setActionName(String(localized: "Reload"))
                 return true
             }
-            guard replaced else { NSSound.beep(); return false }
+            guard replaced else { doc.reloadFailed = true; NSSound.beep(); return false }
             doc.apply(d)
             // ⌘Z gives the old text its own format back (breaks, encoding
             // and BOM, the guess), ⌘⇧Z these.
@@ -1670,6 +1850,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             onChange?(self)
             return true
         } catch {
+            doc.reloadFailed = true
             showError(error)
             return false
         }
@@ -1730,6 +1911,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let allow = (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender) { return allow }
+        // ⌘S, then ⌘W while its check still runs: closes once it is saved.
+        // A check that only asks (the sheet's, Keep Mine's) is dropped instead.
+        if offMainCheck != nil, offMainCheckSaves { closeOnceSaved = true; return false }
         guard doc.isDirty, !(doc.fileURL == nil && textView.string.isEmpty) else { return true }
         // Hot close (ClosedTabs.swift): the unsaved text is kept for File ›
         // Reopen Closed Tab. Only if it can't be written do we ask.
@@ -1742,7 +1926,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         a.addButton(withTitle: String(localized: "Don’t Save"))
         a.buttons[2].hasDestructiveAction = true
         switch a.runModal() {
-        case .alertFirstButtonReturn: return save()
+        case .alertFirstButtonReturn: return save(later: { [weak self] saved in if saved { self?.window?.performClose(nil) } })
         case .alertThirdButtonReturn: return true
         default: return false
         }
@@ -1752,6 +1936,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // A search or Replace All still running would hold the shared find queue to its time limit.
         cancelFind()
         cancelBookmarkSearch()
+        offMainCheck?.cancel()
         filterLinesTask?.cancel()
         wikiHideCompletion()
         if let o = wiki.observer { NotificationCenter.default.removeObserver(o); wiki.observer = nil }
@@ -2183,9 +2368,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // Replace the selection if it is a match, then move to the next.
         if let m = FindEngine.match(re, in: ns, exactly: sel) {
             let rep = FindEngine.replacement(for: m, in: ns, template: findBar.replaceField.stringValue, regex: re, options: findBar.options)
-            if textView.shouldChangeText(in: sel, replacementString: rep) {
-                textView.textStorage?.replaceCharacters(in: sel, with: NSAttributedString(string: rep, attributes: baseAttributes()))
-                textView.didChangeText()
+            if replaceAsOneStep(sel, with: rep, actionName: nil) {
                 textView.setSelectedRange(NSRange(location: sel.location + (rep as NSString).length, length: 0))
             }
         }

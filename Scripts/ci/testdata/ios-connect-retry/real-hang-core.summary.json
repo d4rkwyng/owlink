@@ -1,0 +1,15 @@
+{
+ "failedTests": 1,
+ "passedTests": 1244,
+ "result": "Failed",
+ "testFailures": [
+  {
+   "failureText": "The test runner hung before establishing connection.",
+   "targetName": "OwlinkCoreTests",
+   "testIdentifier": 1,
+   "testIdentifierString": "xctest (10345) encountered an error",
+   "testName": "xctest (10345) encountered an error"
+  }
+ ],
+ "totalTestCount": 1253
+}

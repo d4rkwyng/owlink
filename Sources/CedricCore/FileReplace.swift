@@ -305,6 +305,15 @@ public enum FileReplace {
         !DiskStamp.changed(known: a, current: b) && a.size == b.size && (a.modified == nil) == (b.modified == nil)
     }
 
+    /// Whether the file at `url` is still the one whose bytes were hashed
+    /// (`checked`: its stamp from before they were read, with their
+    /// digest). An edit in place that kept the size and put the date back
+    /// is not (astra-593); a file that only got a tag or a chmod is.
+    static func unchanged(_ url: URL, since checked: DiskStamp) -> Bool {
+        let check = DiskCheck.run(known: checked, at: url, for: .save)
+        return check.status == .same && check.current.map { same(checked, $0) } == true
+    }
+
     // MARK: Plan
 
     /// One file the search found.
@@ -464,7 +473,7 @@ public enum FileReplace {
         var report = ReplaceReport()
         // A template the pattern can't fill is refused before any file is touched.
         if FindEngine.templateError(query.template, pattern: query.query, options: query.findOptions) != nil { return report }
-        struct Prepared { var file: ReplaceFile; var original: Data; var new: Data; var mode: mode_t; var count: Int }
+        struct Prepared { var file: ReplaceFile; var checked: DiskStamp; var original: Data; var new: Data; var mode: mode_t; var count: Int }
         var ready: [Prepared] = []
         let targets = files.filter { $0.disk != nil && !$0.edits.isEmpty }
         for (n, f) in targets.enumerated() {
@@ -472,14 +481,17 @@ public enum FileReplace {
             guard let disk = f.disk, !f.edits.isEmpty else { continue }
             func skip(_ r: ReplaceSkip) { report.skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: r)) }
             if let refusal = refusal(f.url, root: root) { skip(refusal); continue }
-            guard let now = DiskStamp.of(f.url), let data = try? Data(contentsOf: f.url) else { skip(.unreadable); continue }
+            // The bytes and their stamp from one descriptor.
+            guard let (data, read) = try? TextCodec.snapshotStamped(of: f.url) else { skip(.unreadable); continue }
+            var now = read
             guard same(disk.stamp, now), sha256(data) == disk.sha256 else { skip(.changedSincePreview); continue }
+            now.digest = disk.sha256
             guard let new = TextCodec.encode(applying(f.edits, to: f.sourceText), encoding: disk.encoding, lineEnding: disk.lineEnding) else {
                 skip(.cannotEncode); continue
             }
             var st = stat()
             guard stat(f.url.path, &st) == 0 else { skip(.unreadable); continue }
-            ready.append(Prepared(file: f, original: data, new: new, mode: st.st_mode & 0o7777, count: f.edits.count))
+            ready.append(Prepared(file: f, checked: now, original: data, new: new, mode: st.st_mode & 0o7777, count: f.edits.count))
         }
         guard !ready.isEmpty else { return report }
         sweepTempFiles(for: ready.map(\.file.url))
@@ -501,7 +513,7 @@ public enum FileReplace {
         for (k, p) in ready.enumerated() {
             defer { progress(ReplaceProgress(stage: .writing, done: k + 1, total: ready.count)) }
             // Last look just before the rename.
-            guard let now = DiskStamp.of(p.file.url), let disk = p.file.disk, same(disk.stamp, now) else {
+            guard unchanged(p.file.url, since: p.checked) else {
                 op.drop(index: k)
                 report.skipped.append(SkippedFile(url: p.file.url, relativePath: p.file.relativePath, reason: .changedSincePreview))
                 continue
@@ -511,10 +523,7 @@ public enum FileReplace {
                 // The stamp check above was before the temp file was written (big
                 // files take a while): look again right before the rename, so a
                 // save made in between is skipped, not overwritten.
-                try atomicWrite(p.new, to: url, mode: p.mode, root: root) {
-                    betweenWriteAndRename?(url)
-                    guard let nowStamp = DiskStamp.of(url), same(disk.stamp, nowStamp) else { throw TreeWrite.ChangedBeforeRename() }
-                }
+                try atomicWrite(p.new, to: url, mode: p.mode, root: root, expecting: p.checked) { betweenWriteAndRename?(url) }
                 op.noteWritten(index: k, stamp: DiskStamp.of(p.file.url))
                 report.written.append(p.file.url)
                 report.replacements += p.count
@@ -591,8 +600,10 @@ public enum FileReplace {
     ///
     /// `beforeRename` runs after the temp file is complete and just before
     /// the rename; if it throws, the temp file is removed and the file is
-    /// left as it was.
-    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil,
+    /// left as it was. `expecting`: after that, the file in the open folder
+    /// must still be the one this stamp describes, bytes included when its
+    /// change time moved (DiskContent.holds), or ChangedBeforeRename.
+    public static func atomicWrite(_ data: Data, to url: URL, mode: mode_t, root: URL? = nil, expecting: DiskStamp? = nil,
                                    beforeRename: (() throws -> Void)? = nil) throws {
         let dirfd: Int32
         if let root {
@@ -603,7 +614,7 @@ public enum FileReplace {
         }
         guard dirfd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { close(dirfd) }
-        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, beforeRename: beforeRename)
+        try TreeWrite.replace(data, name: url.lastPathComponent, in: dirfd, mode: mode, expecting: expecting, beforeRename: beforeRename)
     }
 }
 
@@ -668,7 +679,8 @@ enum TreeWrite {
     /// before it (faccessat, not following a link): a file made read-only
     /// since the earlier checks throws `ReadOnly` and is left alone
     /// (release review 0.2.1 M2).
-    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, beforeRename: (() throws -> Void)? = nil) throws {
+    static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, expecting: DiskStamp? = nil,
+                        beforeRename: (() throws -> Void)? = nil) throws {
         // One name, by the bytes openat and renameat get: a NUL would cut it
         // short and a slash before a combining mark would make it a path
         // (Astra batch 6 must-fix 1).
@@ -718,6 +730,12 @@ enum TreeWrite {
             throw ReadOnly()
         }
         if ok { fremovexattr(fd, FileReplace.ownerAttribute, 0) }
+        // The last look, through the folder the rename uses: the path may lead elsewhere by now.
+        if ok, let expecting, DiskContent.holds(expecting, name: name, in: dirfd, trusted: DiskContent.trustsChangeTime(dirfd)) != true {
+            close(fd)
+            unlinkat(dirfd, tmp, 0)
+            throw ChangedBeforeRename()
+        }
         close(fd)
         guard ok, renameat(dirfd, tmp, dirfd, name) == 0 else {
             unlinkat(dirfd, tmp, 0)
@@ -870,11 +888,13 @@ public final class ReplaceUndoStore: @unchecked Sendable {
             if quiet { m.entries[k].restored = true; continue }
             var st = stat()
             guard lstat(e.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
-                  let current = try? Data(contentsOf: url) else {
+                  let (current, read) = try? TextCodec.snapshotStamped(of: url) else {
                 if !quiet { skip(.changedSinceReplace) }
                 m.entries[k].restored = true
                 continue
             }
+            var checked = read
+            checked.digest = FileReplace.sha256(current)
             let sha = FileReplace.sha256(current).sha256Hex
             if sha == e.originalSHA256 { m.entries[k].restored = true; continue }
             guard sha == e.writtenSHA256 else {
@@ -898,8 +918,10 @@ public final class ReplaceUndoStore: @unchecked Sendable {
                 // The hash above was taken before the temp file was written: look
                 // again right before the rename, so a save made in between is
                 // reported and left alone, not overwritten (fail closed).
+                // `expecting`: through the open folder too, as the path can
+                // lead to a copy once the folder was moved.
                 try FileReplace.atomicWrite(original, to: url, mode: st.st_mode & 0o7777,
-                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) }) {
+                                            root: m.root.map { URL(fileURLWithPath: $0, isDirectory: true) }, expecting: checked) {
                     betweenWriteAndRename?(url)
                     var now = stat()
                     guard lstat(e.path, &now) == 0, now.st_mode & S_IFMT == S_IFREG, now.st_nlink == 1,
@@ -978,4 +1000,31 @@ public final class ReplaceUndoStore: @unchecked Sendable {
 
 extension Data {
     var sha256Hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+// MARK: - Summary lines
+
+/// The count lines of Replace in Files, one place for the panel's preview
+/// summary and the finished-replace message, so the singular and the plural
+/// are chosen the same way in both.
+public enum ReplaceSummary {
+    /// "N replacements in M files." for the preview.
+    public static func preview(replacements n: Int, files: Int) -> String {
+        switch (n == 1, files == 1) {
+        case (true, true): return String(localized: "1 replacement in 1 file.")
+        case (true, false): return String(localized: "1 replacement in \(files) files.")
+        case (false, true): return String(localized: "\(n) replacements in 1 file.")
+        case (false, false): return String(localized: "\(n) replacements in \(files) files.")
+        }
+    }
+
+    /// "Replaced N matches in M files." once the replace has run.
+    public static func done(matches n: Int, files: Int) -> String {
+        switch (n == 1, files == 1) {
+        case (true, true): return String(localized: "Replaced 1 match in 1 file.")
+        case (true, false): return String(localized: "Replaced 1 match in \(files) files.")
+        case (false, true): return String(localized: "Replaced \(n) matches in 1 file.")
+        case (false, false): return String(localized: "Replaced \(n) matches in \(files) files.")
+        }
+    }
 }

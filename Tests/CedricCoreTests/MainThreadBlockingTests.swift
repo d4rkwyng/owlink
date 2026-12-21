@@ -5,7 +5,7 @@ import Testing
 /// The hang batch of 2026-12-06 (astra-566, 582, 583, 590): work that waited
 /// on a file or a lock while the main thread waited on it. Slow readers are
 /// injected; nothing here sleeps longer than 2 s.
-@Suite struct MainThreadBlockingTests {
+@Suite(.offPool, .poolShared) struct MainThreadBlockingTests {
     static func dir() throws -> URL {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("hang12-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -40,16 +40,17 @@ import Testing
     // a flag the reader sets only after the semaphore is signalled.
 
     #if DEBUG
-    @Test func stopFollowDoesNotWaitForAReset_FIX590() throws {
+    @Test(.offPool) func stopFollowDoesNotWaitForAReset_FIX590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }   // flake-25: never leave the reader parked
         let readerDone = Box(false)
         let events = Box<[FileTail.Event]>([])
         let tail = FileTail(url: url, offset: 4, callbackQueue: DispatchQueue(label: "t590")) { events.value.append($0) }
-        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 30); readerDone.value = true }
+        tail.resetReadHook = { entered.signal(); _ = release.wait(timeout: .now() + 5); readerDone.value = true }
         tail.start()
         Thread.sleep(forTimeInterval: 0.1)
         // Truncated: the next check is a reset, whose read is slow.
@@ -68,7 +69,7 @@ import Testing
         #expect(!tail.isWatching)
     }
 
-    @Test func resetStillDeliveredWithoutStop_GUARD590() throws {
+    @Test(.offPool) func resetStillDeliveredWithoutStop_GUARD590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
         try "one\n".write(to: url, atomically: false, encoding: .utf8)
@@ -93,15 +94,16 @@ import Testing
 
     // MARK: astra-566: a read that waits on another app
 
-    @Test func boundedReadFreesCallerAndTimesOut_FIX566() throws {
+    @Test(.offPool) func boundedReadFreesCallerAndTimesOut_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the worker parked on the global pool
         let workDone = Box(false)
         let gaveUp = Box(false)
         let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 0.15, completionQueue: DispatchQueue(label: "t566"),
                                      onGiveUp: { gaveUp.value = true },
-                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("late".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("late".utf8) },
                                      completion: { o in
             switch o { case .value: outcomes.value.append("value"); case .failed: outcomes.value.append("failed")
                        case .timedOut: outcomes.value.append("timedOut"); case .cancelled: outcomes.value.append("cancelled") }
@@ -124,13 +126,14 @@ import Testing
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
     }
 
-    @Test func boundedReadCancel_FIX566() throws {
+    @Test(.offPool) func boundedReadCancel_FIX566() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the worker parked on the global pool
         let workDone = Box(false)
         let outcomes = Box<[String]>([])
         let done = DispatchSemaphore(value: 0)
         let read = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "t566c"),
-                                     work: { _ = gate.wait(timeout: .now() + 30); workDone.value = true; return Data("x".utf8) },
+                                     work: { _ = gate.wait(timeout: .now() + 5); workDone.value = true; return Data("x".utf8) },
                                      completion: { o in
             if case .cancelled = o { outcomes.value.append("cancelled") } else { outcomes.value.append("other") }
             done.signal()
@@ -144,7 +147,7 @@ import Testing
         gate.signal()
     }
 
-    @Test func boundedReadDeliversTheBytes_GUARD566() throws {
+    @Test(.offPool) func boundedReadDeliversTheBytes_GUARD566() throws {
         let bytes = Data((0..<1000).map { UInt8($0 % 251) })
         let out = Box<Data?>(nil)
         let failed = Box(false)
@@ -163,13 +166,14 @@ import Testing
 
     @MainActor @Test func compareReadsAndDiffsOffMain_FIX583() throws {
         let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }   // flake-25: never leave the reader parked on the global pool
         let readOnMain = Box<Bool?>(nil)
         let readerDone = Box(false)
         let done = DispatchSemaphore(value: 0)
         let t0 = Date()
         FileCompare.prepareInBackground(leftText: "a\nb\nc\n", read: {
             readOnMain.value = Thread.isMainThread
-            _ = gate.wait(timeout: .now() + 30)
+            _ = gate.wait(timeout: .now() + 5)
             readerDone.value = true
             return DecodedText(text: "a\nB\nc\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
         }, completionQueue: DispatchQueue(label: "t583")) { _ in done.signal() }
@@ -195,7 +199,7 @@ import Testing
         if case .failed = FileCompare.prepare(leftText: left, read: { throw E() }) {} else { Issue.record("error not reported") }
     }
 
-    @Test func compareCancelDropsResult_GUARD583() throws {
+    @Test(.offPool) func compareCancelDropsResult_GUARD583() throws {
         let gate = DispatchSemaphore(value: 0)
         let called = Box(false)
         let job = FileCompare.prepareInBackground(leftText: "a", read: {
