@@ -6,7 +6,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 ## [Unreleased]
 
-Merged since the last release; ships in the next update (0.7.4).
+Merged since the last release; ships in the next update.
+
+## [0.7.4] - 2026-12-21
 
 ### Changed
 - iOS: minimum is now iOS 26 (the oldest iOS we can test; iOS 17 and 18 simulators are no longer offered by Xcode 27).
@@ -15,7 +17,7 @@ Merged since the last release; ships in the next update (0.7.4).
 ### Fixed
 - iPhone and iPad: closing the file viewer while Quick Look was still appearing no longer crashes on iOS 26. The viewer now lets Quick Look finish and go first, then closes.
 - **On the Mac, saving no longer overwrites another program's edit that kept the file's size and put its date back** (`touch -r`, `rsync -t --inplace`, some restores). Owlink compared the date, the size and which file it is, all of which such an edit leaves alone. It now also looks at the file's change time, which no program can set back, and when only that moved it compares the file's bytes with what the tab last read or saved: different bytes ask, as for any other change. A Finder tag, a permission change, a rename and back, or Owlink's own save moves the change time too, but the bytes are the same, so nothing asks. Replace in Files does the same for a file edited while the originals are being backed up. A file of 4 MB or more is compared in the background, with a progress bar and Cancel when it takes a while; what you type meanwhile is saved too. So is a file iCloud has removed from this Mac, whatever its size, since comparing it downloads it.
-- **On the Mac, unsaved text that came back from a version before 0.7.5 could overwrite an edit another program made to the file since**, if that edit kept the size and the date. If the file was touched after that version last saved its session, the first save now asks.
+- **On the Mac, unsaved text that came back from a version before 0.7.4 could overwrite an edit another program made to the file since**, if that edit kept the size and the date. If the file was touched after that version last saved its session, the first save now asks.
 - **On the Mac, Undo of Replace in Files could write over an edit in a folder that was moved while it ran.** It now checks the file it is about to replace, not only the one at the old path.
 - **On the Mac, undoing a fix within one line no longer removes a bookmark you set since.**
 - **On the Mac, text you kept after its file was deleted could be replaced without asking when another file appeared in its place.** After Keep Open, or Keep Mine over a file that came back, the tab stays unsaved and Owlink asks. A tab whose edits you undo while its file is gone also stays unsaved, instead of looking saved.
@@ -45,6 +47,33 @@ Merged since the last release; ships in the next update (0.7.4).
 - **Ask Cedric no longer shows an answer that came from a server you had just moved away from.** If you changed the server address while an answer was coming back, it was still shown (with its edits). It now says why it stopped instead.
 - **iPhone and iPad: Test Connection no longer tests the old server after the typed address is rejected, and a slow older test can no longer overwrite a newer result.** On the Mac and iPhone, a test also treats another path on the same host as another server.
 - Find in Files: a path pattern like build/*.o now matches only files directly inside build, as in .gitignore. To skip a folder and everything in it, exclude its name (build); this skips every folder with that name.
+- **Ask Cedric with "Visible text" scope no longer lets AI tools read or search lines outside the visible text.** Tool calls in a visible-text Ask are now confined to the visible range.
+- **iPhone and iPad: opening a directory package (such as a `.scptd` bundle) is now refused cleanly** instead of failing mid-load.
+- **After Revert to Saved, Reload, or Use Theirs, a suggestion Cedric made for the earlier text can no longer be applied to the new text.** Suggestions still showing are cleared when the text is replaced, and an Ask that was still answering drops its suggestions and says so (Mac, iPhone and iPad).
+- **Cedric refuses an edit it offers when applying it would break the line's structure**, such as a table row, a list item or a code span, and it no longer matches an edit inside an accented letter or another combined character.
+- **Cedric offers to make edits for more requests**, such as "Translate this paragraph to French", "Format this as a table" or "Clean up the second paragraph".
+- **Remove Duplicate Lines no longer deletes a line that only looks the same as another**, such as "café" written with a combined accent and with a separate accent mark. Only lines that are exactly the same are removed.
+- **A `.editorconfig` file saved with Windows (CRLF) line endings is now read.** Before, none of its settings applied.
+- **Toggle Block Comment keeps non-breaking spaces and other Unicode spaces.**
+- **Sort Lines Numerically reads numbers written with an exponent (1e3) and compares very large whole numbers exactly.** Title Case writes the final sigma at the end of a Greek word, and Statistics counts a word joined by a zero-width non-joiner as one word.
+- **Markdown fixes.** Code fences, code spans, links with parentheses in their address, Setext headings (underlined with `===` or `---`) in the outline, folding and embedded wiki sections, comments, right-to-left lists in the preview and HTML export, list renumbering, and reflowing a paragraph are handled more accurately. Trim Trailing Whitespace leaves fenced code alone, and the doubled-word and double-space fixes skip front matter, indented code and tables.
+- **Find in Files lists files it could not read instead of leaving them out silently**, and a match that spans lines, or sits on a long line, keeps its selection when you open it from the results. Replace in Files count lines say "file" for one file.
+- **Compare: Next Difference and Previous Difference no longer get stuck on the same change.** Compare also counts a blank line added at the end of a file, and notices when the final line break is removed.
+- **A plain-text `.dot` file (Graphviz) opens as text** instead of as a Word document. A Word template saved as `.dot` still opens as before.
+- **On the Mac, sidebar: copying or moving a folder onto a symbolic link (alias-like shortcut) that points inside that folder is refused**, instead of copying the folder into itself again and again.
+- **Reading text from a PDF reports when recognition failed**, instead of saying the PDF has no text; a page that fails is tried once more first.
+- **Open Quickly stays responsive when you paste a very long search, and no longer lists app bundles that a folder-only `.gitignore` rule ignores.**
+- **Settings says correctly what happens to the recovery copy when you close an unsaved document with Don't Save.**
+- **On the Mac, Statistics no longer counts a large reload from disk as words you wrote today.**
+- **On the Mac, the built-in AI no longer suggests a downloaded default model that needs more memory than this Mac has** when a smaller downloaded model fits.
+- **iPhone and iPad: the editor no longer stays locked after the "changed elsewhere" question could not be shown** because another alert was open.
+- **AI model files you download are readable only by your user account**, and model files an older version installed are changed to match.
+- **The `cedric` command-line tool finds its app when it is reached through a shortcut (symbolic link).**
+
+### Known issues
+- Replace in Files can still change a binary file whose type marker is not at the start of the file (for example some PDFs), which can damage it. Check the Preview Replace list and uncheck such files before replacing; Undo Replace puts the last replace back.
+- On iPhone and iPad, if you rename or move a document while it is open, its unsaved-text recovery could stay tied to the old location, and opening it again could open a second window. After a crash, recovery may not find the unsaved text, and a later restore could write it into an unrelated file that now has the old name.
+- On iPhone and iPad, if iCloud delivers another version of a document at the very moment you choose Keep Mine, Keep Both or Use Theirs, that version could be removed without a backup.
 
 ## [0.7.3] - 2026-12-10
 
