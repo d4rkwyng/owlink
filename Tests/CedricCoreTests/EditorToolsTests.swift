@@ -376,7 +376,7 @@ import Testing
         try #require(fm.createFile(atPath: locked.path, contents: term, attributes: [.posixPermissions: 0o600]))
         try #require(chmod(locked.path, 0) == 0)
         defer { _ = chmod(locked.path, 0o600) }
-        guard !fm.isReadableFile(atPath: locked.path) else { return }
+        try #require(!fm.isReadableFile(atPath: locked.path), "cannot make a file unreadable here (running as root?): this test would prove nothing")
 
         let (rs, sum) = try search(FileSearchOptions(root: root, query: "needle"))
         #expect(rs.map(\.relativePath) == ["b.txt"])
