@@ -80,6 +80,38 @@ public enum SessionSaveTiming {
     public static func schedulesSaveOnHiddenWatchEvent(fileExists: Bool, alreadyMissing: Bool) -> Bool {
         !fileExists && !alreadyMissing
     }
+
+
+    /// Choices presented when the final session save fails during quit.
+    public enum QuitSaveChoice: String, Equatable, Sendable {
+        case keepOpen = "keep"
+        case saveAs = "saveas"
+        case retry = "retry"
+        case quitAnyway = "quit"
+    }
+
+    /// What to do after the user answers the failed-quit-save alert (astra-288).
+    /// saveSession(sync: true, quitting: true) invalidates both autosave timers
+    /// and skips failure notice/retry while quitting, so cancelling the quit
+    /// (Keep Owlink Open or Save As) must surface the backup notice and rearm
+    /// the retry timer immediately without waiting for another edit.
+    public struct QuitSaveCancelPlan: Equatable, Sendable {
+        public let showBackupNotice: Bool
+        public let rearmRetry: Bool
+        public init(showBackupNotice: Bool, rearmRetry: Bool) {
+            self.showBackupNotice = showBackupNotice
+            self.rearmRetry = rearmRetry
+        }
+    }
+
+    public static func afterFailedQuitSave(_ choice: QuitSaveChoice) -> QuitSaveCancelPlan {
+        switch choice {
+        case .keepOpen, .saveAs:
+            return QuitSaveCancelPlan(showBackupNotice: true, rearmRetry: true)
+        case .retry, .quitAnyway:
+            return QuitSaveCancelPlan(showBackupNotice: false, rearmRetry: false)
+        }
+    }
 }
 
 extension CLIHandoff {
