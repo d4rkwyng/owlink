@@ -41,7 +41,7 @@ public enum DocumentRead {
         let read: (text: DecodedText?, stamp: DiskStamp)
         do {
             read = try TextCodec.readTextStamped(at: url, as: encoding?.base, shareBytes: shareBytes, hooks: hooks,
-                                                 forOpen: forOpen && encoding == nil, progress: progress)
+                                                 forOpen: forOpen && encoding == nil, hashing: true, progress: progress)
         } catch {
             // A cancel isn't a failure: nothing to say about it.
             if LoadProgress.isCancel(error) { throw error }

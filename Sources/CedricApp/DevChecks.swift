@@ -616,6 +616,7 @@ enum DevChecks {
             },
         ]
         steps += steps2
+        steps += followLongFile(app)
         steps += followHeldBytes(app)
         steps += followLineBreaks(app)
         steps += bomPerVersion(app)
@@ -888,7 +889,8 @@ enum DevChecks {
     static func followHeldBytes(_ app: AppDelegate) -> [(@escaping () -> Void) -> Void] {
         let u16 = { (s: String) in Data([0xFF, 0xFE]) + s.data(using: .utf16LittleEndian)! }
         let started = dir.appendingPathComponent("odd-start.log"), appended = dir.appendingPathComponent("odd-append.log")
-        let raced = dir.appendingPathComponent("raced.log")
+        let raced = dir.appendingPathComponent("raced.log"), turn = dir.appendingPathComponent("raced-turn.log")
+        try? Data("one\n".utf8).write(to: turn)
         try? u16("one\n").write(to: started)
         try? u16("one\n").write(to: appended)
         try? Data("one\n".utf8).write(to: raced)
@@ -971,6 +973,25 @@ enum DevChecks {
                 guard let tab = tabs["raced"] else { return }
                 expect(!tab.doc.isDirty && tab.diskBar == nil, "raced: …clean, no bar")
                 expect(tab.save(), "raced: ⌘S after the catch-up saves")
+            },
+            // The rewrite, Stop and ⌘S in one turn of the main thread: the
+            // tail's watcher can't have shown the new bytes before ⌘S.
+            sync {
+                follow(turn, "raced in one turn")
+                addBytes(turn, Data("two\n".utf8))
+            },
+            waitFor("raced in one turn: the append shows") { tabs["raced in one turn"]?.text == "one\ntwo\n" },
+            sync {
+                let fh = try! FileHandle(forWritingTo: turn)
+                fh.write(Data("ONE\nTWO\n".utf8))
+                fh.closeFile()
+                try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: turn.path)
+                stopAndSave("raced in one turn", turn, "one\ntwo\n", Data("ONE\nTWO\n".utf8))
+                expect(tabs["raced in one turn"]?.catchUpReads == 1, "raced in one turn: stopping Follow reads the file off the main thread",
+                       "\(tabs["raced in one turn"]?.catchUpReads ?? -1)")
+            },
+            waitFor("raced in one turn: the catch-up shows the file now") {
+                tabs["raced in one turn"]?.catchUpReads == 0 && tabs["raced in one turn"]?.text == "ONE\nTWO\n"
             },
         ]
     }

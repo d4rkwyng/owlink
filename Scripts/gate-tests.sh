@@ -12,12 +12,9 @@ set -u
 here="${GATE_TESTS_DIR:-$(cd "$(dirname "$0")" && pwd)}"   # GATE_TESTS_DIR: only for gate-tests-check.sh
 bad=0
 # The gate tests by name, plus every script test that matches a script-test
-# pattern (prepush-hook-check.sh, verify-stamp-check.sh and verify-*-check.sh
-# arrive or exist on their own branches): a new one is picked up on landing.
+# pattern (*-hook-check.sh and verify-*-check.sh): a new one is picked up on landing.
 # Not the *-check.sh scripts that launch or measure the app (launch-check.sh,
 # perf-check.sh, ...): those are not script tests.
-# REQUIRED tests are listed explicitly: a missing or renamed one fails (bash cannot open it) instead of
-# silently dropping out of CI. The glob below only ADDS new ones.
 # REQUIRED tests are listed explicitly: a missing or renamed one fails (bash cannot open it) instead of
 # silently dropping out of CI. The glob below only ADDS new ones.
 tests=" ios-gate-check perf-gate-check launch-gate-check release-zip-check verify-ios-trigger-check prepush-hook-check verify-stamp-check mktemp-guard-check preview-copy-check perf-compare-check verify-git-env-check verify-owl-bin-info-check gate-tests-check "

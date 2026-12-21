@@ -18,13 +18,117 @@ extension DevChecks {
         p.waitUntilExit()
     }
 
-    static func sheetButton(_ tab: EditorWindowController, _ title: String) -> NSButton? {
+    static func sheetButton(_ tab: EditorWindowController, _ title: String) -> NSButton? { button(in: tab.window?.attachedSheet, title) }
+
+    private static func button(in window: NSWindow?, _ title: String) -> NSButton? {
         func find(_ v: NSView) -> NSButton? {
             if let b = v as? NSButton, b.title == title { return b }
             for s in v.subviews { if let b = find(s) { return b } }
             return nil
         }
-        return tab.window?.attachedSheet?.contentView.flatMap(find)
+        return window?.contentView.flatMap(find)
+    }
+
+    private static func shell(_ script: String, _ url: URL) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script, "sh", url.path]
+        try? p.run()
+        p.waitUntilExit()
+    }
+
+    /// CEDRIC_CHECK=bigsave (Scripts/tools-check.sh; needs session saving
+    /// on, run like closefail): the close dialog's Save on a file of 5 MB
+    /// whose bytes must be compared, ⌘W while Keep Mine reads it, and ⌘Q
+    /// while ⌘S checks it.
+    static func bigSave(_ app: AppDelegate) {
+        let body = String(repeating: "0123456789abcde\n", count: 5 << 16)
+        let url = write("big-close.txt", body), undoneURL = write("undone.txt", "undone\n")
+        var undone: EditorWindowController!
+        func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
+        var tab: EditorWindowController!
+        func openAndType(_ s: String) {
+            tab = app.open(url)
+            sized(tab)
+            focus(tab)
+            tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            type(s)
+        }
+        func isOpen() -> Bool { app.tabs.contains { $0 === tab } }
+        func touch(_ v: String) { shell("xattr -w org.owlink.check \(v) \"$1\"", url) }
+        run([
+            sync {
+                expect(DevEnvironment.values["CEDRIC_NO_SESSION_SAVE"] != "1", "session saving is on for this check")
+                // Another tab, so that closing this one isn't closing the last.
+                _ = app.open(write("other.txt", "other\n"))
+                undone = app.open(undoneURL)
+                focus(undone)
+                undone.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("x")
+            },
+            // Deleted, the edit undone: the only copy, so a close that can't keep it asks.
+            sync {
+                try? FileManager.default.removeItem(at: undoneURL)
+                undone.reloadIfChangedOnDisk()
+                undone.textView.undoManager?.undo()
+                expect(undone.text == "undone\n" && undone.doc.isDirty, "deleted, then undone: unsaved", undone.text)
+                app.store.checkFailWrites = true
+                var asked = false
+                let answer = Timer(timeInterval: 0.5, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        guard NSApp.modalWindow != nil else { return }
+                        guard let cancel = button(in: NSApp.modalWindow, "Cancel") else { NSApp.abortModal(); return }
+                        asked = true
+                        cancel.performClick(nil)
+                    }
+                }
+                RunLoop.main.add(answer, forMode: .common)
+                undone.window?.performClose(nil)
+                answer.invalidate()
+                app.store.checkFailWrites = false
+                expect(asked && app.tabs.contains { $0 === undone }, "deleted, then undone: the close asks, and Cancel keeps the tab")
+                if asked { expect(undone.save() && !undone.doc.isDirty, "deleted, then undone: ⌘S writes the file again") }
+            },
+            sync {
+                openAndType("a")
+                // Its text can't be kept for Reopen Closed Tab: the close asks.
+                app.store.checkFailWrites = true
+                touch("1")
+                var pressed = false
+                let answer = Timer(timeInterval: 0.5, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        guard let save = button(in: NSApp.modalWindow, "Save") else { NSApp.abortModal(); return }
+                        pressed = true
+                        save.performClick(nil)
+                    }
+                }
+                RunLoop.main.add(answer, forMode: .common)
+                tab.window?.performClose(nil)
+                expect(pressed, "the close asks, and Save is pressed")
+                expect(isOpen() && tab.offMainCheck != nil, "the tab stays while its file is checked off the main thread")
+            },
+            waitFor("the close dialog's Save: closed once saved") { !isOpen() },
+            sync {
+                app.store.checkFailWrites = false
+                expect(disk() == "a" + body, "…and the file has the text", String(disk().prefix(20)))
+                openAndType("b")
+                tab.keepMineOverDisk()
+                expect(tab.offMainCheck != nil, "Keep Mine reads the file off the main thread")
+                tab.window?.performClose(nil)
+                expect(!isOpen(), "⌘W meanwhile closes the tab as usual")
+                expect(app.store.readBuffer(tab.doc.id) == "ba" + body, "…its text kept for Reopen Closed Tab")
+            },
+            sync {
+                expect(disk() == "a" + body, "…and the file untouched", String(disk().prefix(20)))
+                openAndType("c")
+                touch("2")
+                expect(!tab.save() && tab.offMainCheck != nil, "⌘S is checking")
+                expect(app.applicationShouldTerminate(NSApp) == .terminateNow, "⌘Q meanwhile quits")
+                expect(app.store.readBuffer(tab.doc.id) == "ca" + body, "…with the unsaved text in the session")
+            },
+            waitFor("the check has ended") { tab.offMainCheck == nil },
+            sync { expect(disk() == "a" + body && tab.doc.isDirty, "…and the file untouched by the quit", String(disk().prefix(20))) },
+        ])
     }
 
     static func diskConflict(_ app: AppDelegate) {
@@ -132,7 +236,129 @@ extension DevChecks {
         steps += ownFailedSaveSteps(app)
         steps += reloadEndingSteps(app)
         steps += linkSteps(app)
+        steps += restoredDateSteps(app)
+        steps += bigFileSteps(app)
+        steps += unresolvedSaveSteps(app)
         run(steps)
+    }
+
+    /// pat-01: another process writes the open file in place, keeps its
+    /// size and puts its date back (`touch -r`): ⌘S asks. A chmod and
+    /// an extended attribute (as a Finder tag is), which move the same
+    /// change time, don't make it ask.
+    private static func restoredDateSteps(_ app: AppDelegate) -> [(@escaping () -> Void) -> Void] {
+        let url = write("restored-date.txt", "mine\n")
+        func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
+        func shell(_ script: String) { self.shell(script, url) }
+        var tab: EditorWindowController!
+        return [
+            sync {
+                tab = app.open(url)
+                sized(tab)
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 4, length: 0))
+                type(" one")
+                shell("chmod 600 \"$1\" && xattr -w org.owlink.check v \"$1\"")
+                key("s", [.command])
+            },
+            sync {
+                expect(tab.window?.attachedSheet == nil && disk() == "mine one\n", "⌘S after a chmod and an attribute doesn't ask", disk())
+                type(" two")
+                let before = DiskStamp.of(url)
+                shell("cp -p \"$1\" \"$1.ref\" && printf 'MINE ONE\\n' > \"$1\" && touch -r \"$1.ref\" \"$1\" && rm \"$1.ref\"")
+                expect(!DiskStamp.changed(known: before, current: DiskStamp.of(url)) && disk() == "MINE ONE\n", "an edit in place with the date, size and inode kept", disk())
+                key("s", [.command])
+            },
+            sync {
+                expect(tab.window?.attachedSheet != nil && disk() == "MINE ONE\n", "⌘S after it asks and doesn't write over it", disk())
+                sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
+            },
+            sync {
+                expect(disk() == "mine one two\n" && !tab.doc.isDirty, "Keep What’s in This Tab then writes this tab's text", disk())
+            },
+        ]
+    }
+
+    /// A file of 5 MB whose bytes must be compared: ⌘S, the sheet, Keep
+    /// and Keep Mine return at once (`offMainCheck`) and finish when the
+    /// file has been read; an edit made meanwhile is saved too, and ⌘W
+    /// meanwhile closes the tab once it is saved.
+    private static func bigFileSteps(_ app: AppDelegate) -> [(@escaping () -> Void) -> Void] {
+        let body = String(repeating: "0123456789abcde\n", count: 5 << 16)
+        let url = write("big-check.txt", body)
+        func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
+        func shell(_ script: String) { self.shell(script, url) }
+        /// The first byte, in place, with the date put back.
+        func edit(_ c: String) {
+            shell("touch -r \"$1\" \"$1.ref\" && printf '\(c)' | dd of=\"$1\" bs=1 conv=notrunc 2>/dev/null && touch -r \"$1.ref\" \"$1\" && rm \"$1.ref\"")
+        }
+        let smallURL = write("small-check.txt", "small\n")
+        var tab: EditorWindowController!, small: EditorWindowController!
+        func idle() -> Bool { tab.offMainCheck == nil }
+        return [
+            sync {
+                tab = app.open(url)
+                sized(tab)
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("a")
+                shell("xattr -w org.owlink.check v \"$1\"")
+                expect(!tab.save() && !idle(), "big file: ⌘S after an attribute compares the bytes off the main thread")
+                type("b")
+            },
+            waitFor("big file: the check is done") { idle() && !tab.doc.isDirty },
+            sync {
+                expect(tab.window?.attachedSheet == nil && disk() == "ab" + body, "big file: saved, with the edit made meanwhile", String(disk().prefix(20)))
+                type("c")
+                edit("X")
+                expect(!tab.save() && !idle(), "big file: ⌘S after an edit that put the date back is checked off the main thread")
+            },
+            waitFor("big file: it asks") { idle() && tab.window?.attachedSheet != nil },
+            sync {
+                expect(disk() == "Xb" + body, "big file: …and wrote nothing", String(disk().prefix(20)))
+                shell("chmod 600 \"$1\"")
+                sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
+            },
+            waitFor("big file: Keep writes this tab's text") { idle() && !tab.doc.isDirty && disk() == "abc" + body },
+            sync {
+                type("d")
+                edit("Y")
+                tab.keepMineOverDisk()
+                expect(!idle(), "big file: Keep Mine reads the file off the main thread")
+            },
+            waitFor("big file: Keep Mine is done") { idle() },
+            sync {
+                shell("xattr -w org.owlink.check c \"$1\"")
+                expect(!tab.save() && !idle(), "big file: ⌘S is checking, to be cancelled")
+                tab.offMainCheck?.cancel()
+            },
+            waitFor("big file: the cancelled check has ended") { idle() },
+            sync {
+                expect(tab.doc.isDirty && tab.text == "abcd" + body && disk() == "Ybc" + body, "big file: Cancel saves nothing and the tab stays unsaved",
+                       String(disk().prefix(20)))
+                expect(tab.window?.attachedSheet == nil, "big file: …and nothing asks")
+                small = app.open(smallURL)
+                focus(small)
+                small.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                type("s")
+                shell("xattr -w org.owlink.check a \"$1\"")
+                app.saveAll(nil)
+                expect(!idle(), "big file: Save All checks it off the main thread")
+                expect((try? String(contentsOf: smallURL, encoding: .utf8)) == "ssmall\n", "big file: …and saves the small one at once")
+            },
+            waitFor("big file: Save All saved it") { idle() && !tab.doc.isDirty && disk() == "abcd" + body },
+            sync {
+                small.window?.performClose(nil)
+                focus(tab)
+                type("e")
+                shell("xattr -w org.owlink.check w \"$1\"")
+                expect(!tab.save() && !idle(), "big file: ⌘S is checking")
+                tab.window?.performClose(nil)
+                expect(app.tabs.contains { $0 === tab }, "big file: ⌘W meanwhile waits for it")
+            },
+            waitFor("big file: closed once saved") { !app.tabs.contains { $0 === tab } },
+            sync { expect(disk() == "abcde" + body, "big file: …and the file has the text", String(disk().prefix(20))) },
+        ]
     }
 
     /// 0.5.4 QA (should round 2): the failed-save-to-conflict path through
