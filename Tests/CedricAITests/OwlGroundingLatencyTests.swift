@@ -9,7 +9,7 @@ import CedricCore
 /// Speed is a pillar: the grounding check and C029's one search on a 10 MB
 /// file. Prints the numbers (`grounding-latency:`); the bounds are loose
 /// guards, not the measurement.
-@Suite struct OwlGroundingLatencyTests {
+@Suite(.offPool) struct OwlGroundingLatencyTests {
     static let big: String = {
         var s = ""
         s.reserveCapacity(11_000_000)

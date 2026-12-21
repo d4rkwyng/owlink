@@ -111,6 +111,13 @@ public enum DiskLossGuard {
         public let schedulesSessionSave: Bool
     }
 
+    /// ⌘S found no file at the path and the write failed too (its folder is
+    /// gone with an unmounted volume, or a file came back meanwhile): the
+    /// text on screen may be the only copy.
+    public static func afterFailedSaveOfMissing() -> Plan {
+        Plan(markUnsaved: true, schedulesSessionSave: true)
+    }
+
     /// A clean tab's file changed on disk and reading it failed (a folder or
     /// an unreadable file now at the path): the text on screen stays, and it
     /// is the only copy.

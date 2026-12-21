@@ -102,9 +102,11 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         // (the 8 KB cap): its last line is not a whole line, so its trailing
         // spaces may be the middle of one. Not offered a trim there.
         let cutLast = !(facts.isWholeDocument && c.isWholeDocument) && text.length > 0 && text.character(at: text.length - 1) != 10
+        let markdown = c.language == Language.markdown.rawValue
         if Self.mayTidyWhitespace(c), ec?.trimTrailingWhitespace != false,
-           let r = trailing(text, lines: lines, markdown: c.language == "markdown", dropLast: cutLast,
-                                                         keep: c.language == Language.powershell.rawValue ? Self.powerShellHereStrings(text) : []) {
+           let r = trailing(text, lines: lines, markdown: markdown, dropLast: cutLast,
+                            keep: markdown ? Self.markdownFenceRanges(text, lines: lines)
+                                : c.language == Language.powershell.rawValue ? Self.powerShellHereStrings(text) : []) {
             hint(Self.trailingID, .fix, String(localized: "\(r.count) lines end in spaces. Trim?"),
                  String(localized: "Removes spaces and tabs at the ends of lines."), range: r.range, replacement: r.replacement)
         }
@@ -321,6 +323,22 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         return ProseDetector.dataExtensions.contains((name as NSString).pathExtension.lowercased()) || SpellScope.isDataFile(name)
     }
 
+    private static func markdownFenceRanges(_ s: NSString, lines: [NSRange]) -> [NSRange] {
+        var ranges: [NSRange] = []
+        var fence: (UInt16, Int)?
+        var start = 0
+        for r in lines {
+            if fence == nil { start = r.location }
+            var line = Array(s.substring(with: r).utf16)
+            if line.last == 13 { line.removeLast() }   // CRLF
+            if WikiLinks.fenceLine(line, fence: &fence), fence == nil {
+                ranges.append(NSRange(location: start, length: NSMaxRange(r) - start))
+            }
+        }
+        if fence != nil { ranges.append(NSRange(location: start, length: s.length - start)) }
+        return ranges
+    }
+
     /// PowerShell here-strings' bodies (`@' … '@`, `@" … "@`, the closer at
     /// the start of a line): string data, whose trailing spaces are kept.
     static let powerShellHereString = try! NSRegularExpression(pattern: #"@(['"])[ \t\r]*\n([\s\S]*?)\r?\n\1@"#)
@@ -341,8 +359,8 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
 
     /// In Markdown, two or more trailing spaces before another line of the
     /// same paragraph are a hard line break, so those stay.
-    /// Lines starting inside a `keep` range (a PowerShell here-string's
-    /// body) are left as they are.
+    /// Lines starting inside a `keep` range (Markdown code or a PowerShell
+    /// here-string's body) are left as they are.
     func trailing(_ s: NSString, lines: [NSRange], markdown: Bool = false, dropLast: Bool = false, keep: [NSRange] = []) -> Rewrite? {
         let ends = Set(lines.map(\.location))
         let rw = Self.rewrite(s, dropLast ? Array(lines.dropLast()) : lines) { r in

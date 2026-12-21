@@ -23,12 +23,18 @@
 #   VERIFY_IOS_BASE base ref the iOS test trigger diffs against (default origin/main).
 #
 # Stage 5 is a compile check (build-for-testing, generic iOS Simulator
-# destination, no simulator boot). Stage 6 runs OwlinkSnapshotTests on a booted
-# simulator, but only when the diff against origin/main touches what that target
-# compiles (see Scripts/verify-ios-trigger.sh); it also runs when HEAD is on
-# origin/main, or origin/main or the merge-base cannot be computed. The stamp
-# records ios_tests=ran|not-needed|skipped. Neither stage replaces CI's ios-test
-# job (which also runs the Core, AI and UI targets).
+# destination, no simulator boot). Stage 6 runs iOS tests on a booted
+# simulator. OwlinkSnapshotTests runs when the diff against origin/main
+# touches what that target compiles (see Scripts/verify-ios-trigger.sh) or
+# touches an iOS gate script (verify.sh, verify-ios-trigger.sh,
+# verify-ios-count.sh: IOS_GATE_FILES), and also when HEAD is on origin/main
+# or origin/main or the merge-base cannot be computed. OwlinkCoreTests and
+# OwlinkAITests run on their own when the diff touches ios/, Tests/, an
+# iOS-conditional Sources file, or a gate script: a Tests/-only diff runs
+# Core and AI and does not run Snapshot. The stamp records
+# ios_tests=ran|not-needed|skipped for OwlinkSnapshotTests (ran only when
+# that target ran). Neither stage replaces CI's ios-test job (which also
+# runs the Core, AI and UI targets).
 # verify.sh is local-only (CI never runs it; the pre-push hook and Claude Stop hook
 # only check its stamp). The iOS stage needs a full Xcode: DEVELOPER_DIR, else
 # /Applications/Xcode.app.
@@ -229,29 +235,33 @@ else
 fi
 
 # Stage 6: the iOS test targets CI runs (OwlinkCoreTests, OwlinkAITests,
-# OwlinkSnapshotTests) on a simulator. Day-to-day: Snapshot whenever the iOS
-# trigger fires, Core and AI only when the diff touches ios/, Tests/ or iOS-
-# conditional Sources (ios_coreai_needed); otherwise the stamp says ios_core=not-run
-# ios_ai=not-run. Tag-time verify (VERIFY_TAG=1 or HEAD exactly at a tag) always
-# runs all three and fails otherwise.
+# OwlinkSnapshotTests) on a simulator. ios_stage_plan decides each one on
+# its own. Day-to-day: Snapshot when the Snapshot trigger fires, Core and AI
+# when the diff touches ios/, Tests/, iOS-conditional Sources or an iOS gate
+# script (IOS_GATE_FILES in verify-ios-trigger.sh; ios_coreai_needed). A
+# Tests/-only diff runs Core and AI and not Snapshot, and the stamp says
+# ios_tests=not-needed (ios_tests= means OwlinkSnapshotTests ran). A target
+# that did not run stays ios_core=not-run or ios_ai=not-run.
+# Tag-time verify (VERIFY_TAG=1 or HEAD exactly at a tag) always runs all
+# three and fails otherwise.
 # The scheme's test action lists four testables (Core, AI, Snapshot, UI), so
 # -only-testing is required; `-parallel-testing-enabled NO -jobs` match the
 # earlier 595-test run. The stamp records ios_tests_<target>=N, the built
 # .xctest hash, and the kept log path (<git-common-dir>/verify-stamps/<sha>.ios.log).
-echo "==> [6/6] iOS tests (${IOS_TEST_TARGETS[*]})"
+echo "==> [6/6] iOS tests"
 if [ "${VERIFY_SKIP_IOS_TESTS:-}" = "1" ]; then
     IOS_TESTS="skipped"
     echo "verify.sh: iOS tests SKIPPED (override: needs HK-47's OK)"
 else
-    set +e; why="$(ios_tests_needed)"; need=$?; set -e
-    echo "verify.sh: iOS test trigger: $why"
-    if [ "$TAG_RUN" = 1 ]; then need=0; echo "verify.sh: tag-time verify: running all three iOS targets"; fi
-    if [ "$need" = 0 ]; then
-        set +e; cwhy="$(ios_coreai_needed)"; cneed=$?; set -e
-        echo "verify.sh: iOS Core/AI trigger: $cwhy"
-        if [ "$cneed" = 0 ]; then cneed=1; else cneed=0; fi
-        IOS_RUN_TARGETS=($(ios_targets_to_run "$TAG_RUN" "$cneed"))
-        IOS_TESTS="ran"
+    set +e; ios_stage_plan "$TAG_RUN"; set -e
+    echo "verify.sh: iOS test trigger: $IOS_PLAN_WHY"
+    if [ "$TAG_RUN" = 1 ]; then echo "verify.sh: tag-time verify: running all three iOS targets"; fi
+    echo "verify.sh: iOS Core/AI trigger: $IOS_PLAN_CWHY"
+    IOS_RUN_TARGETS=($IOS_PLAN_TARGETS)
+    echo "verify.sh: iOS targets planned: ${IOS_PLAN_TARGETS:-none}"
+    if [ "${#IOS_RUN_TARGETS[@]}" -eq 0 ]; then
+        echo "verify.sh: iOS tests not needed"
+    else
         ios_prepare
         IOS_SIM="${VERIFY_IOS_SIM:-platform=iOS Simulator,name=iPhone 17,OS=27.2}"
         # One xcodebuild run per target, the same set CI runs, appended to one log
@@ -286,11 +296,9 @@ else
             xctest_bin="$IOS_DD/Build/Products/Debug-iphonesimulator/$tgt.xctest/$tgt"
             if [ -f "$xctest_bin" ]; then xhash="$(shasum -a 256 "$xctest_bin" | cut -c1-16)"; else xhash="missing"; fi
             ios_stamp_extra+=("ios_tests_$tgt=$total" "ios_xctest_hash_$tgt=$xhash")
-            case "$tgt" in OwlinkCoreTests) IOS_CORE=ran;; OwlinkAITests) IOS_AI=ran;; esac
+            case "$tgt" in OwlinkSnapshotTests) IOS_TESTS=ran;; OwlinkCoreTests) IOS_CORE=ran;; OwlinkAITests) IOS_AI=ran;; esac
         done
         ios_stamp_extra+=("ios_tests_log=$IOS_TLOG" "ios_dd=$IOS_DD")
-    else
-        echo "verify.sh: iOS tests not needed"
     fi
 fi
 if [ "$IOS_PREPARED" = 1 ]; then

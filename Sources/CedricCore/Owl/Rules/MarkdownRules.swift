@@ -494,19 +494,21 @@ enum MarkdownRules {
     final class FileIndexCache: @unchecked Sendable {
         static let shared = FileIndexCache()
         private let lock = NSLock()
-        private var key: (UUID, Int, String?, String?)?
+        // The whole listing, not a sample of it: renaming a middle file must not keep the old index (astra-740).
+        // Array equality is a pointer check first, so the same listing handed in again costs nothing.
+        private var key: (probe: UUID, files: [String])?
         private var index: FileIndex = []
 
         func index(_ probe: UUID, _ files: [String]) -> FileIndex {
             lock.lock()
             defer { lock.unlock() }
-            if let k = key, k.0 == probe, k.1 == files.count, k.2 == files.first, k.3 == files.last { return index }
+            if let k = key, k.probe == probe, k.files == files { return index }
             index = files.map { f in
                 let lower = f.lowercased()
                 let name = (lower as NSString).lastPathComponent as NSString
                 return (f, lower, name.deletingPathExtension, name.pathExtension)
             }
-            key = (probe, files.count, files.first, files.last)
+            key = (probe, files)
             return index
         }
     }

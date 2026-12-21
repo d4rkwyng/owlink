@@ -10,7 +10,7 @@ import Testing
 /// DocumentWrite. Exactly one leading UTF-8 BOM is left out of the text,
 /// on every macOS (a second one is text, U+FEFF), and the save writes it
 /// back: detected, or the file reopened by hand as UTF-8.
-@Suite struct BOMRoundTripTests {
+@Suite(.offPool) struct BOMRoundTripTests {
     static let bom8: [UInt8] = [0xEF, 0xBB, 0xBF]
 
     /// A file of `bytes` opened (as `encoding`, or detected) and saved as

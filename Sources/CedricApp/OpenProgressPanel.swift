@@ -8,6 +8,8 @@ import CedricCore
 /// only if the read takes more than `delay`, so a 20 MB file that is in
 /// within a blink shows nothing. There is no tab behind it: Cancel only
 /// stops the read and lets go of what was read; no file is written.
+/// ⌘S on a big file whose bytes must be compared first shows it too
+/// (`EditorWindowController.checkOffMain`); Cancel there saves nothing.
 @MainActor final class OpenProgressPanel: NSObject {
     /// How long a read runs before the panel is shown.
     static let delay: TimeInterval = 0.35
@@ -27,22 +29,26 @@ import CedricCore
     private(set) var title = ""
     private(set) var detail: String?
 
-    init(name: String, bytes: Int, progress: LoadProgress, onCancel: @escaping () -> Void) {
+    convenience init(name: String, bytes: Int, progress: LoadProgress, onCancel: @escaping () -> Void) {
+        let notice = LoadProgress.notice(name: name, bytes: bytes)
+        self.init(window: String(localized: "Opening a File"), title: notice.title, detail: notice.detail, progress: progress, onCancel: onCancel)
+    }
+
+    init(window: String, title heading: String, detail more: String?, progress: LoadProgress, onCancel: @escaping () -> Void) {
         self.progress = progress
         self.onCancel = onCancel
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 130),
                         styleMask: [.titled], backing: .buffered, defer: true)
         super.init()
-        let notice = LoadProgress.notice(name: name, bytes: bytes)
-        title = notice.title
-        detail = notice.detail
-        panel.title = String(localized: "Opening a File")
+        title = heading
+        detail = more
+        panel.title = window
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.setAccessibilityIdentifier("openProgressPanel")
 
-        let head = NSTextField(labelWithString: notice.title)
+        let head = NSTextField(labelWithString: heading)
         head.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         head.lineBreakMode = .byTruncatingMiddle
         bar.isIndeterminate = false
@@ -58,7 +64,7 @@ import CedricCore
         cancelButton.setAccessibilityIdentifier("openProgressCancel")
 
         var rows: [NSView] = [head]
-        if let d = notice.detail {
+        if let d = more {
             let note = NSTextField(wrappingLabelWithString: d)
             note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             rows.append(note)

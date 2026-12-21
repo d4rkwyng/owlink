@@ -124,11 +124,11 @@ public enum LineDiff {
         return rows
     }
 
-    /// Splits text into lines for diffing (a trailing newline isn't an extra line).
+    /// Splits text into lines for diffing. Empty text has no lines, and "\n"
+    /// is one empty line. A trailing newline doesn't add an extra line.
     public static func lines(_ text: String) -> [String] {
         var l = text.components(separatedBy: "\n")
-        if l.count > 1, l.last == "" { l.removeLast() }
-        if l == [""] { return [] }
+        if l.last == "" { l.removeLast() }
         return l
     }
 

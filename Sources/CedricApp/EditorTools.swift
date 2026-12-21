@@ -181,9 +181,10 @@ extension AppDelegate: NSMenuDelegate {
         // Keep the results beside the file they lead to.
         if let p = findInFiles, p.isShown { tab.dockSidePanel(p) }
         tab.goToLine(r.line, column: r.column)
-        if let first = r.ranges.first {
+        // The whole match when the result carries it (several lines, or past the snippet).
+        if let length = r.primaryRange?.length ?? r.ranges.first?.length {
             let start = tab.lineIndex.starts[max(0, min(r.line - 1, tab.lineIndex.lineCount - 1))]
-            let range = NSRange(location: start + r.column - 1, length: first.length)
+            let range = NSRange(location: start + r.column - 1, length: length)
             if NSMaxRange(range) <= tab.lineIndex.length {
                 tab.textView.setSelectedRange(range)
                 tab.textView.showFindIndicator(for: range)
@@ -446,7 +447,7 @@ extension EditorWindowController {
         // (the writer still busy) is left for the first append, which
         // starts from `used`. Not text: the tab, its edits and its stamp
         // stay as they were and Follow doesn't start.
-        guard let (d, used) = FileTail.decodeWhole(data, as: doc.encoding) else {
+        guard let (d, used, shownBytes) = FileTail.decodeShown(data, as: doc.encoding) else {
             showError(EditorDocument.LoadError.notText(url))
             return
         }
@@ -455,7 +456,9 @@ extension EditorWindowController {
         doc.markSaved()
         // Stamped as the bytes shown, not the whole file: a half character
         // left for the first append isn't in this tab's text.
-        doc.noteDisk(stamp.showing(UInt64(used)))
+        var shownStamp = stamp.showing(UInt64(used))
+        shownStamp.digest = shownBytes.digest
+        doc.noteDisk(shownStamp)
         updateTitle()
         setEditable(false)
         // setText dropped the cards proposed against the editable buffer;
@@ -469,7 +472,7 @@ extension EditorWindowController {
         // The bytes left out (a held CR, half a character) are read: a
         // file cut below them is a reset.
         let t = FileTail(url: url, encoding: doc.encoding, offset: UInt64(used), held: UInt64(data.count - used),
-                         startedFrom: stamp,
+                         startedFrom: stamp, started: shownBytes,
                          lineEnding: d.lineEnding) { (e: FileTail.Event, shown: FileTail.Shown) in
             MainActor.assumeIsolated { me.value?.tailEvent(e, shown: shown) }
         }

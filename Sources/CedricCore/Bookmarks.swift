@@ -72,6 +72,49 @@ public struct Bookmarks: Equatable, Sendable {
         self = Bookmarks(out)
     }
 
+    /// What `adjust` can't bring back when an edit is undone (astra-837).
+    /// Joining two lines or deleting some moves their bookmarks onto one
+    /// line, or drops them, and the undo's own `adjust` only has line counts
+    /// to go by. Kept with the undo step and applied once its text is back.
+    /// A difference, not the whole set, so a bookmark the user set or took
+    /// away elsewhere in between stays as they left it.
+    public struct Lost: Equatable, Sendable {
+        /// Bookmarks the undo would leave out, and ones it would leave on
+        /// lines that had none.
+        let missing: [Int], extra: [Int]
+
+        public func giveBack(to marks: inout Bookmarks) {
+            marks = Bookmarks(marks.lines.filter { !extra.contains($0) } + missing)
+        }
+    }
+
+    /// Whether replacing `old` with `new` can move or drop a bookmark: not
+    /// within one line. The edit's undo then needs no record of them all,
+    /// which would take away one the user set on another line since.
+    public static func canMove(replacing old: String, with new: String) -> Bool {
+        old.utf16.contains(10) || new.utf16.contains(10)
+    }
+
+    /// What undoing this edit would lose, nil if nothing (as for nearly all
+    /// typing). `edits`: each range and what replaces it, all in the text
+    /// before the edit, whose lines `index` has. They don't overlap.
+    public func lost(byReplacing edits: [(range: NSRange, with: String)], lines index: LineIndex) -> Lost? {
+        guard !lines.isEmpty else { return nil }
+        // Last to first, so an edit's lines are still those of `index`.
+        let steps = edits.sorted { $0.range.location > $1.range.location }.map { e in
+            let a = index.line(containing: e.range.location), b = index.line(containing: NSMaxRange(e.range))
+            let fromStart = index.starts[a] == e.range.location
+            return (first: a, removed: b - a, inserted: e.with.utf16.reduce(0) { $0 + ($1 == 10 ? 1 : 0) },
+                    whole: fromStart && index.starts[b] == NSMaxRange(e.range),
+                    undoneWhole: fromStart && (e.with.utf16.last ?? 10) == 10)
+        }
+        var back = self
+        for s in steps { back.adjust(firstLine: s.first, removed: s.removed, inserted: s.inserted, wholeLines: s.whole) }
+        for s in steps.reversed() { back.adjust(firstLine: s.first, removed: s.inserted, inserted: s.removed, wholeLines: s.undoneWhole) }
+        guard back != self else { return nil }
+        return Lost(missing: lines.filter { !back.contains($0) }, extra: back.lines.filter { !contains($0) })
+    }
+
     /// After lines `block` swapped places with the line above (`by` = -1)
     /// or below (`by` = +1): their bookmarks go with them.
     public mutating func moveLines(_ block: Range<Int>, by: Int) {
