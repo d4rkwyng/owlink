@@ -145,7 +145,8 @@ import Testing
         var missing: [String] = []
         for f in files where f.lastPathComponent != "PoolAccess.swift" && f.lastPathComponent != "PoolAccessTests.swift" {
             let text = try String(contentsOf: f, encoding: .utf8)
-            guard text.contains("BoundedRead") else { continue }
+            let code = String(decoding: PoolBlockingLintTests.mask(text), as: UTF8.self)
+            guard code.contains("BoundedRead") else { continue }
             users += 1
             if !text.contains(".poolExclusive") && !text.contains(".poolShared") { missing.append(f.lastPathComponent) }
         }

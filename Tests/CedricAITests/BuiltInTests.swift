@@ -321,7 +321,7 @@ func randomBlob(_ n: Int) -> Data {
                         freeSpace: { _ in free }, observer: { _, s in events?.mutate { $0.append(s) } })
     }
 
-    @Test func downloadsVerifiesAndInstallsWithProgress() async throws {
+    @Test(.offPool) func downloadsVerifiesAndInstallsWithProgress() async throws {
         let body = randomBlob(300_000)
         let model = testModel(body: body)
         BlobProtocol.serve(model.url.path, .init(data: body))
@@ -362,7 +362,7 @@ func randomBlob(_ n: Int) -> Data {
         #expect(!FileManager.default.fileExists(atPath: store.partialURL(for: model).path))
     }
 
-    @Test func pauseKeepsThePartialAndResumeUsesRange() async throws {
+    @Test(.offPool) func pauseKeepsThePartialAndResumeUsesRange() async throws {
         let body = randomBlob(400_000)
         let model = testModel(body: body)
         // Held at 40,960 bytes (ten chunks) until resumed below, so the
@@ -408,7 +408,7 @@ func randomBlob(_ n: Int) -> Data {
     }
 
     // GUARD: A dropped connection keeps the written prefix for a Range resume.
-    @Test func droppedConnectionKeepsPartialForResume() async throws {
+    @Test(.offPool) func droppedConnectionKeepsPartialForResume() async throws {
         // Leave a suffix to resume even if the whole 1 MiB budget is sent.
         let body = randomBlob(BlobProtocol.dropByteLimit + 100_000)
         let model = testModel(body: body)
@@ -436,7 +436,7 @@ func randomBlob(_ n: Int) -> Data {
         #expect(try Data(contentsOf: ModelStore(directory: dir).fileURL(for: model)) == body)
     }
 
-    @Test func cancelDeletesThePartial() async throws {
+    @Test(.offPool) func cancelDeletesThePartial() async throws {
         let body = randomBlob(400_000)
         let model = testModel(body: body)
         // Held at 20,480 bytes (five chunks): the cancel always lands mid-download.

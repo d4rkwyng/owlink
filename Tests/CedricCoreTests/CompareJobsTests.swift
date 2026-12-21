@@ -3,7 +3,7 @@ import Testing
 @testable import CedricCore
 
 /// Compare With > Choose File keeps one job per tab (batch E, 2026-12-07).
-@Suite(.poolShared) struct CompareJobsTests {
+@Suite(.poolShared, .offPool) struct CompareJobsTests {
     final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
     static func text(_ s: String) -> DecodedText {
         DecodedText(text: s, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)

@@ -4,7 +4,7 @@ import Testing
 
 /// The `.obsidian` walk-up never makes the vault the home folder, a folder
 /// above it, `/`, a top-level folder or a volume root (0.5.2, S2).
-@Suite struct WikiVaultBoundsTests {
+@Suite(.offPool) struct WikiVaultBoundsTests {
     @Test func aStrayObsidianInHomeIsNotAVault() throws {
         let t = try makeTree(["home/.obsidian/app.json", "home/Secrets/key.md", "home/Notes/sub/doc.md"])
         defer { try? FileManager.default.removeItem(at: t) }
