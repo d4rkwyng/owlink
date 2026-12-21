@@ -116,16 +116,117 @@ public enum ScriptVerdict {
 
     /// Some match of `re` in `s` (normalised) is a reassuring word that
     /// isn't negated ("not safe") or a property of code ("thread safe").
+    /// "not just/only/merely/simply …, it's …" is still a claim.
     static func hasClaim(_ re: NSRegularExpression, _ s: String, negatable: Bool = true) -> Bool {
         let ns = s as NSString
         for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
             let r = keyWord.firstMatch(in: s, range: m.range)?.range ?? m.range
             let before = ns.substring(to: r.location)
-            if negatable, has(negation, before) { continue }
+            // "isn't just safe, it's …" intensifies; every other negation still skips.
+            if negatable, let negated = negationMatch(in: before),
+               !isIntensifiedClaim(negated, in: s, claim: m.range) {
+                continue
+            }
             if ns.substring(with: r).lowercased() == "safe", has(qualifier, before) { continue }
             return true
         }
         return false
+    }
+
+    /// The negation anchored at the end of the text before the key word.
+    private static func negationMatch(in before: String) -> String? {
+        let ns = before as NSString
+        guard let m = negation.firstMatch(in: before, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return ns.substring(with: m.range)
+    }
+
+    /// One word the negation pattern can swallow that intensifies instead ("not just safe").
+    private static let intensifierWords: Set<String> = ["just", "only", "merely", "simply"]
+
+    /// The second half: the word after the comma or dash. "it is" is separate (it has a space).
+    /// Straight and curly apostrophes both count in "it's".
+    private static let continuationWords = [
+        "it's", "it\u{2019}s", "but", "also", "even", "more", "very", "actually", "recommended",
+    ]
+
+    /// True when the negation that reached the key word ends on just, only, merely,
+    /// or simply, and the rest of the same sentence continues with the second half.
+    private static func isIntensifiedClaim(_ negationText: String, in s: String, claim: NSRange) -> Bool {
+        guard endsWithIntensifier(negationText) else { return false }
+        return hasIntensifierContinuation(remainderOfSentence(s, claim: claim))
+    }
+
+    private static func endsWithIntensifier(_ negationText: String) -> Bool {
+        guard let last = negationText.split(whereSeparator: { !$0.isLetter }).last else { return false }
+        return intensifierWords.contains(String(last).lowercased())
+    }
+
+    /// Text after the claim that stays in the sentence `clampRunClaims` splits on.
+    /// Empty when the claim already ends that sentence, so the next one cannot continue it.
+    private static func remainderOfSentence(_ s: String, claim: NSRange) -> String {
+        let ns = s as NSString
+        let length = ns.length
+        let claimEnd = NSMaxRange(claim)
+        guard claim.location >= 0, claim.location < length,
+              claimEnd >= claim.location, claimEnd <= length else { return "" }
+        var rest: String?
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: length), options: .bySentences) { _, range, _, _ in
+            let end = NSMaxRange(range)
+            guard rest == nil, range.location <= claim.location, claim.location < end else { return }
+            if claimEnd < end {
+                rest = ns.substring(with: NSRange(location: claimEnd, length: end - claimEnd))
+            } else {
+                rest = ""
+            }
+        }
+        return rest ?? ""
+    }
+
+    /// A comma, en dash, em dash, or a hyphen that is not inside a compound ("read-only"),
+    /// then "it's", "it is", or one word from `continuationWords`. The first such break decides.
+    private static func hasIntensifierContinuation(_ rest: String) -> Bool {
+        let s = rest.lowercased()
+        var i = s.startIndex
+        while i < s.endIndex {
+            let c = s[i]
+            if c == "," || c == "\u{2014}" || c == "\u{2013}" || (c == "-" && !hyphenInsideCompound(s, at: i)) {
+                var j = s.index(after: i)
+                while j < s.endIndex, s[j].isWhitespace { j = s.index(after: j) }
+                return continuationFollows(s[j...])
+            }
+            i = s.index(after: i)
+        }
+        return false
+    }
+
+    private static func hyphenInsideCompound(_ s: String, at i: String.Index) -> Bool {
+        guard i > s.startIndex else { return false }
+        let next = s.index(after: i)
+        guard next < s.endIndex else { return false }
+        return s[s.index(before: i)].isLetter && s[next].isLetter
+    }
+
+    private static func continuationFollows(_ tail: Substring) -> Bool {
+        if startsWithItIs(tail) { return true }
+        for phrase in continuationWords where startsWithPhrase(tail, phrase) {
+            return true
+        }
+        return false
+    }
+
+    private static func startsWithItIs(_ tail: Substring) -> Bool {
+        guard tail.hasPrefix("it") else { return false }
+        var rest = tail.dropFirst(2)
+        guard let first = rest.first, first.isWhitespace else { return false }
+        while let c = rest.first, c.isWhitespace { rest = rest.dropFirst() }
+        return startsWithPhrase(rest, "is")
+    }
+
+    private static func startsWithPhrase(_ tail: Substring, _ phrase: String) -> Bool {
+        guard tail.hasPrefix(phrase) else { return false }
+        let rest = tail.dropFirst(phrase.count)
+        if let c = rest.first { return !(c.isLetter || c.isNumber || c == "_") }
+        return true
     }
 
     /// A line claims the script is safe: some "safe" (or "harmless",
