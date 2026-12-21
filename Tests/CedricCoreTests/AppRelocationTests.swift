@@ -96,6 +96,38 @@ import Testing
         #expect(c[4] == "4242" && c[5] == app.path)
         #expect(!c[2].contains(app.path))
     }
+
+    /// astra-266: the command reopens the installed app. Run for real with a
+    /// pid that has already exited and `open` swapped for `echo`: it must
+    /// reach the open step with the app's path as its argument, and must not
+    /// when the process is still running (the guard before it).
+    @Test func theRelaunchCommandOpensTheAppOnceTheProcessHasQuit() throws {
+        let gone = Process()
+        gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try gone.run()
+        gone.waitUntilExit()
+        let app = URL(fileURLWithPath: "/Applications/Owl link \"$(x).app")
+        let c = AppMover.relaunchCommand(pid: gone.processIdentifier, app: app)
+        let opens = c[2].components(separatedBy: "/usr/bin/open").count - 1
+        #expect(opens == 1, "the script opens the app exactly once (\(opens))")
+
+        func run(_ script: String, pid: Int32) throws -> String {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: c[0])
+            p.arguments = [c[1], script, c[3], String(pid), app.path]
+            let out = Pipe()
+            p.standardOutput = out
+            try p.run()
+            p.waitUntilExit()
+            return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        let echoing = c[2].replacingOccurrences(of: "/usr/bin/open", with: "/bin/echo OPENED")
+        #expect(try run(echoing, pid: gone.processIdentifier) == "OPENED \(app.path)\n")
+        // Still running after the wait: no open. Shorten the wait to one tick.
+        let impatient = echoing.replacingOccurrences(of: "-lt 600", with: "-lt 1")
+        #expect(impatient != echoing, "the wait bound is where the test expects it")
+        #expect(try run(impatient, pid: ProcessInfo.processInfo.processIdentifier) == "")
+    }
 }
 
 /// A file system in memory that records every call and can fail any one.

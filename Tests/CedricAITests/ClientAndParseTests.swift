@@ -48,6 +48,25 @@ import CedricCore
         #expect(report.latency >= 0)
     }
 
+    /// astra-271: the reported latency is the clock's time between the start
+    /// and the end of the check, not merely non-negative (a constant 0 or a
+    /// reversed subtraction would pass `>= 0`).
+    @Test(.timeLimit(.minutes(1))) func testConnectionReportsTheClocksElapsedTime() async throws {
+        let server = StubServer()
+        server.json("/v1/models", ["data": [["id": "qwen2.5-coder-1.5b-instruct"]]])
+        let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
+        let ok = await client.testConnection(clock: TickingClock(step: 0.25))
+        #expect(ok.error == nil)
+        #expect(ok.latency == 0.25, "success: latency \(ok.latency)")
+
+        let down = StubServer()
+        down.route("/v1/models") { _, _ in StubServer.Response(status: 500, body: Data()) }
+        let failing = LocalModelClient(baseURL: down.baseURL, session: down.session).withoutRealDeadline()
+        let bad = await failing.testConnection(clock: TickingClock(step: 0.5))
+        #expect(bad.error != nil)
+        #expect(bad.latency == 0.5, "failure: latency \(bad.latency)")
+    }
+
     @Test func prefersThreeToFourBThenOnePointFiveThenNothing() {
         let q3 = [LocalModelInfo(id: "qwen/qwen3.6-35b-a3b"), LocalModelInfo(id: "qwen3-4b"),
                   LocalModelInfo(id: "qwen3-1.7b"), LocalModelInfo(id: "qwen3-8b")]

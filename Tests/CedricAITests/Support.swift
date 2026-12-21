@@ -595,6 +595,16 @@ struct FrozenClock: OwlClock {
     }
 }
 
+/// Time that moves a fixed step each time it is read; never sleeps.
+final class TickingClock: OwlClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var t: TimeInterval = 100
+    private let step: TimeInterval
+    init(step: TimeInterval) { self.step = step }
+    var now: TimeInterval { lock.withLock { defer { t += step }; return t } }
+    func sleep(seconds: TimeInterval) async throws {}
+}
+
 // MARK: - Holding an event back (flake-consent-01)
 
 /// Holds `GatedSleepClock.sleep` until `open()`: the scheduler's timer goes to sleep on the test clock only then.

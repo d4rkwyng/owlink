@@ -40,6 +40,18 @@ import Testing
         #expect(marks.lines == [0])
     }
 
+    /// astra-25-g1: with a non-permutation, equal-size rewrite, every mark
+    /// keeps its line, whichever of the lines it is on (a partial match must
+    /// not move or drop the marks that did match before the failure).
+    @Test func aNonPermutationRewriteLeavesEveryMarkWhereItWas() {
+        let old: [Substring] = ["red", "blue", "red", "green"]
+        let new: [Substring] = ["blue", "red", "blue", "green"]
+        for marks in [[0], [1], [2], [0, 1, 2], [1, 2]] {
+            let out = Bookmarks(marks).replacingBlock(firstLine: 0, old: old, new: new)
+            #expect(out.lines == marks, "marks \(marks) became \(out.lines)")
+        }
+    }
+
     @Test func deletionDropsTheRemovedMarkAndShiftsLaterMarks() {
         let marks = Bookmarks([1, 3]).replacingBlock(firstLine: 0, old: ["a", "b", "c", "d"], new: ["a", "c", "d"])
         #expect(marks.lines == [2])

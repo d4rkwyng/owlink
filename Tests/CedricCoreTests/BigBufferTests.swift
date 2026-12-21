@@ -1,4 +1,5 @@
 import Darwin
+import Darwin.Mach
 import Foundation
 import Testing
 @testable import CedricCore
@@ -29,6 +30,46 @@ import Testing
             grown[to - 1] = 7
             BigBuffer.free(q, count: to)
         }
+    }
+
+    /// Freeing a mapped buffer unmaps it (astra-254): its bytes are gone from
+    /// the process, which is what returns the memory at once. A missing
+    /// munmap leaves them mapped and still holding what was written. Checked
+    /// with a kernel read (an error for an unmapped address). Other tests may map
+    /// something new at the freed address meanwhile; that is zero-filled, so
+    /// the test looks for its own marker bytes, not just for a mapping.
+    @Test func freeingABigBufferUnmapsIt() throws {
+        /// One byte at `address`, read through the kernel so an unmapped
+        /// address (or one unmapped by another test meanwhile) is an error,
+        /// not a crash. nil: not mapped.
+        func byte(at address: UnsafeMutableRawPointer) -> UInt8? {
+            var value: UInt8 = 0
+            var got: vm_size_t = 0
+            let kr = withUnsafeMutablePointer(to: &value) {
+                vm_read_overwrite(mach_task_self_, vm_address_t(UInt(bitPattern: address)), 1,
+                                  vm_address_t(UInt(bitPattern: $0)), &got)
+            }
+            return kr == KERN_SUCCESS && got == 1 ? value : nil
+        }
+        func stillHolds(_ p: UnsafeMutableRawPointer, _ length: Int, marker: UInt8) -> Bool {
+            byte(at: p) == marker && byte(at: p + (length - 1)) == marker
+        }
+        let n = BigBuffer.minimum + 4097
+        let p = try #require(BigBuffer.allocate(n))
+        memset(p, 0x5A, n)
+        #expect(stillHolds(p, n, marker: 0x5A), "a live mapped buffer holds its bytes")
+        BigBuffer.free(p, count: n)
+        #expect(!stillHolds(p, n, marker: 0x5A), "freed: unmapped, not just handed back")
+
+        // Growing from one mapped buffer to another frees the old one.
+        let m = BigBuffer.minimum
+        let a = try #require(BigBuffer.allocate(m))
+        memset(a, 0x6B, m)
+        let b = try #require(BigBuffer.grow(a, count: m, to: 2 * m))
+        #expect(a != b)
+        #expect(b.load(fromByteOffset: m - 1, as: UInt8.self) == 0x6B)
+        #expect(!stillHolds(a, m, marker: 0x6B), "the old buffer is unmapped once the grown one replaces it")
+        BigBuffer.free(b, count: 2 * m)
     }
 
     /// A file over `minimum` reads (mapped buffer) to exactly its bytes,
