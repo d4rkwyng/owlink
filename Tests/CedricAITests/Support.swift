@@ -462,6 +462,37 @@ func noSendReadyToAdvance(_ bridge: LocalAIOwlBridge, clock: FakeClock) async ->
     return clock.pendingSleepers >= armed
 }
 
+/// The clock steps of one automatic trigger, shared by every rig's `edit()` (flake-30, flake-consent-01,
+/// flake-offalways-01). The old rigs moved the fake clock 3 x 100 s with fixed real 60 ms pauses and never looked at the
+/// scheduler: on a loaded runner a step landed before the timer had gone to sleep on the test clock (a lost wakeup: the
+/// send never starts) or while the request was in flight, so the request's own 30 s timeout sleeper fired and the
+/// outcome was `.timedOut`. Here the clock moves one step at a time, and only on a positive signal: every forwarded
+/// edit has reached its scheduler, no request is in flight, and every armed timer is asleep on the test clock
+/// (`noSendReadyToAdvance`). It stops when no timer is armed (the request ran, or the bridge declined the edit).
+/// Every wait is bounded (30 s) and records an issue on timeout, so a send that never settles FAILS the test; there is
+/// no retry and no fixed sleep.
+@MainActor
+func advanceTheEditToSettled(_ bridge: LocalAIOwlBridge, clock: FakeClock, fileID: String = #fileID, line: Int = #line) async {
+    var advances = 0
+    while advances < 4 {
+        let step = advances + 1
+        let ready = await eventually(seconds: 30, observed: { "edit step \(step), before the clock moves: \(await bridge.debugPendingSummary()); sleepers \(clock.pendingSleepers)" },
+                                     fileID: fileID, line: line) {
+            await noSendReadyToAdvance(bridge, clock: clock)
+        }
+        if !ready { return }
+        var armed = 0
+        for s in [bridge.scheduler].compactMap({ $0 }) + bridge.debugRetiredSchedulers.compactMap({ $0.scheduler }) {
+            armed += await s.debugArmedTimerCount
+        }
+        // Re-check after counting: a timer that fired or a request that started in between means "not settled yet".
+        guard await noSendReadyToAdvance(bridge, clock: clock) else { continue }
+        if armed == 0 { return }
+        clock.advance(100)
+        advances += 1
+    }
+}
+
 func context(_ text: String = "let value = items.count + 1", gen: Int = 1, doc: UUID = UUID(),
              language: String = "swift", file: String? = "a.swift") -> OwlContext {
     OwlContext(fileName: file, language: language, text: text, textStart: 0,
@@ -518,6 +549,37 @@ final class TickingClock: OwlClock, @unchecked Sendable {
     init(step: TimeInterval) { self.step = step }
     var now: TimeInterval { lock.withLock { defer { t += step }; return t } }
     func sleep(seconds: TimeInterval) async throws {}
+}
+
+// MARK: - Holding an event back (flake-consent-01)
+
+/// Holds `GatedSleepClock.sleep` until `open()`: the scheduler's timer goes to sleep on the test clock only then.
+final class SleepGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func open() {
+        let all: [CheckedContinuation<Void, Never>] = lock.withLock { isOpen = true; let w = waiting; waiting = []; return w }
+        for c in all { c.resume() }
+    }
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let go: Bool = lock.withLock { if isOpen { return true }; waiting.append(c); return false }
+            if go { c.resume() }
+        }
+    }
+}
+
+/// The test clock, except that a sleeper registers on it only once `gate` is open (a timer task that the loaded
+/// runner has not run yet, held back on purpose). `advance` and `pendingSleepers` stay on `inner`.
+struct GatedSleepClock: OwlClock {
+    let inner: FakeClock
+    let gate: SleepGate
+    var now: TimeInterval { inner.now }
+    func sleep(seconds: TimeInterval) async throws {
+        await gate.wait()
+        try await inner.sleep(seconds: seconds)
+    }
 }
 
 // MARK: - A late answer that cancellation does not stop (flake-20)

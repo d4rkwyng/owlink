@@ -86,6 +86,13 @@ public enum OwlChunkedReview {
             : String(localized: "Lines \(first)–\(last) were too long for this model and were not reviewed.")
     }
 
+    /// A part whose own answer stopped at the model's length limit: its text is not used, and the part counts as not reviewed.
+    public static func cutAtLimitNote(first: Int, last: Int) -> String {
+        first == last
+            ? String(localized: "Line \(first): the answer was cut off at the model’s length limit, so it is not included.")
+            : String(localized: "Lines \(first)–\(last): the answer was cut off at the model’s length limit, so they are not included.")
+    }
+
     /// The note put before a whole-document answer cut short.
     public static func partialNote(first: Int, last: Int, total: Int) -> String {
         String(localized: "Reviewed lines \(first)–\(last) of \(total); the rest was not reviewed.")
@@ -136,8 +143,8 @@ public enum OwlChunkedReview {
         }
         return orders(numbers).contains { n in
             switch n.count {
-            case 1: return row == tooLongNote(first: n[0], last: n[0])
-            case 2: return row == tooLongNote(first: n[0], last: n[1]) || row == partialCountNote(reviewed: n[0], total: n[1])
+            case 1: return row == tooLongNote(first: n[0], last: n[0]) || row == cutAtLimitNote(first: n[0], last: n[0])
+            case 2: return row == tooLongNote(first: n[0], last: n[1]) || row == cutAtLimitNote(first: n[0], last: n[1]) || row == partialCountNote(reviewed: n[0], total: n[1])
             default: return row == partialNote(first: n[0], last: n[1], total: n[2])
             }
         }

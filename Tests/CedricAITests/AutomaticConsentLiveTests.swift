@@ -71,18 +71,23 @@ import CedricCore
         let defaults: UserDefaults
         let bridge: LocalAIOwlBridge
         var gen = 0
+        /// Seconds the client's consent look takes off the main thread (a loaded runner); 0 = none.
+        let consentDelay = Box(0.0)
         init() {
             (defaults, suite) = TestDefaults.make("cedric-tests-")
             a.route("/v1/chat/completions") { _, _ in
                 .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
             }
-            let (a, clock, suite) = (self.a, self.clock, self.suite)
+            let (a, clock, suite, delay) = (self.a, self.clock, self.suite, self.consentDelay)
             bridge = LocalAIOwlBridge(
                 registry: OwlProviderRegistry(), automaticSend: send, clock: clock, power: power,
                 makeProvider: { _ in
                     LocalModelHintProvider(client: LocalModelClient(baseURL: a.baseURL, session: a.session).withoutRealDeadline(), model: "m", clock: clock)
                 },
-                serverConsent: { LocalAISettings.hasServerConsent(for: $0.baseURL, in: TestDefaults.defaults(suite)) })
+                serverConsent: {
+                    if !Thread.isMainThread, delay.value > 0 { Thread.sleep(forTimeInterval: delay.value) }
+                    return LocalAISettings.hasServerConsent(for: $0.baseURL, in: TestDefaults.defaults(suite))
+                })
             let send = self.send, bridge = self.bridge
             bridge.onStateChange = { send.setAutomaticOn(bridge.sendsAutomatically) }
         }
@@ -95,10 +100,8 @@ import CedricCore
             gen += 1
             await bridge.contextChanged(context(gen: gen, doc: UUID()))
             let clock = self.clock
-            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
-            _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
-            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // Positive signals, one clock step at a time (see advanceTheEditToSettled): never a fixed sleep.
+            await advanceTheEditToSettled(bridge, clock: clock)
         }
         /// `edit()` for a test that asserts NOTHING was sent: returns the bridge's recorded decision for it (r1213-09).
         func editExpectingNoSend(fileID: String = #fileID, line: Int = #line) async -> LocalAIOwlBridge.DebugContextDecision? {
@@ -141,6 +144,29 @@ import CedricCore
         }
         #expect(rig.bridge.lastCheck?.outcome == .delivered(count: 0),
                 "the stale flag's request must end at the client's consent look, got \(String(describing: rig.bridge.lastCheck?.outcome))")
+    }
+
+    /// flake-30 / flake-consent-01 (:142 `.timedOut`): the client's consent look can be slow on a loaded runner (held 2 s here).
+    /// The rig's clock must wait for the request to settle, not fire its 30 s timeout over it: the stale flag's request must
+    /// end AT the consent look (`.delivered(count: 0)`), never `.timedOut`, and nothing is sent.
+    @Test(.timeLimit(.minutes(2))) func aSlowConsentLookEndsTheRequestNotTheClock_FIX() async {
+        let rig = Rig()
+        defer { rig.finish() }
+        rig.settings.save(to: rig.defaults)
+        LocalAISettings.recordServerConsent(in: rig.defaults, for: rig.a.baseURL)
+        await rig.bridge.apply(rig.settings)
+        rig.defaults.set([String](), forKey: LocalAISettings.serverConsentDestinationsKey)
+        rig.consentDelay.mutate { $0 = 2 }
+        let decision = await rig.editExpectingNoSend()
+        #expect(decision == .forwarded, "the stale flag passes the edit on: got \(String(describing: decision))")
+        let bridge = rig.bridge
+        let recorded = await eventually(seconds: 30, observed: { "the stale flag's check never recorded an outcome" }) {
+            await MainActor.run { bridge.lastCheck != nil }
+        }
+        #expect(recorded)
+        #expect(rig.bridge.lastCheck?.outcome == .delivered(count: 0),
+                "the request must end at the consent look, got \(String(describing: rig.bridge.lastCheck?.outcome))")
+        #expect(rig.posts() == 0, "a hint was sent to a server the record no longer confirms")
     }
 
     // A host move while an engine for the OLD server is still being made (its model discovery is held). The held engine
@@ -193,10 +219,8 @@ import CedricCore
     private func edit(_ r: (bridge: LocalAIOwlBridge, a: StubServer, b: StubServer, hold: Hold, defaults: UserDefaults, suite: String, clock: FakeClock)) async {
         await r.bridge.contextChanged(context(gen: 1, doc: UUID()))
         let clock = r.clock
-        // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
-        _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
-        for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
-        try? await Task.sleep(nanoseconds: 150_000_000)
+        // Positive signals, one clock step at a time (see advanceTheEditToSettled): never a fixed sleep.
+        await advanceTheEditToSettled(r.bridge, clock: clock)
     }
 
     @Test(.timeLimit(.minutes(2))) func aHostMoveDuringAnAutomaticPassSendsToNeitherHost() async {
