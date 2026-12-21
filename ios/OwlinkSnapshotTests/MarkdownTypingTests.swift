@@ -129,7 +129,10 @@ final class MarkdownTypingTests: XCTestCase {
         XCTAssertFalse(pressReturn(editor))
         XCTAssertEqual(undo.groupingLevel, 0)
         XCTAssertEqual(editor.textView.text, "- itemabc\n- ")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deadline = Date().addingTimeInterval(2)
+        while (editor.pendingGroupsByEvent != nil || undo.groupsByEvent != wasGrouping) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertEqual(undo.groupsByEvent, wasGrouping)
         XCTAssertNil(editor.pendingGroupsByEvent)
         undo.undo()

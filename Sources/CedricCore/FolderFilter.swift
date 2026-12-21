@@ -124,20 +124,13 @@ public struct FolderIndex: Sendable {
     /// Whether `bytes[a..<b]` contains `q`.
     @inline(__always)
     private static func contains(_ bytes: UnsafeBufferPointer<UInt8>, _ a: Int, _ b: Int, _ q: [UInt8]) -> Bool {
+        let len = b - a
         let n = q.count
-        guard b - a >= n else { return false }
-        let first = q[0]
-        var i = a
-        let last = b - n
-        while i <= last {
-            if bytes[i] == first {
-                var j = 1
-                while j < n && bytes[i + j] == q[j] { j += 1 }
-                if j == n { return true }
-            }
-            i += 1
+        guard len >= n, let base = bytes.baseAddress else { return false }
+        return q.withUnsafeBufferPointer { qb in
+            guard let needle = qb.baseAddress else { return false }
+            return memmem(base.advanced(by: a), len, needle, n) != nil
         }
-        return false
     }
 }
 
