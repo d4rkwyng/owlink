@@ -46,6 +46,14 @@ public enum LocalAIError: Error, Sendable, Equatable {
     case timedOut
     case cancelled
     case transport(String)
+    /// A streamed answer ended without its finish marker (astra-ai-mediums F1): what arrived is a part, never an answer.
+    case cutOff
+    /// The stream said it stopped at the server's token limit (`finish_reason: "length"`): a part of an answer.
+    case cutAtLimit
+    /// The server reported an error in the stream or in a 200 body; the text is `OpenAIStreamAccumulator.safeMessage`d.
+    case serverError(String)
+    /// A tool call whose arguments are not valid JSON: it is not run (an empty object would run it with no arguments).
+    case badToolCall
 }
 
 public struct ChatMessage: Sendable, Equatable, Encodable {

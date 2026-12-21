@@ -26,7 +26,19 @@ public struct SessionTab: Codable, Equatable, Sendable {
     public var fileSize: Int?
     public var fileID: DiskStamp.FileID?
     /// What the file looked like when the buffer was saved.
-    public var diskStamp: DiskStamp { DiskStamp(modified: fileModified, size: fileSize, identity: fileID) }
+    public var diskStamp: DiskStamp {
+        DiskStamp(modified: fileModified, size: fileSize, identity: fileID, changeTime: fileChangeTime, digest: fileDigest)
+    }
+    /// The stamp's change time and content digest (DiskStamp), so an edit
+    /// that put the file's date back is still seen after a relaunch; nil in
+    /// sessions saved before 0.7.5.
+    public var fileChangeTime: DiskStamp.ChangeTime?
+    public var fileDigest: Data?
+    /// When a stamp without a change time was last known to be the file's:
+    /// when the tab was closed or its session saved. Set by `loadForLaunch`
+    /// and kept in the session, as the tab can be saved again before it is
+    /// rebuilt (DiskStamp.restored). Nil for any other tab.
+    public var fileKnownAt: Date?
     /// Bookmarked lines (0-based); nil in sessions saved before bookmarks.
     public var bookmarks: [Int]?
     /// Indentation picked for this tab (nil: the file's own or the default).
@@ -92,6 +104,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
                 encoding: TextEncoding = .utf8, lineEnding: LineEnding = .lf, language: Language? = nil,
                 selectionLocation: Int = 0, selectionLength: Int = 0, topLine: Int = 0, fileModified: Date? = nil,
                 fileSize: Int? = nil, fileID: DiskStamp.FileID? = nil,
+                fileChangeTime: DiskStamp.ChangeTime? = nil, fileDigest: Data? = nil,
                 bookmarks: [Int]? = nil, indentation: Indentation? = nil, previewDetached: Bool? = nil, previewFrame: String? = nil,
                 previewShown: Bool? = nil, previewWidth: Double? = nil, pdf: PDFTabState? = nil,
                 image: ImageTabState? = nil, office: OfficeTabState? = nil, certificate: OfficeTabState? = nil, folds: [Int]? = nil,
@@ -109,6 +122,8 @@ public struct SessionTab: Codable, Equatable, Sendable {
         self.fileModified = fileModified
         self.fileSize = fileSize
         self.fileID = fileID
+        self.fileChangeTime = fileChangeTime
+        self.fileDigest = fileDigest
         self.bookmarks = bookmarks
         self.indentation = indentation
         self.previewDetached = previewDetached
@@ -600,8 +615,11 @@ public final class SessionStore: @unchecked Sendable {
             hold = "the session folder couldn’t be listed: \(error.localizedDescription)"
         }
         let heldJournals = heldJournalsSeen.map(readJournal)
+        // Before it is read, and long before the next save replaces it.
+        let savedAt = DiskStamp.of(sessionFile)?.modified
         for j in heldJournals { committedGeneration = max(committedGeneration, (j.generation ?? 0) - 1) }
-        if let (s, generation, adopted) = loadManifest() {
+        if let (read, generation, adopted) = loadManifest() {
+            let s = Self.notingKnownTimes(read, savedAt: savedAt, now: now)
             // An impossible number: no journal counts as spent, and the
             // next commit is numbered from the journals (a journal at or
             // above it is applied once more, then removed by it).
@@ -704,6 +722,23 @@ public final class SessionStore: @unchecked Sendable {
         return .recover(setAside: aside, buffers: listed)
     }
 
+    /// `session` with `fileKnownAt` filled in for the tabs whose stamp has
+    /// no change time (a session saved before 0.7.5): clean ones too, as the
+    /// journal may hold a first edit. With no usable time the change time
+    /// is `unknown` from now on: a time still to come (a clock that was
+    /// wrong) must not become usable later.
+    static func notingKnownTimes(_ session: Session, savedAt: Date?, now: Date) -> Session {
+        func note(_ t: inout SessionTab) {
+            guard t.fileModified != nil, t.fileChangeTime == nil else { return }
+            t.fileKnownAt = t.fileKnownAt ?? t.closed ?? savedAt
+            if t.fileKnownAt.map({ $0 <= now }) != true { t.fileChangeTime = .unknown }
+        }
+        var s = session
+        for w in s.windows.indices { for t in s.windows[w].tabs.indices { note(&s.windows[w].tabs[t]) } }
+        for t in (s.closedTabs ?? []).indices { note(&s.closedTabs![t]) }
+        return s
+    }
+
     /// `session` with the journaled ids in `journal` (whose buffer files
     /// exist) put back: an open tab gets `hasBuffer`; a closed tab
     /// reopened since (in `reopened`, or without a buffer of its own:
@@ -742,6 +777,8 @@ public final class SessionStore: @unchecked Sendable {
                     s.windows[w].tabs[t].fileModified = nil
                     s.windows[w].tabs[t].fileSize = nil
                     s.windows[w].tabs[t].fileID = nil
+                    s.windows[w].tabs[t].fileChangeTime = nil
+                    s.windows[w].tabs[t].fileDigest = nil
                 }
                 continue
             }
@@ -796,6 +833,8 @@ public final class SessionStore: @unchecked Sendable {
         t.fileModified = nil
         t.fileSize = nil
         t.fileID = nil
+        t.fileChangeTime = nil
+        t.fileDigest = nil
         return t
     }
 

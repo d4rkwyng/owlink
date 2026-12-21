@@ -41,16 +41,21 @@ final class EditorTextView: NSTextView {
     var markRanges: [NSRange] = []
     var bracketRanges: [NSRange] = []
     /// Told of every change before NSTextView registers its undo for it
-    /// (EditorWindowController.textWillChange).
-    var beforeChange: (([NSValue]) -> Void)?
+    /// (EditorWindowController.textWillChange): the ranges and what replaces
+    /// them (nil: only attributes change). Once per change, though
+    /// NSTextView's one-range form calls the other.
+    var beforeChange: (([NSValue], [String]?) -> Void)?
+    private var toldOfChange = false
 
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
-        beforeChange?(affectedRanges)
+        if !toldOfChange { beforeChange?(affectedRanges, replacementStrings) }
         return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
     }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        beforeChange?([NSValue(range: affectedCharRange)])
+        beforeChange?([NSValue(range: affectedCharRange)], replacementString.map { [$0] })
+        toldOfChange = true
+        defer { toldOfChange = false }
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
 

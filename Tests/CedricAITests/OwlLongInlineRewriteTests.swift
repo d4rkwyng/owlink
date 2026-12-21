@@ -34,7 +34,8 @@ import CedricCore
     @Test func selectionScopeAloneKeepsTheFindLimit() {
         let s = snapshot(Self.selection)
         let box = OwlToolbox(snapshot: s, allowed: [.proposeEdit], confinedTo: s.selection)
-        #expect(!box.run(edit(Self.selection)).ok)
+        let r = box.run(edit(Self.selection))
+        #expect(!r.ok && r.text.contains("too long: find at most \(OwlTools.maxFindLength)"), "refused for another reason: \(r.text)")
         #expect(box.proposals.isEmpty)
     }
 
@@ -50,7 +51,8 @@ import CedricCore
         let boundary = String(repeating: "a", count: 2_000)
         for selected in [boundary, Self.selection] {
             let box = OwlToolbox(snapshot: snapshot(selected), allowed: [.proposeEdit], inlineSelection: selected)
-            #expect(!box.run(edit(selected, String(repeating: "b", count: 1_999) + "🦉")).ok)
+            let r = box.run(edit(selected, String(repeating: "b", count: 1_999) + "🦉"))
+            #expect(!r.ok && r.text.contains("replace at most \(OwlTools.maxReplaceLength)"), "refused for another reason: \(r.text)")
             #expect(box.proposals.isEmpty)
         }
         let box = OwlToolbox(snapshot: snapshot(boundary), allowed: [.proposeEdit], inlineSelection: boundary)
