@@ -96,7 +96,20 @@ extension EditorWindowController {
         binary = .held(text)
         setEditable(false)
         showBinaryBar()
-        showHex()
+        if let hexPane {
+            _ = hexPane.reload()
+        } else {
+            showHex()
+        }
+    }
+
+    /// Leaves binary-held / read-only mode when the file on disk is now plain text.
+    func releaseBinary() {
+        binary = nil
+        doc.binaryEditingAllowed = false
+        hideHex()
+        binaryBar?.isHidden = true
+        enforceFollowRule(editable: true)
     }
 
     /// The hex view in place of the editor. A file that can't be opened

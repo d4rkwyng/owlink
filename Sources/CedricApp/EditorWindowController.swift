@@ -1784,6 +1784,21 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.noteDisk(newMod)
             return
         }
+        if BinaryHeldPolicy.reloadAction(diskLooksBinary: d.looksBinary, wasEditableBinary: binary == .editable) == .holdBinary {
+            // File on disk is now binary: re-hold the tab instead of leaving it editable (astra-173).
+            doc.apply(d)
+            doc.noteDisk(newMod)
+            setText("")
+            doc.markSaved()
+            doc.binaryEditingAllowed = false
+            holdBinary(d.text)
+            resetPreviewTrust()
+            if previewVisible { closePreview() }
+            updateTitle()
+            updateStatus()
+            onChange?(self)
+            return
+        }
         let sels = panes.map { $0.textView.selectedRange() }
         doc.apply(d)
         doc.noteDisk(newMod)
@@ -1808,6 +1823,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // again unless the user picked this tab's (Revert, Reload, the bar).
             let r = try rereadForReload(url, shareBytes: false)
             let (d, mod) = (r.decoded, r.stamp)
+            if BinaryHeldPolicy.reloadAction(diskLooksBinary: d.looksBinary, wasEditableBinary: binary == .editable) == .holdBinary {
+                // Reloading a file that became binary must re-hold the tab as binary
+                // (hex view, read-only, save blocked) rather than dumping bytes into
+                // an editable text tab (astra-173).
+                doc.apply(d)
+                doc.noteDisk(mod)
+                setText("")
+                doc.markSaved()
+                doc.binaryEditingAllowed = false
+                holdBinary(d.text)
+                doc.noteBufferReplacement()
+                owlChat?.documentBufferReplaced()
+                resetPreviewTrust()
+                if previewVisible { closePreview() }
+                hideDiskBar()
+                refreshFileNotices()
+                updateTitle()
+                updateStatus()
+                onChange?(self)
+                return true
+            }
+            if binary != nil, !d.looksBinary { releaseBinary() }
             let all = NSRange(location: 0, length: storage.length)
             let formatBefore = doc.format
             textView.breakUndoCoalescing()
