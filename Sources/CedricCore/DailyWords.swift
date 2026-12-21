@@ -86,6 +86,12 @@ public struct DailyWordLedger: Equatable, Sendable {
         return next
     }
 
+    /// Forget the previous count while an open or reload is being counted.
+    /// An early note sets a fresh baseline without changing today's total.
+    public func beginningBaseline(key: String) -> DailyWordLedger {
+        dropping(key)
+    }
+
     /// Stops noting `key` (a document too long to count). The next note
     /// starts a fresh baseline instead of a delta against a stale one.
     public func dropping(_ key: String) -> DailyWordLedger {
@@ -150,6 +156,10 @@ public struct DailyWordLog: Equatable, Sendable {
 
     public mutating func rebaseline(key: String, words: Int) {
         ledger = ledger.rebaselined(key: key, words: words)
+    }
+
+    public mutating func beginBaseline(key: String) {
+        ledger = ledger.beginningBaseline(key: key)
     }
 
     public mutating func drop(_ key: String) {
