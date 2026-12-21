@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
         --build) BUILD=1 ;;
         --no-launch) LAUNCH=0 ;;
         --no-perf) PERF=0 ;;
-        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
         *) APPS+=("${1%/}") ;;
     esac
     shift
