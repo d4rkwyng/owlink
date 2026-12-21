@@ -59,7 +59,7 @@ import CedricCore
     @Test func toolsAreUnchangedTheDigestIsTheUngatedPath() {
         // No tools without the gate's trust (the digest instead); the full set with it.
         #expect(Self.request().tools.isEmpty)
-        #expect(Self.request(useTools: true).tools.contains(.getOutline))
+        #expect(Self.request(scope: .wholeDocument, useTools: true).tools.contains(.getOutline))
         let sys = OwlPrompts.chatSystem(toolsOn: false, digest: true)
         #expect(sys.contains("count from the outline") && sys.contains("Never answer as if you had seen lines you haven't"))
         // Without a digest the prompts are what the tool eval measured.
@@ -174,15 +174,36 @@ import CedricCore
         #expect(rewrite.tools.contains(.getSelection) && rewrite.tools.contains(.proposeEdit))
     }
 
-    /// Control: the visible and whole-document scopes keep their tools.
-    @Test func visibleAskStillOffersTheTools() throws {
+    /// A visible-text Ask offers no tool that returns text from outside the visible range (astra-857).
+    /// Control: the whole-document scope keeps its tools.
+    @Test func visibleAskOffersNoDocumentReadingTools() throws {
         let s = Self.snap()
         let ctx = try #require(OwlChatContext.build(s, scope: .visible, budget: 5_000))
-        let r = OwlChatRequest(question: "How many games per system?", context: ctx, snapshot: s, useTools: true, prose: true)
-        #expect(r.tools.contains(.getLines) && r.tools.contains(.getOutline) && r.tools.contains(.searchDocument))
+        let question = "What problems are in the Genesis section? How many games are there? Please fix the typos."
+        let typed = OwlChatRequest(question: question, context: ctx, snapshot: s, useTools: true, prose: true)
+        let rewrite = OwlChatRequest(question: "Rewrite", action: .rewrite, context: ctx, snapshot: s, useTools: true, prose: true)
+        let explain = OwlChatRequest(question: "Explain", action: .explain, context: ctx, snapshot: s, useTools: true, prose: true)
+        let reading = OwlTools.readsOutsideTheSelection.union([.getSelection])
+        for (name, r) in [("typed", typed), ("rewrite", rewrite), ("explain", explain)] {
+            let leaked = Set(r.tools).intersection(reading)
+            #expect(leaked.isEmpty, "\(name) offers \(leaked.map(\.rawValue).sorted())")
+        }
+        #expect(typed.tools.contains(.proposeEdit))
+        #expect(rewrite.tools.contains(.proposeEdit))
+        // Even when a selection exists outside the visible range, a visible Ask never offers get_selection.
+        let ns = Self.doc as NSString
+        let selRange = ns.range(of: "- Genesis game 7")
+        let sWithSel = OwlDocumentSnapshot(text: Self.doc, generation: 1, selection: selRange,
+                                           visible: NSRange(location: 0, length: 120), fileName: "games.md", language: "markdown")
+        let visCtx = try #require(OwlChatContext.build(sWithSel, scope: .visible, budget: 5_000))
+        let visReq = OwlChatRequest(question: "What is selected?", context: visCtx, snapshot: sWithSel, useTools: true, prose: true)
+        #expect(Set(visReq.tools).isDisjoint(with: reading))
+
         let w = try #require(OwlChatContext.build(s, scope: .wholeDocument, budget: 50_000))
         let rw = OwlChatRequest(question: "Explain", action: .explain, context: w, snapshot: s, useTools: true, prose: true)
         #expect(rw.tools.contains(.getLines) && rw.tools.contains(.getOutline))
+        let rwt = OwlChatRequest(question: "How many games per system?", context: w, snapshot: s, useTools: true, prose: true)
+        #expect(rwt.tools.contains(.getLines) && rwt.tools.contains(.getOutline) && rwt.tools.contains(.searchDocument))
     }
 
     /// The offline checks for a selection Ask list only findings inside the selection.
@@ -390,12 +411,15 @@ import CedricCore
     }
 
     @Test func gatedRunnerCountsTheToolsItUsed() async throws {
+        let s = Self.snap()
+        let b20 = (s.numbered(lines: 1, 20) as NSString).length
+        let wholeReq = Self.request(scope: .wholeDocument, useTools: true, budget: b20)
         let probe = Probe(call: OwlToolCall(name: "get_lines", arguments: .object(["start": .number(21), "end": .number(40)])))
-        let o = try await OwlChatRunner.run(Self.request(useTools: true), engine: probe) { _ in }
+        let o = try await OwlChatRunner.run(wholeReq, engine: probe) { _ in }
         #expect(probe.offered.first?.contains("get_outline") == true)
         #expect(!probe.user.contains("OUTLINE OF THE WHOLE DOCUMENT"))
         #expect(o.coverageNote == "I can see lines 1–40 of 184.")
-        let outlined = try await OwlChatRunner.run(Self.request(useTools: true), engine: Probe()) { _ in }
+        let outlined = try await OwlChatRunner.run(wholeReq, engine: Probe()) { _ in }
         #expect(outlined.coverageNote == "I can see lines 1–20 of 184, plus the outline and counts of the whole file.")
     }
 

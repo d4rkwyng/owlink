@@ -603,12 +603,17 @@ public struct OwlChatRequest: Sendable {
     public var tools: [OwlToolName] {
         var t = useTools ? (action?.tools ?? OwlTools.typedTools(question: question, snapshot: snapshot)) : []
         if imageSource != nil, action == nil || action == .explain || action == .summarise { t.append(.describeImage) }
-        // A selection Ask offers no tool that returns text from outside the selection (astra-786).
-        // A tool that read lines (get_lines) is replaced by get_selection: the selected text again, nothing else.
-        if context.scope == .selection {
+        // A selection or visible-text Ask offers no tool that returns text from outside its scope (astra-786, astra-857).
+        // For selection, get_lines is replaced by get_selection: the selected text again, nothing else.
+        // For visible text, get_selection is also removed because the selection may lie outside the visible range.
+        if context.scope == .selection || context.scope == .visible {
             let hadLines = t.contains(.getLines)
             t.removeAll { OwlTools.readsOutsideTheSelection.contains($0) }
-            if hadLines, !t.contains(.getSelection) { t.insert(.getSelection, at: 0) }
+            if context.scope == .selection {
+                if hadLines, !t.contains(.getSelection) { t.insert(.getSelection, at: 0) }
+            } else {
+                t.removeAll { $0 == .getSelection }
+            }
         }
         return t
     }
@@ -659,7 +664,7 @@ public enum OwlChatRunner {
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
                                  inlineSelection: req.inlineSelection,
-                                 confinedTo: req.context.scope == .selection ? req.context.range : nil, onEvent: onEvent)
+                                 confinedTo: req.context.scope == .wholeDocument ? nil : req.context.range, onEvent: onEvent)
         let additions = req.contextAdditions(engineBudget: engine.contextBudget)
         let checks = additions.checks
         let digest = additions.digest

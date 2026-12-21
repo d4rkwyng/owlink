@@ -284,7 +284,7 @@ import CedricCore
             }
         }
         let s = OwlDocumentSnapshot(text: "# A\ntext", generation: 1)
-        let ctx = OwlChatContext.build(s, scope: .visible, budget: 6000)!
+        let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: 6000)!
         let o = try await OwlChatRunner.run(OwlChatRequest(question: "q", context: ctx, snapshot: s, useTools: true, prose: false), engine: Loops()) { _ in }
         #expect(o.rounds == OwlTools.maxRounds && o.answer == "done" && o.toolCalls == 3)
     }

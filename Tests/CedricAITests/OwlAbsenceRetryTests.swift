@@ -27,10 +27,14 @@ import CedricCore
     static func request(_ q: String, tools: Bool = true, visible: Int = 10, doc: String = OwlAbsenceRetryTests.doc) -> OwlChatRequest {
         let ns = doc as NSString
         var end = 0
-        for _ in 0..<visible { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+        for _ in 0..<visible {
+            if end >= ns.length { break }
+            end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0)))
+        }
         let s = OwlDocumentSnapshot(text: doc, generation: 1, visible: NSRange(location: 0, length: end),
                                     fileName: "garden.md", language: "markdown")
-        let ctx = OwlChatContext.build(s, scope: .visible, budget: 5_000)!
+        let budget = end >= ns.length ? 5_000 : max(60, end + visible * 3)
+        let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: budget)!
         return OwlChatRequest(question: q, context: ctx, snapshot: s, useTools: tools, prose: true)
     }
 
