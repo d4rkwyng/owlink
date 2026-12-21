@@ -5,7 +5,7 @@ import Testing
 /// The hang batch of 2026-12-06 (astra-566, 582, 583, 590): work that waited
 /// on a file or a lock while the main thread waited on it. Slow readers are
 /// injected; nothing here sleeps longer than 2 s.
-@Suite struct MainThreadBlockingTests {
+@Suite(.offPool, .poolShared) struct MainThreadBlockingTests {
     static func dir() throws -> URL {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("hang12-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

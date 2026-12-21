@@ -1001,7 +1001,8 @@ final class OwlController: NSObject, NSPopoverDelegate {
         var keepOpen = false
         defer { if !keepOpen { hideBubble() } }
         guard let p = presented, let range = p.range, let expected = p.expected, let rep = p.hint.replacement,
-              let tv = tab?.textView, let storage = tv.textStorage else { return false }
+              let tab else { return false }
+        let tv = tab.textView
         let ns = tv.string as NSString
         guard RulesHintProvider.stillApplies(p.hint, range: range, expected: expected, in: ns, anchor: p.anchor) else {
             // Not a silent no-op: say so, keep the bubble open, and let the owl look again.
@@ -1009,18 +1010,15 @@ final class OwlController: NSObject, NSPopoverDelegate {
             keepOpen = true
             showNotice(id: Self.staleTipID, title: String(localized: "The text changed since this tip. Cedric will check again."),
                        detail: "")
-            if let tab { OwlHub.shared.activity(in: tab) }
+            OwlHub.shared.activity(in: tab)
             return false
         }
         let edit = OwlEdit.minimal(in: ns, range: range, replacement: rep)
+        // As every edit made in one go: in the theme's base attributes, and
+        // with the bookmarks on their lines, there and back (astra-837: a fix
+        // over several lines moved them all to its first one).
+        guard tab.replaceAsOneStep(edit.range, with: edit.replacement, actionName: p.hint.title) else { return false }
         tv.breakUndoCoalescing()
-        guard tv.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return false }
-        // In the theme's base attributes, like typed text: never the colour
-        // of the text it replaces (the highlighter recolours it shortly).
-        storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.replacement, attributes: tab?.baseAttributes() ?? [:]))
-        tv.didChangeText()
-        tv.breakUndoCoalescing()
-        tv.undoManager?.setActionName(p.hint.title)
         DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.nod() } }
         return true
     }

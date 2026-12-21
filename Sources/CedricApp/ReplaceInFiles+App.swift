@@ -234,7 +234,7 @@ extension AppDelegate {
             }
             let total = report.replacements + tabReplacements
             let files = report.written.count + tabEdits.count
-            var s = total == 1 ? String(localized: "Replaced 1 match in \(files) file.") : String(localized: "Replaced \(total) matches in \(files) files.")
+            var s = ReplaceSummary.done(matches: total, files: files)
             if !tabEdits.isEmpty {
                 s += " " + String(localized: "In open tabs, not saved: \(ReplaceInFiles.names(tabEdits.map(\.url))).")
             }

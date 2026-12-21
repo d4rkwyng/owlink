@@ -264,8 +264,9 @@ extension AppDelegate {
             guard let url = tab.doc.fileURL,
                   let moved = FolderActions.movedURL(url, from: old, to: new, directory: directory) else { continue }
             tab.doc.fileURL = moved
-            // Undo of Move to Trash lands here (source == destination).
-            if tab.doc.missingOnDisk { tab.fileCameBack(refresh: false); tab.reloadIfChangedOnDisk() }
+            // Undo of Move to Trash lands here (source == destination). The
+            // look says whether it is the same file that is back.
+            if tab.doc.missingOnDisk { tab.reloadIfChangedOnDisk() }
             tab.updateTitle()
             tab.updateStatus()
             tab.gitSaved()

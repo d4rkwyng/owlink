@@ -19,88 +19,54 @@ set -euo pipefail
 
 # The app this script lives in ("Owlink.app"), else CEDRIC_APP (a name or
 # path), else whichever copy Launch Services knows by the bundle id.
-# Follow each symlink, joining a relative target as text: the kernel resolves
-# that string the same way it resolved the link. CDPATH is unset so it cannot
-# redirect cd or write a path into this result.
+# Walk the links inside this subshell. CDPATH must not redirect cd or
+# write a path into the result.
 here=$(
     unset CDPATH
-    # Directory of one path. Logical when it is the same directory the kernel
-    # opened, so a symlinked Resources stays on that path; otherwise physical.
-    # If that choice is not a bundle's Resources and the other one is, use it.
-    # A logical directory rejected by -ef is never used.
-    _resdir() {
-        local d log phy pick alt
-        d=$(dirname "$1")
-        log=$(cd "$d" 2>/dev/null && pwd) || log=
-        if [ -n "$log" ] && [ "$log" -ef "$d" ]; then
-            pick=$log
-            phy=$(cd -P "$d" 2>/dev/null && pwd) || phy=
-            alt=$phy
-        else
-            phy=$(cd -P "$d" && pwd) || return 1
-            pick=$phy
-            alt=
-        fi
-        case "$pick" in
-            (*.app/Contents/Resources) ;;
-            (*) case "$alt" in
-                    (*.app/Contents/Resources) pick=$alt ;;
-                esac ;;
-        esac
-        printf '%s\n' "$pick"
-    }
     _p=$0
-    _seen=
+    _seen=.
     _hops=0
-    # Follow every symlink, joining a relative target as text. Remember the
-    # last bundle Resources seen, including the directory of $0. Also remember
-    # the bundle the kernel reaches for a relative target, joined to the link's
-    # physical directory: a later logical ".." can name a different directory.
-    # Stop after 40 hops, past macOS's 32-link limit. readlink -n writes the
-    # target unchanged, and the sentinel keeps a trailing newline that command
-    # substitution would strip. A missing readlink keeps the path so far. One
-    # directory that cannot be entered does not stop the walk.
     while :; do
-        _d=$(_resdir "$_p") || _d=
-        case "$_d" in
-            (*.app/Contents/Resources) _seen=$_d ;;
+        # Consume directory components without passing names through command
+        # substitution, which strips trailing newlines. Keep a symlinked
+        # Resources spelled as such, but follow directory links before "..".
+        case "$_p" in
+            (/*) cd -- / || exit 0 ;;
         esac
-        [ -L "$_p" ] || break
+        while [[ $_p == */* ]]; do
+            _part=${_p%%/*}
+            _p=${_p#*/}
+            case "$_part" in
+                (''|.) continue ;;
+                (..) cd -P -- .. ;;
+                (*) cd -- "./$_part" ;;
+            esac 2>/dev/null || exit 0
+        done
+        [ -n "$_p" ] || exit 0
+
+        # Remember the last bundle on the chain, preferring its logical
+        # spelling. Start the next relative target in the physical directory
+        # of this link. If we lose track of the directory, let the caller
+        # fall back instead of reporting an earlier bundle.
+        _logical=$PWD
+        cd -P -- . 2>/dev/null || exit 0
+        [ "$_logical" -ef . ] && [ "$PWD" -ef . ] || exit 0
+        if [[ $_logical == *.app/Contents/Resources ]]; then
+            _seen=$_logical
+        elif [[ $PWD == *.app/Contents/Resources ]]; then
+            _seen=$PWD
+        fi
+
+        # Stop after 40 hops, past macOS's 32-link limit. readlink -n and
+        # the sentinel preserve trailing newlines in the target. Fall back
+        # if we cannot read a link that might lead to a different bundle.
+        [ -L "./$_p" ] || break
         _hops=$((_hops + 1))
         [ "$_hops" -le 40 ] || break
-        _t=$(readlink -n "$_p" 2>/dev/null && echo x) || break
-        _t=${_t%x}
-        case "$_t" in
-            (/*) ;;
-            (*)
-                # The sentinel keeps a newline that ends the directory's name.
-                # Such a name cannot be joined back as text (dirname and
-                # command substitution strip it), so it is not remembered.
-                _k=$(cd -P "$(dirname "$_p")" 2>/dev/null && pwd && echo x) || _k=
-                _k=${_k%x}
-                _k=${_k%$'\n'}
-                case "$_k" in (*$'\n') _k= ;; esac
-                if [ -n "$_k" ]; then
-                    _kd=$(_resdir "$_k/$_t") || _kd=
-                    case "$_kd" in
-                        (*.app/Contents/Resources) _seen=$_kd ;;
-                    esac
-                fi
-                _t=$(dirname "$_p")/$_t
-                ;;
-        esac
-        _p=$_t
+        _t=$(readlink -n "./$_p" 2>/dev/null && echo x) || exit 0
+        _p=${_t%x}
     done
-    # The final directory when it is a bundle Resources (it was stored last),
-    # else the last one remembered, else the final directory. Exit only when
-    # the final directory failed and nothing was remembered.
-    if [ -z "$_d" ] && [ -z "$_seen" ]; then
-        exit 1
-    fi
-    if [ -n "$_seen" ]; then
-        _d=$_seen
-    fi
-    printf '%s\n' "$_d"
+    printf '%s\n' "$_seen"
 )
 case "$here" in
     *.app/Contents/Resources) TARGET=(-a "${here%/Contents/Resources}") ;;

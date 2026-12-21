@@ -833,6 +833,46 @@ import Testing
         #expect(left.isEmpty, "\(left)")
     }
 
+    /// The folder is moved while undo writes, with a copy left at its old
+    /// path: the file in the moved folder is the one the rename replaces.
+    @Test func undoLeavesAnEditInAFolderMovedBeforeTheRename_FIXR4() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let sub = root.appendingPathComponent("sub"), moved = root.appendingPathComponent("moved")
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        let a = try put(sub, "a.txt", Data("owl\n".utf8))
+        let (_, report) = try replaceAll(ReplaceQuery(query: "owl", template: "bird"), root: root, [a], store: store)
+        let id = try #require(report.operation)
+        let outside = Data("bird, then my edit\n".utf8)
+        let u = store.undo(id, betweenWriteAndRename: { url in
+            do {
+                let written = try Data(contentsOf: url)
+                try fm.moveItem(at: sub, to: moved)
+                try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+                try written.write(to: url)
+                try outside.write(to: moved.appendingPathComponent("a.txt"))
+            } catch { Issue.record(error) }
+        })
+        #expect(try Data(contentsOf: moved.appendingPathComponent("a.txt")) == outside, "the edit in the moved folder was overwritten")
+        #expect(try Data(contentsOf: a) == Data("bird\n".utf8))
+        #expect(u.restored.isEmpty && u.skipped.map(\.reason) == [.changedSinceReplace])
+    }
+
+    /// A tag added while undo writes changes no bytes: still restored.
+    @Test func undoStillRestoresAFileTaggedBeforeTheRename_GUARDR4() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let a = try put(root, "a.txt", Data("owl\n".utf8))
+        let (_, report) = try replaceAll(ReplaceQuery(query: "owl", template: "bird"), root: root, [a], store: store)
+        let id = try #require(report.operation)
+        let u = store.undo(id, betweenWriteAndRename: { url in #expect(setxattr(url.path, "org.owlink.test", "v", 1, 0, 0) == 0) })
+        #expect(try Data(contentsOf: a) == Data("owl\n".utf8))
+        #expect(u.restored == [a] && u.skipped.isEmpty)
+    }
+
     /// Guard: with nothing changing during the write, undo still restores.
     @Test func undoStillRestoresWhenNothingChangesDuringTheWrite() throws {
         let root = try dir()
