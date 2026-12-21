@@ -321,7 +321,7 @@ func randomBlob(_ n: Int) -> Data {
                         freeSpace: { _ in free }, observer: { _, s in events?.mutate { $0.append(s) } })
     }
 
-    @Test func downloadsVerifiesAndInstallsWithProgress() async throws {
+    @Test(.offPool) func downloadsVerifiesAndInstallsWithProgress() async throws {
         let body = randomBlob(300_000)
         let model = testModel(body: body)
         BlobProtocol.serve(model.url.path, .init(data: body))
@@ -362,7 +362,7 @@ func randomBlob(_ n: Int) -> Data {
         #expect(!FileManager.default.fileExists(atPath: store.partialURL(for: model).path))
     }
 
-    @Test func pauseKeepsThePartialAndResumeUsesRange() async throws {
+    @Test(.offPool) func pauseKeepsThePartialAndResumeUsesRange() async throws {
         let body = randomBlob(400_000)
         let model = testModel(body: body)
         // Held at 40,960 bytes (ten chunks) until resumed below, so the
@@ -408,7 +408,7 @@ func randomBlob(_ n: Int) -> Data {
     }
 
     // GUARD: A dropped connection keeps the written prefix for a Range resume.
-    @Test func droppedConnectionKeepsPartialForResume() async throws {
+    @Test(.offPool) func droppedConnectionKeepsPartialForResume() async throws {
         // Leave a suffix to resume even if the whole 1 MiB budget is sent.
         let body = randomBlob(BlobProtocol.dropByteLimit + 100_000)
         let model = testModel(body: body)
@@ -436,7 +436,7 @@ func randomBlob(_ n: Int) -> Data {
         #expect(try Data(contentsOf: ModelStore(directory: dir).fileURL(for: model)) == body)
     }
 
-    @Test func cancelDeletesThePartial() async throws {
+    @Test(.offPool) func cancelDeletesThePartial() async throws {
         let body = randomBlob(400_000)
         let model = testModel(body: body)
         // Held at 20,480 bytes (five chunks): the cancel always lands mid-download.
@@ -766,10 +766,29 @@ struct LiveAppleTests {
                 == "Last checked 2 h ago · LM Studio · timed out")
     }
 
+    /// A bridge with a pinned wall clock (flake-10): the status line's age is read from `wall`, never from the
+    /// runner's clock, so a slow CI run cannot turn "0 s" into "52 s".
+    @MainActor private func checkedBridge(wall: Box<Date>) async -> LocalAIOwlBridge {
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(),
+                                      wallClock: { wall.value },
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
+                                      makeProvider: { _ in FakeProvider() })
+        var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
+        s.minInterval = 0.1
+        await bridge.apply(s)
+        let checked = Box(0)
+        bridge.onCheck = { checked.mutate { $0 += 1 } }
+        bridge.contextChanged(context())
+        #expect(await eventually { checked.value == 1 })
+        return bridge
+    }
+
     @MainActor @Test func bridgeReportsChecks() async throws {
         let registry = OwlProviderRegistry()
+        let wall = Box(Date(timeIntervalSince1970: 1_800_000_000))
         // Apple Intelligence injected as available: the runner's own state must not matter.
-        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
+        let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), wallClock: { wall.value },
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in FakeProvider() })
         #expect(bridge.statusLine() == nil)
         var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
@@ -780,10 +799,39 @@ struct LiveAppleTests {
         bridge.onCheck = { checked.mutate { $0 += 1 } }
         bridge.contextChanged(context())
         #expect(await eventually { checked.value == 1 })
-        #expect(bridge.statusLine()?.hasPrefix("Last checked 0 s ago · Apple Intelligence · 1 suggestion") == true)
+        // The pinned clock has not moved, so the age is exactly 0 s however long the runner took.
+        #expect(bridge.statusLine() == "Last checked 0 s ago · Apple Intelligence · 1 suggestion")
         var off = s; off.enabled = false
         await bridge.apply(off)
         #expect(bridge.statusLine() == nil)
+    }
+
+    /// flake-10: 66 s after the check (the slowest CI run) the line reads "1 min", deterministically.
+    @MainActor @Test func statusLineAgeFollowsInjectedClock() async {
+        let wall = Box(Date(timeIntervalSince1970: 1_800_000_000))
+        let bridge = await checkedBridge(wall: wall)
+        wall.mutate { $0 += 66 }
+        #expect(bridge.statusLine() == "Last checked 1 min ago · Apple Intelligence · 1 suggestion")
+        wall.mutate { $0 += 3600 - 66 }
+        #expect(bridge.statusLine() == "Last checked 1 h ago · Apple Intelligence · 1 suggestion")
+    }
+
+    /// flake-10: with no clock injected the check is stamped with the real time and the text is the same as ever.
+    @MainActor @Test func statusLineDefaultClockIsRealTime() async {
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(),
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) },
+                                      makeProvider: { _ in FakeProvider() })
+        var s = LocalAISettings(enabled: true, backend: .apple, pauseDelay: 0.05, minIdle: 0)
+        s.minInterval = 0.1
+        await bridge.apply(s)
+        let checked = Box(0)
+        bridge.onCheck = { checked.mutate { $0 += 1 } }
+        bridge.contextChanged(context())
+        #expect(await eventually { checked.value == 1 })
+        let stamped = bridge.lastCheck?.date ?? .distantPast
+        #expect(abs(stamped.timeIntervalSinceNow) < 3600, "recorded with the real clock")
+        #expect(bridge.statusLine(now: stamped) == "Last checked 0 s ago · Apple Intelligence · 1 suggestion")
+        #expect(bridge.statusLine(now: stamped.addingTimeInterval(66)) == "Last checked 1 min ago · Apple Intelligence · 1 suggestion")
     }
 
     /// The path Intel and older Macs (and Macs with Apple Intelligence off)

@@ -5,7 +5,7 @@ import Testing
 /// The iOS app's data safety: the recovery store (crash-safe copies of
 /// unsaved text), the revert store (the bytes as opened) and the
 /// "Save automatically" decisions.
-@Suite struct SaveSafetyTests {
+@Suite(.offPool) struct SaveSafetyTests {
     let fm = FileManager.default
 
     func temp() throws -> URL {

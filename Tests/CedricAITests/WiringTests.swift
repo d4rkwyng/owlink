@@ -133,14 +133,17 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls = 0
     private var _released = false
+    private var _sawCancel = false
     var calls: Int { lock.withLock { _calls } }
+    /// The request was cancelled while held: the cancel itself, observable (not just "the check ended").
+    var sawCancel: Bool { lock.withLock { _sawCancel } }
     private var released: Bool { lock.withLock { _released } }
     func release() { lock.withLock { _released = true } }
 
     func hints(for context: OwlContext) async -> [OwlHint] {
         lock.withLock { _calls += 1 }
         while !released, !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
-        if Task.isCancelled { return [] }
+        if Task.isCancelled { lock.withLock { _sawCancel = true }; return [] }
         let r = (context.text as NSString).range(of: "<=")
         return [OwlHint(id: "ai-\(context.editGeneration)", kind: .fix, title: "Off by one",
                         range: r.location == NSNotFound ? nil : r, replacement: "<", source: name)]

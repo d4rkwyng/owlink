@@ -85,6 +85,8 @@ public actor ModelDownloader {
         self.configuration = config
         self.freeSpace = freeSpace
         self.observer = observer
+        // A model an older build installed is tightened at launch, with no download.
+        store.tightenExisting()
     }
 
     public func setObserver(_ observer: Observer?) { self.observer = observer }
@@ -105,7 +107,12 @@ public actor ModelDownloader {
     /// for a non-Hugging Face URL or when the disk is too full.
     public func start(_ model: BuiltInModel) throws {
         guard transfers[model.id] == nil else { return }
-        if store.isInstalled(model) { set(model.id, .installed); return }
+        if store.isInstalled(model) {
+            // Tighten files an older build left wide. prepare() is below this return.
+            store.tightenExisting()
+            set(model.id, .installed)
+            return
+        }
         guard model.url.scheme == "https", model.url.host == ModelCatalog.allowedHost else {
             throw ModelDownloadError.disallowedHost
         }
@@ -258,7 +265,10 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         queue.addOperation { [self] in
             do {
                 let fm = FileManager.default
-                if !fm.fileExists(atPath: partial.path) { fm.createFile(atPath: partial.path, contents: nil) }
+                if !fm.fileExists(atPath: partial.path) {
+                    // createFile's default mode follows the umask (0644). Owner-only from the start.
+                    fm.createFile(atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                }
                 let h = try FileHandle(forUpdating: partial)
                 // Re-hash what is already there, so the checksum covers the whole file.
                 var offset: Int64 = 0

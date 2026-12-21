@@ -72,12 +72,13 @@ public struct BuiltInEngine: AIEngine {
         }
     }
 
-    /// The catalog default if downloaded, else the first downloaded model
-    /// that fits this Mac's memory.
+    /// Prefer the catalog default if it is downloaded and fits in memory.
+    /// Otherwise, use the first downloaded model that fits, falling back
+    /// to the first downloaded model if none fit.
     public func suggestedModel(in models: [LocalModelInfo]) -> LocalModelInfo? {
         guard let catalog else { return nil }
         let ids = Set(models.map(\.id))
-        if let d = catalog.defaultModel, ids.contains(d.id) { return d.info }
+        if let d = catalog.defaultModel, ids.contains(d.id), !d.needsMoreMemory() { return d.info }
         return catalog.models.first { ids.contains($0.id) && !$0.needsMoreMemory() }?.info
             ?? catalog.models.first { ids.contains($0.id) }?.info
     }

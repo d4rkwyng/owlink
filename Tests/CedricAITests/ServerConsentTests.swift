@@ -73,10 +73,8 @@ import CedricCore
             gen += 1
             await bridge.contextChanged(context(gen: gen, doc: UUID()))
             let clock = self.clock
-            // Best-effort: this sleeper probe may legitimately see no timer, so a timeout is normal and not recorded; the asserts below decide.
-            _ = await eventually(seconds: 1, record: false) { clock.pendingSleepers >= 1 }
-            for _ in 0..<3 { clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // Positive signals, one clock step at a time (see advanceTheEditToSettled): never a fixed sleep.
+            await advanceTheEditToSettled(bridge, clock: clock)
         }
 
         /// `edit()` for a test that asserts NOTHING was sent: returns the bridge's recorded decision for it (r1213-09).

@@ -65,7 +65,8 @@ objs[core_t2] = ('XCSwiftPackageProductDependency', {'package': pkg, 'productNam
 MAC_ONLY_TESTS = {
     'CedricCoreTests': ['CertificateTests.swift', 'GitSafetyTests.swift', 'SecurityReviewTests.swift',
                         'ViewerFormatsTests.swift', 'ScriptTokenTests.swift', 'UICoverageTests.swift',
-                        'CheckIsolationLintTests.swift'],
+                        'CheckIsolationLintTests.swift', 'Astra370LauncherLinkTests.swift',
+                        'ScriptRelativeSymlinkTests.swift'],
     'CedricAITests': ['LiveBuiltInTests.swift', 'DescribeImageTests.swift',
                       'KVCacheTests.swift', 'LiveKVCacheTests.swift'],
 }
