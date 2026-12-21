@@ -390,7 +390,7 @@ public enum FileReplace {
     /// Replacing in such a file changes its length and breaks its offsets.
     static func hasBinaryMagic(_ data: Data) -> Bool {
         let head = [UInt8](data.prefix(DocumentKind.prefixLength))
-        if DocumentKind.hasPDFHeader(head) || ImageFormat.detect(head) != nil || PlistFile.isBinaryPlist(head.prefix(8)) { return true }
+        if DocumentKind.hasPDFHeader(head) || ImageFormat.detect(head, fileSize: data.count) != nil || PlistFile.isBinaryPlist(head.prefix(8)) { return true }
         return head.starts(with: [0x50, 0x4B, 0x03, 0x04]) || head.starts(with: [0x50, 0x4B, 0x05, 0x06]) || head.starts(with: [0x50, 0x4B, 0x07, 0x08])
     }
 
