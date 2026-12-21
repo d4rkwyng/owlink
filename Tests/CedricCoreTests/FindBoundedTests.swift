@@ -6,7 +6,7 @@ import Testing
 /// time limit and a match cap. A catastrophic pattern or a huge match count
 /// ends in a clear state (a message in the bar), never a hang, and Replace
 /// All never applies a partial result.
-@Suite struct FindBoundedTests {
+@Suite(.offPool) struct FindBoundedTests {
     /// 22 a's and no b: `(a+)+b` backtracks about four million steps, with ICU
     /// reporting progress every few thousand of them. (Kept small so that the
     /// unbounded code, which the test run on main exercises, still finishes.)

@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
         --runs) RUNS=$2; shift ;;
         --limit-frame) LIMIT_FRAME=$2; shift ;;
         --limit-key) LIMIT_KEY=$2; shift ;;
-        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         *) APP=${1%/} ;;
     esac
     shift

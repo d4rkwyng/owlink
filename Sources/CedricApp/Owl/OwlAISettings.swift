@@ -618,10 +618,13 @@ final class AISettingsSection: NSObject {
         var quick = settings
         quick.timeout = 5
         let engine = builtIn ? self.engine : AIEngines.engine(for: quick)
+        let started = settings
         Task { @MainActor in
-            let r = await engine.test()
+            let tested = await AIResultCurrency.connectionReport(started: started, now: { self.settings }, test: { await engine.test() })
             testing = false
             testButton.isEnabled = true
+            // The address (or engine) changed while it ran: its models belong to the old server (astra-783).
+            guard let r = tested else { status(String(localized: "Your AI settings changed. Test Connection again.")); refresh(); return }
             report = r
             if let e = r.error {
                 status(builtIn ? String(localized: "Couldn’t run the model (\(Self.describe(e))).")
@@ -644,6 +647,9 @@ final class AISettingsSection: NSObject {
         case .transport(let s): return s
         case .badResponse: return String(localized: "unexpected answer")
         case .cancelled: return String(localized: "cancelled")
+        case .cutOff, .cutAtLimit: return String(localized: "cut off")
+        case .serverError: return String(localized: "server error")
+        case .badToolCall: return String(localized: "unreadable tool call")
         }
     }
 }

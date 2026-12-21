@@ -255,12 +255,13 @@ import Vision
         let url = try write(scannedPDF(pages: [["Hello owl retry"]]), "retry.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let calls = Locked<Int>(0)
+        let visionError = Locked<String>("none")
         let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
             calls.set(calls.value + 1)
             if calls.value == 1 { throw VisionBoom() }
-            return try PDFTextExtraction.recognise(image)
+            do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
         }, progress: { _, _ in })
-        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome); real Vision error: \(visionError.value)"); return }
         #expect(r.text.lowercased().contains("retry"))
         #expect(calls.value == 2)
     }
@@ -269,16 +270,135 @@ import Vision
         let url = try write(scannedPDF(pages: [["First ok"], ["Second fails"]]), "fail.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let calls = Locked<Int>(0)
+        let visionError = Locked<String>("none")
         let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
             calls.set(calls.value + 1)
             // Page 1 reads fine; every attempt on page 2 throws.
             if calls.value >= 2 { throw VisionBoom() }
-            return try PDFTextExtraction.recognise(image)
+            do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
         }, progress: { _, _ in })
-        #expect(outcome == .recognitionFailed(page: 2))
+        #expect(outcome == .recognitionFailed(page: 2), "real Vision error: \(visionError.value)")
         #expect(outcome != .nothingRecognised)
         #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
     }
+
+    #if canImport(Vision)
+    private final class ImageBox: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    /// `PDFTextExtraction.recognise` blocks (Vision waits on a semaphore); an
+    /// async test must never call it on the cooperative pool, where a 3-thread
+    /// CI runner deadlocks (#227). Production runs it on its own queue; so do these.
+    private func recogniseOffPool(_ image: CGImage, perform: @escaping PDFTextExtraction.VisionPerform) async throws -> String {
+        let box = ImageBox(image)
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result { try PDFTextExtraction.recognise(box.image, perform: perform) })
+            }
+        }
+    }
+
+    /// flake-pdf-01: on geonosis under load the Neural Engine run fails
+    /// (CRImageReaderError.e5rtError "e5rt_stream_completion_handler call
+    /// failed", 10) and the immediate retry went back to the same engine.
+    /// A Neural Engine failure must fall back to the CPU, not fail the page.
+    @Test func recogniseFallsBackToTheCPUWhenTheNeuralEngineRunFails() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        let modes = Locked<[Bool]>([])
+        let text = try await recogniseOffPool(image, perform: { request, img, cpuOnly in
+            modes.set(modes.value + [cpuOnly])
+            if !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+            try PDFTextExtraction.performVision(request, img, cpuOnly)
+        })
+        #expect(modes.value == [false, true], "first the default engine, then CPU only")
+        #expect(text.lowercased().contains("hello"), "CPU run read the page: \(text)")
+    }
+
+    /// The fallback is logged once per document, not per page.
+    @Test func aDocumentWithThreeFallbackPagesLogsOnce() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"], ["Three"]]), "three-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { request, img, cpuOnly in
+            if !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+            try PDFTextExtraction.performVision(request, img, cpuOnly)
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.pagesRead == 3)
+        #expect(logged.value == [3], "one log line for the document, naming 3 pages")
+    }
+
+    /// flake-pdf-03: Vision is stubbed here (only `perform` and `readText`), so a Neural Engine
+    /// failure under parallel load can't add a CPU retry; page selection, fallback and logging are real.
+    /// `readText` hands out one line per page, in page order (pages run one at a time).
+    private func stubbedLines(_ lines: [String]) -> PDFTextExtraction.TextReader {
+        let next = Locked<Int>(0)
+        return { _ in
+            let i = next.value
+            next.set(i + 1)
+            return i < lines.count ? [lines[i]] : []
+        }
+    }
+
+    @Test func aDocumentThatNeverFallsBackLogsNothing() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "no-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        let modes = Locked<[Bool]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { _, _, cpuOnly in
+            modes.set(modes.value + [cpuOnly])
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, readText: stubbedLines(["One", "Two"]), progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.text == "One\n\nTwo")
+        #expect(modes.value == [false, false], "one default-engine run per page")
+        #expect(logged.value.isEmpty)
+    }
+
+    /// The Neural Engine run fails once; that page is retried on the CPU, the text is still read,
+    /// and the document logs one fallback.
+    @Test func aNeuralEngineFailureRetriesOnTheCPULogsOnceAndStillReadsTheText() async throws {
+        let url = try write(scannedPDF(pages: [["One"], ["Two"]]), "one-fb.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let logged = Locked<[Int]>([])
+        let modes = Locked<[Bool]>([])
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, perform: { _, _, cpuOnly in
+            let first = modes.value.isEmpty
+            modes.set(modes.value + [cpuOnly])
+            if first && !cpuOnly { throw NSError(domain: "TextRecognition.CRImageReaderError", code: 10) }
+        }, onCPUFallback: { logged.set(logged.value + [$0]) }, readText: stubbedLines(["One", "Two"]), progress: { _, _ in })
+        guard case .recognised(let r) = outcome else { Issue.record("expected recognised, got \(outcome)"); return }
+        #expect(r.text == "One\n\nTwo")
+        #expect(modes.value == [false, true, false], "page 1: engine then CPU; page 2: engine only")
+        #expect(logged.value == [1], "one log line, naming the one page that fell back")
+    }
+
+    @Test func recogniseThrowsWhenTheCPURunFailsToo() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu2.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        await #expect(throws: VisionBoom.self) {
+            _ = try await recogniseOffPool(image, perform: { _, _, _ in throw VisionBoom() })
+        }
+    }
+
+    @Test func aWorkingEngineIsRunOnceAndNeverFallsBack() async throws {
+        let url = try write(scannedPDF(pages: [["Hello owl cpu"]]), "cpu3.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let image = try #require(PDFTextExtraction.render(page))
+        let modes = Locked<[Bool]>([])
+        _ = try await recogniseOffPool(image, perform: { request, img, cpuOnly in
+            modes.set(modes.value + [cpuOnly]); try PDFTextExtraction.performVision(request, img, cpuOnly)
+        })
+        #expect(modes.value == [false])
+    }
+    #endif
 
     @Test func blankPageWithWorkingRecogniserStaysNothingRecognised() async throws {
         let url = try write(scannedPDF(pages: [[]]), "blank2.pdf")
@@ -366,6 +486,8 @@ private final class Locked<T>: @unchecked Sendable {
     var value: T { lock.lock(); defer { lock.unlock() }; return v }
     func set(_ n: T) { lock.lock(); v = n; lock.unlock() }
 }
+extension Locked where T == [Bool] {}
+extension Locked where T == [Int] {}
 extension Locked where T == [[Int]] {
     func append(_ x: [Int]) { lock.lock(); v.append(x); lock.unlock() }
 }
