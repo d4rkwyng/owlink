@@ -390,23 +390,77 @@ final class Box<T>: @unchecked Sendable {
     func mutate(_ f: (inout T) -> Void) { lock.withLock { f(&_value) } }
 }
 
-/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default).
-/// It returns as soon as `cond` holds, so the window only matters when a
-/// busy CI runner stalls the work for seconds (2 s ran out in runs
-/// 44451577951, 44453003629). Use it only for waits that guard completion.
-/// On timeout it records an issue naming the call site and `observed()`,
-/// unless `record` is false (a deliberately bounded best-effort wait whose
-/// caller treats a timeout as a normal outcome).
+/// Time source for `eventuallyRun`: a wall clock in seconds plus a sleep. The real one wraps `ContinuousClock`;
+/// the helper's own tests inject a virtual one so a stall or a hang takes no real time.
+protocol EventuallyClock: Sendable {
+    func now() -> Double
+    func sleep(seconds: Double) async
+}
+
+struct SystemEventuallyClock: EventuallyClock {
+    private let clock = ContinuousClock()
+    private let origin = ContinuousClock().now
+    func now() -> Double {
+        let d = origin.duration(to: clock.now).components
+        return Double(d.seconds) + Double(d.attoseconds) / 1e18
+    }
+    func sleep(seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+}
+
+enum EventuallyOutcome: Equatable {
+    case satisfied
+    case timedOut(message: String, wall: Double, polls: Int)
+}
+
+let eventuallyPollInterval = 0.005
+
+/// The most wall time `eventually(seconds:)` may take, whatever happens:
+/// `max(min(120, max(4 x seconds, seconds + 60)), seconds + 60)`.
+/// The `+ 60` leaves room for the longest process-wide stall seen on a 3-core CI runner (55 s, #213's second CI
+/// run) on top of the nominal budget; the `4 x` keeps a long budget from being cut short; 120 s ends a genuine
+/// hang far inside the CI job limit for every caller asking 60 s or less.
+/// The outer `max(..., seconds + 60)` is a floor for deliberately long budgets: the two `seconds: 180` waits in
+/// BuiltInTests (ModelDownloaderTests, ~:379 and ~:450) wait on URLSession, which has no clock seam, and 30 s
+/// ran out there under a busy iOS simulator (run 46566398574). They keep their 180 s plus the same stall room
+/// (cap 240 s), still far inside the 20-minute CI test step (HK-47 2026-12-14).
+func eventuallyCap(seconds: Double) -> Double { max(min(120, max(seconds * 4, seconds + 60)), seconds + 60) }
+
+/// Stall-tolerant poll with a hard wall bound. Polls `cond` every 5 ms and gives up only when
+/// (a) BOTH the nominal budget is spent in poll time (completed polls x 5 ms >= `seconds`, which freezes while a
+/// pool stall freezes the poller, like the old fixed count did) AND wall time >= `seconds`; or
+/// (b) wall time reaches `eventuallyCap(seconds:)`, always. The failure message names which limit fired.
+func eventuallyRun(seconds: Double, clock: some EventuallyClock = SystemEventuallyClock(),
+                   _ cond: @Sendable () async -> Bool) async -> EventuallyOutcome {
+    let cap = eventuallyCap(seconds: seconds)
+    let start = clock.now()
+    var polls = 0
+    while true {
+        if await cond() { return .satisfied }
+        let wall = clock.now() - start
+        let pollTime = Double(polls) * eventuallyPollInterval
+        func fail(_ limit: String) -> EventuallyOutcome {
+            .timedOut(message: "eventually timed out [\(limit)] after \(String(format: "%.1f", wall)) s wall, "
+                      + "\(polls) polls (\(String(format: "%.1f", pollTime)) s poll time) of a nominal \(seconds) s budget",
+                      wall: wall, polls: polls)
+        }
+        if wall >= cap { return fail("hard wall cap \(Int(cap)) s hit") }
+        if pollTime >= seconds && wall >= seconds { return fail("poll budget spent") }
+        await clock.sleep(seconds: eventuallyPollInterval)
+        polls += 1
+    }
+}
+
+/// Polls `cond` (real time) until true or ~`seconds` pass (10 by default); stall-tolerant, with a hard wall cap
+/// (see `eventuallyRun`). On timeout the recorded issue names the limit that fired and the wall/poll numbers.
 func eventually(seconds: Double = 10, record: Bool = true, observed: @Sendable () async -> String = { "" },
                 fileID: String = #fileID, line: Int = #line,
                 _ cond: @Sendable () async -> Bool) async -> Bool {
-    for _ in 0..<Int(seconds * 200) {
-        if await cond() { return true }
-        try? await Task.sleep(nanoseconds: 5_000_000)
+    switch await eventuallyRun(seconds: seconds, cond) {
+    case .satisfied: return true
+    case .timedOut(let message, _, _):
+        if record { Issue.record("\(message): \(await observed()) [\(fileID):\(line)]") }
+        return false
     }
-    if await cond() { return true }
-    if record { Issue.record("eventually timed out after \(Int(seconds)) s: \(await observed()) [\(fileID):\(line)]") }
-    return false
 }
 
 // MARK: - No-send privacy asserts (r1213-09)
@@ -462,6 +516,37 @@ func noSendReadyToAdvance(_ bridge: LocalAIOwlBridge, clock: FakeClock) async ->
     return clock.pendingSleepers >= armed
 }
 
+/// The clock steps of one automatic trigger, shared by every rig's `edit()` (flake-30, flake-consent-01,
+/// flake-offalways-01). The old rigs moved the fake clock 3 x 100 s with fixed real 60 ms pauses and never looked at the
+/// scheduler: on a loaded runner a step landed before the timer had gone to sleep on the test clock (a lost wakeup: the
+/// send never starts) or while the request was in flight, so the request's own 30 s timeout sleeper fired and the
+/// outcome was `.timedOut`. Here the clock moves one step at a time, and only on a positive signal: every forwarded
+/// edit has reached its scheduler, no request is in flight, and every armed timer is asleep on the test clock
+/// (`noSendReadyToAdvance`). It stops when no timer is armed (the request ran, or the bridge declined the edit).
+/// Every wait is bounded (30 s) and records an issue on timeout, so a send that never settles FAILS the test; there is
+/// no retry and no fixed sleep.
+@MainActor
+func advanceTheEditToSettled(_ bridge: LocalAIOwlBridge, clock: FakeClock, fileID: String = #fileID, line: Int = #line) async {
+    var advances = 0
+    while advances < 4 {
+        let step = advances + 1
+        let ready = await eventually(seconds: 30, observed: { "edit step \(step), before the clock moves: \(await bridge.debugPendingSummary()); sleepers \(clock.pendingSleepers)" },
+                                     fileID: fileID, line: line) {
+            await noSendReadyToAdvance(bridge, clock: clock)
+        }
+        if !ready { return }
+        var armed = 0
+        for s in [bridge.scheduler].compactMap({ $0 }) + bridge.debugRetiredSchedulers.compactMap({ $0.scheduler }) {
+            armed += await s.debugArmedTimerCount
+        }
+        // Re-check after counting: a timer that fired or a request that started in between means "not settled yet".
+        guard await noSendReadyToAdvance(bridge, clock: clock) else { continue }
+        if armed == 0 { return }
+        clock.advance(100)
+        advances += 1
+    }
+}
+
 func context(_ text: String = "let value = items.count + 1", gen: Int = 1, doc: UUID = UUID(),
              language: String = "swift", file: String? = "a.swift") -> OwlContext {
     OwlContext(fileName: file, language: language, text: text, textStart: 0,
@@ -507,5 +592,95 @@ struct FrozenClock: OwlClock {
     var now: TimeInterval { 0 }
     func sleep(seconds: TimeInterval) async throws {
         try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
+}
+
+// MARK: - Holding an event back (flake-consent-01)
+
+/// Holds `GatedSleepClock.sleep` until `open()`: the scheduler's timer goes to sleep on the test clock only then.
+final class SleepGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func open() {
+        let all: [CheckedContinuation<Void, Never>] = lock.withLock { isOpen = true; let w = waiting; waiting = []; return w }
+        for c in all { c.resume() }
+    }
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let go: Bool = lock.withLock { if isOpen { return true }; waiting.append(c); return false }
+            if go { c.resume() }
+        }
+    }
+}
+
+/// The test clock, except that a sleeper registers on it only once `gate` is open (a timer task that the loaded
+/// runner has not run yet, held back on purpose). `advance` and `pendingSleepers` stay on `inner`.
+struct GatedSleepClock: OwlClock {
+    let inner: FakeClock
+    let gate: SleepGate
+    var now: TimeInterval { inner.now }
+    func sleep(seconds: TimeInterval) async throws {
+        await gate.wait()
+        try await inner.sleep(seconds: seconds)
+    }
+}
+
+// MARK: - A late answer that cancellation does not stop (flake-20)
+
+/// A provider that ignores cancellation, as a model that keeps computing does: it answers only after
+/// `answer()`, whether or not its request was cancelled meanwhile.
+final class LateAnswerProvider: OwlHintProvider, @unchecked Sendable {
+    let name = "local:late"
+    private let lock = NSLock()
+    private var _calls = 0
+    private var _answer = false
+    private var _returned = false
+    var calls: Int { lock.withLock { _calls } }
+    /// `hints(for:)` has returned its answer.
+    var returned: Bool { lock.withLock { _returned } }
+    func answer() { lock.withLock { _answer = true } }
+
+    func hints(for context: OwlContext) async -> [OwlHint] {
+        lock.withLock { _calls += 1 }
+        while !lock.withLock({ _answer }) { try? await Task.sleep(nanoseconds: 2_000_000); await Task.yield() }
+        lock.withLock { _returned = true }
+        return [OwlHint(id: "late-\(context.editGeneration)", kind: .tip, title: "t", detail: nil,
+                        range: nil, replacement: nil, source: name)]
+    }
+}
+
+/// A clock whose `sleep` ignores cancellation and returns only after `free()`: it holds the scheduler's
+/// request timer open, so a test can interleave an interruption between the provider's answer and `race`
+/// returning it to `OwlScheduler.finish`.
+final class HeldClock: OwlClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var freed = false
+    private var _sleeps = 0
+    var now: TimeInterval { 1_000 }
+    /// `sleep` calls started.
+    var sleeps: Int { lock.withLock { _sleeps } }
+
+    func sleep(seconds: TimeInterval) async throws {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let resumeNow: Bool = lock.withLock {
+                _sleeps += 1
+                if freed { return true }
+                waiting.append(c)
+                return false
+            }
+            if resumeNow { c.resume() }
+        }
+    }
+
+    func free() {
+        let all: [CheckedContinuation<Void, Never>] = lock.withLock {
+            freed = true
+            let w = waiting
+            waiting = []
+            return w
+        }
+        for c in all { c.resume() }
     }
 }

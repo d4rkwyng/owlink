@@ -2820,8 +2820,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         guard case .ready(let range) = p.state(text: now.text, generation: now.generation, readOnly: now.readOnly) else { return .stale }
         // Through applyTextEdit (one undo step), not UITextInput's replace, which goes through
         // shouldChangeTextIn like typing: a one-character quote replacement was auto-wrapped (astra-776).
-        let placed = NSRange(location: range.location, length: (p.replacement as NSString).length)
-        guard applyTextEdit(TextEdit(range: range, replacement: p.replacement, selection: placed),
+        let placed = NSRange(location: range.location, length: (p.insertion as NSString).length)
+        guard applyTextEdit(TextEdit(range: range, replacement: p.insertion, selection: placed),
                             actionName: String(localized: "Cedric’s Edit")) else { return .refused }
         revealRange(placed)
         return .applied
@@ -2885,11 +2885,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             }
             return
         }
-        MarkdownExportIOS.renderPage(markdown: markdown, title: MarkdownExport.baseName(displayName: document.displayName),
-                                     folder: folder) { [weak self] page, _, _ in
+        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html in
             defer { done?() }
             guard let self, current() else { return }
-            let html = HTMLScrub.noScriptNoRemote(page)
             do {
                 let attributed = try NSAttributedString(data: Data(html.utf8),
                     options: [.documentType: NSAttributedString.DocumentType.html,

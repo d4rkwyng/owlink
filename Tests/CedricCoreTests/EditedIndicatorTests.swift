@@ -126,36 +126,128 @@ import Testing
     @Test func editedThenRevertedWhileMissingIsCleanWhenTheFileReturns() {
         var s = EditedState()
         s.saved("saved text\n")
-        s.forceDirty()                        // showFileMissing
+        s.fileWentMissing()                        // showFileMissing
         s.textChanged(to: "saved text\nmore")
         s.textChanged(to: "saved text\n")     // reverted
         #expect(s.isDirty && !s.textDiffers)  // still held by the missing-file flag
-        s.releaseForced()                     // the file is back, same bytes
+        s.fileIsBack(unchanged: true)                     // the file is back, same bytes
         #expect(!s.isDirty)
     }
 
     @Test func releasingTheForcedFlagKeepsRealEdits() {
         var clean = EditedState()
         clean.saved("same bytes")
-        clean.forceDirty()
-        clean.releaseForced()
+        clean.fileWentMissing()
+        clean.fileIsBack(unchanged: true)
         #expect(!clean.isDirty && !clean.forced)
 
         var edited = EditedState()
         edited.saved("same bytes")
-        edited.forceDirty()
+        edited.fileWentMissing()
         edited.textChanged(to: "same bytes!")
-        edited.releaseForced()
+        edited.fileIsBack(unchanged: true)
         #expect(edited.isDirty && !edited.forced)
         edited.textChanged(to: "same bytes")
         #expect(!edited.isDirty)
 
         var format = EditedState()
         format.saved("x")
-        format.forceDirty()
+        format.fileWentMissing()
         format.noteFormatChange()
-        format.releaseForced()
+        format.fileIsBack(unchanged: true)
         #expect(format.isDirty)
+    }
+
+    /// Keep Mine on a file that came back before anything noticed (dl-train-1
+    /// round 2, finding 3): the next look found that file unchanged since
+    /// and made the tab clean with another text than the file's.
+    @Test func theFileBeingBackDoesNotUndoKeepMine_FIXS3() {
+        for unchanged in [true, false] {
+            var s = EditedState()
+            s.saved("mine")
+            s.fileWentMissing()
+            s.keepMine()
+            s.fileIsBack(unchanged: unchanged)
+            #expect(s.isDirty)
+            s.saved("mine")
+            #expect(!s.isDirty)
+        }
+    }
+
+    /// Keep Open, then another file at the path: the text may be the only
+    /// copy, so the tab stays unsaved (asked about, never reloaded over).
+    @Test func anotherFileAfterKeepOpenLeavesTheTextUnsaved_FIXS5() {
+        var s = EditedState()
+        s.saved("the only copy")
+        s.fileWentMissing()
+        s.keepTextOfMissing()
+        s.fileIsBack(unchanged: false)
+        #expect(s.isDirty)
+        // Still, whatever that file does next; a save settles it.
+        s.fileIsBack(unchanged: true)
+        #expect(s.isDirty)
+        s.saved("the only copy")
+        #expect(!s.isDirty)
+    }
+
+    /// The same file back, or no choice made: clean again, so the look after it reloads.
+    @Test func theSameFileBackOrNoChoiceMadeIsCleanAgain_GUARDS5() {
+        var kept = EditedState()
+        kept.saved("text")
+        kept.fileWentMissing()
+        kept.keepTextOfMissing()
+        #expect(kept.isDirty)
+        kept.fileIsBack(unchanged: true)
+        #expect(!kept.isDirty)
+        // Gone again: the earlier Keep Open was about the last time.
+        kept.fileWentMissing()
+        kept.fileIsBack(unchanged: false)
+        #expect(!kept.isDirty)
+    }
+
+    /// After a quit the tab comes back from its buffer, unsaved by
+    /// definition: no file that turns up makes it clean.
+    @Test func aRestoredTabOfAMissingFileStaysUnsaved_GUARDS5() {
+        for unchanged in [true, false] {
+            var s = EditedState()
+            s.saved("text")
+            s.forceDirty()
+            s.fileWentMissing()
+            s.fileIsBack(unchanged: unchanged)
+            #expect(s.isDirty)
+        }
+    }
+
+    /// Edited, the file deleted, the edit undone: the text is the saved one,
+    /// but no file holds it, so the tab isn't clean. The same file back: clean.
+    @Test func anEditUndoneWhileTheFileIsGoneIsUnsaved_FIXM6() {
+        var s = EditedState()
+        s.saved("text")
+        s.textChanged(to: "text typed")
+        let became = s.fileWentMissing()
+        #expect(!became, "it was unsaved already")
+        s.textChanged(to: "text")
+        #expect(!s.textDiffers)
+        #expect(s.isDirty)
+        s.fileIsBack(unchanged: true)
+        #expect(!s.isDirty)
+    }
+
+    /// A file that is back never makes a really edited tab clean; a clean
+    /// tab says it became unsaved, once.
+    @Test func aReallyEditedTabStaysUnsavedWhenTheFileIsBack_GUARDM6() {
+        for unchanged in [true, false] {
+            var s = EditedState()
+            s.saved("text")
+            s.textChanged(to: "text typed")
+            s.fileWentMissing()
+            s.fileIsBack(unchanged: unchanged)
+            #expect(s.isDirty)
+            s.textChanged(to: "text")
+            #expect(!s.isDirty)
+            let first = s.fileWentMissing(), again = s.fileWentMissing()
+            #expect(first && !again)
+        }
     }
 
     @Test func anUnknownBaselineIsUnsavedAfterAnyChange() {

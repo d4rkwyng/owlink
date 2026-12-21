@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The one answer to "may Cedric send text to an AI on its own right now?".
 ///
@@ -30,6 +31,27 @@ public final class AutomaticSend: @unchecked Sendable {
 
     public init(clock: @escaping () -> Date = { Date() }) {
         self.clock = clock
+    }
+
+    /// Why an automatic grammar send was refused. Only the reason is kept or logged, never any text (astra-662).
+    public enum Refusal: String, Sendable, CaseIterable {
+        case automaticOff = "automatic checks are off"
+        case quiet = "Quiet for 1 Hour is on"
+        case notInThisFile = "Not in This File is on"
+        case grammarNever = "grammar hint turned off"
+        case grammarOff = "Check grammar in prose is off"
+        case quietBeganSinceStart = "Quiet began since the check started"
+        case fileNotChecked = "the file's language or name is not checked for grammar"
+    }
+    private var refusals: [Refusal: Int] = [:]
+    private static let log = Logger(subsystem: "CedricCore", category: "AutomaticSend")
+
+    /// How often the grammar send gate has refused for `reason`, so a test (or a VM gate) can show "no POST" was the gate.
+    public func refusalCount(_ reason: Refusal) -> Int { lock.withLock { refusals[reason, default: 0] } }
+
+    private func noteRefused(_ reason: Refusal) {
+        lock.withLock { refusals[reason, default: 0] += 1 }
+        Self.log.debug("grammar send refused (\(reason.rawValue, privacy: .public))")
     }
 
     public func setQuiet(until date: Date?) {
@@ -66,7 +88,10 @@ public final class AutomaticSend: @unchecked Sendable {
 
     /// For an automatic pass about to start: the user asking always may.
     public func mayStart(userAsked: Bool, document: UUID) -> Bool {
-        userAsked || grammarAllowed(for: document)
+        if userAsked { return true }
+        guard let why = grammarRefusal(for: document) else { return true }
+        noteRefused(why)
+        return false
     }
 
     /// What an automatic request asks again right before it goes out; nil
@@ -80,7 +105,10 @@ public final class AutomaticSend: @unchecked Sendable {
         // ended again) since the gate was built could have had the captured text deleted.
         let began = quietEpoch
         let gate: @Sendable () -> Bool = { [self] in
-            quietEpoch == began && grammarAllowed(for: document) && (fileAllows?() ?? true)
+            if quietEpoch != began { noteRefused(.quietBeganSinceStart); return false }
+            if let why = grammarRefusal(for: document) { noteRefused(why); return false }
+            if !(fileAllows?() ?? true) { noteRefused(.fileNotChecked); return false }
+            return true
         }
         return gate
     }
@@ -88,12 +116,16 @@ public final class AutomaticSend: @unchecked Sendable {
     /// True when nothing above says no. `document` nil: only the
     /// document-independent reasons are looked at.
     public func allowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
+        refusal(for: document, now: now) == nil
+    }
+
+    private func refusal(for document: UUID?, now: Date?) -> Refusal? {
         let at = now ?? clock()
         return lock.withLock {
-            if !automaticOn { return false }
-            if let q = quietEnd, q > at { return false }
-            if let d = document, hintsOff.contains(d) { return false }
-            return true
+            if !automaticOn { return .automaticOff }
+            if let q = quietEnd, q > at { return .quiet }
+            if let d = document, hintsOff.contains(d) { return .notInThisFile }
+            return nil
         }
     }
 
@@ -101,8 +133,13 @@ public final class AutomaticSend: @unchecked Sendable {
     /// "Don't show this again" is not on. Only the automatic grammar pass asks
     /// this; the scheduler asks `allowed`.
     public func grammarAllowed(for document: UUID? = nil, now: Date? = nil) -> Bool {
-        guard allowed(for: document, now: now) else { return false }
+        grammarRefusal(for: document, now: now) == nil
+    }
+
+    private func grammarRefusal(for document: UUID? = nil, now: Date? = nil) -> Refusal? {
+        if let why = refusal(for: document, now: now) { return why }
         let (never, read) = lock.withLock { (grammarNever, grammarProseOn) }
-        return !never && read()
+        if never { return .grammarNever }
+        return read() ? nil : .grammarOff
     }
 }

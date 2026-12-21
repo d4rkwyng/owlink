@@ -854,7 +854,7 @@ final class FakeInstallFS: AppInstallFileSystem, @unchecked Sendable {
 /// (CodeIdentity.runningProcess() reads the same two things from the
 /// running code). A copy of A matches; B, a different bundle with a valid
 /// signature of its own, does not, nor does a tampered copy of A.
-@Suite struct CodeSignatureOnDiskTests {
+@Suite(.offPool) struct CodeSignatureOnDiskTests {
     /// - executable: what Contents/MacOS/Tiny is a copy of.
     /// - designatedByIdentifier: sign with an explicit designated requirement
     ///   on the identifier, as a Developer ID signature carries (with its

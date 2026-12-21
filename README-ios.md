@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.6.5 (22), set in `ios/Scripts/gen-xcodeproj.py` |
+| Version | 0.7.3 (26), set in `ios/Scripts/gen-xcodeproj.py` (`VERSION`, `BUILD`) |
 | Devices | iPhone and iPad (universal), iOS 17 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -566,8 +566,9 @@ Not set up. What it would need:
   certificate has to be exported into a secret.
 - **A macOS runner** with Xcode 27.1 or later (`macos-26` or a self-hosted
   Mac).
-- **Workflow outline** (`.github/workflows/ios-testflight.yml`, run by
-  hand or on a tag):
+- **Workflow outline** (not committed: there is no
+  `.github/workflows/ios-testflight.yml` yet; this is a sketch, run by hand or
+  on a tag):
 
 ```yaml
 on: workflow_dispatch

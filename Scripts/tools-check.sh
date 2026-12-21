@@ -114,6 +114,11 @@ echo "== closefail"
 if ! env -u CEDRIC_NO_SESSION_SAVE CEDRIC_SESSION_DIR="$W/session-closefail" CEDRIC_CHECK=closefail perl -e 'alarm 90; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null \
     | grep -E "^check:" | tee "$OUT/closefail.txt"; then fail=1; fi
 grep -q "check: done .* 0 failed" "$OUT/closefail.txt" || { echo "tools-check: closefail FAILED" >&2; fail=1; }
+# Closing and quitting while a big file is checked before a save: likewise.
+echo "== bigsave"
+if ! env -u CEDRIC_NO_SESSION_SAVE CEDRIC_SESSION_DIR="$W/session-bigsave" CEDRIC_CHECK=bigsave perl -e 'alarm 90; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null \
+    | grep -E "^check:" | tee "$OUT/bigsave.txt"; then fail=1; fi
+grep -q "check: done .* 0 failed" "$OUT/bigsave.txt" || { echo "tools-check: bigsave FAILED" >&2; fail=1; }
 # Quit while the session can't be written: likewise.
 echo "== reopenfail"
 if ! env -u CEDRIC_NO_SESSION_SAVE CEDRIC_SESSION_DIR="$W/session-reopenfail" CEDRIC_CHECK=reopenfail perl -e 'alarm 90; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null \

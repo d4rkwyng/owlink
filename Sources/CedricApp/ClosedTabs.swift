@@ -79,6 +79,7 @@ extension AppDelegate {
                                selectionLocation: sel.location, selectionLength: sel.length, topLine: t.primaryTopLine,
                                fileModified: d.fileModified,
                                fileSize: d.diskStamp.size, fileID: d.diskStamp.identity,
+                               fileChangeTime: d.diskStamp.changeTime, fileDigest: d.diskStamp.digest,
                                bookmarks: t.editing.bookmarks.isEmpty ? nil : t.editing.bookmarks.lines,
                                indentation: d.indentation, folds: t.sessionFolds, split: t.sessionSplit,
                                writing: t.sessionWriting, wordGoal: d.fileURL == nil ? t.editing.wordGoal : nil)
@@ -169,8 +170,9 @@ extension AppDelegate {
         } else if text != nil {
             doc.encoding = st.encoding
             doc.lineEnding = st.lineEnding
-            // A pre-0.5.4 date-only stamp through a link: unverified (⌘S asks).
-            doc.noteDisk(url.map { DiskStamp.restored(st.diskStamp, for: $0) } ?? st.diskStamp)
+            // A stamp from before 0.7.5 (no change time): ⌘S asks if the
+            // file was touched since the session was saved or the tab closed.
+            doc.noteDisk(url.map { DiskStamp.restored(st.diskStamp, for: $0, knownAt: st.fileKnownAt ?? st.closed) } ?? st.diskStamp)
         }
         if fromBuffer { text = doc.restoreFormat(st, buffer: text) } else { _ = doc.restoreFormat(st, buffer: nil) }
         guard let body = text else {

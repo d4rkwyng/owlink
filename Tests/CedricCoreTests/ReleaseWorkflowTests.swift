@@ -9,7 +9,7 @@ import Testing
 /// is refs/tags/<TAG> exactly, and its "Check the tag" step (run here under
 /// bash, with a stub `gh` answering the GitHub API) refuses a manual run
 /// whose input is a branch, a commit or a tag that doesn't exist.
-@Suite struct ReleaseWorkflowTests {
+@Suite(.offPool) struct ReleaseWorkflowTests {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     static let workflow = (try? String(contentsOf: root.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)) ?? ""
 

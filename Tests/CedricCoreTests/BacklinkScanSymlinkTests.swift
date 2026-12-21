@@ -5,7 +5,7 @@ import Testing
 /// The Mac's backlink scan (BacklinkScan.update with no `read:`) reads every
 /// note beneath the folder, never through a symbolic link: a link in a cloned
 /// vault must not make it read past the size cap or outside the folder.
-@Suite struct BacklinkScanSymlinkTests {
+@Suite(.offPool) struct BacklinkScanSymlinkTests {
     func tree(_ files: [String: String]) throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("backlink-symlink-\(UUID().uuidString)", isDirectory: true)
