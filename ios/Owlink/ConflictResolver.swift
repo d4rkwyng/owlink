@@ -44,6 +44,10 @@ import CedricCore
     var currentOthers: (URL) -> [URL] = { url in
         (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).map(\.url)
     }
+    /// Removes other versions at `url`. Always called inside a coordinated write (astra-692).
+    var removeOtherVersions: (URL) throws -> Void = { url in
+        try NSFileVersion.removeOtherVersionsOfItem(at: url)
+    }
     private let queue = DispatchQueue(label: "app.owlink.conflict", qos: .userInitiated)
 
     init(document: TextDocument) { self.document = document }
@@ -102,12 +106,15 @@ import CedricCore
         let url = doc.fileURL
         let known = Set(v.others.map { $0.url.standardizedFileURL.path })
         let currentOthers = self.currentOthers
+        let removeOtherVersions = self.removeOtherVersions
         /// Versions that arrived after the chooser was built: they were not copied.
-        func arrived() -> Bool { currentOthers(url).contains { !known.contains($0.standardizedFileURL.path) } }
+        func arrived(at target: URL) -> Bool {
+            currentOthers(target).contains { !known.contains($0.standardizedFileURL.path) }
+        }
         queue.async {
             var savedName: String?
             do {
-                if arrived() { throw Failure.versionsChanged }
+                if arrived(at: url) { throw Failure.versionsChanged }
                 for step in ConflictResolution.steps(for: choice) {
                     switch step {
                     case .copyAllVersions, .reload:
@@ -126,17 +133,29 @@ import CedricCore
                         var coordError: NSError?
                         var inner: Error?
                         NSFileCoordinator(filePresenter: doc).coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { u in
+                            if arrived(at: u) { inner = Failure.versionsChanged; return }
                             do { _ = try other.replaceItem(at: u, options: []) } catch { inner = error }
                         }
+                        if let f = inner as? Failure { throw f }
                         if let e = coordError ?? inner { throw Failure.resolve(e.localizedDescription) }
                     case .removeOtherVersions:
-                        // Removing takes every version at the URL: one that came in since is not removed unseen.
-                        if arrived() { throw Failure.versionsChanged }
-                        do { try NSFileVersion.removeOtherVersionsOfItem(at: url) } catch { throw Failure.resolve(error.localizedDescription) }
+                        // Check for late versions and remove other versions inside one coordinated write
+                        // (NSFileVersion.h): no version can arrive between checking and removing (astra-692).
+                        var coordError: NSError?
+                        var inner: Error?
+                        NSFileCoordinator(filePresenter: doc).coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { u in
+                            if arrived(at: u) { inner = Failure.versionsChanged; return }
+                            do { try removeOtherVersions(u) } catch { inner = error }
+                        }
+                        if let f = inner as? Failure { throw f }
+                        if let e = coordError ?? inner { throw Failure.resolve(e.localizedDescription) }
                     case .markResolved:
-                        // The versions fetched before removing: those are the conflict ones.
+                        // Only mark the versions that were backed up and shown (never a version that arrived after).
                         for o in v.others { o.isResolved = true }
-                        for o in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] { o.isResolved = true }
+                        for o in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+                            where known.contains(o.url.standardizedFileURL.path) {
+                            o.isResolved = true
+                        }
                     }
                 }
                 DispatchQueue.main.async { done(.success(savedName)) }
