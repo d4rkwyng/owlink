@@ -22,13 +22,16 @@ import CedricCore
 
         var posts: Int { server.recorded.filter { $0.path == "/v1/chat/completions" }.count }
 
-        init() {
+        /// `sleepGate`: the scheduler's timers register on the test clock only once it opens (an event held back).
+        init(sleepGate: SleepGate? = nil) {
+            let clock = self.clock
             server.route("/v1/chat/completions") { _, _ in
                 .init(body: try! JSONSerialization.data(withJSONObject: chatCompletion(#"{"hints":[]}"#)))
             }
             let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
             let provider = LocalModelHintProvider(client: client, model: "m", clock: clock)
-            bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send, clock: clock, power: power,
+            let bridgeClock: any OwlClock = sleepGate.map { GatedSleepClock(inner: clock, gate: $0) } ?? clock
+            bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: send, clock: bridgeClock, power: power,
                                       makeProvider: { _ in provider },
                                       serverConsent: { _ in true })
             let send = self.send, bridge = self.bridge
@@ -136,6 +139,21 @@ import CedricCore
         #expect(rig.posts == 1, "posts \(rig.posts)")
     }
 
+    /// flake-offalways-01 (lost wakeup): the scheduler's debounce timer has not gone to sleep on the test clock yet (here held
+    /// back until the gate opens, 4 s in, long after the old `edit()` had moved the clock three times and returned). A clock
+    /// step before the sleeper exists wakes nothing and the send never starts: "eventually timed out after 30 s: posts 0".
+    /// `edit()` must wait for the sleeper (a positive signal), then move the clock.
+    @Test(.timeLimit(.minutes(2))) func aTimerThatSleepsLateStillSends_FIX() async {
+        let gate = SleepGate()
+        let rig = Rig(sleepGate: gate)
+        await rig.start()
+        let opener = Task { try? await Task.sleep(nanoseconds: 4_000_000_000); gate.open() }
+        defer { gate.open(); opener.cancel() }
+        await rig.edit()
+        let sent = await eventually(seconds: 30, observed: { "posts \(await rig.posts)" }) { await rig.posts >= 1 }
+        #expect(sent, "the sleeper registered late; the edit must still reach the server")
+    }
+
     /// FIX: Check automatically turned off with an unparsable address typed in.
     @Test(.timeLimit(.minutes(2))) func automaticChecksOffAppliesWithAnInvalidAddress() async {
         let rig = Rig()
@@ -205,7 +223,7 @@ import CedricCore
         #expect(rig.posts == 0, "turned off while a send was armed: \(rig.posts) POST(s) reached the server")
         _ = await rig.change(on, address: rig.saved.baseURL.absoluteString)
         await rig.editAndArm(gen: 2, doc: doc)
-        for _ in 0..<3 { rig.clock.advance(100); try? await Task.sleep(nanoseconds: 60_000_000) }
+        await advanceTheEditToSettled(rig.bridge, clock: rig.clock)
         let sent = await eventually(seconds: 30, observed: { "posts \(await rig.posts)" }) { await rig.posts >= 1 }
         #expect(sent, "control: turned back on, the next edit must reach the server")
     }

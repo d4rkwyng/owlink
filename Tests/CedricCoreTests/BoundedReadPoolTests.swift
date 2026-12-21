@@ -8,7 +8,7 @@ import Testing
 /// work on its own bounded pool (4 slots). Every blocked wait here has a ~10 s
 /// timeout and every blocker is released in teardown, so a deadlock fails
 /// instead of hanging.
-@Suite(.serialized) struct BoundedReadPoolTests {
+@Suite(.serialized, .offPool, .poolExclusive) struct BoundedReadPoolTests {
     static let slots = 4
 
     final class Box<T>: @unchecked Sendable {

@@ -22,7 +22,7 @@ MIB=55
 while [ $# -gt 0 ]; do
     case "$1" in
         --mib) MIB=$2; shift ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) APP=${1%/} ;;
     esac
     shift

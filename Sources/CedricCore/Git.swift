@@ -19,7 +19,14 @@ public struct GitLocation: Equatable, Sendable {
     /// Walks up from `file`'s folder to the nearest `.git` (a folder, or a
     /// `gitdir: …` file). File-system lookups only: no git process.
     public static func find(for file: URL, fileManager fm: FileManager = .default) -> GitLocation? {
-        var dir = file.standardizedFileURL.deletingLastPathComponent()
+        // Preserve the original path when possible. A link into a subfolder
+        // can hide the repository root from the first walk.
+        walkUp(from: file.standardizedFileURL.deletingLastPathComponent(), fileManager: fm)
+            ?? walkUp(from: file.deletingLastPathComponent().resolvingSymlinksInPath(), fileManager: fm)
+    }
+
+    private static func walkUp(from folder: URL, fileManager fm: FileManager) -> GitLocation? {
+        var dir = folder
         while true {
             let dotGit = dir.appendingPathComponent(".git")
             var isDir: ObjCBool = false
@@ -522,10 +529,10 @@ public struct GitProbe: Sendable {
             } else {
                 return nil
             }
-        } else if let l = GitRunner.run(["ls-files", "-z", "--", name], cwd: dir), l.status == 0, !l.output.isEmpty {
+        } else if let l = GitRunner.run(["--literal-pathspecs", "ls-files", "-z", "--", name], cwd: dir), l.status == 0, !l.output.isEmpty {
             // Staged, not yet committed: every line is new.
             p.base = Data()
-        } else if let i = GitRunner.run(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--", name], cwd: dir),
+        } else if let i = GitRunner.run(["--literal-pathspecs", "ls-files", "-z", "-o", "-i", "--exclude-standard", "--", name], cwd: dir),
                   i.status == 0, !i.output.isEmpty {
             p.status.ignored = true
         } else {
