@@ -11,7 +11,7 @@ import Testing
 /// from, what the move plans to do, and the copy / quarantine / replace
 /// steps with each one made to fail. The quarantine removal must only ever
 /// touch the staging copy the mover wrote.
-@Suite struct AppLocationTests {
+@Suite(.offPool) struct AppLocationTests {
     static let home = URL(fileURLWithPath: "/Users/tester", isDirectory: true)
     static let folders = AppLocation.applicationsFolders(home: home)
 
