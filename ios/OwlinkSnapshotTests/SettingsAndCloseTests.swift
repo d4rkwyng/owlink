@@ -1546,8 +1546,12 @@ final class SettingsAndCloseTests: XCTestCase {
         (host as? AskSheetHost)?.onGone?()
         editor.askCedric()
         XCTAssertFalse(editor.askModel === old, "no new model was built")
-        try await Task.sleep(for: .milliseconds(300))
-        let cancelled = await engine.sawCancel()
+        let deadline = ContinuousClock.now + .seconds(3)
+        var cancelled = await engine.sawCancel()
+        while (old.running || !cancelled) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+            cancelled = await engine.sawCancel()
+        }
         XCTAssertFalse(old.running, "the replaced Ask model is still running")
         XCTAssertTrue(cancelled, "the engine never saw a cancel for the replaced model")
     }

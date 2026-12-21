@@ -19,18 +19,39 @@ import Testing
     }
 
     /// Four reads that block until `release` is signalled (or 10 s pass).
+    /// Condition-variable gate so userInitiated worker threads do not wait on a
+    /// DispatchSemaphore signalled by a default-QoS test thread (which triggers iOS
+    /// Thread Performance Checker priority-inversion symbolication stalls on CI).
+    final class Gate: @unchecked Sendable {
+        private let cond = NSCondition()
+        private var open = false
+        func wait(timeout: TimeInterval) {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            cond.lock()
+            while !open && cond.wait(until: deadline) {}
+            cond.unlock()
+        }
+        func signal() {
+            cond.lock()
+            open = true
+            cond.broadcast()
+            cond.unlock()
+        }
+    }
+
     final class Blockers: @unchecked Sendable {
-        let release = DispatchSemaphore(value: 0)
+        let release = Gate()
         let started = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         private var reads: [BoundedRead<Data>] = []
+        private var drained = false
 
         init() {
             for i in 0..<BoundedReadPoolTests.slots {
                 let r = BoundedRead<Data>(timeout: 30, completionQueue: DispatchQueue(label: "pool-blocker-\(i)"),
                                           work: { [self] in
                     started.signal()
-                    _ = release.wait(timeout: .now() + 10)
+                    release.wait(timeout: 10)
                     finished.signal()
                     return Data()
                 }, completion: { _ in })
@@ -39,10 +60,14 @@ import Testing
             }
         }
 
-        /// Teardown: let every blocked read go and drop the waits.
+        /// Teardown: let every blocked read go, cancel waits, and drain workers so the next test starts clean.
         func releaseAll() {
-            for _ in 0..<(BoundedReadPoolTests.slots * 2) { release.signal() }
+            release.signal()
             for r in reads { r.cancel() }
+            if !drained {
+                drained = true
+                for _ in 0..<BoundedReadPoolTests.slots { _ = finished.wait(timeout: .now() + 10) }
+            }
         }
 
         func waitAllStarted() -> Bool {
@@ -54,6 +79,7 @@ import Testing
         }
 
         func waitAllFinished() -> Bool {
+            drained = true
             var all = true
             for i in 0..<BoundedReadPoolTests.slots {
                 all = Waits.signal(finished, "blocked read \(i) released") && all
@@ -252,18 +278,27 @@ import Testing
     /// threads, and the queued ones hold none. Checked by the pool's own counter and by counting
     /// live threads with the worker name in the process.
     @Test func fiftyHungReadsNeverExceedTheThreadBound_FIX31() throws {
-        let release = DispatchSemaphore(value: 0)
+        let release = Gate()
         let started = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
         let sink = DispatchQueue(label: "pool-fifty")
         var reads: [BoundedRead<Int>] = []
         for _ in 0..<50 {
             reads.append(BoundedRead<Int>(timeout: 30, completionQueue: sink, work: {
                 started.signal()
-                _ = release.wait(timeout: .now() + 20)
+                release.wait(timeout: 20)
+                finished.signal()
                 return 0
             }, completion: { _ in }))
         }
-        defer { for r in reads { r.cancel() }; for _ in 0..<50 { release.signal() } }
+        defer {
+            for r in reads { r.cancel() }
+            release.signal()
+            for _ in 0..<Self.slots { _ = finished.wait(timeout: .now() + 10) }
+            Waits.poll("pool drained after fiftyHungReads", timeout: 5) {
+                BoundedReadPool.liveWorkers == 0 && BoundedReadPool.parked.count == 0
+            }
+        }
         for r in reads { r.start() }
         for i in 0..<Self.slots { Waits.signal(started, "hung read \(i) started") }
         // The other 46 must stay queued, running nothing and holding no thread.
@@ -278,25 +313,34 @@ import Testing
     /// flake-31: when the hung reads' timeouts fire, the queued ones leave the queue and never start;
     /// the four hung workers stay (a blocking call cannot be interrupted) but nothing is replaced.
     @Test func timedOutHungReadsLeaveNoQueueAndNoExtraThreads_FIX31() throws {
-        let release = DispatchSemaphore(value: 0)
+        let release = Gate()
         let started = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
         let sink = DispatchQueue(label: "pool-fifty-timeout")
         var reads: [BoundedRead<Int>] = []
         for _ in 0..<50 {
-            reads.append(BoundedRead<Int>(timeout: 1, completionQueue: sink, work: {
+            reads.append(BoundedRead<Int>(timeout: 2.5, completionQueue: sink, work: {
                 started.signal()
-                _ = release.wait(timeout: .now() + 8)
+                release.wait(timeout: 10)
+                finished.signal()
                 return 0
             }, completion: { _ in }))
         }
-        defer { for r in reads { r.cancel() }; for _ in 0..<50 { release.signal() } }
+        defer {
+            for r in reads { r.cancel() }
+            release.signal()
+            for _ in 0..<Self.slots { _ = finished.wait(timeout: .now() + 10) }
+            Waits.poll("pool drained after timedOutHungReads", timeout: 5) {
+                BoundedReadPool.liveWorkers == 0 && BoundedReadPool.parked.count == 0
+            }
+        }
         for r in reads { r.start() }
         for i in 0..<Self.slots { Waits.signal(started, "hung read \(i) started") }
-        Waits.poll("the queued reads left the queue at their timeout", timeout: 4,
+        Waits.poll("the queued reads left the queue at their timeout", timeout: 10,
                    observed: { "queued=\(BoundedReadPool.parked.count)" }) { BoundedReadPool.parked.count == 0 }
         #expect(BoundedReadPool.parked.count == 0)
         #expect(BoundedReadPool.liveWorkers <= Self.slots, "liveWorkers=\(BoundedReadPool.liveWorkers)")
-        release.signal(); release.signal(); release.signal(); release.signal()
+        release.signal()
         Thread.sleep(forTimeInterval: 0.5)
         #expect(started.wait(timeout: .now()) == .timedOut, "an expired queued read ran its work")
     }
