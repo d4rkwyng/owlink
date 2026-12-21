@@ -73,6 +73,101 @@ import Testing
         Waits.signal(ran, "unrelated global-queue block ran while 4 reads were blocked")
     }
 
+    /// FIX583, always on and cheap: the compare's `read` runs on its own thread, so it is neither a shared GCD worker
+    /// (starvable by other work, flake-25 / flake-31) nor a `BoundedReadPool` worker (held by hung reads).
+    @Test func prepareInBackgroundRunsItsReadOnItsOwnThread_FIX583() throws {
+        let name = Box("none")
+        let done = DispatchSemaphore(value: 0)
+        FileCompare.prepareInBackground(leftText: "a", read: {
+            name.value = Thread.current.name ?? "nil"
+            return DecodedText(text: "b", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: DispatchQueue(label: "pool-thread-name")) { _ in done.signal() }
+        Waits.signal(done, "the compare completed")
+        #expect(name.value == "owlink.compare.work", "the read ran on thread \(name.value)")
+    }
+
+    /// FIX583 / flake-31 remainder: `FileCompare.prepareInBackground` must need neither a thread from the shared
+    /// global pool nor a free `BoundedReadPool` worker. Every global userInitiated thread is parked (as many blockers
+    /// as `Flake31StressTests` uses, default 600, above this host's kern.wq_max_threads of 512) and all four read
+    /// workers are held by blocked reads. On the old code (`DispatchQueue.global(...).async`) the compare queues behind
+    /// the blockers and its read never runs; a compare that shared `BoundedReadPool` would wait for a read worker.
+    /// The signal is the compare's own `read` (it runs on the compare worker, no GCD hop); the completion, which hops
+    /// to a queue, is checked only after the pools are released, and no `#expect` runs while they are saturated.
+    ///
+    /// Opt-in (`FLAKE31_SATURATE=1`): parking 600 threads on the process-wide global pool for a second or more starves
+    /// every other suite running in parallel, so the default run uses `prepareInBackgroundRunsItsReadOnItsOwnThread_FIX583`
+    /// for the same property. The RED/GREEN evidence runs set the variable.
+    @Test(.offPool, .enabled(if: ProcessInfo.processInfo.environment["FLAKE31_SATURATE"] == "1"))
+    func prepareInBackgroundRunsWhileTheGlobalAndReadPoolsAreSaturated_FIX583() throws {
+        let release = DispatchSemaphore(value: 0)
+        let blockers = Int(ProcessInfo.processInfo.environment["FLAKE31_READERS"] ?? "") ?? 600
+        let reads = Blockers()
+        defer { reads.releaseAll(); for _ in 0..<blockers { release.signal() } }
+        let readsStarted = reads.waitAllStarted()
+        for _ in 0..<blockers {
+            DispatchQueue.global(qos: .userInitiated).async { _ = release.wait(timeout: .now() + 10) }
+        }
+        // Harness precondition: the global pool really is saturated (a probe block does not get a thread).
+        let probe = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async { probe.signal() }
+        let probeStarved = probe.wait(timeout: .now() + 1) == .timedOut
+        let readRan = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let result = Box("none")
+        FileCompare.prepareInBackground(leftText: "a\nb\n", read: {
+            readRan.signal()
+            return DecodedText(text: "a\nB\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: DispatchQueue(label: "pool-compare")) { o in
+            if case .ready = o { result.value = "ready" } else { result.value = "other" }
+            done.signal()
+        }
+        let ranWhileSaturated = readRan.wait(timeout: .now() + 3) == .success
+        // Release everything before any expectation is recorded.
+        reads.releaseAll()
+        for _ in 0..<blockers { release.signal() }
+        #expect(readsStarted)
+        #expect(probeStarved, "harness: the global pool was not saturated")
+        #expect(ranWhileSaturated, "prepareInBackground's read never ran while the global and read pools were saturated")
+        Waits.signal(done, "the compare completed after the pools were released")
+        #expect(result.value == "ready", "\(result.value)")
+    }
+
+    /// FIX583: compares are not capped. Four compares hung in their own `read` (a dead mount; cancel cannot unblock a
+    /// running read) must not stop a fifth from completing. The hung reads are released at the end (10 s backstop),
+    /// and no `#expect` runs before they are.
+    @Test func aFifthCompareCompletesWhileFourAreHungInTheirRead_FIX583() throws {
+        let release = DispatchSemaphore(value: 0)
+        let hung = 4
+        let hungStarted = DispatchSemaphore(value: 0)
+        defer { for _ in 0..<hung { release.signal() } }
+        for i in 0..<hung {
+            FileCompare.prepareInBackground(leftText: "a", read: {
+                hungStarted.signal()
+                _ = release.wait(timeout: .now() + 10)
+                return DecodedText(text: "b", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+            }, completionQueue: DispatchQueue(label: "pool-hung-\(i)")) { _ in }
+        }
+        var allHung = true
+        for _ in 0..<hung { allHung = (hungStarted.wait(timeout: .now() + 10) == .success) && allHung }
+        let fifthRan = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        let result = Box("none")
+        FileCompare.prepareInBackground(leftText: "a\nb\n", read: {
+            fifthRan.signal()
+            return DecodedText(text: "a\nB\n", encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: DispatchQueue(label: "pool-fifth")) { o in
+            if case .ready = o { result.value = "ready" } else { result.value = "other" }
+            done.signal()
+        }
+        // The signal is the fifth compare's own `read` (no GCD hop); the completion is checked after the release.
+        let ran = fifthRan.wait(timeout: .now() + 5) == .success
+        for _ in 0..<hung { release.signal() }
+        #expect(allHung, "the four hung compares did not all reach their read")
+        #expect(ran, "a fifth compare's read never ran while four were hung")
+        Waits.signal(done, "the fifth compare completed after the hung ones were released")
+        #expect(result.value == "ready", "\(result.value)")
+    }
+
     /// (2) A read queued behind four blocked reads whose timeout fires first
     /// never calls its work.
     @Test func expiredQueuedReadNeverRuns_FIX() throws {
