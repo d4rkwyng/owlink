@@ -225,7 +225,8 @@ extension EditorWindowController {
                   self.doc.language == .markdown else { return }
             if outcome.skippedNonRegular > 0 { NSSound.beep() }
             if let err = outcome.error {
-                let presented = (err as? ImageStore.Failure).map(Self.imageStoreError) ?? err
+                // Explicit types: Swift 6.1 infers this `??` as `(any Error)?`.
+                let presented: any Error = (err as? ImageStore.Failure).map { Self.imageStoreError($0) as any Error } ?? err
                 self.showError(presented)
             }
             guard !outcome.links.isEmpty else { return }
