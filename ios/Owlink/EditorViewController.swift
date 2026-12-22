@@ -3419,7 +3419,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func viewportGutterRows(index: LineIndex, foldState: FoldState) -> [LineNumberGutter.Row]? {
         guard let layout = textView.textLayoutManager, let manager = layout.textContentManager else { return nil }
         let viewport = layout.textViewportLayoutController
-        viewport.layoutViewport()
         guard let viewportRange = viewport.viewportRange else { return nil }
         let docStart = manager.documentRange.location
         let insetTop = textView.textContainerInset.top
