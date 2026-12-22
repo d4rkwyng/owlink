@@ -124,12 +124,17 @@ extension EditorViewController {
     }
 }
 
+/// Holds the writer weakly for its draft-write result callbacks (astra-15).
+@MainActor private final class DraftResultRelay {
+    weak var writer: RecoveryWriter?
+}
+
 /// Keeps a recovery copy of one editor's unsaved text: the first unsaved
 /// edit writes at once, then at most every 3 seconds, off the main thread,
 /// atomically and durably; cleared on save and on a clean close.
 @MainActor final class RecoveryWriter {
     private weak var document: TextDocument?
-    private let path: String
+    private var path: String
     /// Marks the drafts this writer makes: it alone replaces them in place (astra-829).
     private let token = UUID().uuidString
     private let snapshot: () -> String
@@ -145,24 +150,46 @@ extension EditorViewController {
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
     private let confirm: @Sendable (RecoveryRecord) throws -> Void
+    /// Told on the main queue when a draft write fails (true) and when a later one succeeds (false) (astra-15).
+    var onDraftWriteFailureChanged: ((Bool) -> Void)?
+    /// The last draft write failed: the recovery copy may be missing or stale.
+    private(set) var draftWriteFailed = false
+    /// The last close-time keep wrote the recovery copy (astra-15).
+    private(set) var lastKeptCopyWritten = false
+    /// Carries a draft write's result back to the writer (a closure made in init can't capture self).
+    private let draftResults = DraftResultRelay()
 
     /// `now` and `write` are for tests (a fixed clock, a record kept in
     /// memory); by default the store writes on the recovery queue.
     init(document: TextDocument, snapshot: @escaping () -> String, now: @escaping () -> Date = Date.init,
-         write: ((RecoveryRecord) -> Void)? = nil, confirm: (@Sendable (RecoveryRecord) throws -> Void)? = nil) {
+         write: ((RecoveryRecord) -> Void)? = nil, confirm: (@Sendable (RecoveryRecord) throws -> Void)? = nil,
+         checkedWrite: (@Sendable (RecoveryRecord) -> Bool)? = nil) {
         self.document = document
         self.path = document.recoveryPath
         self.snapshot = snapshot
         self.now = now
-        self.store = write ?? { record in
-            let store = SaveSafetyStores.recovery
-            SaveSafetyStores.queue.async { try? store.write(record) }
+        if let checkedWrite {
+            // Tests only: a draft write whose result is known.
+            self.store = { [draftResults] record in
+                let ok = checkedWrite(record)
+                DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok) } }
+            }
+        } else {
+            self.store = write ?? { [draftResults] record in
+                let store = SaveSafetyStores.recovery
+                SaveSafetyStores.queue.async {
+                    let ok: Bool
+                    do { try store.write(record); ok = true } catch { ok = false }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok) } }
+                }
+            }
         }
         self.confirm = confirm ?? { record in
             if let write { write(record); return }
             let store = SaveSafetyStores.recovery
             try SaveSafetyStores.queue.sync { try store.write(record) }
         }
+        draftResults.writer = self
     }
 
     /// A later write is waiting for its timer.
@@ -183,7 +210,9 @@ extension EditorViewController {
         }
     }
 
-    /// Writes at once (going to the background).
+    /// Writes at once (the first edit, going to the background, the window closing). The write is
+    /// queued on the recovery queue as before; its result comes back to the main queue, and a
+    /// failure is reported so a copy that doesn't exist isn't assumed (astra-15).
     func writeNow() {
         timer?.invalidate()
         timer = nil
@@ -193,6 +222,32 @@ extension EditorViewController {
         store(makeRecord(doc))
     }
 
+    fileprivate func noteDraftWrite(ok: Bool) {
+        guard draftWriteFailed == ok else { return }
+        draftWriteFailed = !ok
+        onDraftWriteFailureChanged?(!ok)
+    }
+
+    /// astra-15: tries to write the recovery copy of the unsaved text now and says whether it is on
+    /// disk, so the "isn’t saved" alert only promises a copy that exists. Nothing is stopped. A large
+    /// copy is written off the main thread; done runs on the main thread.
+    func confirmCopy(done: @escaping (Bool) -> Void) {
+        guard !stopped, let doc = document, doc.hasUnsavedChanges else { done(false); return }
+        let record = makeRecord(doc)
+        let confirm = self.confirm
+        func kept() -> Bool { RecoveryClose.keepCopy(of: record, write: confirm) == .dismiss }
+        if RecoveryClose.writesOffMain(record) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = kept()
+                DispatchQueue.main.async { MainActor.assumeIsolated { if ok { self.lastWrite = self.now() }; done(ok) } }
+            }
+        } else {
+            let ok = kept()
+            if ok { lastWrite = now() }
+            done(ok)
+        }
+    }
+
     private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
         let savedAt = now()
@@ -200,6 +255,27 @@ extension EditorViewController {
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
                               fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token)
+    }
+
+    /// The document was renamed or moved while open (opus-13): key future recovery copies
+    /// under the new path, refresh the bookmark, write a copy under the new path if unsaved,
+    /// and clear the stale copy at the old path only after the new one is queued.
+    func documentMoved(to newURL: URL) {
+        let oldPath = path
+        let newPath = newURL.standardizedFileURL.path
+        guard oldPath != newPath else { return }
+        let oldSavedAt = lastRecordSavedAt
+        path = newPath
+        bookmark = try? newURL.bookmarkData(options: .minimalBookmark)
+        if !stopped, let doc = document, doc.hasUnsavedChanges {
+            writeNow()
+        } else {
+            lastRecordSavedAt = nil
+        }
+        if let oldSavedAt {
+            let store = SaveSafetyStores.recovery
+            SaveSafetyStores.queue.async { store.clear(documentPath: oldPath, onlyIfSavedAt: oldSavedAt) }
+        }
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.
@@ -237,6 +313,7 @@ extension EditorViewController {
                         self.lastWrite = self.now()
                         self.stopped = true
                     }
+                    self.lastKeptCopyWritten = outcome == .dismiss
                     done(outcome)
                 }
             }
@@ -255,7 +332,8 @@ extension EditorViewController {
             timer = nil
             if let doc = document, doc.hasUnsavedChanges {
                 let record = makeRecord(doc)
-                if RecoveryClose.keepCopy(of: record, write: confirm) == .stayOpen { return .stayOpen }
+                if RecoveryClose.keepCopy(of: record, write: confirm) == .stayOpen { lastKeptCopyWritten = false; return .stayOpen }
+                lastKeptCopyWritten = true
                 lastWrite = now()
             }
         } else {

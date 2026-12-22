@@ -251,6 +251,159 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertEqual(outcome, .dismiss)
         XCTAssertFalse(wroteOnMain.value)
     }
+
+    // MARK: opus-13: document renamed or moved while open
+
+    /// FIX: renaming or moving an open document updates OpenDocuments.registry, moves the
+    /// recovery copy to the new path (with a valid bookmark/identity), and releases the old path.
+    func testMovingOpenDocumentUpdatesRegistryAndRecoveryCopy() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("opus13-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let oldURL = dir.appendingPathComponent("original.txt")
+        let newURL = dir.appendingPathComponent("renamed.txt")
+        try Data("hello\n".utf8).write(to: oldURL)
+        addTeardownBlock {
+            SaveSafetyStores.recovery.clear(documentPath: oldURL.standardizedFileURL.path)
+            SaveSafetyStores.recovery.clear(documentPath: newURL.standardizedFileURL.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let doc = TextDocument(fileURL: oldURL)
+        var opened = false
+        doc.open { opened = $0 }
+        let openDeadline = Date().addingTimeInterval(5)
+        while !opened, Date() < openDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(opened)
+
+        let winID = "opus13-win-\(UUID().uuidString)"
+        let editor = EditorViewController(document: doc, windowID: winID, readModeOnOpen: false)
+        addTeardownBlock { OpenDocuments.registry.removeAll(window: winID) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        windows.append(window)
+        editor.loadViewIfNeeded()
+
+        // Make an unsaved edit so a recovery copy is written under oldURL.
+        editor.textView.text = "hello\nunsaved edit\n"
+        editor.textViewDidChange(editor.textView)
+        SaveSafetyStores.flush()
+        XCTAssertEqual(OpenDocuments.registry.owner(ofPath: oldURL.path), winID)
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: oldURL.standardizedFileURL.path)?.text, "hello\nunsaved edit\n")
+
+        // Rename the file on disk and deliver UIDocument's move notification.
+        try FileManager.default.moveItem(at: oldURL, to: newURL)
+        doc.presentedItemDidMove(to: newURL)
+        let moveDeadline = Date().addingTimeInterval(5)
+        while OpenDocuments.registry.owner(ofPath: newURL.path) != winID, Date() < moveDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        SaveSafetyStores.flush()
+
+        XCTAssertNil(OpenDocuments.registry.owner(ofPath: oldURL.path), "old path must be released after move")
+        XCTAssertEqual(OpenDocuments.registry.owner(ofPath: newURL.path), winID, "new path must be registered to the same window")
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: oldURL.standardizedFileURL.path), "stale recovery copy at old path must be cleared")
+        let movedRecord = try XCTUnwrap(SaveSafetyStores.recovery.read(documentPath: newURL.standardizedFileURL.path), "recovery copy must exist under the new path")
+        XCTAssertEqual(movedRecord.text, "hello\nunsaved edit\n")
+        XCTAssertEqual(movedRecord.displayName, "renamed.txt")
+        XCTAssertEqual(RecoveryOffer.resolve(movedRecord)?.standardizedFileURL.resolvingSymlinksInPath(),
+                       newURL.standardizedFileURL.resolvingSymlinksInPath(),
+                       "crash recovery must resolve the moved file")
+
+        var closed = false
+        doc.close { _ in closed = true }
+        let closeDeadline = Date().addingTimeInterval(5)
+        while !closed, Date() < closeDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+    // MARK: astra-15: recovery copies are only promised once written
+
+    private func spin(until done: () -> Bool, seconds: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+
+    /// FIX: a draft write that fails (going to the background, the window closing) is reported;
+    /// a later write that succeeds clears the report.
+    func testFailedDraftWriteIsReportedAndClearedByALaterSuccess() {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        var fail = true
+        let writer = RecoveryWriter(document: doc, snapshot: { "unsaved" }, checkedWrite: { _ in !fail })
+        var reports: [Bool] = []
+        writer.onDraftWriteFailureChanged = { reports.append($0) }
+        writer.writeNow()
+        spin { !reports.isEmpty }
+        XCTAssertEqual(reports, [true])
+        XCTAssertTrue(writer.draftWriteFailed)
+        fail = false
+        writer.writeNow()
+        spin { reports.count > 1 }
+        XCTAssertEqual(reports, [true, false])
+        XCTAssertFalse(writer.draftWriteFailed)
+    }
+
+    /// FIX: confirmCopy says whether the recovery copy reached the disk, and leaves the writer running.
+    func testConfirmCopyReportsWhetherTheCopyWasWritten() {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        var written: [RecoveryRecord] = []
+        let ok = RecoveryWriter(document: doc, snapshot: { "unsaved" }, write: { written.append($0) })
+        var result: Bool?
+        ok.confirmCopy { result = $0 }
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(written.map(\.text), ["unsaved"])
+        ok.writeNow()
+        XCTAssertEqual(written.count, 2, "the writer keeps running after confirmCopy")
+
+        let bad = RecoveryWriter(document: doc, snapshot: { "unsaved" }, write: { _ in },
+                                 confirm: { _ in throw CocoaError(.fileWriteOutOfSpace) })
+        var badResult: Bool?
+        bad.confirmCopy { badResult = $0 }
+        XCTAssertEqual(badResult, false)
+    }
+
+    /// FIX: the "isn’t saved" alert promises a recovery copy only when one was written.
+    func testNotSavedMessagePromisesARecoveryCopyOnlyWhenItWasWritten() {
+        let kept = EditorViewController.notSavedMessage(banner: "Couldn’t save a.txt.", recoveryKept: true)
+        XCTAssertTrue(kept.contains("kept as a recovery copy"), kept)
+        let lost = EditorViewController.notSavedMessage(banner: "Couldn’t save a.txt.", recoveryKept: false)
+        XCTAssertFalse(lost.contains("kept as a recovery copy"), lost)
+        XCTAssertTrue(lost.contains("couldn’t keep a recovery copy"), lost)
+        XCTAssertTrue(lost.hasPrefix("Couldn’t save a.txt."), lost)
+    }
+
+    /// FIX (driven): Close with a failed save shows the "isn’t saved" alert only after the recovery
+    /// copy is confirmed, and with the copy on disk it keeps the existing promise.
+    func testNotSavedAlertFollowsTheConfirmedRecoveryCopy() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("original\n".utf8).write(to: url)
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path); try? FileManager.default.removeItem(at: url) }
+        let doc = TextDocument(fileURL: url)
+        var opened = false
+        doc.open { opened = $0 }
+        spin { opened }
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let nav = UINavigationController(rootViewController: editor)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        windows.append(window)
+        editor.loadViewIfNeeded()
+        editor.textView.text = "original\nedited\n"
+        editor.textViewDidChange(editor.textView)
+        editor.saveFailed(CocoaError(.fileWriteOutOfSpace))
+        editor.closeDocument()
+        spin { nav.presentedViewController is UIAlertController }
+        let alert = try XCTUnwrap(nav.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.title, "\(url.lastPathComponent) isn’t saved")
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: url.standardizedFileURL.path)?.text, "original\nedited\n",
+                       "the copy is on disk before the alert promises it")
+        XCTAssertTrue(try XCTUnwrap(alert.message).contains("kept as a recovery copy"))
+        var closed = false
+        doc.close { _ in closed = true }
+        spin { closed }
+    }
 }
 
 private final class Locked: @unchecked Sendable {

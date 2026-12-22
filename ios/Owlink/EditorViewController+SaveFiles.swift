@@ -66,14 +66,37 @@ extension EditorViewController {
         }
     }
 
-    /// The last save failed and the text is still unsaved: say so before closing. Close keeps the recovery copy.
+    /// The last save failed and the text is still unsaved: say so before closing. The recovery copy is
+    /// written first, and the alert promises it only if that write succeeded (astra-15).
     private func presentNotSavedPrompt() {
+        recoveryWriter.confirmCopy { [weak self] kept in
+            self?.showNotSavedPrompt(recoveryKept: kept)
+        }
+    }
+
+    /// Wording of the "isn’t saved" alert: with a confirmed recovery copy it says closing keeps one;
+    /// without one it says the text is only here, in this window.
+    static func notSavedMessage(banner: String?, recoveryKept: Bool) -> String {
+        let promise = recoveryKept
+            ? String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again.")
+            : String(localized: "Owlink couldn’t keep a recovery copy of the text. If you close it, the text is lost.")
+        return (banner ?? "") + "\n\n" + promise
+    }
+
+    /// After closing from that alert with the copy confirmed on disk.
+    static func announceRecoveryKept(_ name: String) {
+        UIAccessibility.post(notification: .announcement,
+                             argument: String(localized: "Closed \(name). The unsaved text is kept as a recovery copy."))
+    }
+
+    private func showNotSavedPrompt(recoveryKept: Bool) {
+        guard !closing, document.hasUnsavedChanges else { return }
         let a = UIAlertController(title: String(localized: "\(document.displayName) isn’t saved"),
-                                  message: (saveErrorBanner.message ?? "") + "\n\n" + String(localized: "If you close it, the text is kept as a recovery copy and offered when you open the file again."),
+                                  message: Self.notSavedMessage(banner: saveErrorBanner.message, recoveryKept: recoveryKept),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
         a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
-            // The alert says the text is kept as a recovery copy: closing must not write the file.
+            // Closing from this alert must not write the file (astra-774); the recovery copy keeps the text.
             self?.document.closeWithoutSaving = true
             self?.finishClose(saveFirst: false)
         })
@@ -114,9 +137,15 @@ extension EditorViewController {
             // The recovery copy must be confirmed on disk before the editor
             // goes (a large one is written off the main thread and waited
             // for): if it can't be written (a full disk) the text stays up.
-            self.recoveryWriter.stop(keepingCopy: !discarding && self.document.hasUnsavedChanges) { [weak self] outcome in
+            let wantsCopy = !discarding && self.document.hasUnsavedChanges
+            self.recoveryWriter.stop(keepingCopy: wantsCopy) { [weak self] outcome in
                 guard let self else { return }
                 guard outcome == .dismiss else { self.enterClosedUnsavedState(outcome.state); return }
+                // Closed from the "isn’t saved" alert, which said the text is kept as a recovery copy:
+                // say so only if that copy was written (astra-15).
+                if self.document.closeWithoutSaving, wantsCopy, self.recoveryWriter.lastKeptCopyWritten {
+                    Self.announceRecoveryKept(self.document.displayName)
+                }
                 self.document.discardOpenedCopy()
                 OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
                 // Closed on purpose: the next launch starts at the browser.
@@ -375,6 +404,20 @@ extension EditorViewController {
         return navigationItem.title?.hasSuffix(edited) == true
     }
 
+    /// The open document was renamed or moved on disk (opus-13): update the open-document
+    /// registry, recovery copy key, last-open bookmark, and title so reopening the moved
+    /// file reuses this window and crash recovery finds the copy under the new path.
+    func documentMoved(from oldURL: URL, to newURL: URL) {
+        guard !closing else { return }
+        OpenDocuments.registry.move(from: oldURL.standardizedFileURL.path,
+                                    to: newURL.standardizedFileURL.path,
+                                    window: windowID)
+        recoveryWriter.documentMoved(to: newURL)
+        LastOpenDocument.shared.moved(from: oldURL, to: newURL)
+        navigationItem.documentProperties = UIDocumentProperties(url: newURL)
+        updateEdited()
+    }
+
     @objc func enteredBackground() {
         commitDailyWords()
         recoveryWriter.writeNow()
@@ -549,6 +592,8 @@ extension EditorViewController {
     /// typing goes on.
     func saveFailed(_ error: Error?) {
         guard !closing else { return }
+        lastSaveFailed = true
+        recoveryCopyFailureShown = false
         let name = document.displayName
         recoveryWriter.writeNow()
         if let error, case TextDocument.OpenError.unencodable(let enc) = error {
@@ -560,6 +605,21 @@ extension EditorViewController {
         }
         let why = error.map { " " + $0.localizedDescription } ?? ""
         saveErrorBanner.show(String(localized: "Couldn’t save \(name).\(why) Your text is kept here, unsaved."))
+    }
+
+    /// A background recovery-copy write failed (astra-15): say so while the text is still here.
+    /// A later write that succeeds puts back the save-error strip if the file is still unsaved.
+    func recoveryCopyWriteFailed(_ failed: Bool) {
+        guard !closing else { return }
+        if failed {
+            guard document.hasUnsavedChanges else { return }
+            recoveryCopyFailureShown = true
+            saveErrorBanner.show(String(localized: "Couldn’t keep a recovery copy of \(document.displayName). Your text is still here; copy it before leaving if it can’t be saved."))
+        } else if recoveryCopyFailureShown {
+            recoveryCopyFailureShown = false
+            saveErrorBanner.hide()
+            if document.hasUnsavedChanges, lastSaveFailed { saveFailed(nil) }
+        }
     }
 
     private func saveAsUTF8() {

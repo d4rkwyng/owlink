@@ -447,6 +447,16 @@ public struct OpenDocumentRegistry: Sendable {
         if owners[k] == window { owners[k] = nil }
     }
 
+    /// The document was renamed or moved while open in window (opus-13):
+    /// release the old path (only if window owned it) and claim the new one.
+    public mutating func move(from oldPath: String, to newPath: String, window: String) {
+        let oldKey = Self.key(forPath: oldPath)
+        let newKey = Self.key(forPath: newPath)
+        guard oldKey != newKey else { return }
+        if owners[oldKey] == window { owners[oldKey] = nil }
+        if owners[newKey] == nil { owners[newKey] = window }
+    }
+
     /// A window went away (closed, or discarded by the system).
     public mutating func removeAll(window: String) {
         owners = owners.filter { $0.value != window }

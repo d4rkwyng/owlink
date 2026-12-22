@@ -346,6 +346,19 @@ import Testing
         #expect(r.contains(path: "/kept"))
     }
 
+    @Test func movingOpenDocumentUpdatesRegistryKeyAndFreesOldPath() {
+        var r = OpenDocumentRegistry()
+        #expect(r.register(path: "/docs/old.txt", window: "w1") == .registered)
+        r.move(from: "/docs/old.txt", to: "/docs/renamed.txt", window: "w1")
+        #expect(!r.contains(path: "/docs/old.txt"))
+        #expect(r.owner(ofPath: "/docs/renamed.txt") == "w1")
+        #expect(r.register(path: "/docs/renamed.txt", window: "w2") == .openElsewhere(window: "w1"))
+        #expect(r.register(path: "/docs/old.txt", window: "w2") == .registered)
+        // A different window cannot move w1's document away.
+        r.move(from: "/docs/renamed.txt", to: "/docs/stolen.txt", window: "w2")
+        #expect(r.owner(ofPath: "/docs/renamed.txt") == "w1")
+    }
+
     // MARK: Read mode
 
     @Test func readModeOpensReadOnlyEditAndDoneToggle() {

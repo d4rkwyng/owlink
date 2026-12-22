@@ -106,6 +106,8 @@ final class TextDocument: UIDocument {
     /// Called on the main queue when an explicit Save was held because the Keep Mine / Use Theirs
     /// choice is pending: the editor brings the chooser forward. Nothing was written or saved.
     var onSaveHeldForConflict: (() -> Void)?
+    /// Called on the main queue when the open document is renamed or moved on disk (opus-13).
+    var onFileMoved: ((_ oldURL: URL, _ newURL: URL) -> Void)?
     #if DEBUG
     /// Tests only (debug builds): replaces the encoding of the text a save writes.
     var testEncodeHook: ((String) throws -> Data)?
@@ -635,6 +637,17 @@ final class TextDocument: UIDocument {
     /// UIDocument reverts when the file changed elsewhere, which discards
     /// unsaved edits. With unsaved edits it doesn't, yet: the editor copies
     /// both sides and asks (`onExternalChange`).
+    override func presentedItemDidMove(to newURL: URL) {
+        let oldURL = fileURL
+        super.presentedItemDidMove(to: newURL)
+        let oldPath = oldURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let newPath = newURL.standardizedFileURL.resolvingSymlinksInPath().path
+        guard oldPath != newPath else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.onFileMoved?(oldURL, newURL)
+        }
+    }
+
     override func revert(toContentsOf url: URL, completionHandler: ((Bool) -> Void)? = nil) {
         switch ExternalChange.onRevert(hasUnsavedChanges: hasUnsavedChanges, chosen: revertChosen, asking: externalChangePending) {
         case .reload:
