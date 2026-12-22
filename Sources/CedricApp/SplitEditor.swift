@@ -127,8 +127,15 @@ extension EditorWindowController {
         tv.isEditable = first.isEditable
         tv.language = first.language
         tv.folding = folding
-        tv.font = editorFont
-        tv.textColor = NSColor(hex: palette.foreground)
+        // On a plain-text view `font` and `textColor` write over the whole
+        // text storage, and this pane shares the primary pane's: setting
+        // them wiped the syntax colours already there (astra-81). The
+        // storage already has both; an empty text takes them for what the
+        // next typing gets. typingAttributes covers typing either way.
+        if (tv.textStorage?.length ?? 0) == 0 {
+            tv.font = editorFont
+            tv.textColor = NSColor(hex: palette.foreground)
+        }
         tv.typingAttributes = baseAttributes()
         applyPaneAppearance(pane, palette: palette)
         applyWrap(wrapsLines, to: pane)

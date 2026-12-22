@@ -69,6 +69,8 @@ extension DevChecks {
         var md: EditorWindowController?
         var big: EditorWindowController?
         var firstSelBefore = NSRange(location: 0, length: 0)
+        var coloursBeforeSplit: [NSColor?] = []
+        var scannedBeforeTyping = 0
         var steps: [Step] = []
         let steps1: [Step] = [
             sync {
@@ -84,11 +86,18 @@ extension DevChecks {
                 expect(tab.editorArea === tab.editorContainer && tab.textView === first, "unsplit: the editor area is the primary pane")
                 first.setSelectedRange(NSRange(location: start(3), length: 0))
                 firstSelBefore = first.selectedRange()
+                tab.colorizer.colorViewport()
+                coloursBeforeSplit = Self.foregrounds(first)
                 key("\\", [.control, .command])
             },
             sync {
                 guard let s = tab.splitEditor else { expect(false, "⌃⌘\\ splits the editor"); return }
                 expect(true, "⌃⌘\\ splits the editor")
+                // astra-81: splitting keeps the syntax colours already painted.
+                let coloursAfterSplit = Self.foregrounds(first)
+                let distinct = Set(coloursBeforeSplit.compactMap { $0 }).count
+                expect(distinct > 1 && coloursAfterSplit == coloursBeforeSplit, "astra-81: Split Editor keeps the syntax colours",
+                       "distinct=\(distinct) same=\(coloursAfterSplit == coloursBeforeSplit)")
                 expect(cs.textLayoutManagers.count == 2 && second.contentStorage === cs, "the second pane's layout manager is on the same content storage",
                        "\(cs.textLayoutManagers.count)")
                 expect(!s.sideBySide && abs(s.ratio - 0.5) < 0.05, "top and bottom by default, halves", "\(s.ratio)")
@@ -190,10 +199,15 @@ extension DevChecks {
                 tab.scrollToLine(0, in: secondPane)
                 tab.scrollToLine(110, in: tab.primaryPane)
                 second.setSelectedRange(NSRange(location: start(1), length: 0))
+                scannedBeforeTyping = tab.colorizer.engine.scannedLineCount
                 type("x")
             },
             sync {
                 tab.colorizer.colorViewport()
+                // astra-87: typing at the top re-tokenizes the lines near both
+                // viewports only, not every line down to pane 1.
+                let scanned = tab.colorizer.engine.scannedLineCount - scannedBeforeTyping
+                expect(scanned < 60, "astra-87: typing in pane 2 doesn't re-tokenize down to pane 1", "scanned=\(scanned)")
                 let l1 = tab.topLine(in: tab.primaryPane)
                 expect(l1 > 90 && tab.colorizer.isColored(l1 + 2) && tab.colorizer.isColored(1), "both panes' viewports are coloured after typing in pane 2",
                        "top1=\(l1)")
@@ -448,5 +462,13 @@ extension DevChecks {
         ]
         steps += steps6
         run(steps)
+    }
+}
+
+extension DevChecks {
+    /// The foreground colour of every character.
+    static func foregrounds(_ tv: NSTextView) -> [NSColor?] {
+        guard let st = tv.textStorage else { return [] }
+        return (0..<st.length).map { st.attribute(.foregroundColor, at: $0, effectiveRange: nil) as? NSColor }
     }
 }
