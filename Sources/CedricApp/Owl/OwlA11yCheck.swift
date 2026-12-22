@@ -223,7 +223,7 @@ enum OwlA11yCheck {
                     if n === chat.input { break }
                 }
                 let prev: (NSView) -> NSView? = { previousOf[ObjectIdentifier($0)] }
-                func candidates(_ back: Bool, from b: NSView, back prev: (NSView) -> NSView?) -> NSView? {
+                @MainActor func candidates(_ back: Bool, from b: NSView, back prev: (NSView) -> NSView?) -> NSView? {
                     var n = back ? prev(b) : b.nextKeyView
                     var hops = 0
                     while let c = n, !c.canBecomeKeyView, hops < 400 {
