@@ -366,6 +366,9 @@ public enum FileReplace {
             // bytes without a NUL (protobuf-like records) are binary too, as in the editor.
             if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) || hasBinaryMagic(data) { skip(.binary); continue }
             guard let decoded = TextCodec.decode(data) else { skip(.binary); continue }
+            // looksBinary only inspects the first 8 KB; a binary file with a long
+            // ASCII preamble can still hold NUL bytes later (astra-172).
+            if !decoded.encoding.isUTF16 && data.contains(0) { skip(.binary); continue }
             if decoded.mixedLineEndings { skip(.mixedLineEndings); continue }
             guard TextCodec.encode(decoded.text, encoding: decoded.encoding, lineEnding: decoded.lineEnding) == data else {
                 skip(.notRoundTrip); continue
@@ -390,8 +393,95 @@ public enum FileReplace {
     /// Replacing in such a file changes its length and breaks its offsets.
     static func hasBinaryMagic(_ data: Data) -> Bool {
         let head = [UInt8](data.prefix(DocumentKind.prefixLength))
-        if DocumentKind.hasPDFHeader(head) || ImageFormat.detect(head, fileSize: data.count) != nil || PlistFile.isBinaryPlist(head.prefix(8)) { return true }
-        return head.starts(with: [0x50, 0x4B, 0x03, 0x04]) || head.starts(with: [0x50, 0x4B, 0x05, 0x06]) || head.starts(with: [0x50, 0x4B, 0x07, 0x08])
+        if DocumentKind.hasPDFHeader(head)
+            || ImageFormat.detect(head, fileSize: data.count) != nil
+            || PlistFile.isBinaryPlist(head.prefix(8))
+            || head.starts(with: OfficeFormat.oleMagic) {
+            return true
+        }
+        // Non-byte-0 signatures (astra-172):
+        // - PDF (ISO 32000-1 Appendix H): %PDF-N.M followed by CR/LF within the first 1024 bytes.
+        // - PNG after a short preamble/BOM within the first 1024 bytes.
+        // - Prepended/SFX ZIP local/EOCD/spanned headers within the first 8192 bytes,
+        //   or a structurally valid ZIP End-of-Central-Directory record at the tail.
+        let window1K = data.prefix(1024)
+        if hasNonByteZeroPDFHeader(window1K) || containsBytes(window1K, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            return true
+        }
+        let window8K = data.prefix(8192)
+        if containsBytes(window8K, [0x50, 0x4B, 0x03, 0x04])
+            || containsBytes(window8K, [0x50, 0x4B, 0x05, 0x06])
+            || containsBytes(window8K, [0x50, 0x4B, 0x07, 0x08])
+            || hasZipEOCD(data) {
+            return true
+        }
+        return false
+    }
+
+    /// Whether window contains a real PDF header (%PDF-N.M followed by CR, LF, or EOF)
+    /// anywhere in the first 1024 bytes (ISO 32000-1 Appendix H). Requiring the version and
+    /// line break avoids false positives on source code or prose that merely mention %PDF-.
+    private static func hasNonByteZeroPDFHeader(_ window: Data) -> Bool {
+        let magic = DocumentKind.pdfMagic // "%PDF-"
+        guard window.count >= magic.count + 3 else { return false }
+        return window.withUnsafeBytes { raw -> Bool in
+            let b = raw.bindMemory(to: UInt8.self)
+            let limit = b.count - (magic.count + 3)
+            var i = 0
+            while i <= limit {
+                if b[i] == magic[0], b[i + 1] == magic[1], b[i + 2] == magic[2], b[i + 3] == magic[3], b[i + 4] == magic[4] {
+                    let major = b[i + 5], dot = b[i + 6], minor = b[i + 7]
+                    if major >= 0x30, major <= 0x39, dot == 0x2E, minor >= 0x30, minor <= 0x39 {
+                        let next = i + 8
+                        if next == b.count || b[next] == 0x0A || b[next] == 0x0D {
+                            return true
+                        }
+                    }
+                }
+                i += 1
+            }
+            return false
+        }
+    }
+
+    private static func containsBytes(_ haystack: Data, _ needle: [UInt8]) -> Bool {
+        guard !needle.isEmpty, haystack.count >= needle.count else { return false }
+        return haystack.withUnsafeBytes { raw -> Bool in
+            let b = raw.bindMemory(to: UInt8.self)
+            let last = b.count - needle.count
+            let first = needle[0]
+            var i = 0
+            while i <= last {
+                if b[i] == first {
+                    var match = true
+                    for j in 1..<needle.count where b[i + j] != needle[j] {
+                        match = false; break
+                    }
+                    if match { return true }
+                }
+                i += 1
+            }
+            return false
+        }
+    }
+
+    /// Structurally valid ZIP End of Central Directory record (PK 05 06) in the last 65,557 bytes.
+    private static func hasZipEOCD(_ data: Data) -> Bool {
+        guard data.count >= 22 else { return false }
+        let tailLen = min(data.count, 65_557)
+        let tail = data.suffix(tailLen)
+        return tail.withUnsafeBytes { raw -> Bool in
+            let b = raw.bindMemory(to: UInt8.self)
+            var i = b.count - 22
+            while i >= 0 {
+                if b[i] == 0x50, b[i + 1] == 0x4B, b[i + 2] == 0x05, b[i + 3] == 0x06 {
+                    let commentLen = Int(b[i + 20]) | (Int(b[i + 21]) << 8)
+                    if i + 22 + commentLen == b.count { return true }
+                }
+                i -= 1
+            }
+            return false
+        }
     }
 
     /// Whether an 8-bit `encoding` (a guess: no BOM, not valid UTF-8) is

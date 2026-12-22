@@ -130,4 +130,23 @@ import Testing
         #expect(!text.contains("BinaryHeldPolicy.guardOverwrite("), "a direct guardOverwrite call would bypass what the tests exercise")
         #expect(!text.contains("BinaryHeldPolicy.guardSave("), "a direct guardSave call would bypass what the tests exercise")
     }
+
+    // MARK: astra-173: reloading a binary replacement re-holds the tab
+
+    @Test func reloadActionReholdsTextAndReadOnlyTabsWhenDiskBecomesBinary() {
+        // Text tab or held/read-only binary tab whose file on disk now looks binary: hold as binary.
+        #expect(BinaryHeldPolicy.reloadAction(diskLooksBinary: true, wasEditableBinary: false) == .holdBinary)
+        // User explicitly chose Allow Editing: reloading another binary version keeps text editing.
+        #expect(BinaryHeldPolicy.reloadAction(diskLooksBinary: true, wasEditableBinary: true) == .loadText)
+        // File on disk is plain text: normal text reload.
+        #expect(BinaryHeldPolicy.reloadAction(diskLooksBinary: false, wasEditableBinary: false) == .loadText)
+        #expect(BinaryHeldPolicy.reloadAction(diskLooksBinary: false, wasEditableBinary: true) == .loadText)
+    }
+
+    @Test func editorReloadPathsUseBinaryHeldPolicy() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/EditorWindowController.swift"), encoding: .utf8)
+        let occurrences = text.components(separatedBy: "BinaryHeldPolicy.reloadAction(").count - 1
+        #expect(occurrences >= 2, "both reloadClean and reloadFromDisk must check BinaryHeldPolicy.reloadAction")
+    }
 }

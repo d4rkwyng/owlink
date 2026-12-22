@@ -941,4 +941,55 @@ import Testing
         #expect(try Data(contentsOf: pb) == proto)
         #expect(try String(contentsOf: txt, encoding: .utf8) == "owlet\n")
     }
+
+    /// astra-172: PDFs whose %PDF- header is not at byte 0 (allowed anywhere in
+    /// the first 1024 bytes by ISO 32000-1) must be skipped as binary, while
+    /// source/prose files that merely mention %PDF- remain editable.
+    @Test func nonByteZeroPDFHeaderIsSkippedNotRewritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let bomPDF = Data([0xEF, 0xBB, 0xBF]) + Data("%PDF-1.7\n1 0 obj\n(owl)\nendobj\n%%EOF\n".utf8)
+        let preamblePDF = Data(String(repeating: " ", count: 500).utf8) + Data("%PDF-1.4\r\n1 0 obj\n(owl)\nendobj\n%%EOF\r\n".utf8)
+        let prose = Data("/// Checks %PDF- and \"%PDF-1.7\\n\" headers\nowl\n".utf8)
+        let f1 = try put(root, "bom.pdf", bomPDF)
+        let f2 = try put(root, "preamble.pdf", preamblePDF)
+        let f3 = try put(root, "notes.swift", prose)
+        let q = ReplaceQuery(query: "owl", template: "owlet")
+        let (plan, report) = try replaceAll(q, root: root, [f1, f2, f3], store: store)
+        #expect(plan.skippedCount(.binary) == 2)
+        #expect(Set(plan.skipped.map { $0.relativePath }) == Set(["bom.pdf", "preamble.pdf"]))
+        #expect(report.written.count == 1)
+        #expect(try Data(contentsOf: f1) == bomPDF)
+        #expect(try Data(contentsOf: f2) == preamblePDF)
+        #expect(try String(contentsOf: f3, encoding: .utf8) == "/// Checks %PDF- and \"%PDF-1.7\\n\" headers\nowlet\n")
+    }
+
+    /// astra-172: prepended/SFX ZIP archives (PK\x03\x04 after a preamble) and
+    /// non-UTF-16 files whose first NUL byte sits past the 8 KB looksBinary
+    /// sample must be skipped as binary, while genuine UTF-16 text still works.
+    @Test func nonByteZeroZipAndLateNULBinaryFilesAreSkippedNotRewritten() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        // SFX/zipapp-style preamble (>60 ASCII bytes so control-byte ratio stays <10%)
+        // followed by a local file header PK\x03\x04 and ASCII body containing "owl".
+        let sfxZip = Data("#!/usr/bin/env python3\n# zipapp preamble padding to keep control ratio low\n".utf8)
+            + Data([0x50, 0x4B, 0x03, 0x04]) + Data("owl payload bytes here\n".utf8)
+        // >8 KB of clean ASCII followed by a NUL byte (past looksBinary's 8192-byte window).
+        let lateNUL = Data("owl\n".utf8) + Data(repeating: 0x61, count: 9000) + Data([0x00, 0x62])
+        // Genuine UTF-16 LE text (contains 0x00 bytes legitimately) must still be replaced.
+        let utf16 = try #require(TextCodec.encode("owl\n", encoding: .utf16LE, lineEnding: .lf))
+        let f1 = try put(root, "tool.pyz", sfxZip)
+        let f2 = try put(root, "late.dat", lateNUL)
+        let f3 = try put(root, "wide.txt", utf16)
+        let q = ReplaceQuery(query: "owl", template: "owlet")
+        let (plan, report) = try replaceAll(q, root: root, [f1, f2, f3], store: store)
+        #expect(plan.skippedCount(.binary) == 2)
+        #expect(Set(plan.skipped.map { $0.relativePath }) == Set(["tool.pyz", "late.dat"]))
+        #expect(report.written.count == 1)
+        #expect(try Data(contentsOf: f1) == sfxZip)
+        #expect(try Data(contentsOf: f2) == lateNUL)
+        #expect(try Data(contentsOf: f3) == TextCodec.encode("owlet\n", encoding: .utf16LE, lineEnding: .lf))
+    }
 }
