@@ -960,6 +960,19 @@ final class OwlController: NSObject, NSPopoverDelegate {
         if canAnimate, !chatBusy, let r = hintedRect() {
             owl.point(OwlArt.pointIndex(dx: r.midX - owl.frame.midX, dy: r.midY - owl.frame.midY))
         }
+        // VoiceOver hears the hint (astra-718): it took no focus, so
+        // nothing else would say it.
+        announce(b.announcement)
+    }
+
+    /// The last announcement posted (checks).
+    private(set) var lastAnnouncement: String?
+
+    private func announce(_ text: String) {
+        lastAnnouncement = text
+        guard let w = overlay.window else { return }
+        NSAccessibility.post(element: w, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     func hideBubble() {
@@ -1020,6 +1033,49 @@ final class OwlController: NSObject, NSPopoverDelegate {
         guard tab.replaceAsOneStep(edit.range, with: edit.replacement, actionName: p.hint.title) else { return false }
         tv.breakUndoCoalescing()
         DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.nod() } }
+        return true
+    }
+
+    // MARK: Keyboard and menu routes (astra-717, astra-718, astra-863, astra-864)
+
+    /// Cedric › Cedric's Options: the owl's popover, as a click on him.
+    func togglePopoverFromMenu() {
+        if popover?.isShown == true { closePopover(); return }
+        owl.onClick?()
+    }
+
+    /// Cedric › Quiet for 1 Hour / Resume Hints.
+    func toggleQuietFromMenu() {
+        if OwlHub.shared.coordinator.isQuiet { OwlHub.shared.endQuiet() } else { OwlHub.shared.startQuiet(for: 3600) }
+        popover?.close()
+    }
+
+    /// Cedric › Show Hint (⌥⌘J): the last hint again, in the bubble.
+    var canShowLastHint: Bool { bubble == nil && !popoverShown && !OwlHub.shared.coordinator.recent.isEmpty }
+    func showLastHintFromMenu() {
+        guard canShowLastHint, let last = OwlHub.shared.coordinator.recent.first else { NSSound.beep(); return }
+        replay(last)
+    }
+
+    /// Cedric › Fix Hint (⌥⌘K): the bubble's default button.
+    var canFixHint: Bool { bubble?.defaultActionButton != nil }
+    func fixHintFromMenu() {
+        guard let b = bubble?.defaultActionButton else { NSSound.beep(); return }
+        b.performClick(nil)
+    }
+
+    /// Cedric › Dismiss Hint (⌥⇧⌘J): "Not now" when the bubble has it, else closes it.
+    var canDismissHint: Bool { bubble != nil }
+    func dismissHintFromMenu() {
+        guard let bubble else { NSSound.beep(); return }
+        if let n = bubble.notNowButton { n.performClick(nil) } else if let x = bubble.closeButton { x.performClick(nil) } else { hideBubble() }
+    }
+
+    /// Escape while typing in the editor, after multi-caret and the [[
+    /// list had their turn: closes the bubble as its close button does.
+    func dismissBubbleForEscape() -> Bool {
+        guard let bubble else { return false }
+        if let x = bubble.closeButton { x.performClick(nil) } else { hideBubble() }
         return true
     }
 

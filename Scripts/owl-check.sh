@@ -196,6 +196,15 @@ CEDRIC_OPEN="$WORK/Gate.swift" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_SOURCE
 CEDRIC_AI=1 CEDRIC_AI_BACKEND=builtIn CEDRIC_AI_AUTO=1 CEDRIC_AI_PAUSE=0.5 CEDRIC_AI_MIN_IDLE=1 CEDRIC_AI_INTERVAL=1 \
 CEDRIC_BUILTIN_SPY=1 CEDRIC_MODELS_DIR="$MODELS" \
 CEDRIC_AI_DEFAULTS="$SUITE" CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/builtin" CEDRIC_OWL_CHECK_BUILTIN=1 "$BIN" || status=1
+# Keyboard and VoiceOver access (OwlA11yCheck.swift): the owl in the
+# accessibility tree and pressed by VoiceOver or Space, the bubble announced
+# and dismissed by Escape, the Cedric menu's Quiet / Resume, Cedric's
+# Options, Show Hint, Fix Hint and Dismiss Hint; then Ask Cedric's card
+# buttons reached by Tab and Shift-Tab.
+printf '%s\n' '{"name":"Cedric","kind":"owl","monocle":true,"hints":["json","tabs",{"crlf":null}],"empty":{},"list":[],"n":42}' > "$WORK/a11y.json"
+CEDRIC_SESSION_DIR="$WORK/session-a11y" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 CEDRIC_OPEN="$WORK/a11y.json" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_SNAPSHOT_SIZE=760x330 CEDRIC_OWL_CHECK="$OUT/a11y" CEDRIC_OWL_CHECK_A11Y=1 "$BIN" || status=1
+printf 'func total(_ items: [Int]) -> Int {\n    var t = 0\n    for i in items { t += i }\n    return t\n}\n' > "$WORK/A11y.swift"
+CEDRIC_SESSION_DIR="$WORK/session-a11y-cards" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 CEDRIC_OPEN="$WORK/A11y.swift" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_CHAT=1 CEDRIC_OWL_TOOLS=1 CEDRIC_AI=1 CEDRIC_AI_FAKE=0.3 CEDRIC_OWL_CHAT_FAKE_DELAY=0.12 CEDRIC_AI_AUTO=0 CEDRIC_AI_DEFAULTS="$SUITE" CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/a11y-cards" CEDRIC_OWL_CHECK_A11Y=cards "$BIN" || status=1
 defaults delete "$SUITE" >/dev/null 2>&1 || true
 rm -f "$HOME/Library/Preferences/$SUITE.plist"
 echo "owl-check: snapshots in $OUT"

@@ -23,6 +23,10 @@ final class OwlBubble: NSView {
     /// Model names for local hints, read once.
     static let catalog: ModelCatalog? = ModelCatalog.bundled()
     private var actions: [() -> Void] = []
+    /// The button drawn as the default (Return presses it), if any.
+    private weak var defaultButton: NSButton?
+    /// The button whose action is "Not now" (the menu's Dismiss Hint), if any.
+    private(set) weak var notNowButton: NSButton?
     private var onClose: (() -> Void)?
     private let stack = NSStackView()
     /// The tail is on the side towards the owl: top when the bubble is
@@ -72,7 +76,9 @@ final class OwlBubble: NSView {
             b.controlSize = .small
             b.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             b.bezelStyle = .rounded
-            if s.isDefault { b.keyEquivalent = "\r"; b.bezelColor = .controlAccentColor }
+            if s.isDefault { b.keyEquivalent = "\r"; b.bezelColor = .controlAccentColor; defaultButton = b }
+            if s.title == String(localized: "Not now") { notNowButton = b }
+            b.onFocusChange = { [weak self] in self?.focusChanged() }
             let w = b.fittingSize.width
             if !row.arrangedSubviews.isEmpty, used + 6 + w > room {
                 rows.append(row)
@@ -107,6 +113,7 @@ final class OwlBubble: NSView {
             x.contentTintColor = .secondaryLabelColor
             x.toolTip = String(localized: "Dismiss")
             x.setAccessibilityLabel(String(localized: "Dismiss"))
+            x.onFocusChange = { [weak self] in self?.focusChanged() }
             x.translatesAutoresizingMaskIntoConstraints = false
             addSubview(x)
             NSLayoutConstraint.activate([
@@ -116,8 +123,43 @@ final class OwlBubble: NSView {
             closeButton = x
             stack.edgeInsets.right = 28
         }
+        // A named group in the accessibility tree (astra-874): a plain
+        // NSView isn't an element, so the buttons sat loose in the window.
+        setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(hint.title)
+    }
+
+    /// What VoiceOver says when the bubble appears (astra-718).
+    var announcement: String {
+        if let d = hint.detail, !d.isEmpty { return hint.title + ". " + d }
+        return hint.title
+    }
+
+    /// The default button, if it can be pressed now.
+    var defaultActionButton: NSButton? {
+        guard let b = buttons.first(where: { $0 === defaultButton }), b.isEnabled, !b.isHidden else { return nil }
+        return b
+    }
+
+    /// Return on a focused button that isn't the default presses that
+    /// button, not the default (astra-864, s9 F4): the default's Return
+    /// key equivalent steps aside while another bubble button has focus.
+    private func focusChanged() {
+        // After the change settles: on resign the new first responder isn't set yet.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.updateDefaultKeyEquivalent() } }
+    }
+
+    private func updateDefaultKeyEquivalent() {
+        guard let d = defaultButton else { return }
+        let focused = window?.firstResponder
+        let other = buttons.contains { $0 !== d && ($0 === focused) } || (closeButton != nil && closeButton === focused)
+        d.keyEquivalent = other ? "" : "\r"
+    }
+
+    /// Escape in the bubble closes it, as its close button does.
+    override func cancelOperation(_ sender: Any?) {
+        if let closeButton { closeButton.performClick(nil) } else { super.cancelOperation(sender) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -182,4 +224,16 @@ final class OwlBubble: NSView {
 /// the bubble is the owl talking to you, not a control that needs focus first.
 final class OwlButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Told when this button gets or loses keyboard focus.
+    var onFocusChange: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?() }
+        return ok
+    }
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?() }
+        return ok
+    }
 }
