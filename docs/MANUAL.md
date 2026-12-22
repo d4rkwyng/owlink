@@ -574,7 +574,9 @@ searched, so typing stays fast in big files.
 Down (⌃⌘↑ / ⌃⌘↓), Delete Line (⇧⌘K), Comment Selection (⌘/, with the
 language's own comment marker: `//`, `#`, `/* */` or `<!-- -->`). Each
 works on every line the selection touches and is one undo step. ⌘X with
-nothing selected cuts the whole line.
+nothing selected cuts the whole line. With several
+carets and nothing selected, each caret cuts its own line (two on one
+line cut it once), and one Undo brings them all back.
 
 ### Indent and outdent
 

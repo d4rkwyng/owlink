@@ -446,6 +446,77 @@ extension DevChecks {
             },
         ]
         steps += stepsPy
+        // astra-395: Undo of a Backspace that joined bookmarked lines puts
+        // the bookmarks back on their lines, at several carets and at one.
+        let bm = app.open(write("multicaret-bookmarks.txt", "zero\none\ntwo\nthree\nfour\nfive\n"))!
+        sized(bm)
+        let stepsBm: [Step] = [
+            sync {
+                focus(bm)
+                let t = bm.textView
+                escape()
+                bm.editing.bookmarks = Bookmarks([1, 2, 4, 5])
+                t.setSelectedRange(NSRange(location: bm.lineIndex.starts[2], length: 0))
+                drag(t, from: caretPoint(t, bm.lineIndex.starts[5]), to: caretPoint(t, bm.lineIndex.starts[5]), mods: [.command])
+                expect(t.multiCarets?.count == 2, "two carets at the starts of lines 2 and 5", ranges(t).description)
+                backspace()
+            },
+            sync {
+                expect(bm.text == "zero\nonetwo\nthree\nfourfive\n",
+                       "⌫ at two carets joins lines 2 and 5 to the lines above", bm.text.debugDescription)
+                expect(bm.editing.bookmarks.lines == [1, 3], "the joined lines' bookmarks follow them", "\(bm.editing.bookmarks.lines)")
+                key("z", [.command])
+            },
+            sync {
+                expect(bm.text == "zero\none\ntwo\nthree\nfour\nfive\n", "undo puts the text back", bm.text.debugDescription)
+                expect(bm.editing.bookmarks.lines == [1, 2, 4, 5], "astra-395: undo of a multi-caret ⌫ puts the bookmarks back on their lines",
+                       "\(bm.editing.bookmarks.lines)")
+                escape()
+                bm.editing.bookmarks = Bookmarks([2, 5])
+                bm.textView.breakUndoCoalescing()
+                bm.textView.setSelectedRange(NSRange(location: bm.lineIndex.starts[2], length: 0))
+                bm.textView.deleteBackward(nil)
+            },
+            sync {
+                expect(bm.editing.bookmarks.lines == [1, 4], "⌫ at one caret joins line 2 to line 1", "\(bm.editing.bookmarks.lines)")
+                key("z", [.command])
+            },
+            sync {
+                expect(bm.text == "zero\none\ntwo\nthree\nfour\nfive\n" && bm.editing.bookmarks.lines == [2, 5],
+                       "astra-395: undo of a single-caret ⌫ puts a merged line's bookmark back", "\(bm.text.debugDescription) \(bm.editing.bookmarks.lines)")
+                bm.doc.markSaved()
+            },
+        ]
+        steps += stepsBm
+        // astra-397: Cut with only empty carets cuts each caret's line.
+        let cut = app.open(write("multicaret-cut.txt", "a\nb\nc\nd\ne\n"))!
+        sized(cut)
+        let stepsCut: [Step] = [
+            sync {
+                focus(cut)
+                let t = cut.textView
+                escape()
+                t.setSelectedRange(NSRange(location: 0, length: 0))
+                drag(t, from: caretPoint(t, 4), to: caretPoint(t, 4), mods: [.command])
+                drag(t, from: caretPoint(t, 5), to: caretPoint(t, 5), mods: [.command])
+                drag(t, from: caretPoint(t, 8), to: caretPoint(t, 8), mods: [.command])
+                expect(t.multiCarets?.count == 4, "four empty carets: line a, line c twice, line e", ranges(t).description)
+                NSPasteboard.general.clearContents()
+                key("x", [.command])
+            },
+            sync {
+                expect(cut.text == "b\nd\n", "astra-397: ⌘X with empty carets cuts each caret's line, a line with two carets once", cut.text.debugDescription)
+                expect(NSPasteboard.general.string(forType: .string) == "a\nc\ne\n", "astra-397: the clipboard has those lines in document order",
+                       NSPasteboard.general.string(forType: .string)?.debugDescription ?? "nil")
+                key("z", [.command])
+            },
+            sync {
+                expect(cut.text == "a\nb\nc\nd\ne\n", "astra-397: one undo brings all the cut lines back", cut.text.debugDescription)
+                escape()
+                cut.doc.markSaved()
+            },
+        ]
+        steps += stepsCut
         run(steps)
     }
 }
