@@ -843,6 +843,7 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
 
     func windowDidBecomeKey(_ notification: Notification) {
         loadIfShown()
+        (NSApp.delegate as? AppDelegate)?.viewerTabShown(self)
         (NSApp.delegate as? AppDelegate)?.folderSidebarFollow(self)
     }
     func windowDidBecomeMain(_ notification: Notification) { loadIfShown() }

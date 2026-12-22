@@ -28,6 +28,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var officeTabs: [OfficeTabController] = []
     var certificateTabs: [CertificateTabController] = []
     let store = SessionStore(directory: SessionStore.defaultDirectory())
+    /// The lock on the session folder this copy owns (astra-286).
+    private let instanceLock = SessionInstanceLock()
+    /// Viewer tabs whose disk check waits until they are shown (astra-53).
+    var deferredViewerReloads = Set<ObjectIdentifier>()
+
+    /// Whether `w` is on screen: the selected tab of its group, or a lone visible window.
+    static func isShownWindow(_ w: NSWindow?) -> Bool {
+        guard let w else { return false }
+        if let g = w.tabGroup, g.windows.count > 1 { return g.selectedWindow === w && !w.isMiniaturized }
+        return w.isVisible && !w.isMiniaturized
+    }
+
+    /// A viewer tab shown: a disk check put off while it was hidden runs now.
+    func viewerTabShown(_ v: any ViewerTab) {
+        if deferredViewerReloads.remove(ObjectIdentifier(v)) != nil { v.reloadIfChangedOnDisk() }
+    }
+
+    /// Sessions left by earlier second copies, claimed at launch and
+    /// opened by `restoreSession`.
+    private var claimedSessions: [SessionInstanceLock.Claimed] = []
     private let env = DevEnvironment.values
     /// The trailing save: 1.5 s after the last change (scheduleSessionSave).
     private var sessionTimer: Timer?
@@ -97,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // the default action back.
         DocumentWrite.catchFileSizeSignal()
         DevHooks.configureSessionStore(store)
+        claimSessionFolder()
         NSWindow.allowsAutomaticWindowTabbing = true
         dailyWords.onChange = { [weak self] in self?.refreshOpenStatsPopovers() }
         NotificationCenter.default.addObserver(self, selector: #selector(windowExitedFullScreen(_:)),
@@ -384,8 +405,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidBecomeActive(_ notification: Notification) {
         // Left open across local midnight: today's ring starts at zero.
         dailyWords.rollToNow()
-        tabs.forEach { $0.reloadIfChangedOnDisk() }
-        viewerTabs.forEach { $0.reloadIfChangedOnDisk() }
+        // The tabs on screen are checked now; a hidden tab only marks
+        // itself stale and is checked when it is shown, as for its file
+        // watcher, so coming back never reads and decodes every changed
+        // tab, hidden ones included, before the window responds (astra-53).
+        // A big file is read again off the main thread, as when its
+        // window becomes key.
+        var hiddenFileGone = false
+        for t in tabs {
+            guard ActivationReload.action(isShown: t.isShownTab) == .checkNow else {
+                t.diskCheckPending = true
+                // A deleted file's text lives only in this tab: get it into a session buffer.
+                if !t.doc.missingOnDisk, let url = t.doc.fileURL, !FileManager.default.fileExists(atPath: url.path) { hiddenFileGone = true }
+                continue
+            }
+            let size = t.doc.fileURL.flatMap { DiskStamp.of($0)?.size }.map(Int64.init)
+            t.reloadIfChangedOnDisk(inBackground: DiskReloadPolicy.readsInBackground(fileSize: size))
+        }
+        for v in viewerTabs {
+            if ActivationReload.action(isShown: Self.isShownWindow(v.window)) == .checkNow { v.reloadIfChangedOnDisk() } else { deferredViewerReloads.insert(ObjectIdentifier(v)) }
+        }
+        if hiddenFileGone { scheduleSessionSave() }
         tabs.forEach { $0.gitState?.scheduleRefresh() }
     }
 
@@ -987,14 +1027,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         sessionTimer = Timer.scheduledTimer(withTimeInterval: Self.sessionSaveDelay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.saveSession(sync: false) }
         }
-        guard leadingSaveTimer?.isValid != true, !leadingSaveAfterFirstFrame, pendingRestore.isEmpty,
-              SessionSaveTiming.allowsLeadingSave(tabs: tabs.map {
-                  .init(isLarge: $0.isLargeDocument, isDirty: $0.doc.isDirty, writtenCurrent: $0.doc.sessionChangeCount == $0.doc.changeCount)
-              }) else { return }
+        guard leadingSaveTimer?.isValid != true, !leadingSaveAfterFirstFrame, pendingRestore.isEmpty else { return }
         if AfterFirstFrame.passed {
             let wait = max(0.02, lastSessionSave + Self.sessionSaveDelay - ProcessInfo.processInfo.systemUptime)
             leadingSaveTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.saveSession(sync: false) }
+                MainActor.assumeIsolated { _ = self?.saveSession(sync: false, leading: true) }
             }
         } else {
             leadingSaveAfterFirstFrame = true
@@ -1002,7 +1039,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self, self.leadingSaveAfterFirstFrame else { return }
                 self.leadingSaveAfterFirstFrame = false
                 // Still waiting (nothing saved since): save now.
-                if self.sessionTimer?.isValid == true, self.pendingRestore.isEmpty { self.saveSession(sync: false) }
+                if self.sessionTimer?.isValid == true, self.pendingRestore.isEmpty { self.saveSession(sync: false, leading: true) }
             }
         }
     }
@@ -1052,7 +1089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// unsaved text and the session are on disk (sync only; an async
     /// save that fails is tried again `sessionRetryDelay` later).
     @discardableResult
-    func saveSession(sync: Bool = true, quitting: Bool = false) -> String? {
+    func saveSession(sync: Bool = true, quitting: Bool = false, leading: Bool = false) -> String? {
         sessionTimer?.invalidate()
         leadingSaveTimer?.invalidate()
         guard env["CEDRIC_NO_SESSION_SAVE"] != "1" else { return nil }
@@ -1087,12 +1124,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if !fileMissing, let url = d.fileURL, t.diskCheckPending || quitting {
                     fileMissing = !FileManager.default.fileExists(atPath: url.path)
                 }
-                let needsBuffer = SessionBufferPolicy.needsBuffer(isDirty: d.isDirty, hasFile: d.fileURL != nil, isEmpty: isEmpty, fileMissing: fileMissing,
+                var needsBuffer = SessionBufferPolicy.needsBuffer(isDirty: d.isDirty, hasFile: d.fileURL != nil, isEmpty: isEmpty, fileMissing: fileMissing,
                                                               binaryBlocksSave: t.binaryBlocksSave)
+                // A leading save leaves a large tab whose current text isn't
+                // in its buffer yet to the trailing save (copying its whole
+                // text is the slow part), but still writes every other tab
+                // (astra-30). An earlier buffer of it stays as it is.
+                var deferredLarge = false
+                if needsBuffer, leading, SessionSaveTiming.defersInLeadingSave(
+                    isLarge: t.isLargeDocument, writtenCurrent: d.sessionChangeCount == d.changeCount) {
+                    deferredLarge = true
+                    needsBuffer = FileManager.default.fileExists(atPath: store.bufferURL(d.id).path)
+                }
                 if needsBuffer {
                     keep.insert(d.id)
                     docs[d.id] = d
-                    if d.sessionChangeCount == d.changeCount {
+                    if deferredLarge || d.sessionChangeCount == d.changeCount {
                         needs[d.id] = .onDisk
                     } else if quitting || d.sessionWritingCount != d.changeCount {
                         // One copy of the text (the storage keeps changing).
@@ -1360,20 +1407,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static let pendingRestoreDelay: TimeInterval =
         DevEnvironment.values["CEDRIC_RESTORE_DELAY"].flatMap(Double.init) ?? 0.25
 
+    /// Opens the windows earlier second copies left, when the main
+    /// session couldn't be read (its buffers open as recovered tabs).
+    private func openClaimedWindows(_ claimed: [SessionInstanceLock.Claimed]) {
+        for w in claimed.flatMap(\.windows) {
+            var host: NSWindow?
+            for st in w.tabs {
+                let place = host.map { h in (host: h, index: h.tabGroup?.windows.count ?? 1) }
+                guard let tab = restoreTab(st, into: place), let window = tab.window else { continue }
+                if host == nil { host = window; orderInAlone(window, key: true) }
+            }
+        }
+        let closed = claimed.flatMap(\.closedTabs)
+        if !closed.isEmpty { closedTabs += closed.filter { t in !closedTabs.contains(where: { $0.id == t.id }) } }
+    }
+
+    /// Takes the main session folder's instance lock, or, when another
+    /// copy of Owlink holds it, moves this copy's session to a folder of
+    /// its own (astra-286). The owner takes back what earlier second
+    /// copies left.
+    private func claimSessionFolder() {
+        let main = store.directory
+        if instanceLock.tryLock(directory: main) {
+            claimedSessions = SessionInstanceLock.claimLeftSessions(into: store)
+            return
+        }
+        let own = SessionInstanceLock.newSecondaryDirectory(for: main)
+        instanceLock.tryLock(directory: own)
+        store.useDirectoryBeforeLaunch(own)
+        DevHooks.configureSessionStore(store)
+        FileHandle.standardError.write(Data("session: another Owlink has \(main.path) open; this copy keeps its session in \(own.path)\n".utf8))
+    }
+
     private func restoreSession() {
         var session: Session
         var recovered: [UUID]
+        let claimed = claimedSessions
+        claimedSessions = []
         let load = store.loadForLaunch()
         if let hold = store.hold {
             noteRecoveryProblem(String(localized: "Owlink isn’t saving its session this run, and keeps everything in \(store.directory.path) as it is: \(hold). Save your unsaved tabs with File › Save As…."))
         }
         switch load {
-        case .none: return
+        case .none:
+            guard !claimed.isEmpty else { return }
+            session = Session(windows: []); recovered = []
         case .session(let s, let r): session = s; recovered = r
         case .recover(let aside, let buffers):
             recoverBuffers(buffers, setAside: aside, unreadableSession: true)
+            openClaimedWindows(claimed)
             return
         }
+        // Earlier second copies' windows and closed tabs join this session.
+        session.windows += claimed.flatMap(\.windows)
+        for t in claimed.flatMap(\.closedTabs) where !(session.closedTabs ?? []).contains(where: { $0.id == t.id }) {
+            session.closedTabs = (session.closedTabs ?? []) + [t]
+        }
+        for id in claimed.flatMap(\.unlisted) where !recovered.contains(id) { recovered.append(id) }
         // Buffers an earlier launch couldn't read: again. A closed tab's
         // (Reopen Closed Tab couldn't read it) stays on the closed list,
         // unless its reopen is owed: then it opens (SessionStore.retryHeldBuffers).
