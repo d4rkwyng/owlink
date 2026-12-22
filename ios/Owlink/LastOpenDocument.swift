@@ -52,6 +52,13 @@ import Foundation
         defaults.set(Self.key(url), forKey: Self.pathKey)
     }
 
+    /// The open document at oldURL was renamed or moved to newURL (opus-13): the record follows
+    /// it only if it is that document's, so another window's later record is left alone.
+    func moved(from oldURL: URL, to newURL: URL) {
+        guard let stored = storedPath, stored == Self.key(oldURL) else { return }
+        remember(newURL)
+    }
+
     /// Forgets the record, or with `url` only if it is that document (an
     /// iPad window closing one file leaves another window's record). The
     /// scope `resolve()` started ends if it is that document's (another

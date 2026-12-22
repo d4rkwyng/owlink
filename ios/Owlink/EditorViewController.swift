@@ -267,6 +267,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var conflictResolver: ConflictResolver?
     /// A save failed: shown until one succeeds.
     let saveErrorBanner = SaveErrorBanner()
+    /// The strip shows the recovery-copy failure (astra-15).
+    var recoveryCopyFailureShown = false
+    /// A save failed since the last successful save.
+    var lastSaveFailed = false
     /// Insert Image's Files and Photos pickers report here.
     let imagePickerDelegate = ImagePickerDelegate()
     /// "Isn't valid UTF-8, opened as Latin-1 (a guess)": made when first shown.
@@ -315,13 +319,17 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         document.onSaveError = { [weak self] error in self?.saveFailed(error) }
         document.onEditingAllowed = { [weak self] allowed in self?.setEditLock(.documentLocked, !allowed) }
         document.onEditedChange = { [weak self] in self?.updateEdited() }
+        document.onFileMoved = { [weak self] oldURL, newURL in self?.documentMoved(from: oldURL, to: newURL) }
         recoveryWriter = RecoveryWriter(document: document) { [weak self] in self?.textView.text ?? "" }
+        recoveryWriter.onDraftWriteFailureChanged = { [weak self] failed in self?.recoveryCopyWriteFailed(failed) }
         document.onSaved = { [weak self] in
             guard let self, !self.closing else { return }
             self.dailyWordsSaved()
             // Edits made while it saved keep their copy.
             if self.document.hasUnsavedChanges { self.recoveryWriter.textChanged() } else { self.recoveryWriter.clear() }
             self.saveErrorBanner.hide()
+            self.lastSaveFailed = false
+            self.recoveryCopyFailureShown = false
         }
         owl.onChange = { [weak self] in self?.showHint() }
         owl.onNote = { [weak self] note in self?.toast(note) }
