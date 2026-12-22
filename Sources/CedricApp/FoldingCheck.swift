@@ -298,6 +298,51 @@ extension DevChecks {
             },
         ]
         steps += steps3
+        let down = String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)
+        func lines() -> String {
+            let cs = tv.multiCarets?.map(\.head) ?? [tv.selectedRange().location]
+            return cs.map { String(tab.lineIndex.line(containing: $0)) }.joined(separator: ",")
+        }
+        let stepsM: [Step] = [
+            sync {
+                // astra-396: Down with two carets skips a fold instead of opening it.
+                tab.unfoldAll()
+                escape()
+                caretAt(start(2))
+                key(down, [.control, .shift])
+                expect((tv.multiCarets?.count ?? 0) == 2, "⌃⇧↓: two carets (lines 2 and 3)", lines())
+                clickFold(3)
+                expect(folds.count == 1, "func one folded", "\(folds)")
+                arrow(NSDownArrowFunctionKey, 125)
+            },
+            sync {
+                expect(folds.count == 1, "astra-396: Down with two carets leaves the fold folded", "\(folds) carets on lines \(lines())")
+                expect(lines() == "3,6", "astra-396: …and the caret on the header goes to the line after the fold", lines())
+                arrow(NSUpArrowFunctionKey, 126)
+            },
+            sync {
+                expect(folds.count == 1 && lines() == "2,3", "astra-396: Up with two carets skips back over the fold", "\(folds) \(lines())")
+                escape()
+                tab.unfoldAll()
+                // astra-400: folding with a secondary caret in the body moves it out of the hidden text.
+                let upArrow = String(UnicodeScalar(UInt16(NSUpArrowFunctionKey))!)
+                caretAt(start(5) + 4)
+                key(upArrow, [.control, .shift])
+                key(upArrow, [.control, .shift])
+                expect((tv.multiCarets?.count ?? 0) == 3, "⌃⇧↑ twice: three carets (lines 5, 4 and 3)", lines())
+                key(left, [.option, .command])
+            },
+            sync {
+                let hidden = tv.multiCarets?.filter { c in folds.contains { NSLocationInRange(c.head, $0) } }.count ?? 0
+                expect(folds.count == 1, "astra-400: func one folded", "\(folds)")
+                expect(hidden == 0, "astra-400: no caret left in the hidden body", "\(hidden) hidden, carets \(tv.multiCarets?.map(\.head) ?? [])")
+                expect((tv.multiCarets?.count ?? 0) >= 1 && lines().split(separator: ",").allSatisfy { $0 == "3" },
+                       "astra-400: the caret in the body went to the end of the header line, the other stayed", lines())
+                escape()
+                tab.unfoldAll()
+            },
+        ]
+        steps += stepsM
         let steps4: [Step] = [
             sync {
                 // Markdown headings, Python indentation.

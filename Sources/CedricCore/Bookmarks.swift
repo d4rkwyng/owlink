@@ -142,10 +142,20 @@ public struct Bookmarks: Equatable, Sendable {
         let new = text.substring(with: NSRange(location: block.location, length: range.location - block.location))
             + replacement
             + text.substring(with: NSRange(location: NSMaxRange(range), length: NSMaxRange(block) - NSMaxRange(range)))
-        // A block that ends with its newline is followed by the next line
-        // (not part of it); one that doesn't runs to the end of the text.
+        // Compare the block as it stands. When its last line joins the next
+        // one (the block ended with its newline, the result doesn't and
+        // isn't empty), marks from that next line on move up one more, so
+        // the next line's mark lands on the merged line (astra-380). At the
+        // end of the text there is no next line, so those marks drop.
         let endsLine = old.hasSuffix("\n")
-        return replacingBlock(firstLine: firstLine, old: Self.splitLines(old, endsLine), new: Self.splitLines(new, endsLine))
+        let joins = endsLine && !new.isEmpty && !new.hasSuffix("\n")
+        let r = replacingBlock(firstLine: firstLine, old: Self.splitLines(old, endsLine), new: Self.splitLines(new, endsLine))
+        if !joins { return r }
+        let limit = firstLine + Self.splitLines(new, true).count
+        if NSMaxRange(block) < text.length {
+            return Bookmarks(r.lines.map { $0 >= limit ? $0 - 1 : $0 })
+        }
+        return Bookmarks(r.lines.filter { $0 < limit })
     }
 
     static func splitLines(_ s: String, _ endsLine: Bool) -> [Substring] {

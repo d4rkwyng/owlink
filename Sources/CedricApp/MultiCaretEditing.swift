@@ -339,7 +339,24 @@ extension EditorTextView {
         let ns = string as NSString
         let p = multiPrimary
         func move(_ m: MultiCaret.Motion, extend: Bool = false) {
-            setCarets(MultiCaret.move(carets, m, extend: extend, in: ns, lines: lines, tabWidth: tabWidth), primary: p)
+            var moved = MultiCaret.move(carets, m, extend: extend, in: ns, lines: lines, tabWidth: tabWidth)
+            // Key moves skip past folded text, as a single caret's do (astra-396):
+            // otherwise a caret lands in a fold and the caret layer opens it.
+            if let folding, !folding.isEmpty, moved.count == carets.count {
+                let len = ns.length
+                let nl = len > 0 && ns.character(at: len - 1) == 10
+                let st = folding.state
+                moved = zip(carets, moved).map { old, new in
+                    if !extend {
+                        let t = st.navigationTarget(new.head, from: old.head, length: len, endsWithNewline: nl)
+                        return MultiCaret.Caret(anchor: t, head: t, goalColumn: new.goalColumn)
+                    }
+                    // An extended selection: the head skips as a caret would; the anchor stays.
+                    let h = st.navigationTarget(new.head, from: old.head, length: len, endsWithNewline: nl)
+                    return MultiCaret.Caret(anchor: new.anchor, head: h, goalColumn: new.goalColumn)
+                }
+            }
+            setCarets(moved, primary: p)
         }
         func delete(_ k: MultiCaret.Deletion) {
             applyMulti(MultiCaret.delete(k, at: carets, in: ns, lines: lines, language: language, pairing: pairingOn), primary: p,
