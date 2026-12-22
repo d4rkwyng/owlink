@@ -7,8 +7,11 @@ import Testing
 import CedricCore
 
 /// Speed is a pillar: the grounding check and C029's one search on a 10 MB
-/// file. Prints the numbers (`grounding-latency:`); the bounds are loose
-/// guards, not the measurement.
+/// file. Prints the numbers (`grounding-latency:`). The bounds are on this
+/// thread's CPU time, scaled by how slow the machine is right now (`Timing`),
+/// not on the wall clock: with the other suites running beside it, a CI
+/// runner with 3 cores took 3.1 s of wall time for work it usually does in
+/// 0.3 s (run 51172137797), with no change in the code.
 @Suite(.offPool) struct OwlGroundingLatencyTests {
     static let big: String = {
         var s = ""
@@ -33,19 +36,25 @@ import CedricCore
         let snap = OwlDocumentSnapshot(text: text, generation: 1, fileName: "big.txt", language: "plain")
         let src = OwlGrounding.Source([snap.text, "Summarize this file"])
         var found: OwlGrounding.Checked?, missing: OwlGrounding.Checked?, facts: OwlGrounding.Checked?
-        let hit = Self.ms { found = OwlGrounding.check("It says `a quote at the very end of the file` and \"the quick brown fox jumps\".", source: src, facts: false) }
-        let miss = Self.ms { missing = OwlGrounding.check("It says `a quote that is nowhere in the file` and \"the  quick   brown fox\".", source: src, facts: false) }
-        let all = Self.ms { facts = OwlGrounding.check("Acme sold 976 units near Oslo; Zed Quux wrote the end; Globex sold 87654321 in Bergen.", source: src, facts: true) }
+        let hit = Timing.best(of: 3) { found = OwlGrounding.check("It says `a quote at the very end of the file` and \"the quick brown fox jumps\".", source: src, facts: false) }
+        let miss = Timing.best(of: 3) { missing = OwlGrounding.check("It says `a quote that is nowhere in the file` and \"the  quick   brown fox\".", source: src, facts: false) }
+        let all = Timing.best(of: 3) { facts = OwlGrounding.check("Acme sold 976 units near Oslo; Zed Quux wrote the end; Globex sold 87654321 in Bergen.", source: src, facts: true) }
         let search = Self.ms {
             let box = OwlToolbox(snapshot: snap, allowed: [.searchDocument], onEvent: { _ in })
             _ = box.lookAgain(pattern: OwlAbsence.pattern(for: ["Quux"])!)
         }
-        print(String(format: "grounding-latency: doc=%.1f MB check(quote hit at end)=%.1f ms check(quote missing, loose scan)=%.1f ms check(summary facts, 2 names + 1 number missing)=%.1f ms absence-search=%.1f ms",
-                     Double(text.utf8.count) / 1e6, hit, miss, all, search))
+        print(String(format: "grounding-latency: doc=%.1f MB", Double(text.utf8.count) / 1e6),
+              "check(quote hit at end)=\(hit.description) check(quote missing, loose scan)=\(miss.description)",
+              "check(summary facts, 2 names + 1 number missing)=\(all.description)", String(format: "absence-search=%.1f ms", search))
         #expect(found?.changed == false)
         #expect(missing?.missing.count == 1)
         #expect(facts?.missing == ["87654321", "Globex", "Bergen"], "\(String(describing: facts?.missing))")
-        #expect(hit < 500 && miss < 2000 && all < 2000)
+        // About 6, 50 and 250 ms on an M4 Pro (debug build), busy or idle.
+        #expect(hit.scaled < 0.1, "quote at the end: \(hit.description)")
+        #expect(miss.scaled < 0.5, "missing quote: \(miss.description)")
+        #expect(all.scaled < 1, "summary facts: \(all.description)")
+        // The wall clock only guards against a blow-up.
+        #expect(max(hit.wall, miss.wall, all.wall) < 60, "wall: \(hit.wall) s, \(miss.wall) s, \(all.wall) s")
     }
 
     /// The document the panel hands over is `tv.string`: an NSTextStorage's string, bridged to String and not

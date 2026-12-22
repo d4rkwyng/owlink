@@ -545,7 +545,7 @@ enum DevChecks {
         }
         var longCompare: CompareWindowController?
         var before: NSBitmapImageRep?
-        return [
+        let base: [Step] = [
             sync {
                 let a = (0..<2002).map { "left \($0)" }.joined(separator: "\n")
                 let b = (0..<2002).map { "right \($0)" }.joined(separator: "\n")
@@ -607,7 +607,61 @@ enum DevChecks {
                 c.window?.close()
             },
         ]
+        // Wave 13: astra-542, astra-734, astra-616.
+        func kinds(_ c: CompareWindowController?) -> [LineDiff.RowKind] { c?.diffView.rows.map(\.kind) ?? [] }
+        steps13 = [
+            sync {
+                app.showCompare(host: host, leftName: "nl-a.txt", leftText: "alpha\nbeta\n", rightName: "nl-b.txt", rightText: "alpha\nbeta")
+                let c = app.compareWindows.last
+                expect(kinds(c).filter { $0 != .same }.count == 1 && c?.diffView.right.last == LineDiff.noFinalNewlineMarker,
+                       "astra-542: a final-newline difference shows in Compare", "\(kinds(c)) right \(c?.diffView.right ?? [])")
+                c?.window?.close()
+                app.showCompare(host: host, leftName: "nfc.txt", leftText: "one\ncaf\u{E9}\n", rightName: "nfd.txt", rightText: "one\ncafe\u{301}\n")
+                let d = app.compareWindows.last
+                expect(kinds(d) == [.same, .changed], "astra-542: lines that differ only in canonical equivalence show as changed", "\(kinds(d))")
+                d?.window?.close()
+                app.showCompare(host: host, leftName: "same-a.txt", leftText: "one\ntwo\n", rightName: "same-b.txt", rightText: "one\ntwo\n")
+                let e = app.compareWindows.last
+                expect(kinds(e) == [.same, .same], "astra-542: identical texts still compare equal", "\(kinds(e))")
+                e?.window?.close()
+            },
+            sync {
+                // astra-734: a Latin-1 file, edited here, rewritten as UTF-8 with BOM elsewhere.
+                let url = dir.appendingPathComponent("wave13-latin1.txt")
+                try? Data([0x63, 0x61, 0x66, 0xE9, 0x0A]).write(to: url)
+                guard let tab = app.open(url) else { expect(false, "astra-734: Latin-1 file opened"); return }
+                sized(tab)
+                latin = tab
+                expect(tab.text == "caf\u{E9}\n" && tab.doc.encoding != .utf8, "astra-734: opened as Latin-1", "\(tab.doc.encoding) \(tab.text)")
+                focus(tab)
+                tab.textView.setSelectedRange(NSRange(location: 4, length: 0))
+                type("!")
+                try? Data([0xEF, 0xBB, 0xBF] + Array("caf\u{E9} latte\n".utf8)).write(to: url)
+                key("s", [.command])
+            },
+            sync {
+                guard let tab = latin else { return }
+                expect(tab.window?.attachedSheet != nil, "astra-734: ⌘S asks about the rewritten file")
+                comparesBefore = app.compareWindows.count
+                sheetButton(tab, "Compare")?.performClick(nil)
+                expect(app.compareWindows.count == comparesBefore, "astra-616: Compare with Disk returns before the compare is prepared")
+            },
+            waitFor("astra-734: the disk compare", 5) { app.compareWindows.count > comparesBefore },
+            sync {
+                let c = app.compareWindows.last
+                expect(c?.diffView.right == ["caf\u{E9} latte"], "astra-734: the disk side is decoded as the UTF-8 it now is", "\(c?.diffView.right ?? [])")
+                c?.window?.close()
+                if let tab = latin {
+                    if tab.window?.attachedSheet != nil { sheetButton(tab, "Cancel")?.performClick(nil) }
+                }
+            },
+        ]
+        return base + steps13
     }
+
+    static var steps13: [Step] = []
+    static var latin: EditorWindowController?
+    static var comparesBefore = 0
 
     // MARK: Follow
 

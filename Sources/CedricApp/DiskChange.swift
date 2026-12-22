@@ -167,15 +167,18 @@ extension EditorWindowController {
     }
 
     /// This tab's text beside the file on disk (read-only compare window).
+    /// The file is read and diffed off the main thread (astra-616), and read
+    /// again the way Reload reads it (DocumentRead.reread): decoded afresh
+    /// unless the user picked the tab's encoding, so a file rewritten in
+    /// another encoding isn't shown garbled in its old one (astra-734).
     func compareWithDisk() {
         guard let url = doc.fileURL, let app = NSApp.delegate as? AppDelegate else { return }
-        do {
-            let (d, _) = try EditorDocument.read(url, encoding: doc.encoding)
-            app.showCompare(host: self, leftName: String(localized: "\(doc.displayName) (this tab)"), leftText: text,
-                            rightName: String(localized: "\(doc.displayName) (on disk)"), rightText: d.text)
-        } catch {
-            showError(error)
-        }
+        let encoding = doc.encoding, chosen = doc.encodingChosen
+        let wasBinary: Bool
+        if case .held = binary { wasBinary = false } else { wasBinary = binary != nil }
+        app.compareInBackground(host: self, leftName: String(localized: "\(doc.displayName) (this tab)"), leftText: text,
+                                rightName: String(localized: "\(doc.displayName) (on disk)"),
+                                read: { try EditorDocument.reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary).decoded })
     }
 
     // MARK: The "Changed on disk" bar
@@ -316,6 +319,40 @@ extension EditorWindowController {
 }
 
 extension AppDelegate {
+    /// Compare with Disk and Compare with Last Commit: the right side is
+    /// read (read) and both sides are diffed off the main thread
+    /// (FileCompare.prepareInBackground, astra-616), then the compare opens.
+    /// Registered in compareJobs under the tab, so closing the tab drops a
+    /// compare still being prepared, and a newer compare in the same tab
+    /// replaces an older one. The subtitle is left alone.
+    func compareInBackground(host tab: EditorWindowController, leftName: String, leftText: String, rightName: String,
+                             read: @escaping @Sendable () throws -> DecodedText) {
+        let subtitle = tab.window?.subtitle ?? ""
+        let ticket = compareJobs.begin(key: tab.doc.id, subtitle: subtitle, reading: subtitle)
+        let app = WeakRef(self), tabRef = WeakRef(tab)
+        let registry = compareJobs
+        let job = FileCompare.prepareInBackground(leftText: leftText, read: read) { outcome in
+            MainActor.assumeIsolated {
+                guard let tab = tabRef.value else { _ = registry.finish(ticket, current: ""); return }
+                // A Compare With > Choose File still reading in this tab was
+                // replaced by this compare: put its subtitle back.
+                if let before = registry.finish(ticket, current: tab.window?.subtitle ?? "") { tab.window?.subtitle = before }
+                switch outcome {
+                case .failed(let error): tab.showError(error)
+                case .cancelled: break
+                case .binary:
+                    let a = NSAlert()
+                    a.messageText = String(localized: "“\(rightName)” is a binary file.")
+                    a.informativeText = String(localized: "Only text files can be compared.")
+                    if let w = tab.window, w.isVisible, w.attachedSheet == nil { a.beginSheetModal(for: w) } else { a.runModal() }
+                case .ready(let prepared):
+                    app.value?.showCompare(host: tab, leftName: leftName, rightName: rightName, prepared: prepared)
+                }
+            }
+        }
+        compareJobs.attach(job, to: ticket)
+    }
+
     /// A read-only compare window for two texts, tabbed with `host`.
     func showCompare(host: EditorWindowController, leftName: String, leftText: String, rightName: String, rightText: String) {
         let c = CompareWindowController(leftName: leftName, leftText: leftText, rightName: rightName, rightText: rightText,
