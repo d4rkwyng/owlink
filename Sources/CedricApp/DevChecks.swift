@@ -526,7 +526,87 @@ enum DevChecks {
                 expect(c.window?.tabGroup === left.window?.tabGroup, "opens as a tab beside the document")
             },
             { next in snapshot("compare.png", window: app.compareWindows.last?.window)(next) },
-        ])
+        ] + compareMediums(app, host: left))
+    }
+
+    /// Wave 11: astra-387 (approximate past the edit-distance limit), astra-390
+    /// (horizontal scroll reaches a change at the end of a long line).
+    static func compareMediums(_ app: AppDelegate, host: EditorWindowController) -> [Step] {
+        func pixels(_ v: NSView) -> NSBitmapImageRep? {
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.visibleRect) else { return nil }
+            v.cacheDisplay(in: v.visibleRect, to: rep)
+            return rep
+        }
+        func differs(_ a: NSBitmapImageRep?, _ b: NSBitmapImageRep?) -> Int {
+            guard let a, let b, a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return -1 }
+            var n = 0
+            for y in 0..<a.pixelsHigh { for x in 0..<a.pixelsWide where a.colorAt(x: x, y: y) != b.colorAt(x: x, y: y) { n += 1 } }
+            return n
+        }
+        var longCompare: CompareWindowController?
+        var before: NSBitmapImageRep?
+        return [
+            sync {
+                let a = (0..<2002).map { "left \($0)" }.joined(separator: "\n")
+                let b = (0..<2002).map { "right \($0)" }.joined(separator: "\n")
+                app.showCompare(host: host, leftName: "big-a.txt", leftText: a, rightName: "big-b.txt", rightText: b)
+                let sub = app.compareWindows.last?.window?.subtitle ?? "-"
+                expect(sub.contains("approximate"), "astra-387: past the edit-distance limit, Compare says the result is approximate", sub)
+                app.compareWindows.last?.window?.close()
+                app.showCompare(host: host, leftName: "small-a.txt", leftText: "a\nb\nc", rightName: "small-b.txt", rightText: "a\nx\nc")
+                let sub2 = app.compareWindows.last?.window?.subtitle ?? "-"
+                expect(!sub2.contains("approximate") && sub2.contains("1 changed"), "astra-387: a small diff keeps its plain counts", sub2)
+                app.compareWindows.last?.window?.close()
+            },
+            sync {
+                let pad = String(repeating: "0123456789", count: 40)
+                app.showCompare(host: host, leftName: "long-a.txt", leftText: pad + " LEFT-END\nshort\n",
+                                rightName: "long-b.txt", rightText: pad + " RIGHT-END\nshort\n")
+                longCompare = app.compareWindows.last
+                guard let c = longCompare, let scroll = c.diffView.enclosingScrollView else { expect(false, "astra-390: long-line compare opened"); return }
+                c.window?.setContentSize(NSSize(width: 900, height: 300))
+                c.window?.layoutIfNeeded()
+                let v = c.diffView
+                expect(scroll.hasHorizontalScroller, "astra-390: Compare has a horizontal scroller")
+                expect(v.frame.width > v.visibleRect.width + 1, "astra-390: a long line makes the compare wider than the pane",
+                       "document \(v.frame.width) visible \(v.visibleRect.width)")
+                before = pixels(v)
+            },
+            sync {
+                guard let c = longCompare, let scroll = c.diffView.enclosingScrollView else { return }
+                let v = c.diffView
+                let maxX = v.frame.width - v.visibleRect.width
+                v.scroll(NSPoint(x: maxX, y: 0))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                expect(v.visibleRect.minX > 1, "astra-390: the compare scrolls sideways", "x \(v.visibleRect.minX) of \(maxX)")
+                let after = pixels(v)
+                expect(differs(before, after) > 200, "astra-390: scrolled sideways, the end of the long line is drawn",
+                       "changed pixels \(differs(before, after))")
+                // The end of the line is inside the scrolled view: the text
+                // area of the left side reaches past the line's end.
+                let attrs: [NSAttributedString.Key: Any] = [.font: v.font]
+                let lineWidth = ((String(repeating: "0123456789", count: 40) + " LEFT-END") as NSString).size(withAttributes: attrs).width
+                let half = floor(v.visibleRect.width / 2)
+                let endX = v.numberWidth + lineWidth - v.visibleRect.minX
+                expect(endX <= half - 4 && endX > v.numberWidth, "astra-390: fully scrolled, the left line's end is within its side", "end \(endX) half \(half)")
+                // Scrolled all the way, the end of the line is drawn: dark
+                // text pixels in the right part of the left side's first row.
+                var ink = 0
+                if let after {
+                    let scale = CGFloat(after.pixelsWide) / v.visibleRect.width
+                    for y in 0..<Int(v.lineHeight * scale) {
+                        for x in Int((half * 0.5) * scale)..<Int((half - 4) * scale) {
+                            if let c = after.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent + c.greenComponent + c.blueComponent < 1.5 { ink += 1 }
+                        }
+                    }
+                }
+                expect(ink > 20, "astra-390: fully scrolled, the end of the long line has visible text", "ink pixels \(ink)")
+                if let after, let png = after.representation(using: .png, properties: [:]) {
+                    try? png.write(to: out.appendingPathComponent("compare-long-scrolled.png"))
+                }
+                c.window?.close()
+            },
+        ]
     }
 
     // MARK: Follow

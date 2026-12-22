@@ -219,7 +219,7 @@ final class GitTabState {
             result.blob = (id, data)
             if cached?.id != id {
                 result.baseFetched = true
-                result.base = (TextCodec.decode(data, as: encoding) ?? TextCodec.decode(data))?.text
+                result.base = PlistFile.gitBaseText(data, encoding: encoding)
             }
         } else {
             result.baseFetched = true

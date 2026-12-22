@@ -11,8 +11,9 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
 
     convenience init(leftName: String, leftText: String, rightName: String, rightText: String, palette: EditorPalette) {
         let a = LineDiff.lines(leftText), b = LineDiff.lines(rightText)
+        let d = LineDiff.diffWithStatus(a, b)
         self.init(leftName: leftName, rightName: rightName,
-                  prepared: FileCompare.Prepared(left: a, right: b, rows: LineDiff.rows(LineDiff.diff(a, b))), palette: palette)
+                  prepared: FileCompare.Prepared(left: a, right: b, rows: LineDiff.rows(d.ops), approximate: d.approximate), palette: palette)
     }
 
     /// The comparison already made (FileCompare), so nothing is diffed here.
@@ -26,7 +27,10 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         window.isRestorable = false
         window.title = String(localized: "\(leftName) ↔ \(rightName)")
         let counts = Dictionary(grouping: rows, by: \.kind).mapValues(\.count)
-        window.subtitle = String(localized: "\(counts[.added] ?? 0) added, \(counts[.removed] ?? 0) removed, \(counts[.changed] ?? 0) changed")
+        let summary = String(localized: "\(counts[.added] ?? 0) added, \(counts[.removed] ?? 0) removed, \(counts[.changed] ?? 0) changed")
+        // Past the diff's edit-distance limit the middle is one changed
+        // block, so say the result is approximate (astra-387).
+        window.subtitle = prepared.approximate ? String(localized: "\(summary) (approximate: too many differences to match exactly)") : summary
         super.init(window: window)
         window.delegate = self
 
@@ -34,6 +38,9 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         let scroll = NSScrollView()
         scroll.documentView = diffView
         scroll.hasVerticalScroller = true
+        // Long lines wider than half the pane can be scrolled to (astra-390).
+        scroll.hasHorizontalScroller = true
+        scroll.horizontalScrollElasticity = .automatic
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         scroll.backgroundColor = NSColor(hex: palette.background)
@@ -115,6 +122,9 @@ final class DiffView: NSView {
     let lineHeight: CGFloat
     let numberWidth: CGFloat
     private var lastJump: (block: Int, top: Int)?
+    /// The widest line on either side, tabs expanded, plus its margins:
+    /// one side's text width.
+    private let widestSide: CGFloat
     private var topRow: Int { Int(visibleRect.minY / lineHeight) }
 
     init(left: [String], right: [String], rows: [LineDiff.Row], palette: EditorPalette) {
@@ -125,8 +135,21 @@ final class DiffView: NSView {
         lineHeight = ceil(font.ascender - font.descender + font.leading) + 3
         let digits = String(max(left.count, right.count, 1)).count
         numberWidth = CGFloat(max(3, digits)) * ("0" as NSString).size(withAttributes: [.font: font]).width + 16
+        var widest: CGFloat = 0
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        for line in left + right {
+            widest = max(widest, (line.replacingOccurrences(of: "\t", with: "    ") as NSString).size(withAttributes: attrs).width)
+        }
+        widestSide = ceil(widest) + 8
         super.init(frame: .zero)
         clipsToBounds = true
+    }
+
+    /// The document is as wide as the visible area, plus however far the
+    /// longest line runs past the right edge of its half, so fully scrolled
+    /// the longest line ends at its side's right edge.
+    func documentWidth(forVisible width: CGFloat) -> CGFloat {
+        width + max(0, numberWidth + widestSide - floor(width / 2))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -136,7 +159,8 @@ final class DiffView: NSView {
     var contentHeight: CGFloat { CGFloat(rows.count) * lineHeight + 8 }
 
     override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(NSSize(width: newSize.width, height: max(contentHeight, superview?.bounds.height ?? 0)))
+        let visible = (superview as? NSClipView)?.bounds.width ?? newSize.width
+        super.setFrameSize(NSSize(width: documentWidth(forVisible: visible), height: max(contentHeight, superview?.bounds.height ?? 0)))
     }
 
     func jumpToDifference(forward: Bool) {
@@ -144,7 +168,8 @@ final class DiffView: NSView {
             NSSound.beep()
             return
         }
-        scroll(NSPoint(x: 0, y: max(0, CGFloat(i) * lineHeight - 3 * lineHeight)))
+        // Keep the horizontal position.
+        scroll(NSPoint(x: visibleRect.minX, y: max(0, CGFloat(i) * lineHeight - 3 * lineHeight)))
         lastJump = (i, topRow)
     }
 
@@ -153,7 +178,12 @@ final class DiffView: NSView {
         // Since macOS 14 views don't clip to their bounds and dirtyRect
         // can be the whole window: fill only our own part.
         dirtyRect.intersection(bounds).fill()
-        let half = floor(bounds.width / 2)
+        // The two sides split the visible width and stay put while the
+        // text scrolls sideways under them (astra-390); line numbers and
+        // the divider are pinned to the visible area.
+        let visible = visibleRect
+        let half = floor(visible.width / 2)
+        let dx = visible.minX
         let first = max(0, Int(dirtyRect.minY / lineHeight))
         let last = min(rows.count - 1, Int(dirtyRect.maxY / lineHeight))
         guard first <= last else { return }
@@ -165,7 +195,7 @@ final class DiffView: NSView {
             let row = rows[i]
             let y = CGFloat(i) * lineHeight
             for side in 0..<2 {
-                let x0 = side == 0 ? 0 : half
+                let x0 = dx + (side == 0 ? 0 : half)
                 let line = side == 0 ? row.left : row.right
                 let cell = NSRect(x: x0, y: y, width: half, height: lineHeight)
                 let fill: NSColor? = {
@@ -181,8 +211,9 @@ final class DiffView: NSView {
                 guard let n = line else { continue }
                 let text = side == 0 ? left[n] : right[n]
                 ("\(n + 1)" as NSString).draw(in: NSRect(x: x0, y: y + 1, width: numberWidth - 8, height: lineHeight), withAttributes: numAttrs)
-                let textX = x0 + numberWidth
-                let clip = NSRect(x: textX, y: y, width: half - numberWidth - 4, height: lineHeight)
+                let textX = x0 + numberWidth - dx
+                // The text area of this side, pinned with its line numbers.
+                let clip = NSRect(x: x0 + numberWidth, y: y, width: half - numberWidth - 4, height: lineHeight)
                 NSGraphicsContext.saveGraphicsState()
                 clip.clip()
                 let shown = text.replacingOccurrences(of: "\t", with: "    ")
@@ -204,7 +235,7 @@ final class DiffView: NSView {
         }
         // The divider between the two sides.
         colors.number.withAlphaComponent(0.4).setFill()
-        NSRect(x: half - 0.5, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+        NSRect(x: dx + half - 0.5, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
     }
 
     /// `a` minus its common prefix and suffix with `b` (UTF-16 range in `a`).

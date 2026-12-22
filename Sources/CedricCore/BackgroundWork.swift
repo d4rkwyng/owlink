@@ -173,7 +173,12 @@ public enum FileCompare {
         public let left: [String]
         public let right: [String]
         public let rows: [LineDiff.Row]
-        public init(left: [String], right: [String], rows: [LineDiff.Row]) { self.left = left; self.right = right; self.rows = rows }
+        /// The diff hit its edit-distance limit: the middle is shown as one
+        /// changed block, not the real differences (astra-387).
+        public let approximate: Bool
+        public init(left: [String], right: [String], rows: [LineDiff.Row], approximate: Bool = false) {
+            self.left = left; self.right = right; self.rows = rows; self.approximate = approximate
+        }
     }
 
     public enum Outcome: Sendable {
@@ -201,9 +206,10 @@ public enum FileCompare {
         if decoded.looksBinary { return .binary }
         let a = LineDiff.lines(leftText), b = LineDiff.lines(decoded.text)
         if isCancelled() { return .cancelled }
-        let rows = LineDiff.rows(LineDiff.diff(a, b))
+        let d = LineDiff.diffWithStatus(a, b)
+        let rows = LineDiff.rows(d.ops)
         if isCancelled() { return .cancelled }
-        return .ready(Prepared(left: a, right: b, rows: rows))
+        return .ready(Prepared(left: a, right: b, rows: rows, approximate: d.approximate))
     }
 
     /// `prepare` on a background queue; `completion` runs on `completionQueue`
