@@ -831,7 +831,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
             // "Looked like JSON (the text has changed since).": asks nothing.
             return [.init(title: String(localized: "OK"), isDefault: true) { [weak self] in self?.hideBubble() },
                     .init(title: String(localized: "Don’t show again"), isDefault: false) { [weak self] in
-                        hub.coordinator.neverShowAgain(hint.id); self?.hideBubble()
+                        hub.coordinator.neverShowAgain(hint.id); NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil); self?.hideBubble()
                     }]
         }
         if hint.id == Self.askIntroID {
@@ -854,7 +854,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
                 tab?.grammar.hintsOffHere = true; self?.hideBubble()
             })
             out.append(.init(title: String(localized: "Don’t show again"), isDefault: false) { [weak self] in
-                hub.coordinator.neverShowAgain(GrammarMap.globalID); self?.hideBubble()
+                hub.coordinator.neverShowAgain(GrammarMap.globalID); NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil); self?.hideBubble()
             })
             return out
         }
@@ -915,6 +915,12 @@ final class OwlController: NSObject, NSPopoverDelegate {
             out.append(.init(title: String(localized: "Check Script for Risks…"), isDefault: true) { [weak self, weak tab] in
                 self?.hideBubble(); tab?.checkScriptSafety()
             })
+        } else if hint.id == RulesHintProvider.utf8BOMID, !isStale {
+            out.append(.init(title: String(localized: "Fix it"), isDefault: true) { [weak self, weak tab] in
+                tab?.convertEncoding(to: .utf8)
+                self?.hideBubble()
+                DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.nod() } }
+            })
         } else if let le = RulesHintProvider.lineEndingFix(hint) {
             // A shell script with CRLF: switch the file's line endings.
             out.append(.init(title: String(localized: "Use \(le.displayName)"), isDefault: true) { [weak self, weak tab] in
@@ -935,7 +941,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
             hub.coordinator.snooze(hint.id); self?.hideBubble()
         })
         out.append(.init(title: String(localized: "Don’t show again"), isDefault: false) { [weak self] in
-            hub.coordinator.neverShowAgain(hint.id); self?.hideBubble()
+            hub.coordinator.neverShowAgain(hint.id); NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil); self?.hideBubble()
         })
         return out
     }

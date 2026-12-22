@@ -15,6 +15,10 @@ import Foundation
 /// `context.text` too (they equal document ranges only when textStart = 0).
 public struct OwlContextWindow: Sendable {
     public static let byteCap = 8192
+    /// Wider cap for offline deterministic rules and Check Document (no AI
+    /// token budget; keeps small and medium files whole-document while staying
+    /// fast).
+    public static let offlineByteCap = 32_768
     public static let marginLines = 40
 
     public let context: OwlContext
@@ -101,12 +105,23 @@ public struct OwlDocumentFacts: Sendable, Equatable {
     /// prose): its language, extra phrases and exceptions. nil: off (the
     /// default).
     public var styleCheck: StyleCheck.Settings?
+    /// The file was decoded as UTF-8 with a leading byte-order mark (EF BB BF).
+    public var hasUTF8BOM: Bool
+    /// For a window starting past offset 0 of a Markdown document: the fence
+    /// open at textStart (from FenceIndex.openFence), if any.
+    public var openFence: String?
+    /// For a window starting past offset 0 of a Markdown document: how many
+    /// leading UTF-16 units of the window are still YAML front matter.
+    public var frontMatterPrefix: Int
 
     public init(isWholeDocument: Bool = true, changedOnDisk: Bool = false, unsavedSince: Date? = nil, lineEnding: LineEnding = .lf,
                 mixedLineEndings: Bool = false, languageIsManual: Bool = false, now: Date? = nil, styleTips: Bool = false,
                 fileExists: OwlFileProbe? = nil, isQuarantined: Bool = false, editorConfig: EditorConfig.Values? = nil,
-                styleCheck: StyleCheck.Settings? = nil) {
+                styleCheck: StyleCheck.Settings? = nil, hasUTF8BOM: Bool = false, openFence: String? = nil, frontMatterPrefix: Int = 0) {
         self.styleCheck = styleCheck
+        self.hasUTF8BOM = hasUTF8BOM
+        self.openFence = openFence
+        self.frontMatterPrefix = frontMatterPrefix
         self.editorConfig = editorConfig
         self.fileExists = fileExists
         self.isQuarantined = isQuarantined

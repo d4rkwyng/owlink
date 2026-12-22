@@ -43,7 +43,10 @@ public enum HintVerifier {
         // Pack 5: Markdown, CSV.
         "rules.md.unclosed-fence": .codeFence, "rules.md.broken-anchor": .markdownLink, "rules.md.broken-link": .markdownLink,
         "rules.md.image-alt": .style, "rules.md.footnote": .markdownLink, "rules.md.empty-link": .markdownLink,
-        "rules.md.heading-skip": .markup, "rules.md.duplicate-heading": .markup, "rules.csv.unclosed-quote": .csv, "rules.csv.ragged-rows": .csv,
+        "rules.md.heading-skip": .markup, "rules.md.duplicate-heading": .markup,
+        "rules.md.undefined-ref": .markdownLink, "rules.md.ragged-table": .markup, "rules.md.list-markers": .markup,
+        "rules.prose.unmatched-quote": .quoting, "rules.prose.then-than": .style, "rules.prose.subject-verb": .style,
+        "rules.csv.unclosed-quote": .csv, "rules.csv.ragged-rows": .csv,
         // Pack 6: SQL, PowerShell.
         "rules.sql.null-compare": .nullCompare, "rules.sql.no-where": .sqlWhere,
         "rules.ps.redirect-compare": .redirect, "rules.ps.backtick-space": .shellSyntax,
@@ -51,7 +54,7 @@ public enum HintVerifier {
         "rules.secret": .secret, "rules.downloaded-script": .safety,
         // Whitespace and file rules.
         "rules.editorconfig-indent": .whitespace, "rules.mixed-indent": .whitespace, "rules.trailing-whitespace": .whitespace,
-        "rules.final-newline": .whitespace, "rules.crlf": .lineEndings, "rules.mixed-line-endings": .lineEndings,
+        "rules.final-newline": .whitespace, "rules.crlf": .lineEndings, "rules.mixed-line-endings": .lineEndings, "rules.utf8-bom": .whitespace,
         "rules.json-invalid": .json, "rules.brackets": .brackets, "rules.yaml-tabs": .whitespace, "rules.smart-quotes-in-code": .quoting,
     ]
 

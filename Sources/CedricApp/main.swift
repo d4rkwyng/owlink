@@ -90,6 +90,7 @@ func cedricMenu() -> NSMenuItem {
             item($0 == .rules ? String(localized: "Rules") : String(localized: "Rules + AI"),
                  #selector(AppDelegate.pickOwlHintSource(_:)), represented: $0.rawValue)
         }),
+        item(String(localized: "Reset Dismissed Hints"), #selector(AppDelegate.resetDismissedHints(_:))),
         .separator(),
         item(String(localized: "Cedric AI Settings…"), #selector(AppDelegate.showAISettings(_:))),
     ])

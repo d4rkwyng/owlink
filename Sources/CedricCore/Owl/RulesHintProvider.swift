@@ -18,6 +18,7 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
     public static let saveCopyID = "rules.unsaved-long"
     public static let trailingID = "rules.trailing-whitespace"
     public static let crlfID = "rules.crlf"
+    public static let utf8BOMID = "rules.utf8-bom"
     public static let letterID = "rules.letter"
 
     public let name = "rules"
@@ -105,7 +106,7 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         let markdown = c.language == Language.markdown.rawValue
         if Self.mayTidyWhitespace(c), ec?.trimTrailingWhitespace != false,
            let r = trailing(text, lines: lines, markdown: markdown, dropLast: cutLast,
-                            keep: markdown ? Self.markdownFenceRanges(text, lines: lines)
+                            keep: markdown ? Self.markdownFenceRanges(text, lines: lines, openFence: facts.openFence)
                                 : c.language == Language.powershell.rawValue ? Self.powerShellHereStrings(text) : []) {
             hint(Self.trailingID, .fix, String(localized: "\(r.count) lines end in spaces. Trim?"),
                  String(localized: "Removes spaces and tabs at the ends of lines."), range: r.range, replacement: r.replacement)
@@ -323,9 +324,12 @@ public struct RulesHintProvider: OwlFactsAwareProvider {
         return ProseDetector.dataExtensions.contains((name as NSString).pathExtension.lowercased()) || SpellScope.isDataFile(name)
     }
 
-    private static func markdownFenceRanges(_ s: NSString, lines: [NSRange]) -> [NSRange] {
+    /// Fenced code block ranges in Markdown, using WikiLinks.fenceLine
+    /// (CommonMark <= 3 leading spaces) and respecting an openFence when the
+    /// window starts inside a fence.
+    static func markdownFenceRanges(_ s: NSString, lines: [NSRange], openFence: String? = nil) -> [NSRange] {
         var ranges: [NSRange] = []
-        var fence: (UInt16, Int)?
+        var fence: (UInt16, Int)? = openFence.flatMap { of in of.utf16.first.map { ($0, of.utf16.count) } }
         var start = 0
         for r in lines {
             if fence == nil { start = r.location }

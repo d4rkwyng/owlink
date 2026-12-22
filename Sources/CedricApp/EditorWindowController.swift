@@ -1929,19 +1929,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     /// What the providers see: the visible lines and their margin.
-    func owlContextWindow() -> OwlContextWindow {
+    func owlContextWindow(cap: Int = OwlContextWindow.byteCap) -> OwlContextWindow {
         OwlContextWindow(text: textView.string as NSString, visible: textView.visibleCharacterRange ?? NSRange(location: 0, length: 0),
                          selection: textView.selectedRange(), fileName: doc.fileURL?.lastPathComponent,
-                         language: doc.language.rawValue, documentID: doc.id, editGeneration: doc.changeCount)
+                         language: doc.language.rawValue, documentID: doc.id, editGeneration: doc.changeCount, cap: cap)
     }
 
-    func owlFacts(wholeDocument: Bool) -> OwlDocumentFacts {
-        OwlDocumentFacts(isWholeDocument: wholeDocument, changedOnDisk: doc.changedOnDisk,
-                         unsavedSince: doc.isDirty ? doc.unsavedSince : nil, lineEnding: doc.lineEnding,
-                         mixedLineEndings: doc.mixedLineEndings, languageIsManual: doc.languageIsManual,
-                         styleTips: Settings.shared.owlStyleTips, fileExists: owlFileProbe(),
-                         isQuarantined: owlQuarantined, editorConfig: owlEditorConfig(),
-                         styleCheck: Settings.shared.styleCheckSettings)
+    func owlFacts(wholeDocument: Bool, textStart: Int = 0) -> OwlDocumentFacts {
+        let lead = (!wholeDocument && textStart > 0 && doc.language == .markdown)
+            ? EditorGrammar.markdownLead(self, start: textStart)
+            : (fence: nil, frontMatter: 0)
+        return OwlDocumentFacts(isWholeDocument: wholeDocument, changedOnDisk: doc.changedOnDisk,
+                                unsavedSince: doc.isDirty ? doc.unsavedSince : nil, lineEnding: doc.lineEnding,
+                                mixedLineEndings: doc.mixedLineEndings, languageIsManual: doc.languageIsManual,
+                                styleTips: Settings.shared.owlStyleTips, fileExists: owlFileProbe(),
+                                isQuarantined: owlQuarantined, editorConfig: owlEditorConfig(),
+                                styleCheck: Settings.shared.styleCheckSettings, hasUTF8BOM: doc.encoding == .utf8BOM,
+                                openFence: lead.fence, frontMatterPrefix: lead.frontMatter)
     }
 
     // MARK: Closing

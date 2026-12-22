@@ -110,6 +110,7 @@ final class OwlHub {
     func closed(_ tab: EditorWindowController) {
         aiPending[tab.doc.id] = nil
         coordinator.automaticSend.setHintsOff(tab.doc.id, false)
+        coordinator.documentClosed(tab.doc.id)
         ai.documentClosed(tab.doc.id)
     }
 
@@ -235,8 +236,8 @@ final class OwlHub {
     /// look (at the visible window only, as always).
     func userAsked(in tab: EditorWindowController, nothing: @escaping @MainActor () -> Void) {
         guard enabled, let owl = tab.owl, owl.bubble == nil, !querying else { nothing(); return }
-        let window = tab.owlContextWindow()
-        let facts = tab.owlFacts(wholeDocument: window.isWholeDocument)
+        let window = tab.owlContextWindow(cap: OwlContextWindow.offlineByteCap)
+        let facts = tab.owlFacts(wholeDocument: window.isWholeDocument, textStart: window.offset)
         querying = true
         Task { @MainActor in
             let hint = await coordinator.queryNow(window, facts: facts) { [weak tab] in
@@ -306,6 +307,24 @@ final class OwlHub {
         feedAI(tab)
     }
 
+    /// A document was opened: schedule an initial offline rules pass promptly
+    /// (without waiting for the 30 s edit queryInterval).
+    func documentOpened(_ tab: EditorWindowController) {
+        guard enabled else { return }
+        activeTab = tab
+        coordinator.noteOpen(documentID: tab.doc.id)
+        schedule()
+        feedAI(tab)
+    }
+
+    /// A tab became key: make it active and resume any pending check that
+    /// deferred while the window was not yet visible/key.
+    func tabActivated(_ tab: EditorWindowController) {
+        guard enabled else { return }
+        activeTab = tab
+        if coordinator.pending { schedule() }
+    }
+
     /// "Quiet for 1 hour": no queries, and no text goes to the AI either. A
     /// context already waiting for the feed timer is dropped.
     func startQuiet(for seconds: TimeInterval) {
@@ -345,8 +364,8 @@ final class OwlHub {
         // One bubble at a time, and none while Ask Cedric is busy with
         // him: the next edit asks again.
         guard owl.bubble == nil, !owl.popoverShown, !owl.chatBusy else { return }
-        let window = tab.owlContextWindow()
-        let facts = tab.owlFacts(wholeDocument: window.isWholeDocument)
+        let window = tab.owlContextWindow(cap: OwlContextWindow.offlineByteCap)
+        let facts = tab.owlFacts(wholeDocument: window.isWholeDocument, textStart: window.offset)
         // Fast: the AI's registry entry answers nothing here; the AI
         // scheduler asks the model on its own and shows "thinking" then.
         querying = true
