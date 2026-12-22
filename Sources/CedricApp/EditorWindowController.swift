@@ -1836,6 +1836,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         }
         resetPreviewTrust()
         if previewVisible { renderPreview() }
+        // Replacing the whole text holds large mode's check until the next
+        // turn (largePending), so the outline stands aside now: list the
+        // reloaded text's headings once that check is done (astra-401).
+        DispatchQueue.main.async { [weak self] in self?.outlineTextChanged() }
     }
 
     /// A clean tab's automatic reload as one undoable edit (opus-07).

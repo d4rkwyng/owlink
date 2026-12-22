@@ -1194,6 +1194,23 @@ extension DevChecks {
                 expect(!tab.outlineVisible && caretLine() == before && tab.window?.firstResponder === tab.textView, "Esc goes back to the text")
                 for t in [tab, code] { t.doc.markSaved() }
             },
+            sync {
+                focus(tab)
+                if !tab.outlineVisible { tab.toggleOutline() }
+            },
+            waitForOutline(tab, after: { 0 }, "mw8 outline shown"),
+            sync {
+                let u = tab.doc.fileURL!
+                try? "# Reloaded\n\n## Fresh heading\n".write(to: u, atomically: true, encoding: .utf8)
+                tab.reloadIfChangedOnDisk()
+            },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { next() } } },
+            sync {
+                let titles = tab.outline.sidebar?.headings.map(\.title) ?? []
+                expect(tab.text == "# Reloaded\n\n## Fresh heading\n", "the clean tab reloaded from disk", tab.text.debugDescription)
+                expect(titles == ["Reloaded", "Fresh heading"], "astra-401: the outline lists the reloaded text's headings", "\(titles)")
+                tab.doc.markSaved()
+            },
         ])
     }
 

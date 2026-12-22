@@ -336,6 +336,9 @@ extension EditorTextView {
     /// False with no selections at all (the single-caret behaviour runs).
     func multiCopy(cut: Bool) -> Bool {
         let (carets, primary) = allCarets
+        // Cut with only empty carets: each cuts its own whole line, two on
+        // one line cut it once (astra-397). Copy still falls back.
+        if cut, carets.allSatisfy(\.isEmpty) { return cutLinesAtCarets(carets, primary: primary) }
         let text = MultiCaret.copyText(carets, in: string as NSString)
         guard carets.contains(where: { !$0.isEmpty }) else { return false }
         let pb = NSPasteboard.general
@@ -344,6 +347,37 @@ extension EditorTextView {
         if cut {
             applyMulti(carets.map { MultiCaret.Edit(replacing: $0.range, with: "") }, primary: primary, actionName: String(localized: "Cut"))
         }
+        return true
+    }
+
+    /// ⌘X with several empty carets: the lines holding them, in document
+    /// order, each with its line break (a last line without one gets "\n",
+    /// as a single caret's Cut Line), deleted as one undo step (astra-397).
+    private func cutLinesAtCarets(_ carets: [MultiCaret.Caret], primary: Int) -> Bool {
+        guard isEditable, !hasMarkedText() else { NSSound.beep(); return true }
+        let ns = string as NSString
+        guard ns.length > 0 else { NSSound.beep(); return true }
+        var seen = Set<Int>()
+        var edits: [MultiCaret.Edit] = []
+        var clip = ""
+        var primaryEdit = 0
+        let primaryBlock = LineOperations.lineBlock(NSRange(location: min(carets[primary].head, ns.length), length: 0), in: ns).location
+        for c in carets.sorted(by: { $0.head < $1.head }) {
+            let at = NSRange(location: min(c.head, ns.length), length: 0)
+            let block = LineOperations.lineBlock(at, in: ns)
+            guard seen.insert(block.location).inserted else { continue }
+            if block.location == primaryBlock { primaryEdit = edits.count }
+            var line = ns.substring(with: block)
+            if !line.hasSuffix("\n") { line += "\n" }
+            clip += line
+            let cut = LineOperations.deleteLines(at, in: ns)
+            edits.append(MultiCaret.Edit(range: cut.range, replacement: "",
+                                         selection: NSRange(location: cut.selection.location - cut.range.location, length: 0)))
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(clip, forType: .string)
+        applyMulti(edits, primary: primaryEdit, actionName: String(localized: "Cut"))
         return true
     }
 
