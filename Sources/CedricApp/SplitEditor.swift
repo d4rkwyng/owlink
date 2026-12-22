@@ -112,6 +112,8 @@ extension EditorWindowController {
 
     /// View › Split Editor.
     func toggleSplit() {
+        // No text to split while the file shows as hex.
+        guard hexPane == nil else { NSSound.beep(); return }
         if isSplit { unsplit() } else { splitPanes() }
     }
 
@@ -152,8 +154,12 @@ extension EditorWindowController {
         s.view.frame = frame
         s.view.addArrangedSubview(primaryPane.container)
         s.view.addArrangedSubview(pane.container)
-        outer.insertArrangedSubview(s.view, at: index)
-        Self.restoreDividers(positions, in: outer)
+        // The hex view has the editor's place: the editor area, now split,
+        // comes back there with Open as Text (`hideHex`).
+        if hexPane == nil {
+            outer.insertArrangedSubview(s.view, at: index)
+            Self.restoreDividers(positions, in: outer)
+        }
         splitEditor = s
         // Its checking types follow the primary pane's (spelling off: none).
         spelling.apply()
@@ -221,8 +227,10 @@ extension EditorWindowController {
         primaryPane.container.removeFromSuperview()
         s.view.removeFromSuperview()
         primaryPane.container.frame = frame
-        outer.insertArrangedSubview(primaryPane.container, at: index)
-        Self.restoreDividers(positions, in: outer)
+        if hexPane == nil {
+            outer.insertArrangedSubview(primaryPane.container, at: index)
+            Self.restoreDividers(positions, in: outer)
+        }
         alignStatusBar()
         if hadFocus { window?.makeFirstResponder(primaryTextView) }
         updateStatus()
@@ -349,7 +357,7 @@ extension AppDelegate {
         switch item.action {
         case #selector(toggleSplitEditorMenu(_:)):
             item.state = currentTab?.isSplit == true ? .on : .off
-            return currentTab != nil
+            return currentTab != nil && currentTab?.hexPane == nil
         case #selector(switchSplitOrientationMenu(_:)):
             item.title = currentTab?.splitEditor?.sideBySide == true ? String(localized: "Split Top and Bottom")
                 : String(localized: "Split Side by Side")

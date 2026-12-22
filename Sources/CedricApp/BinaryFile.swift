@@ -119,13 +119,25 @@ extension EditorWindowController {
         let pane = HexPane(source: source, palette: palette)
         pane.setContentHuggingPriority(.init(1), for: .vertical)
         pane.setContentCompressionResistancePriority(.init(1), for: .vertical)
-        if let i = stack.arrangedSubviews.firstIndex(of: split) {
-            stack.insertArrangedSubview(pane, at: i + 1)
+        // In the split, in the editor's place: the split also hosts the
+        // folder sidebar, which hiding the split hid too (astra-216).
+        let area = editorArea
+        if let i = split.arrangedSubviews.firstIndex(of: area) {
+            split.insertArrangedSubview(pane, at: i + 1)
         } else {
-            stack.addArrangedSubview(pane)
+            split.addArrangedSubview(pane)
         }
-        split.isHidden = true
+        // NSSplitView shows a hidden arranged subview again on its next
+        // layout, so the editor leaves the split while the hex view is there.
+        split.removeArrangedSubview(area)
+        area.removeFromSuperview()
         hexPane = pane
+        pane.onFileChange = { [weak self] in self?.hexFindFileChanged() }
+        // The status items follow the hex view as they follow the editor.
+        pane.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(editorColumnMoved(_:)),
+                                               name: NSView.frameDidChangeNotification, object: pane)
+        FolderSidebar.keepWidth(in: split)
         DispatchQueue.main.async { [weak self, weak pane] in
             guard let self, let pane, let w = self.window, w.firstResponder === self.textView || w.firstResponder === w else { return }
             w.makeFirstResponder(pane.hex)
@@ -134,11 +146,21 @@ extension EditorWindowController {
 
     private func hideHex() {
         guard let pane = hexPane else { return }
-        stack.removeArrangedSubview(pane)
+        // A find bar searching the hex bytes goes back to searching the text.
+        let findWasHex = hexFind != nil
+        if findWasHex { hexFind?.stop(); hexFind = nil }
+        let at = split.arrangedSubviews.firstIndex(of: pane) ?? split.arrangedSubviews.count
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: pane)
+        split.removeArrangedSubview(pane)
         pane.removeFromSuperview()
         hexPane = nil
-        split.isHidden = false
+        let area = editorArea
+        if area.superview !== split {
+            split.insertArrangedSubview(area, at: min(at, split.arrangedSubviews.count))
+        }
+        FolderSidebar.keepWidth(in: split)
         window?.makeFirstResponder(textView)
+        if findWasHex, isFindBarOpen { findChanged() }
     }
 
     /// Open Anyway: the decoded text, read-only. If the open path skipped
@@ -201,5 +223,14 @@ extension EditorWindowController {
         }
         bar.show(binary)
         bar.isHidden = binary == .editable
+    }
+}
+
+extension EditorWindowController {
+    /// The tab's file was renamed or moved (doc.fileURL changed): a hex
+    /// view reads the file at its new path (astra-375).
+    func retargetHex() {
+        guard let hexPane, let url = doc.fileURL else { return }
+        hexPane.retarget(url)
     }
 }

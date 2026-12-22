@@ -687,7 +687,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         if filterIndex != nil || indexRefresh.isBuilding { indexRefresh.changed() }
         let w = window
         undock()
-        if let w, let tab = (NSApp.delegate as? AppDelegate)?.tabs.first(where: { $0.window === w }) { w.makeFirstResponder(tab.textView) }
+        if let w, let tab = (NSApp.delegate as? AppDelegate)?.tabs.first(where: { $0.window === w }) { w.makeFirstResponder(tab.hexPane?.hex ?? tab.textView) }
     }
 
     /// Close Folder: hidden and forgotten.

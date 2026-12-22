@@ -63,9 +63,28 @@ final class HexPane: NSView {
         footer.stringValue = hex.footerText
     }
 
+    /// The file was renamed or moved to `url` (astra-375): the source reads
+    /// the new path, the view keeps its place and selection, clamped to the
+    /// length now there.
+    func retarget(_ url: URL) {
+        guard let n = hex.source.retarget(url) else { return }
+        hex.setLength(n)
+        hex.fileRenamed()
+        hex.needsDisplay = true
+        sync()
+        onFileChange?()
+    }
+
+    /// The view shows other bytes, or may (a reload, a rename): an open find bar searches again.
+    var onFileChange: (() -> Void)?
+
     /// The file changed on disk: the new bytes, the same place.
     @discardableResult
-    func reload() -> DiskStamp? { hex.reload() }
+    func reload() -> DiskStamp? {
+        guard let stamp = hex.reload() else { return nil }
+        onFileChange?()
+        return stamp
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -239,6 +258,17 @@ final class HexView: NSView, NSUserInterfaceValidations {
     func scrollRows(_ n: Int64) { viewport.scroll(byRows: n); changed() }
     func scrollTo(scrollerValue v: Double) { viewport.scroll(toScrollerValue: v); changed() }
     func goTo(_ offset: Int64) { viewport.goTo(offset); changed() }
+
+    /// The file's length changed (reopened, or renamed onto other bytes).
+    func setLength(_ n: Int64) { viewport.setLength(n) }
+
+    /// Selects `range` (a find match) and shows it.
+    func select(_ range: Range<Int64>) { viewport.select(range); changed() }
+
+    /// The file was renamed or moved: the accessibility label names it.
+    func fileRenamed() {
+        setAccessibilityLabel(String(localized: "Hex view of \(source.url.lastPathComponent), read-only"))
+    }
 
     /// The file changed on disk: the new length and bytes, the same place.
     @discardableResult
