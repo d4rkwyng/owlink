@@ -160,7 +160,8 @@ import CedricCore
             let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
             recorder = ErrorRecordingProvider(LocalModelHintProvider(client: client, model: "m", clock: clock))
             scheduler = OwlScheduler(provider: recorder, config: .init(), clock: clock, power: power,
-                                     sendAllowed: { send.allowed(for: $0) }, quietEpoch: { send.quietEpoch }, deliver: { _, _ in })
+                                     sendAllowed: { send.allowed(for: $0) }, quietEpoch: { send.quietEpoch },
+                                     consent: SendGate.Consent { _ in true }, deliver: { _, _ in })
         }
     }
 

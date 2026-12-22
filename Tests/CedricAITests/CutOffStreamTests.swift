@@ -5,7 +5,7 @@ import CedricCore
 
 /// A streamed answer that ends without its finish marker (no finish_reason, no [DONE]) was cut off: the text that
 /// arrived stays on screen, but it is never an answer, never carries an edit proposal and never runs a half-sent tool call.
-@Suite(.serialized) struct CutOffStreamTests {
+@Suite(.serialized, .userAsked) struct CutOffStreamTests {
     private func client(_ body: String) -> LocalModelClient {
         let server = StubServer()
         server.route("/v1/chat/completions") { _, _ in StubServer.Response(body: Data(body.utf8)) }

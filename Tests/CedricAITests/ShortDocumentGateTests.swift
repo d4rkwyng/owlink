@@ -6,7 +6,7 @@ import CedricCore
 /// An empty or tiny document is never sent to an AI for hints. The prompt
 /// wraps the text in a code fence, so a blank Plain Text file looks like
 /// an empty code block and the model invents one.
-@Suite struct ShortDocumentGateTests {
+@Suite(.userAsked) struct ShortDocumentGateTests {
     @Test func enoughTextIsTwentyNonWhitespaceCharacters() {
         #expect(HintPrompt.minimumHintCharacters == 20)
         #expect(!HintPrompt.hasEnoughText(""))

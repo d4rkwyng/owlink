@@ -6,7 +6,7 @@ import CedricCore
 /// astra-833: unticking Ask Cedric, or moving the saved server, while an Ask is answering must stop the
 /// turn before its next POST. The tool loop, the correction round, the absence retry and the retry
 /// without tools each ask the gate again.
-@Suite(.serialized) struct AskGateTests {
+@Suite(.serialized, .userAsked) struct AskGateTests {
     static let doc = (1...20).map { "Line \($0) of the notes." }.joined(separator: "\n") + "\n"
 
     static func request(_ q: String = "What do lines 1 to 3 say?") -> OwlChatRequest {

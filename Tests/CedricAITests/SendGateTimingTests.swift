@@ -7,7 +7,7 @@ import CedricCore
 /// last look and the POST must ask again (astra-632, astra-664, astra-293). One fixture:
 /// a stub server that records every POST, and a switch the test flips between the
 /// last gate look and the POST (inside the name lookup, or after the first POST).
-@Suite struct SendGateTimingTests {
+@Suite(.userAsked) struct SendGateTimingTests {
     private final class Switch: @unchecked Sendable {
         private let lock = NSLock()
         private var on = true
@@ -96,11 +96,16 @@ import CedricCore
         func quietBegan() { lock.withLock { n += 1 } }
     }
 
-    /// An automatic request as OwlScheduler.start installs it: the gate, and the epoch it began in.
+    /// An automatic request as OwlScheduler.start installs it: its intent, the gate, a consent check that says yes,
+    /// and the epoch it began in.
     private func automatic<T>(_ epoch: Epoch, _ body: () async throws -> T) async rethrows -> T {
         let began = epoch.value
-        return try await SendGate.$current.withValue(SendGate.Check { true }) {
-            try await SendGate.$sameQuiet.withValue(SendGate.Check { epoch.value == began }) { try await body() }
+        return try await BuiltInLoad.$intent.withValue(.automatic) {
+            try await SendGate.$consent.withValue(SendGate.Consent { _ in true }) {
+                try await SendGate.$current.withValue(SendGate.Check { true }) {
+                    try await SendGate.$sameQuiet.withValue(SendGate.Check { epoch.value == began }) { try await body() }
+                }
+            }
         }
     }
 

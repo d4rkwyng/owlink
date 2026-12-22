@@ -6,7 +6,7 @@ import CedricCore
 /// astra-784: an https AI server that answers a POST with a 307 or 308 to the same host and port
 /// over plain http must not get the request body (the document's text) resent in cleartext.
 /// Driven through the shared `StubServer` (its `Response.location`), not a second URLProtocol.
-@Suite struct RedirectDowngradeTests {
+@Suite(.userAsked) struct RedirectDowngradeTests {
     static let marker = "REDIRECT-PROBE-BODY"
     static let okJSON = #"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#
 
