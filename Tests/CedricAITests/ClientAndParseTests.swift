@@ -3,7 +3,7 @@ import Testing
 @testable import CedricAI
 import CedricCore
 
-@Suite struct DiscoveryTests {
+@Suite(.userAsked) struct DiscoveryTests {
     @Test func parameterCountFromIDs() {
         #expect(ModelPicker.parameterCount(fromID: "qwen2.5-coder-1.5b-instruct") == 1.5)
         #expect(ModelPicker.parameterCount(fromID: "qwen/qwen3.6-35b-a3b") == 35)
@@ -273,7 +273,7 @@ import CedricCore
 // ios-test simulator, URLSession stub handshakes starved past 1 minute
 // even with StreamClock / withoutRealDeadline (run 46566398574). There is
 // no further clock seam for the stub's real scheduling waits.
-@Suite(.timely) struct RequestTests {
+@Suite(.timely, .userAsked) struct RequestTests {
     @Test(.timeLimit(.minutes(5))) func sendsOnlyCappedContextLanguageAndFileName() async throws {
         let server = StubServer()
         server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#))

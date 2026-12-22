@@ -8,7 +8,7 @@ import CedricCore
 /// built, and an answer that echoes one shows a placeholder. Every token here is synthetic
 /// and built in pieces, so no scanner takes this file for a leak. The checks use the planted
 /// strings themselves, not the rule's own patterns.
-@Suite(.timely) struct SecretMaskSendTests {
+@Suite(.timely, .userAsked) struct SecretMaskSendTests {
     // MARK: Fixture
 
     static let github = "gh" + "p_" + String(repeating: "aB3dE", count: 8)

@@ -1520,11 +1520,14 @@ public struct OwlChatEntry: Sendable, Equatable {
     /// scheme, host and port. Only a request to the same destination carries the entry as history; nil (no tag)
     /// is never sent to a server.
     public var destination: String?
+    /// What this question or answer was about (`OwlChatSubject`). A request about a selection or the visible text
+    /// carries the entry only when it was about text inside that part; nil (not known) is not carried there.
+    public var subject: OwlChatSubject?
 
     public init(role: Role, text: String, proposals: [OwlEditProposal] = [], sections: [OwlChatSection] = [],
-                destination: String? = nil) {
+                destination: String? = nil, subject: OwlChatSubject? = nil) {
         self.role = role; self.text = text; self.proposals = proposals; self.sections = sections
-        self.destination = destination
+        self.destination = destination; self.subject = subject
     }
 
     public init(role: Role, text: String, proposal: OwlEditProposal?) {

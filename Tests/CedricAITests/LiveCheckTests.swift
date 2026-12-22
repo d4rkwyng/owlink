@@ -7,7 +7,7 @@ import CedricCore
 /// CEDRIC_AI_LIVE=1 (CI never sets it). CEDRIC_AI_URL overrides the endpoint.
 /// Prints each snippet's hints and latency; asserts only that the provider
 /// answered in time and that every hint is well-formed.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["CEDRIC_AI_LIVE"] == "1"))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["CEDRIC_AI_LIVE"] == "1"), .userAsked)
 struct LiveCheckTests {
     static let snippets: [(String, String, String)] = [
         ("swift", "Sum.swift", """
@@ -87,6 +87,7 @@ struct LiveCheckTests {
         let scheduler = OwlScheduler(provider: provider,
                                      config: .init(pauseDelay: 0.5, minInterval: 3, timeout: 20),
                                      sendAllowed: { _ in true },
+                                     consent: SendGate.Consent { _ in true },
                                      deliver: { ctx, hints in delivered.mutate { $0.append((ctx.editGeneration, hints.count)) } })
         let doc = UUID()
         let (lang, file, code) = Self.snippets[0]

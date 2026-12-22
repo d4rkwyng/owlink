@@ -56,7 +56,7 @@ import CedricCore
         #expect(posts(b) == 0, "\(posts(b)) POST(s) reached an unconfirmed server")
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRequestTheUserAskedForIsNotHeld() async throws {
+    @Test(.timeLimit(.minutes(1)), .userAsked) func aRequestTheUserAskedForIsNotHeld() async throws {
         let b = server()
         let client = LocalModelClient(baseURL: b.baseURL, session: b.session).withoutRealDeadline()
         _ = try await client.chat(model: "m", messages: [ChatMessage(role: "user", content: "hi")], maxTokens: 10)

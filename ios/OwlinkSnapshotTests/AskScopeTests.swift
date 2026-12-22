@@ -269,6 +269,86 @@ final class AskScopeTests: XCTestCase {
         }
     }
 
+    /// The real ask path marks each question and answer with what it was about, and a later Ask about a selection or
+    /// the visible text carries only the turns about text inside that part (`OwlChatSubject`).
+    func testEarlierTurnsFollowTheScopeOfTheNewQuestion() async throws {
+        let text = "alpha one\nbeta MIDWORD two\ngamma three\n"
+        let word = (text as NSString).range(of: "MIDWORD")
+        let line = (text as NSString).range(of: "beta MIDWORD two")
+        var selection = NSRange(location: 0, length: 0)
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: selection, visible: line) }
+        let engine = RecordingInlineEngine()
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        /// Asks, waits for the answer, and returns the questions sent before this one.
+        func ask(_ q: String, _ scope: OwlChatScope, inline: Bool = false) async throws -> [String] {
+            let finished = expectation(description: q)
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            if inline {
+                model.ask(q, action: .explain, inlineSelection: selection)
+            } else {
+                model.refreshScope()
+                model.selectScope(scope)
+                XCTAssertEqual(model.scope, scope)
+                model.ask(q)
+            }
+            await fulfillment(of: [finished], timeout: 10)
+            withExtendedLifetime(completion) {}
+            let turns = await engine.recordedTurns()
+            return try XCTUnwrap(turns.last).dropLast().compactMap { if case .user(let t) = $0 { return t } else { return nil } }
+        }
+        let first = try await ask("Q-whole", .wholeDocument)
+        XCTAssertEqual(first, [])
+        selection = word
+        let afterWhole = try await ask("Q-word", .selection)
+        XCTAssertEqual(afterWhole, [])
+        let sameSelection = try await ask("Q-word-again", .selection)
+        XCTAssertEqual(sameSelection, ["Q-word"])
+        let inline = try await ask("Q-inline", .selection, inline: true)
+        XCTAssertEqual(inline, ["Q-word", "Q-word-again"])
+        selection = (text as NSString).range(of: "gamma")
+        let otherSelection = try await ask("Q-other", .selection)
+        XCTAssertEqual(otherSelection, [])
+        let visible = try await ask("Q-visible", .visible)
+        XCTAssertEqual(visible, ["Q-word-again", "Q-inline"])
+        let whole = try await ask("Q-whole-again", .wholeDocument)
+        XCTAssertEqual(whole, ["Q-other", "Q-visible"])
+
+        let about = Dictionary(uniqueKeysWithValues: model.entries.filter { $0.role == .user }.map { ($0.text, $0.subject) })
+        XCTAssertEqual(about["Q-whole"], .wholeDocument)
+        XCTAssertEqual(about["Q-word"], .part("MIDWORD"))
+        XCTAssertEqual(about["Q-inline"], .part("MIDWORD"))
+        XCTAssertEqual(about["Q-visible"], .part("beta MIDWORD two"))
+        XCTAssertTrue(model.entries.filter { $0.role == .owl }.allSatisfy { $0.subject != nil })
+    }
+
+    /// A follow-up inline command on a selection too long for the model keeps the turn before it: the turn is about
+    /// the full selection, not what was left of it after clipping.
+    func testAFollowUpOnAClippedInlineSelectionKeepsItsHistory() async throws {
+        let text = Array(repeating: String(repeating: "selected ", count: 70), count: 20).joined(separator: "\n")
+        let selection = NSRange(location: 0, length: (text as NSString).length)
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, selection: selection) }
+        let engine = RecordingInlineEngine()
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        for q in ["Q-first", "Q-second"] {
+            let finished = expectation(description: q)
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            model.ask(q, action: .explain, inlineSelection: selection)
+            await fulfillment(of: [finished], timeout: 10)
+            withExtendedLifetime(completion) {}
+        }
+        let turns = await engine.recordedTurns()
+        guard case .user(let prompt)? = turns.last?.last else { return XCTFail("the engine was never asked") }
+        XCTAssertTrue(prompt.contains("SELECTION NOTE:"), "the selection was not clipped")
+        let earlier = try XCTUnwrap(turns.last).dropLast().compactMap { m -> String? in
+            if case .user(let t) = m { return t } else { return nil }
+        }
+        XCTAssertEqual(earlier, ["Q-first"])
+    }
+
     func testDefaultsAndPickedScopeFollowSelection() throws {
         var selection = NSRange(location: 0, length: 0)
         let model = AskCedricModel(fileName: nil, language: .plain)

@@ -6,7 +6,7 @@ import CedricCore
 /// 0.7.4 privacy package (HK-47 A): "Check Grammar with Cedric" is one POST per pass. It asks for no tools, so the
 /// client's retry without tools never applies; there are no chunks or rounds. A server that answers 400 or 500 still
 /// receives exactly one request, so there is no later request for a gate to stop.
-@Suite struct AIGrammarSinglePostTests {
+@Suite(.userAsked) struct AIGrammarSinglePostTests {
     @Test(.timeLimit(.minutes(1))) func aPassIsOnePostEvenWhenTheServerRefuses() async throws {
         for status in [200, 400, 500] {
             let server = StubServer()

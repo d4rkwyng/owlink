@@ -57,13 +57,24 @@ public enum OwlChatDestination {
     /// destination is the one that counts.
     public static func retagTrailing(_ history: [OwlChatEntry], to destination: String) -> [OwlChatEntry] {
         var h = history
-        guard let last = h.indices.last, h[last].role == .owl else { return h }
-        h[last].destination = destination
+        for i in trailingTurn(h) { h[i].destination = destination }
+        return h
+    }
+
+    /// The history with the same trailing question and answer marked as being about `subject`.
+    public static func markTrailing(_ history: [OwlChatEntry], about subject: OwlChatSubject) -> [OwlChatEntry] {
+        var h = history
+        for i in trailingTurn(h) { h[i].subject = subject }
+        return h
+    }
+
+    /// Where the trailing answer and its question are in `h`; empty when `h` doesn't end with an answer.
+    private static func trailingTurn(_ h: [OwlChatEntry]) -> [Int] {
+        guard let last = h.indices.last, h[last].role == .owl else { return [] }
         // The question is the nearest one before the answer, past a scan line or a note (the script check adds both).
         var i = last - 1
         while i >= 0, h[i].role != .user, h[i].role != .owl { i -= 1 }
-        if i >= 0, h[i].role == .user { h[i].destination = destination }
-        return h
+        return i >= 0 && h[i].role == .user ? [i, last] : [last]
     }
 
     /// The tag an entry gets when it is added, with `current` the destination the saved settings name now (nil: no

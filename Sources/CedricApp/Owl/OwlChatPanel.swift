@@ -39,10 +39,16 @@ final class OwlChatStore {
         guard let h = histories[id] else { return }
         histories[id] = OwlChatDestination.retagTrailing(h, to: destination)
     }
+    /// What the question just added, and its answer, are about (`OwlChatSubject`).
+    func markLast(about subject: OwlChatSubject, in id: UUID) {
+        guard let h = histories[id] else { return }
+        histories[id] = OwlChatDestination.markTrailing(h, about: subject)
+    }
     func replaceLast(_ e: OwlChatEntry, in id: UUID) {
         guard var h = histories[id], !h.isEmpty else { return }
         var e = e
         if e.destination == nil { e.destination = h[h.count - 1].destination }
+        if e.subject == nil { e.subject = h[h.count - 1].subject }
         h[h.count - 1] = e
         histories[id] = h
     }
@@ -923,6 +929,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         if !showQuestion, history.last?.role == .user { history.removeLast() }
         if showQuestion { OwlChatStore.shared.append(OwlChatEntry(role: .user, text: question), to: id) }
         OwlChatStore.shared.append(OwlChatEntry(role: .owl, text: ""), to: id)
+        let subject = OwlChatSubject(snap, scope: scope)
+        OwlChatStore.shared.markLast(about: subject, in: id)
         running = true
         startTypingIndicator()
         render()
@@ -990,7 +998,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                                           toolsOn: tools, context: ctx)
                 let room = OwlInlineAssist.remainingBudget(engineBudget: engine.contextBudget,
                                                            numberedContext: ctx.numbered, instructionWrapper: wrapper,
-                                                           systemPrompt: system, history: history,
+                                                           systemPrompt: system, history: budgetRequest.history,
                                                            digestReservation: additions.digestReservation)
                 let clip = OwlInlineAssist.clip(snap.substring(snap.selection), budget: room)
                 inlineClip = clip
@@ -1010,7 +1018,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                      history: history, useTools: tools, prose: prose, scan: scan,
                                      scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, imageSource: picture,
                                      inlineSelection: inline ? inlineClip?.text : nil,
-                                     inlineSelectionNote: inlineClip?.note)
+                                     inlineSelectionNote: inlineClip?.note, subject: subject)
             if action == .scriptSafety { req.scanFindings = self.lastScan }
             req.askGate = Self.askGate(startedWith: made.started)
             if let plan = OwlChunkedReviewRunner.plan(req, engine: engine) {

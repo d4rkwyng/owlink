@@ -28,6 +28,8 @@ final class AskCedricModel: ObservableObject {
         /// Where this question or answer was sent (`OwlChatDestination`); the history sent with a later request has
         /// only the entries asked at that request's destination.
         var destination: String?
+        /// What this question or answer was about (`OwlChatSubject`).
+        var subject: OwlChatSubject?
     }
 
     /// The live document, for Apply / Skip. Tools still read the snapshot
@@ -184,8 +186,15 @@ final class AskCedricModel: ObservableObject {
         for i in entries.indices { entries[i].destination = tagged[i].destination }
     }
 
+    /// What the question just added, and its answer, are about (`OwlChatDestination.markTrailing`, as on the Mac).
+    private func markPending(about subject: OwlChatSubject) {
+        let mapped = entries.map { OwlChatEntry(role: $0.role, text: "", subject: $0.subject) }
+        let marked = OwlChatDestination.markTrailing(mapped, about: subject)
+        for i in entries.indices { entries[i].subject = marked[i].subject }
+    }
+
     private var history: [OwlChatEntry] {
-        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination) }
+        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination, subject: $0.subject) }
     }
 
     func refreshScope() {
@@ -430,6 +439,7 @@ final class AskCedricModel: ObservableObject {
                        made madeEngine: (engine: any OwlChatEngine, started: LocalAISettings)? = nil) {
         let answer = Entry(role: .owl, text: "")
         addTagged(answer)
+        markPending(about: OwlChatSubject(snap, scope: scope))
         question = ""
         running = true
         // A script check already counted this request (its scan ran first).
@@ -573,7 +583,7 @@ final class AskCedricModel: ObservableObject {
                                            canEdit: budgetRequest.tools.contains(.proposeEdit), partial: budgetRequest.contextIsPartial)
         let wrapper = OwlInlineAssist.instruction(action: action, selection: "", prose: prose, toolsOn: tools, context: context)
         let room = OwlInlineAssist.remainingBudget(engineBudget: engine.contextBudget, numberedContext: context.numbered,
-                                                   instructionWrapper: wrapper, systemPrompt: system, history: history,
+                                                   instructionWrapper: wrapper, systemPrompt: system, history: budgetRequest.history,
                                                    digestReservation: additions.digestReservation)
         let clip = OwlInlineAssist.clip(snapshot.substring(snapshot.selection), budget: room)
         guard !clip.text.isEmpty else { return nil }
@@ -584,7 +594,7 @@ final class AskCedricModel: ObservableObject {
                                                   facts: snapshot.facts, grammar: snapshot.grammar)
         return OwlChatRequest(question: question, action: action, context: context, snapshot: clippedSnapshot,
                               history: history, useTools: tools, prose: prose, inlineSelection: clip.text,
-                              inlineSelectionNote: clip.note)
+                              inlineSelectionNote: clip.note, subject: OwlChatSubject(snapshot, scope: context.scope))
     }
 
     private func runChunkedReview(_ request: OwlChatRequest, engine: any OwlChatEngine, request id: Int) async -> Bool {

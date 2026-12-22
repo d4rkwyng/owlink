@@ -9,7 +9,7 @@ import CedricCore
 /// iOS EditorOwl both hand to the same providers, and the Mac's automatic AI
 /// grammar. Accents, CJK and emoji are 2 to 4 bytes per UTF-16 unit(s), which a
 /// units-based cap let through.
-@Suite(.timely) struct AutomaticSendCapTests {
+@Suite(.timely, .userAsked) struct AutomaticSendCapTests {
     /// Over 8 KB of mixed é, 漢字 and emoji.
     private func bigText(lines: Int = 400) -> String {
         (0..<lines).map { "Line \($0): café 漢字 😀 naïve résumé 日本語のテキスト 👨‍👩‍👧\n" }.joined()

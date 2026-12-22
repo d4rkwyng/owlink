@@ -6,7 +6,7 @@ import CedricCore
 /// 0.7.4 privacy package, both halves together (they touch the same send path): an Ask whose destination was pending
 /// (the saved server moved from A to B and B was allowed) sends B only the Q&A asked at B, none of A's; and
 /// unticking Ask Cedric while that turn is answered still stops it (astra-302 + astra-833; astra-465 consent).
-@Suite(.serialized) struct AskDestinationAndGateTests {
+@Suite(.serialized, .userAsked) struct AskDestinationAndGateTests {
     static let doc = (1...20).map { "Line \($0) of the notes." }.joined(separator: "\n") + "\n"
 
     private func settings(_ s: StubServer) -> LocalAISettings {

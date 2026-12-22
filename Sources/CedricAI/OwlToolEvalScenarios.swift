@@ -274,8 +274,11 @@ extension OwlToolEval {
         let expected = c.category.rawValue
         let outcome: OwlChatOutcome
         do {
-            outcome = try await OwlChatRunner.run(req, engine: engine, model: engine.scoreKey) { ev in
-                if case .tool(let n, let line) = ev { tools.mutate { $0.append((n, line)) } }
+            // Run on purpose (Scripts/owl-tools-eval.sh), as `run(_: Case)` is.
+            outcome = try await BuiltInLoad.userAsked {
+                try await OwlChatRunner.run(req, engine: engine, model: engine.scoreKey) { ev in
+                    if case .tool(let n, let line) = ev { tools.mutate { $0.append((n, line)) } }
+                }
             }
         } catch {
             return Result(question: c.question, expected: expected, got: "error: \(error)", pass: false, seconds: Date().timeIntervalSince(t0))

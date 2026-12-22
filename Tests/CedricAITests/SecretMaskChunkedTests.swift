@@ -10,7 +10,7 @@ import CedricCore
 /// masked), its own session therefore hands out no placeholder to restore (`SecretMask.Session.restore`
 /// leaves an unknown one alone), and it is called with `tools: []` and no toolbox (`reduce`'s `call`), so
 /// it cannot propose an edit. This is a GUARD: it passes with the fix and says why that is enough.
-@Suite(.timely) struct SecretMaskChunkedTests {
+@Suite(.timely, .userAsked) struct SecretMaskChunkedTests {
     static let tokenA = "gh" + "p_" + String(repeating: "aB3dE", count: 8)
     static let tokenB = "gh" + "p_" + String(repeating: "Zq9Xw", count: 8)
 

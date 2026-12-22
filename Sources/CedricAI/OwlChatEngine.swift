@@ -327,12 +327,16 @@ public struct OwlChatRequest: Sendable {
     /// Asked before every POST of this turn (astra-833). nil: not gated.
     public var askGate: OwlAskTurnGate? = nil
 
+    /// `history` is the whole conversation so far: only the turns that may go with this request are kept
+    /// (`OwlChatSubject.admitted`). `subject`: what the user asked about, when `snapshot` no longer says it in full
+    /// (an inline command's selection is clipped to the budget); nil: `context.scope` of `snapshot`.
     public init(question: String, action: OwlQuickAction? = nil, context: OwlChatContext, snapshot: OwlDocumentSnapshot,
                 history: [OwlChatEntry] = [], useTools: Bool, prose: Bool, maxTokens: Int = 700, scan: String? = nil,
                 scanHasHigh: Bool = false, scanTruncated: Bool = false, imageSource: (any OwlImageSource)? = nil,
-                inlineSelection: String? = nil, inlineSelectionNote: String? = nil) {
+                inlineSelection: String? = nil, inlineSelectionNote: String? = nil, subject: OwlChatSubject? = nil) {
         self.question = question; self.action = action; self.context = context; self.snapshot = snapshot
-        self.history = history; self.useTools = useTools; self.prose = prose; self.maxTokens = maxTokens
+        self.history = (subject ?? OwlChatSubject(snapshot, scope: context.scope)).admitted(history)
+        self.useTools = useTools; self.prose = prose; self.maxTokens = maxTokens
         self.scan = scan; self.scanHasHigh = scanHasHigh; self.scanTruncated = scanTruncated
         self.imageSource = imageSource
         self.inlineSelection = inlineSelection
@@ -473,6 +477,8 @@ public struct OwlChatRequest: Sendable {
                                        history: [OwlChatEntry], question: String, action: OwlQuickAction?, tools: Bool,
                                        server: Bool, prose: Bool, imageSource: (any OwlImageSource)? = nil,
                                        scan: String? = nil, inline: Bool = false, preview: Bool = false) -> OwlChatContext? {
+        // Measured with the turns the request will carry, not the whole conversation.
+        let history = OwlChatSubject(snapshot, scope: scope).admitted(history)
         var budget = OwlInlineAssist.documentBudget(engineBudget: engineBudget, instructionWrapper: "",
                                                     systemPrompt: OwlPrompts.chatSystem(toolsOn: tools, server: server,
                                                                                        partial: false),

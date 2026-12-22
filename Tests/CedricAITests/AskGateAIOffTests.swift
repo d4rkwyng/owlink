@@ -7,7 +7,7 @@ import CedricCore
 /// default. Ask runs on Apple Intelligence or the built-in engine without that switch (OwlChatSetup.chatSettings
 /// forces `enabled`), so the gate must not read the switch as "Ask was turned off" for those engines. A server
 /// is never used while the switch is off, so turning it off mid-turn still stops a server Ask.
-@Suite(.serialized) struct AskGateAIOffTests {
+@Suite(.serialized, .userAsked) struct AskGateAIOffTests {
     static let doc = (1...20).map { "Line \($0) of the notes." }.joined(separator: "\n") + "\n"
 
     static func request() -> OwlChatRequest {
