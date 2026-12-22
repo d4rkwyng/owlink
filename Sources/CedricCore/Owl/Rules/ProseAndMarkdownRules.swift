@@ -471,7 +471,7 @@ enum ProseRules {
             return (h.wordRange, preserveCase(orig, replacement: "than"))
         }
         guard let fix = RulesHintProvider.spanEdit(input.text, edits) else { return nil }
-        let shown = input.text.substring(with: first.phraseRange).prefix(36)
+        let shown = String(input.text.substring(with: first.phraseRange).prefix(36))
         return LintFinding(
             kind: .fix,
             title: String(localized: "“\(shown)”: use “than”?"),
