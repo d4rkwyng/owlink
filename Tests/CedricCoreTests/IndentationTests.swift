@@ -68,6 +68,24 @@ import Testing
         #expect(c2!.selection == NSRange(location: 0, length: 0))
     }
 
+    /// astra-79: a selection that ends inside the next line's indentation keeps the text it
+    /// covered: only the indentation removed before its end moves the end, not every line's.
+    @Test func outdentKeepsASelectionEndingInsideTheNextLinesIndentation() {
+        // "    aa\n    bb\n": line 2 starts at 7. Select "aa\n" plus 2 of line 2's spaces: {4,5}, end 9.
+        let t = "    aa\n    bb\n"
+        let e = LineOperations.outdent(NSRange(location: 4, length: 5), in: t as NSString, width: 4)!
+        #expect(e.applied(to: t) == "aa\nbb\n")
+        // Result "aa\nbb\n": start 4 -> 0; end 9 (2 spaces into line 2) is inside the removed indent -> line 2 start, 3.
+        #expect(e.selection == NSRange(location: 0, length: 3), "\(e.selection)")
+        // End at 12 = the "b" of bb: removed before it 4 + 4 = 8 -> 4.
+        let f = LineOperations.outdent(NSRange(location: 4, length: 8), in: t as NSString, width: 4)!
+        #expect(f.selection == NSRange(location: 0, length: 4), "\(f.selection)")
+        // Three lines, selection from line 1 into line 2's indentation: line 3's removal doesn't count.
+        let u = "    aa\n    bb\n    cc\n"
+        let g = LineOperations.outdent(NSRange(location: 4, length: 5), in: u as NSString, width: 4)!
+        #expect(g.selection == NSRange(location: 0, length: 3), "\(g.selection)")
+    }
+
     @Test func indentThenOutdentRoundTrips() {
         let t = "if x {\n  y()\n}\nlast"
         let all = NSRange(location: 0, length: (t as NSString).length)

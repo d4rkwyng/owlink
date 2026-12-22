@@ -58,14 +58,44 @@ extension EditorWindowController {
         let to = Indentation(usesTabs: toTabs, width: from.width)
         let text = textView.string
         let converted = LineOperations.convertIndentation(text, from: from, to: to)
+        // The tab's own pick before, which Undo and Redo put back with the text (astra-78).
+        let picked = doc.indentation
         doc.indentation = to
         tabWidthChanged()
         guard converted != text else { onChange?(self); return }
         let sel = textView.selectedRange()
         let len = (converted as NSString).length
-        apply(TextEdit(range: NSRange(location: 0, length: (text as NSString).length), replacement: converted,
-                       selection: NSRange(location: min(sel.location, len), length: 0)),
-              actionName: toTabs ? String(localized: "Convert Indentation to Tabs") : String(localized: "Convert Indentation to Spaces"))
+        let name = toTabs ? String(localized: "Convert Indentation to Tabs") : String(localized: "Convert Indentation to Spaces")
+        let um = textView.undoManager
+        // An outer group holds the text's own undo step and the pick's record.
+        let changed = replaceAsOneStep(NSRange(location: 0, length: (text as NSString).length), with: converted, actionName: name,
+                                       keepsBreaks: true)
+        if changed {
+            let s = NSRange(location: min(sel.location, len), length: 0)
+            textView.setSelectedRange(s)
+            textView.scrollRangeToVisible(s)
+            colorizer.scheduleViewport()
+            registerIndentation(picked)
+        } else {
+            doc.indentation = picked
+            tabWidthChanged()
+        }
+        if changed { um?.setActionName(name) }
+    }
+
+    /// Undo and redo of Convert Indentation restore the tab's indentation pick
+    /// (nil: none, so the file's detected one or the default), as they restore the text.
+    /// Each run puts the registered pick back and registers the one it replaced for the next.
+    func registerIndentation(_ value: Indentation?) {
+        textView.undoManager?.registerUndo(withTarget: self) { tab in
+            MainActor.assumeIsolated {
+                let current = tab.doc.indentation
+                tab.doc.indentation = value
+                tab.tabWidthChanged()
+                tab.onChange?(tab)
+                tab.registerIndentation(current)
+            }
+        }
     }
 
     /// The tab stops follow the width: restyle when it changed.
