@@ -627,6 +627,21 @@ extension DevChecks {
                 openURL(app, "cedric://open?path=\(enc(folder.path))&wait=\(enc(outside))")
                 expect(FileManager.default.fileExists(atPath: outside), "a folder URL never deletes a file that isn't a cedric-wait marker")
                 app.closeFolder()
+                // astra-366: running cedric draft.txt twice for a nonexistent path reuses the existing draft tab.
+                let draft = dir.appendingPathComponent("new-draft-\(getpid()).txt")
+                try? FileManager.default.removeItem(at: draft)
+                openURL(app, "cedric://open?path=\(enc(draft.path))")
+                let firstMatches = app.tabs.filter { $0.doc.fileURL?.standardizedFileURL == draft.standardizedFileURL }
+                expect(firstMatches.count == 1, "first cedric draft.txt opens one new draft tab", "\(firstMatches.count)")
+                firstMatches.first?.setText("line one\nline two\n")
+                firstMatches.first?.doc.markDirtyFromSession()
+                openURL(app, "cedric://open?path=\(enc(draft.path))&line=2&col=6")
+                let secondMatches = app.tabs.filter { $0.doc.fileURL?.standardizedFileURL == draft.standardizedFileURL }
+                expect(secondMatches.count == 1, "second cedric draft.txt reuses the existing draft tab", "\(secondMatches.count)")
+                expect(secondMatches.first?.text == "line one\nline two\n", "existing draft text is kept", secondMatches.first?.text ?? "nil")
+                expect(secondMatches.first?.textView.selectedRange() == NSRange(location: 14, length: 0),
+                       "second cedric draft.txt:2:6 moves caret in the existing draft", "\(String(describing: secondMatches.first?.textView.selectedRange()))")
+                secondMatches.forEach { $0.doc.markSaved(); $0.window?.close() }
             },
             sync {
                 // cedric://open?untitled= from a web page: `..` out of a temp-looking prefix to a victim file.

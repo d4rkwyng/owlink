@@ -305,7 +305,16 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
             : String(localized: "“\(url.lastPathComponent)” couldn’t be opened: the file has gone.")
     }
 
+    static func emptyMessage(_ url: URL) -> String {
+        String(localized: "“\(url.lastPathComponent)” has no pages.")
+    }
+
     private func attach(_ doc: PDFDocument) {
+        guard doc.pageCount > 0 else {
+            pdfDocument = nil
+            showMessage(Self.emptyMessage(fileURL), button: nil)
+            return
+        }
         clearMessage()
         let v = CedricPDFView()
         v.displayMode = .singlePageContinuous
@@ -449,6 +458,9 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         split.layoutSubtreeIfNeeded()
     }
 
+    private var initialPageTracker = PDFInitialPageTracker()
+    private var initialPageWork: DispatchWorkItem?
+
     /// Page, zoom and sidebar from a saved state (after layout: PDFView
     /// only scrolls to a page once it has a size).
     private func applyState(_ s: PDFTabState) {
@@ -459,15 +471,25 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         } else {
             v.autoScales = true
         }
-        let index = s.clampedPage(pageCount: doc.pageCount)
+        guard let index = s.validPageIndex(pageCount: doc.pageCount) else { return }
         window?.contentView?.layoutSubtreeIfNeeded()
         if let page = doc.page(at: index) { v.go(to: page) }
         // Once more after the first layout pass, which may reset the scroll.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let v = self.pdfView, let page = doc.page(at: index), v.currentPage !== page else { return }
-            v.go(to: page)
-            self.updateStatus()
+        initialPageWork?.cancel()
+        initialPageTracker.arm(page: index)
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let target = self.initialPageTracker.takePending() else { return }
+                self.initialPageWork = nil
+                guard let doc = self.pdfDocument, doc.pageCount > 0, let v = self.pdfView else { return }
+                let clamped = max(0, min(target, doc.pageCount - 1))
+                guard let page = doc.page(at: clamped), v.currentPage !== page else { return }
+                v.go(to: page)
+                self.updateStatus()
+            }
         }
+        initialPageWork = work
+        DispatchQueue.main.async(execute: work)
     }
 
     // MARK: Messages (damaged, locked)
@@ -562,6 +584,9 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     private func teardownView() {
+        initialPageWork?.cancel()
+        initialPageWork = nil
+        initialPageTracker.cancel()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
         pdfDocument?.cancelFindString()
@@ -584,7 +609,7 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     func updateStatus() {
-        guard let doc = pdfDocument, let v = pdfView else { return }
+        guard let doc = pdfDocument, let v = pdfView, doc.pageCount > 0 else { return }
         let n = doc.pageCount
         let i = (currentPageIndex ?? 0) + 1
         statusBar.position.stringValue = String(localized: "Page \(i) of \(n)")
@@ -605,14 +630,17 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     // MARK: Navigation and zoom
 
     func goToPage(_ index: Int) {
-        guard let doc = pdfDocument, let v = pdfView, let page = doc.page(at: max(0, min(index, doc.pageCount - 1))) else { return }
+        guard let doc = pdfDocument, doc.pageCount > 0, let v = pdfView else { return }
+        let clamped = max(0, min(index, doc.pageCount - 1))
+        initialPageTracker.overrideIfPending(clamped)
+        guard let page = doc.page(at: clamped) else { return }
         v.go(to: page)
         updateStatus()
     }
 
     /// Edit › Go to Line… (⌘L) on a PDF tab: Go to Page.
     @objc func goToLine(_ sender: Any?) {
-        guard let doc = pdfDocument, let window else { return }
+        guard let doc = pdfDocument, doc.pageCount > 0, let window else { return }
         let a = NSAlert()
         a.messageText = String(localized: "Go to Page")
         a.informativeText = String(localized: "Page (1–\(doc.pageCount)).")

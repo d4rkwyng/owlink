@@ -365,7 +365,13 @@ extension DevChecks {
                 expect(s != nil, "cedric second.pdf opens a PDF tab")
                 expect(s?.currentPageIndex == 2, "cedric second.pdf:3 opens it at page 3", "\(s?.currentPageIndex ?? -1)")
                 expect(FileManager.default.fileExists(atPath: marker), "cedric -w waits while the PDF tab is open")
+            },
+            // astra-367: applyState's post-layout async restore must not snap cedric second.pdf:3 back to page 1.
+            sync {
+                let s = app.pdfTab(for: second)
+                expect(s?.currentPageIndex == 2, "cedric second.pdf:3 stays on page 3 after the first layout pass", "\(s?.currentPageIndex ?? -1)")
                 s?.window?.performClose(nil)
+                let marker = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cedric-wait.pdfcheck\(getpid())").path
                 expect(!FileManager.default.fileExists(atPath: marker), "closing it releases cedric -w")
                 expect(s?.window?.delegate == nil && s?.pdfView?.onZoom == nil, "a closed PDF tab's views are cut loose from it")
             },
@@ -421,6 +427,18 @@ extension DevChecks {
                 let l = app.pdfTab(for: locked)
                 expect(l?.pdfDocument?.pageCount == 2 && l?.pdfDocument?.isLocked == false && l?.message == nil, "unlocked: 2 pages")
                 l?.window?.close()
+            },
+            // astra-195: a valid zero-page PDF opens cleanly with a message instead of crashing in page(at: 0).
+            sync {
+                let emptyPDF = pdfDir.appendingPathComponent("empty.pdf")
+                let emptyDoc = PDFDocument()
+                expect(emptyDoc.pageCount == 0, "zero-page PDFDocument has 0 pages", "\(emptyDoc.pageCount)")
+                let emptyTab = app.makePDFTab(PDFTabController(fileURL: emptyPDF, pdfDocument: emptyDoc))
+                emptyTab.ensureLoaded()
+                expect(emptyTab.pdfView == nil && emptyTab.message?.contains("no pages") == true,
+                       "zero-page PDF shows a no-pages message", emptyTab.message ?? "nil")
+                emptyTab.goToPage(0)
+                emptyTab.window?.close()
             },
             // A damaged .pdf: an alert, no tab, no crash.
             sync {

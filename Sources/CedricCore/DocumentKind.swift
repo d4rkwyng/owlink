@@ -100,6 +100,11 @@ public struct PDFTabState: Codable, Equatable, Sendable {
     /// past the end: the last page).
     public func clampedPage(pageCount: Int) -> Int { max(0, min(page, pageCount - 1)) }
 
+    /// The page to show in a document of pageCount pages, or nil when it has no pages.
+    public func validPageIndex(pageCount: Int) -> Int? {
+        pageCount > 0 ? clampedPage(pageCount: pageCount) : nil
+    }
+
     /// Zoom limits, as a percentage the status bar can show.
     public static let minScale = 0.1, maxScale = 16.0
     public static func clampScale(_ s: Double) -> Double { min(max(s, minScale), maxScale) }

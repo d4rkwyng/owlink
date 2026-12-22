@@ -124,3 +124,33 @@ import Testing
         #expect(PDFText.normalize("") == "")
     }
 }
+
+
+@Suite struct PDFZeroPageAndInitialPageTests {
+    @Test func validPageIndexReturnsNilForZeroPagePDF() {
+        #expect(PDFTabState(page: 0).validPageIndex(pageCount: 0) == nil)
+        #expect(PDFTabState(page: 5).validPageIndex(pageCount: 0) == nil)
+        #expect(PDFTabState(page: 0).validPageIndex(pageCount: -1) == nil)
+        #expect(PDFTabState(page: 0).validPageIndex(pageCount: 3) == 0)
+        #expect(PDFTabState(page: 9).validPageIndex(pageCount: 3) == 2)
+    }
+
+    @Test func initialPageTrackerHonorsExplicitNavigationBeforePostLayoutRestore() {
+        var tracker = PDFInitialPageTracker()
+        tracker.arm(page: 0)
+        // Explicit cedric file.pdf:3 calls goToPage(2) before applyState's async restore runs.
+        tracker.overrideIfPending(2)
+        #expect(tracker.takePending() == 2)
+        // Once consumed, subsequent takes return nil and later goToPage calls do not re-arm it.
+        #expect(tracker.takePending() == nil)
+        tracker.overrideIfPending(4)
+        #expect(tracker.takePending() == nil)
+    }
+
+    @Test func initialPageTrackerCancelClearsPendingPage() {
+        var tracker = PDFInitialPageTracker()
+        tracker.arm(page: 1)
+        tracker.cancel()
+        #expect(tracker.takePending() == nil)
+    }
+}
