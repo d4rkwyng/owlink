@@ -107,6 +107,18 @@ final class FoldingController: NSObject, NSTextContentStorageDelegate {
             if !state.isEmpty, let h = state.caretIsHidden(sel.location, length: len, endsWithNewline: nl) {
                 tv.setSelectedRange(NSRange(location: max(0, h.location - 1), length: 0))
             }
+            // Secondary carets in hidden text go to the end of their header
+            // line too, instead of staying active in the fold (astra-400).
+            if !state.isEmpty, tv === tab.primaryTextView, let carets = tv.multiCarets {
+                var movedAny = false
+                let out = carets.map { c -> MultiCaret.Caret in
+                    var c = c
+                    if let h = state.caretIsHidden(c.anchor, length: len, endsWithNewline: nl) { c.anchor = max(0, h.location - 1); movedAny = true }
+                    if let h = state.caretIsHidden(c.head, length: len, endsWithNewline: nl) { c.head = max(0, h.location - 1); movedAny = true }
+                    return c
+                }
+                if movedAny { tv.setCarets(out, primary: tv.multiPrimary, reveal: false) }
+            }
             tlm.textViewportLayoutController.layoutViewport()
             tv.needsDisplay = true
             pane.gutter.needsDisplay = true
