@@ -556,11 +556,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let marker = q["wait"], let h = CLIHandoff.inspect(marker, kind: .wait) { CLIHandoff.remove(h) }
         }
         let pendingStd = url.standardizedFileURL
-        // Already being read in the background (or open): that job's tab,
-        // or its failure, even if the file is gone meanwhile. Gone, it used
-        // to take the new-file branch below: an empty tab that saved over
-        // a file put back there, while the read's text was thrown away.
-        if backgroundOpens[pendingStd] != nil || FileManager.default.fileExists(atPath: path) {
+        restorePendingTab(for: pendingStd)
+        // Already open, being read in the background, or on disk: reuse the
+        // existing tab (including an unsaved new-file draft for this path) or
+        // open from disk, even if a background-opened file is gone meanwhile.
+        if tabs.contains(where: { $0.doc.fileURL?.standardizedFileURL == pendingStd })
+            || backgroundOpens[pendingStd] != nil
+            || FileManager.default.fileExists(atPath: path) {
             openFromOutside(url, then: arrived, failed: failed)
         } else {
             // A new file: an empty tab that saves there.

@@ -64,3 +64,26 @@ public enum PDFReader {
         }
     }
 }
+
+
+/// Tracks the initial page restore queued by applyState so an explicit
+/// navigation (such as cedric file.pdf:3 or goToPage) before the first
+/// layout pass updates the pending target instead of snapping back to page 1.
+public struct PDFInitialPageTracker: Equatable, Sendable {
+    public private(set) var pendingPage: Int?
+
+    public init() {}
+
+    public mutating func arm(page: Int) { pendingPage = page }
+
+    public mutating func overrideIfPending(_ page: Int) {
+        if pendingPage != nil { pendingPage = page }
+    }
+
+    public mutating func takePending() -> Int? {
+        defer { pendingPage = nil }
+        return pendingPage
+    }
+
+    public mutating func cancel() { pendingPage = nil }
+}
