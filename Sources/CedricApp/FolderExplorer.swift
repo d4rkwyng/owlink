@@ -2,6 +2,47 @@ import AppKit
 import CedricCore
 import UniformTypeIdentifiers
 
+/// Check seam (CEDRIC_CHECK=explorerundo): when `capture` is set, the alerts
+/// about copies left alone or left unfinished are recorded (title, text)
+/// instead of shown. Nil in the app.
+@MainActor
+enum FolderAlertSink {
+    static var capture: ((String, String) -> Void)?
+}
+
+/// In-flight sidebar copies. Several drops overlap; closing the sidebar
+/// (or opening another folder, which closes this one) cancels them. The
+/// box is an associated object so this file can own the tasks: `close()`
+/// lives on `FolderSidebar` and already calls `FolderQuickLook.closeIfShowing`.
+private final class SidebarCopyTasks: NSObject, @unchecked Sendable {
+    nonisolated(unsafe) static var key: UInt8 = 0
+    private let lock = NSLock()
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    func add(_ id: UUID, _ task: Task<Void, Never>) {
+        lock.lock()
+        tasks[id] = task
+        lock.unlock()
+    }
+
+    /// A finished copy drops its handle (astra r31 #8).
+    func remove(_ id: UUID) {
+        lock.lock()
+        tasks[id] = nil
+        lock.unlock()
+    }
+
+    func cancelAll() {
+        lock.lock()
+        let all = Array(tasks.values)
+        tasks.removeAll()
+        lock.unlock()
+        for task in all { task.cancel() }
+    }
+
+    deinit { cancelAll() }
+}
+
 /// The folder sidebar's 0.6.4 explorer features: the filter field, drag
 /// and drop, undoable file operations, Quick Look and Open With. The
 /// model parts (filter index, move plans, tab bookkeeping) are in
@@ -362,13 +403,13 @@ extension FolderSidebar {
     func performMoves(_ steps: [FolderMove.Step], name: String, reveal: Bool = true) -> [FolderMove.Step] {
         guard !steps.isEmpty else { return [] }
         onPrepareFileOperation?()
-        var moved: [FolderMove.Step] = [], copied: [FolderMove.Step] = [], errors: [Error] = []
+        var moved: [FolderMove.Step] = [], crossVolume: [FolderMove.Step] = [], errors: [Error] = []
         for st in steps {
             do {
                 try FolderMove.move(st.source, to: st.destination)
                 moved.append(st)
             } catch let e as NSError where e.domain == NSPOSIXErrorDomain && e.code == Int(EXDEV) {
-                do { try FolderMove.copy(st.source, to: st.destination); copied.append(st) } catch { errors.append(error) }
+                crossVolume.append(st)
             } catch { errors.append(error) }
         }
         if !moved.isEmpty {
@@ -378,9 +419,9 @@ extension FolderSidebar {
             }
             fileUndo.setActionName(name)
         }
-        if !copied.isEmpty { registerUndoCopy(copied) }
-        afterChange(moved + copied, reveal: reveal)
+        afterChange(moved, reveal: reveal)
         if let e = errors.first { showError(e) }
+        if !crossVolume.isEmpty { performCopies(crossVolume) }
         return moved
     }
 
@@ -393,24 +434,87 @@ extension FolderSidebar {
     }
 
     /// Copies each step's item (a folder with all it holds); ⌘Z moves the
-    /// copies to the Trash.
+    /// copies to the Trash. Returns immediately: the copy runs off the main
+    /// actor, then undo, reload and the first error are applied here.
+    /// A new drop does not cancel one already running.
+    ///
+    /// Undo covers only what `copyRecorded` created, each item with its file
+    /// identity from the moment it was made. Closing or switching the folder
+    /// mid-copy cancels the copy: the partial copy is reported to the user in
+    /// an alert (the old sidebar's undo is discarded with it, so an undo entry
+    /// could not be relied on), and undo is still registered when this
+    /// sidebar is alive.
     func performCopies(_ steps: [FolderMove.Step]) {
         guard !steps.isEmpty else { return }
         onPrepareFileOperation?()
-        var done: [FolderMove.Step] = [], errors: [Error] = []
-        for st in steps {
-            do { try FolderMove.copy(st.source, to: st.destination); done.append(st) } catch { errors.append(error) }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            let record = await FolderMove.copyRecorded(steps)
+            let partials = FolderMove.partials(of: record)
+            guard let self else {
+                Self.reportPartialCopies(partials, window: nil)
+                return
+            }
+            if let box = objc_getAssociatedObject(self, &SidebarCopyTasks.key) as? SidebarCopyTasks { box.remove(id) }
+            let changed = record.created.map(\.step)
+            if !record.created.isEmpty { self.registerUndoCopy(record.created) }
+            self.afterChange(changed, reveal: true)
+            if let e = record.outcome.firstError { self.showError(e) }
+            Self.reportPartialCopies(partials, window: self.window)
         }
-        if !done.isEmpty { registerUndoCopy(done) }
-        afterChange(done, reveal: true)
-        if let e = errors.first { showError(e) }
+        if let box = objc_getAssociatedObject(self, &SidebarCopyTasks.key) as? SidebarCopyTasks {
+            box.add(id, task)
+        } else {
+            let box = SidebarCopyTasks()
+            box.add(id, task)
+            objc_setAssociatedObject(self, &SidebarCopyTasks.key, box, .OBJC_ASSOCIATION_RETAIN)
+        }
     }
 
-    private func registerUndoCopy(_ copies: [FolderMove.Step]) {
+    /// Tells the user which items a cancelled or failed copy left half done.
+    private static func reportPartialCopies(_ partials: [FolderMove.Step], window: NSWindow?) {
+        guard !partials.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = partials.count == 1 ? String(localized: "A copy was left unfinished.") : String(localized: "Some copies were left unfinished.")
+        let lines = partials.map { "“\($0.destination.lastPathComponent)” in “\($0.destination.deletingLastPathComponent().path)”" }
+        alert.informativeText = String(localized: "The part already copied was kept:") + "\n" + lines.joined(separator: "\n")
+        if let capture = FolderAlertSink.capture { capture(alert.messageText, alert.informativeText); return }
+        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    /// Tells the user which items Undo Copy did not move to the Trash and why.
+    private func reportLeftAlone(_ left: [FolderMove.LeftAlone]) {
+        guard !left.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = left.count == 1 ? String(localized: "An item was left alone.") : String(localized: "Some items were left alone.")
+        let lines = left.map { l -> String in
+            let name = l.step.destination.lastPathComponent
+            switch l.reason {
+            case .missing: return String(localized: "“\(name)” is no longer where it was copied to.")
+            case .replaced: return String(localized: "“\(name)” is not the item that was copied.")
+            }
+        }
+        alert.informativeText = String(localized: "Undo Copy only moves the items it copied to the Trash.") + "\n" + lines.joined(separator: "\n")
+        if let capture = FolderAlertSink.capture { capture(alert.messageText, alert.informativeText); return }
+        if let w = window { alert.beginSheetModal(for: w) } else { alert.runModal() }
+    }
+
+    private func registerUndoCopy(_ copies: [FolderMove.CreatedCopy]) {
         fileUndo.registerUndo(withTarget: self) { s in
-            MainActor.assumeIsolated { s.trash(copies.map { (url: $0.destination, directory: $0.isDirectory) }) }
+            MainActor.assumeIsolated { s.undoCopy(copies) }
         }
         fileUndo.setActionName(String(localized: "Copy"))
+    }
+
+    /// Undo Copy: trashes each copy that is still the item the copy made;
+    /// anything else (renamed away, replaced, deleted) is left alone and
+    /// reported. The path alone is never enough.
+    private func undoCopy(_ copies: [FolderMove.CreatedCopy]) {
+        let check = FolderMove.verifyForUndo(copies)
+        reportLeftAlone(check.leftAlone)
+        var expected: [URL: FileIdentity] = [:]
+        for c in check.safe { expected[c.step.destination] = c.identity }
+        trash(check.safe.map { (url: $0.step.destination, directory: $0.step.isDirectory) }, expected: expected)
     }
 
     /// Lists the folders the steps touched and selects the first item moved.
@@ -431,7 +535,17 @@ extension FolderSidebar {
     }
 
     /// Moves `items` to the Trash (never a permanent delete); ⌘Z puts them back.
-    func trash(_ items: [(url: URL, directory: Bool)]) {
+    /// With `expected`, an item is trashed only if it is still the file of
+    /// that identity (Undo Copy); the rest are left alone and reported.
+    func trash(_ requested: [(url: URL, directory: Bool)], expected: [URL: FileIdentity] = [:]) {
+        var left: [FolderMove.LeftAlone] = []
+        let items = requested.filter { i in
+            guard let id = expected[i.url] else { return true }
+            guard let why = FolderMove.identityMismatch(i.url, expected: id) else { return true }
+            left.append(FolderMove.LeftAlone(step: FolderMove.Step(source: i.url, destination: i.url, isDirectory: i.directory), reason: why))
+            return false
+        }
+        reportLeftAlone(left)
         guard !items.isEmpty else { return }
         onPrepareFileOperation?()
         NSWorkspace.shared.recycle(items.map(\.url)) { [weak self] moved, error in
@@ -446,7 +560,7 @@ extension FolderSidebar {
                 }
                 self.quickOpen?.markStale()
                 if !put.isEmpty {
-                    self.fileUndo.registerUndo(withTarget: self) { s in MainActor.assumeIsolated { s.putBack(put) } }
+                    self.fileUndo.registerUndo(withTarget: self) { s in MainActor.assumeIsolated { s.putBack(put, expected: expected) } }
                     self.fileUndo.setActionName(String(localized: "Move to Trash"))
                 }
                 if put.count < items.count {
@@ -459,18 +573,27 @@ extension FolderSidebar {
 
     /// Undo of Move to Trash: each item back where it was (if nothing has
     /// taken its name meanwhile); its tabs lose the "deleted" bar.
-    func putBack(_ put: [FolderMove.Step]) {
+    /// `expected` (from Undo Copy) names the files that were copied: a trashed
+    /// item that is no longer that file is not put back, and the item put back
+    /// is trashed again by a redo only if it is still that file.
+    func putBack(_ put: [FolderMove.Step], expected: [URL: FileIdentity] = [:]) {
         var back: [FolderMove.Step] = [], errors: [Error] = []
+        var left: [FolderMove.LeftAlone] = []
         for st in put {
+            if let id = expected[st.source], let why = FolderMove.identityMismatch(st.destination, expected: id) {
+                left.append(FolderMove.LeftAlone(step: st, reason: why))
+                continue
+            }
             do { try FolderMove.move(st.destination, to: st.source); back.append(st) } catch { errors.append(error) }
         }
+        reportLeftAlone(left)
         for st in back {
             onRename?(st.source, st.source, st.isDirectory)
             reloadParent(of: st.source)
         }
         if !back.isEmpty {
             fileUndo.registerUndo(withTarget: self) { s in
-                MainActor.assumeIsolated { s.trash(back.map { (url: $0.source, directory: $0.isDirectory) }) }
+                MainActor.assumeIsolated { s.trash(back.map { (url: $0.source, directory: $0.isDirectory) }, expected: expected) }
             }
             fileUndo.setActionName(String(localized: "Move to Trash"))
             quickOpen?.markStale()
@@ -725,6 +848,10 @@ enum FolderQuickLook {
     }
 
     static func closeIfShowing(_ sidebar: FolderSidebar) {
+        // `FolderSidebar.close()` always comes here: Close Folder, and
+        // `openFolder` before it replaces the root. Cancel copies then.
+        // Releasing the sidebar without `close()` cancels from the box's deinit.
+        (objc_getAssociatedObject(sidebar, &SidebarCopyTasks.key) as? SidebarCopyTasks)?.cancelAll()
         guard source === sidebar else { return }
         if let p = panel(create: false), p.isVisible { p.orderOut(nil) }
         source = nil

@@ -623,3 +623,158 @@ public final class ImageStore {
         NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: path])
     }
 }
+
+
+public extension ImageStore {
+    /// Result of an off-main image import batch (importBatch).
+    struct BatchOutcome: Sendable {
+        /// Verified Markdown image paths to insert, in drop/paste order.
+        /// Empty if nothing succeeded, if the batch was cancelled, or if
+        /// final link verification detected Failure.destinationChanged.
+        public var links: [String]
+        /// Count of skipped non-regular items (e.g. a folder named x.png).
+        public var skippedNonRegular: Int
+        /// First error encountered, or Failure.destinationChanged if
+        /// verification failed before returning.
+        public var error: (any Error)?
+        /// True when the calling Task was cancelled before the batch finished.
+        public var cancelled: Bool
+
+        public init(links: [String] = [], skippedNonRegular: Int = 0, error: (any Error)? = nil, cancelled: Bool = false) {
+            self.links = links
+            self.skippedNonRegular = skippedNonRegular
+            self.error = error
+            self.cancelled = cancelled
+        }
+    }
+
+    /// Thread-safe cancellation flag bridged from Swift Task cancellation
+    /// into the blocking DispatchQueue worker.
+    private final class BatchCancelFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+    }
+
+    /// Copies dropped/pasted image files (and optional PNG bitmap data) into
+    /// the "images" folder next to a Markdown document off the caller's actor,
+    /// on a background queue so large copies and fsync never freeze the UI.
+    static func importBatch(
+        files: [URL],
+        png: (data: Data, name: String)? = nil,
+        into folder: URL,
+        beforeEach: (@Sendable (Int) -> Void)? = nil
+    ) async -> BatchOutcome {
+        guard !files.isEmpty || png != nil else { return BatchOutcome() }
+        let flag = BatchCancelFlag()
+        if Task.isCancelled { flag.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let outcome = Self.importBatchBlocking(
+                        files: files,
+                        png: png,
+                        into: folder,
+                        isCancelled: { flag.isCancelled },
+                        beforeEach: beforeEach
+                    )
+                    cont.resume(returning: outcome)
+                }
+            }
+        } onCancel: {
+            flag.cancel()
+        }
+    }
+
+    private static func importBatchBlocking(
+        files: [URL],
+        png: (data: Data, name: String)?,
+        into folder: URL,
+        isCancelled: () -> Bool,
+        beforeEach: (@Sendable (Int) -> Void)?
+    ) -> BatchOutcome {
+        enum Piece { case inPlace(String), copied(String) }
+        var pieces: [Piece] = []
+        var skippedNonRegular = 0
+        var firstError: Error?
+        var opened: ImageStore?
+
+        func store() throws -> ImageStore {
+            if let opened { return opened }
+            let s = try ImageStore.open(in: folder)
+            opened = s
+            return s
+        }
+
+        for (index, f) in files.enumerated() {
+            if isCancelled() {
+                return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: nil, cancelled: true)
+            }
+            beforeEach?(index)
+            if isCancelled() {
+                return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: nil, cancelled: true)
+            }
+            if let rel = MarkdownPaste.relativePath(of: f, from: folder) {
+                guard SafePaths.isRegularFile(f) else { skippedNonRegular += 1; continue }
+                pieces.append(.inPlace(rel))
+                continue
+            }
+            do {
+                let name = try store().copy(from: f, name: f.lastPathComponent)
+                pieces.append(.copied(name))
+            } catch Failure.notRegularFile {
+                skippedNonRegular += 1
+                continue
+            } catch {
+                firstError = error
+                break
+            }
+        }
+
+        if firstError == nil, let png {
+            if isCancelled() {
+                return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: nil, cancelled: true)
+            }
+            beforeEach?(files.count)
+            if isCancelled() {
+                return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: nil, cancelled: true)
+            }
+            do {
+                let name = try store().write(png.data, name: png.name)
+                pieces.append(.copied(name))
+            } catch {
+                firstError = error
+            }
+        }
+
+        if isCancelled() {
+            return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: nil, cancelled: true)
+        }
+        guard !pieces.isEmpty else {
+            return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: firstError, cancelled: false)
+        }
+
+        do {
+            let links: [String] = try pieces.map { piece in
+                switch piece {
+                case .inPlace(let rel): return rel
+                case .copied(let name): return try store().link(for: name)
+                }
+            }
+            return BatchOutcome(links: links, skippedNonRegular: skippedNonRegular, error: firstError, cancelled: false)
+        } catch {
+            return BatchOutcome(links: [], skippedNonRegular: skippedNonRegular, error: Failure.destinationChanged, cancelled: false)
+        }
+    }
+}
