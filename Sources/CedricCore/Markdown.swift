@@ -1495,7 +1495,11 @@ final class MarkdownRenderer {
             // only before the next `<`, so a run of `<` is linear.
             if c == "<", let close = nextGT[i + 1], (nextLT[i + 1] ?? Int.max) > close {
                 let inner = String(chars[(i + 1)..<close])
-                if inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:"), !inner.contains(" ") {
+                // Not an autolink when it is a link's or image's <…>
+                // destination (`[Manual](<https://…>)`): that stays text for
+                // linkDestination (astra-34).
+                if inner.hasPrefix("http://") || inner.hasPrefix("https://") || inner.hasPrefix("mailto:"), !inner.contains(" "),
+                   !Self.opensLinkDestination(chars, before: i) {
                     let href = escape(safeURL(inner))
                     s += hold("<a href=\"\(href)\">\(escape(inner))</a>", &held)
                     i = close + 1
@@ -1522,6 +1526,8 @@ final class MarkdownRenderer {
             }
             if c == "h", i + 8 < n, chars[i + 1] == "t", chars[i + 2] == "t", chars[i + 3] == "p",
                i == 0 || !(chars[i - 1].isLetter || chars[i - 1].isNumber || "\"'=/>([".contains(chars[i - 1])),
+               // …nor the URL inside a destination written as brackets, like a link to <https://…> in parentheses (astra-34).
+               !(i >= 2 && chars[i - 1] == "<" && Self.opensLinkDestination(chars, before: i - 1)),
                let end = bareURLEnd(chars, from: i) {
                 let u = String(chars[i..<end])
                 s += hold("<a href=\"\(escape(u))\">\(escape(u))</a>", &held)
@@ -1805,6 +1811,14 @@ final class MarkdownRenderer {
             j -= 1
         }
         return next
+    }
+
+    /// Whether the `<` at `i` opens a link destination: the `(` after a
+    /// `]` (spaces or tabs allowed between the `(` and the `<`).
+    static func opensLinkDestination(_ chars: [Character], before i: Int) -> Bool {
+        var k = i - 1
+        while k >= 0, chars[k] == " " || chars[k] == "\t" { k -= 1 }
+        return k >= 1 && chars[k] == "(" && chars[k - 1] == "]"
     }
 
     /// A link destination and optional title starting at `from` (after the
