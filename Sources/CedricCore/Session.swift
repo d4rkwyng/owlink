@@ -349,7 +349,7 @@ public struct SessionFolder: Codable, Equatable, Sendable {
 /// writes there itself (unnumbered) rather than beside it. A closed tab
 /// reopened since the commit can still stay closed in those builds.
 public final class SessionStore: @unchecked Sendable {
-    public let directory: URL
+    public internal(set) var directory: URL
     private let fm = FileManager.default
     private let lock = NSLock()
 

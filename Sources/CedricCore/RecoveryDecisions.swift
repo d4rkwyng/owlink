@@ -67,11 +67,20 @@ public enum SessionSaveTiming {
         }
     }
 
-    /// Whether a change may arm the periodic ("leading") save.
+    /// Whether a change may arm the periodic ("leading") save. Always: a
+    /// large tab being typed in used to turn it off for every tab, and a
+    /// crash then lost an unrelated draft (astra-30). The leading save
+    /// leaves that large tab's text to the trailing save instead
+    /// (defersInLeadingSave).
     public static func allowsLeadingSave(tabs: [TabState]) -> Bool {
-        // A large tab whose current text is already in its buffer costs nothing
-        // to save again (the buffer is not rewritten); only one still being typed in does.
-        !tabs.contains { $0.isLarge && $0.isDirty && !$0.writtenCurrent }
+        true
+    }
+
+    /// A leading save doesn't copy this tab's text: a large tab whose
+    /// current text isn't in its buffer yet. The trailing save, 1.5 s
+    /// after the last change, writes it.
+    public static func defersInLeadingSave(isLarge: Bool, writtenCurrent: Bool) -> Bool {
+        isLarge && !writtenCurrent
     }
 
     /// A hidden tab's file watcher fired: whether to schedule a session save.
@@ -192,5 +201,22 @@ extension ClosedTabRestore {
         case .missing: return .holdAndKeepEntry(why: "the buffer file isn’t there right now")
         case .unreadable(let why): return .holdAndKeepEntry(why: why)
         }
+    }
+}
+
+/// Coming back to Owlink (`applicationDidBecomeActive`), astra-53.
+public enum ActivationReload {
+    public enum Action: Equatable, Sendable {
+        /// Check the file now (a big one off the main thread).
+        case checkNow
+        /// A hidden tab: mark it stale; checked when it is shown.
+        case deferUntilShown
+    }
+
+    /// Only the tabs on screen are checked when the app comes back; a
+    /// hidden tab's check waits until it is shown, so returning never
+    /// reads and decodes every changed tab before the window responds.
+    public static func action(isShown: Bool) -> Action {
+        isShown ? .checkNow : .deferUntilShown
     }
 }

@@ -67,9 +67,10 @@ import Testing
         #expect(SessionSaveTiming.allowsLeadingSave(tabs: tabs))
     }
 
-    @Test func largeTabBeingTypedInStillBlocksTheLeadingSave() {
+    @Test func largeTabBeingTypedInNoLongerBlocksTheLeadingSave() { // astra-30
         let tabs = [T(isLarge: true, isDirty: true, writtenCurrent: false), T(isLarge: false, isDirty: true, writtenCurrent: false)]
-        #expect(!SessionSaveTiming.allowsLeadingSave(tabs: tabs))
+        // astra-30: the leading save still runs; the large tab is left to the trailing save.
+        #expect(SessionSaveTiming.allowsLeadingSave(tabs: tabs))
     }
 
     @Test func noLargeDirtyTabAllowsTheLeadingSave() {
