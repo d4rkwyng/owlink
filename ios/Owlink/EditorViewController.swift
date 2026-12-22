@@ -3403,6 +3403,82 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         return (gutterWidth + CGFloat(inset), CGFloat(inset), 0)
     }
 
+    /// Gutter line positions looked up through UITextKit (position(from:)
+    /// + caretRect(for:)) by layoutGutter, for tests (astra-209).
+    private(set) var gutterCaretLookups = 0
+    /// Text layout fragments layoutGutter walked, for tests (astra-209).
+    private(set) var gutterFragmentsWalked = 0
+
+    /// Where each visible line's number goes, from TextKit 2's layout
+    /// fragments in the viewport: only the lines on screen are laid out,
+    /// whatever the document's size. Asking UITextKit for the caret at a
+    /// line's start made TextKit 2 lay the text out from the document start
+    /// for every visible line, which held the main thread for tens of
+    /// seconds on a big file (astra-209). nil when TextKit 2 isn't there
+    /// (the caller falls back to the old lookups).
+    private func viewportGutterRows(index: LineIndex, foldState: FoldState) -> [LineNumberGutter.Row]? {
+        guard let layout = textView.textLayoutManager, let manager = layout.textContentManager else { return nil }
+        let viewport = layout.textViewportLayoutController
+        viewport.layoutViewport()
+        guard let viewportRange = viewport.viewportRange else { return nil }
+        let docStart = manager.documentRange.location
+        let insetTop = textView.textContainerInset.top
+        let boundsTop = textView.bounds.minY
+        let height = textView.bounds.height
+        let viewportStart = manager.offset(from: docStart, to: viewportRange.location)
+        // A little before the viewport, so a line whose start is just above
+        // the top (the old code kept it when its middle was on screen) is seen.
+        let from = manager.location(viewportRange.location, offsetBy: -min(viewportStart, 4096)) ?? docStart
+        // A little past it, for a line starting just below the bottom whose middle is on screen.
+        let stopAfter = min(index.length, manager.offset(from: docStart, to: viewportRange.endLocation) + 4096)
+        var rows: [LineNumberGutter.Row] = []
+        layout.enumerateTextLayoutFragments(from: from, options: [.ensuresLayout]) { fragment in
+            self.gutterFragmentsWalked += 1
+            let r = fragment.rangeInElement
+            let fragStart = manager.offset(from: docStart, to: r.location)
+            let fragEnd = manager.offset(from: docStart, to: r.endLocation)
+            let originY = fragment.layoutFragmentFrame.minY
+            for lineFragment in fragment.textLineFragments {
+                let at = fragStart + lineFragment.characterRange.location
+                // Only where a line starts: a wrapped line's number sits on its first row.
+                guard at <= index.length, index.starts[index.line(containing: at)] == at else { continue }
+                let y = originY + lineFragment.typographicBounds.midY + insetTop - boundsTop
+                guard y >= 0, y <= height else { continue }
+                let i = index.line(containing: at)
+                // Folded lines aren't laid out: no numbers.
+                if !foldState.isEmpty, foldState.hiddenRange(containing: index.starts[i]) != nil { continue }
+                rows.append(LineNumberGutter.Row(line: i + 1, midY: y))
+            }
+            return fragEnd < stopAfter
+        }
+        return rows
+    }
+
+    /// The old way: UITextKit lookups per visible line (kept as the
+    /// fallback when there is no TextKit 2 layout manager).
+    private func caretGutterRows(index: LineIndex, foldState: FoldState, visible vr: NSRange) -> [LineNumberGutter.Row] {
+        let first = index.line(containing: vr.location)
+        let last = index.line(containing: min(index.length, NSMaxRange(vr)))
+        var rows: [LineNumberGutter.Row] = []
+        rows.reserveCapacity(last - first + 1)
+        var i = first
+        while i <= last {
+            defer { i += 1 }
+            if !foldState.isEmpty, let h = foldState.hiddenRange(containing: index.starts[i]) {
+                let end = NSMaxRange(h), next = index.line(containing: end)
+                guard index.starts[next] == end, next > i else { break }
+                i = next - 1
+                continue
+            }
+            gutterCaretLookups += 1
+            guard let pos = textView.position(from: textView.beginningOfDocument, offset: index.starts[i]) else { continue }
+            let y = textView.caretRect(for: pos).midY - textView.bounds.minY
+            guard y >= 0, y <= textView.bounds.height else { continue }
+            rows.append(LineNumberGutter.Row(line: i + 1, midY: y))
+        }
+        return rows
+    }
+
     /// Places the gutter over the text's left inset and fills it with the
     /// visible line numbers. Hidden while the text itself is hidden.
     /// Readable Width, when this file has it on and lines wrap, centres a
@@ -3438,27 +3514,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             lineNumberGutter.setNeedsDisplay()
             return
         }
-        let first = lineIndex.line(containing: vr.location)
-        let last = lineIndex.line(containing: min(lineIndex.length, NSMaxRange(vr)))
-        var rows: [LineNumberGutter.Row] = []
-        rows.reserveCapacity(last - first + 1)
         let foldState = folding?.state ?? FoldState()
-        var i = first
-        while i <= last {
-            defer { i += 1 }
-            // Folded lines aren't laid out: no numbers (the Mac numbers
-            // layout fragments). Skip to the line after the hidden text.
-            if !foldState.isEmpty, let h = foldState.hiddenRange(containing: lineIndex.starts[i]) {
-                let end = NSMaxRange(h), next = lineIndex.line(containing: end)
-                guard lineIndex.starts[next] == end, next > i else { break }
-                i = next - 1
-                continue
-            }
-            guard let pos = textView.position(from: textView.beginningOfDocument, offset: lineIndex.starts[i]) else { continue }
-            let y = textView.caretRect(for: pos).midY - textView.bounds.minY
-            guard y >= 0, y <= textView.bounds.height else { continue }
-            rows.append(LineNumberGutter.Row(line: i + 1, midY: y))
-        }
+        let rows = viewportGutterRows(index: lineIndex, foldState: foldState)
+            ?? caretGutterRows(index: lineIndex, foldState: foldState, visible: vr)
         lineNumberGutter.rows = rows
         lineNumberGutter.foldMarks = foldColumnWidth > 0
             ? Dictionary(uniqueKeysWithValues: foldMarks(lines: rows.map { $0.line - 1 }).map { ($0.key + 1, $0.value) }) : [:]
@@ -3654,6 +3712,16 @@ final class PaddingLabel: UILabel {
 /// is off. Keep the width we measured so later layout passes cannot shrink it.
 final class EditorDocumentTextView: UITextView {
     weak var invisiblesOverlay: InvisiblesOverlay?
+    /// Above this many UTF-16 units, UI automation (XCUITest snapshots) is
+    /// not handed the text view's per-paragraph elements: building them
+    /// walks every paragraph of the document on the main thread, which held
+    /// it for a minute on a 48 MB file (astra-209). The text view itself
+    /// stays in the snapshot. VoiceOver doesn't use this list.
+    static let automationElementsLimit = 8_000_000
+    override var automationElements: [Any]? {
+        get { textStorage.length > Self.automationElementsLimit ? [] : super.automationElements }
+        set { super.automationElements = newValue }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         invisiblesOverlay?.refresh()
