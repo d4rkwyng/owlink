@@ -228,7 +228,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // yet on disk again (one whose earlier write failed included).
         while let failure = saveSession(sync: true, quitting: true) {
             FileHandle.standardError.write(Data("session: quit save failed: \(failure)\n".utf8))
-            switch askAfterFailedQuitSave(failure) {
+            let choice = askAfterFailedQuitSave(failure)
+            let plan = SessionSaveTiming.afterFailedQuitSave(choice)
+            if plan.showBackupNotice { noteSessionSave(failure: failure, immediate: true) }
+            if plan.rearmRetry { retrySessionSaveLater() }
+            switch choice {
             case .retry: continue
             case .quitAnyway: break
             case .keepOpen: return false
@@ -253,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
-    enum QuitSaveChoice: String { case keepOpen = "keep", saveAs = "saveas", retry = "retry", quitAnyway = "quit" }
+    typealias QuitSaveChoice = SessionSaveTiming.QuitSaveChoice
     /// Check builds: answers the alert instead of the user.
     static var checkQuitSaveChoice: ((String) -> QuitSaveChoice)?
 
@@ -1289,7 +1293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// file notice on the same tab never hides it, and it never hides
     /// one. It stays: Dismiss hides it on that tab only until the next
     /// failed save.
-    func noteSessionSave(failure: String?) {
+    func noteSessionSave(failure: String?, immediate: Bool = false) {
         guard let failure else {
             Self.failedSessionSaves = 0
             guard Self.backupNotice != nil else { return }
@@ -1299,7 +1303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         Self.failedSessionSaves += 1
-        guard Self.failedSessionSaves >= 2 else { return }
+        guard immediate || Self.failedSessionSaves >= 2 else { return }
         let text = String(localized: "Unsaved work isn’t being backed up: Owlink can’t save its session (\(failure)). It keeps trying. Save your tabs with File › Save As… to keep them.")
         if Self.backupNotice == nil { FileHandle.standardError.write(Data("session: backup notice: \(failure)\n".utf8)) }
         Self.backupNotice = text
@@ -1320,11 +1324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var sessionSaveFailures: Int { Self.failedSessionSaves }
 
     private func retrySessionSaveLater() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sessionRetryDelay) { [weak self] in
-            guard let self, !self.terminating, self.sessionTimer?.isValid != true, self.leadingSaveTimer?.isValid != true else { return }
-            self.sessionTimer = Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.saveSession(sync: false) }
-            }
+        guard !terminating, sessionTimer?.isValid != true, leadingSaveTimer?.isValid != true else { return }
+        sessionTimer = Timer.scheduledTimer(withTimeInterval: Self.sessionRetryDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.saveSession(sync: false) }
         }
     }
 

@@ -144,4 +144,26 @@ import Testing
         s.advance()
         #expect(s.change(to: "typo") != nil)
     }
+
+    // MARK: astra-288: Keep Owlink Open after a failed quit save rearms autosave and shows notice
+
+    @Test func cancelledQuitAfterFailedSaveShowsNoticeAndRearmsRetry() {
+        let keep = SessionSaveTiming.afterFailedQuitSave(.keepOpen)
+        #expect(keep.showBackupNotice && keep.rearmRetry)
+        let saveAs = SessionSaveTiming.afterFailedQuitSave(.saveAs)
+        #expect(saveAs.showBackupNotice && saveAs.rearmRetry)
+        let retry = SessionSaveTiming.afterFailedQuitSave(.retry)
+        #expect(!retry.showBackupNotice && !retry.rearmRetry)
+        let quit = SessionSaveTiming.afterFailedQuitSave(.quitAnyway)
+        #expect(!quit.showBackupNotice && !quit.rearmRetry)
+    }
+
+    @Test func appDelegateUsesFailedQuitSavePlanOnCancelledQuit() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/AppDelegate.swift"), encoding: .utf8)
+        #expect(text.contains("SessionSaveTiming.afterFailedQuitSave("),
+                "prepareToQuit must consult SessionSaveTiming.afterFailedQuitSave after a failed quit save")
+        #expect(text.contains("if plan.showBackupNotice { noteSessionSave(failure: failure, immediate: true) }"))
+        #expect(text.contains("if plan.rearmRetry { retrySessionSaveLater() }"))
+    }
 }
