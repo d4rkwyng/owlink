@@ -159,6 +159,8 @@ extension AppDelegate: NSMenuDelegate {
         }
         panel.canUndo = { ReplaceInFiles.last != nil && !ReplaceInFiles.writing }
         panel.buffers = { [weak self] urls in self?.openBuffers(for: urls) ?? [:] }
+        panel.openTabFiles = { [weak self] in self?.openTextTabFiles() ?? [] }
+        panel.viewerFiles = { [weak self] in self?.viewerTabs.map(\.fileURL) ?? [] }
         if replace { panel.replaceMode = true }
         guard let tab = currentTab ?? tabs.last else { return }
         // A replace preview keeps the fields it was made from, from the moment

@@ -263,6 +263,24 @@ public final class FileSearch: @unchecked Sendable {
         return summary
     }
 
+    /// Whether a search with `options` would visit the file at `url`: it is
+    /// a regular file (not a symbolic link) inside the root, not excluded,
+    /// not ignored (when .gitignore is respected) and included by the
+    /// Include globs. The same rules as the walk in `run`, for files that
+    /// come from somewhere else (open tabs, astra-181).
+    public static func visits(_ url: URL, options: FileSearchOptions) -> (relativePath: String, size: Int)? {
+        let root = options.root.standardizedFileURL.resolvingSymlinksInPath()
+        var st = stat()
+        guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
+        let path = url.resolvingSymlinksInPath().path
+        guard let rel = FolderTree.relativePath(of: URL(fileURLWithPath: path), in: root), !rel.isEmpty else { return nil }
+        let search = FileSearch(options)
+        if search.isExcluded(rel) { return nil }
+        if options.respectGitIgnore, GitIgnore(folder: root).isIgnored(URL(fileURLWithPath: path), isDirectory: false) { return nil }
+        guard search.isIncluded(rel) else { return nil }
+        return (rel, Int(st.st_size))
+    }
+
     /// A NUL byte in the first 8 KB (UTF-16 files with a BOM excepted).
     public static func looksBinary(_ data: Data) -> Bool {
         let head = data.prefix(8192)
