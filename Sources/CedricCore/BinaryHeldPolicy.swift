@@ -72,4 +72,23 @@ public enum BinaryHeldPolicy {
             throw SaveRefused()
         }
     }
+
+    // MARK: Reloading when the file on disk became binary (astra-173)
+
+    /// What a reload (auto-reload or explicit Reload / Revert) should do with a
+    /// tab's binary-file state when the reread file has diskLooksBinary.
+    public enum ReloadBinaryAction: Equatable, Sendable {
+        /// Hold the tab as binary (hex view, read-only, save blocked).
+        case holdBinary
+        /// Load the decoded text into the editor as normal.
+        case loadText
+    }
+
+    /// A text tab (or a held / read-only binary tab) whose file on disk now
+    /// looks binary must be held as binary on reload so it cannot edit or write
+    /// text over the binary replacement (astra-173). A tab where the user
+    /// explicitly chose Allow Editing (wasEditableBinary) keeps text editing.
+    public static func reloadAction(diskLooksBinary: Bool, wasEditableBinary: Bool) -> ReloadBinaryAction {
+        (diskLooksBinary && !wasEditableBinary) ? .holdBinary : .loadText
+    }
 }
