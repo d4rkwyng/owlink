@@ -1836,6 +1836,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             for (pane, top) in zip(panes, tops) where top > 0 { scrollToLine(top, in: pane) }
             armDailyBaseline()
         }
+        // The replacing edit was typed text to textDidChange, which showed
+        // the tab as unsaved; markSaved changes only the document.
+        updateTitle()
+        updateStatus()
+        onChange?(self)
         resetPreviewTrust()
         if previewVisible { renderPreview() }
         // Replacing the whole text holds large mode's check until the next
