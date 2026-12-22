@@ -37,6 +37,13 @@ public enum LineDiff {
 
     /// The shortest edit script turning `a` into `b`, in order.
     public static func diff(_ a: [String], _ b: [String]) -> [Op] {
+        diffWithStatus(a, b).ops
+    }
+
+    /// `diff`, and whether the 4000 edit-distance limit was hit, so the
+    /// middle is one replaced block rather than the real differences
+    /// (astra-387: Compare says so).
+    public static func diffWithStatus(_ a: [String], _ b: [String]) -> (ops: [Op], approximate: Bool) {
         // Lines as integers: hashing once makes the inner loop cheap.
         var ids: [String: Int] = [:]
         let x = a.map { s in ids[s] ?? { let n = ids.count; ids[s] = n; return n }() }
@@ -48,7 +55,8 @@ public enum LineDiff {
         var suf = 0
         while suf < x.count - pre, suf < y.count - pre, x[x.count - 1 - suf] == y[y.count - 1 - suf] { suf += 1 }
         let xa = Array(x[pre..<(x.count - suf)]), yb = Array(y[pre..<(y.count - suf)])
-        ops += middle(xa, yb).map {
+        let mid = middle(xa, yb)
+        ops += mid.ops.map {
             switch $0 {
             case .equal(let i, let j): return .equal(i + pre, j + pre)
             case .delete(let i): return .delete(i + pre)
@@ -56,13 +64,13 @@ public enum LineDiff {
             }
         }
         for k in 0..<suf { ops.append(.equal(x.count - suf + k, y.count - suf + k)) }
-        return ops
+        return (ops, mid.approximate)
     }
 
-    static func middle(_ x: [Int], _ y: [Int]) -> [Op] {
+    static func middle(_ x: [Int], _ y: [Int]) -> (ops: [Op], approximate: Bool) {
         let n = x.count, m = y.count
-        if n == 0 { return (0..<m).map { .insert($0) } }
-        if m == 0 { return (0..<n).map { .delete($0) } }
+        if n == 0 { return ((0..<m).map { .insert($0) }, false) }
+        if m == 0 { return ((0..<n).map { .delete($0) }, false) }
         let maxD = min(n + m, maxEditDistance)
         let off = maxD + 1
         var v = [Int32](repeating: 0, count: 2 * maxD + 3)
@@ -89,8 +97,9 @@ public enum LineDiff {
             trace.append(Array(v[(off - d)...(off + d)]))
         }
         guard found >= 0 else {
-            // Too different: one replaced block.
-            return (0..<n).map { .delete($0) } + (0..<m).map { .insert($0) }
+            // Too different: one replaced block. The distance is at most
+            // n + m, so this only happens once the limit cut the search short.
+            return ((0..<n).map { .delete($0) } + (0..<m).map { .insert($0) }, true)
         }
         // Walk back through the trace.
         var ops: [Op] = []
@@ -109,7 +118,7 @@ public enum LineDiff {
             px = sx; py = sy
         }
         while px > 0 && py > 0 { px -= 1; py -= 1; ops.append(.equal(px, py)) }
-        return ops.reversed()
+        return (ops.reversed(), false)
     }
 
     /// Side-by-side rows: a run of deletions followed by insertions pairs

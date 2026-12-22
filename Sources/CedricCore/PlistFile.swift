@@ -24,6 +24,17 @@ public enum PlistFile {
         prefix.count >= magic.count && zip(prefix, magic).allSatisfy { $0 == $1 }
     }
 
+    /// HEAD's text for Compare with Last Commit and the gutter marks: a
+    /// binary property list as the XML text the editor shows for it, so an
+    /// unchanged one compares equal (astra-389); any other blob decoded as
+    /// the tab's text is. Nil when the bytes aren't text.
+    public static func gitBaseText(_ data: Data, encoding: TextEncoding) -> String? {
+        if isBinaryPlist(data.prefix(magic.count)), data.count <= maxBytes, let xml = try? xmlText(fromBinary: data) {
+            return xml
+        }
+        return (TextCodec.decode(data, as: encoding) ?? TextCodec.decode(data))?.text
+    }
+
     /// The XML property list text (LF line endings) for a binary plist.
     public static func xmlText(fromBinary data: Data) throws -> String {
         var format = PropertyListSerialization.PropertyListFormat.binary
