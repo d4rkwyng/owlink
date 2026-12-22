@@ -1051,6 +1051,9 @@ final class OwlController: NSObject, NSPopoverDelegate {
             setup.toolTip = String(localized: "Ask Cedric needs a local AI engine: Apple Intelligence, the built-in model, or LM Studio / Ollama.")
             stack.addArrangedSubview(setup)
         }
+        let checkDoc = NSButton(title: String(localized: "Check Document…"), target: self, action: #selector(checkDocument))
+        checkDoc.toolTip = String(localized: "Lists this file’s offline findings by line. No AI.")
+        stack.addArrangedSubview(checkDoc)
         if let tab, tab.canCheckScriptSafety {
             let safe = NSButton(title: String(localized: "Check Script for Risks…"), target: self, action: #selector(scriptSafety))
             safe.toolTip = String(localized: "An offline scan for risky commands, then the AI’s review when Ask Cedric is on.")
@@ -1270,6 +1273,11 @@ final class OwlController: NSObject, NSPopoverDelegate {
     @objc func findTodos() {
         closePopover()
         tab?.showTodos()
+    }
+
+    @objc func checkDocument() {
+        popover?.close()
+        tab?.showCheckDocument()
     }
 
     @objc func scriptSafety() {

@@ -19,6 +19,45 @@ public enum OwlChecks {
         /// or "grammar".
         public var rule: String
         public var message: String
+        /// Document range (UTF-16) the finding is about, if it points at text.
+        public var range: NSRange? = nil
+        /// The text at `range` when the checks ran, so a later Fix it can
+        /// tell whether the document changed.
+        public var expected: String? = nil
+        /// The rule's replacement for `range`, when it has one.
+        public var replacement: String? = nil
+        /// The hint id ("rules.trailing-whitespace"), or "grammar".
+        public var id: String = ""
+        /// The UTF-8 BOM hint: Fix it switches the encoding, it doesn't edit text.
+        public var removesBOM: Bool = false
+
+        public init(line: Int, rule: String, message: String, range: NSRange? = nil, expected: String? = nil,
+                    replacement: String? = nil, id: String = "", removesBOM: Bool = false) {
+            self.line = line
+            self.rule = rule
+            self.message = message
+            self.range = range
+            self.expected = expected
+            self.replacement = replacement
+            self.id = id
+            self.removesBOM = removesBOM
+        }
+
+        /// Fix it can apply this finding: a text replacement, or removing the BOM.
+        public var canFix: Bool {
+            if removesBOM { return true }
+            return range != nil && replacement != nil
+        }
+
+        /// Included in Fix All Safe: a deterministic rule replacement.
+        /// Grammar suggestions and optional offers (pretty-print JSON, a
+        /// to-do list turned into checkboxes) stay a per-row choice.
+        public var safeForAll: Bool {
+            guard canFix else { return false }
+            if rule == "grammar" { return false }
+            if id == RulesHintProvider.jsonID || id == RulesHintProvider.todoListID { return false }
+            return true
+        }
     }
 
     public struct Report: Sendable, Equatable {
@@ -60,15 +99,25 @@ public enum OwlChecks {
             let others = h.detail.flatMap(andMore).flatMap { Int($0) }.map { more(h, count: $0, window: window.context, facts: facts) } ?? []
             var message = h.title
             if others.isEmpty, let d = h.detail, let n = andMore(d) { message += " (\(n) more like it)" }
-            out.append(Finding(line: line, rule: rule, message: message))
-            for o in others { out.append(Finding(line: s.lineNumber(at: o.offset + window.offset), rule: rule, message: o.title)) }
+            let range = h.range.map { NSRange(location: $0.location + window.offset, length: $0.length) }
+            out.append(Finding(line: line, rule: rule, message: message, range: range, expected: expectedText(range, in: ns),
+                               replacement: h.replacement, id: h.id, removesBOM: h.id == RulesHintProvider.utf8BOMID))
+            for o in others {
+                let r = NSRange(location: o.range.location + window.offset, length: o.range.length)
+                out.append(Finding(line: s.lineNumber(at: o.offset + window.offset), rule: rule, message: o.title,
+                                   range: r, expected: expectedText(r, in: ns), replacement: o.replacement, id: h.id))
+            }
         }
         for g in s.grammar where NSMaxRange(g.range) <= s.length {
             var m = "“\(g.original.prefix(40))”: \(g.description)"
             if let c = g.correction { m += " Suggestion: “\(c.prefix(40))”." }
-            out.append(Finding(line: s.lineNumber(at: g.range.location), rule: "grammar", message: m))
+            out.append(Finding(line: s.lineNumber(at: g.range.location), rule: "grammar", message: m,
+                               range: g.range, expected: g.original, replacement: g.correction, id: "grammar"))
         }
-        out.sort { $0.line < $1.line }
+        out.sort {
+            if $0.line != $1.line { return $0.line < $1.line }
+            return ($0.range?.location ?? -1) < ($1.range?.location ?? -1)
+        }
         let first = s.lineNumber(at: window.offset)
         let last = s.lineNumber(at: max(window.offset, window.offset + (window.context.text as NSString).length - 1))
         return Report(findings: out, firstLine: first, lastLine: last, whole: window.isWholeDocument)
@@ -76,10 +125,10 @@ public enum OwlChecks {
 
     /// The rest of a language rule's places: the rule again with each place
     /// found blanked (same length, newlines kept), at most `count` (and 10).
-    static func more(_ h: OwlHint, count: Int, window c: OwlContext, facts: OwlDocumentFacts) -> [(offset: Int, title: String)] {
+    static func more(_ h: OwlHint, count: Int, window c: OwlContext, facts: OwlDocumentFacts) -> [(offset: Int, title: String, range: NSRange, replacement: String?)] {
         guard var r = h.range, let rule = RulesHintProvider.languageRules.first(where: { $0.id == h.id }) else { return [] }
         var units = Array((c.text as NSString).length > 0 ? c.text.utf16 : "".utf16)
-        var out: [(Int, String)] = []
+        var out: [(Int, String, NSRange, String?)] = []
         for _ in 0..<min(count, 10) {
             guard NSMaxRange(r) <= units.count else { break }
             for i in r.location..<NSMaxRange(r) where units[i] != 10 { units[i] = 32 }
@@ -87,12 +136,12 @@ public enum OwlChecks {
             let ctx = OwlContext(fileName: c.fileName, language: c.language, text: text, textStart: c.textStart, visibleRange: c.visibleRange,
                                  selection: nil, documentID: c.documentID, editGeneration: c.editGeneration, isWholeDocument: c.isWholeDocument)
             let ns = text as NSString
-            var next: (NSRange, String)?
-            RulesHintProvider().languageHints(ctx, facts: facts, text: ns, lines: RulesHintProvider.lines(ns), rules: [rule]) { _, _, title, _, range, _ in
-                if next == nil, let range { next = (range, title) }
+            var next: (NSRange, String, String?)?
+            RulesHintProvider().languageHints(ctx, facts: facts, text: ns, lines: RulesHintProvider.lines(ns), rules: [rule]) { _, _, title, _, range, replacement in
+                if next == nil, let range { next = (range, title, replacement) }
             }
-            guard let (nr, title) = next, nr != r else { break }
-            out.append((nr.location, title))
+            guard let (nr, title, replacement) = next, nr != r else { break }
+            out.append((nr.location, title, nr, replacement))
             r = nr
         }
         return out
@@ -120,6 +169,61 @@ public enum OwlChecks {
         for f in r.findings.prefix(maxFindings) { lines.append("\(f.line)| \(f.rule): \(f.message)") }
         if r.findings.count > maxFindings { lines.append("(\(r.findings.count - maxFindings) more not listed)") }
         return OwlTools.cap(lines.joined(separator: "\n"), bytes: bytes)
+    }
+
+    static func expectedText(_ r: NSRange?, in text: NSString) -> String? {
+        guard let r, r.location >= 0, NSMaxRange(r) <= text.length else { return nil }
+        return text.substring(with: r)
+    }
+
+    /// One text replacement Fix All Safe will make.
+    public struct PlannedFix: Sendable, Equatable {
+        public var range: NSRange
+        public var replacement: String
+        public init(range: NSRange, replacement: String) {
+            self.range = range
+            self.replacement = replacement
+        }
+    }
+
+    /// Safe text fixes that still match the document, without overlaps.
+    /// A later finding is skipped when it overlaps an earlier accepted one.
+    /// The BOM is not a text edit; the caller applies it separately.
+    public static func planSafeFixes(_ findings: [Finding], in text: NSString) -> [PlannedFix] {
+        var chosen: [PlannedFix] = []
+        let ordered = findings.filter { $0.safeForAll && !$0.removesBOM }.sorted {
+            ($0.range?.location ?? 0) < ($1.range?.location ?? 0)
+        }
+        for f in ordered {
+            guard let range = f.range, let replacement = f.replacement, let expected = f.expected else { continue }
+            guard range.location >= 0, NSMaxRange(range) <= text.length else { continue }
+            guard text.substring(with: range) == expected else { continue }
+            if chosen.contains(where: { overlaps($0.range, range) }) { continue }
+            chosen.append(PlannedFix(range: range, replacement: replacement))
+        }
+        return chosen
+    }
+
+    /// Applies planned fixes from the end of the document so earlier ranges stay valid.
+    public static func applying(_ fixes: [PlannedFix], to text: NSString) -> String {
+        let out = NSMutableString(string: text)
+        for fix in fixes.sorted(by: { $0.range.location > $1.range.location }) {
+            guard fix.range.location >= 0, NSMaxRange(fix.range) <= out.length else { continue }
+            out.replaceCharacters(in: fix.range, with: fix.replacement)
+        }
+        return out as String
+    }
+
+    /// Whether a finding's text is still what the checks saw.
+    public static func stillMatches(_ f: Finding, in text: NSString) -> Bool {
+        guard let range = f.range, let expected = f.expected else { return true }
+        guard range.location >= 0, NSMaxRange(range) <= text.length else { return false }
+        return text.substring(with: range) == expected
+    }
+
+    static func overlaps(_ a: NSRange, _ b: NSRange) -> Bool {
+        if a.length == 0 && b.length == 0 { return a.location == b.location }
+        return a.location < NSMaxRange(b) && b.location < NSMaxRange(a)
     }
 
     /// A typed question about problems, errors or the checks ("what
