@@ -10,10 +10,9 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
     var onClose: ((CompareWindowController) -> Void)?
 
     convenience init(leftName: String, leftText: String, rightName: String, rightText: String, palette: EditorPalette) {
-        let a = LineDiff.lines(leftText), b = LineDiff.lines(rightText)
-        let d = LineDiff.diffWithStatus(a, b)
+        let c = LineDiff.compareTexts(leftText, rightText)
         self.init(leftName: leftName, rightName: rightName,
-                  prepared: FileCompare.Prepared(left: a, right: b, rows: LineDiff.rows(d.ops), approximate: d.approximate), palette: palette)
+                  prepared: FileCompare.Prepared(left: c.left, right: c.right, rows: LineDiff.rows(c.ops), approximate: c.approximate), palette: palette)
     }
 
     /// The comparison already made (FileCompare), so nothing is diffed here.

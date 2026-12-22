@@ -164,7 +164,11 @@ extension DevChecks {
                        "…Keep is destructive and Return doesn't press it", sheetButton(tab, "Keep What’s in This Tab")?.keyEquivalent ?? "-")
                 expect(sheetButton(tab, "Cancel")?.keyEquivalent == "\u{1b}", "…Esc cancels")
                 sheetButton(tab, "Compare")?.performClick(nil)
+                // Compare reads and diffs off the main thread now (astra-616):
+                // nothing opens before this turn ends.
+                expect(app.compareWindows.count == compares, "astra-616: Compare with Disk doesn't open within the click (read and diff off the main thread)")
             },
+            waitFor("the compare view", 5) { app.compareWindows.count == compares + 1 },
             sync {
                 expect(app.compareWindows.count == compares + 1, "Compare opens the compare view")
                 expect(disk() == "theirs\n" && tab.doc.isDirty, "and saves nothing")

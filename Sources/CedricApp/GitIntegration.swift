@@ -460,8 +460,11 @@ extension EditorWindowController {
         guard let git = gitState, doc.fileURL != nil else { NSSound.beep(); return }
         git.withBase { [weak self] base in
             guard let self, let base else { NSSound.beep(); return }
-            (NSApp.delegate as? AppDelegate)?.showCompare(leftName: "\(self.doc.displayName) (HEAD)", leftText: base,
-                                                          rightName: self.doc.displayName, rightText: self.text, host: self)
+            // Diffed off the main thread (astra-616).
+            let right = self.text
+            (NSApp.delegate as? AppDelegate)?.compareInBackground(host: self, leftName: "\(self.doc.displayName) (HEAD)", leftText: base,
+                                                                 rightName: self.doc.displayName,
+                                                                 read: { FileCompare.textOnly(right) })
         }
     }
 }
