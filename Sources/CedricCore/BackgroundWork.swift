@@ -204,9 +204,12 @@ public enum FileCompare {
         do { decoded = try read() } catch { return .failed(error) }
         if isCancelled() { return .cancelled }
         if decoded.looksBinary { return .binary }
-        let a = LineDiff.lines(leftText), b = LineDiff.lines(decoded.text)
+        // Compare's lines: final-newline and canonical-equivalence
+        // differences show (astra-542).
+        let c = LineDiff.compareTexts(leftText, decoded.text)
+        let a = c.left, b = c.right
         if isCancelled() { return .cancelled }
-        let d = LineDiff.diffWithStatus(a, b)
+        let d = (ops: c.ops, approximate: c.approximate)
         let rows = LineDiff.rows(d.ops)
         if isCancelled() { return .cancelled }
         return .ready(Prepared(left: a, right: b, rows: rows, approximate: d.approximate))
@@ -233,5 +236,22 @@ public enum FileCompare {
         t.stackSize = 512 * 1024
         t.start()
         return job
+    }
+
+    /// A right side that is already text, for prepareInBackground's read
+    /// (Compare with Last Commit's HEAD text, astra-616).
+    public static func textOnly(_ text: String) -> DecodedText {
+        DecodedText(text: text, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+    }
+
+    /// prepareInBackground for a right side that is already text (Compare
+    /// with Last Commit's HEAD text), diffed off the main thread (astra-616).
+    @discardableResult
+    public static func prepareTextsInBackground(leftText: String, rightText: String,
+                                                completionQueue: DispatchQueue = .main,
+                                                completion: @escaping @Sendable (Outcome) -> Void) -> Job {
+        prepareInBackground(leftText: leftText, read: {
+            DecodedText(text: rightText, encoding: .utf8, lineEnding: .lf, mixedLineEndings: false)
+        }, completionQueue: completionQueue, completion: completion)
     }
 }
