@@ -85,6 +85,9 @@ public enum ReplaceSkip: String, Sendable, Codable, CaseIterable {
     /// Undo: the backup copy of the original couldn't be read, or isn't
     /// what was backed up. The operation stays open for another try.
     case backupUnreadable
+    /// The file is open in a read-only viewer tab (PDF, image, Office /
+    /// iWork, certificate): never written, whatever its bytes (astra-518).
+    case openInViewer
 
     public var summary: String {
         switch self {
@@ -107,6 +110,7 @@ public enum ReplaceSkip: String, Sendable, Codable, CaseIterable {
         case .insideGit: return String(localized: "inside .git")
         case .tabOutOfDate: return String(localized: "open tab out of date with the file")
         case .backupUnreadable: return String(localized: "backup copy unreadable")
+        case .openInViewer: return String(localized: "open in a viewer tab")
         }
     }
 }
@@ -335,7 +339,10 @@ public enum FileReplace {
     /// when the tab's recorded file is the file at that path now (else
     /// skipped as `tabOutOfDate`, neither the tab nor the disk planned).
     /// Reads files; call it off the main thread.
+    /// `viewerFiles`: files open in a read-only viewer tab, skipped as
+    /// `openInViewer` (astra-518).
     public static func plan(_ query: ReplaceQuery, root: URL, candidates: [Candidate], buffers: [String: OpenBuffer] = [:],
+                            viewerFiles: [URL] = [],
                             maxFileSize: Int = 20 * 1024 * 1024, isCancelled: () -> Bool = { false }) throws -> ReplacePlan {
         let re = try FindEngine.regex(query.query, query.findOptions)
         if query.regex, let why = FindEngine.templateError(query.template, groupCount: re.numberOfCaptureGroups) { throw FindEngine.FindError.badTemplate(why) }
@@ -344,6 +351,7 @@ public enum FileReplace {
             if isCancelled() { plan.cancelled = true; break }
             func skip(_ r: ReplaceSkip) { plan.skipped.append(SkippedFile(url: c.url, relativePath: c.relativePath, reason: r)) }
             let key = c.url.standardizedFileURL.path
+            if isViewerFile(c.url, viewerFiles) { skip(.openInViewer); continue }
             if let buffer = buffers[key] {
                 // The tab's text is this file's only if the tab read or saved the file there now.
                 guard let id = buffer.fileID, DiskStamp.of(c.url)?.identity == id else { skip(.tabOutOfDate); continue }
@@ -384,6 +392,46 @@ public enum FileReplace {
                                           fileID: stamp.identity))
         }
         return plan
+    }
+
+    /// Whether `url` is one of `viewers`: the same standardized path, the
+    /// same path with links resolved, or the same file by identity (a hard
+    /// link, or another spelling).
+    public static func isViewerFile(_ url: URL, _ viewers: [URL]) -> Bool {
+        guard !viewers.isEmpty else { return false }
+        let std = url.standardizedFileURL.path
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let id = DiskStamp.of(url)?.identity
+        for v in viewers {
+            if v.standardizedFileURL.path == std { return true }
+            if v.standardizedFileURL.resolvingSymlinksInPath().path == resolved { return true }
+            if let id, let vid = DiskStamp.of(v)?.identity, vid == id { return true }
+        }
+        return false
+    }
+
+    /// Candidates for open tabs whose files the disk search may not have
+    /// listed: a match that exists only in an unsaved tab's text is not on
+    /// disk, so the search never reports its file (astra-181). The files
+    /// of `openTabs` that the search visits (same folder, filters and
+    /// .gitignore rules) and that aren't candidates yet. The stamp is nil:
+    /// they are planned from the tab's text.
+    public static func openTabCandidates(_ openTabs: [URL], options: FileSearchOptions,
+                                         existing: [Candidate]) -> [Candidate] {
+        var seen = Set(existing.map { $0.url.standardizedFileURL.path })
+        // The same file under another name (an alias, a hard link) is a candidate already.
+        var seenIDs = existing.compactMap { DiskStamp.of($0.url)?.identity }
+        var out: [Candidate] = []
+        for u in openTabs {
+            let key = u.standardizedFileURL.path
+            let id = DiskStamp.of(u)?.identity
+            guard !seen.contains(key), !seenIDs.contains(where: { $0 == id }), let v = FileSearch.visits(u, options: options) else { continue }
+            guard v.size <= options.maxFileSize else { continue }
+            seen.insert(key)
+            if let id { seenIDs.append(id) }
+            out.append(Candidate(url: u, relativePath: v.relativePath, searchStamp: nil))
+        }
+        return out
     }
 
     /// Whether `data` starts with the magic of a file format that is not

@@ -343,6 +343,7 @@ extension DevChecks {
         steps += replaceStaleTabSteps(app, root: root)
         steps += replaceStaleAliasSteps(app, root: root)
         steps += replaceLegacyStampSteps(app, root: root)
+        steps += replaceWave10Steps(app)
         run(steps)
     }
 
@@ -679,6 +680,127 @@ extension DevChecks {
                 expect(message.contains("legacy-stamp.txt (\(outOfDate))"), "legacy stamp: …says it is out of date with its file", message)
                 expect(read(file) == disk, "legacy stamp: …and does not write the file",
                        String(decoding: read(file) ?? Data(), as: UTF8.self).debugDescription)
+            },
+        ]
+    }
+
+    /// Mediums wave 10: astra-181 (a match only in an unsaved tab), astra-342
+    /// (Stop during the search Preview Replace started), astra-518 (files
+    /// open in a viewer tab).
+    static func replaceWave10Steps(_ app: AppDelegate) -> [Step] {
+        let base = dir.appendingPathComponent("rif-wave10").resolvingSymlinksInPath()
+        func put(_ rel: String, _ s: String) -> URL {
+            let u = base.appendingPathComponent(rel)
+            try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(s.utf8).write(to: u)
+            return u
+        }
+        func read(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "-" }
+        var panel: FindInFilesPanel { app.findInFiles! }
+        /// A fresh panel in replace mode on folder, with query → replacement.
+        func fresh(_ folder: URL, _ query: String, _ replacement: String) {
+            if panel.previewing { panel.cancelPreview() }
+            panel.cancel()
+            app.replaceInFilesMenu(nil)
+            panel.replaceMode = true
+            panel.folderField.stringValue = folder.path
+            panel.queryField.stringValue = query
+            panel.replaceField.stringValue = replacement
+            panel.updateReplaceControls()
+        }
+        func preview() {
+            replacePreviewReady = false
+            panel.onPreviewReady = { panel.onPreviewReady = nil; replacePreviewReady = true }
+            panel.previewReplace()
+        }
+        let unsavedRoot = base.appendingPathComponent("unsaved")
+        let draft = put("unsaved/draft.txt", "nothing here\n")
+        _ = put("unsaved/saved.txt", "owl saved\n")
+        let viewerRoot = base.appendingPathComponent("viewer")
+        // A PDF whose %PDF- header sits after a 1.9 KB plain-text preamble with
+        // "owl": it opens in a PDF viewer tab, yet the search reads it as text
+        // and the magic check (first 1024 bytes) doesn't call it binary.
+        let pic = base.appendingPathComponent("viewer/report.pdf")
+        try? FileManager.default.createDirectory(at: pic.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var picData = Data(String(repeating: "owl notes, a plain text preamble before the PDF\n", count: 40).utf8)
+        picData.append(Data(base64Encoded: "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFs1IDAgUiA3IDAgUl0gL0NvdW50IDIgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago0IDAgb2JqCjw8IC9MZW5ndGggMTY5ID4+CnN0cmVhbQpCVCAvRjEgMjQgVGYgNzIgNzAwIFRkIDMwIFRMCihPd2xpbmsgUERGIHZpZXdlciBzYW1wbGUpIFRqIFQqCigpIFRqIFQqCihQYWdlIG9uZS4gVGhlIGdhdGUgdGFrZXMgYSBzY3JlZW5zaG90IG9mKSBUaiBUKgoodGhpcyBwYWdlIHRvIGNvbXBhcmUgYnVpbGQgd2l0aCBidWlsZC4pIFRqIFQqCkVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvUGFnZSAvUGFyZW50IDIgMCBSIC9NZWRpYUJveCBbMCAwIDYxMiA3OTJdIC9Db250ZW50cyA0IDAgUiAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSAzIDAgUiA+PiA+PiA+PgplbmRvYmoKNiAwIG9iago8PCAvTGVuZ3RoIDEwOSA+PgpzdHJlYW0KQlQgL0YxIDI0IFRmIDcyIDcwMCBUZCAzMCBUTAooU2Vjb25kIHBhZ2UpIFRqIFQqCigpIFRqIFQqCihDb250aW51b3VzIHZlcnRpY2FsIHBhZ2VzLCBzbyBib3RoIHNob3cuKSBUaiBUKgpFVAplbmRzdHJlYW0KZW5kb2JqCjcgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNiAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgMyAwIFIgPj4gPj4gPj4KZW5kb2JqCnhyZWYKMCA4CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMjEgMDAwMDAgbiAKMDAwMDAwMDE5MSAwMDAwMCBuIAowMDAwMDAwNDExIDAwMDAwIG4gCjAwMDAwMDA1MzcgMDAwMDAgbiAKMDAwMDAwMDY5NyAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDggL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjgyMwolJUVPRgo=") ?? Data())
+        try? picData.write(to: pic)
+        let picBytes = try? Data(contentsOf: pic)
+        let notes = put("viewer/notes.txt", "owl notes\n")
+        let bigRoot = base.appendingPathComponent("big")
+        var draftTab: EditorWindowController?
+        var stopFinishes = 0
+        return [
+            // astra-181
+            sync {
+                draftTab = app.open(draft)
+                expect(draftTab != nil, "wave10 astra-181: draft.txt opens")
+            },
+            until("wave10 astra-181: draft.txt is read", timeout: 10) { draftTab?.text == "nothing here\n" },
+            sync {
+                guard let t = draftTab else { return }
+                t.textView.insertText("owl ", replacementRange: NSRange(location: 0, length: 0))
+                expect(t.text == "owl nothing here\n" && t.doc.isDirty, "wave10 astra-181: the tab has 'owl' only in its unsaved text", t.text.debugDescription)
+                expect(read(draft) == "nothing here\n", "wave10 astra-181: …not on disk")
+                fresh(unsavedRoot, "owl", "hoot")
+                preview()
+            },
+            until("wave10 astra-181: the preview is ready", timeout: 10) { replacePreviewReady },
+            sync {
+                let files = panel.plan?.files.map(\.relativePath).sorted() ?? []
+                expect(files == ["draft.txt", "saved.txt"], "wave10 astra-181: the preview includes the match only in the unsaved tab", "\(files)")
+                expect(panel.plan?.files.first { $0.relativePath == "draft.txt" }?.disk == nil, "wave10 astra-181: …planned from the tab's text")
+                panel.replaceAllButton.performClick(nil)
+            },
+            until("wave10 astra-181: Replace All lands", timeout: 10) { !ReplaceInFiles.writing && !panel.replacing && !panel.previewing },
+            sync {
+                expect(draftTab?.text == "hoot nothing here\n" && draftTab?.doc.isDirty == true,
+                       "wave10 astra-181: Replace All edits the unsaved tab", draftTab?.text.debugDescription ?? "-")
+                expect(read(draft) == "nothing here\n", "wave10 astra-181: …and not the file behind it")
+                expect(read(unsavedRoot.appendingPathComponent("saved.txt")) == "hoot saved\n", "wave10 astra-181: the disk match is replaced")
+            },
+            // astra-342
+            sync {
+                for k in 0..<400 { _ = put("big/f\(k).txt", String(repeating: "needle line\n", count: 200)) }
+                fresh(bigRoot, "needle", "pin")
+                stopFinishes = 0
+                let previous = panel.onFinished
+                panel.onFinished = { previous?(); stopFinishes += 1 }
+                panel.previewReplace()
+                expect(panel.running != nil, "wave10 astra-342: Preview Replace starts a search")
+                panel.stopSearch()
+            },
+            until("wave10 astra-342: the stopped search ends", timeout: 10) { stopFinishes >= 1 && panel.running == nil },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { next() } },
+            sync {
+                expect(panel.running == nil && stopFinishes == 1, "wave10 astra-342: Stop during the search started by Preview Replace does not restart it",
+                       "running=\(panel.running != nil) finishes=\(stopFinishes)")
+                expect(panel.lastSummary?.cancelled == true, "wave10 astra-342: …the search stays stopped", "\(String(describing: panel.lastSummary))")
+                expect(!panel.previewing, "wave10 astra-342: …and no preview is made")
+                panel.onFinished = nil
+            },
+            // astra-518
+            sync {
+                _ = app.open(pic)
+            },
+            until("wave10 astra-518: report.pdf opens in a PDF viewer tab", timeout: 10) { app.pdfTabs.contains { $0.fileURL.lastPathComponent == "report.pdf" } },
+            sync {
+                fresh(viewerRoot, "owl", "hoot")
+                preview()
+            },
+            until("wave10 astra-518: the preview is ready", timeout: 10) { replacePreviewReady },
+            sync {
+                let files = panel.plan?.files.map(\.relativePath) ?? []
+                let skipped = panel.plan?.skipped.map { "\($0.relativePath):\($0.reason.rawValue)" } ?? []
+                print("check: wave10 astra-518 preview files \(files) skipped \(skipped) results \(panel.results.map(\.relativePath))")
+                expect(files == ["notes.txt"], "wave10 astra-518: the file open in a viewer tab is not planned", "\(files)")
+                expect(skipped.contains("report.pdf:openInViewer"), "wave10 astra-518: …it is listed as skipped, open in a viewer tab", "\(skipped)")
+                panel.replaceAllButton.performClick(nil)
+            },
+            until("wave10 astra-518: Replace All lands", timeout: 10) { !ReplaceInFiles.writing && !panel.replacing && !panel.previewing },
+            sync {
+                expect((try? Data(contentsOf: pic)) == picBytes, "wave10 astra-518: the viewer tab's file is untouched", read(pic).debugDescription)
+                expect(read(notes) == "hoot notes\n", "wave10 astra-518: the text file is replaced")
             },
         ]
     }

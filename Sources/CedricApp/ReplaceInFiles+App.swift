@@ -184,6 +184,12 @@ extension AppDelegate {
         return out
     }
 
+    /// The files of the open text tabs (restored session tabs built first).
+    func openTextTabFiles() -> [URL] {
+        finishRestore()
+        return tabs.compactMap { $0.doc.fileURL }
+    }
+
     /// Replace All on the checked matches: open tabs get one undoable edit
     /// each (not saved), here on the main thread; the other files are
     /// written by FileReplace.apply on `ReplaceInFiles.queue`, with
@@ -198,7 +204,12 @@ extension AppDelegate {
         var skipped: [SkippedFile] = []
         var tabReplacements = 0
         let find = tabFinder()
+        let viewers = viewerTabs.map(\.fileURL)
         for f in plan.files where !f.edits.isEmpty {
+            // Opened in a viewer tab since the preview (astra-518): never written.
+            if FileReplace.isViewerFile(f.url, viewers) {
+                skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: .openInViewer)); continue
+            }
             // No tab by bytes or by identity: only then is the file closed.
             guard let open = find(f.url) else {
                 if f.disk != nil { diskFiles.append(f) } else {

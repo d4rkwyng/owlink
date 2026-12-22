@@ -90,6 +90,10 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var canUndo: (() -> Bool)?
     /// The text of files open in a tab, by standardized path, for these files.
     var buffers: (([URL]) -> [String: OpenBuffer])?
+    /// The files of the open text tabs (astra-181: a match only in an unsaved tab).
+    var openTabFiles: (() -> [URL])?
+    /// The files open in read-only viewer tabs (astra-518).
+    var viewerFiles: (() -> [URL])?
     private(set) var results: [FileSearchResult] = []
     private(set) var nodes: [ResultNode] = []
     private(set) var running: FileSearch?
@@ -358,7 +362,8 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             onFinished = { [weak self] in
                 self?.onFinished = previous
                 previous?()
-                if self?.lastSummary != nil { self?.previewReplace() } else { self?.onPreviewReady?() }
+                // Stop during that search ends it: a cancelled search is not started again (astra-342).
+                if let s = self?.lastSummary, !s.cancelled { self?.previewReplace() } else { self?.onPreviewReady?() }
             }
             startSearch()
             return
@@ -380,10 +385,15 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         for r in results where seen.insert(r.url).inserted {
             candidates.append(.init(url: r.url, relativePath: r.relativePath, searchStamp: r.stamp))
         }
+        // Open tabs whose match is only in unsaved text aren't in the disk results (astra-181).
+        if let o = lastOptions, let tabs = openTabFiles?() {
+            candidates += FileReplace.openTabCandidates(tabs, options: o, existing: candidates)
+        }
         let searchSkipped = lastSummary?.skippedFiles ?? []
         let query = ReplaceQuery(query: queryField.stringValue, template: replaceField.stringValue,
                                  regex: regexBox.state == .on, caseSensitive: caseBox.state == .on)
         let bufs = buffers?(candidates.map(\.url)) ?? [:]
+        let viewers = viewerFiles?() ?? []
         let job = PlanJob()
         planning = job
         status.stringValue = String(localized: "Preparing preview…")
@@ -394,6 +404,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         DispatchQueue.global(qos: .userInitiated).async {
             if planDelay > 0 { Thread.sleep(forTimeInterval: planDelay) }
             let r = Result { try FileReplace.plan(query, root: root, candidates: input.value.0, buffers: input.value.1,
+                                                   viewerFiles: viewers,
                                                   isCancelled: { job.cancelled }) }
             let out = MainBox(value: r)
             DispatchQueue.main.async {
