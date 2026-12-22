@@ -146,89 +146,108 @@ func markdownMenu() -> NSMenuItem {
 // next to the document (a file already inside the document's folder is
 // linked where it is) and inserted as ![](images/name.png).
 
+/// In-flight image copy tasks for an EditorWindowController. Kept as an
+/// associated object so this file owns the task handles and cancels them if
+/// the controller is deallocated mid-copy.
+private final class ImageInsertTasks: NSObject, @unchecked Sendable {
+    nonisolated(unsafe) static var key: UInt8 = 0
+    private let lock = NSLock()
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    func add(_ id: UUID, _ task: Task<Void, Never>) {
+        lock.lock()
+        tasks[id] = task
+        lock.unlock()
+    }
+
+    func remove(_ id: UUID) {
+        lock.lock()
+        tasks[id] = nil
+        lock.unlock()
+    }
+
+    func cancelAll() {
+        lock.lock()
+        let all = Array(tasks.values)
+        tasks.removeAll()
+        lock.unlock()
+        for task in all { task.cancel() }
+    }
+
+    deinit { cancelAll() }
+}
+
 extension EditorWindowController {
     func insertImages(_ files: [URL], bitmap: Data?, at range: NSRange) {
         guard textView.isEditable else { NSSound.beep(); return }
+        guard !files.isEmpty || bitmap != nil else { return }
         guard let docURL = doc.fileURL else { askToSaveForImages(files, bitmap: bitmap, at: range); return }
         let dir = docURL.deletingLastPathComponent()
-        // A link to a file already in the folder, or a name published in "images".
-        enum Piece { case inPlace(String), copied(String) }
-        var pieces: [Piece] = []
-        // "images" is opened once per batch beneath the pinned document
-        // folder; every copy is staged and published as images/<name>
-        // through descriptors (ImageStore; the kernel keeps the rename
-        // beneath the folder, or on macOS 15 it is made relative to the
-        // held "images", which must be a real folder): moving or replacing "images" can't redirect the
-        // staging or the published file through it, nothing is overwritten,
-        // and no partial file gets a final name.
-        var opened: ImageStore?
-        func store() throws -> ImageStore {
-            if let opened { return opened }
-            do {
-                let s = try ImageStore.open(in: dir)
-                opened = s
-                return s
-            } catch let failure as ImageStore.Failure {
-                throw Self.imageStoreError(failure)
-            }
+        let bitmapName: String?
+        if bitmap != nil {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyyMMdd-HHmmss"
+            bitmapName = "image-\(f.string(from: Date())).png"
+        } else {
+            bitmapName = nil
         }
-        do {
-            for f in files {
-                // Only a regular file is linked in place (not a folder named x.png).
-                if let rel = MarkdownPaste.relativePath(of: f, from: dir) {
-                    guard SafePaths.isRegularFile(f) else { NSSound.beep(); continue }
-                    pieces.append(.inPlace(rel)); continue
+
+        // Copy and fsync images off the main actor so dropping several large
+        // images never freezes Owlink windows. Links and errors are applied
+        // back on the main actor once the batch finishes.
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if let self, let box = objc_getAssociatedObject(self, &ImageInsertTasks.key) as? ImageInsertTasks {
+                    box.remove(id)
                 }
-                // Only a regular file's bytes are copied (not a folder named x.png, not
-                // a pipe; a symbolic link's target is read, the link isn't copied).
-                let name: String
-                do {
-                    name = try store().copy(from: f, name: f.lastPathComponent)
-                } catch ImageStore.Failure.notRegularFile {
-                    NSSound.beep(); continue
-                } catch let failure as ImageStore.Failure {
-                    throw Self.imageStoreError(failure)
-                }
-                pieces.append(.copied(name))
             }
-            if let bitmap {
-                guard let png = NSBitmapImageRep(data: bitmap)?.representation(using: .png, properties: [:]) else { NSSound.beep(); return }
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "yyyyMMdd-HHmmss"
-                let name: String
-                do {
-                    name = try store().write(png, name: "image-\(f.string(from: Date())).png")
-                } catch let failure as ImageStore.Failure {
-                    throw Self.imageStoreError(failure)
+            var pngPayload: (data: Data, name: String)?
+            if let bitmap, let bitmapName {
+                let encoded: Data? = await withCheckedContinuation { cont in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        cont.resume(returning: NSBitmapImageRep(data: bitmap)?.representation(using: .png, properties: [:]))
+                    }
                 }
-                pieces.append(.copied(name))
+                guard let encoded else {
+                    if let self, self.textView.onImages != nil { NSSound.beep() }
+                    return
+                }
+                pngPayload = (data: encoded, name: bitmapName)
             }
-        } catch {
-            showError(error)
-            if pieces.isEmpty { return }
+            let outcome = await ImageStore.importBatch(files: files, png: pngPayload, into: dir)
+            guard let self,
+                  !outcome.cancelled,
+                  self.textView.onImages != nil,
+                  self.textView.isEditable,
+                  self.doc.fileURL == docURL,
+                  self.doc.language == .markdown else { return }
+            if outcome.skippedNonRegular > 0 { NSSound.beep() }
+            if let err = outcome.error {
+                let presented = (err as? ImageStore.Failure).map(Self.imageStoreError) ?? err
+                self.showError(presented)
+            }
+            guard !outcome.links.isEmpty else { return }
+            let len = (self.textView.string as NSString).length
+            let loc = min(range.location, len)
+            // If the user edited the selection while images were copying, insert
+            // at the clamped point without overwriting their new text.
+            let replaceLen = (range.length > 0 && self.textView.selectedRange() != range)
+                ? 0
+                : min(range.length, len - loc)
+            let r = NSRange(location: loc, length: replaceLen)
+            let s = MarkdownPaste.imageLinks(outcome.links)
+            self.apply(TextEdit(range: r, replacement: s, selection: NSRange(location: r.location + (s as NSString).length, length: 0)),
+                       actionName: String(localized: "Insert Image"))
         }
-        guard !pieces.isEmpty else { return }
-        // Just before inserting: every copied image's link must still lead to
-        // the file written (ImageStore.link). If the folder or "images" was
-        // swapped, nothing is inserted and the user is told.
-        let paths: [String]
-        do {
-            paths = try pieces.map { piece in
-                switch piece {
-                case .inPlace(let rel): return rel
-                case .copied(let name): return try store().link(for: name)
-                }
-            }
-        } catch {
-            showError(Self.imageStoreError(.destinationChanged))
-            return
+        if let box = objc_getAssociatedObject(self, &ImageInsertTasks.key) as? ImageInsertTasks {
+            box.add(id, task)
+        } else {
+            let box = ImageInsertTasks()
+            box.add(id, task)
+            objc_setAssociatedObject(self, &ImageInsertTasks.key, box, .OBJC_ASSOCIATION_RETAIN)
         }
-        let len = (textView.string as NSString).length
-        let r = NSRange(location: min(range.location, len), length: min(range.length, len - min(range.location, len)))
-        let s = MarkdownPaste.imageLinks(paths)
-        apply(TextEdit(range: r, replacement: s, selection: NSRange(location: r.location + (s as NSString).length, length: 0)),
-              actionName: String(localized: "Insert Image"))
     }
 
     /// What the user is told when ImageStore refuses.
