@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+import Vision
 @testable import CedricAI
 import CedricCore
 
@@ -11,6 +12,27 @@ import CedricCore
 /// labels vary between macOS versions and machines, so the tests check
 /// the shape and sanity of what comes back, not exact labels.
 @Suite(.serialized) struct DescribeImageTests {
+    /// Vision runs nothing else in a process while it compiles the model for
+    /// `.accurate` text recognition, which it does on that request's first use
+    /// (26-33 s on an M4 Pro, over a minute on a CI runner; cached after that).
+    /// Swift 6.1 runs every test target in one process, so the PDF tests'
+    /// `.accurate` pass could hold a describe_image here past its deadline
+    /// (runs 50996196644, 51167920407). One `.accurate` pass before the first
+    /// test gets that compile over with; the deadlines below then time
+    /// describe_image alone.
+    private static let modelsCompiled = Task {
+        guard let picture = try? await OwlSVGImageSource(text: stopSign).render(maxPixels: 512) else { return }
+        try? await OwlVision.offMain {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            request.automaticallyDetectsLanguage = true
+            try VNImageRequestHandler(cgImage: picture.image, options: [:]).perform([request])
+        }
+    }
+
+    init() async { await Self.modelsCompiled.value }
+
     /// A stop sign: a red octagon with STOP in white, 120×120.
     static let stopSign = """
     <svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
