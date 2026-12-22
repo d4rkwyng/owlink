@@ -69,6 +69,103 @@ final class IOSDraftsTests: XCTestCase {
         guard case .success? = result else { return XCTFail("expected success, got \(String(describing: result))") }
     }
 
+    // MARK: astra-692: check + removeOtherVersions inside one coordinated write
+
+    /// FIX: a version arriving via a concurrent coordinated writer before removeOtherVersions
+    /// acquires its coordinated write aborts with .versionsChanged and never calls removeOtherVersions.
+    func testConflictResolutionWaitsForCoordinatedWriteAndAbortsWhenVersionArrives() throws {
+        for choice in [ConflictResolution.Choice.keepThis, .keepBoth, .keepOther] {
+            let (doc, url) = try openDocument("mine\n")
+            let resolver = ConflictResolver(document: doc)
+            let lock = NSLock()
+            var lateVersions: [URL] = []
+            var removedCount = 0
+            var writerEntered = false
+            let releaseWriter = DispatchSemaphore(value: 0)
+            let lateURL = FileManager.default.temporaryDirectory.appendingPathComponent("late-(UUID().uuidString)")
+
+            resolver.currentOthers = { _ in
+                lock.lock(); defer { lock.unlock() }
+                return lateVersions
+            }
+            resolver.removeOtherVersions = { _ in
+                lock.lock(); removedCount += 1; lock.unlock()
+            }
+
+            // Hold a coordinated write on the file while resolve() begins.
+            // Spin the main run loop so UIDocument (a file presenter) can relinquish cleanly.
+            DispatchQueue.global(qos: .userInitiated).async {
+                var coordError: NSError?
+                NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { _ in
+                    lock.lock(); writerEntered = true; lock.unlock()
+                    _ = releaseWriter.wait(timeout: .now() + 5)
+                    lock.lock(); lateVersions = [lateURL]; lock.unlock()
+                }
+            }
+            spin(until: { lock.lock(); defer { lock.unlock() }; return writerEntered }, seconds: 5)
+            lock.lock(); let entered = writerEntered; lock.unlock()
+            XCTAssertTrue(entered, "coordinated writer should enter")
+
+            var result: Result<String?, ConflictResolver.Failure>?
+            resolver.resolve(choice, ConflictResolver.Versions(current: nil, others: [])) { result = $0 }
+            // Give resolve() time to pass the initial check and block on NSFileCoordinator.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            XCTAssertNil(result, "resolve should wait for the coordinated write to finish")
+            releaseWriter.signal()
+
+            spin { result != nil }
+            guard case .failure(.versionsChanged)? = result else {
+                return XCTFail("expected versionsChanged for (choice), got (String(describing: result))")
+            }
+            lock.lock(); let removed = removedCount; lock.unlock()
+            XCTAssertEqual(removed, 0, "removeOtherVersions must not run after a late version arrived ((choice))")
+        }
+    }
+
+    /// FIX: removeOtherVersions runs while holding an NSFileCoordinator write lock on the document URL,
+    /// so no concurrent coordinated writer can interleave a new version during removal.
+    func testRemoveOtherVersionsRunsInsideCoordinatedWrite() throws {
+        let (doc, url) = try openDocument("mine\n")
+        let resolver = ConflictResolver(document: doc)
+        let lock = NSLock()
+        var competingWriterEnteredEarly = false
+        var competingFinished = false
+
+        resolver.currentOthers = { _ in [] }
+        resolver.removeOtherVersions = { target in
+            // Attempt a competing coordinated write on another queue while removeOtherVersions is executing.
+            let started = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                started.signal()
+                var coordError: NSError?
+                NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: target, options: .forReplacing, error: &coordError) { _ in
+                    lock.lock()
+                    competingWriterEnteredEarly = true
+                    lock.unlock()
+                }
+                lock.lock(); competingFinished = true; lock.unlock()
+            }
+            _ = started.wait(timeout: .now() + 2)
+            // Hold the removal briefly so an uncoordinated removal would let the competing writer in immediately.
+            Thread.sleep(forTimeInterval: 0.25)
+            lock.lock()
+            let early = competingWriterEnteredEarly
+            lock.unlock()
+            XCTAssertFalse(early, "competing coordinated write must be blocked while removeOtherVersions holds the lock")
+        }
+
+        var result: Result<String?, ConflictResolver.Failure>?
+        resolver.resolve(.keepThis, ConflictResolver.Versions(current: nil, others: [])) { result = $0 }
+        spin { result != nil }
+        guard case .success? = result else {
+            return XCTFail("expected success, got (String(describing: result))")
+        }
+        // Spin main run loop so UIDocument can relinquish to the competing writer after resolve() releases the lock.
+        spin(until: { lock.lock(); defer { lock.unlock() }; return competingFinished }, seconds: 5)
+        lock.lock(); let finished = competingFinished; lock.unlock()
+        XCTAssertTrue(finished, "competing writer completes once removal releases lock")
+    }
+
     // MARK: astra-51: autosave while Keep Mine / Use Theirs is up
 
     private func documentWithPendingChooser() throws -> (TextDocument, URL) {
