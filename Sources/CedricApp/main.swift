@@ -417,4 +417,13 @@ func runApp() {
     withExtendedLifetime(delegate) { app.run() }
 }
 
+// `Owlink.app/Contents/MacOS/Cedric --check <file> ...` (from `cedric --check`):
+// the offline checks on the command line, before any window or app setup.
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--check" {
+    let outcome = OfflineCheckCLI.run(arguments: Array(CommandLine.arguments.dropFirst(2)))
+    FileHandle.standardOutput.write(Data(outcome.output.utf8))
+    FileHandle.standardError.write(Data(outcome.errors.utf8))
+    exit(outcome.status)
+}
+
 MainActor.assumeIsolated { runApp() }
