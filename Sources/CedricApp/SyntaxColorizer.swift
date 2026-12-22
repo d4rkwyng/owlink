@@ -71,12 +71,31 @@ final class SyntaxColorizer {
     /// left in the plain text colour, still marked as coloured.
     func textDidChange(firstLine: Int, lastLine: Int? = nil, lineDelta: Int, lineCount: Int) {
         engine.invalidate(fromLine: firstLine)
-        let tokenizerCarriesState = Languages.tokenizer(for: engine.language).carriesState
-        if tokenizerCarriesState || lineDelta != 0 {
-            colored.remove(integersIn: firstLine..<Int.max)
-        } else {
-            colored.remove(integersIn: firstLine...max(firstLine, lastLine ?? firstLine))
+        let last = max(firstLine, lastLine ?? firstLine)
+        // Lines below stay coloured unless the edit changed the state that
+        // leaves the edited lines (a block comment or multi-line string
+        // opened or closed). They used to be uncoloured down to the end on
+        // every edit, so in a split with the other pane far below, typing
+        // re-tokenized every line down to it (astra-87).
+        var belowKeepsColours = false
+        let index = lineIndexProvider()
+        if let storage = textView?.textStorage, index.length == storage.length, index.lineCount == lineCount {
+            belowKeepsColours = engine.restoreStatesAfterEdit(firstLine: firstLine, lastLine: last, lineDelta: lineDelta,
+                                                             in: storage.string as NSString, index: index)
         }
+        // The coloured lines follow their text: those after the edited
+        // lines move by `lineDelta`.
+        let oldNext = last + 1 - lineDelta
+        var kept = IndexSet()
+        for line in colored {
+            if line < firstLine {
+                kept.insert(line)
+            } else if line >= oldNext, line + lineDelta > last {
+                kept.insert(line + lineDelta)
+            }
+        }
+        colored = kept
+        if !belowKeepsColours { colored.remove(integersIn: (last + 1)..<Int.max) }
         scheduleViewport()
     }
 

@@ -247,3 +247,75 @@ import Testing
         #expect(r.wall < 2, "best of 5: \(r.description)")
     }
 }
+
+@Suite struct HighlightEngineEditRestoreTests {
+    /// 400 Swift lines, with a block comment on lines 300–302.
+    static func source() -> NSMutableString {
+        var s = ""
+        for i in 0..<400 { s += i == 300 ? "/* note\n" : i == 302 ? "end */\n" : "let v\(i) = \(i)\n" }
+        return NSMutableString(string: s)
+    }
+
+    /// astra-87: an edit that doesn't change the state leaving its lines
+    /// keeps the cached states below, so colouring a far line scans only
+    /// the edited lines and that line.
+    @Test func editKeepingTheStateKeepsStatesBelow() {
+        let text = Self.source()
+        var idx = LineIndex(text)
+        let engine = HighlightEngine(language: .swift)
+        _ = engine.tokens(forLines: 0..<20, in: text, index: idx)
+        _ = engine.tokens(forLines: 350..<360, in: text, index: idx)
+        #expect(engine.validStateCount == 361)
+        text.insert("x", at: idx.starts[2] + 3)
+        let first = idx.replace(NSRange(location: idx.starts[2] + 3, length: 0), newLength: 1, in: text)
+        engine.invalidate(fromLine: first)
+        let kept = engine.restoreStatesAfterEdit(firstLine: first, lastLine: first, lineDelta: 0, in: text, index: idx)
+        #expect(kept)
+        #expect(engine.validStateCount == 361)
+        let before = engine.scannedLineCount
+        let t = engine.tokens(forLines: 350..<360, in: text, index: idx)
+        #expect(engine.scannedLineCount - before == 10)
+        // The comment on line 301 is still a comment.
+        let c = engine.tokens(forLines: 301..<302, in: text, index: idx)
+        #expect(c.first?.kind == .comment)
+        #expect(!t.isEmpty)
+    }
+
+    /// The same with a new line typed in (line delta +1): states below move down one line.
+    @Test func newLineKeepingTheStateShiftsStatesBelow() {
+        let text = Self.source()
+        var idx = LineIndex(text)
+        let engine = HighlightEngine(language: .swift)
+        _ = engine.tokens(forLines: 0..<400, in: text, index: idx)
+        let at = idx.starts[3]
+        text.insert("let n = 0\n", at: at)
+        let first = idx.replace(NSRange(location: at, length: 0), newLength: 10, in: text)
+        engine.invalidate(fromLine: first)
+        let kept = engine.restoreStatesAfterEdit(firstLine: first, lastLine: idx.line(containing: at + 10), lineDelta: 1,
+                                                 in: text, index: idx)
+        #expect(kept)
+        #expect(engine.validStateCount == idx.lineCount)
+        let c = engine.tokens(forLines: 302..<303, in: text, index: idx)
+        #expect(c.first?.kind == .comment)
+        let k = engine.tokens(forLines: 304..<305, in: text, index: idx)
+        #expect(k.first?.kind == .keyword)
+    }
+
+    /// Opening a block comment changes the state below: nothing is kept,
+    /// and lines below are tokenized again as comments.
+    @Test func editChangingTheStateDropsStatesBelow() {
+        let text = Self.source()
+        var idx = LineIndex(text)
+        let engine = HighlightEngine(language: .swift)
+        _ = engine.tokens(forLines: 0..<400, in: text, index: idx)
+        text.insert("/* ", at: idx.starts[2])
+        let first = idx.replace(NSRange(location: idx.starts[2], length: 0), newLength: 3, in: text)
+        engine.invalidate(fromLine: first)
+        let kept = engine.restoreStatesAfterEdit(firstLine: first, lastLine: first, lineDelta: 0, in: text, index: idx)
+        #expect(!kept)
+        // Only the edited line 2 was scanned again.
+        #expect(engine.validStateCount == 4)
+        let t = engine.tokens(forLines: 10..<11, in: text, index: idx)
+        #expect(t.first?.kind == .comment)
+    }
+}

@@ -32,13 +32,61 @@ public final class HighlightEngine {
 
     /// Call after an edit: line `line`'s content changed.
     public func invalidate(fromLine line: Int) {
-        if line + 1 < states.count { states.removeSubrange((line + 1)...) }
+        droppedStates = []
+        if line + 1 < states.count {
+            droppedStates = Array(states[(line + 1)...])
+            droppedFrom = line + 1
+            states.removeSubrange((line + 1)...)
+        }
     }
 
-    public func invalidateAll() { states = [tokenizer.initialState] }
+    public func invalidateAll() {
+        states = [tokenizer.initialState]
+        droppedStates = []
+    }
+
+    /// Call after an edit and the `invalidate(fromLine: firstLine)` for it:
+    /// lines `firstLine...lastLine` (after the edit) changed and `lineDelta`
+    /// lines were added (+) or removed (−). Scans the edited lines and, when
+    /// the state at the start of the line after them is what it was before
+    /// the edit, puts the dropped states back (shifted by `lineDelta`), so
+    /// lines further down need no rescan to be coloured again. Returns
+    /// whether those lines keep their start states, and so their colours.
+    /// Tokenizers without state between lines always return true.
+    public func restoreStatesAfterEdit(firstLine: Int, lastLine: Int, lineDelta: Int,
+                                       in text: NSString, index: LineIndex) -> Bool {
+        let dropped = droppedStates
+        droppedStates = []
+        guard tokenizer.carriesState else { return true }
+        let from = dropped.isEmpty ? states.count : droppedFrom
+        let oldCount = from + dropped.count
+        let next = lastLine + 1
+        // Nothing below the edited lines.
+        guard next < index.lineCount else { return true }
+        // The old line that is now line `next`.
+        let oldNext = next - lineDelta
+        guard oldNext >= 0, oldNext < oldCount else { return false }
+        let oldState = oldNext < from ? states[oldNext] : dropped[oldNext - from]
+        _ = tokens(forLines: firstLine..<(lastLine + 1), in: text, index: index)
+        guard states.count == next + 1, states[next] == oldState else { return false }
+        // Old lines after `oldNext` follow, at new line numbers + lineDelta.
+        let tail = oldNext + 1 - from
+        if tail >= 0, tail < dropped.count { states.append(contentsOf: dropped[tail...]) }
+        return true
+    }
 
     /// How many lines have a known start state (for tests and diagnostics).
     public var validStateCount: Int { states.count }
+
+    /// Lines scanned so far (for tests and diagnostics).
+    public private(set) var scannedLineCount = 0
+
+    /// After `invalidate(fromLine:)`: the cached start states it dropped,
+    /// `droppedStates[i]` for old line `droppedFrom + i`. An edit that
+    /// doesn't change the state leaving the edited lines leaves them valid
+    /// (shifted by the line delta); `restoreStatesAfterEdit` puts them back.
+    private var droppedStates: [UInt32] = []
+    private var droppedFrom = 0
 
     /// Tokens for each line in `lines`, with offsets absolute in `text`.
     public func tokens(forLines lines: Range<Int>, in text: NSString, index: LineIndex) -> [Token] {
@@ -96,6 +144,7 @@ public final class HighlightEngine {
         let r = index.contentRange(ofLine: line)
         // Very long lines (minified JSON, logs): colour the first 20k
         // characters; scanning megabytes on every viewport pass isn't worth it.
+        scannedLineCount += 1
         let len = min(r.length, 20_000)
         if buffer.count < len { buffer = [UInt16](repeating: 0, count: max(len, 1024)) }
         buffer.withUnsafeMutableBufferPointer { p in
