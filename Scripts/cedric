@@ -13,6 +13,9 @@
 #                           returns at once, a folder has no tab to wait for)
 #   cedric -                read stdin into a new untitled tab
 #   cedric                  bring Owlink forward
+#   cedric --check file ... run the offline checks on files and list the
+#                           findings (no window, no AI, nothing changed);
+#                           exit 0 none, 1 findings, 2 could not check
 #
 # CEDRIC_DRY_RUN=1 prints the cedric:// URLs instead of opening them (tests).
 set -euo pipefail
@@ -154,6 +157,29 @@ send() {
     open "${TARGET[@]}" "$1&auth=$(urlencode "$auth")"
 }
 
+# --check runs the app's binary directly, without opening a window.
+if [ "${1:-}" = --check ]; then
+    shift
+    case "$here" in
+        *.app/Contents/Resources) bin="${here%/Resources}/MacOS/Cedric" ;;
+        *) bin="" ;;
+    esac
+    if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+        case "${CEDRIC_APP:-}" in
+            /*|*/*) app=$CEDRIC_APP ;;
+            ?*) app="/Applications/$CEDRIC_APP" ;;
+            *) app="/Applications/Owlink.app" ;;
+        esac
+        case "$app" in *.app) ;; *) app="$app.app" ;; esac
+        bin="$app/Contents/MacOS/Cedric"
+    fi
+    if [ ! -x "$bin" ]; then
+        echo "cedric --check: cannot find Owlink's binary ($bin)" >&2
+        exit 2
+    fi
+    exec "$bin" --check "$@"
+fi
+
 if [ $# -eq 0 ]; then
     [ -n "$DRY" ] && exit 0
     exec open "${TARGET[@]}"
@@ -164,7 +190,7 @@ args=()
 for arg in "$@"; do
     case "$arg" in
         -w|--wait) wait=1 ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) args+=("$arg") ;;
     esac
 done

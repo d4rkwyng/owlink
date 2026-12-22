@@ -813,7 +813,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
         let local = NSRange(location: fix.range.location - ctx.textStart, length: fix.range.length)
         guard local.location >= 0, NSMaxRange(local) <= (ctx.text as NSString).length else { return false }
         let hint = OwlHint(id: Self.typoFixID, kind: .fix, title: String(localized: "Fix \(fix.count) typos?"),
-                           detail: String(localized: "Fix Typos… goes through them one by one; Fix All uses the first suggestion for each, as one undo step."),
+                           detail: EditorSpelling.typoReviewDetail(fix.pairs),
                            range: local, replacement: fix.replacement, source: "rules")
         hub.coordinator.markShown(hint, documentID: tab.doc.id, context: ctx)
         present(hint, context: ctx)

@@ -143,31 +143,79 @@ final class EditorSpelling {
         let r = range ?? tv.visibleCharacterRange ?? NSRange(location: 0, length: min(ns.length, 20_000))
         var found: [NSRange] = []
         let dictionary = EditorTextView.spellDictionary
+        // astra-821: the document's or the user's spelling language, not nil.
+        let language = spellingLanguage(for: tv.string)
         for s in scope(for: r) where s.length > 0 {
-            let results = NSSpellChecker.shared.check(tv.string, range: s, types: NSTextCheckingResult.CheckingType.spelling.rawValue,
-                                                      options: nil, inSpellDocumentWithTag: tv.spellCheckerDocumentTag,
-                                                      orthography: nil, wordCount: nil)
-            found += results.map(\.range).filter { $0.length > 0 && NSMaxRange($0) <= NSMaxRange(s) }
+            let ranges: [NSRange]
+            if let language {
+                ranges = Self.misspellings(in: ns, scope: s, language: language, tag: tv.spellCheckerDocumentTag)
+            } else {
+                let results = NSSpellChecker.shared.check(tv.string, range: s, types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+                                                          options: nil, inSpellDocumentWithTag: tv.spellCheckerDocumentTag,
+                                                          orthography: nil, wordCount: nil)
+                ranges = results.map(\.range)
+            }
+            found += ranges.filter { $0.length > 0 && NSMaxRange($0) <= NSMaxRange(s) }
                 .filter { !dictionary.suppressesMarks || !dictionary.suppressesMark(ns.substring(with: $0), inSpellDocumentWithTag: tv.spellCheckerDocumentTag) }
         }
         return found
     }
 
+    /// The spelling language for this document (astra-821), or nil to leave
+    /// it to the checker as before.
+    func spellingLanguage(for text: String) -> String? {
+        let sc = NSSpellChecker.shared
+        let tag = tab?.primaryTextView.spellCheckerDocumentTag ?? 0
+        return SpellLanguageChoice.language(userLanguage: sc.language(), automatic: sc.automaticallyIdentifiesLanguages,
+                                            documentText: text) { word, language in
+            sc.checkSpelling(of: word, startingAt: 0, language: language, wrap: false,
+                             inSpellDocumentWithTag: tag, wordCount: nil).location != NSNotFound
+        }
+    }
+
+    /// Misspellings inside `scope`, checked in `language` by name.
+    static func misspellings(in ns: NSString, scope s: NSRange, language: String, tag: Int) -> [NSRange] {
+        var out: [NSRange] = []
+        var at = s.location
+        let end = min(NSMaxRange(s), ns.length)
+        while at < end {
+            let m = NSSpellChecker.shared.checkSpelling(of: ns as String, startingAt: at, language: language, wrap: false,
+                                                        inSpellDocumentWithTag: tag, wordCount: nil)
+            guard m.location != NSNotFound, m.length > 0, m.location < end else { break }
+            if m.location >= s.location, NSMaxRange(m) <= end { out.append(m) }
+            at = max(NSMaxRange(m), at + 1)
+        }
+        return out
+    }
+
     /// The owl's "Fix N typos?": the fixable misspellings with a first
     /// suggestion, as one replacement over the span they cover.
-    func typoFix(_ ranges: [NSRange]) -> (range: NSRange, replacement: String, count: Int)? {
+    func typoFix(_ ranges: [NSRange]) -> (range: NSRange, replacement: String, count: Int,
+                                         pairs: [(word: String, replacement: String)])? {
         guard let tv = tab?.textView else { return nil }
         let ns = tv.string as NSString
+        let language = spellingLanguage(for: tv.string)
         var fixes: [(range: NSRange, replacement: String)] = []
+        var pairs: [(word: String, replacement: String)] = []
         for r in ranges where NSMaxRange(r) <= ns.length {
             let word = ns.substring(with: r)
             guard SpellScope.isFixable(word, in: ns, at: r),
-                  let guess = NSSpellChecker.shared.guesses(forWordRange: r, in: tv.string, language: nil,
-                                                            inSpellDocumentWithTag: tv.spellCheckerDocumentTag)?.first else { continue }
+                  let guess = NSSpellChecker.shared.guesses(forWordRange: r, in: tv.string, language: language,
+                                                            inSpellDocumentWithTag: tv.spellCheckerDocumentTag)?.first,
+                  guess != word, !SpellLanguageChoice.isCaseOnlyChange(word, guess) else { continue }
             fixes.append((r, guess))
+            pairs.append((word, guess))
         }
         guard fixes.count >= 3, let c = SpellScope.combinedFix(ns, fixes) else { return nil }
-        return (c.range, c.replacement, fixes.count)
+        return (c.range, c.replacement, fixes.count, pairs)
+    }
+
+    /// astra-821: the "Fix N typos?" bubble lists every word Fix All would
+    /// change and what it becomes, before Fix All applies.
+    static func typoReviewDetail(_ pairs: [(word: String, replacement: String)]) -> String {
+        let note = String(localized: "Fix Typos… goes through them one by one; Fix All uses the first suggestion for each, as one undo step.")
+        let list = SpellLanguageChoice.reviewList(pairs)
+        return list.isEmpty ? note : String(localized: "Fix All would change:") + "\n" + list + "\n\n" + note
     }
 
     /// Edit › Spelling and Grammar › Check Document Now: the next

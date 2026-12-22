@@ -572,7 +572,7 @@ extension RulesHintProvider {
 
     /// Doubled words that are often meant: "that that", "had had", "bye bye".
     static let meantTwice: Set<String> = ["that", "had", "is", "do", "so", "no", "bye", "ha", "haha", "now", "very", "really",
-                                          "knock", "chop", "tut", "aye", "yeah", "yes", "well", "far", "many", "more", "again",
+                                          "knock", "chop", "tut", "aye", "yeah", "yes", "well", "far", "long", "many", "more", "again",
                                           "blah", "there", "can", "boo", "choo", "ding", "dum", "hip", "la", "na", "oh", "ho",
                                           "mm", "hmm", "uh", "um", "ah", "go", "wait", "please", "come", "out", "on", "and",
                                           "round", "over", "bang", "tick", "tock", "hush", "night", "pom", "run", "too", "her", "him",
