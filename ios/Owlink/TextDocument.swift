@@ -214,6 +214,9 @@ final class TextDocument: UIDocument {
     /// A version put in place of the whole text (Restore Previous Version):
     /// its own mixed line endings, which the replacement just dropped with
     /// the old text's. Nil when it has none.
+    /// Snapshot of the current mixed line breaks (for Undo on Restore/Revert).
+    var currentLineBreaks: LineBreaks? { lineBreaks }
+
     func adoptLineBreaks(_ breaks: LineBreaks?) {
         lineBreaks = breaks
     }

@@ -508,19 +508,72 @@ extension EditorViewController {
         present(a, animated: true)
     }
 
+    /// Replaces the entire buffer, format, and mixed line breaks as one atomic
+    /// undoable step (Restore Previous Version, Revert to Opened Version).
+    /// Replaces through textStorage rather than UITextView.replace so Undo
+    /// and Redo never pass through shouldChangeTextIn and wipe out the
+    /// restored LineBreaks (astra-111, astra-112).
+    private func replaceDocumentVersion(text: String, format: FormatChange, lineBreaks: LineBreaks?,
+                                        actionName: String, restoringSelection: NSRange? = nil) {
+        let previousText = textView.text ?? ""
+        let previousSelection = textView.selectedRange
+        let previousBreaks = document.currentLineBreaks
+        let undo = textView.undoManager
+        let grouping = undo != nil && !(undo!.isUndoing || undo!.isRedoing)
+        if grouping, let undo, undo.groupingLevel > 0, undo.groupsByEvent {
+            if pendingGroupsByEvent == nil {
+                pendingGroupsByEvent = undo.groupsByEvent
+                DispatchQueue.main.async { [weak self, undo] in
+                    if let restore = self?.pendingGroupsByEvent { undo.groupsByEvent = restore }
+                    self?.pendingGroupsByEvent = nil
+                }
+            }
+            undo.groupsByEvent = false
+            undo.endUndoGrouping()
+        }
+        if grouping { undo?.beginUndoGrouping() }
+        undo?.disableUndoRegistration()
+        let full = NSRange(location: 0, length: textView.textStorage.length)
+        textView.textStorage.replaceCharacters(in: full, with: NSAttributedString(string: text, attributes: textView.typingAttributes))
+        document.encoding = format.to.encoding
+        document.lineEnding = format.to.lineEnding
+        document.mixedLineEndings = format.to.mixedLineEndings
+        document.adoptLineBreaks(lineBreaks)
+        let newLength = textView.textStorage.length
+        if let sel = restoringSelection {
+            let loc = min(sel.location, newLength)
+            let len = min(sel.length, max(0, newLength - loc))
+            textView.selectedRange = NSRange(location: loc, length: len)
+        } else {
+            textView.selectedRange = NSRange(location: 0, length: 0)
+        }
+        undo?.enableUndoRegistration()
+        undo?.registerUndo(withTarget: self) { target in
+            target.replaceDocumentVersion(text: previousText, format: format.undo, lineBreaks: previousBreaks,
+                                          actionName: actionName, restoringSelection: previousSelection)
+        }
+        if grouping, let undo, undo.groupingLevel > 0 {
+            undo.setActionName(actionName)
+            undo.endUndoGrouping()
+        }
+        textViewDidChange(textView)
+        reevaluateWritingLarge()
+        textView.scrollRangeToVisible(textView.selectedRange)
+        updateStatus()
+        updateUndoItems()
+    }
+
     func restore(_ c: SafetyCopy) {
         guard explicitChangeAllowed() else { return }
         guard let data = SaveSafetyStores.copies.data(for: c), let decoded = c.decode(data) else {
             toast(String(localized: "Couldn’t read that version."))
             return
         }
-        replaceAllText(with: decoded.text)
         let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                                  mixedLineEndings: decoded.mixedLineEndings))
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
-        // The version's own breaks: the flag alone wrote every break as the
-        // most common kind (astra-11).
-        document.adoptLineBreaks(decoded.mixedLineEndings ? decoded.lineBreaks : nil)
+        let nextBreaks = decoded.mixedLineEndings ? decoded.lineBreaks : nil
+        replaceDocumentVersion(text: decoded.text, format: change, lineBreaks: nextBreaks,
+                               actionName: String(localized: "Restore"))
         toast(String(localized: "Restored the previous version. Undo brings back the text before it."))
     }
 
@@ -539,11 +592,11 @@ extension EditorViewController {
             toast(String(localized: "Couldn’t read the opened version."))
             return
         }
-        replaceAllText(with: decoded.text)
         let change = FormatChange(from: currentFormat, to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                                  mixedLineEndings: decoded.mixedLineEndings))
-        // In the same undo group as the text: one Undo brings both back.
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Revert")) }
+        let nextBreaks = decoded.mixedLineEndings ? decoded.lineBreaks : nil
+        replaceDocumentVersion(text: decoded.text, format: change, lineBreaks: nextBreaks,
+                               actionName: String(localized: "Revert"))
         toast(String(localized: "Reverted to the opened version."))
     }
 
@@ -758,6 +811,12 @@ extension EditorViewController {
         externalChoiceUp = false
         document.keepMineAfterExternalChange(copyDeclined: !diskKept)
         setEditLock(.externalChange, false)
+        // The alert promises "Keep Mine saves your version over the other one".
+        // With Save Automatically on, keepMineAfterExternalChange autosaves;
+        // with it off, save explicitly so the other version doesn't stay on disk (astra-424).
+        if !document.saveAutomatically(), !document.documentState.contains(.closed) {
+            saveDocument()
+        }
         toast(String(localized: "Kept your version."))
     }
 
