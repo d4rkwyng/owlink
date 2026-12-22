@@ -750,7 +750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let tab = OpenSignpost.interval("makeTab") { makeTab(doc, text: d.looksBinary ? "" : d.text, prepared: d.looksBinary ? nil : prepared) }
         if d.looksBinary { OpenSignpost.interval("holdBinary") { tab.holdBinary(d.text) } }
         blank?.window?.close()
-        OpenSignpost.interval("owl activity") { OwlHub.shared.activity(in: tab) }
+        OpenSignpost.interval("owl activity") { OwlHub.shared.documentOpened(tab) }
         OpenSignpost.interval("owl quarantine") { tab.readQuarantineForOwl() }
         OpenSignpost.interval("noteRecent") { noteRecent(std) }
         // A certificate file (or PEM text): the Certificate panel beside it, a turn later.
@@ -945,6 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The Find in Files panel follows the selected tab.
         if let p = findInFiles, p.isShown { tab.dockSidePanel(p) }
         folderSidebarFollow(tab)
+        OwlHub.shared.tabActivated(tab)
     }
 
     /// Find in Files (one panel, docked in whichever tab is selected) and
@@ -1722,6 +1723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func pickOwlHintSource(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let src = OwlHintSource(rawValue: raw) { Settings.shared.owlHintSource = src }
     }
+    @objc func resetDismissedHints(_ sender: Any?) {
+        OwlHub.shared.coordinator.resetNeverShown()
+        NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil)
+    }
     @objc func zoomIn(_ sender: Any?) { Settings.shared.fontSize += 1 }
     @objc func zoomOut(_ sender: Any?) { Settings.shared.fontSize -= 1 }
     @objc func zoomReset(_ sender: Any?) { Settings.shared.fontSize = Settings.defaultFontSize }
@@ -1784,6 +1789,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let effective = ai ? s.owlHintSource : .rules
             item.state = (item.representedObject as? String) == effective.rawValue ? .on : .off
             return s.showOwl && (item.representedObject as? String == OwlHintSource.rules.rawValue || ai)
+        case #selector(resetDismissedHints(_:)):
+            return !OwlHub.shared.coordinator.never.isEmpty
         case #selector(toggleOutlineMenu(_:)):
             setShowHide(item, shown: tab?.outlineVisible == true, show: String(localized: "Show Outline"), hide: String(localized: "Hide Outline"))
             return tab?.doc.language.hasOutline == true

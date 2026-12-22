@@ -182,6 +182,8 @@ public final class OwlCoordinator {
     public var source: OwlHintSource = .rules
     public var queryInterval: TimeInterval = 30
     public var typingPause: TimeInterval = 3
+    /// Brief pause before the first offline check of a freshly opened document.
+    public var openPause: TimeInterval = 1
     public var snoozeInterval: TimeInterval = 3600
     public let clock: () -> Date
     /// Whether anything may be sent on its own now: Quiet, Never, "Not in
@@ -197,6 +199,9 @@ public final class OwlCoordinator {
     public private(set) var never: Set<String>
     private var shownKeys = Set<String>()
     private var snoozedUntil: [String: Date] = [:]
+    private var queriedDocuments = Set<UUID>()
+    /// A freshly opened document awaiting its initial offline pass (bypasses queryInterval).
+    public private(set) var openedDocumentID: UUID?
     /// Most recent first, at most `recentLimit`.
     public private(set) var recent: [Shown] = []
     public var recentLimit = 8
@@ -215,17 +220,37 @@ public final class OwlCoordinator {
 
     // MARK: When to ask
 
-    /// Typing, an open, a save: a query becomes due after the pause.
+    /// Typing or a save: a query becomes due after the pause.
     public func noteActivity() {
         lastActivity = clock()
         pending = true
     }
 
+    /// A document was opened: if it has not been checked yet, schedule an
+    /// initial offline pass after openPause without waiting for queryInterval.
+    public func noteOpen(documentID: UUID) {
+        lastActivity = clock()
+        pending = true
+        if !queriedDocuments.contains(documentID) {
+            openedDocumentID = documentID
+        }
+    }
+
+    public func documentClosed(_ documentID: UUID) {
+        queriedDocuments.remove(documentID)
+        if openedDocumentID == documentID { openedDocumentID = nil }
+    }
+
     /// When a query may run (nil: nothing pending).
     public var nextDueDate: Date? {
         guard pending, let act = lastActivity else { return nil }
-        var due = act.addingTimeInterval(typingPause)
-        if let q = lastQuery { due = max(due, q.addingTimeInterval(queryInterval)) }
+        var due: Date
+        if openedDocumentID != nil {
+            due = act.addingTimeInterval(openPause)
+        } else {
+            due = act.addingTimeInterval(typingPause)
+            if let q = lastQuery { due = max(due, q.addingTimeInterval(queryInterval)) }
+        }
         if let quiet = quietUntil { due = max(due, quiet) }
         return due
     }
@@ -263,6 +288,8 @@ public final class OwlCoordinator {
                        current: () -> (length: Int, generation: Int)) async -> OwlHint? {
         lastQuery = clock()
         pending = false
+        queriedDocuments.insert(window.context.documentID)
+        openedDocumentID = nil
         queryCount += 1
         var hints: [OwlHint] = []
         for p in registry.providers(for: source) {

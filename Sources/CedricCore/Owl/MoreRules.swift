@@ -643,8 +643,8 @@ extension RulesHintProvider {
 
     /// Doubled words outside Markdown code: the rewrite drops every copy
     /// after the first ("the the the" → "the").
-    static func duplicateWords(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0) -> (range: NSRange, replacement: String, count: Int, word: String)? {
-        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart) : []
+    static func duplicateWords(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0, openFence: String? = nil, frontMatterPrefix: Int = 0) -> (range: NSRange, replacement: String, count: Int, word: String)? {
+        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart, openFence: openFence, frontMatterPrefix: frontMatterPrefix) : []
         var hits: [NSRange] = [], word = ""
         Self.doubledWord.enumerateMatches(in: s as String, range: NSRange(location: 0, length: s.length)) { m, _, _ in
             guard let m, let run = doubledRun(s, m, skip: skip) else { return }
@@ -677,13 +677,20 @@ extension RulesHintProvider {
     }
 
     /// Skip front matter, fenced and indented code, table rows, and lines containing backticks.
-    static func markdownCodeRanges(_ s: NSString, lines: [NSRange], textStart: Int = 0) -> [NSRange] {
-        var out: [NSRange] = [], open: Int?
+    /// Shares MarkdownRules.fence and respects openFence/frontMatterPrefix for windows.
+    static func markdownCodeRanges(_ s: NSString, lines: [NSRange], textStart: Int = 0, openFence: String? = nil, frontMatterPrefix: Int = 0) -> [NSRange] {
+        var out: [NSRange] = []
+        var fence: (UInt16, Int)? = openFence.flatMap { of in of.utf16.first.map { ($0, of.utf16.count) } }
+        var openStart = 0
         func trimmed(_ r: NSRange) -> String {
             s.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         var start = 0
-        if textStart == 0, s.hasPrefix("---"), let first = lines.first, trimmed(first) == "---",
+        if frontMatterPrefix > 0 {
+            let clamped = min(frontMatterPrefix, s.length)
+            out.append(NSRange(location: 0, length: clamped))
+            while start < lines.count, NSMaxRange(lines[start]) <= clamped { start += 1 }
+        } else if textStart == 0, s.hasPrefix("---"), let first = lines.first, trimmed(first) == "---",
            let end = lines.dropFirst().firstIndex(where: { ["---", "..."].contains(trimmed($0)) }) {
             let body = lines[1..<end]
             let hasKey = body.contains {
@@ -695,20 +702,25 @@ extension RulesHintProvider {
             }
         }
 
-        var canIndent = textStart == 0
+        var canIndent = textStart == 0 && fence == nil
         for r in lines[start...] {
             let line = s.substring(with: r)
             let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
             let indented = canIndent && (line.hasPrefix("    ") || line.hasPrefix("\t"))
-            canIndent = t.isEmpty || indented
-            if t.hasPrefix("```") || t.hasPrefix("~~~") {
+            canIndent = (t.isEmpty || indented) && fence == nil
+            if fence == nil { openStart = r.location }
+            var u16 = Array(line.utf16)
+            if u16.last == 13 { u16.removeLast() }
+            if WikiLinks.fenceLine(u16, fence: &fence) {
                 canIndent = false
-                if let o = open { out.append(NSRange(location: o, length: NSMaxRange(r) - o)); open = nil } else { open = r.location }
-            } else if open == nil, indented || t.hasPrefix("|") || t.contains("`") || t.filter({ $0 == "|" }).count >= 2 {
+                if fence == nil {
+                    out.append(NSRange(location: openStart, length: NSMaxRange(r) - openStart))
+                }
+            } else if fence == nil, indented || t.hasPrefix("|") || t.contains("`") || t.filter({ $0 == "|" }).count >= 2 {
                 out.append(r)
             }
         }
-        if let o = open { out.append(NSRange(location: o, length: s.length - o)) }
+        if fence != nil { out.append(NSRange(location: openStart, length: s.length - openStart)) }
         return out
     }
 
@@ -716,8 +728,8 @@ extension RulesHintProvider {
 
     /// Sentences that end ". X" and ".  X" in the same text: the rewrite
     /// to one space. Nil unless both kinds appear at least twice.
-    static func doubleSpaces(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0) -> (range: NSRange, replacement: String, count: Int)? {
-        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart) : []
+    static func doubleSpaces(_ s: NSString, lines: [NSRange], markdown: Bool, textStart: Int = 0, openFence: String? = nil, frontMatterPrefix: Int = 0) -> (range: NSRange, replacement: String, count: Int)? {
+        let skip = markdown ? markdownCodeRanges(s, lines: lines, textStart: textStart, openFence: openFence, frontMatterPrefix: frontMatterPrefix) : []
         var doubles: [NSRange] = [], singles = 0
         sentenceGap.enumerateMatches(in: s as String, range: NSRange(location: 0, length: s.length)) { m, _, _ in
             guard let r = m?.range, !skip.contains(where: { NSLocationInRange(r.location, $0) }) else { return }
@@ -825,6 +837,11 @@ extension RulesHintProvider {
                    hint: (String, OwlHint.Kind, String, String?, NSRange?, String?) -> Void) {
         let lang = c.language
         let isCode = Self.codeLanguages.contains(lang) && lang != "html"
+        if facts.hasUTF8BOM {
+            hint(Self.utf8BOMID, .fix, String(localized: "This file starts with a UTF-8 BOM. Remove it?"),
+                 String(localized: "A byte-order mark at the start of a UTF-8 file can confuse scripts, JSON parsers and web tools. Fix it switches the encoding to plain UTF-8."),
+                 nil, nil)
+        }
         if !Self.isPatch(c), let r = Self.invisibles(text, code: isCode) {
             hint(Self.invisibleID, .fix, String(localized: "Invisible characters in here. Remove them?"),
                  isCode ? String(localized: "\(r.count) zero-width or non-breaking spaces, easy to paste and hard to see. They break code and searches.")
@@ -847,13 +864,13 @@ extension RulesHintProvider {
         }
         // A log or data file opened as Plain Text: its words are data.
         let data = Self.isWhitespaceSignificant(c)
-        if Self.proseLanguages.contains(lang), !data, let r = Self.duplicateWords(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart) {
+        if Self.proseLanguages.contains(lang), !data, let r = Self.duplicateWords(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart, openFence: facts.openFence, frontMatterPrefix: facts.frontMatterPrefix) {
             hint(Self.duplicateWordID, .fix,
                  r.count == 1 ? String(localized: "“\(String(r.word.prefix(24)))”? A word typed twice. Fix it?")
                               : String(localized: "\(r.count) words typed twice. Fix them?"),
                  String(localized: "Removes the second copy of each."), r.range, r.replacement)
         }
-        if Self.proseLanguages.contains(lang), !data, let r = Self.doubleSpaces(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart) {
+        if Self.proseLanguages.contains(lang), !data, let r = Self.doubleSpaces(text, lines: lines, markdown: lang == "markdown", textStart: c.textStart, openFence: facts.openFence, frontMatterPrefix: facts.frontMatterPrefix) {
             hint(Self.doubleSpaceID, .fix, String(localized: "Two spaces after some full stops. Make it one?"),
                  String(localized: "\(r.count) sentences start after two spaces, the rest after one."), r.range, r.replacement)
         }

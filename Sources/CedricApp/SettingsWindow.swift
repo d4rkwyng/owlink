@@ -115,6 +115,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let showOwl = NSButton(checkboxWithTitle: String(localized: "Show Cedric"), target: nil, action: nil)
     let owlChat = NSButton(checkboxWithTitle: String(localized: "Ask Cedric"), target: nil, action: nil)
     let styleTips = NSButton(checkboxWithTitle: String(localized: "Style tips in code"), target: nil, action: nil)
+    let resetDismissedHints = NSButton(title: String(localized: "Reset Dismissed Hints"), target: nil, action: nil)
     /// Cedric AI (was its own window with Save/Cancel until 0.4.1): built
     /// with the Cedric tab.
     private(set) var ai: AISettingsSection?
@@ -183,7 +184,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 MainActor.assumeIsolated { self?.refresh() }
             })
         }
-        for b in [gitChanges, owlChat, showOwl, styleTips, styleCheck, quitOnLastClose, reopenLastSession, confirmTrash, autoUpdates, useProseFont, readableWidthDefault] + Array(toggles.values) {
+        for b in [gitChanges, owlChat, showOwl, styleTips, resetDismissedHints, styleCheck, quitOnLastClose, reopenLastSession, confirmTrash, autoUpdates, useProseFont, readableWidthDefault] + Array(toggles.values) {
             b.target = self; b.action = #selector(changed(_:))
         }
     }
@@ -436,10 +437,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let heading = NSTextField(labelWithString: String(localized: "Cedric AI"))
         heading.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         heading.setAccessibilityRole(.staticText)
+        resetDismissedHints.controlSize = .small
         let top = grid([
             [label(String(localized: "Cedric:")), showOwl],
             [NSGridCell.emptyContentView, owlChat],
             [NSGridCell.emptyContentView, styleTips],
+            [NSGridCell.emptyContentView, resetDismissedHints],
         ])
         // One label column for both grids, so the checkboxes line up.
         top.column(at: 0).width = section.labelColumnWidth
@@ -484,6 +487,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         styleExtra.isEnabled = s.styleCheck
         styleExceptions.isEnabled = s.styleCheck
         styleTips.toolTip = String(localized: "Cedric’s style suggestions for code, on top of his checks for code that breaks or does the wrong thing (those are always on). Off by default.")
+        let dismissed = OwlHub.shared.coordinator.never.count
+        resetDismissedHints.title = dismissed > 0
+            ? String(localized: "Reset Dismissed Hints (\(dismissed))")
+            : String(localized: "Reset Dismissed Hints")
+        resetDismissedHints.isEnabled = dismissed > 0
+        resetDismissedHints.toolTip = String(localized: "Restores hint rules you previously hid with “Don’t show again”.")
         // Automatic checks send text whether or not Check grammar is on.
         let autoChecks = OwlHub.shared.ai.isActive && OwlHub.shared.ai.isAutomatic
         let autoGrammar = s.checkGrammar && autoChecks
@@ -584,6 +593,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case showOwl: s.showOwl = showOwl.state == .on
         case owlChat: s.owlChat = owlChat.state == .on
         case styleTips: s.owlStyleTips = styleTips.state == .on
+        case resetDismissedHints:
+            OwlHub.shared.coordinator.resetNeverShown()
+            NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil)
         case styleCheck: s.styleCheck = styleCheck.state == .on
         case styleExtra: if Self.phrases(styleExtra.stringValue) != s.styleCheckExtra { s.styleCheckExtra = Self.phrases(styleExtra.stringValue) }
         case styleExceptions: if Self.phrases(styleExceptions.stringValue) != s.styleCheckExceptions { s.styleCheckExceptions = Self.phrases(styleExceptions.stringValue) }

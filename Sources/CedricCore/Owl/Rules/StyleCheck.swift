@@ -155,9 +155,10 @@ public enum StyleCheck {
         guard let language = Language(rawValue: c.language), language == .markdown || language == .plain,
               ProseDetector.languageAllows(language, fileName: c.fileName) else { return [] }
         if language == .plain, !ProseDetector.isProse(text, language: .plain, fileName: c.fileName) { return [] }
-        // A window of a longer Markdown file that may start inside a fence: its code could read as prose.
-        if language == .markdown, !facts.isWholeDocument, c.textStart > 0, MarkdownRules.structure(text, lines: lines).unclosed != nil { return [] }
-        let masked = ProseMask.masked(text, language: language)
+        // A window of a longer Markdown file without fence/front-matter context from the app: stay safe if a fence is unclosed.
+        if language == .markdown, !facts.isWholeDocument, c.textStart > 0, facts.openFence == nil, facts.frontMatterPrefix == 0,
+           MarkdownRules.structure(text, lines: lines).unclosed != nil { return [] }
+        let masked = ProseMask.masked(text, language: language, openFence: facts.openFence, blankPrefix: facts.frontMatterPrefix)
         let found = hits(masked: masked, settings: settings)
         guard !found.isEmpty else { return [] }
         var counts: [String: Int] = [:]

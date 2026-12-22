@@ -141,11 +141,18 @@ extension RulesHintProvider {
         DataRules.raggedRows,
         MarkdownRules.brokenRelativeLink,
         MarkdownRules.brokenAnchor,
+        MarkdownRules.undefinedReferenceLink,
         MarkdownRules.footnote,
         MarkdownRules.emptyLink,
+        MarkdownRules.raggedTable,
+        MarkdownRules.listMarkers,
         // Writing structure (0.4.0): Markdown's outline and its anchors.
         MarkdownRules.headingSkip,
         MarkdownRules.duplicateHeading,
+        // Offline prose checks (no AI).
+        ProseRules.unmatchedQuote,
+        ProseRules.thenThan,
+        ProseRules.subjectVerb,
         // Left behind, or missing.
         JSRules.debuggerLeftIn,
         ShellRules.missingShebang,
