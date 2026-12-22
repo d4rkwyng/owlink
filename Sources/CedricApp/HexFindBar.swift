@@ -25,109 +25,155 @@ extension EditorWindowController {
         if window?.isKeyWindow == false { window?.makeKeyAndOrderFront(nil) }
         window?.makeFirstResponder(findBar.findField)
         findBar.findField.selectText(nil)
-        runHexFind(step: nil)
+        searchHex(select: true)
     }
 
     func hideHexFindBar() {
-        hexFind?.token?.cancel()
+        hexFind?.stop()
         hexFind = nil
         findBar.isHidden = true
         findBar.showsReplace = false
         if let hex = hexPane?.hex { window?.makeFirstResponder(hex) }
     }
 
-    /// The bar's text or an option changed.
+    /// The bar's text or an option changed: search after a short pause in
+    /// typing, as in a text tab.
     func hexFindChanged() {
-        runHexFind(step: nil)
+        searchHex(after: 0.15, select: true)
     }
 
     /// ⌘G / ⇧⌘G, Return / ⇧Return, the chevrons.
     func hexFindStep(backwards: Bool) {
         if !isFindBarOpen || findBar.findField.stringValue.isEmpty { showFindBar(replace: false); return }
-        runHexFind(step: backwards)
+        guard let state = hexFind else { return }
+        // A press while a search runs waits for it: each press moves once,
+        // and none starts a big file's search over.
+        let current = state.query == findBar.findField.stringValue && state.options == findBar.options
+        state.presses.append(backwards)
+        if current, state.token != nil, state.pause == nil { return }
+        if current, state.results != nil { nextHexStep() } else { searchHex(select: false) }
     }
 
-    /// The file's bytes changed (reload, rename): search again, keep the selection.
+    /// The view shows other bytes now (a reload, a rename): the matches are
+    /// searched for again, the selection stays.
     func hexFindFileChanged() {
-        guard isFindBarOpen else { return }
-        runHexFind(step: nil, select: false)
+        guard let state = hexFind, isFindBarOpen else { return }
+        state.presses = []
+        searchHex(after: 0.15, select: false)
     }
 
-    private func runHexFind(step backwards: Bool?, select: Bool = true) {
+    /// Finds every match, off the main thread. `select`: then the first one
+    /// at or after the selection, unless the user has selected something else meanwhile.
+    private func searchHex(after pause: TimeInterval = 0, select: Bool) {
         guard let pane = hexPane, let state = hexFind else { return }
-        state.token?.cancel()
-        let query = findBar.findField.stringValue
-        guard !query.isEmpty else {
-            state.matches = []
-            state.query = ""
-            findBar.status.stringValue = ""
-            return
-        }
-        let options = findBar.options
-        // Its own reader: HexSource's page cache is for the main thread,
-        // and the view reads through the tab's source while drawing.
-        let url = pane.hex.source.url
+        state.stop()
+        state.results = nil
+        if select { state.presses = [] }
+        let query = findBar.findField.stringValue, options = findBar.options
+        state.query = query
+        state.options = options
+        guard !query.isEmpty else { findBar.status.stringValue = ""; return }
+        let started = pane.hex.viewport.selection
         let token = FindCancelToken()
         state.token = token
-        // Where to step from: the selection as it is now.
-        let sel = pane.hex.viewport.selection
-        let from: Int64 = backwards == true ? (sel?.lowerBound ?? 0) : (sel?.upperBound ?? 0)
-        let cached = state.query == query && state.options == options && state.length == pane.hex.source.length
-        Self.findQueue.async { [weak self] in
-            let result: Result<HexFind.Result, Error>
-            if cached {
-                result = .success(HexFind.Result(matches: [], capped: false))
-            } else if let source = try? HexSource(url: url) {
-                result = Result { try HexFind.find(query, options: options, in: source, isCancelled: { token.isCancelled }) }
-            } else {
-                result = .success(HexFind.Result(matches: [], capped: false))
-            }
-            DispatchQueue.main.async {
+        let start = DispatchWorkItem { [weak self] in
+            guard let self, let state = self.hexFind, state.token === token else { return }
+            state.pause = nil
+            // Its own reader: HexSource's page cache is for the main thread,
+            // and the view reads through the tab's source while drawing.
+            guard let reader = pane.hex.source.reader() else { state.token = nil; self.findBar.status.stringValue = ""; NSSound.beep(); return }
+            FindJob.start(token: token, on: Self.findQueue, work: {
+                try HexFind.find(query, options: options, in: reader, isCancelled: { token.isCancelled })
+            }, deliver: { [weak self] result in
                 MainActor.assumeIsolated {
                     guard let self, let state = self.hexFind, state.token === token, self.hexPane === pane else { return }
                     state.token = nil
-                    if !cached {
-                        switch result {
-                        case .failure(let error):
-                            state.matches = []
-                            state.query = ""
-                            if let f = error as? HexFind.Failure, f == .tooLargeForRegex {
-                                self.findBar.status.stringValue = String(localized: "Regex search is limited to 256 MB in the hex view")
-                            } else {
-                                self.findBar.status.stringValue = String(localized: "Invalid pattern")
-                            }
-                            return
-                        case .success(let found):
-                            state.matches = found.matches
-                            state.capped = found.capped
-                            state.query = query
-                            state.options = options
-                            state.length = pane.hex.source.length
+                    switch result {
+                    case .failure(let error):
+                        self.hexFindFailed(error)
+                    case .success(let found):
+                        state.results = found
+                        let n = found.matches.count
+                        self.findBar.status.stringValue = found.capped ? String(localized: "More than \(n.formatted()) matches")
+                            : n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches")
+                        if select, pane.hex.viewport.selection == started,
+                           let m = HexFind.step(found.matches, from: started?.lowerBound ?? 0, backwards: false) {
+                            pane.hex.select(m)
                         }
-                    }
-                    let n = state.matches.count
-                    self.findBar.status.stringValue = state.capped ? String(localized: "More than \(n.formatted()) matches")
-                        : n == 0 ? String(localized: "0 matches")
-                        : n == 1 ? String(localized: "1 match") : String(localized: "\(n) matches")
-                    guard select else { return }
-                    if let backwards {
-                        if let m = HexFind.step(state.matches, from: from, backwards: backwards) { pane.hex.select(m) } else { NSSound.beep() }
-                    } else if let m = HexFind.step(state.matches, from: sel?.lowerBound ?? 0, backwards: false) {
-                        pane.hex.select(m)
+                        self.nextHexStep()
                     }
                 }
+            })
+        }
+        state.pause = start
+        if pause > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + pause, execute: start) } else { start.perform() }
+    }
+
+    /// The oldest press waiting, from the selection as it is now.
+    private func nextHexStep() {
+        guard let pane = hexPane, let state = hexFind, let found = state.results, !state.presses.isEmpty else { return }
+        let backwards = state.presses.removeFirst()
+        let sel = pane.hex.viewport.selection
+        let from = (backwards ? sel?.lowerBound : sel?.upperBound) ?? 0
+        guard found.capped else {
+            if let m = HexFind.step(found.matches, from: from, backwards: backwards) { pane.hex.select(m) } else { NSSound.beep() }
+            nextHexStep()
+            return
+        }
+        // More matches than the list holds: the next one may need a search.
+        guard let reader = pane.hex.source.reader() else { NSSound.beep(); return }
+        let query = state.query, options = state.options
+        let token = FindCancelToken()
+        state.token = token
+        FindJob.start(token: token, on: Self.findQueue, work: {
+            try HexFind.step(query, options: options, in: reader, found: found, from: from, backwards: backwards, isCancelled: { token.isCancelled })
+        }, deliver: { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self, let state = self.hexFind, state.token === token, self.hexPane === pane else { return }
+                state.token = nil
+                switch result {
+                case .failure(let error):
+                    self.hexFindFailed(error)
+                case .success(let m):
+                    // The user selected something else meanwhile: theirs stays.
+                    guard pane.hex.viewport.selection == sel else { state.presses = []; return }
+                    if let m { pane.hex.select(m) } else { NSSound.beep() }
+                    self.nextHexStep()
+                }
             }
+        })
+    }
+
+    private func hexFindFailed(_ error: Error) {
+        hexFind?.presses = []
+        switch error {
+        case HexFind.Failure.tooLargeForRegex:
+            findBar.status.stringValue = String(localized: "Regex search is limited to 256 MB in the hex view")
+        case HexFind.Failure.invalidPattern:
+            findBar.status.stringValue = String(localized: "Invalid pattern")
+        default:
+            findBar.status.stringValue = FindEngine.message(for: error) ?? ""
         }
     }
 }
 
-/// The hex find bar's last results.
+/// The hex find bar's search and its results.
 @MainActor
 final class HexFindState {
-    var matches: [Range<Int64>] = []
-    var capped = false
+    /// What was searched for last, and what it found (nil: not finished, or it failed).
     var query = ""
     var options = FindOptions()
-    var length: Int64 = -1
+    var results: HexFind.Result?
+    /// The search waiting out a typing pause, then the one running.
+    var pause: DispatchWorkItem?
     var token: FindCancelToken?
+    /// Find Next / Previous presses waiting for a search (true: backwards).
+    var presses: [Bool] = []
+
+    func stop() {
+        pause?.cancel()
+        pause = nil
+        token?.cancel()
+        token = nil
+    }
 }

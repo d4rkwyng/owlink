@@ -501,7 +501,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Insets the status bar's items to the editor column's span in the split.
     /// The column is the editor, or with a split editor both of its panes.
     func alignStatusBar() {
-        let column = editorArea
+        let column = hexPane ?? editorArea
         let f = column.superview === split ? column.frame : split.bounds
         statusBar.setInsets(left: max(0, f.minX), right: max(0, split.bounds.width - f.maxX))
     }
@@ -2691,13 +2691,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         split.adjustSubviews()
         FolderSidebar.keepWidth(in: split)
         let total = split.bounds.width
-        guard total > 0, let i = split.arrangedSubviews.firstIndex(of: editorArea) else { return }
+        let area: NSView = hexPane ?? editorArea
+        guard total > 0, let i = split.arrangedSubviews.firstIndex(of: area) else { return }
         if let width, width.isFinite, width > 0 {
             applyDockedPreviewWidth(width)
         } else {
             // Half the room right of a folder sidebar: the divider right after
             // the editor (the sidebar may sit before it).
-            let left = editorArea.frame.minX
+            let left = area.frame.minX
             split.setPosition(left + (total - left) / 2, ofDividerAt: i)
         }
     }

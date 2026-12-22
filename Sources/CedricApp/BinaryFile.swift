@@ -132,6 +132,11 @@ extension EditorWindowController {
         split.removeArrangedSubview(area)
         area.removeFromSuperview()
         hexPane = pane
+        pane.onFileChange = { [weak self] in self?.hexFindFileChanged() }
+        // The status items follow the hex view as they follow the editor.
+        pane.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(editorColumnMoved(_:)),
+                                               name: NSView.frameDidChangeNotification, object: pane)
         FolderSidebar.keepWidth(in: split)
         DispatchQueue.main.async { [weak self, weak pane] in
             guard let self, let pane, let w = self.window, w.firstResponder === self.textView || w.firstResponder === w else { return }
@@ -143,8 +148,9 @@ extension EditorWindowController {
         guard let pane = hexPane else { return }
         // A find bar searching the hex bytes goes back to searching the text.
         let findWasHex = hexFind != nil
-        if findWasHex { hexFind?.token?.cancel(); hexFind = nil }
+        if findWasHex { hexFind?.stop(); hexFind = nil }
         let at = split.arrangedSubviews.firstIndex(of: pane) ?? split.arrangedSubviews.count
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: pane)
         split.removeArrangedSubview(pane)
         pane.removeFromSuperview()
         hexPane = nil
@@ -226,6 +232,5 @@ extension EditorWindowController {
     func retargetHex() {
         guard let hexPane, let url = doc.fileURL else { return }
         hexPane.retarget(url)
-        if isFindBarOpen, hexFind != nil { hexFindFileChanged() }
     }
 }

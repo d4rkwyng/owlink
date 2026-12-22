@@ -72,11 +72,19 @@ final class HexPane: NSView {
         hex.fileRenamed()
         hex.needsDisplay = true
         sync()
+        onFileChange?()
     }
+
+    /// The view shows other bytes, or may (a reload, a rename): an open find bar searches again.
+    var onFileChange: (() -> Void)?
 
     /// The file changed on disk: the new bytes, the same place.
     @discardableResult
-    func reload() -> DiskStamp? { hex.reload() }
+    func reload() -> DiskStamp? {
+        guard let stamp = hex.reload() else { return nil }
+        onFileChange?()
+        return stamp
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

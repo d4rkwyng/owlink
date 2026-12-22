@@ -24,7 +24,28 @@ public final class HexSource: @unchecked Sendable {
         (fd, length) = try Self.openRegular(url)
     }
 
+    private init(url: URL, fd: Int32, length: Int64) {
+        self.url = url
+        self.fd = fd
+        self.length = length
+    }
+
     deinit { close(fd) }
+
+    /// A second reader of the file this one has open, for another thread
+    /// (Find): the same bytes the view shows, whatever is at the path by now.
+    /// Its own descriptor and page cache; nil when out of descriptors.
+    public func reader() -> HexSource? {
+        let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+        return copy >= 0 ? HexSource(url: url, fd: copy, length: length) : nil
+    }
+
+    /// The whole file as Latin-1, one UTF-16 unit for each byte (a regex search).
+    func latin1String() -> NSString? {
+        bytes(offset: 0, count: Int(length)).withUnsafeBytes {
+            NSString(bytes: $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, length: $0.count, encoding: String.Encoding.isoLatin1.rawValue)
+        }
+    }
 
     private static func openRegular(_ url: URL) throws -> (Int32, Int64) {
         let (fd, st) = try openStat(url)

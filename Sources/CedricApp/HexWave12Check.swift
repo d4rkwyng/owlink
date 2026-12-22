@@ -105,6 +105,40 @@ extension DevChecks {
                 tab?.findBar.onChange?()
             },
             until("text not in the file: 0 matches") { tab?.findBar.status.stringValue == "0 matches" },
+            // The file changes on disk, same length: the matches are the new bytes'.
+            sync {
+                guard let t = tab else { return }
+                t.findBar.findField.stringValue = "hello"
+                t.findBar.onChange?()
+            },
+            until("2 matches again") { tab?.findBar.status.stringValue == "2 matches" },
+            sync {
+                guard let t = tab, let url = t.doc.fileURL else { return }
+                var changed = original
+                changed.replaceSubrange(14..<19, with: Array("HOWDY".utf8))
+                do { try changed.write(to: url) } catch { expect(false, "rewrite", "\(error)") }
+                t.hexPane?.reload()
+            },
+            until("a reload searches the new bytes: 1 match") { tab?.findBar.status.stringValue == "1 match" },
+            sync {
+                guard let t = tab, let pane = t.hexPane else { return }
+                pane.hex.select(0..<1)
+                t.find(backwards: false)
+                t.find(backwards: false)
+            },
+            until("Find Next goes to the one match left") { tab?.hexPane?.hex.viewport.selection == 3..<8 },
+            sync {
+                guard let t = tab else { return }
+                // Split Editor has no text to split here; a split asked for anyway stays out of the way.
+                let panes = t.split.arrangedSubviews
+                t.toggleSplit()
+                expect(!t.isSplit, "Split Editor does nothing in a hex tab")
+                t.splitPanes(focusSecond: false)
+                expect(t.split.arrangedSubviews == panes, "a restored split doesn't show the empty editor beside the hex view",
+                       "\(t.split.arrangedSubviews.map { Swift.type(of: $0) })")
+                t.unsplit()
+                expect(t.split.arrangedSubviews == panes, "…nor does unsplitting it")
+            },
             sync {
                 guard let t = tab else { return }
                 t.findBar.onClose?()
