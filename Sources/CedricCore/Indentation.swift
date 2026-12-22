@@ -104,6 +104,10 @@ extension LineOperations {
         var out = ""
         var removedFirst = 0
         var total = 0
+        // Where each line starts in the block, and how much it loses: the selection's
+        // end moves left only by what was removed before it (astra-79).
+        var drops: [(start: Int, drop: Int)] = []
+        var lineStart = 0
         for (k, line) in lines.enumerated() {
             var drop = 0
             let units = Array(line.content.utf16)
@@ -116,6 +120,8 @@ extension LineOperations {
             }
             if k == 0 { removedFirst = drop }
             total += drop
+            drops.append((lineStart, drop))
+            lineStart += (line.content as NSString).length + (line.newline as NSString).length
             out += String(decoding: units[drop...], as: UTF16.self) + line.newline
         }
         guard total > 0 else { return nil }
@@ -127,7 +133,19 @@ extension LineOperations {
         if sel.length == 0 {
             selection = NSRange(location: start, length: 0)
         } else {
-            let end = NSMaxRange(sel) >= NSMaxRange(block) ? block.location + newLength : max(start, NSMaxRange(sel) - total)
+            let selEnd = NSMaxRange(sel)
+            let end: Int
+            if selEnd >= NSMaxRange(block) {
+                end = block.location + newLength
+            } else {
+                // Removed before the end: each earlier line's drop, and on the end's own
+                // line the part of its indentation before the end (an end inside the
+                // removed indentation lands at that line's start).
+                let rel = selEnd - block.location
+                var removedBefore = 0
+                for d in drops where d.start < rel { removedBefore += min(d.drop, rel - d.start) }
+                end = max(start, selEnd - removedBefore)
+            }
             selection = NSRange(location: start, length: max(0, end - start))
         }
         return TextEdit(range: block, replacement: out, selection: selection)

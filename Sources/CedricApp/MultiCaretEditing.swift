@@ -258,10 +258,15 @@ extension EditorTextView {
         }
         let ns = self.string as NSString
         var paired: Set<Int> = []
+        // Python clause realigns (":" typed after else/elif/except/finally), by caret: an edit
+        // from the line start. Two carets on one such line each rewrote from the line start,
+        // and the second copy landed after the first (astra-76): there the leftmost of them rewrites the line and the others
+        // only add their ":".
+        var clause: [Int: TextEdit] = [:]
         let edits: [MultiCaret.Edit] = carets.enumerated().map { i, c in
             let r = c.range
             if s.utf16.count == 1, let u = s.utf16.first {
-                if language == .python, s == ":", let e = pythonClauseEdit(r) { return relative(e) }
+                if language == .python, s == ":", let e = pythonClauseEdit(r) { clause[i] = e; return relative(e) }
                 if pairingOn, let e = AutoEdit.typingEdit(u, in: ns, selection: r, language: language,
                                                          afterIsAutoClosed: autoClosers.contains(NSMaxRange(r))) {
                     if e.replacement.utf16.count == 2 { paired.insert(i) }
@@ -270,7 +275,18 @@ extension EditorTextView {
             }
             return MultiCaret.Edit(replacing: r, with: s)
         }
-        applyMulti(edits, primary: multiPrimary, actionName: String(localized: "Typing")) { sel in
+        var edits2 = edits
+        if !clause.isEmpty {
+            var byLine: [Int: [Int]] = [:]
+            for (i, e) in clause { byLine[e.range.location, default: []].append(i) }
+            for (_, group) in byLine where group.count > 1 {
+                // The leftmost clause caret keeps its rewrite (from the line start to itself);
+                // the other clause carets on the line, to its right, only add their ":".
+                let keeper = group.min { carets[$0].range.location < carets[$1].range.location }!
+                for i in group where i != keeper { edits2[i] = MultiCaret.Edit(replacing: carets[i].range, with: ":") }
+            }
+        }
+        applyMulti(edits2, primary: multiPrimary, actionName: String(localized: "Typing")) { sel in
             for i in paired { self.autoClosers.append(sel[i].location) }
             if self.autoClosers.count > 64 { self.autoClosers.removeFirst(self.autoClosers.count - 64) }
         }

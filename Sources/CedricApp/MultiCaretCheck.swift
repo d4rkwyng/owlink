@@ -122,6 +122,11 @@ extension DevChecks {
         let up = String(UnicodeScalar(UInt16(NSUpArrowFunctionKey))!)
         let down = String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)
         func line(_ i: Int) -> Int { tab.lineIndex.starts[i] }
+        func put2(_ tv: EditorTextView, _ text: String, caret: Int) {
+            tv.setSelectedRange(NSRange(location: 0, length: (tv.string as NSString).length))
+            tv.insertText(text, replacementRange: tv.selectedRange())
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+        }
         func put(_ text: String, caret: Int) {
             tv.setSelectedRange(NSRange(location: 0, length: (tv.string as NSString).length))
             tv.insertText(text, replacementRange: tv.selectedRange())
@@ -419,6 +424,28 @@ extension DevChecks {
             },
         ]
         steps += steps4
+        let py = app.open(write("multicaret.py", "if x:\n    pass\n"))!
+        sized(py)
+        let stepsPy: [Step] = [
+            sync {
+                // astra-76: two carets on one Python clause line type ":".
+                focus(py)
+                let ptv = py.textView
+                escape()
+                put2(ptv, "if x:\n        else  \n", caret: 18)
+                expect(ptv.language == .python, "multicaret.py is Python", "\(ptv.language)")
+                drag(ptv, from: caretPoint(ptv, 19), to: caretPoint(ptv, 19), mods: [.command])
+                expect(ptv.multiCarets?.count == 2, "two carets on the else line", ranges(ptv).description)
+                type(":")
+            },
+            sync {
+                expect(py.text == "if x:\nelse: : \n", "astra-76: ':' at two carets on a Python clause line keeps the line start once",
+                       py.text.debugDescription)
+                escape()
+                py.doc.markSaved()
+            },
+        ]
+        steps += stepsPy
         run(steps)
     }
 }

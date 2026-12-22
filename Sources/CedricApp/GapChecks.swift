@@ -141,9 +141,26 @@ extension DevChecks {
                 key("z", [.command])
             },
             sync {
+                // The undo above took the typed tab back: type one again, so Convert has tabs to convert.
+                sel(11)
+                key("\t")
+                expect(tab.text.hasPrefix("func f() {\n\t    a()"), "a tab typed again before Convert", tab.text.debugDescription)
+            },
+            sync {
                 choose(#selector(AppDelegate.convertIndentationToSpacesMenu(_:)))
-                expect(tab.text == "func f() {\n    a()\n    b()\n}\n", "Convert to Spaces keeps the columns", tab.text)
+                expect(tab.text == "func f() {\n      a()\n    b()\n}\n", "Convert to Spaces keeps the columns", tab.text.debugDescription)
                 expect(tab.indentation == Indentation(usesTabs: false, width: 2), "and indents with spaces from then on")
+            },
+            sync {
+                // astra-78: undoing Convert Indentation puts back how Tab indents.
+                key("z", [.command])
+                expect(tab.text.hasPrefix("func f() {\n\t    a()"), "astra-78: ⌘Z after Convert to Spaces brings the tabs back", tab.text.debugDescription + " undo=" + (tab.textView.undoManager?.undoActionName ?? "-"))
+                expect(tab.indentation == Indentation(usesTabs: true, width: 2), "astra-78: …and the tab indents with tabs again", "\(tab.indentation)")
+                sel(11)
+                key("\t")
+                expect(tab.text.hasPrefix("func f() {\n\t\t    a()"), "astra-78: Tab types a tab after the undo", tab.text.debugDescription)
+                key("z", [.command])
+                choose(#selector(AppDelegate.convertIndentationToSpacesMenu(_:)))
             },
             sync {
                 // A tab-indented file: Tab inserts a tab; Return after "{" indents with a tab.
