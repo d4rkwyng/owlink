@@ -200,6 +200,48 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         // configuration never adds one.)
     }
 
+    /// astra-357: iOS Print / Export as PDF load a bare-name vault image
+    /// that lives outside the note's folder, as the live preview does.
+    func testPDFExportLoadsBareNameVaultImages() async throws {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent("pdf-vault-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: temp) }
+        let root = temp.appendingPathComponent("vault", isDirectory: true)
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        let images = root.appendingPathComponent("Images", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: images, withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
+        let image = images.appendingPathComponent("logo.png")
+        try Self.pngData().write(to: image)
+
+        let html = await render("![](logo.png)", folder: folder)
+        XCTAssertTrue(html.contains("logo.png"), html)
+        var probed: [PreviewFiles] = []
+        MarkdownExportIOS.probeFiles = { probed.append($0) }
+        defer { MarkdownExportIOS.probeFiles = nil }
+        let result = await withCheckedContinuation { continuation in
+            MarkdownExportIOS.makePagedPDF(html: html, folder: folder, openedRoot: root, vaultRoot: root) { result in
+                continuation.resume(returning: result)
+            }
+        }
+        _ = try result.get()
+        let files = try XCTUnwrap(probed.first)
+        XCTAssertNotNil(files.vault, "the export file handler needs the vault to find bare-name images")
+        let page = try XCTUnwrap(PreviewFolder.pageURL(for: folder))
+        let bare = try XCTUnwrap(URL(string: "logo.png", relativeTo: page)?.absoluteURL)
+        XCTAssertEqual(files.file(for: bare)?.standardizedFileURL.path, image.standardizedFileURL.path)
+    }
+
+    /// A 4×4 red PNG.
+    private static func pngData() -> Data {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4))
+        return renderer.pngData { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+    }
+
     private func restore(_ key: String, _ value: Any?) {
         if let value { AppSettings.defaults.set(value, forKey: key) }
         else { AppSettings.defaults.removeObject(forKey: key) }

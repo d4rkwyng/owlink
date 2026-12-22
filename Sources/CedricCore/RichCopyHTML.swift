@@ -322,6 +322,12 @@ public enum RichCopyHTML {
             }
         }
 
+        /// A letter, digit or `=` right after a named reference.
+        static func continuesAttributeReference(_ rest: Substring) -> Bool {
+            guard let c = rest.utf8.first else { return false }
+            return c == 0x3D || isAlnum(c)
+        }
+
         /// A value's character references, for what the tokenizer would see:
         /// numeric ones and the few named ones that matter in a URL. The
         /// result is validated and re-escaped as it stands, so a reference
@@ -339,7 +345,11 @@ public enum RichCopyHTML {
                     let v = t.hasPrefix("x") || t.hasPrefix("X") ? UInt32(t.dropFirst(), radix: 16) : UInt32(t)
                     if let v, let u = Unicode.Scalar(v), v != 0 { out.unicodeScalars.append(u) }
                     rest = rest[m.range.upperBound...]
-                } else if let m = rest.prefixMatch(of: #/&(amp|lt|gt|quot|apos|colon|tab|newline|nbsp|sol|bsol|lpar|rpar|period|comma|semi|equals|num|percnt|quest|excl);?/#) {
+                } else if let m = rest.prefixMatch(of: #/&(amp|lt|gt|quot|apos|colon|tab|newline|nbsp|sol|bsol|lpar|rpar|period|comma|semi|equals|num|percnt|quest|excl);?/#),
+                          // As HTML's tokenizer reads an attribute value: a named
+                          // reference without its `;` stays text when a letter,
+                          // digit or `=` follows (`?q=1&tab=2`, richcopy-href-01).
+                          m.0.hasSuffix(";") || !Self.continuesAttributeReference(rest[m.range.upperBound...]) {
                     let table: [String: String] = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "colon": ":", "tab": "\t",
                                                    "newline": "\n", "nbsp": "\u{A0}", "sol": "/", "bsol": "\\", "lpar": "(", "rpar": ")",
                                                    "period": ".", "comma": ",", "semi": ";", "equals": "=", "num": "#", "percnt": "%",

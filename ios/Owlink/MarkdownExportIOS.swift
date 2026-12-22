@@ -120,6 +120,10 @@ enum MarkdownExportIOS {
     /// the checks only).
     static var probeConfiguration: ((WKWebViewConfiguration) -> Void)?
 
+    /// Called with each export job's file handler as it starts (for the
+    /// checks only), so a test can ask what the export can load.
+    static var probeFiles: ((PreviewFiles) -> Void)?
+
     /// The page's links into the app (`cedric-doc:`, as WebKit resolves a
     /// relative link against the page's base) made relative to `folder`,
     /// keeping a heading `#fragment`. On iOS the share sheet's destination
@@ -164,6 +168,10 @@ private final class MarkdownPDFJob: NSObject, WKNavigationDelegate {
         files.folder = folder
         files.openedRoot = openedRoot
         files.vaultRoot = vaultRoot
+        // Bare-name vault images (`![[pic.png]]`, `![](pic.png)` found
+        // elsewhere in the vault) resolve only through the vault object,
+        // as in the live preview (astra-357).
+        if let folder { files.vault = PreviewController.vault(for: folder, granted: openedRoot) }
     }
 
     static func start(
@@ -176,6 +184,7 @@ private final class MarkdownPDFJob: NSObject, WKNavigationDelegate {
         let job = MarkdownPDFJob(folder: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, completion: completion)
         running.append(job)
         MarkdownExportIOS.probeConfiguration?(job.webView.configuration)
+        MarkdownExportIOS.probeFiles?(job.files)
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak job] in
             job?.finish(.failure(ExportError.timedOut))
         }
