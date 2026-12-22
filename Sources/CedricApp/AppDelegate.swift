@@ -1808,6 +1808,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleGrammar(_ sender: Any?) { Settings.shared.checkGrammar.toggle() }
     @objc func toggleOwl(_ sender: Any?) { Settings.shared.showOwl.toggle() }
     @objc func askCedricMenu(_ sender: Any?) { currentTab?.openAskCedric() }
+    // Keyboard routes to the owl and his hint bubble (astra-717, astra-718, astra-863, astra-864).
+    @objc func showOwlOptionsMenu(_ sender: Any?) { currentTab?.owl?.togglePopoverFromMenu() }
+    @objc func toggleOwlQuietMenu(_ sender: Any?) { currentTab?.owl?.toggleQuietFromMenu() }
+    @objc func showOwlHintMenu(_ sender: Any?) { currentTab?.owl?.showLastHintFromMenu() }
+    @objc func fixOwlHintMenu(_ sender: Any?) { currentTab?.owl?.fixHintFromMenu() }
+    @objc func dismissOwlHintMenu(_ sender: Any?) { currentTab?.owl?.dismissHintFromMenu() }
     @objc func explainSelectionMenu(_ sender: Any?) { currentTab?.inlineAssist(.explain) }
     @objc func rewriteSelectionMenu(_ sender: Any?) { currentTab?.inlineAssist(.rewrite) }
     @objc func checkGrammarWithAIMenu(_ sender: Any?) { currentTab?.checkGrammarWithAI() }
@@ -1870,6 +1876,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Plain Text and Markdown only, with grammar on, not in large mode.
         case #selector(fixGrammarMenu(_:)): return tab?.grammar.mayCheck == true
         case #selector(toggleGrammar(_:)): item.state = s.checkGrammar ? .on : .off
+        case #selector(showOwlOptionsMenu(_:)), #selector(toggleOwlQuietMenu(_:)):
+            if item.action == #selector(toggleOwlQuietMenu(_:)) {
+                item.title = OwlHub.shared.coordinator.isQuiet ? String(localized: "Resume Hints") : String(localized: "Quiet for 1 Hour")
+            }
+            return tab?.owl != nil
+        case #selector(showOwlHintMenu(_:)): return tab?.owl?.canShowLastHint == true
+        case #selector(fixOwlHintMenu(_:)): return tab?.owl?.canFixHint == true
+        case #selector(dismissOwlHintMenu(_:)): return tab?.owl?.canDismissHint == true
         case #selector(toggleOwl(_:)): setShowHide(item, shown: s.showOwl, show: String(localized: "Show Cedric"), hide: String(localized: "Hide Cedric"))
         // On for every tab; shown for the file types that have a set.
         case #selector(toggleContextBarMenu(_:)):

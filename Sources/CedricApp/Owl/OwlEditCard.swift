@@ -16,7 +16,7 @@ final class OwlEditCard: NSStackView {
     let badgeLabel = NSTextField(labelWithString: OwlProposalWording.badge)
     let reasonLabel = NSTextField(wrappingLabelWithString: "")
     let warningLabel = NSTextField(labelWithString: "")
-    let diffView = NSTextView()
+    let diffView = OwlCardDiffView()
     let staleLabel = NSTextField(wrappingLabelWithString: "")
     /// The edit validation's warnings (OwlEditCheck); hidden when there are none.
     let checkLabel = NSTextField(wrappingLabelWithString: "")
@@ -110,7 +110,7 @@ final class OwlEditCard: NSStackView {
         diffHeight = scroll.heightAnchor.constraint(equalToConstant: collapsedHeight)
         diffHeight.isActive = true
 
-        showAllButton = NSButton(title: String(localized: "Show all"), target: self, action: #selector(showAll(_:)))
+        showAllButton = OwlCardButton(title: String(localized: "Show all"), target: self, action: #selector(showAll(_:)))
         showAllButton.bezelStyle = .inline
         showAllButton.controlSize = .small
         showAllButton.font = .systemFont(ofSize: 11)
@@ -127,7 +127,7 @@ final class OwlEditCard: NSStackView {
         checkLabel.isHidden = p.check.warningText == nil
 
         func small(_ title: String, _ action: Selector) -> NSButton {
-            let b = NSButton(title: title, target: target, action: action)
+            let b = OwlCardButton(title: title, target: target, action: action)
             b.controlSize = .small
             b.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             b.bezelStyle = .rounded
@@ -323,4 +323,19 @@ final class OwlEditCard: NSStackView {
     }
 
     var isReady: Bool { if case .ready = state { return true }; return false }
+}
+
+/// Ask Cedric's card buttons take keyboard focus even with Full Keyboard
+/// Access off (astra-807), so Tab and Shift-Tab can reach Show all, Apply
+/// and Skip. Space presses the focused one.
+final class OwlCardButton: NSButton {
+    override var canBecomeKeyView: Bool { !isHiddenOrHasHiddenAncestor && isEnabled }
+}
+
+/// A card's before/after text: selectable, so it can take focus, but it
+/// never keeps Tab or Shift-Tab (astra-807): they move to the next or
+/// previous control, the card's own buttons.
+final class OwlCardDiffView: NSTextView {
+    override func insertTab(_ sender: Any?) { window?.selectNextKeyView(sender) }
+    override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
 }

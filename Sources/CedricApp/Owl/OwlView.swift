@@ -138,6 +138,9 @@ final class OwlView: NSView, NSViewToolTipOwner {
     override init(frame: NSRect) {
         super.init(frame: frame)
         addToolTip(bounds, owner: self, userData: nil)
+        // In the accessibility tree (astra-863): a plain NSView isn't an
+        // element unless it says so, so VoiceOver never found the owl.
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(String(localized: "Cedric the owl"))
         current = OwlArt.poses[.idle]
@@ -395,4 +398,33 @@ final class OwlView: NSView, NSViewToolTipOwner {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: Keyboard and VoiceOver (astra-717, astra-863)
+
+    /// VoiceOver's press (VO-Space) does what a click does: opens his popover.
+    override func accessibilityPerformPress() -> Bool {
+        guard let onClick else { return false }
+        onClick()
+        return true
+    }
+
+    /// With Full Keyboard Access the owl joins the key view loop; a click
+    /// never takes the keyboard from the editor.
+    override var acceptsFirstResponder: Bool { onClick != nil && NSApp.isFullKeyboardAccessEnabled }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill() }
+
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+    /// Space or Return on the focused owl presses it.
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.shift, .function, .numericPad])
+        if mods.isEmpty, let onClick, event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
+            onClick()
+            return
+        }
+        super.keyDown(with: event)
+    }
 }

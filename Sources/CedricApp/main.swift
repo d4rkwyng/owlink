@@ -87,6 +87,12 @@ func cedricMenu() -> NSMenuItem {
         item(String(localized: "Check Script for Risks…"), #selector(AppDelegate.scriptSafetyMenu(_:))),
         .separator(),
         item(String(localized: "Show Cedric"), #selector(AppDelegate.toggleOwl(_:))),
+        item(String(localized: "Cedric’s Options"), #selector(AppDelegate.showOwlOptionsMenu(_:))),
+        item(String(localized: "Quiet for 1 Hour"), #selector(AppDelegate.toggleOwlQuietMenu(_:)), "u", [.command, .option]),
+        .separator(),
+        item(String(localized: "Show Hint"), #selector(AppDelegate.showOwlHintMenu(_:)), "j", [.command, .option]),
+        item(String(localized: "Fix Hint"), #selector(AppDelegate.fixOwlHintMenu(_:)), "k", [.command, .option]),
+        item(String(localized: "Dismiss Hint"), #selector(AppDelegate.dismissOwlHintMenu(_:)), "j", [.command, .option, .shift]),
         submenu(String(localized: "Cedric’s Hints"), OwlHintSource.allCases.map {
             item($0 == .rules ? String(localized: "Rules") : String(localized: "Rules + AI"),
                  #selector(AppDelegate.pickOwlHintSource(_:)), represented: $0.rawValue)
