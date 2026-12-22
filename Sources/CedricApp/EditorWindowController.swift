@@ -202,6 +202,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     private(set) lazy var spelling = EditorSpelling(tab: self)
     /// Fix Typos… while its panel is open (SpellStepPanel.swift).
     var spellStep: SpellStepController?
+    var checkDocumentPanel: CheckDocumentController?
     /// Grammar in prose (Grammar.swift), and Fix Grammar… while its panel is open.
     private(set) lazy var grammar: EditorGrammar = {
         let g = EditorGrammar(tab: self)
@@ -1996,6 +1997,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         commitDailyWords()
         editing.stop()
         spellStep?.closeWithTab()
+        checkDocumentPanel?.panel.close()
         grammar.stop()
         grammarStep?.closeWithTab()
         OwlHub.shared.closed(self)
