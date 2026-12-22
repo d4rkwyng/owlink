@@ -40,7 +40,8 @@ extension AppDelegate: NSMenuDelegate {
     static let recentMenuTitle = String(localized: "Open Recent")
 
     /// The recent-documents list (NSDocumentController's: the same list
-    /// the Dock menu and Finder show), files that still exist.
+    /// the Dock menu and Finder show), files that still exist. Stats each
+    /// file, so it stays off the save path (astra-190).
     var recentURLs: [URL] {
         NSDocumentController.shared.recentDocumentURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
@@ -75,17 +76,35 @@ extension AppDelegate: NSMenuDelegate {
 
     /// Rebuilt whenever the list changes (and before the menu opens), so
     /// the ⌥⌘1…⌥⌘9 key equivalents always match the list.
+    ///
+    /// Every save notes its file here, and checking that each recent file
+    /// still exists (and fetching its icon) waits on the volume it is on:
+    /// a stalled network share in the list froze the save of an unrelated
+    /// local file (astra-190). So the main thread only reads the list and
+    /// fills the menu from what the last check found; the checks and icons
+    /// run on a background queue, and the menu is filled again when they finish.
     func rebuildRecentMenu() {
         guard let menu = recentMenu else { return }
         menu.delegate = self
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        fillRecentMenu(menu, urls: urls.filter { RecentMenuLookups.shared.missing[$0.path] != true })
+        RecentMenuLookups.shared.look(up: urls) { [weak self] in self?.applyRecentLookups(urls) }
+    }
+
+    /// The background check of the list finished: fill the menu again if the
+    /// list is still that one.
+    private func applyRecentLookups(_ urls: [URL]) {
+        guard let menu = recentMenu, NSDocumentController.shared.recentDocumentURLs == urls else { return }
+        fillRecentMenu(menu, urls: urls.filter { RecentMenuLookups.shared.missing[$0.path] != true })
+    }
+
+    private func fillRecentMenu(_ menu: NSMenu, urls: [URL]) {
         menu.removeAllItems()
-        let urls = recentURLs
         for (i, url) in urls.enumerated() {
             let it = item(url.lastPathComponent, #selector(openRecentItem(_:)), i < 9 ? "\(i + 1)" : "", [.command, .option],
                           represented: url)
             it.toolTip = url.path
-            it.image = NSWorkspace.shared.icon(forFile: url.path)
-            it.image?.size = NSSize(width: 16, height: 16)
+            it.image = RecentMenuLookups.shared.icons[url.path]
             menu.addItem(it)
         }
         if !urls.isEmpty { menu.addItem(.separator()) }
@@ -578,5 +597,54 @@ extension EditorWindowController {
         split.setHoldingPriority(.init(260), forSubviewAt: 0)
         let w = split.bounds.width
         if w > 0 { split.setPosition(min(width, w * 0.5), ofDividerAt: 0) }
+    }
+}
+
+/// What the Open Recent menu learned about its files off the main thread
+/// (astra-190): which are gone, and their icons. A lookup stuck on a
+/// stalled volume holds only this queue.
+@MainActor
+final class RecentMenuLookups {
+    static let shared = RecentMenuLookups()
+    private(set) var missing: [String: Bool] = [:]
+    private(set) var icons: [String: NSImage] = [:]
+    private let queue = DispatchQueue(label: "owlink.recent-menu", qos: .utility)
+    private var running = false
+    private var pending: ([URL], @MainActor () -> Void)?
+
+    func look(up urls: [URL], done: @escaping @MainActor () -> Void) {
+        if running {
+            // One more pass after this one, with the newest list.
+            pending = (urls, done)
+            return
+        }
+        running = true
+        let paths = urls.map(\.path)
+        queue.async {
+            var missing: [String: Bool] = [:]
+            var icons: [String: NSImage] = [:]
+            for path in paths {
+                let exists = FileManager.default.fileExists(atPath: path)
+                missing[path] = !exists
+                if exists {
+                    let icon = NSWorkspace.shared.icon(forFile: path)
+                    icon.size = NSSize(width: 16, height: 16)
+                    icons[path] = icon
+                }
+            }
+            let found = missing, foundIcons = icons
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.missing = found
+                    self.icons = foundIcons
+                    self.running = false
+                    done()
+                    if let (nextURLs, next) = self.pending {
+                        self.pending = nil
+                        self.look(up: nextURLs, done: next)
+                    }
+                }
+            }
+        }
     }
 }

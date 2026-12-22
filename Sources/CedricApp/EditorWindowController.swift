@@ -1801,14 +1801,76 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             return
         }
         let sels = panes.map { $0.textView.selectedRange() }
+        let tops = panes.map { topLine(in: $0) }
+        let folds = sessionFolds
+        let marksBefore = editing.bookmarks
+        // Undo history survives the reload (opus-07): the new text goes in
+        // as one undoable edit, as the owl's Reload does, so ⌘Z brings back
+        // the text before (and the edits before that). Only when that edit
+        // is refused does the old whole replacement run, which clears undo.
+        let formatBefore = doc.format
+        let replaced = replaceCleanTextKeepingUndo(with: d.text)
         doc.apply(d)
+        if replaced { registerFormatSnapshotUndo(restoring: formatBefore, redoing: doc.format) }
         doc.noteDisk(newMod)
-        setText(d.text, prepared: prepared)
+        if !replaced { setText(d.text, prepared: prepared) }
         doc.markSaved()
         let len = (textView.string as NSString).length
-        for (pane, sel) in zip(panes, sels) { pane.textView.setSelectedRange(NSRange(location: min(sel.location, len), length: 0)) }
+        for (pane, sel) in zip(panes, sels) {
+            let loc = min(sel.location, len)
+            pane.textView.setSelectedRange(NSRange(location: loc, length: min(sel.length, len - loc)))
+        }
+        if replaced {
+            if !marksBefore.isEmpty, editing.bookmarks.isEmpty {
+                editing.bookmarks = marksBefore
+                editing.bookmarks.clamp(lineCount: lineIndex.lineCount)
+                setGuttersNeedDisplay()
+            }
+            if let folds {
+                // largeModeReplacingAll keeps largePending set until the next
+                // turn, and folding is off while it is: fold again after it.
+                DispatchQueue.main.async { [weak self] in self?.refoldAfterReload(folds) }
+            }
+            for (pane, top) in zip(panes, tops) where top > 0 { scrollToLine(top, in: pane) }
+            armDailyBaseline()
+        }
         resetPreviewTrust()
         if previewVisible { renderPreview() }
+    }
+
+    /// A clean tab's automatic reload as one undoable edit (opus-07).
+    /// False when the edit was refused; the caller then replaces the text
+    /// whole (setText).
+    private func replaceCleanTextKeepingUndo(with text: String) -> Bool {
+        guard let storage = textView.textStorage else { return false }
+        spellStep?.closeWithTab()
+        doc.detectedIndentation = nil
+        let all = NSRange(location: 0, length: storage.length)
+        textView.breakUndoCoalescing()
+        let replaced = replacingFromDisk { () -> Bool in
+            guard textView.shouldChangeText(in: all, replacementString: text) else { return false }
+            largeModeReplacingAll {
+                storage.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: baseAttributes()))
+                textView.didChangeText()
+            }
+            textView.undoManager?.setActionName(String(localized: "Reload"))
+            return true
+        }
+        guard replaced else { return false }
+        textView.breakUndoCoalescing()
+        // The whole buffer was replaced, as setText does: pending Cedric cards were for the old text.
+        doc.noteBufferReplacement()
+        owlChat?.documentBufferReplaced()
+        return true
+    }
+
+    /// Folds a clean tab had before an automatic reload, folded again
+    /// where their header lines still start a region (opus-07).
+    private func refoldAfterReload(_ headers: [Int]) {
+        guard let scanner = foldScanner() else { return }
+        let regions = headers.filter { $0 >= 0 && $0 < lineIndex.lineCount }.compactMap { scanner.region(at: $0) }
+        guard !regions.isEmpty else { return }
+        makeFolding().fold(regions)
     }
 
     /// The owl's "Reload?": replaces the text with the file on disk as one
