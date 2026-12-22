@@ -239,6 +239,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// The hex view that stands in for the editor while a binary file is
     /// held (HexView.swift); nil otherwise.
     var hexPane: HexPane?
+    /// The hex find bar's results while it is open (HexFindBar.swift).
+    var hexFind: HexFindState?
     /// The file can't be written (ReadOnlyFile.swift): permissions, locked,
     /// or a read-only volume; nil when it can (or the tab has no file).
     var fileReadOnly: FileWriteAccess.Blocked?
@@ -401,7 +403,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         OpenSignpost.interval("write access") { recheckWriteAccess() }
         AfterFirstFrame.run { [weak self] in OpenSignpost.interval("git tab shown") { self?.gitTabShown() } }
         // Not on the launch path: one descriptor per open file (FileWatch.swift).
-        doc.onFileURLChange = { [weak self] in self?.enforceFollowRule(); self?.syncFileWatch() }
+        doc.onFileURLChange = { [weak self] in self?.enforceFollowRule(); self?.syncFileWatch(); self?.retargetHex() }
         AfterFirstFrame.run { [weak self] in self?.syncFileWatch() }
         // The visible text's misspellings as soon as the first frame is up
         // (AppKit's own first pass comes about 1 s after layout).
@@ -2258,6 +2260,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     // MARK: Find
 
     func showFindBar(replace: Bool) {
+        if findsInHex { showHexFindBar(); return }
         findBar.isHidden = false
         findBar.showsReplace = replace
         let sel = textView.selectedRange()
@@ -2273,6 +2276,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     func hideFindBar() {
+        if hexFind != nil { hideHexFindBar(); return }
         cancelFind()
         findBar.isHidden = true
         window?.makeFirstResponder(textView)
@@ -2341,7 +2345,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     /// The bar's text or an option changed: search again after a short pause
     /// in typing, so a pattern is not run for every keystroke.
-    private func findChanged() {
+    func findChanged() {
+        if hexFind != nil { hexFindChanged(); return }
         _ = refreshReplaceState()
         // The origin is taken now, at the keystroke, not after the pause:
         // a click or a key in the text meanwhile means no selection.
@@ -2444,6 +2449,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     func find(backwards: Bool) {
+        if findsInHex { hexFindStep(backwards: backwards); return }
         if findBar.isHidden || findBar.findField.stringValue.isEmpty { showFindBar(replace: false); return }
         if findStepper.press(backwards: backwards) == .start {
             cancelSearchJobs()

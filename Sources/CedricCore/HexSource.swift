@@ -13,7 +13,7 @@ public final class HexSource: @unchecked Sendable {
     public static let maxCopyBytes = 16 * 1024 * 1024
     static let pageSize = 64 * 1024
 
-    public let url: URL
+    public private(set) var url: URL
     private var fd: Int32
     public private(set) var length: Int64
     private var pageStart: Int64 = -1
@@ -52,6 +52,35 @@ public final class HexSource: @unchecked Sendable {
         pageStart = -1
         page = []
         return DiskStamp(st)
+    }
+
+    /// The file was renamed or moved (the folder sidebar): read it at its
+    /// new path from now on (astra-375). The descriptor follows the file, so
+    /// while it still names the same file it is kept, with its cached page;
+    /// otherwise (another file is at the new path, or the old descriptor no
+    /// longer names a file there) the new path is opened and the cache
+    /// dropped. Returns the new length, or nil when the new path can't be
+    /// opened: then the old descriptor and URL stay.
+    @discardableResult
+    public func retarget(_ newURL: URL) -> Int64? {
+        if newURL.standardizedFileURL == url.standardizedFileURL { return length }
+        var opened = stat()
+        let sameFile = fstat(fd, &opened) == 0 && {
+            var named = stat()
+            return stat(newURL.path, &named) == 0 && named.st_dev == opened.st_dev && named.st_ino == opened.st_ino
+        }()
+        if sameFile {
+            url = newURL
+            return length
+        }
+        guard let (new, st) = try? Self.openStat(newURL) else { return nil }
+        close(fd)
+        fd = new
+        url = newURL
+        length = Int64(st.st_size)
+        pageStart = -1
+        page = []
+        return length
     }
 
     /// Tests only: how many bytes `read` has taken from the file.
@@ -235,6 +264,18 @@ public struct HexViewport: Equatable, Sendable {
     public mutating func move(by delta: Int64, extending: Bool) {
         guard length > 0 else { return }
         select((head ?? topRow * 16) + delta, extending: extending)
+    }
+
+    /// Selects the bytes `range` (a find match) and brings its start into
+    /// view, centered when it was off screen.
+    public mutating func select(_ range: Range<Int64>) {
+        guard length > 0, !range.isEmpty else { return }
+        let lo = min(max(0, range.lowerBound), length - 1)
+        let hi = min(max(lo, range.upperBound - 1), length - 1)
+        anchor = lo
+        head = hi
+        let row = lo / 16
+        if row < topRow || row >= topRow + Int64(visibleRows) { scroll(toRow: row - Int64(visibleRows) / 2) }
     }
 
     /// The file changed length (reopened): the same view, clamped.
