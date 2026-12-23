@@ -204,10 +204,16 @@ public final class FileSearch: @unchecked Sendable {
             var index: LineIndex?
             var lastLine = -1
             var fileHit = false
+            var binary = false
             var stop = false
             re.enumerateMatches(in: decoded.text, range: NSRange(location: 0, length: text.length)) { m, _, flag in
                 guard let r = m?.range, r.length > 0 else { return }
-                if index == nil { index = LineIndex(text) }
+                if index == nil {
+                    // The rest of Replace's binary rule, only for a file with a match: it would add a quarter to the
+                    // time of a search over files without one.
+                    if FileReplace.skipsAsBinary(data) { binary = true; flag.pointee = true; return }
+                    index = LineIndex(text)
+                }
                 let line = index!.line(containing: r.location)
                 let content = index!.contentRange(ofLine: line)
                 // One result per matching line.
@@ -254,6 +260,7 @@ public final class FileSearch: @unchecked Sendable {
                 if summary.results >= self.options.maxResults { summary.truncated = true; stop = true; flag.pointee = true }
                 if summary.results % 256 == 0, self.isCancelled { stop = true; flag.pointee = true }
             }
+            if binary { summary.filesSearched -= 1; skip(.binary); continue }
             if fileHit { summary.filesMatched += 1 }
             if stop {
                 if isCancelled { summary.cancelled = true }

@@ -115,6 +115,40 @@ public enum OwlChunkedReviewRunner {
         }
     }
 
+    /// With a budget of at least 1,000 units, documents within the auto-review
+    /// cap typically need at most about this many parts. The limit is meant
+    /// for documents far over that cap. Derived from AutoReviewCap.maxUTF8Bytes
+    /// / 1000; not measured per engine.
+    public static let maxParts = AutoReviewCap.maxUTF8Bytes / 1_000
+
+    public struct Preflight: Sendable, Equatable {
+        public let parts: Int
+        public let reviewed: Int
+        public let totalLines: Int
+        public let uncovered: ClosedRange<Int>?
+
+        public var needsConfirmation: Bool { parts > reviewed }
+
+        public var message: String {
+            guard needsConfirmation, let uncovered else { return String(localized: "about \(parts) passes") }
+            return String(localized: "This review will take about \(parts) passes (one model call each, plus combining); the first \(reviewed) will be reviewed, so lines \(uncovered.lowerBound)–\(uncovered.upperBound) will not be reviewed. Continue?")
+        }
+    }
+
+    public static func preflight(_ plan: OwlChunkedReview.Plan, maxParts: Int = OwlChunkedReviewRunner.maxParts) -> Preflight {
+        let parts = plan.parts.count
+        let reviewed = min(parts, max(0, maxParts))
+        // Parts overlap, so the next part can start on a line already read.
+        let last = plan.parts.prefix(reviewed).last?.last ?? 0
+        let uncovered = reviewed < parts && last < plan.totalLines ? (last + 1)...plan.totalLines : nil
+        return Preflight(parts: parts, reviewed: reviewed, totalLines: plan.totalLines, uncovered: uncovered)
+    }
+
+    public static func limited(_ plan: OwlChunkedReview.Plan, maxParts: Int = OwlChunkedReviewRunner.maxParts) -> OwlChunkedReview.Plan {
+        guard plan.parts.count > maxParts else { return plan }
+        return OwlChunkedReview.Plan(parts: Array(plan.parts.prefix(max(0, maxParts))), totalLines: plan.totalLines)
+    }
+
     /// The scope chip for `request` on `engine`: "Whole document (282
     /// lines)" when it will be read in parts, else its context's label.
     public static func scopeLabel(_ request: OwlChatRequest, engine: any OwlChatEngine) -> String {
@@ -140,6 +174,28 @@ public enum OwlChunkedReviewRunner {
     static func isCancel(_ error: Error) -> Bool {
         error is CancellationError || (error as? LocalAIError) == .cancelled || (error as? BuiltInError) == .cancelled
             || Task.isCancelled
+    }
+
+    public static func runConfirmed(_ request: OwlChatRequest, plan: OwlChunkedReview.Plan, engine: any OwlChatEngine,
+                                    model: String = "", maxParts: Int = OwlChunkedReviewRunner.maxParts,
+                                    describeError: @Sendable (Error) -> String,
+                                    stage: @escaping @Sendable (Stage) -> Void = { _ in },
+                                    platform: OwlPrompts.Platform = .current,
+                                    confirm: @Sendable (Preflight) async -> Bool,
+                                    progress: @escaping @Sendable (Int, Int) -> Void) async -> Result? {
+        let check = preflight(plan, maxParts: maxParts)
+        if check.needsConfirmation, !(await confirm(check)) { return nil }
+        let result = await run(request, plan: limited(plan, maxParts: maxParts), engine: engine, model: model,
+                               describeError: describeError, stage: stage, platform: platform, progress: progress)
+        guard let range = check.uncovered else { return result }
+        let note = OwlChunkedReview.capNote(first: range.lowerBound, last: range.upperBound, passes: check.reviewed)
+        func annotated(_ outcome: OwlChatOutcome) -> OwlChatOutcome {
+            var copy = outcome
+            copy.answer = note + (outcome.answer.isEmpty ? "" : "\n\n" + outcome.answer)
+            return copy
+        }
+        return Result(outcome: annotated(result.outcome), stopped: result.stopped, error: result.error,
+                      reduceCalls: result.reduceCalls, ifStopped: result.ifStopped.map(annotated))
     }
 
     public static func run(_ request: OwlChatRequest, plan: OwlChunkedReview.Plan, engine: any OwlChatEngine,

@@ -1035,8 +1035,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     self.scopePopup.item(at: index)?.title = label
                 }
                 let total = plan.totalLines
-                let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, model: engine.scoreKey,
-                                                              describeError: Self.describe, stage: { [weak self] stage in
+                let result = await OwlChunkedReviewRunner.runConfirmed(req, plan: plan, engine: engine, model: engine.scoreKey,
+                                                                       describeError: Self.describe, stage: { [weak self] stage in
                     let progress: String
                     switch stage {
                     case .reviewing(_, _, let first, let last):
@@ -1049,8 +1049,24 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                         self.reviewProgress = progress
                         self.footer.stringValue = progress
                     } }
+                }, confirm: { @MainActor preflight in
+                    guard self.lifecycle.isCurrent(ticket), !Task.isCancelled, self.panel.attachedSheet == nil else { return false }
+                    let alert = NSAlert()
+                    alert.messageText = preflight.message
+                    // Escape is Cancel; Continue has no key: it takes a deliberate click.
+                    alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
+                    alert.addButton(withTitle: String(localized: "Continue")).keyEquivalent = ""
+                    return await withCheckedContinuation { continuation in
+                        alert.beginSheetModal(for: self.panel) { response in
+                            continuation.resume(returning: response == .alertSecondButtonReturn)
+                        }
+                    }
                 }) { _, _ in }
-                if !result.stopped, result.error == nil {
+                guard let result else {
+                    self.finish(ticket, nil, error: String(localized: "Cancelled; nothing was sent."))
+                    return
+                }
+                if !result.stopped, result.error == nil, plan.parts.count <= OwlChunkedReviewRunner.maxParts {
                     self.readScopeLabel = OwlChunkedReview.readLabel(plan)
                     self.readScopeGeneration = req.snapshot.generation
                 }
