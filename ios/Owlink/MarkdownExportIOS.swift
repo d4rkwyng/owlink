@@ -116,6 +116,10 @@ enum MarkdownExportIOS {
         return configuration
     }
 
+    /// How long a PDF may take, in seconds. The checks raise it: a busy test
+    /// machine has needed 30 seconds only to start WebKit's process.
+    static var timeLimit: TimeInterval = 30
+
     /// Called with each export web view's configuration as it starts (for
     /// the checks only).
     static var probeConfiguration: ((WKWebViewConfiguration) -> Void)?
@@ -185,7 +189,7 @@ private final class MarkdownPDFJob: NSObject, WKNavigationDelegate {
         running.append(job)
         MarkdownExportIOS.probeConfiguration?(job.webView.configuration)
         MarkdownExportIOS.probeFiles?(job.files)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak job] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + MarkdownExportIOS.timeLimit) { [weak job] in
             job?.finish(.failure(ExportError.timedOut))
         }
         let html = laidOutAtPageWidth(html)
