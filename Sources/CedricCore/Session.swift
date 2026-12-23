@@ -72,6 +72,8 @@ public struct SessionTab: Codable, Equatable, Sendable {
     public var office: OfficeTabState?
     /// A binary (DER) certificate or PKCS#7 bundle in a certificate tab. Nil otherwise.
     public var certificate: OfficeTabState?
+    /// An audio or video file in a player tab: its position. Nil otherwise.
+    public var media: MediaTabState?
     /// A text tab whose name looks like a PDF; older sessions omit this.
     public var explicitText: Bool?
     /// The encoding was Owlink's guess (not valid UTF-8) and the user
@@ -97,8 +99,8 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// When it was closed (closed tabs only; nil in 0.2.0 sessions).
     public var closed: Date?
 
-    /// A read-only viewer tab (PDF, image, Office, certificate): no text, no buffer.
-    public var isViewer: Bool { pdf != nil || image != nil || office != nil || certificate != nil }
+    /// A read-only viewer tab (PDF, image, Office, certificate, audio or video): no text, no buffer.
+    public var isViewer: Bool { pdf != nil || image != nil || office != nil || certificate != nil || media != nil }
 
     public init(id: UUID = UUID(), path: String? = nil, untitledName: String? = nil, hasBuffer: Bool = false,
                 encoding: TextEncoding = .utf8, lineEnding: LineEnding = .lf, language: Language? = nil,
@@ -107,7 +109,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
                 fileChangeTime: DiskStamp.ChangeTime? = nil, fileDigest: Data? = nil,
                 bookmarks: [Int]? = nil, indentation: Indentation? = nil, previewDetached: Bool? = nil, previewFrame: String? = nil,
                 previewShown: Bool? = nil, previewWidth: Double? = nil, pdf: PDFTabState? = nil,
-                image: ImageTabState? = nil, office: OfficeTabState? = nil, certificate: OfficeTabState? = nil, folds: [Int]? = nil,
+                image: ImageTabState? = nil, office: OfficeTabState? = nil, certificate: OfficeTabState? = nil, media: MediaTabState? = nil, folds: [Int]? = nil,
                 split: SplitEditorState? = nil, writing: WritingModeState? = nil, wordGoal: Int? = nil, explicitText: Bool? = nil) {
         self.id = id
         self.path = path
@@ -134,6 +136,7 @@ public struct SessionTab: Codable, Equatable, Sendable {
         self.image = image
         self.office = office
         self.certificate = certificate
+        self.media = media
         self.folds = folds
         self.split = split
         self.writing = writing

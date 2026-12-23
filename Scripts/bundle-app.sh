@@ -379,6 +379,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
                 <string>com.apple.flat-rtfd</string>
             </array>
         </dict>
+        <dict>
+            <!-- Audio and video open in a read-only player tab. Alternate: Music and QuickTime Player stay the defaults. -->
+            <key>CFBundleTypeName</key>
+            <string>Audio or Video</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.mp3</string>
+                <string>public.mpeg-4-audio</string>
+                <string>com.apple.m4a-audio</string>
+                <string>public.aac-audio</string>
+                <string>com.microsoft.waveform-audio</string>
+                <string>public.aiff-audio</string>
+                <string>public.aifc-audio</string>
+                <string>com.apple.coreaudio-format</string>
+                <string>org.xiph.flac</string>
+                <string>public.mpeg-4</string>
+                <string>com.apple.m4v-video</string>
+                <string>com.apple.quicktime-movie</string>
+                <string>public.3gpp</string>
+                <string>public.3gpp2</string>
+                <string>public.mpeg</string>
+            </array>
+        </dict>
 $TEXT_TYPES    </array>
     <key>UTImportedTypeDeclarations</key>
     <array>

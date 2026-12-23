@@ -450,6 +450,7 @@ public enum FileReplace {
         let head = [UInt8](data.prefix(DocumentKind.prefixLength))
         if DocumentKind.hasPDFHeader(head)
             || ImageFormat.detect(head, fileSize: data.count) != nil
+            || MediaFormat.detect(head) != nil
             || PlistFile.isBinaryPlist(head.prefix(8))
             || head.starts(with: OfficeFormat.oleMagic) {
             return true

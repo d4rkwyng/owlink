@@ -780,7 +780,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // too: Redo never goes before Undo, nor Edit before both, so the
         // row is there whenever one of them has gone. Before iOS 27 there
         // are no priorities: UIKit may collapse any of them in any order,
-        // so each keeps its own entry (updateHistoryMenuRow).
+        // so each keeps its own entry (updateHistoryMenuRow), and Edit / Done
+        // is pinned instead (pinsEdit).
         if Self.barPrioritiesInForce, #available(iOS 27.0, *) {
             items.forEach { $0.visibilityPriority = .standard }
             undoItem.visibilityPriority = .standard
@@ -798,9 +799,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             // rows (no history row there, Codex b18 re-check 2).
             navigationItem.pinnedTrailingGroup = historyGroup(edit)
         } else {
-            navigationItem.pinnedTrailingGroup = nil
+            // An iPhone without priorities (before iOS 27): Edit / Done
+            // pinned alone. Among the others iOS 26 put it last in the •••
+            // menu, and a file opened read-only showed no way to edit it.
+            let pinned = Self.pinsEdit ? edit : nil
+            navigationItem.pinnedTrailingGroup = pinned.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
             items.insert(contentsOf: [undoItem, redoItem], at: 0)
-            if let edit { items.append(edit) }
+            if let edit, pinned == nil { items.append(edit) }
         }
         navigationItem.rightBarButtonItems = items.reversed()
         updateEdited()

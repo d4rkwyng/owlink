@@ -17,6 +17,8 @@ public enum DocumentKind: String, Codable, Sendable {
     /// A binary (DER) certificate or PKCS#7 bundle: a read-only certificate
     /// tab. PEM text stays `.text` (the editor shows a Certificate panel).
     case certificate
+    /// An audio or video file: a read-only player tab.
+    case media
 
     /// The PDF header every PDF file starts with.
     public static let pdfMagic: [UInt8] = Array("%PDF-".utf8)
@@ -43,6 +45,7 @@ public enum DocumentKind: String, Codable, Sendable {
         if Certificates.isDERFile(prefix: bytes, fileName: fileName) { return .certificate }
         if hasPDFExtension(fileName) { return .pdf }
         if ImageFormat.forExtension(fileName) != nil { return .image }
+        if MediaFormat.isMedia(prefix: bytes, fileName: fileName) { return .media }
         return .text
     }
 

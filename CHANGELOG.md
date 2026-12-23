@@ -10,8 +10,10 @@ Merged since the last release; ships in the next update.
 
 ### Added
 - **Keep Mine (Mac):** When you keep your text over a version another app saved, Owlink keeps a copy of that version for 30 days. Open it from the notice, or later with **File › Open Overwritten Version…**. If no copy can be made, Owlink asks before replacing the file.
+- **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
 
 ### Fixed
+- **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
 - **Ask Cedric (Mac):** Escape cancels the questions about a large file and about the whole document.
 - **Saving over a changed file (Mac):** If the file changed yet again while Owlink was asking, **Keep What's in This Tab** now asks about the newer version. Before, it only beeped.

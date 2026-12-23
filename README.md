@@ -41,7 +41,7 @@ Needs macOS 14 or later, on Apple silicon or Intel.
   PowerShell, C and more.
 - **Live preview** for Markdown and HTML, side by side or in its own window.
 - **CSV and TSV as a spreadsheet**: a sortable grid next to the text.
-- **PDFs, images and Office files** open in tabs too.
+- **PDFs, images, Office files, audio and video** open in tabs too.
 - **Find and replace** with regular expressions, in a file or across a
   folder: Replace in Files previews every change and can undo it.
 - **A folder sidebar** (⇧⌘O): the folder as a tree beside the text.
