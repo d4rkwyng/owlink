@@ -104,6 +104,9 @@ public enum OwlVision {
     /// Rendering plus analysis (warm: well under a second; the first use
     /// in a new build of the app loads Vision's models, a second or two).
     public static let timeLimit: TimeInterval = 20
+    /// How long the picture's text may take before the rest is reported
+    /// without it (see `analyze`).
+    public static let textLimit: TimeInterval = 5
     /// Labels below this are dropped; below `sureConfidence` they are
     /// reported as weak guesses.
     public static let minConfidence: Float = 0.1
@@ -119,7 +122,8 @@ public enum OwlVision {
         public var width: Int
         public var height: Int
         public var labels: [Label]
-        public var text: [String]
+        /// nil: the text couldn't be read in time.
+        public var text: [String]?
         public var faces: Int
         public var colours: String
     }
@@ -165,8 +169,41 @@ public enum OwlVision {
     /// Vision's labels, text and faces, and the main colours. Synchronous
     /// and slow (tens of milliseconds warm, seconds cold): call it off
     /// the main thread (`describe` does).
-    public static func analyze(_ picture: OwlRenderedImage) throws -> Analysis {
+    ///
+    /// The text is a request of its own, given up after `textLimit`: while
+    /// Vision compiles the model for `.accurate` text (about 30 s, on its first
+    /// use in a new build), every other text request in the process waits.
+    /// Labels and faces don't, so they must not share its request. Today only
+    /// the tests do both: scanned PDFs are read on iOS, pictures on the Mac.
+    public static func analyze(_ picture: OwlRenderedImage, textLimit: TimeInterval = textLimit,
+                               readText: @escaping @Sendable (CGImage) throws -> [String] = readText) throws -> Analysis {
+        let read = TextRead()
+        // A thread of its own: it may block long after the answer is given.
+        Thread.detachNewThread { read.finish(autoreleasepool { try? readText(picture.image) }) }
+        let deadline = DispatchTime.now() + textLimit
         let classify = VNClassifyImageRequest()
+        let faces = VNDetectFaceRectanglesRequest()
+        try VNImageRequestHandler(cgImage: picture.image, options: [:]).perform([classify, faces])
+        let labels = (classify.results ?? [])
+            .filter { $0.confidence >= minConfidence }
+            .sorted { $0.confidence > $1.confidence }
+            .prefix(maxLabels)
+            .map { Label(name: $0.identifier.replacingOccurrences(of: "_", with: " "), confidence: $0.confidence) }
+        return Analysis(width: picture.width, height: picture.height, labels: Array(labels), text: read.wait(until: deadline),
+                        faces: faces.results?.count ?? 0, colours: colours(picture.image.cropping(to: picture.content) ?? picture.image))
+    }
+
+    private final class TextRead: @unchecked Sendable {
+        private let lock = NSLock(), done = DispatchSemaphore(value: 0)
+        private var lines: [String]?
+        func finish(_ l: [String]?) { lock.withLock { lines = l }; done.signal() }
+        func wait(until deadline: DispatchTime) -> [String]? {
+            done.wait(timeout: deadline) == .success ? lock.withLock { lines } : nil
+        }
+    }
+
+    /// The text in `image`, line by line. Blocks.
+    public static func readText(_ image: CGImage) throws -> [String] {
         let text = VNRecognizeTextRequest()
         // .fast: .accurate's first use in each new build of the app compiles
         // a model for about a minute (measured 47–65 s on macOS 27); .fast
@@ -174,20 +211,12 @@ public enum OwlVision {
         // headings well enough.
         text.recognitionLevel = .fast
         text.usesLanguageCorrection = false
-        let faces = VNDetectFaceRectanglesRequest()
-        try VNImageRequestHandler(cgImage: picture.image, options: [:]).perform([classify, text, faces])
-        let labels = (classify.results ?? [])
-            .filter { $0.confidence >= minConfidence }
-            .sorted { $0.confidence > $1.confidence }
-            .prefix(maxLabels)
-            .map { Label(name: $0.identifier.replacingOccurrences(of: "_", with: " "), confidence: $0.confidence) }
-        let lines = (text.results ?? []).compactMap { obs -> String? in
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([text])
+        return (text.results ?? []).compactMap { obs -> String? in
             guard let c = obs.topCandidates(1).first, c.confidence >= 0.3 else { return nil }
             let s = c.string.trimmingCharacters(in: .whitespacesAndNewlines)
             return s.isEmpty ? nil : s
         }
-        return Analysis(width: picture.width, height: picture.height, labels: Array(labels), text: lines,
-                        faces: faces.results?.count ?? 0, colours: colours(picture.image.cropping(to: picture.content) ?? picture.image))
     }
 
     /// One compact paragraph for the model.
@@ -198,9 +227,13 @@ public enum OwlVision {
         var out = "picture: \(a.width)×\(a.height), \(a.colours)\n"
         out += "labels: " + (sure.isEmpty ? "none confident" : sure.map { "\($0.name) \(pct($0.confidence))" }.joined(separator: ", ")) + "\n"
         if !weak.isEmpty { out += "weak guesses: " + weak.prefix(3).map { "\($0.name) \(pct($0.confidence))" }.joined(separator: ", ") + "\n" }
-        var text = a.text.joined(separator: " / ")
-        if text.count > 300 { text = String(text.prefix(300)) + "…" }
-        out += "text: " + (text.isEmpty ? "none" : "\"\(text)\"") + "\n"
+        if let lines = a.text {
+            var text = lines.joined(separator: " / ")
+            if text.count > 300 { text = String(text.prefix(300)) + "…" }
+            out += "text: " + (text.isEmpty ? "none" : "\"\(text)\"") + "\n"
+        } else {
+            out += "text: could not be read this time (text recognition may still be getting ready on this Mac; asking again in a minute may work)\n"
+        }
         if a.faces > 0 { out += "faces: \(a.faces)\n" }
         out += "(Apple Vision on this Mac. Its labels are a photo classifier's guesses: often wrong for icons and line art; "
             + "weigh them against the file's own code.)"
@@ -209,13 +242,14 @@ public enum OwlVision {
 
     /// The tool: renders `source`, analyses it off the main thread, all
     /// within `timeLimit`.
-    public static func describe(_ source: any OwlImageSource, timeLimit: TimeInterval = timeLimit) async -> OwlToolResult {
+    public static func describe(_ source: any OwlImageSource, timeLimit: TimeInterval = timeLimit, textLimit: TimeInterval = textLimit,
+                                readText: @escaping @Sendable (CGImage) throws -> [String] = readText) async -> OwlToolResult {
         let looked = String(localized: "Looked at the picture")
         func fail(_ why: String) -> OwlToolResult { OwlToolResult(text: "error: " + why, proposal: nil, summary: why, ok: false) }
         do {
             let a = try await withDeadline(timeLimit) {
                 let picture = try await source.render(maxPixels: maxPixels)
-                return try await offMain { try analyze(picture) }
+                return try await offMain { try analyze(picture, textLimit: textLimit, readText: readText) }
             }
             return OwlToolResult(text: OwlTools.cap(summary(a)), proposal: nil, summary: looked, ok: true)
         } catch OwlImageError.timedOut {

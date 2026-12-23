@@ -218,8 +218,11 @@ public enum StyleCheck {
         if spaceAfter > end {
             // "Basically, we" → "We".
             if capitalNext, spaceAfter < s.length, let u = UnicodeScalar(s.character(at: spaceAfter)), CharacterSet.lowercaseLetters.contains(u) {
-                let letter = s.substring(with: NSRange(location: spaceAfter, length: 1)).uppercased()
-                return (NSRange(location: h.range.location, length: spaceAfter + 1 - h.range.location), letter)
+                // Uppercase only the first scalar and skip expansions (ß → SS).
+                let up = String(u).uppercased()
+                if up.unicodeScalars.count == 1 {
+                    return (NSRange(location: h.range.location, length: spaceAfter + 1 - h.range.location), up)
+                }
             }
             return (NSRange(location: h.range.location, length: spaceAfter - h.range.location), "")
         }

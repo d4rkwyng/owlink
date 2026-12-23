@@ -369,10 +369,7 @@ public enum FileReplace {
             }
             if (stamp.size ?? 0) > maxFileSize { skip(.tooLarge); continue }
             guard let data = try? Data(contentsOf: c.url) else { skip(.unreadable); continue }
-            // A binary plist can look like text (one long ASCII string);
-            // editing its bytes breaks its offset table. Decide by the magic. Control
-            // bytes without a NUL (protobuf-like records) are binary too, as in the editor.
-            if FileSearch.looksBinary(data) || TextCodec.looksBinary(data) || PlistFile.isBinaryPlist(data.prefix(8)) || hasBinaryMagic(data) { skip(.binary); continue }
+            if skipsAsBinary(data) { skip(.binary); continue }
             guard let decoded = TextCodec.decode(data) else { skip(.binary); continue }
             // looksBinary only inspects the first 8 KB; a binary file with a long
             // ASCII preamble can still hold NUL bytes later (astra-172).
@@ -432,6 +429,14 @@ public enum FileReplace {
             out.append(Candidate(url: u, relativePath: v.relativePath, searchStamp: nil))
         }
         return out
+    }
+
+    /// Binary by the first bytes: control bytes or a NUL (the editor's rule), or a binary format's magic, which can start
+    /// with text-like bytes (a binary plist, a PDF). Find in Files skips by it too, so it lists no hits Replace would
+    /// skip. Replace also skips a NUL past those bytes (astra-172); the editor opens such a file as text, so Find reads it.
+    static func skipsAsBinary(_ data: Data) -> Bool {
+        FileSearch.looksBinary(data) || TextCodec.looksBinary(data)
+            || PlistFile.isBinaryPlist(data.prefix(8)) || hasBinaryMagic(data)
     }
 
     /// Whether `data` starts with the magic of a file format that is not

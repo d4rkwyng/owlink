@@ -107,6 +107,12 @@ CEDRIC_SESSION_DIR="$WORK/session-reload" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_
 CEDRIC_OPEN="$WORK/Reload.swift" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_CHAT=1 CEDRIC_OWL_TOOLS=1 \
 CEDRIC_AI=1 CEDRIC_AI_FAKE=0.3 CEDRIC_OWL_CHAT_FAKE_DELAY=0.12 CEDRIC_AI_AUTO=0 CEDRIC_AI_DEFAULTS="$SUITE" \
 CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/reload" CEDRIC_OWL_CHECK_CHAT=reload "$BIN" || status=1
+# A review over the pass limit asks first (OwlWholeDocCheck.runCap).
+perl -e 'print "# Notes\n\n"; print "Line $_ of a long set of notes about the project and its many parts.\n" for 1..9000' > "$WORK/long.md"
+CEDRIC_SESSION_DIR="$WORK/session-wholedoc-cap" CEDRIC_NO_RESTORE=1 CEDRIC_NO_SESSION_SAVE=1 \
+CEDRIC_OPEN="$WORK/long.md" CEDRIC_OWL=1 CEDRIC_OWL_RESET=1 CEDRIC_OWL_CHAT=1 CEDRIC_OWL_TOOLS=0 \
+CEDRIC_AI=1 CEDRIC_AI_FAKE=0.3 CEDRIC_OWL_CHAT_FAKE_DELAY=0.001 CEDRIC_AI_AUTO=0 CEDRIC_AI_DEFAULTS="$SUITE" \
+CEDRIC_SNAPSHOT_SIZE=760x420 CEDRIC_OWL_CHECK="$OUT/wholedoc-cap" CEDRIC_OWL_CHECK_CHAT=wholedoc-cap "$BIN" || status=1
 # Ask Cedric's default follows the engine: off with none ready
 # (CEDRIC_ASK_ENGINE=0; the owl offers to set one up), on with one (the
 # fake), where the owl's first item is Ask about this file… and the

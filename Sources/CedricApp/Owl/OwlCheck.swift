@@ -66,6 +66,7 @@ enum OwlCheck {
         if env["CEDRIC_OWL_CHECK_CHAT"] == "picture" { OwlChatCheck.runPicture(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_CHAT"] == "reload" { OwlReloadCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_CHAT"] == "wholedoc" { OwlWholeDocCheck.run(tab, out: out); return }
+        if env["CEDRIC_OWL_CHECK_CHAT"] == "wholedoc-cap" { OwlWholeDocCheck.runCap(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_A11Y"] == "1" { OwlA11yCheck.run(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_A11Y"] == "cards" { OwlA11yCheck.runCards(tab, out: out); return }
         if env["CEDRIC_OWL_CHECK_TYPOS"] == "1" { OwlTypoCheck.run(tab, out: out); return }

@@ -19,6 +19,12 @@ public enum OwlChunkedReview {
     public struct Plan: Sendable {
         public let parts: [Part]
         public let totalLines: Int
+
+        package init(parts: [Part], totalLines: Int) {
+            self.parts = parts
+            self.totalLines = totalLines
+        }
+
         /// Lines in parts that don't fit the budget (an oversize line): never reviewed.
         public var tooLong: [Part] { parts.filter { !$0.fits } }
         public var isComplete: Bool {
@@ -104,8 +110,14 @@ public enum OwlChunkedReview {
         String(localized: "Reviewed \(reviewed) of \(total) lines.")
     }
 
+    public static func capNote(first: Int, last: Int, passes: Int) -> String {
+        first == last
+            ? String(localized: "Line \(String(first)) was not reviewed (the review is limited to \(String(passes)) passes).")
+            : String(localized: "Lines \(String(first))–\(String(last)) were not reviewed (the review is limited to \(String(passes)) passes).")
+    }
+
     /// `text` with each row that is one of the notes above
-    /// (`tooLongNote`, `partialNote`, `partialCountNote`) blanked out, its length kept: what
+    /// (`tooLongNote`, `partialNote`, `partialCountNote`, `capNote`) blanked out, its length kept: what
     /// the review says about its own coverage, not about what a line
     /// says. "Line 3 was too long for this model and was not reviewed."
     /// is no evidence that line 3 was read, and a later answer may not
@@ -144,8 +156,11 @@ public enum OwlChunkedReview {
         return orders(numbers).contains { n in
             switch n.count {
             case 1: return row == tooLongNote(first: n[0], last: n[0]) || row == cutAtLimitNote(first: n[0], last: n[0])
-            case 2: return row == tooLongNote(first: n[0], last: n[1]) || row == cutAtLimitNote(first: n[0], last: n[1]) || row == partialCountNote(reviewed: n[0], total: n[1])
-            default: return row == partialNote(first: n[0], last: n[1], total: n[2])
+            case 2:
+                return row == tooLongNote(first: n[0], last: n[1]) || row == cutAtLimitNote(first: n[0], last: n[1])
+                    || row == partialCountNote(reviewed: n[0], total: n[1]) || row == capNote(first: n[0], last: n[0], passes: n[1])
+            default:
+                return row == partialNote(first: n[0], last: n[1], total: n[2]) || row == capNote(first: n[0], last: n[1], passes: n[2])
             }
         }
     }
@@ -166,6 +181,7 @@ public enum OwlChunkedReview {
     /// (`says`, numbers included, and a "not" if it has one): "missing
     /// signature" and "missing checksum" on line 40 are two findings, not
     /// one, and so are "client trusts server" and "server trusts client".
+    /// An empty claim ("XSS", "nil") says nothing, so it is never a repeat.
     public static func mergeFindings(_ answers: [String]) -> String {
         let regex = findingCite
         var seen = Set<Int>()
@@ -183,8 +199,10 @@ public enum OwlChunkedReview {
                 let claimed = claim(text)
                 let negated = negates(text)
                 // Dedupe only against earlier answers, so two distinct findings
-                // on the same line in one part are both kept.
-                let repeated = !lines.isEmpty && lines.isSubset(of: seen) && earlier.contains {
+                // on the same line in one part are both kept. `says` is true
+                // of an empty claim, which would drop "XSS" after anything
+                // on the same line; nothing counted is not a repeat.
+                let repeated = !claimed.isEmpty && !lines.isEmpty && lines.isSubset(of: seen) && earlier.contains {
                     !$0.lines.isDisjoint(with: lines) && says(claimed, in: $0.words) && $0.negated == negated
                 }
                 if !repeated { output.append(text) }

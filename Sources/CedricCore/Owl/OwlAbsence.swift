@@ -5,7 +5,10 @@ import Foundation
 /// 1-12 of a long file still says "the document doesn't mention X" without
 /// looking. When the answer says so, the runner searches the question's
 /// own words once; a line holding all of them that the model was not shown
-/// earns one retry with those lines in front of it. Nothing is added to the first sample.
+/// earns one retry with those lines in front of it. An answer that says it
+/// did not see the lines it has also gets the block under a fresh hit, and a
+/// "where is it used" question whose only hit was already shown gets a count
+/// of every match (cedric-use-21). Nothing is added to the first sample.
 public enum OwlAbsence {
     private static let claim = try! NSRegularExpression(pattern: [
         #"\b(?:does(?:n['’]t| not)|do(?:n['’]t| not)|did(?:n['’]t| not)|is(?:n['’]t| not)|are(?:n['’]t| not)|cannot|can['’]t|could(?:n['’]t| not)|won['’]t)\s+(?:\w+\s+){0,3}?(?:mention|contain|include|list|say|state|cover|discuss|refer(?:ence)?|have|appear|exist|find|see|show|describe|specify|define|feature)"#,
@@ -55,10 +58,14 @@ public enum OwlAbsence {
         "happen", "happens", "happened", "happening", "occur", "occurs", "occurred", "occurring", "exactly", "actually",
         "really", "currently", "specifically", "value", "values", "whose", "during", "after", "before", "doing", "done", "make",
         "made", "know", "want", "need", "told", "ever", "still", "being", "whether",
+        // Words about the task of changing code, not names in the file (cedric-use-21).
+        "propose", "proposing", "proposed", "proposal", "edit", "edits", "fix", "fixing", "fixed",
     ]
 
-    /// What to search for: a quoted phrase in the question, else its
-    /// longest content words (at most three).
+    /// What to search for: a quoted phrase in the question (kept as written), else a
+    /// name written with call syntax (`name(`, at most three, in the order asked),
+    /// else, when the question asks where a name is used, an ALL-CAPS name of three
+    /// or more (`TAX`) that is not a stop word, else its longest content words (at most three).
     public static func searchTerms(question: String) -> [String] {
         let quotes = try! NSRegularExpression(pattern: #"["“`]([^"”`\n]{3,60})["”`]"#)
         let ns = question as NSString
@@ -68,12 +75,86 @@ public enum OwlAbsence {
             if !t.isEmpty, !phrases.contains(t) { phrases.append(t) }
         }
         if !phrases.isEmpty { return Array(phrases.prefix(3)) }
+        let calls = callNames(question)
+        if !calls.isEmpty { return calls }
+        // "Does the document mention HTTP caching?" still needs both words on one line.
+        // ALL-CAPS replaces them only for "where is X used" (TAX), not for every question.
+        if asksWhereUsed(question) {
+            let caps = allCapsNames(question)
+            if !caps.isEmpty { return caps }
+        }
         var words: [String] = []
         for w in question.components(separatedBy: CharacterSet.alphanumerics.inverted) {
             let lower = w.lowercased()
             if lower.count >= 4, !stop.contains(lower), !words.contains(where: { $0.lowercased() == lower }) { words.append(w) }
         }
         return Array(words.sorted { $0.count > $1.count }.prefix(3))
+    }
+
+    private static let ident = try! NSRegularExpression(pattern: #"[_A-Za-z][_A-Za-z0-9]*"#)
+    private static let capsToken = try! NSRegularExpression(pattern: #"[A-Z][A-Z0-9_]{2,}"#)
+
+    /// `name(`, `foo.bar(`, `Foo::bar(`: the name, without the call or its arguments.
+    /// At most three, in the order asked, de-duplicated.
+    private static func callNames(_ question: String) -> [String] {
+        let ns = question as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        var names: [String] = []
+        var skipUntil = 0
+        for m in ident.matches(in: question, range: full) {
+            let start = m.range.location
+            if start < skipUntil { continue }
+            if start > 0, isWordChar(ns.character(at: start - 1)) { continue }
+            var end = NSMaxRange(m.range)
+            while end < ns.length {
+                let c = ns.character(at: end)
+                let memberAt: Int
+                if c == 46 { memberAt = end + 1 } // .
+                else if c == 58, end + 1 < ns.length, ns.character(at: end + 1) == 58 { memberAt = end + 2 } // ::
+                else { break }
+                guard let mem = memberEnd(ns, at: memberAt) else { break }
+                end = mem
+            }
+            guard end < ns.length, ns.character(at: end) == 40 else { continue } // (
+            let name = ns.substring(with: NSRange(location: start, length: end - start))
+            if !names.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { names.append(name) }
+            skipUntil = end + 1
+            if names.count == 3 { break }
+        }
+        return names
+    }
+
+    /// The end of an identifier starting at `i`, or nil when `i` is not a letter or `_`.
+    private static func memberEnd(_ ns: NSString, at i: Int) -> Int? {
+        guard i < ns.length else { return nil }
+        let first = ns.character(at: i)
+        guard let u = Unicode.Scalar(first), CharacterSet.letters.contains(u) || u == "_" else { return nil }
+        var j = i + 1
+        while j < ns.length, isWordChar(ns.character(at: j)) { j += 1 }
+        return j
+    }
+
+    private static func isWordChar(_ c: unichar) -> Bool {
+        guard let u = Unicode.Scalar(c) else { return false }
+        return CharacterSet.alphanumerics.contains(u) || u == "_"
+    }
+
+    /// ALL-CAPS tokens of 3 or more (`TAX`, `MAX_ITEMS`), not part of a longer identifier,
+    /// and not a stop word (`THE`). Empty when every such token is a stop word.
+    private static func allCapsNames(_ question: String) -> [String] {
+        let ns = question as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        var names: [String] = []
+        for m in capsToken.matches(in: question, range: full) {
+            let r = m.range
+            if r.location > 0, isWordChar(ns.character(at: r.location - 1)) { continue }
+            if NSMaxRange(r) < ns.length, isWordChar(ns.character(at: NSMaxRange(r))) { continue }
+            let name = ns.substring(with: r)
+            if stop.contains(name.lowercased()) { continue }
+            if !names.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { names.append(name) }
+            if names.count == 3 { break }
+        }
+        return names
     }
 
     /// The question's content words for the OR-ranked fallback (cedric-use-01): up to six, in the order asked,
@@ -266,5 +347,137 @@ public enum OwlAbsence {
             + "which you may not have been shown:\n\(result)\n"
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
+    }
+
+    /// Same as `retryPrompt`, and it says the lines under a hit are included when the hit opens a block.
+    public static func expandedRetryPrompt(terms: [String], result: String) -> String {
+        "A search of the whole document for lines containing all of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and, where a hit opens a block, the lines under it, "
+            + "which you may not have been shown:\n\(result)\n"
+            + "If they answer the question, answer it again using them and cite the line numbers. "
+            + "If they don't, keep your answer. Don't mention this search."
+    }
+
+    /// The question asks where a name is used, referenced, or called.
+    public static func asksWhereUsed(_ question: String) -> Bool {
+        whereUsed.firstMatch(in: question, range: NSRange(location: 0, length: (question as NSString).length)) != nil
+    }
+
+    private static let whereUsed = try! NSRegularExpression(
+        pattern: #"\bwhere\b.*\b(?:used|referenced|called)\b|\bwho\s+calls\b|\bused\s+anywhere\b"#,
+        options: [.caseInsensitive])
+    /// The search_document tail, and only that line: "(20 more lines match)". A hit that happens to say so is not it.
+    private static let moreMatches = try! NSRegularExpression(pattern: #"^\((\d+) more lines match\)$"#)
+
+    /// One retry for a name that was already on screen: every match in the whole document, and how many.
+    /// `rows` is how many lines the result lists. "(N more lines match)" counts only when it is the last line.
+    /// At the 20-row cap, or when that note is present, the count is "at least" and the list is some of the places.
+    /// `listed`: how many of those rows the text still holds; fewer means the byte cap cut some, so the list is partial (m3).
+    public static func usageRetryPrompt(term: String, result: String, rows: Int, listed: Int? = nil) -> String {
+        var n = rows
+        var truncated = rows >= OwlTools.maxMatches || (listed ?? rows) < rows
+        let end = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = end.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let ns = last as NSString
+        if let m = moreMatches.firstMatch(in: last, range: NSRange(location: 0, length: ns.length)),
+           let extra = Int(ns.substring(with: m.range(at: 1))) {
+            n += extra
+            truncated = true
+        }
+        let noun = n == 1 ? "1 matching line" : "\(n) matching lines"
+        let found = truncated ? "at least \(noun)" : noun
+        let places = truncated ? "some of the places" : "all the places"
+        return "A search of the whole document for \"\(term)\" found \(found). These are \(places) it appears:\n\(result)\n"
+            + "A term that appears only on its definition line is never used. "
+            + "Answer the question again from these lines and cite the line numbers. "
+            + "Don't mention this search."
+    }
+
+    /// The answer says it did not see the lines it has, or cannot tell from them (cedric-use-21).
+    /// One linear expression: no quantifier repeats a group that itself has a quantifier.
+    public static func claimsUnread(_ answer: String) -> Bool {
+        unread.firstMatch(in: answer, range: NSRange(location: 0, length: (answer as NSString).length)) != nil
+    }
+
+    private static let unread = try! NSRegularExpression(pattern: [
+        #"not used in the shown lines"#,
+        #"not in the (?:shown|visible|provided) lines"#,
+        #"not among the lines read"#,
+        #"not evident from the visible code"#,
+        #"no bug is evident from the visible code"#,
+        #"beyond the definition"#,
+        #"may appear elsewhere"#,
+        #"isn['’]t shown"#,
+        #"is not shown"#,
+        #"not shown"#,
+        #"cannot determine"#,
+        #"can['’]t tell"#,
+        #"cannot tell"#,
+        #"not visible"#,
+    ].map { #"\b\#($0)\b"# }.joined(separator: "|"), options: [.caseInsensitive])
+
+    /// The lines of the block `line` (1-based) opens, not including `line` (cedric-use-21).
+    /// Following lines indented deeper than `line`. A blank line stays when a deeper line follows it.
+    /// One closing line (`}`, `)`, `]`, or `end`) at the same indentation is included when `line`
+    /// ends with `{`, `(`, or `[`. At most `maxLines`. Empty when the next line is not deeper.
+    public static func blockAfter(_ line: Int, in s: OwlDocumentSnapshot, maxLines: Int = 24) -> [Int] {
+        guard line >= 1, line <= s.lineCount, maxLines > 0 else { return [] }
+        func text(_ l: Int) -> NSString { s.substring(s.lines.contentRange(ofLine: l - 1)) as NSString }
+        func indent(_ t: NSString) -> Int {
+            var i = 0
+            while i < t.length, t.character(at: i) == 32 || t.character(at: i) == 9 { i += 1 }
+            return i
+        }
+        func blank(_ t: NSString) -> Bool { indent(t) == t.length }
+        let opener = text(line)
+        let base = indent(opener)
+        let opens = endsWithOpener(opener)
+        var body: [Int] = []
+        var pending: [Int] = []
+        var l = line + 1
+        while l <= s.lineCount {
+            let t = text(l)
+            if blank(t) {
+                pending.append(l)
+                l += 1
+                continue
+            }
+            let ind = indent(t)
+            if ind > base {
+                // A blank stays only with the deeper line after it, and only when both fit in maxLines.
+                guard body.count + pending.count + 1 <= maxLines else { break }
+                body.append(contentsOf: pending)
+                pending.removeAll()
+                body.append(l)
+                l += 1
+                continue
+            }
+            if opens, !body.isEmpty, ind == base, body.count < maxLines, isCloser(t) {
+                body.append(l)
+                // `) -> Int {` closes the parameters and opens the body: the block goes on (m1).
+                if endsWithOpener(t) { l += 1; continue }
+            }
+            break
+        }
+        return body
+    }
+
+    /// The hit line ends with `{`, `(`, or `[` once trailing spaces are ignored.
+    private static func endsWithOpener(_ t: NSString) -> Bool {
+        var i = t.length - 1
+        while i >= 0, t.character(at: i) == 32 || t.character(at: i) == 9 { i -= 1 }
+        guard i >= 0 else { return false }
+        let c = t.character(at: i)
+        return c == 123 || c == 40 || c == 91
+    }
+
+    /// A closing line: after the indent, `}`, `)`, `]`, or the word `end`.
+    private static func isCloser(_ t: NSString) -> Bool {
+        var i = 0
+        while i < t.length, t.character(at: i) == 32 || t.character(at: i) == 9 { i += 1 }
+        guard i < t.length else { return false }
+        let c = t.character(at: i)
+        if c == 125 || c == 41 || c == 93 { return true }
+        guard i + 3 <= t.length, t.character(at: i) == 101, t.character(at: i + 1) == 110, t.character(at: i + 2) == 100 else { return false }
+        return i + 3 == t.length || !isWordChar(t.character(at: i + 3))
     }
 }

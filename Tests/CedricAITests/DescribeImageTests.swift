@@ -12,14 +12,17 @@ import CedricCore
 /// labels vary between macOS versions and machines, so the tests check
 /// the shape and sanity of what comes back, not exact labels.
 @Suite(.serialized) struct DescribeImageTests {
-    /// Vision runs nothing else in a process while it compiles the model for
+    /// Vision reads no other text in a process while it compiles the model for
     /// `.accurate` text recognition, which it does on that request's first use
     /// (26-33 s on an M4 Pro, over a minute on a CI runner; cached after that).
     /// Swift 6.1 runs every test target in one process, so the PDF tests'
     /// `.accurate` pass could hold a describe_image here past its deadline
     /// (runs 50996196644, 51167920407). One `.accurate` pass before the first
-    /// test gets that compile over with; the deadlines below then time
-    /// describe_image alone.
+    /// test gets that compile over with. It isn't enough alone: with it in
+    /// place a picture's text still took over a minute while the PDF tests' CPU
+    /// fallback ran (run 51244659649). So the tests that check the text wait for
+    /// it (`patient`), and `aPictureIsDescribedWhileItsTextCannotBeRead` checks
+    /// that the app doesn't.
     private static let modelsCompiled = Task {
         guard let picture = try? await OwlSVGImageSource(text: stopSign).render(maxPixels: 512) else { return }
         try? await OwlVision.offMain {
@@ -30,6 +33,9 @@ import CedricCore
             try VNImageRequestHandler(cgImage: picture.image, options: [:]).perform([request])
         }
     }
+
+    /// Only a hang takes this long.
+    private static let patient: TimeInterval = 600
 
     init() async { await Self.modelsCompiled.value }
 
@@ -56,12 +62,13 @@ import CedricCore
 
     @Test func thePipelineDescribesTheStopSign() async throws {
         let picture = try await OwlSVGImageSource(text: Self.stopSign).render(maxPixels: 1024)
-        let a = try await OwlVision.offMain { try OwlVision.analyze(picture) }
+        let a = try await OwlVision.offMain { try OwlVision.analyze(picture, textLimit: Self.patient) }
         #expect(a.width == 120 && a.height == 120)
         #expect(a.labels.count <= OwlVision.maxLabels)
         #expect(a.labels.allSatisfy { $0.confidence >= OwlVision.minConfidence && $0.confidence <= 1 && !$0.name.contains("_") })
         #expect(zip(a.labels, a.labels.dropFirst()).allSatisfy { $0.confidence >= $1.confidence }, "best first")
-        #expect(a.text.joined(separator: " ").uppercased().contains("STOP"), "the sign's text is read: \(a.text)")
+        let text = try #require(a.text)
+        #expect(text.joined(separator: " ").uppercased().contains("STOP"), "the sign's text is read: \(text)")
         #expect(a.colours.contains("red"), "red is named: \(a.colours)")
         let s = OwlVision.summary(a)
         #expect(s.hasPrefix("picture: 120×120, "))
@@ -72,7 +79,7 @@ import CedricCore
     }
 
     @Test func theBinocularsIconComesBackAsCompactText() async throws {
-        let r = await OwlVision.describe(OwlSVGImageSource(text: Self.binoculars), timeLimit: 60)
+        let r = await OwlVision.describe(OwlSVGImageSource(text: Self.binoculars), timeLimit: Self.patient, textLimit: Self.patient)
         #expect(r.ok, "\(r.text)")
         #expect(r.text.hasPrefix("picture: 53×53, "), "\(r.text)")
         #expect(r.text.contains("on white"), "line art on a white page: \(r.text)")
@@ -86,11 +93,26 @@ import CedricCore
         let picture = try await OwlRasterImageSource(data: data).render(maxPixels: OwlVision.maxPixels)
         #expect(picture.width == 2400 && picture.height == 1600, "the original size is reported")
         #expect(picture.image.width == 1024 && picture.image.height <= 683 && picture.image.height >= 682, "scaled down to 1024 on the long side")
-        let r = await OwlVision.describe(OwlRasterImageSource(data: data), timeLimit: 60)
+        let r = await OwlVision.describe(OwlRasterImageSource(data: data), timeLimit: Self.patient, textLimit: Self.patient)
         #expect(r.ok, "\(r.text)")
         #expect(r.text.hasPrefix("picture: 2400×1600, "))
         #expect(r.text.uppercased().contains("OWLINK"), "big text is read: \(r.text)")
         #expect(r.text.contains("blue"), "a sky: \(r.text)")
+    }
+
+    /// Text recognition can be held up for half a minute or more (see
+    /// `modelsCompiled`); the picture's labels and colours are ready at once.
+    @Test func aPictureIsDescribedWhileItsTextCannotBeRead() async throws {
+        let blocked = DispatchSemaphore(value: 0)
+        defer { blocked.signal() }
+        let r = await OwlVision.describe(OwlSVGImageSource(text: Self.stopSign), timeLimit: Self.patient, textLimit: 0.2) { _ in blocked.wait(); return ["LATE"] }
+        #expect(r.ok, "\(r.text)")
+        #expect(r.text.hasPrefix("picture: 120×120, ") && r.text.contains("red") && r.text.contains("\nlabels: "), "\(r.text)")
+        #expect(r.text.contains("\ntext: could not be read") && !r.text.contains("LATE"), "\(r.text)")
+        // Nothing to read is not the same as not read, and an error is not "none".
+        #expect(OwlVision.summary(.init(width: 1, height: 1, labels: [], text: [], faces: 0, colours: "red")).contains("\ntext: none\n"))
+        let failed = await OwlVision.describe(OwlSVGImageSource(text: Self.stopSign), timeLimit: Self.patient, textLimit: Self.patient) { _ in throw OwlImageError.unreadable }
+        #expect(failed.ok && failed.text.contains("\ntext: could not be read"), "\(failed.text)")
     }
 
     @Test func unreadableOrSlowPicturesFailWithAReasonTheModelCanUse() async {
