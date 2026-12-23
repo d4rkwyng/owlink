@@ -1863,6 +1863,7 @@ Scripts/pdf-check.sh                # PDF tabs in the running app: find, copy, z
 Scripts/image-check.sh              # image and Office tabs: zoom, copy, GIFs, docx/xlsx text, session, a 12000² PNG vs typing
 Scripts/launch-speed-check.sh       # launch phase medians: empty, 8-tab session, 500 KB file
 Scripts/tools-check.sh              # in-app tool checks; --with-recent (the real Open Recent list) and --with-spellstep opt in
+Scripts/transcribe-check.sh         # Transcribe to Text with Apple's own transcriber (macOS 26+, Apple silicon, English speech model); not in verify.sh
 swift Scripts/launch-time.swift "dist/Owlink.app" /System/Applications/TextEdit.app   # check build only; temp session/undo folders
 ```
 

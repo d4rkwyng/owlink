@@ -148,6 +148,9 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         transcribeNote.textColor = .secondaryLabelColor
         transcribeNote.lineBreakMode = .byTruncatingTail
         transcribeNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The note takes the spare width, so the button stays at the left.
+        transcribeNote.setContentHuggingPriority(.init(1), for: .horizontal)
+        transcribeButton.setContentHuggingPriority(.required, for: .horizontal)
         let bar = NSStackView(views: [transcribeButton, transcribeNote])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         bar.alignment = .centerY
