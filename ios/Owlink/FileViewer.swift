@@ -60,8 +60,8 @@ enum FileViewer {
 }
 
 /// A read-only viewer for what the editor can't edit: Owlink's PDFKit viewer
-/// for PDFs, Quick Look for images, audio, video and Office / iWork documents, and for an `.xlsx` the first sheet
-/// as the CSV grid, converted by `XLSXSheet` and marked as such. Nothing
+/// for PDFs, Quick Look for images, audio, video and Office / iWork documents, and for an `.xlsx` one sheet at a time
+/// as the CSV grid, converted by `XLSXWorkbook` and marked as such, with a tab for each sheet. Nothing
 /// here writes to the file: Quick Look's editing is off, the grid and the
 /// text are in memory, and "Open as Text" shows text in a read-only view.
 @MainActor
@@ -73,6 +73,14 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// The Quick Look "Open in Quick Look" put over the sheet grid.
     private(set) var presentedQuickLook: QLPreviewController?
     private(set) var grid: CSVPreviewController?
+    /// The workbook in the grid, once it is open, and which sheet is shown.
+    private var workbook: XLSXWorkbook?
+    private(set) var sheetIndex = 0
+    private var sheetRead: DispatchWorkItem?
+    private static let sheetQueue = DispatchQueue(label: "owlink.sheet-read", qos: .userInitiated)
+    /// The sheets' tabs, for a workbook with more than one.
+    private(set) var sheetTabs: SheetTabBar?
+    private var gridBottom: NSLayoutConstraint?
     /// Owlink's own PDFKit viewer, for a PDF (never Quick Look's full screen).
     private(set) var pdfViewer: PDFViewerController?
     let banner = UILabel()
@@ -282,7 +290,6 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         banner.adjustsFontForContentSizeCategory = true
         banner.numberOfLines = 0
         banner.textColor = .secondaryLabel
-        banner.text = String(localized: "Reading the sheet…")
         banner.accessibilityIdentifier = "viewer.sheet.note"
         banner.translatesAutoresizingMaskIntoConstraints = false
         // The banner is as tall as its text and no taller: without these the
@@ -300,34 +307,91 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         addChild(grid)
         grid.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(grid.view)
+        let bottom = grid.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        gridBottom = bottom
         NSLayoutConstraint.activate([
             grid.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             grid.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             grid.view.topAnchor.constraint(equalTo: banner.bottomAnchor, constant: 6),
-            grid.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottom,
         ])
         grid.didMove(toParent: self)
         self.grid = grid
         applyTheme()
-        isExtracting = true
-        let url = url
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try XLSXSheet.firstSheetCSV(url: url) }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.isExtracting = false
-                switch result {
-                case .success(let sheet):
-                    self.banner.text = String(localized: "Converted from Excel, read-only: the first sheet, “\(sheet.name)”. The original file isn’t changed.")
-                    self.grid?.render(text: sheet.csv as NSString, fileName: "sheet.csv", large: false, sourceGeneration: 0, scrollFraction: 0)
-                case .failure(let error as OfficeLimitError):
-                    self.banner.text = self.showTooLarge(error)
-                case .failure(let error):
-                    let text = String(localized: "“\(url.lastPathComponent)”’s first sheet couldn’t be read (\(String(describing: error))). Open in Quick Look instead.")
-                    self.failure = text
-                    self.banner.text = text
-                }
+        readSheet()
+    }
+
+    /// Another sheet of the workbook, from its tab.
+    func selectSheet(_ index: Int) {
+        guard let workbook, workbook.sheets.indices.contains(index), index != sheetIndex else { return }
+        sheetIndex = index
+        sheetTabs?.select(index)
+        failure = nil
+        tooLarge = nil
+        // Never the last sheet's cells under this one's tab.
+        grid?.clear()
+        grid?.view.isHidden = false
+        readSheet()
+    }
+
+    /// Reads the selected sheet off the main thread and shows it. A read
+    /// for a sheet no longer selected is skipped, or its result dropped.
+    private func readSheet() {
+        sheetRead?.cancel()
+        banner.text = String(localized: "Reading the sheet…")
+        let url = url, index = sheetIndex, open = workbook
+        let item = DispatchWorkItem { [weak self] in
+            let result = Result {
+                let workbook = try open ?? XLSXWorkbook(url: url)
+                // The tabs don't wait for the first sheet, which may be slow or too large.
+                if open == nil { DispatchQueue.main.async { self?.showTabs(workbook) } }
+                return try workbook.csv(workbook.sheets[index])
             }
+            DispatchQueue.main.async {
+                guard let self, self.sheetIndex == index else { return }
+                self.finishSheet(result)
+            }
+        }
+        sheetRead = item
+        Self.sheetQueue.async(execute: item)
+    }
+
+    private func showTabs(_ workbook: XLSXWorkbook) {
+        self.workbook = workbook
+        guard workbook.sheets.count > 1, let grid else { return }
+        let tabs = SheetTabBar(names: workbook.sheets.map(\.name)) { [weak self] in self?.selectSheet($0) }
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabs)
+        gridBottom?.isActive = false
+        NSLayoutConstraint.activate([
+            grid.view.bottomAnchor.constraint(equalTo: tabs.topAnchor),
+            tabs.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabs.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        sheetTabs = tabs
+    }
+
+    private func finishSheet(_ result: Result<String, any Error>) {
+        let sheet = workbook?.sheets[sheetIndex]
+        let name = sheet?.name ?? ""
+        switch result {
+        case .success where sheet?.isChart == true:
+            banner.text = String(localized: "“\(name)” is a chart. Open in Quick Look to see it.")
+        case .success(let csv):
+            let count = workbook?.sheets.count ?? 1
+            let which = count > 1 ? String(localized: "“\(name)”, sheet \(sheetIndex + 1) of \(count)") : String(localized: "“\(name)”")
+            banner.text = csv.isEmpty
+                ? String(localized: "“\(name)” is empty.")
+                : String(localized: "Converted from Excel, read-only: \(which). The original file isn’t changed.")
+            grid?.render(text: csv as NSString, fileName: "sheet.csv", large: false, sourceGeneration: 0, scrollFraction: 0)
+        case .failure(let error as OfficeLimitError):
+            banner.text = showTooLarge(error)
+        case .failure(let error):
+            let what = sheet == nil ? url.lastPathComponent : name
+            let text = String(localized: "“\(what)” couldn’t be read (\(String(describing: error))). Open in Quick Look instead.")
+            failure = text
+            banner.text = text
         }
     }
 
@@ -336,7 +400,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     @discardableResult
     private func showTooLarge(_ error: OfficeLimitError) -> String {
         tooLarge = error
-        let noun = plan.office == .word ? String(localized: "document") : String(localized: "workbook")
+        let noun = plan.office == .word ? String(localized: "document")
+            : workbook == nil ? String(localized: "workbook") : String(localized: "sheet")
         let reason = error.reason()
         let message: String
         let title: String

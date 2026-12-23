@@ -13,6 +13,7 @@ Merged since the last release; ships in the next update.
 - **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
 
 ### Fixed
+- **Excel files (iPhone and iPad):** A workbook with more than one sheet now has a tab for each along the bottom. Before, only the first sheet could be seen.
 - **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
 

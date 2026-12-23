@@ -2948,7 +2948,9 @@ the app asks "which windows are ours", "is a viewer in front" (then
   raw DEFLATE, entries over 512 MB refused) and `XLSXSheet` (XMLParser:
   workbook → first sheet's relationship → sheet XML; shared, inline and
   formula strings, booleans, errors, numbers as stored, formulas' cached
-  values; gaps kept; rows padded to the widest). The CSV opens as an
+  values; gaps kept; rows padded to the widest). The iOS viewer shows every
+  sheet instead: `XLSXWorkbook` lists them (hidden ones left out) and reads
+  one at a time for `SheetTabBar`. The CSV opens as an
   untitled tab detected as CSV.
 - **Open in <app>** (File menu, all three viewer kinds): the file's
   default app other than Cedric (`NSWorkspace.urlForApplication`), named

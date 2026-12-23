@@ -23,12 +23,19 @@ public enum XLSXSheet {
         try zip.checkLimits()
         let (name, path) = try firstSheet(zip)
         guard let path, zip.entry(path) != nil else { throw XLSXError.noSheet }
-        let shared = try part(zip, "xl/sharedStrings.xml").map { try sharedStrings($0, limits: zip.limits) } ?? []
-        let rows = try cells(zip.contents(of: path), shared: shared, limits: zip.limits)
-        let output = try csv(rows) { size in
+        return (name ?? "Sheet1", try csv(zip, path: path, shared: sharedStrings(zip)))
+    }
+
+    /// The workbook's string table; empty when it has none.
+    static func sharedStrings(_ zip: ZipArchive) throws -> [String] {
+        try part(zip, "xl/sharedStrings.xml").map { try sharedStrings($0, limits: zip.limits) } ?? []
+    }
+
+    /// The sheet in the part at `path`, as CSV.
+    static func csv(_ zip: ZipArchive, path: String, shared: [String]) throws -> String {
+        try csv(cells(zip.contents(of: path), shared: shared, limits: zip.limits)) { size in
             guard size <= zip.limits.maxTextCharacters else { throw OfficeLimitError.tooLarge(.text) }
         }
-        return (name ?? "Sheet1", output)
     }
 
     public static func firstSheetCSV(url: URL) throws -> (name: String, csv: String) {
@@ -44,19 +51,26 @@ public enum XLSXSheet {
         let sheets = try XMLScan.elements(wb, named: "sheet", limits: zip.limits)
         guard let first = sheets.first else { return (nil, fallback) }
         let name = first["name"]
-        // r:id, whatever the prefix is bound to.
-        let rid = first.first { $0.key == "r:id" || $0.key.hasSuffix(":id") }?.value
-        guard let rid, let rels = try part(zip, "xl/_rels/workbook.xml.rels"),
+        guard let rid = relationshipID(first), let rels = try part(zip, "xl/_rels/workbook.xml.rels"),
               let target = try XMLScan.elements(rels, named: "Relationship", limits: zip.limits).first(where: { $0["Id"] == rid })?["Target"] else {
             return (name, fallback)
         }
-        let path = target.hasPrefix("/") ? String(target.dropFirst()) : "xl/" + target
-        return (name, normalize(path))
+        return (name, partPath(target))
+    }
+
+    /// A `<sheet>`'s r:id, whatever the prefix is bound to.
+    static func relationshipID(_ sheet: [String: String]) -> String? {
+        sheet.first { $0.key == "r:id" || $0.key.hasSuffix(":id") }?.value
+    }
+
+    /// A workbook relationship's target as a part name in the zip.
+    static func partPath(_ target: String) -> String {
+        normalize(target.hasPrefix("/") ? String(target.dropFirst()) : "xl/" + target)
     }
 
     /// A part's bytes; nil when it is missing or damaged (as before), but a
     /// limit or unsafe-XML error is the caller's.
-    private static func part(_ zip: ZipArchive, _ name: String) throws -> Data? {
+    static func part(_ zip: ZipArchive, _ name: String) throws -> Data? {
         guard zip.entry(name) != nil else { return nil }
         do { return try zip.contents(of: name) } catch let e as OfficeLimitError { throw e } catch { return nil }
     }
