@@ -185,12 +185,13 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         panel.appearance = window?.effectiveAppearance
         headings = nil
         commandRows = mode == .commands ? Self.collect(for: window) : nil
-        if mode == .files, let files = FolderSidebar.shared?.quickOpenFiles {
+        if mode == .files, let sidebar = FolderSidebar.shared {
+            let files = sidebar.quickOpenFiles
             files.onUpdate = { [weak self] in
                 guard let self, self.isOpen, case .files = self.showing else { return }
                 self.filter(keepSelection: true)
             }
-            files.ensure()
+            files.ensure(openingWithoutWatcher: !sidebar.isWatching)
         }
         mark("collect")
         index = nil // prepared on the first keystroke: an empty query needs no scoring

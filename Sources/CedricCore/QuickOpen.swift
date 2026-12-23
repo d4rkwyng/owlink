@@ -28,6 +28,11 @@ public enum QuickOpen {
     /// Rows shown at most for one query.
     public static let shownLimit = 200
 
+    /// Without watcher events, a cached listing is good only for the current palette session.
+    public static func needsIndexBuild(hasIndex: Bool, stale: Bool, openingWithoutWatcher: Bool) -> Bool {
+        !hasIndex || stale || openingWithoutWatcher
+    }
+
     public enum Query: Equatable, Sendable {
         case files(String)
         case headings(String)
