@@ -193,14 +193,15 @@ public enum OwlEditValidation {
         guard NSMaxRange(p.range) <= ns.length else { return .clean }
         let after = ns.replacingCharacters(in: p.range, with: p.insertion)
         return validate(language: s.language, fileName: s.fileName, before: s.text, after: after,
-                        original: p.original, replacement: p.insertion, firstLine: p.firstLine, script: script)
+                        original: p.original, replacement: p.insertion, firstLine: p.firstLine, script: script,
+                        insertionOnly: p.insertionOnly)
     }
 
     /// The whole document before and after, and the edited fragment
     /// (`original` → `replacement`, starting on `firstLine`).
     public static func validate(language: String, fileName: String?, before: String, after: String,
                                 original: String, replacement: String, firstLine: Int = 1,
-                                script: (any OwlScriptSyntaxChecker)?) -> OwlEditCheck {
+                                script: (any OwlScriptSyntaxChecker)?, insertionOnly: Bool = false) -> OwlEditCheck {
         guard (after as NSString).length <= maxDocumentLength, (before as NSString).length <= maxDocumentLength else { return .clean }
         var issues: [OwlEditIssue] = []
         let ext = ((fileName ?? "") as NSString).pathExtension.lowercased()
@@ -261,6 +262,7 @@ public enum OwlEditValidation {
         }
 
         issues += structureIssues(language: language, before: before, after: after, original: original, firstLine: firstLine)
+        if insertionOnly { issues += insertionIssues(before: before, after: after, original: original, firstLine: firstLine) }
         issues += ruleIssues(language: language, original: original, replacement: replacement, firstLine: firstLine)
         if language == "javascript" || language == "typescript" {
             issues += selfInitializationIssues(language: language, before: before, after: after, changed: region.after)
@@ -766,6 +768,9 @@ public struct OwlEditGate: Sendable {
     /// quoted tag or token, which could come from outside the selection.
     public var positionsOnly = false
 
+    /// The request asked to add lines (`OwlInsertionIntent`): a proposal must keep every line it covers.
+    public var insertionOnly = false
+
     public init(script: (any OwlScriptSyntaxChecker)?) { self.script = script }
 
     /// A new batch of tool calls; `retryRoundLeft`: another tool round follows it.
@@ -789,6 +794,7 @@ public struct OwlEditGate: Sendable {
     /// The verdict and the check it came from.
     mutating func checked(_ p: OwlEditProposal, in s: OwlDocumentSnapshot) -> (verdict: Verdict, check: OwlEditCheck) {
         var p = p
+        p.insertionOnly = insertionOnly
         p.validate(in: s, script: script)
         if p.check.failsValidation, let feedback = positionsOnly ? p.check.retryFeedback(positionsOnly: true) : p.check.retryFeedback {
             if batched, refusedInBatch { return (.retry(feedback), p.check) }
@@ -881,7 +887,8 @@ extension OwlEditProposal {
         for u in text.substring(to: r.location).utf16 where u == 10 { line += 1 }
         var p = self
         p.check = OwlEditValidation.validate(language: language, fileName: fileName, before: text as String, after: after,
-                                             original: original, replacement: insertion, firstLine: line, script: script)
+                                             original: original, replacement: insertion, firstLine: line, script: script,
+                                             insertionOnly: insertionOnly)
         p.checkedAs = target
         return p
     }

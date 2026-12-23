@@ -101,11 +101,12 @@ public final class OwlToolbox: @unchecked Sendable {
     public static let maxCalls = OwlTools.maxRounds * OwlTools.maxCallsPerRound
 
     public init(snapshot: OwlDocumentSnapshot, allowed: Set<OwlToolName>, imageSource: (any OwlImageSource)? = nil,
-                inlineSelection: String? = nil, confinedTo: NSRange? = nil,
+                inlineSelection: String? = nil, confinedTo: NSRange? = nil, request: String? = nil,
                 script: (any OwlScriptSyntaxChecker)? = JSCSyntaxChecker(),
                 onEvent: @escaping @Sendable (OwlChatEvent) -> Void = { _ in }) {
         var g = OwlEditGate(script: script)
         g.positionsOnly = confinedTo != nil
+        g.insertionOnly = request.map(OwlInsertionIntent.isInsertion) ?? false
         self.gate = g
         self.confinedTo = confinedTo
         self.snapshot = snapshot
@@ -677,7 +678,8 @@ public enum OwlChatRunner {
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
                                  inlineSelection: req.inlineSelection,
-                                 confinedTo: req.context.scope == .wholeDocument ? nil : req.context.range, onEvent: onEvent)
+                                 confinedTo: req.context.scope == .wholeDocument ? nil : req.context.range,
+                                 request: req.action == nil ? req.question : nil, onEvent: onEvent)
         let additions = req.contextAdditions(engineBudget: engine.contextBudget)
         let checks = additions.checks
         let digest = additions.digest
