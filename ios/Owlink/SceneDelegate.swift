@@ -747,7 +747,12 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                 RecoveryOffer.reopenCancelled()
             }
         }
-        if bringForwardIfOpenElsewhere(url) { finishReopen(false); return }
+        // Restore at launch that ends without an editor: the draft is kept, and the next one is offered.
+        let restoreFailed: (String?) -> Void = { [weak self] failure in
+            guard let recovered, let self else { return }
+            RecoveryOffer.restoreDidNotOpen(recovered, failure: failure, from: self)
+        }
+        if bringForwardIfOpenElsewhere(url) { finishReopen(false); restoreFailed(nil); return }
         // What the Mac opens in a viewer tab (PDF, image, Office / iWork,
         // .xlsx) opens in a read-only viewer; only the rest is text, and
         // only an unknown binary among it gets the binary notice. A linked
@@ -767,7 +772,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         #endif
         sheet?.show(over: self)
         let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
-            if case .cancelled = outcome { finishReopen(false); return }
+            if case .cancelled = outcome { finishReopen(false); restoreFailed(nil); return }
             guard let self else {
                 if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
                 finishReopen(false)
@@ -787,14 +792,17 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                         title: plist ? String(localized: "“\(name)” is a binary property list")
                                      : String(localized: "This looks like a binary file"),
                         message: DocumentOpening.binaryAlertMessage(plist: plist, reopening: reopening), preferredStyle: .alert)
-                    a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                    a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in restoreFailed(nil) })
                     a.addAction(UIAlertAction(title: String(localized: "Open as Text"), style: .default) { _ in
                         self.presentDocument(at: url, binaryOK: true, recovered: recovered, expecting: expecting)
                     })
                     self.present(a, animated: true)
+                case .refused(let message) where recovered != nil:
+                    restoreFailed(message)
                 case .refused(let message):
                     self.alert(String(localized: "Couldn’t open \(url.lastPathComponent)"), message)
                 default:
+                    if recovered != nil { restoreFailed(""); return }
                     self.alert(String(localized: "Couldn’t open \(url.lastPathComponent)"), nil)
                 }
                 return
@@ -803,6 +811,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             if self.bringForwardIfOpenElsewhere(url) {
                 doc.close(completionHandler: nil)
                 finishReopen(false)
+                restoreFailed(nil)
                 return
             }
             // Unsaved text from a crash: restored if asked for at launch, else offered
@@ -815,6 +824,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             nav.modalPresentationStyle = .fullScreen
             nav.navigationBar.prefersLargeTitles = false
             self.present(nav, animated: true)
+            if recovered != nil { RecoveryOffer.restoreOpened() }
             finishReopen(true)
         }
         DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true, progress: sheet?.progress) { outcome in

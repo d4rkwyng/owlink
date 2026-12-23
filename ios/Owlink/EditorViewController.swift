@@ -240,6 +240,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         case offer(RecoveryRecord)
         /// Restore was chosen already (at launch).
         case restore(RecoveryRecord)
+        /// Another file is at the draft's path now: only its text is offered, to copy.
+        case offerText(RecoveryRecord)
     }
     private var pendingRecovery: Recovery?
     var recoveryWriter: RecoveryWriter!
@@ -394,6 +396,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             switch r {
             case .restore(let rec): restoreRecovered(rec)
             case .offer(let rec): offerRecovered(rec)
+            case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec, offersLater: true) {}, self)
             }
         }
     }

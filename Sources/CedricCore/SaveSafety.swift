@@ -454,6 +454,16 @@ public struct RecoveryStore: Sendable {
         return nil
     }
 
+    /// Opening the file at `url`, which replaced the one a draft at this path was made for: that draft, so its
+    /// text can be copied (never restored into this file, see `settleAtReopen`). A draft whose text this file
+    /// already holds is cleared quietly. One only not known to be this file's waits for the launch scan.
+    public func draftOfReplacedFile(at url: URL, loadedText: String?) -> RecoveryRecord? {
+        guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) == .different else { return nil }
+        guard let loadedText, (loadedText as NSString).isEqual(to: r.text) else { return r }
+        clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+        return nil
+    }
+
     /// The launch scan's decision for `r`, with the file at `url` (nil: not found).
     /// Returns true if it is still to be offered; a record is cleared here only
     /// once its text is known to be what the file holds.
