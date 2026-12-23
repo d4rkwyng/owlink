@@ -56,6 +56,10 @@ enum BuiltInGateCheck {
                         check(ok, "the popover opened")
                         OwlHistoryCapCheck.shot(owl.popoverWindow, "\(out)/builtin-1-status.png") {
                             owl.closePopover()
+                            // With keyboard navigation on, the click used to
+                            // leave the keyboard with the owl.
+                            print("owlcheck: keyboard navigation \(NSApp.isFullKeyboardAccessEnabled ? "on" : "off")")
+                            check(window.firstResponder === tab.textView, "after a click on the owl the text still has the keyboard (\(OwlA11yCheck.name(window.firstResponder)))")
                             ask(tab, owl: owl, window: window, out: out)
                         }
                     }
@@ -73,6 +77,7 @@ enum BuiltInGateCheck {
             check(BuiltInModelHost.shared.session.explicitlyLoaded && hub.ai.automaticAllowedNow,
                   "the session remembers the user loaded it")
             OwlRulesCheck.typeAtEnd(tab, "// and again\n")
+            check(tab.text.hasSuffix("// and again\n"), "what is typed next lands in the text")
             AICheck.wait("an automatic check", timeout: 10, { spy.requests >= 2 }) { ok in
                 check(ok, "a pause in typing now runs an automatic check (\(spy.requests) requests)")
                 check(spy.loads == 1, "on the loaded model, no second load (\(spy.loads))")

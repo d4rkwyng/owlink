@@ -188,6 +188,18 @@ enum OwlCheck {
         }
     }
 
+    /// The same click from the app's event queue, so `NSApp.currentEvent` is
+    /// the mouse event while the window handles it, as for a user's click.
+    static func clickFromQueue(_ v: NSView) {
+        guard let w = v.window else { return }
+        let p = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+            NSApp.postEvent(e, atStart: false)
+        }
+    }
+
     /// A real key press through the app: key equivalents reach the menus,
     /// plain keys the first responder. With no key window (locked screen)
     /// the menu can't route a key equivalent, so the check performs the

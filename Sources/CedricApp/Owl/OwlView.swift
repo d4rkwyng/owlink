@@ -408,9 +408,12 @@ final class OwlView: NSView, NSViewToolTipOwner {
         return true
     }
 
-    /// With Full Keyboard Access the owl joins the key view loop; a click
-    /// never takes the keyboard from the editor.
-    override var acceptsFirstResponder: Bool { onClick != nil && NSApp.isFullKeyboardAccessEnabled }
+    /// With keyboard navigation on, the owl joins the key view loop. A click
+    /// never takes the keyboard from the editor: the window asks this on a
+    /// mouse down too, and typing would then go to the owl, not the text.
+    override var acceptsFirstResponder: Bool {
+        onClick != nil && NSApp.isFullKeyboardAccessEnabled && NSApp.currentEvent?.type != .leftMouseDown
+    }
     override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill() }
