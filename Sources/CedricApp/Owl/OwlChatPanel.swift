@@ -266,6 +266,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = true
         panel.becomesKeyOnlyIfNeeded = false
+        // The cards come and go: Tab reaches their buttons only once they
+        // are in the key view loop (astra-807).
+        panel.autorecalculatesKeyViewLoop = true
         panel.minSize = NSSize(width: 340, height: 320)
         panel.delegate = self
 
@@ -1371,6 +1374,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         }
         refreshCards()
         cardsScroll.contentView.scroll(to: .zero)
+        panel.recalculateKeyViewLoop()
     }
 
     /// The scroll view as tall as the cards (a stale note adds a line), at most about two cards.
