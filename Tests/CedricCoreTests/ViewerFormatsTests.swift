@@ -81,10 +81,10 @@ import Testing
     }
 
     @Test func textStaysText() {
-        // A PEM key named .key is text; so is an RTF named .doc, and a plain zip.
+        // A PEM key named .key is text; so is an RTF named .doc. A plain zip is an archive.
         #expect(DocumentKind.detect(prefix: Array("-----BEGIN PRIVATE KEY-----".utf8), fileName: "server.key") == .text)
         #expect(DocumentKind.detect(prefix: Array("{\\rtf1\\ansi".utf8), fileName: "letter.doc") == .text)
-        #expect(DocumentKind.detect(prefix: zip, fileName: "archive.zip") == .text)
+        #expect(DocumentKind.detect(prefix: zip, fileName: "archive.zip") == .archive)
         #expect(DocumentKind.detect(prefix: Array("plain".utf8), fileName: "notes.rtf") == .text)
     }
 
@@ -115,7 +115,7 @@ import Testing
         #expect(DocumentKind.detect(url: x) == .office)
         #expect(OfficeFormat.detect(url: x) == .spreadsheet)
         let plain = try XLSXFixture.zip(in: dir, name: "plain.zip", files: ["a.txt": "hello"])
-        #expect(DocumentKind.detect(url: plain) == .text)
+        #expect(DocumentKind.detect(url: plain) == .archive)
     }
 }
 
@@ -368,8 +368,8 @@ enum XLSXFixture {
         try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
         let p = ViewerPlan.plan(url: pkg)
         #expect(p.primary == .quickLook && p.office == .pages && !p.canOpenAsText)
-        // A zip that is not Office stays text.
+        // A zip that is not Office lists its contents.
         let plain = try XLSXFixture.zip(in: dir, name: "plain.zip", files: ["a.txt": "hello"])
-        #expect(ViewerPlan.plan(url: plain).primary == .editor)
+        #expect(ViewerPlan.plan(url: plain).primary == .archive)
     }
 }

@@ -17,6 +17,7 @@ extension DevChecks {
         case "csvrownumber": csvRowNumberHeader(app)
         case "grammar": grammarCheck(app)
         case "cert": certificateCheck(app)
+        case "zip": zipCheck(app)
         default: return markdownCheck(name, app)
         }
         return true

@@ -79,6 +79,21 @@ final class FileViewerTests: XCTestCase {
         return out
     }
 
+    /// Two stored files, "hello.txt" and "b.txt", both saying "hello", with their CRC.
+    private func goodZip() -> Data {
+        func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+        func u32(_ v: Int) -> [UInt8] { u16(v & 0xFFFF) + u16((v >> 16) & 0xFFFF) }
+        let body = Array("hello".utf8), crc = 0x3610_A686
+        var out: [UInt8] = [], central: [UInt8] = []
+        for name in ["hello.txt", "b.txt"].map({ Array($0.utf8) }) {
+            let offset = out.count
+            let common = u16(0) + u16(0) + u16(0) + u16(0x21) + u32(crc) + u32(5) + u32(5) + u16(name.count) + u16(0)
+            out += u32(0x0403_4B50) + u16(20) + common + name + body
+            central += u32(0x0201_4B50) + u16(20) + u16(20) + common + u16(0) + u16(0) + u16(0) + u32(0) + u32(offset) + name
+        }
+        return Data(out + central + u32(0x0605_4B50) + u16(0) + u16(0) + u16(2) + u16(2) + u32(central.count) + u32(out.count) + u16(0))
+    }
+
     /// Writes with a modification date long ago, so any rewrite shows.
     private func writeOld(_ name: String, _ data: Data) throws -> URL {
         let url = try write(name, data)
@@ -106,6 +121,7 @@ final class FileViewerTests: XCTestCase {
         let cases: [(URL, ViewerPlan.Primary, DocumentKind)] = [
             (try xlsx(), .sheetGrid, .office), (try docx(), .quickLook, .office),
             (try pdf(), .quickLook, .pdf), (try png(), .quickLook, .image),
+            (try write("stuff.zip", zipWithManyEntries(3, first: ["a.txt"])), .archive, .archive),
         ]
         for (url, primary, kind) in cases {
             let plan = ViewerPlan.plan(url: url)
@@ -117,6 +133,51 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(ViewerPlan.plan(url: note).primary, .editor)
         let unknown = try write("mystery.bin", Data([0, 1, 2, 3, 0, 0, 0xFF, 0xFE, 0, 0, 0, 0]))
         XCTAssertEqual(ViewerPlan.plan(url: unknown).primary, .editor, "an unknown binary still reaches the binary notice")
+    }
+
+    /// A zip lists its contents, opens a folder in it and extracts; the zip is not changed.
+    func testZipListsItsContentsAndExtracts() async throws {
+        let url = try writeOld("stuff.zip", zipWithManyEntries(3, first: ["a.txt"]))
+        let before = try stamp(url)
+        let viewer = show(url)
+        let list = try XCTUnwrap(viewer.zip)
+        for _ in 0..<100 where list.nodes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(list.nodes.map(\.name), ["a.txt", "media"])
+        list.tableView(list.tableView, didSelectRowAt: IndexPath(row: 1, section: 0))
+        let inner = try XCTUnwrap(viewer.navigationController?.viewControllers.last as? ZipListController)
+        XCTAssertEqual(inner.nodes.map(\.name), ["f0.bin", "f1.bin", "f2.bin"])
+        viewer.navigationController?.popViewController(animated: false)
+
+        var got: [URL] = []
+        ZipSession.pickerForTests = { got = $0 }
+        defer { ZipSession.pickerForTests = nil }
+        // Its bodies have no CRC: all of them are damaged, and say so.
+        list.extractAll()
+        for _ in 0..<100 where list.session.work != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(got.isEmpty)
+        XCTAssertNil(list.session.work)
+        let after = try stamp(url)
+        XCTAssertEqual(before.0, after.0)
+        XCTAssertEqual(before.1, after.1)
+
+        let good = show(try write("budget.zip", goodZip()))
+        let files = try XCTUnwrap(good.zip)
+        for _ in 0..<100 where files.nodes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        files.extractAll()
+        for _ in 0..<100 where got.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(got.map(\.lastPathComponent), ["budget"])
+        XCTAssertEqual(try Data(contentsOf: got[0].appendingPathComponent("hello.txt")), Data("hello".utf8))
+        files.session.done()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: got[0].path))
+    }
+
+    /// A damaged zip says so and lists nothing.
+    func testDamagedZipSaysSo() async throws {
+        let whole = zipWithManyEntries(3, first: ["a.txt"])
+        let list = try XCTUnwrap(show(try write("broken.zip", whole.dropLast(30))).zip)
+        for _ in 0..<100 where list.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNotNil(list.problem)
+        XCTAssertTrue(list.nodes.isEmpty)
     }
 
     func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {

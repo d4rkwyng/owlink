@@ -46,6 +46,10 @@ import Testing
         Row(name: "key.pem", bytes: Array("-----BEGIN PRIVATE KEY-----".utf8), kind: .text, primary: .editor, asText: false),
         Row(name: "app.key", bytes: Array("-----BEGIN PRIVATE KEY-----".utf8), kind: .text, primary: .editor, asText: false),
         Row(name: "rtf.doc", bytes: Array("{\\rtf1 hi}".utf8), kind: .text, primary: .editor, asText: false),
+        Row(name: "stuff.zip", bytes: zip, kind: .archive, primary: .archive, asText: false),
+        Row(name: "download", bytes: zip, kind: .archive, primary: .archive, asText: false),
+        Row(name: "book.epub", bytes: zip, kind: .archive, primary: .archive, asText: false),
+        Row(name: "empty.zip", bytes: [0x50, 0x4B, 5, 6] + [UInt8](repeating: 0, count: 18), kind: .archive, primary: .archive, asText: false),
         // Genuinely unknown binaries reach the editor, which shows the binary notice.
         Row(name: "mystery.bin", bytes: binary, kind: .text, primary: .editor, asText: false),
         Row(name: "data.dat", bytes: binary, kind: .text, primary: .editor, asText: false),

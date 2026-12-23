@@ -18,6 +18,8 @@ public struct ViewerPlan: Equatable, Sendable {
         case quickLook
         /// The first sheet of an `.xlsx` as a read-only grid.
         case sheetGrid
+        /// A zip's contents, with Extract.
+        case archive
     }
 
     /// What `DocumentKind.detect` says: the Mac's classification.
@@ -49,6 +51,8 @@ public struct ViewerPlan: Equatable, Sendable {
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: true)
         case .image, .certificate:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: false)
+        case .archive:
+            return ViewerPlan(kind: kind, office: nil, primary: .archive, canOpenAsText: false)
         case .office:
             // The Mac's rule: "Open Sheet as CSV" is a zipped spreadsheet.
             if office == .spreadsheet, zip {

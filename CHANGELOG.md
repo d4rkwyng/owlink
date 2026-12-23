@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Added
+- **Zip files:** Opening a zip lists the files in it, and you can extract one, several or all of them to a folder you choose. Existing files are never replaced without asking. On Mac, iPhone and iPad.
+
 ### Fixed
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
 

@@ -412,7 +412,7 @@ enum Fixtures {
         // The sniffers use ZipArchive(url:) with try?, so a huge zip with no telling name is simply not Office.
         let bare = dir.appendingPathComponent("download")
         try FileManager.default.moveItem(at: big, to: bare)
-        #expect(DocumentKind.detect(url: bare) == .text)
+        #expect(DocumentKind.detect(url: bare) == .archive)
         #expect(OfficeFormat.detect(url: bare) == nil)
         // A file at the limit (here a small custom one) is not refused.
         var small = OfficeLimits()

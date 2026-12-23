@@ -74,6 +74,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private(set) var grid: CSVPreviewController?
     /// Owlink's own PDFKit viewer, for a PDF (never Quick Look's full screen).
     private(set) var pdfViewer: PDFViewerController?
+    /// A zip's contents, with Extract.
+    private(set) var zip: ZipListController?
     let banner = UILabel()
     /// Why the sheet or the text couldn't be read (tests, VoiceOver).
     private(set) var failure: String?
@@ -97,6 +99,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .pdf: return String(localized: "PDF document")
         case .image: return String(localized: "Image")
         case .certificate: return String(localized: "Certificate")
+        case .archive: return String(localized: "Zip")
         case .text: return String(localized: "Document")
         case .office:
             switch plan.office {
@@ -123,6 +126,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         switch plan.primary {
         case .sheetGrid: showSheet()
+        case .archive: showZip()
         default:
             if plan.isPDF { showPDF() } else { showQuickLook() }
         }
@@ -137,6 +141,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     func close() {
         recognition.cancel()
         pdfViewer?.cancelSearch()
+        zip?.session.cancel()
         // iOS 26: Quick Look can still be presenting when the viewer is
         // closed (its presentation runs past the first moments on screen).
         // Dismissing the viewer then tears Quick Look down mid-transition,
@@ -182,7 +187,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 self?.pdfViewer?.unlockAgain()
             })
         }
-        if pdfViewer == nil || (pdfViewer?.problem != nil && pdfViewer?.isLocked == false) {
+        if plan.primary != .archive, pdfViewer == nil || (pdfViewer?.problem != nil && pdfViewer?.isLocked == false) {
             items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
                 self?.presentQuickLook()
             })
@@ -190,6 +195,11 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         items.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             self?.share()
         })
+        if plan.primary == .archive {
+            items.insert(UIAction(title: String(localized: "Extract All…"), image: UIImage(systemName: "arrow.down.doc")) { [weak self] _ in
+                self?.zip?.extractAll()
+            }, at: 0)
+        }
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: items))
         more.accessibilityLabel = String(localized: "More")
         more.accessibilityIdentifier = "viewer.more"
@@ -220,6 +230,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         pdf.didMove(toParent: self)
         pdfViewer = pdf
         updateMenu()
+    }
+
+    // MARK: Zip
+
+    private func showZip() {
+        let list = ZipListController(session: ZipSession(url: url))
+        addChild(list)
+        list.view.frame = view.bounds
+        list.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(list.view)
+        list.didMove(toParent: self)
+        zip = list
     }
 
     /// The share sheet, with the file itself (never a changed copy).

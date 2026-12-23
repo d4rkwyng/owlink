@@ -18,7 +18,7 @@ The short version is the [README](../README.md).
 - [Syntax coloring, themes and settings](#syntax-coloring-themes-and-settings)
 - [Markdown and HTML](#markdown-and-html)
 - [CSV and TSV as a spreadsheet](#csv-and-tsv-as-a-spreadsheet)
-- [PDFs, images, Office files and certificates](#pdfs-images-office-files-and-certificates)
+- [PDFs, images, Office files, zips and certificates](#pdfs-images-office-files-zips-and-certificates)
 - [Git](#git)
 - [Cedric the owl](#cedric-the-owl)
 - [Help menu](#help-menu)
@@ -1186,7 +1186,7 @@ the file: the grid ends that field at its line and an orange note says
 "Unclosed quote on line N" (the text is untouched). It detaches like
 the other previews.
 
-## PDFs, images, Office files and certificates
+## PDFs, images, Office files, zips and certificates
 
 ### PDFs open in a viewer tab
 
@@ -1249,6 +1249,28 @@ as Text** takes a Word document's text into a new untitled tab; for an
 with Owlink's own zip and XML code: strings, numbers, booleans and
 formulas' cached values; dates come out as their serial numbers). File ›
 Open in <default app>. Registered as an alternate viewer.
+
+### Zip files list their contents
+
+**A zip opens as a read-only list** of the files and folders in it, with
+sizes and dates, on the Mac, iPhone and iPad. Any file that is a zip
+inside opens this way (`.zip`, `.epub`, `.jar`…) unless it is an Office or
+iWork document. On the Mac, **Extract All…** and **Extract Selected…** ask
+for a folder; Extract All makes one folder there, named after the zip (or
+the zip's own top folder when it has just one), and the result is shown in
+Finder. On iPhone and iPad, Extract All… is in the More (…) menu, and
+tapping a file or opening a folder offers Extract; then you pick the
+place. **Stop** ends a long one and leaves nothing behind.
+
+A file already there is never replaced: the new one becomes "name 2". (On
+iPhone and iPad the system's own Files picker asks.) Zips can come from
+anywhere, so an entry whose path leads outside the folder is listed but not
+extracted, and neither is a link; damaged entries are skipped, and you are
+told which. A zip that needs more room than the disk has is refused before
+anything is written. Password-protected files are listed, not extracted.
+The Finder's own `__MACOSX` and `.DS_Store` entries are left out. Owlink
+never changes a zip. A damaged zip says so; on the Mac you can still see
+its bytes with Show as Hex.
 
 ### Certificates
 

@@ -17,6 +17,8 @@ public enum DocumentKind: String, Codable, Sendable {
     /// A binary (DER) certificate or PKCS#7 bundle: a read-only certificate
     /// tab. PEM text stays `.text` (the editor shows a Certificate panel).
     case certificate
+    /// A zip that isn't one of the above: a read-only list of its contents.
+    case archive
 
     /// The PDF header every PDF file starts with.
     public static let pdfMagic: [UInt8] = Array("%PDF-".utf8)
@@ -33,7 +35,7 @@ public enum DocumentKind: String, Codable, Sendable {
     }
 
     /// The kind from a file's first bytes and its name. A zip without an
-    /// Office or iWork extension is `.text` here; `detect(url:)` looks
+    /// Office or iWork extension is `.archive` here; `detect(url:)` looks
     /// inside it.
     public static func detect<D: Collection>(prefix: D, fileName: String) -> DocumentKind where D.Element == UInt8 {
         let bytes = Array(prefix.prefix(prefixLength))
@@ -43,6 +45,7 @@ public enum DocumentKind: String, Codable, Sendable {
         if Certificates.isDERFile(prefix: bytes, fileName: fileName) { return .certificate }
         if hasPDFExtension(fileName) { return .pdf }
         if ImageFormat.forExtension(fileName) != nil { return .image }
+        if OfficeFormat.isZip(bytes) || OfficeFormat.isEmptyZip(bytes) { return .archive }
         return .text
     }
 
@@ -62,7 +65,7 @@ public enum DocumentKind: String, Codable, Sendable {
             try? h.close()
         }
         let kind = detect(prefix: prefix, fileName: url.lastPathComponent)
-        if kind == .text, OfficeFormat.isZip(prefix), let names = try? ZipArchive(url: url).entries.map(\.name),
+        if kind == .archive, let names = try? ZipArchive(url: url).entries.map(\.name),
            OfficeFormat.fromZipEntries(names) != nil {
             return .office
         }

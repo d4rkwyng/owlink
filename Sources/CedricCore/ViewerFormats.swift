@@ -122,6 +122,11 @@ public enum OfficeFormat: String, Sendable {
         Array(prefix.prefix(4)) == zipMagic
     }
 
+    /// A zip with nothing in it is just its end record.
+    static func isEmptyZip(_ prefix: [UInt8]) -> Bool {
+        prefix.count >= 22 && prefix[..<4] == [0x50, 0x4B, 0x05, 0x06] && prefix[4..<20].allSatisfy { $0 == 0 }
+    }
+
     static func ext(_ fileName: String) -> String { (fileName as NSString).pathExtension.lowercased() }
 
     /// From the first bytes and the name: an OLE2 file is an Office
