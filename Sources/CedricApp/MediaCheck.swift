@@ -56,6 +56,8 @@ extension DevChecks {
                 expect(movie?.isPlaying == false, "the movie opens paused")
                 sound?.pause()
             },
+            // Snapshots can't show the picture (it is drawn by the GPU).
+            until("the movie's first frame is on screen") { movie?.playerView?.value(forKey: "readyForDisplay") as? Bool == true },
             snapshot("media-movie.png"),
             sync {
                 let at = sound?.time ?? 0
