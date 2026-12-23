@@ -18,7 +18,7 @@ The short version is the [README](../README.md).
 - [Syntax coloring, themes and settings](#syntax-coloring-themes-and-settings)
 - [Markdown and HTML](#markdown-and-html)
 - [CSV and TSV as a spreadsheet](#csv-and-tsv-as-a-spreadsheet)
-- [PDFs, images, Office files, audio, video and certificates](#pdfs-images-office-files-audio-video-and-certificates)
+- [PDFs, images, Office files, 3D models, audio, video and certificates](#pdfs-images-office-files-3d-models-audio-video-and-certificates)
 - [Git](#git)
 - [Cedric the owl](#cedric-the-owl)
 - [Help menu](#help-menu)
@@ -1186,7 +1186,7 @@ the file: the grid ends that field at its line and an orange note says
 "Unclosed quote on line N" (the text is untouched). It detaches like
 the other previews.
 
-## PDFs, images, Office files, audio, video and certificates
+## PDFs, images, Office files, 3D models, audio, video and certificates
 
 ### PDFs open in a viewer tab
 
@@ -1274,6 +1274,26 @@ sent anywhere, and Cedric doesn't have to be on. If the language's speech
 model isn't on the Mac yet, Owlink asks before macOS downloads it from
 Apple. It needs macOS 26 or later on Apple silicon. On iPhone and iPad it
 is in the viewer's ••• menu, and the text opens read-only.
+
+### 3D models open in a 3D tab
+
+**STL and 3MF files open in 3D** (read-only). Drag to turn the model;
+pinch or use a mouse wheel to zoom; move it with two fingers on the
+trackpad, a right-drag or ⌥-drag. The arrow keys turn it, ⌘+ / ⌘− zoom,
+and ⌘0, ⌘9 or a double-click go back to the start. The status bar shows
+the size, the number of triangles, the file size and the zoom. A 3MF
+says which unit it uses; an STL never does, so its size has none. If part
+of a file can't be read, the rest is shown and the status bar says how
+many triangles are missing. A 3MF's plain colors are shown; textures,
+painted colors and slicer settings aren't. When another program saves the
+file, the tab shows the new model from the same side.
+
+Some STL files are text. **File › Open as Text** opens that file in the
+editor, beside its 3D tab. Limits: 10 million triangles on the Mac, 4
+million on iPhone and iPad.
+
+On iPhone and iPad: one finger turns the model, two fingers move it, a
+pinch zooms, and a double tap goes back to the start.
 
 ### Certificates
 
@@ -1860,6 +1880,7 @@ Scripts/session-check.sh            # end to end: unsaved tabs survive a kill -9
 Scripts/typing-check.sh             # real key events in every theme; typed glyphs' pixels must be visible
 Scripts/launch-check.sh             # real launches of a check build, in temp session/undo folders: stays up, quits cleanly, no crash report
 Scripts/pdf-check.sh                # PDF tabs in the running app: find, copy, zoom, Open as Text, session
+Scripts/model-check.sh              # 3D tabs (STL, 3MF): turn, zoom, Open as Text, reload, session, a 980,000-triangle STL
 Scripts/image-check.sh              # image and Office tabs: zoom, copy, GIFs, docx/xlsx text, session, a 12000² PNG vs typing
 Scripts/launch-speed-check.sh       # launch phase medians: empty, 8-tab session, 500 KB file
 Scripts/tools-check.sh              # in-app tool checks; --with-recent (the real Open Recent list) and --with-spellstep opt in
