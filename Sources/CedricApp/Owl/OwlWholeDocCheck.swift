@@ -63,29 +63,56 @@ enum OwlWholeDocCheck {
             guard let chat = tab.owlChat, chat.isShown else { check(false, "⌥⌘/ opens Ask Cedric"); OwlCheck.finish(out); return }
             chat.selectScope(.wholeDocument)
             chat.refresh()
-            askOverCap(chat, out: out) { sheet in
-                check(texts(sheet).contains { $0.contains("passes") && $0.contains("will not be reviewed") }, "the question names the passes and the lines left out")
-                OwlCheck.snapshot(sheet, "\(out)/wholedoc-cap-1-ask.png") {
-                    OwlCheck.key(sheet, "\u{1b}", code: 53, [])
-                    OwlChatCheck.waitDone(chat, timeout: 5) { _ in
-                        check(chat.panel.attachedSheet == nil, "Escape closes it")
-                        check(chat.transcriptText.contains("nothing was sent"), "and says nothing was sent")
-                        check(!chat.transcriptText.contains("not reviewed"), "with no review")
-                        askOverCap(chat, out: out) { sheet in
-                            guard let go = buttons(sheet).first(where: { $0.title == String(localized: "Continue") }) else {
-                                check(false, "Continue is offered"); OwlCheck.finish(out); return
-                            }
-                            OwlCheck.click(go)
-                            OwlChatCheck.waitDone(chat, timeout: 60) { _ in
-                                OwlCheck.after(0.3) {
-                                    check(chat.transcriptText.contains("not reviewed (the review is limited to"), "the answer says which lines were not reviewed")
-                                    OwlCheck.snapshot(chat.panel, "\(out)/wholedoc-cap-2-answer.png") { OwlCheck.finish(out) }
+            escapeFirst(tab, chat, out: out) {
+                askOverCap(chat, out: out) { sheet in
+                    check(texts(sheet).contains { $0.contains("passes") && $0.contains("will not be reviewed") }, "the question names the passes and the lines left out")
+                    OwlCheck.snapshot(sheet, "\(out)/wholedoc-cap-1-ask.png") {
+                        OwlCheck.key(sheet, "\u{1b}", code: 53, [])
+                        OwlChatCheck.waitDone(chat, timeout: 5) { _ in
+                            check(chat.panel.attachedSheet == nil, "Escape closes it")
+                            check(chat.transcriptText.contains("nothing was sent"), "and says nothing was sent")
+                            check(!chat.transcriptText.contains("not reviewed"), "with no review")
+                            askOverCap(chat, out: out) { sheet in
+                                guard let go = buttons(sheet).first(where: { $0.title == String(localized: "Continue") }) else {
+                                    check(false, "Continue is offered"); OwlCheck.finish(out); return
+                                }
+                                OwlCheck.click(go)
+                                OwlChatCheck.waitDone(chat, timeout: 60) { _ in
+                                    OwlCheck.after(0.3) {
+                                        check(chat.transcriptText.contains("not reviewed (the review is limited to"), "the answer says which lines were not reviewed")
+                                        OwlCheck.snapshot(chat.panel, "\(out)/wholedoc-cap-2-answer.png") { OwlCheck.finish(out) }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Escape cancels the two questions that come before any request: the whole document when nothing is
+    /// selected any more, and the large file. Return does too: Cancel is the default button (Return itself
+    /// needs a key window, which a locked screen doesn't give the sheet).
+    private static func escapeFirst(_ tab: EditorWindowController, _ chat: OwlChatPanel, out: String, _ then: @escaping @MainActor () -> Void) {
+        let before = chat.transcriptText
+        func cancels(_ name: String, ask: @escaping @MainActor () -> Void, _ next: @escaping @MainActor () -> Void) {
+            ask()
+            OwlCheck.after(0.5) {
+                guard let sheet = chat.panel.attachedSheet else { check(false, "\(name): it shows"); OwlCheck.finish(out); return }
+                check(sheet.defaultButtonCell?.title == String(localized: "Cancel"), "\(name): Return is Cancel")
+                OwlCheck.key(sheet, "\u{1b}", code: 53, [])
+                OwlCheck.after(0.5) {
+                    let closed = chat.panel.attachedSheet == nil
+                    check(closed, "\(name): Escape closes it")
+                    if !closed { buttons(sheet).first { $0.title == String(localized: "Cancel") }?.performClick(nil) }
+                    check(!chat.running && chat.transcriptText == before, "\(name): nothing was sent")
+                    OwlCheck.after(0.5) { next() }
+                }
+            }
+        }
+        cancels("the whole document question", ask: { chat.ask(question: "What is this?", action: nil, selection: NSRange(location: 0, length: 0), scope: .selection) }) {
+            cancels("the large file question", ask: { chat.ask(question: "What is this?", action: nil, scope: .wholeDocument) }) { then() }
         }
     }
 

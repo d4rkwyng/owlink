@@ -833,7 +833,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     /// The chip said Selection but nothing is selected any more: ask once
     /// before the whole document goes to the engine. Cancel is the default
-    /// (Return); only the other button runs `proceed`.
+    /// (Return, and Escape); only the other button runs `proceed`.
     private func confirmWidening(then proceed: @escaping @MainActor () -> Void) {
         guard panel.attachedSheet == nil else { NSSound.beep(); return }
         let alert = NSAlert()
@@ -844,6 +844,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let ask = alert.addButton(withTitle: String(localized: "Ask About Whole Document"))
         cancel.keyEquivalent = "\r"
         ask.keyEquivalent = ""
+        alert.escapePresses(cancel)
         alert.beginSheetModal(for: panel) { response in
             MainActor.assumeIsolated {
                 if response == .alertSecondButtonReturn { proceed() }
