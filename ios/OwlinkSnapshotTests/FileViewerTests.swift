@@ -60,6 +60,14 @@ final class FileViewerTests: XCTestCase {
         return try write("photo.png", data)
     }
 
+    /// A second of silence: 8 kHz, 16-bit, mono.
+    private func wav() throws -> URL {
+        func le(_ n: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } }
+        var b = Array("RIFF".utf8) + le(16_036, 4) + Array("WAVEfmt ".utf8) + le(16, 4) + le(1, 2) + le(1, 2)
+        b += le(8_000, 4) + le(16_000, 4) + le(2, 2) + le(16, 2) + Array("data".utf8) + le(16_000, 4)
+        return try write("silence.wav", Data(b) + Data(count: 16_000))
+    }
+
     /// A zip of `count` tiny stored parts (named like the Office parts first): over the viewers' entry cap.
     private func zipWithManyEntries(_ count: Int, first: [String]) -> Data {
         func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
@@ -106,6 +114,7 @@ final class FileViewerTests: XCTestCase {
         let cases: [(URL, ViewerPlan.Primary, DocumentKind)] = [
             (try xlsx(), .sheetGrid, .office), (try docx(), .quickLook, .office),
             (try pdf(), .quickLook, .pdf), (try png(), .quickLook, .image),
+            (try wav(), .quickLook, .media),
         ]
         for (url, primary, kind) in cases {
             let plan = ViewerPlan.plan(url: url)
@@ -117,6 +126,17 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(ViewerPlan.plan(url: note).primary, .editor)
         let unknown = try write("mystery.bin", Data([0, 1, 2, 3, 0, 0, 0xFF, 0xFE, 0, 0, 0, 0]))
         XCTAssertEqual(ViewerPlan.plan(url: unknown).primary, .editor, "an unknown binary still reaches the binary notice")
+    }
+
+    func testASoundPlaysInQuickLookAndIsNeverWritten() throws {
+        let url = try wav()
+        let before = try stamp(url)
+        let viewer = show(url)
+        XCTAssertNotNil(viewer.quickLook)
+        XCTAssertEqual(viewer.kindName, "Audio or video")
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
     }
 
     func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {
