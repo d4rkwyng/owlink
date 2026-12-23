@@ -15,6 +15,8 @@ Merged since the last release; ships in the next update.
 - **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.
 - **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
+- **AI settings (iPad):** With Settings open in two windows, changing something in one no longer brings back AI settings you turned off in the other.
+- **Automatic checks:** After you change the AI server, an automatic check that had already started sends nothing more to the old one.
 
 ## [0.7.5] - 2026-12-23
 
