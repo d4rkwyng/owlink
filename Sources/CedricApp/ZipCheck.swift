@@ -77,6 +77,14 @@ extension DevChecks {
                 bad?.showAsHex(nil)
                 expect(app.zipTabs.count == 1 && app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "broken.zip" && $0.hexPane != nil }, "Show as Hex opens its bytes")
             },
+            sync {
+                tab?.window?.close()
+                expect(app.zipTabs.isEmpty && app.closedTabs.last?.archive != nil, "a closed zip tab is remembered")
+                app.reopenClosedTab(nil)
+            },
+            when({ app.zipTabs.last?.contents != nil }) {
+                expect(app.zipTabs.last?.fileURL.lastPathComponent == "stuff.zip", "Reopen Closed Tab brings it back")
+            },
         ])
     }
 }

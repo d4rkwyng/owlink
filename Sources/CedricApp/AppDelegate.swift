@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var officeTabs: [OfficeTabController] = []
     var certificateTabs: [CertificateTabController] = []
     var zipTabs: [ZipTabController] = []
+    var mediaTabs: [MediaTabController] = []
     let store = SessionStore(directory: SessionStore.defaultDirectory())
     /// The lock on the session folder this copy owns (astra-286).
     private let instanceLock = SessionInstanceLock()
@@ -762,6 +763,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             case .certificate: openCertificate(std); return nil
             // Any other zip: a read-only list of what is in it, with Extract.
             case .archive: openZip(std); return nil
+            // Audio and video: a player tab.
+            case .media: openMedia(std); return nil
             case .text: break
             }
         }
@@ -1627,7 +1630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if st.pdf != nil || st.explicitText != true && !st.hasBuffer && st.path.map(DocumentKind.hasPDFExtension) == true {
             return restorePDFTab(st, into: place)
         }
-        if st.image != nil || st.office != nil || st.certificate != nil || st.archive != nil { return restoreViewerTab(st, into: place) }
+        if st.image != nil || st.office != nil || st.certificate != nil || st.archive != nil || st.media != nil { return restoreViewerTab(st, into: place) }
         var text: String?
         var held = false
         if st.hasBuffer {

@@ -18,7 +18,7 @@ The short version is the [README](../README.md).
 - [Syntax coloring, themes and settings](#syntax-coloring-themes-and-settings)
 - [Markdown and HTML](#markdown-and-html)
 - [CSV and TSV as a spreadsheet](#csv-and-tsv-as-a-spreadsheet)
-- [PDFs, images, Office files, zips and certificates](#pdfs-images-office-files-zips-and-certificates)
+- [PDFs, images, Office files, zips, audio, video and certificates](#pdfs-images-office-files-zips-audio-video-and-certificates)
 - [Git](#git)
 - [Cedric the owl](#cedric-the-owl)
 - [Help menu](#help-menu)
@@ -1186,7 +1186,7 @@ the file: the grid ends that field at its line and an orange note says
 "Unclosed quote on line N" (the text is untouched). It detaches like
 the other previews.
 
-## PDFs, images, Office files, zips and certificates
+## PDFs, images, Office files, zips, audio, video and certificates
 
 ### PDFs open in a viewer tab
 
@@ -1271,6 +1271,22 @@ anything is written. Password-protected files are listed, not extracted.
 The Finder's own `__MACOSX` and `.DS_Store` entries are left out. Owlink
 never changes a zip. A damaged zip says so; on the Mac you can still see
 its bytes with Show as Hex.
+
+### Audio and video open in a player tab
+
+**Audio and video open in a player tab** (read-only): MP3, M4A, AAC, WAV,
+AIFF, CAF, FLAC, MP4, M4V, MOV, 3GP and MPEG, in macOS's own player, with
+its volume, speed, full screen and Picture in Picture controls. Recognized
+by their first bytes, so one without its extension opens too; a text file
+that only has a sound's name stays in the editor. The tab opens paused;
+Space plays and pauses. It keeps playing while you type in another tab,
+stops when you close it, and comes back with the session at its place,
+paused. The status bar shows the format, picture size, length and file
+size. A damaged or protected file says it can't be played. Matroska,
+WebM, Ogg and AVI files aren't played and open in the hex view as before.
+File › Open in <default app>. Owlink is an alternate player (Music and
+QuickTime Player stay the defaults) and never writes to the file. On
+iPhone and iPad they play in Quick Look.
 
 ### Certificates
 

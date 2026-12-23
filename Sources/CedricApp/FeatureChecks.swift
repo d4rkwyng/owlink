@@ -18,6 +18,7 @@ extension DevChecks {
         case "grammar": grammarCheck(app)
         case "cert": certificateCheck(app)
         case "zip": zipCheck(app)
+        case "media": mediaCheck(app)
         default: return markdownCheck(name, app)
         }
         return true

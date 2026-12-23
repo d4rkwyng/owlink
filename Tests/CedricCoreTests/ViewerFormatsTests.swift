@@ -27,10 +27,10 @@ import Testing
     }
 
     @Test func lookalikesAreText() {
-        // "BM" text, a movie's ftyp, almost-signatures.
+        // "BM" text, almost-signatures. (Movies are MediaFormatTests'.)
         #expect(DocumentKind.detect(prefix: Array("BMW owners club notes\n".utf8), fileName: "bmw.txt") == .text)
-        #expect(DocumentKind.detect(prefix: Self.ftyp("isom"), fileName: "clip") == .text)
-        #expect(DocumentKind.detect(prefix: Self.ftyp("qt  "), fileName: "clip") == .text)
+        #expect(ImageFormat.detect(Self.ftyp("isom")) == nil)
+        #expect(ImageFormat.detect(Self.ftyp("qt  ")) == nil)
         #expect(DocumentKind.detect(prefix: Array("GIF88a".utf8), fileName: "x") == .text)
         #expect(DocumentKind.detect(prefix: Array("RIFF....WAVE".utf8), fileName: "x") == .text)
         #expect(DocumentKind.detect(prefix: [0x89, 0x50, 0x4E, 0x47], fileName: "x") == .text)

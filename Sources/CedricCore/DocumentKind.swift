@@ -19,6 +19,8 @@ public enum DocumentKind: String, Codable, Sendable {
     case certificate
     /// A zip that isn't one of the above: a read-only list of its contents.
     case archive
+    /// An audio or video file: a read-only player tab.
+    case media
 
     /// The PDF header every PDF file starts with.
     public static let pdfMagic: [UInt8] = Array("%PDF-".utf8)
@@ -46,6 +48,7 @@ public enum DocumentKind: String, Codable, Sendable {
         if hasPDFExtension(fileName) { return .pdf }
         if ImageFormat.forExtension(fileName) != nil { return .image }
         if OfficeFormat.isZip(bytes) || OfficeFormat.isEmptyZip(bytes) { return .archive }
+        if MediaFormat.isMedia(prefix: bytes, fileName: fileName) { return .media }
         return .text
     }
 

@@ -59,7 +59,7 @@ enum FileViewer {
 }
 
 /// A read-only viewer for what the editor can't edit: Owlink's PDFKit viewer
-/// for PDFs, Quick Look for images and Office / iWork documents, and for an `.xlsx` the first sheet
+/// for PDFs, Quick Look for images, audio, video and Office / iWork documents, and for an `.xlsx` the first sheet
 /// as the CSV grid, converted by `XLSXSheet` and marked as such. Nothing
 /// here writes to the file: Quick Look's editing is off, the grid and the
 /// text are in memory, and "Open as Text" shows text in a read-only view.
@@ -100,6 +100,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .image: return String(localized: "Image")
         case .certificate: return String(localized: "Certificate")
         case .archive: return String(localized: "Zip")
+        case .media: return String(localized: "Audio or video")
         case .text: return String(localized: "Document")
         case .office:
             switch plan.office {

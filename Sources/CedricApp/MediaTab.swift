@@ -1,0 +1,379 @@
+import AppKit
+import CedricCore
+import CoreMedia
+
+/// AVKit's player view and AVFoundation's player, looked up at run time:
+/// linking them would load 300 or more libraries on every launch for
+/// tabs most sessions never open. (CoreMedia, for CMTime, is already there
+/// through WebKit.) The player is reached by key-value coding and selectors.
+@MainActor
+enum AVKitRuntime {
+    private static var loaded = false
+
+    /// Whether AVKit is in the process (the check: not before a player tab).
+    static var isInProcess: Bool { NSClassFromString("AVPlayerView") != nil }
+
+    /// A player for `url` and its view, or nil if AVKit isn't there.
+    /// `mimeType`: what the file is, when its name doesn't say so (the
+    /// player goes by the extension and fails without one).
+    static func makePlayer(_ url: URL, mimeType: String?) -> (view: NSView, player: NSObject)? {
+        if !loaded {
+            loaded = true
+            _ = dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW)
+            _ = dlopen("/System/Library/Frameworks/AVKit.framework/AVKit", RTLD_NOW)
+        }
+        guard let viewClass = NSClassFromString("AVPlayerView") as? NSView.Type,
+              let asset = make("AVURLAsset", "URLAssetWithURL:options:", url as NSURL,
+                               options(mimeType: mimeType)),
+              let item = make("AVPlayerItem", "playerItemWithAsset:", asset),
+              let player = make("AVPlayer", "playerWithPlayerItem:", item) else { return nil }
+        let view = viewClass.init(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        view.setValue(player, forKey: "player")
+        view.setValue(true, forKey: "showsFullScreenToggleButton")
+        view.setValue(true, forKey: "allowsPictureInPicturePlayback")
+        return (view, player)
+    }
+
+    /// The asset option saying what a file is. The key's value isn't its
+    /// name, so it is read from the framework.
+    private static func options(mimeType: String?) -> NSDictionary? {
+        guard let mimeType, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "AVURLAssetOverrideMIMETypeKey") else { return nil }
+        return [symbol.load(as: NSString.self): mimeType]
+    }
+
+    /// `[className selector]`: one of AVFoundation's factory methods.
+    private static func make(_ className: String, _ selector: String, _ a: NSObject, _ b: NSObject? = nil) -> NSObject? {
+        guard let cls = NSClassFromString(className) as? NSObject.Type else { return nil }
+        return (cls as AnyObject).perform(NSSelectorFromString(selector), with: a, with: b)?.takeUnretainedValue() as? NSObject
+    }
+
+    /// A CMTime property ("duration", "currentTime") in seconds; nil when it isn't a number yet.
+    static func seconds(_ object: NSObject?, _ key: String) -> Double? {
+        guard let v = object?.value(forKey: key) as? NSValue else { return nil }
+        var t = CMTime.invalid
+        v.getValue(&t, size: MemoryLayout<CMTime>.size)
+        let s = CMTimeGetSeconds(t)
+        return s.isFinite ? s : nil
+    }
+
+    static func seek(_ player: NSObject, to seconds: Double) {
+        let sel = NSSelectorFromString("seekToTime:")
+        guard player.responds(to: sel), let imp = player.method(for: sel) else { return }
+        typealias Seek = @convention(c) (NSObject, Selector, CMTime) -> Void
+        unsafeBitCast(imp, to: Seek.self)(player, sel, CMTimeMakeWithSeconds(seconds, preferredTimescale: 600))
+    }
+}
+
+/// Calls back on the main thread when an object's key changes.
+private final class KeyWatch: NSObject {
+    private let object: NSObject
+    private let key: String
+    private let changed: @MainActor () -> Void
+
+    init(_ object: NSObject, _ key: String, _ changed: @escaping @MainActor () -> Void) {
+        self.object = object
+        self.key = key
+        self.changed = changed
+        super.init()
+        object.addObserver(self, forKeyPath: key, options: [.initial], context: nil)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        let changed = changed
+        DispatchQueue.main.async { MainActor.assumeIsolated { changed() } }
+    }
+
+    deinit { object.removeObserver(self, forKeyPath: key) }
+}
+
+/// One audio or video tab: macOS's own player (AVPlayerView: play, scrub,
+/// volume, speed, full screen, Picture in Picture), in a window tabbed with
+/// the editor's. It opens paused, keeps playing while another tab is in
+/// front, and stops when it closes. Never writes to the file.
+///
+/// Launch speed: AVKit is loaded, and the player made, only when the tab is
+/// first shown.
+@MainActor
+final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, ViewerTab {
+    let id: UUID
+    var fileURL: URL
+    private(set) var isLoaded = false
+    private(set) var playerView: NSView?
+    private(set) var player: NSObject?
+    /// Why the file can't be played; nil while it can.
+    private(set) var message: String?
+    private(set) var isReady = false
+    private var format: MediaFormat?
+    private let state: MediaTabState
+    private var statusWatch: KeyWatch?
+    private var fileModified: Date?
+    private var messageLabel: NSTextField?
+    private let body = NSView()
+    let statusBar = StatusBar()
+    private var appearanceObserver: NSObjectProtocol?
+
+    var onClose: ((MediaTabController) -> Void)?
+
+    init(fileURL: URL, id: UUID = UUID(), state: MediaTabState = MediaTabState()) {
+        self.id = id
+        self.fileURL = fileURL
+        self.state = state
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        window.tabbingMode = .preferred
+        window.tabbingIdentifier = "CedricEditor"
+        window.minSize = NSSize(width: 420, height: 240)
+        window.isRestorable = false
+        super.init(window: window)
+        window.delegate = self
+        for b in [statusBar.languageButton, statusBar.encodingButton, statusBar.lineEndingButton] { b.isHidden = true }
+        let stack = NSStackView(views: [body, statusBar])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.alignment = .width
+        body.setContentHuggingPriority(.init(1), for: .vertical)
+        window.contentView = stack
+        window.title = fileURL.lastPathComponent
+        window.representedURL = fileURL
+        window.tab.toolTip = fileURL.path
+        statusBar.position.stringValue = String(localized: "Audio or video")
+        applyAppearance()
+        appearanceObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAppearance() }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    var palette: EditorPalette { Settings.shared.palette(for: window?.effectiveAppearance) }
+
+    func applyAppearance() {
+        window?.appearance = Settings.shared.windowAppearance
+        statusBar.background = NSColor(hex: palette.statusBar)
+        body.wantsLayer = true
+        body.layer?.backgroundColor = NSColor(hex: palette.gutterBackground).cgColor
+    }
+
+    // MARK: Loading
+
+    func ensureLoaded() {
+        guard !isLoaded else { return }
+        isLoaded = true
+        load(at: state.time)
+    }
+
+    /// Makes the player, at `time`, paused.
+    private func load(at time: Double?) {
+        unload()
+        fileModified = modificationDate
+        format = detectFormat()
+        let named = MediaFormat.forExtension(fileURL.lastPathComponent)
+        guard let made = AVKitRuntime.makePlayer(fileURL, mimeType: format == named ? nil : format?.mimeType) else {
+            showMessage(String(localized: "macOS’s player isn’t available, so “\(fileURL.lastPathComponent)” can’t be played."))
+            return
+        }
+        made.view.frame = body.bounds
+        made.view.autoresizingMask = [.width, .height]
+        body.addSubview(made.view)
+        playerView = made.view
+        player = made.player
+        if let time { AVKitRuntime.seek(made.player, to: time) }
+        // Space plays and pauses.
+        window?.makeFirstResponder(made.view)
+        if let item = made.player.value(forKey: "currentItem") as? NSObject {
+            statusWatch = KeyWatch(item, "status") { [weak self, weak item] in
+                guard let self, let item, item === self.player?.value(forKey: "currentItem") as? NSObject else { return }
+                self.itemStatusChanged(item)
+            }
+        }
+    }
+
+    /// AVPlayerItem.Status: 0 unknown, 1 ready to play, 2 failed.
+    private func itemStatusChanged(_ item: NSObject) {
+        switch item.value(forKey: "status") as? Int {
+        case 1:
+            isReady = true
+            let size = (item.value(forKey: "presentationSize") as? NSValue)?.sizeValue ?? .zero
+            var parts = [size.width > 0 ? String(localized: "Video") : String(localized: "Audio")]
+            if let f = format { parts.append(f.displayName) }
+            if size.width > 0 { parts.append("\(Int(size.width))×\(Int(size.height))") }
+            if let d = AVKitRuntime.seconds(item, "duration").flatMap(MediaInfoText.duration) { parts.append(d) }
+            if let n = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { parts.append(ImageInfoText.fileSize(Int64(n))) }
+            statusBar.position.stringValue = parts.joined(separator: " · ")
+        case 2:
+            let name = fileURL.lastPathComponent
+            unload()
+            showMessage(String(localized: "“\(name)” can’t be played. It may be damaged, protected, or in a format macOS doesn’t play."))
+        default: break
+        }
+    }
+
+    private func detectFormat() -> MediaFormat? {
+        var prefix = Data()
+        if let h = try? FileHandle(forReadingFrom: fileURL) {
+            prefix = (try? h.read(upToCount: DocumentKind.prefixLength)) ?? Data()
+            try? h.close()
+        }
+        return MediaFormat.detect(prefix) ?? MediaFormat.forExtension(fileURL.lastPathComponent)
+    }
+
+    private func showMessage(_ text: String) {
+        message = text
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: 15)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+        ])
+        messageLabel = label
+    }
+
+    /// Stops playback and lets the player go.
+    private func unload() {
+        statusWatch = nil
+        isReady = false
+        message = nil
+        messageLabel?.removeFromSuperview()
+        messageLabel = nil
+        pause()
+        playerView?.setValue(nil, forKey: "player")
+        playerView?.removeFromSuperview()
+        playerView = nil
+        player = nil
+    }
+
+    // MARK: Playback
+
+    var isPlaying: Bool { (player?.value(forKey: "rate") as? Double ?? 0) != 0 }
+    /// Where playback is, in seconds.
+    var time: Double? { AVKitRuntime.seconds(player, "currentTime") }
+
+    func play() { player?.perform(NSSelectorFromString("play")) }
+    func pause() { player?.perform(NSSelectorFromString("pause")) }
+
+    private var modificationDate: Date? {
+        var url = fileURL
+        url.removeAllCachedResourceValues()
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    /// Another app changed the file: read it again at the same place. Not
+    /// while it plays; the next look finds it.
+    func reloadIfChangedOnDisk() {
+        guard isLoaded, !isPlaying, let known = fileModified, let mod = modificationDate, mod > known else { return }
+        load(at: time)
+    }
+
+    var sessionTab: SessionTab {
+        SessionTab(id: id, path: fileURL.path, untitledName: nil, media: player == nil ? state : MediaTabState(time: time))
+    }
+
+    // MARK: Window
+
+    @objc func openInDefaultApp(_ sender: Any?) {
+        pause()
+        AppDelegate.openInDefaultApp(fileURL)
+    }
+
+    @objc func closeWindow(_ sender: Any?) {
+        guard let w = window else { return }
+        (NSApp.delegate as? AppDelegate)?.closeDocumentWindows(in: w)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender) ?? true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        appearanceObserver.map { NotificationCenter.default.removeObserver($0) }
+        appearanceObserver = nil
+        onClose?(self)
+        unload()
+        window?.delegate = nil
+        window?.contentView = NSView()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        loadIfShown()
+        (NSApp.delegate as? AppDelegate)?.viewerTabShown(self)
+        (NSApp.delegate as? AppDelegate)?.folderSidebarFollow(self)
+    }
+    func windowDidBecomeMain(_ notification: Notification) { loadIfShown() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { loadIfShown() }
+
+    private func loadIfShown() {
+        guard !isLoaded else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isLoaded, let w = self.window, w.isVisible,
+                  w.tabGroup.map({ $0.selectedWindow === w }) ?? true else { return }
+            self.ensureLoaded()
+        }
+    }
+
+    // MARK: Menus
+
+    @objc func pickLanguageMenu(_ sender: Any?) {}
+    @objc func pickEncodingMenu(_ sender: Any?) {}
+    @objc func pickLineEndingMenu(_ sender: Any?) {}
+    @objc func togglePreview(_ sender: Any?) {}
+    @objc func showReplace(_ sender: Any?) {}
+    @objc func saveDocument(_ sender: Any?) {}
+    @objc func saveDocumentAs(_ sender: Any?) {}
+    @objc func findInFilesMenu(_ sender: Any?) {}
+    @objc func zoomIn(_ sender: Any?) {}
+    @objc func zoomOut(_ sender: Any?) {}
+    @objc func zoomReset(_ sender: Any?) {}
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let action = item.action else { return false }
+        if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
+        switch action {
+        case #selector(openInDefaultApp(_:)):
+            item.title = AppDelegate.openInTitle(fileURL)
+            return AppDelegate.defaultApp(for: fileURL) != nil
+        case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomReset(_:)): return false
+        default: return true
+        }
+    }
+}
+
+// MARK: - App: opening player tabs
+
+extension AppDelegate {
+    /// Opens an audio or video file in a player tab, or focuses the tab that has it.
+    @discardableResult
+    func openMedia(_ url: URL) -> MediaTabController? {
+        let std = url.standardizedFileURL
+        if let existing = mediaTabs.first(where: { $0.fileURL.standardizedFileURL == std }) {
+            existing.window?.makeKeyAndOrderFront(nil)
+            return existing
+        }
+        let blank = replaceableBlankTab
+        let tab = makeMediaTab(MediaTabController(fileURL: std))
+        tab.ensureLoaded()
+        blank?.window?.close()
+        noteRecent(std)
+        return tab
+    }
+
+    @discardableResult
+    func makeMediaTab(_ tab: MediaTabController, in group: NSWindow? = nil, newWindow: Bool = false, show: Bool = true,
+                      tabIndex: Int? = nil) -> MediaTabController {
+        tab.onClose = { [weak self] t in
+            self?.releaseWaiters(for: t.id)
+            guard let self, !self.terminating else { return }
+            let last = self.isClosingLastDocument(t.window)
+            self.mediaTabs.removeAll { $0 === t }
+            self.rememberClosedViewer(t)
+            if last { self.quitAfterLastClose() }
+        }
+        mediaTabs.append(tab)
+        if let window = tab.window { placeViewerWindow(window, in: group, newWindow: newWindow, show: show, tabIndex: tabIndex) }
+        return tab
+    }
+}

@@ -17,6 +17,8 @@ final class ZipSession: NSObject, UIDocumentPickerDelegate {
     private weak var host: UIViewController?
     /// Tests: gets the extracted files in place of the system's picker.
     static var pickerForTests: (([URL]) -> Void)?
+    /// The last failure, for the tests' messages.
+    private(set) var lastProblem: String?
 
     init(url: URL) { self.url = url }
 
@@ -66,6 +68,7 @@ final class ZipSession: NSObject, UIDocumentPickerDelegate {
             picker.delegate = self
             host.present(picker, animated: true)
         case .failure(let error):
+            lastProblem = "\(error)"
             done()
             show(ZipText.failure(error))
         }

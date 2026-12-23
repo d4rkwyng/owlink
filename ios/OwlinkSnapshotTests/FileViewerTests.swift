@@ -60,6 +60,14 @@ final class FileViewerTests: XCTestCase {
         return try write("photo.png", data)
     }
 
+    /// A second of silence: 8 kHz, 16-bit, mono.
+    private func wav() throws -> URL {
+        func le(_ n: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } }
+        var b = Array("RIFF".utf8) + le(16_036, 4) + Array("WAVEfmt ".utf8) + le(16, 4) + le(1, 2) + le(1, 2)
+        b += le(8_000, 4) + le(16_000, 4) + le(2, 2) + le(16, 2) + Array("data".utf8) + le(16_000, 4)
+        return try write("silence.wav", Data(b) + Data(count: 16_000))
+    }
+
     /// A zip of `count` tiny stored parts (named like the Office parts first): over the viewers' entry cap.
     private func zipWithManyEntries(_ count: Int, first: [String]) -> Data {
         func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
@@ -122,6 +130,7 @@ final class FileViewerTests: XCTestCase {
             (try xlsx(), .sheetGrid, .office), (try docx(), .quickLook, .office),
             (try pdf(), .quickLook, .pdf), (try png(), .quickLook, .image),
             (try write("stuff.zip", zipWithManyEntries(3, first: ["a.txt"])), .archive, .archive),
+            (try wav(), .quickLook, .media),
         ]
         for (url, primary, kind) in cases {
             let plan = ViewerPlan.plan(url: url)
@@ -163,12 +172,18 @@ final class FileViewerTests: XCTestCase {
         let good = show(try write("budget.zip", goodZip()))
         let files = try XCTUnwrap(good.zip)
         for _ in 0..<100 where files.nodes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
-        files.extractAll()
-        for _ in 0..<100 where got.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertEqual(got.map(\.lastPathComponent), ["budget"])
-        XCTAssertEqual(try Data(contentsOf: got[0].appendingPathComponent("hello.txt")), Data("hello".utf8))
-        files.session.done()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: got[0].path))
+        // A small zip is done before a progress alert is up: every round must end.
+        for round in 1...20 {
+            got = []
+            files.extractAll()
+            for _ in 0..<100 where got.isEmpty && files.session.work != nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(got.map(\.lastPathComponent), ["budget"], "round \(round): \(files.session.lastProblem ?? "no error")")
+            guard let made = got.first else { return }
+            XCTAssertEqual(try Data(contentsOf: made.appendingPathComponent("hello.txt")), Data("hello".utf8))
+            files.session.done()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: made.path))
+        }
+        XCTAssertNil(good.presentedViewController)
     }
 
     /// A damaged zip says so and lists nothing.
@@ -178,6 +193,17 @@ final class FileViewerTests: XCTestCase {
         for _ in 0..<100 where list.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNotNil(list.problem)
         XCTAssertTrue(list.nodes.isEmpty)
+    }
+
+    func testASoundPlaysInQuickLookAndIsNeverWritten() throws {
+        let url = try wav()
+        let before = try stamp(url)
+        let viewer = show(url)
+        XCTAssertNotNil(viewer.quickLook)
+        XCTAssertEqual(viewer.kindName, "Audio or video")
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
     }
 
     func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {
