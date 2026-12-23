@@ -1266,6 +1266,15 @@ File › Open in <default app>. Owlink is an alternate player (Music and
 QuickTime Player stay the defaults) and never writes to the file. On
 iPhone and iPad they play in Quick Look.
 
+**Transcribe to Text** (the button under the player, or the File menu)
+turns the speech into text in a new untitled tab, with a blank line where
+the speaker paused. It uses macOS's own speech recognition on your Mac,
+in the first of your preferred languages it knows; the recording is never
+sent anywhere, and Cedric doesn't have to be on. If the language's speech
+model isn't on the Mac yet, Owlink asks before macOS downloads it from
+Apple. It needs macOS 26 or later on Apple silicon. On iPhone and iPad it
+is in the viewer's ••• menu, and the text opens read-only.
+
 ### Certificates
 
 A PEM file (`.pem` `.crt` `.cer` `.csr`, or any text
@@ -1854,6 +1863,7 @@ Scripts/pdf-check.sh                # PDF tabs in the running app: find, copy, z
 Scripts/image-check.sh              # image and Office tabs: zoom, copy, GIFs, docx/xlsx text, session, a 12000² PNG vs typing
 Scripts/launch-speed-check.sh       # launch phase medians: empty, 8-tab session, 500 KB file
 Scripts/tools-check.sh              # in-app tool checks; --with-recent (the real Open Recent list) and --with-spellstep opt in
+Scripts/transcribe-check.sh         # Transcribe to Text with Apple's own transcriber (macOS 26+, Apple silicon, English speech model); not in verify.sh
 swift Scripts/launch-time.swift "dist/Owlink.app" /System/Applications/TextEdit.app   # check build only; temp session/undo folders
 ```
 

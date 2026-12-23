@@ -1,6 +1,7 @@
 import UIKit
 import QuickLook
 import PDFKit
+import CedricAI
 import CedricCore
 
 /// A security-scoped URL's access, started once and stopped once: when the
@@ -177,6 +178,10 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         if plan.canOpenAsText {
             items.append(UIAction(title: String(localized: "Open as Text"), image: UIImage(systemName: "text.alignleft"),
                                   attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.openAsText() })
+        }
+        if plan.canTranscribe {
+            items.append(UIAction(title: String(localized: "Transcribe to Text"), image: UIImage(systemName: "text.bubble"),
+                                  attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.transcribe() })
         }
         if let pdf = pdfViewer, pdf.isLocked {
             items.append(UIAction(title: String(localized: "Unlock…"), image: UIImage(systemName: "lock.open")) { [weak self] _ in
@@ -413,7 +418,12 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// Shown once recognition starts (a PDF with a text layer never gets here).
     private func showRecognitionProgress(done: Int, total: Int) {
         guard isExtracting, recognition.isRunning, done < total else { return }
-        recognitionLabel.text = String(localized: "Recognizing text, page \(done + 1) of \(total)")
+        showStrip(String(localized: "Recognizing text, page \(done + 1) of \(total)"))
+    }
+
+    /// The strip with a spinner, `text` and Cancel (which cancels `recognition`).
+    private func showStrip(_ text: String) {
+        recognitionLabel.text = text
         guard recognitionStrip == nil else { return }
 
         recognitionLabel.font = .preferredFont(forTextStyle: .subheadline)
@@ -468,6 +478,89 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .noTextLayer: showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
         case .recognitionFailed(let page): showTextProblem(String(localized: "Text recognition failed on page \(page) of “\(name)”. Try again."))
         case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognized on its pages."))
+        }
+    }
+
+    // MARK: Transcribe
+
+    /// Tests: instead of MediaTranscriber (the simulator has no speech model).
+    static var transcriberForTests: (@Sendable (URL) async throws -> String)?
+
+    /// The speech in an audio or video file as text, on this device, in the
+    /// same read-only view as Open as Text.
+    func transcribe() {
+        guard plan.canTranscribe, !isExtracting else { return }
+        isExtracting = true
+        updateMenu()
+        let url = url
+        let task = Task { [weak self] in
+            let result: Result<String, any Error>
+            do { result = .success(try await Self.transcript(of: url, viewer: self)) } catch { result = .failure(error) }
+            self?.finishTranscription(result, url: url)
+        }
+        recognition.set(task)
+        showStrip(String(localized: "Getting ready to transcribe…"))
+    }
+
+    private struct TranscriptProblem: Error { let text: String }
+
+    private static func transcript(of url: URL, viewer: FileViewerController?) async throws -> String {
+        if let fake = transcriberForTests { return try await fake(url) }
+        let locale: Locale
+        switch await MediaTranscriber.availability() {
+        case .ready(let l): locale = l
+        case .needsDownload(let l):
+            guard await viewer?.askToDownload(l) == true else { throw CancellationError() }
+            viewer?.showStrip(String(localized: "Downloading the speech model from Apple…"))
+            try await MediaTranscriber.download(l)
+            locale = l
+        case .osTooOld, .unsupportedDevice: throw TranscriptProblem(text: String(localized: "This device can’t transcribe speech."))
+        case .unsupportedLanguage: throw TranscriptProblem(text: String(localized: "None of your preferred languages can be transcribed (Settings › General › Language & Region)."))
+        }
+        try Task.checkCancellation()
+        var prefix = Data()
+        if let h = try? FileHandle(forReadingFrom: url) {
+            prefix = (try? h.read(upToCount: DocumentKind.prefixLength)) ?? Data()
+            try? h.close()
+        }
+        let format = MediaFormat.detect(prefix), named = MediaFormat.forExtension(url.lastPathComponent)
+        return try await MediaTranscriber.transcribe(url, mimeType: format == named ? nil : format?.mimeType, locale: locale) { done in
+            DispatchQueue.main.async { [weak viewer] in
+                guard let viewer, viewer.isExtracting, viewer.recognition.isRunning else { return }
+                viewer.showStrip(String(localized: "Transcribing on this device, \(Int(done * 100))%"))
+            }
+        }
+    }
+
+    /// The model is the only thing that ever comes over the network; ask first.
+    private func askToDownload(_ locale: Locale) async -> Bool {
+        let language = Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
+        return await withCheckedContinuation { answer in
+            let a = UIAlertController(title: String(localized: "Download the speech model for \(language)?"),
+                                      message: String(localized: "It comes from Apple once. Transcribing then happens on this device, and your recording isn’t sent anywhere."),
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: String(localized: "Download"), style: .default) { _ in answer.resume(returning: true) })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in answer.resume(returning: false) })
+            guard viewIfLoaded?.window != nil, presentedViewController == nil else { answer.resume(returning: false); return }
+            present(a, animated: true)
+        }
+    }
+
+    private func finishTranscription(_ result: Result<String, any Error>, url: URL) {
+        recognition.set(nil)
+        recognitionStrip?.removeFromSuperview()
+        recognitionStrip = nil
+        isExtracting = false
+        updateMenu()
+        let name = url.lastPathComponent
+        switch result {
+        case .success(let text) where !text.isEmpty:
+            pushText(text, url: url, note: String(localized: "Transcribed from speech, may contain errors."))
+        case .success: showTextProblem(String(localized: "No speech was found in “\(name)”."))
+        case .failure(is CancellationError): break
+        case .failure(let e as TranscriptProblem): showTextProblem(e.text)
+        case .failure(TranscriptionError.noAudio): showTextProblem(String(localized: "“\(name)” has no sound to transcribe."))
+        case .failure: showTextProblem(String(localized: "“\(name)” couldn’t be transcribed."))
         }
     }
 

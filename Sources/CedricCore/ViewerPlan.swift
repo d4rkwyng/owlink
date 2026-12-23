@@ -28,6 +28,8 @@ public struct ViewerPlan: Equatable, Sendable {
     /// (The Mac also reads `.doc` and `.rtfd` through AppKit, which iOS
     /// does not have.)
     public var canOpenAsText: Bool
+    /// "Transcribe to Text" is offered: an audio or video file.
+    public var canTranscribe: Bool { kind == .media }
     /// The file is a PDF (its text comes from PDFKit).
     public var isPDF: Bool { kind == .pdf }
 
