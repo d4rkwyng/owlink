@@ -12,8 +12,8 @@ import CedricCore
 ///   changed folder is listed again, not the tree (`FileIndex.refresh`);
 ///   a folder holding a .gitignore, or coalesced events, re-list the
 ///   subtree. Changes arriving while a job runs are batched for the next.
-/// - **Stale when the watcher stops** (the sidebar hidden): the next use
-///   lists the folder again. Show Hidden Files makes a new index.
+/// - While the watcher is stopped, each Open Quickly session re-lists
+///   the folder. Typing in the palette searches the current index.
 @MainActor
 final class QuickOpenFiles {
     let root: URL
@@ -47,9 +47,10 @@ final class QuickOpenFiles {
     var isIndexing: Bool { running }
     var truncated: Bool { index?.truncated ?? false }
 
-    /// Builds the index if there is none (or it went stale).
-    func ensure() {
-        guard index == nil || stale else { return }
+    /// Builds the index if there is none, it went stale, or Open Quickly opens with no watcher running.
+    func ensure(openingWithoutWatcher: Bool = false) {
+        guard QuickOpen.needsIndexBuild(hasIndex: index != nil, stale: stale,
+                                        openingWithoutWatcher: openingWithoutWatcher) else { return }
         if running { pendingFull = true } else { startBuild() }
     }
 

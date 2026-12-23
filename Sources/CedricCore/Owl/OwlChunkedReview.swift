@@ -166,6 +166,7 @@ public enum OwlChunkedReview {
     /// (`says`, numbers included, and a "not" if it has one): "missing
     /// signature" and "missing checksum" on line 40 are two findings, not
     /// one, and so are "client trusts server" and "server trusts client".
+    /// An empty claim ("XSS", "nil") says nothing, so it is never a repeat.
     public static func mergeFindings(_ answers: [String]) -> String {
         let regex = findingCite
         var seen = Set<Int>()
@@ -183,8 +184,10 @@ public enum OwlChunkedReview {
                 let claimed = claim(text)
                 let negated = negates(text)
                 // Dedupe only against earlier answers, so two distinct findings
-                // on the same line in one part are both kept.
-                let repeated = !lines.isEmpty && lines.isSubset(of: seen) && earlier.contains {
+                // on the same line in one part are both kept. `says` is true
+                // of an empty claim, which would drop "XSS" after anything
+                // on the same line; nothing counted is not a repeat.
+                let repeated = !claimed.isEmpty && !lines.isEmpty && lines.isSubset(of: seen) && earlier.contains {
                     !$0.lines.isDisjoint(with: lines) && says(claimed, in: $0.words) && $0.negated == negated
                 }
                 if !repeated { output.append(text) }

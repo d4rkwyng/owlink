@@ -264,6 +264,13 @@ public final class OwlToolbox: @unchecked Sendable {
         return r
     }
 
+    /// Lines the retry appended under a search hit (`OwlAbsence.blockAfter`). They count as shown,
+    /// so the answer may cite them. The header rows are already in `_linesShown` from `lookAgain`.
+    func noteShown(_ lines: IndexSet) {
+        guard !lines.isEmpty else { return }
+        lock.withLock { _linesShown.formUnion(lines) }
+    }
+
     /// Any tool, describe_image included (it renders and reads the picture
     /// off the main thread, time-limited).
     public func perform(_ call: OwlToolCall) async -> OwlToolResult {
@@ -775,6 +782,27 @@ public enum OwlChatRunner {
             answer = again
             retried = true
         }
+        // cedric-use-20: a regex written for this document is run over the text the question is about, never over
+        // text outside a selection or the visible lines (astra-857): the retry tells the model what was counted.
+        // No match gets one retry, and a note (never a block).
+        var regexNote: String?
+        if req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, toolbox.proposals.isEmpty {
+            let said = stripThinking(answer.isEmpty ? streamed.value : answer)
+            if !said.isEmpty {
+                let whole = req.context.scope == .wholeDocument
+                let doc = whole ? req.snapshot.text : req.snapshot.substring(req.context.range)
+                let history = messages
+                let r = try await OwlRegexCheck.resolve(question: req.question, answer: said, document: doc, isWhole: whole) { feedback in
+                    var retry = history
+                    retry.append(.assistant(said))
+                    retry.append(.user(feedback))
+                    onEvent(.phase(.thinking))
+                    return try await retryTurn(req, engine: engine, messages: retry).map(stripThinking)
+                }
+                if r.answer != said { answer = r.answer }
+                regexNote = r.note
+            }
+        }
         var proposals = toolbox.proposals
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
@@ -827,6 +855,7 @@ public enum OwlChatRunner {
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
+        if let n = regexNote, !shown.isEmpty { shown += "\n\n" + n }
         let hidden = shownSecrets.didMask || (engine.usesServer && messages.contains { $0.containsSecret })
         if hidden, req.reviewPartHeader == nil {
             shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.secretHiddenNote
@@ -863,33 +892,61 @@ public enum OwlChatRunner {
     }
 
     /// C029: the retried answer, or nil (no absence claim, no hit outside the
-    /// lines shown, or the retry said nothing). Only for a typed question with
-    /// search_document on; never changes the first sample.
+    /// lines shown, or the retry said nothing). An answer that says it did not
+    /// see the lines it has is the same kind of claim (cedric-use-21). Only for
+    /// a typed question with search_document on; never changes the first sample.
     static func absenceRetry(_ req: OwlChatRequest, engine: any OwlChatEngine, toolbox: OwlToolbox,
                              messages: [OwlChatMessage], budget: TimeInterval, onEvent: @Sendable (OwlChatEvent) -> Void,
                              said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
-              toolbox.proposals.isEmpty, !said.isEmpty, OwlAbsence.claimsAbsence(said, question: req.question) else { return nil }
+              toolbox.proposals.isEmpty, !said.isEmpty,
+              OwlAbsence.claimsAbsence(said, question: req.question) || OwlAbsence.claimsUnread(said) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()
-        var r = toolbox.lookAgain(pattern: pattern, budget: budget)
+        let exactResult = toolbox.lookAgain(pattern: pattern, budget: budget)
         // Cancelled during the search (the user edited or asked again): stop, no retry.
         try Task.checkCancellation()
         // Over the budget (the search failed): the original answer, unchanged.
-        guard r.ok else { return nil }
+        guard exactResult.ok else { return nil }
         func fresh(_ r: OwlToolResult) -> Bool { !OwlCitations.quotedLines(in: r.text).intersection(r.rows).subtracting(seen).isEmpty }
-        var usedTerms = terms, exact = true
-        var blockAnchors: [String]?
-        if !fresh(r) {
-            // No line holds every word: one question word the line doesn't repeat must not decide "not there".
-            // Lines holding most of the content words, best first (cedric-use-01); none: the block the question
-            // names by a short key ("the db service", cedric-use-07); none: the answer stands.
+        // Block lines under a hit count as shown only after the retry returns text. Marking them first
+        // would let the kept first answer cite lines the model never received (empty retry, or Ask turned off).
+        var linesToNote = IndexSet()
+        let user: String
+        if fresh(exactResult) {
+            // EXPANSION RULE (cedric-use-21): the retry may send, under a hit, only lines the
+            // Ask's own tools could already return to the model in this same Ask. That is what one get_lines call
+            // from the line after the hit returns (at most 120 lines and 1500 bytes), and only when get_lines is
+            // in `req.tools`. A scope with no read tool gets nothing new: a selection Ask offers neither
+            // get_lines nor search_document, so it never reaches this point (the guard at the top returns nil).
+            let grown = blockUnderHits(exactResult, in: req.snapshot, seen: seen, tools: Set(req.tools))
+            if grown.lines.isEmpty {
+                user = OwlAbsence.retryPrompt(terms: terms, result: exactResult.text)
+            } else {
+                linesToNote = grown.lines
+                user = OwlAbsence.expandedRetryPrompt(terms: terms, result: grown.text)
+            }
+        } else if !exactResult.rows.isEmpty, terms.count == 1, OwlAbsence.claimsUnread(said),
+                  OwlAbsence.asksWhereUsed(req.question) {
+            // Before any ranked or block lookup. "Where is TAX used?" must report that one hit, not a later
+            // line that only shares the words "constant" and "used".
+            // Rows the 1500-byte cap cut from the text were never listed: they count as not shown (m3).
+            let listed = OwlCitations.quotedLines(in: exactResult.text).intersection(exactResult.rows).count
+            user = OwlAbsence.usageRetryPrompt(term: terms[0], result: exactResult.text, rows: exactResult.rows.count, listed: listed)
+        } else {
+            // No line holds every word outside what was shown: one question word the line doesn't repeat must
+            // not decide "not there". Lines holding most of the content words, best first (cedric-use-01);
+            // none: the block the question names by a short key ("the db service", cedric-use-07); else the
+            // answer stands.
             let loose = OwlAbsence.rankingTerms(question: req.question)
             var found: OwlToolResult?
+            var usedTerms = terms
+            var all = true
+            var blockAnchors: [String]?
             if loose.count >= 2, let ranked = toolbox.lookAgainRanked(terms: loose, budget: budget) {
                 try Task.checkCancellation()
-                if fresh(ranked) { found = ranked; usedTerms = loose; exact = false }
+                if fresh(ranked) { found = ranked; usedTerms = loose; all = false }
             }
             if found == nil {
                 let anchors = OwlAbsence.anchorTerms(question: req.question)
@@ -901,20 +958,30 @@ public enum OwlChatRunner {
                     if fresh(block) { found = block; blockAnchors = anchors }
                 }
             }
-            guard let f = found else { return nil }
-            r = f
+            if let f = found {
+                user = blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: f.text) }
+                    ?? OwlAbsence.retryPrompt(terms: usedTerms, result: f.text, all: all)
+            } else {
+                return nil
+            }
         }
         var retry = messages
         retry.append(.assistant(said))
-        retry.append(.user(blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: r.text) }
-                           ?? OwlAbsence.retryPrompt(terms: usedTerms, result: r.text, all: exact)))
+        retry.append(.user(user))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
+        guard let again = try await retryTurn(req, engine: engine, messages: retry) else { return nil }
+        if !linesToNote.isEmpty { toolbox.noteShown(linesToNote) }
+        return again
+    }
+
+    /// One more turn after a finished answer: its text, or nil when it says nothing or can't be had.
+    private static func retryTurn(_ req: OwlChatRequest, engine: any OwlChatEngine, messages: [OwlChatMessage]) async throws -> String? {
         // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
         let turn: OwlTurn
         do {
             turn = try await OwlAskTurnGate.guarded(req.askGate) {
-                try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+                try await engine.turn(messages, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
             }
         } catch is OwlAskStopped {
             return nil
@@ -928,6 +995,45 @@ public enum OwlChatRunner {
         }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
+    }
+
+    /// Block lines under fresh exact hits, after the search text. At most 3 hits that add a line, and 60 appended lines.
+    /// A hit already in `seen` is not expanded. Lines the search text already lists are not repeated; a row the
+    /// search found but the byte cap cut from its text is not listed, so it may be sent here (m3).
+    /// A hit whose lines are all skipped does not count toward the 3 (m2). Each block is cut to what a get_lines
+    /// call for it returns with the request's own tools (the expansion rule at the call site); without get_lines
+    /// nothing is added.
+    private static func blockUnderHits(_ r: OwlToolResult, in s: OwlDocumentSnapshot, seen: IndexSet,
+                                       tools: Set<OwlToolName>) -> (text: String, lines: IndexSet) {
+        guard tools.contains(.getLines) else { return (r.text, IndexSet()) }
+        let listed = OwlCitations.quotedLines(in: r.text).intersection(r.rows)
+        var extra: [Int] = []
+        var hits = 0
+        for row in r.rows.sorted() {
+            if hits >= 3 || extra.count >= 60 { break }
+            if seen.contains(row) { continue }
+            let block = OwlAbsence.blockAfter(row, in: s)
+            guard let first = block.first, let last = block.last else { continue }
+            let read = OwlTools.run(OwlToolCall(id: "block", name: OwlToolName.getLines.rawValue,
+                                                arguments: .object(["start": .number(Double(first)), "end": .number(Double(last))])),
+                                    on: s, allowed: tools)
+            guard read.ok, let returned = read.lines else { continue }
+            var added = false
+            for l in block where returned.contains(l) {
+                if extra.count >= 60 { break }
+                if listed.contains(l) || extra.contains(l) { continue }
+                extra.append(l)
+                added = true
+            }
+            if added { hits += 1 }
+        }
+        guard !extra.isEmpty else { return (r.text, IndexSet()) }
+        let body = extra.map { l -> String in
+            let range = s.lines.contentRange(ofLine: l - 1)
+            return "\(l)| " + s.substring(NSRange(location: range.location, length: min(range.length, 200)))
+        }.joined(separator: "\n")
+        let text = r.text.isEmpty ? body : r.text + "\n" + body
+        return (text, IndexSet(extra))
     }
 
     /// The text kept in the chat for a finished answer: `answer` (already

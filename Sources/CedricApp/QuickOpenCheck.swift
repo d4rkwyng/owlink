@@ -6,7 +6,7 @@ import CedricCore
 /// field. Checked: the index leaves out what .gitignore ignores and hidden
 /// files; "fs" ranks FolderSidebar.swift first and Return opens it; a new
 /// file shows up through the folder watcher (a folder refresh, not a new
-/// index); `#` jumps to a Markdown heading; `>` lists commands; ⇧⌘P and
+/// index), and one made while the sidebar is hidden on the next open; `#` jumps to a Markdown heading; `>` lists commands; ⇧⌘P and
 /// ⌥⌘O switch modes and close.
 @MainActor
 extension DevChecks {
@@ -38,6 +38,9 @@ extension DevChecks {
             }
         }
         func titles() -> [String] { palette?.shownTitles ?? [] }
+        // astra-55 GUARD: rapid ⌘P-style opens with the watcher stopped while a build runs
+        // coalesce into ONE pending rebuild (pendingFull), not one build per open.
+        let solo = QuickOpenFiles(root: root, realRoot: root.resolvingSymlinksInPath().path, showHidden: false)
         /// Waits (up to 3 s) for `ok`.
         func wait(_ ok: @escaping () -> Bool) -> (@escaping () -> Void) -> Void {
             { next in
@@ -118,6 +121,32 @@ extension DevChecks {
                 expect(palette?.isOpen == true && palette?.mode == .files, "⌥⌘O switches it back to files")
                 key("o", [.command, .option])
                 expect(palette?.isOpen == false, "⌥⌘O closes it")
+                // astra-55: with the sidebar hidden no watcher reports changes.
+                FolderSidebar.shared?.hide()
+                focus(tab)
+                key("o", [.command, .option])
+            },
+            wait { files?.isIndexing == false },
+            sync {
+                expect(FolderSidebar.shared?.isWatching == false && files?.matcher != nil, "the sidebar is hidden, its folder listed")
+                key("o", [.command, .option])
+                _ = write("qo/Sources/App/WhileHidden.swift", "// new\n")
+                key("o", [.command, .option])
+            },
+            wait { files?.matcher?.paths.contains("Sources/App/WhileHidden.swift") == true },
+            sync {
+                typeQuery("whileh")
+                expect(titles().first == "WhileHidden.swift", "a file created while the sidebar is hidden is found on the next open", "\(titles())")
+                key("o", [.command, .option])
+                for _ in 0..<5 { solo.ensure(openingWithoutWatcher: true) }
+                expect(solo.isIndexing && solo.builds == 0, "five rapid opens start one build and it is still running",
+                       "indexing \(solo.isIndexing) builds \(solo.builds)")
+            },
+            wait { solo.builds >= 2 && !solo.isIndexing },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { next() } } },
+            sync {
+                expect(solo.builds == 2, "five rapid opens during a build coalesce into one pending rebuild (2 builds, not 5)",
+                       "builds \(solo.builds)")
             },
         ])
     }

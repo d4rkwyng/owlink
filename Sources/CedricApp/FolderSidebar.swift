@@ -728,6 +728,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         }
         watcher = w
         w.start()
+        // Files may have changed between the last hidden build and this stream's start.
+        quickOpen?.markStale()
     }
 
     var isWatching: Bool { watcher?.isRunning == true }

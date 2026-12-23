@@ -486,3 +486,15 @@ import Testing
         #expect(clock.now - start < .seconds(1))
     }
 }
+
+/// A later chunk's short finding on a line an earlier chunk already cited
+/// is its own finding. "XSS" and "RCE" leave an empty claim, and an empty
+/// claim used to count as already said by whatever was on that line.
+@Suite struct OwlChunkedReviewShortFindingsTests {
+    @Test func aLaterShortFindingOnTheSameLineIsKept() {
+        let checksum = OwlChunkedReview.mergeFindings(["- Line 40: missing checksum.", "- Line 40: XSS."])
+        #expect(checksum == "- Line 40: missing checksum.\n- Line 40: XSS.")
+        let acronyms = OwlChunkedReview.mergeFindings(["- Line 40: XSS.", "- Line 40: RCE."])
+        #expect(acronyms == "- Line 40: XSS.\n- Line 40: RCE.")
+    }
+}
