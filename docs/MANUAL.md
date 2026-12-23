@@ -1600,7 +1600,8 @@ for its first word, then 30 s between words, up to 15 minutes in all);
 **Stop** cancels. An edit is never
 made by the model: each change it proposes (up to five per answer)
 comes back as a card with its reason, the before and after, and
-**Apply** / **Skip**. Apply is one undo step, and works only while the
+**Apply** / **Skip**. Apply is one undo step (⌘Z undoes it from the panel
+too, after any words you typed in the question field since), and works only while the
 text it replaces is in the document exactly once: typing elsewhere is
 fine, but if that text changed or now appears twice, the card says
 "Text changed or isn't unique; ask again" (with **Ask Again**). A

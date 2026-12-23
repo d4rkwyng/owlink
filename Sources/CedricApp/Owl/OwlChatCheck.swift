@@ -391,6 +391,7 @@ enum OwlChatCheck {
                 check(tab.owl?.chatMood == .flap && tab.owl?.owl.isPlaying == true,
                       "the editor's owl flaps on Apply (\(tab.owl.map { "\($0.chatMood)" } ?? "no owl"))")
                 guard let w = tab.window else { several(tab, chat, out: out); return }
+                undoFromPanel(tab, chat, original: original, applied: applied)
                 OwlCheck.snapshot(w, "\(out)/chat-owl-6-flap.png") {
                     w.makeKeyAndOrderFront(nil)
                     w.makeFirstResponder(tv)
@@ -400,6 +401,31 @@ enum OwlChatCheck {
                 }
             }
         }
+    }
+
+    /// "Applied. ⌘Z undoes it.", with the keyboard still in the panel's
+    /// question field, as Apply leaves it. Ends with the edit applied again.
+    static func undoFromPanel(_ tab: EditorWindowController, _ chat: OwlChatPanel, original: String, applied: String) {
+        let w = chat.panel
+        guard let undo = OwlCheck.menuItem(NSApp.mainMenu, "z", [.command]) else { check(false, "Edit > Undo"); return }
+        w.makeKeyAndOrderFront(nil)
+        w.makeFirstResponder(chat.input)
+        check(w.validateMenuItem(undo) && undo.title.contains("Cedric’s Edit"), "panel: Edit > Undo names Cedric’s edit (\(undo.title))")
+        OwlCheck.key(w, "z", code: 6, [.command])
+        check(tab.text == original, "panel: ⌘Z in the question field undoes Cedric’s edit")
+        check(!w.validateMenuItem(undo), "panel: then there is nothing more to undo there")
+        OwlCheck.key(w, "z", code: 6, [.command, .shift])
+        check(tab.text == applied, "panel: ⇧⌘Z puts it back")
+        // Words typed in the field after Apply are undone first.
+        OwlCheck.key(w, "h", code: 4, [])
+        check(chat.input.stringValue == "h", "panel: a letter typed in the question field (\(chat.input.stringValue))")
+        OwlCheck.key(w, "z", code: 6, [.command])
+        check(chat.input.stringValue.isEmpty && tab.text == applied, "panel: ⌘Z undoes the typed letter first")
+        OwlCheck.key(w, "z", code: 6, [.command])
+        check(tab.text == original, "panel: the next ⌘Z undoes Cedric’s edit")
+        OwlCheck.key(w, "z", code: 6, [.command, .shift])
+        check(tab.text == applied, "panel: ⇧⌘Z puts it back again")
+        chat.input.stringValue = ""
     }
 
     static func stale(_ tab: EditorWindowController, _ chat: OwlChatPanel, out: String) {
