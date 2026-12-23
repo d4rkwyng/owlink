@@ -10,6 +10,7 @@ Merged since the last release; ships in the next update.
 
 ### Added
 - **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
+- **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
 
 ### Fixed
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.

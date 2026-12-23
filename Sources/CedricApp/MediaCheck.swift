@@ -73,6 +73,39 @@ extension DevChecks {
                 sound?.isReady == true && sound?.isPlaying == false && (sound?.time ?? 0) > 0.2
             },
             snapshot("media-sound.png"),
+            sync {
+                // A stand-in transcriber: CI's Macs have no speech model.
+                MediaTabController.transcriberForChecks = { _, progress in
+                    progress(0.5)
+                    try await Task.sleep(for: .seconds(20))
+                    return "never"
+                }
+                let item = menuItem(action: #selector(MediaTabController.openAsText(_:)))
+                expect(item.map(enabled) == true && item?.title == "Transcribe to Text", "File › Transcribe to Text", item?.title ?? "-")
+                sound?.openAsText(nil)
+            },
+            until("progress shows") { sound?.transcribeNote.stringValue == "Transcribing on this Mac, 50%" },
+            sync { press(sound!.transcribeButton) },
+            until("Cancel stops it") { sound?.transcription == nil && sound?.transcribeButton.title == "Transcribe" },
+            sync {
+                expect(!app.tabs.contains { $0.text == "never" } && sound?.transcriptionProblem == nil, "a cancelled run opens nothing and says nothing")
+                MediaTabController.transcriberForChecks = { _, _ in "To be, or not to be.\n" }
+                press(sound!.transcribeButton)
+            },
+            until("the transcript opens in a new tab") { app.tabs.contains { $0.text == "To be, or not to be.\n" } },
+            sync {
+                let t = app.tabs.first { $0.text == "To be, or not to be.\n" }
+                expect(t?.doc.fileURL == nil && t?.doc.isDirty == true && t?.doc.displayName == "silence (transcript)", "untitled and unsaved, named after the file",
+                       t?.doc.displayName ?? "-")
+                MediaTabController.transcriberForChecks = { _, _ in "" }
+                sound?.window?.makeKeyAndOrderFront(nil)
+                press(sound!.transcribeButton)
+            },
+            until("no speech says so") { sound?.transcriptionProblem == "No speech was found in “silence.wav”." },
+            sync {
+                if let s = sound?.window?.attachedSheet { sound?.window?.endSheet(s) }
+                MediaTabController.transcriberForChecks = nil
+            },
             sync { app.open(bad) },
             until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
             sync {
