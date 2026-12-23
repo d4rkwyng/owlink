@@ -8,15 +8,15 @@ import Foundation
 //
 // Bounds (a model-written pattern such as `(a+)+$` can backtrack catastrophically): the scan reads at most
 // `maxDocumentUnits` UTF-16 units, each line cut to `maxLineUnits`, and every match attempt reports progress so
-// the whole check stops itself after `timeBudget` seconds (`.reportProgress` is the only way to interrupt one
-// NSRegularExpression match). The check runs on a dedicated dispatch queue, off the cooperative pool.
+// the whole check stops itself after `timeBudget` seconds of work (`.reportProgress` is the only way to interrupt one
+// NSRegularExpression match). A busy Mac slows the check down but doesn't change its verdict, up to 5 times as long. The check runs on a dedicated dispatch queue, off the cooperative pool.
 
 public enum OwlRegexCheck {
     /// UTF-16 units of the document the check reads.
     public static let maxDocumentUnits = 200_000
     /// UTF-16 units of one line the check reads (the rest of a longer line is not matched).
     public static let maxLineUnits = 2_000
-    /// Seconds for the whole check (all patterns, both passes).
+    /// Seconds of processor time for the whole check (all patterns, both passes).
     public static let timeBudget: TimeInterval = 1.0
     /// Patterns taken from one answer.
     public static let maxPatterns = 3
@@ -104,7 +104,17 @@ public enum OwlRegexCheck {
         public var capped = false
     }
 
-    public final class CancelFlag: @unchecked Sendable {
+    /// What is left of a check's time: `seconds` of the calling thread's processor time, and at most 5 times that by the clock.
+    struct Limit {
+        private let work: UInt64, end: Date
+        init(_ seconds: TimeInterval) {
+            work = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + UInt64(seconds * 1e9)
+            end = Date().addingTimeInterval(seconds * 5)
+        }
+        var isOver: Bool { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > work || Date() > end }
+    }
+
+    public class CancelFlag: @unchecked Sendable {
         private let lock = NSLock(); private var v = false
         public init() {}
         public var isSet: Bool { lock.withLock { v } }
@@ -113,8 +123,9 @@ public enum OwlRegexCheck {
 
     /// Runs `pattern` over `text` (each line on its own, so `^`/`$` anchor a line, as in an editor's find); a pattern
     /// that matches no line is tried on the whole document with `^`/`$` per line (a pattern that spans lines).
-    /// Synchronous and bounded (see the file comment); `deadline` is shared by every call of one check.
-    public static func scan(pattern: String, in text: String, deadline: Date, cancel: CancelFlag? = nil) -> (Outcome, Coverage) {
+    /// Synchronous and bounded (see the file comment); `limit` is shared by every call of one check,
+    /// all on one thread.
+    static func scan(pattern: String, in text: String, limit: Limit, cancel: CancelFlag? = nil) -> (Outcome, Coverage) {
         var cov = Coverage()
         let ns = text as NSString
         var body = text
@@ -130,7 +141,7 @@ public enum OwlRegexCheck {
         }
         guard let rx = try? NSRegularExpression(pattern: pattern) else { return (.none(invalid: true, withoutAnchors: nil), cov) }
         var timedOut = false
-        func stopped() -> Bool { if timedOut { return true }; if Date() > deadline || cancel?.isSet == true { timedOut = true }; return timedOut }
+        func stopped() -> Bool { if timedOut { return true }; if limit.isOver || cancel?.isSet == true { timedOut = true }; return timedOut }
         /// Whether `r` matches anywhere in `s` (nil: out of time).
         func matches(_ r: NSRegularExpression, _ s: String) -> Bool? {
             var found = false
@@ -169,11 +180,11 @@ public enum OwlRegexCheck {
     /// The verdict over an answer's patterns: any match is a match; else unknown if one ran out of time; else nothing.
     public static func check(patterns: [String], in text: String, budget: TimeInterval = timeBudget,
                              cancel: CancelFlag? = nil) -> (Outcome, Coverage, [String: Outcome]) {
-        let deadline = Date().addingTimeInterval(budget)
+        let limit = Limit(budget)
         var cov = Coverage(), per: [String: Outcome] = [:]
         var best: Outcome?
         for p in patterns {
-            let (o, c) = scan(pattern: p, in: text, deadline: deadline, cancel: cancel)
+            let (o, c) = scan(pattern: p, in: text, limit: limit, cancel: cancel)
             cov = c; per[p] = o
             switch o {
             case .matches: return (o, c, per)
@@ -255,8 +266,9 @@ public enum OwlRegexCheck {
 
     /// The scan's own queue: a regex scan is synchronous CPU work for up to `timeBudget`, so it never runs on the
     /// Swift cooperative pool (a blocked pool thread would delay every other async task). Concurrent: several checks
-    /// may run at once, each on its own GCD thread.
-    private static let scanQueue = DispatchQueue(label: "owlink.regexcheck.scan", qos: .utility, attributes: .concurrent)
+    /// may run at once, each on its own GCD thread. The user is waiting for the answer.
+    static let scanQueueLabel = "owlink.regexcheck.scan"
+    private static let scanQueue = DispatchQueue(label: scanQueueLabel, qos: .userInitiated, attributes: .concurrent)
 
     /// `check` on `scanQueue`, bridged back with a continuation. Cancelling the caller sets the flag, which the match's
     /// progress callback reads, so the scan stops within one progress report.
