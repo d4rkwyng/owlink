@@ -202,6 +202,10 @@ extension DevChecks {
                 try? Data("recreated\n".utf8).write(to: inside)
                 tab.reloadIfChangedOnDisk()
                 expect(!tab.doc.isDirty && tab.text == "recreated\n", "no choice made: a file deleted and written again reloads", tab.text)
+            },
+            // In its own turn, as a key press is: undo groups by event, and
+            // the reload above is an undoable edit too.
+            sync {
                 focus(tab)
                 tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
                 type("x")
@@ -217,7 +221,7 @@ extension DevChecks {
                 move(inside, away)
                 tab.textView.undoManager?.undo()
                 expect(tab.text == "recreated\n" && tab.doc.isDirty && tab.window?.title.hasSuffix(EditedIndicator.mark) == true,
-                       "undone while gone: the only copy of the text is unsaved", tab.window?.title ?? "-")
+                       "undone while gone: the only copy of the text is unsaved", "\(tab.window?.title ?? "-"), text \(tab.text.debugDescription)")
                 move(away, inside)
                 expect(!tab.doc.missingOnDisk && !tab.doc.isDirty, "undone while gone: the same file back, clean again")
             },

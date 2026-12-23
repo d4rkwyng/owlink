@@ -210,46 +210,39 @@ enum OwlA11yCheck {
                 check(!showAll.isEmpty, "a card shows Show all")
                 let wanted = chat.cards.flatMap { [$0.showAllButton!, $0.applyButton!, $0.skipButton!] }.filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled }
                 check(wanted.allSatisfy(\.canBecomeKeyView), "every shown, enabled card button can take keyboard focus (\(wanted.count) buttons)")
-                p.recalculateKeyViewLoop()
 
-                // Walk backwards from the question field with Shift-Tab,
-                // then forwards with Tab, as the key commands AppKit sends.
-                var previousOf: [ObjectIdentifier: NSView] = [:]
-                var cur: NSView? = chat.input
-                for _ in 0..<600 {
-                    guard let c = cur, let n = c.nextKeyView else { break }
-                    previousOf[ObjectIdentifier(n)] = c
-                    cur = n
-                    if n === chat.input { break }
-                }
-                let prev: (NSView) -> NSView? = { previousOf[ObjectIdentifier($0)] }
-                @MainActor func candidates(_ back: Bool, from b: NSView, back prev: (NSView) -> NSView?) -> NSView? {
-                    var n = back ? prev(b) : b.nextKeyView
-                    var hops = 0
-                    while let c = n, !c.canBecomeKeyView, hops < 400 {
-                        n = back ? prev(c) : c.nextKeyView
-                        hops += 1
-                    }
-                    return n
-                }
-                p.makeFirstResponder(chat.input)
-                var reached = Set<ObjectIdentifier>()
-                var seen: [String] = []
-                for back in [true, false] {
+                // Tab and Shift-Tab as real key events through the panel,
+                // which moves the focus itself. The loop is left as the app
+                // built it: recalculating it here hid that the cards were
+                // never in it.
+                @MainActor func walk(back: Bool) -> (reached: [NSResponder], seen: [String]) {
                     p.makeFirstResponder(chat.input)
+                    var reached: [NSResponder] = [], seen: [String] = []
                     for _ in 0..<40 {
-                        if let b = p.firstResponder as? NSButton {
-                            if let n = candidates(back, from: b, back: prev) { p.makeFirstResponder(n) }
-                        } else {
-                            (p.firstResponder as? NSView)?.doCommand(by: back ? #selector(NSResponder.insertBacktab(_:)) : #selector(NSResponder.insertTab(_:)))
-                        }
-                        if let r = p.firstResponder { reached.insert(ObjectIdentifier(r)) }
-                        seen.append(name(p.firstResponder))
+                        OwlCheck.key(p, back ? "\u{19}" : "\t", code: 48, back ? [.shift] : [])
+                        guard let r = p.firstResponder else { break }
+                        reached.append(r)
+                        seen.append(name(r))
+                    }
+                    return (reached, seen)
+                }
+                @MainActor func walkBoth(_ wanted: [NSButton], _ when: String) {
+                    for back in [false, true] {
+                        let w = walk(back: back)
+                        let missed = wanted.filter { b in !w.reached.contains { $0 === b } }
+                        check(missed.isEmpty, "\(back ? "Shift-Tab" : "Tab") reaches every card button\(when) (missed: \(missed.map(\.title)))")
+                        print("owlcheck: walk\(when), \(back ? "back" : "forward"): \(w.seen)"); fflush(stdout)
                     }
                 }
-                let missed = wanted.filter { !reached.contains(ObjectIdentifier($0)) }
-                check(missed.isEmpty, "Tab / Shift-Tab reach every card button (missed: \(missed.map(\.title)))")
-                print("owlcheck: walk: \(seen)"); fflush(stdout)
+                walkBoth(wanted, "")
+
+                // Space on Show all opens the change; Apply is in reach then.
+                if let long = chat.cards.first(where: { !$0.showAllButton.isHiddenOrHasHiddenAncestor }) {
+                    p.makeFirstResponder(long.showAllButton)
+                    OwlCheck.key(p, " ", code: 49, [])
+                    check(long.showAllButton.isHidden && long.applyButton.isEnabled, "Space on Show all opens the change and turns Apply on")
+                    walkBoth(chat.cards.flatMap { [$0.applyButton!, $0.skipButton!] }, " after Show all")
+                }
 
                 // Tab inside a card's before/after text moves on.
                 if let d = chat.cards.first?.diffView {

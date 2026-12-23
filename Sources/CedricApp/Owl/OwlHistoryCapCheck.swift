@@ -64,7 +64,7 @@ enum OwlHistoryCapCheck {
 
     static func openPopover(_ owl: OwlController, then: @escaping @MainActor (Bool) -> Void) {
         if owl.popoverShown { then(true); return }
-        OwlCheck.click(owl.owl)
+        OwlCheck.clickFromQueue(owl.owl)
         AICheck.wait("the popover", timeout: 3, { owl.popoverShown }) { then($0) }
     }
 
