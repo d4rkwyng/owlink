@@ -48,14 +48,29 @@ final class ZipSession: NSObject, UIDocumentPickerDelegate {
         let total = max(1, nodes?.reduce(0) { $0 &+ $1.size } ?? contents.size)
         let alert = UIAlertController(title: String(localized: "Extracting…"), message: "0%", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .cancel) { [weak self] _ in self?.cancel() })
-        host.present(alert, animated: false)
-        extraction = ZipExtraction.start(ZipExtractor(contents, zip: nil), nodes: nodes,
-                                         named: (url.lastPathComponent as NSString).deletingPathExtension, into: work,
-                                         progress: { [weak alert] in alert?.message = "\(min(100, $0 * 100 / total))%" },
-                                         done: { [self] result in
+        // A quick one is over before there is anything to show. UIKit drops
+        // a dismissal sent while an alert is still coming up, so a result
+        // that arrives then waits for it.
+        var isUp = false
+        var early: Result<ZipExtractor.Result, any Error>?
+        let close = { [self] (result: Result<ZipExtractor.Result, any Error>) in
+            if alert.presentingViewController == nil { finish(result) } else { alert.dismiss(animated: false) { self.finish(result) } }
+        }
+        let job = ZipExtraction.start(ZipExtractor(contents, zip: nil), nodes: nodes,
+                                      named: (url.lastPathComponent as NSString).deletingPathExtension, into: work,
+                                      progress: { alert.message = "\(min(100, $0 * 100 / total))%" },
+                                      done: { [self] result in
             extraction = nil
-            if alert.presentingViewController != nil { alert.dismiss(animated: false) { self.finish(result) } } else { finish(result) }
+            if alert.presentingViewController != nil, !isUp { early = result } else { close(result) }
         })
+        extraction = job
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak host] in
+            guard let self, self.extraction === job, let host, host.viewIfLoaded?.window != nil else { return }
+            host.present(alert, animated: false) {
+                isUp = true
+                if let early { close(early) }
+            }
+        }
     }
 
     private func finish(_ result: Result<ZipExtractor.Result, any Error>) {
