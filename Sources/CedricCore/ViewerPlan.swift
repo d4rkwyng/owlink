@@ -6,7 +6,7 @@ import Foundation
 /// names and bytes tests it on both platforms.
 ///
 /// The iOS app has no tabs of its own for these kinds: a PDF, an image, an
-/// Office / iWork document or a certificate goes to a read-only Quick Look
+/// Office / iWork document, a certificate or a sound or movie goes to a read-only Quick Look
 /// viewer; an `.xlsx` goes to the CSV grid (converted, read-only) with
 /// Quick Look a tap away. Only a file that is none of these (`.text`) goes
 /// to the editor, where an unknown binary still gets the binary notice.
@@ -47,7 +47,7 @@ public struct ViewerPlan: Equatable, Sendable {
             return ViewerPlan(kind: kind, office: nil, primary: .editor, canOpenAsText: false)
         case .pdf:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: true)
-        case .image, .certificate:
+        case .image, .certificate, .media:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: false)
         case .office:
             // The Mac's rule: "Open Sheet as CSV" is a zipped spreadsheet.

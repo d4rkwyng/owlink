@@ -1,0 +1,83 @@
+import AppKit
+import CedricCore
+
+/// `CEDRIC_CHECK=media` (tools-check): a sound (a WAV written here), a
+/// small movie and a damaged MP4, opened in the running app. AVKit isn't
+/// loaded before the first player tab; a tab opens paused, plays, keeps
+/// its place in the session, and stops when it closes; a text file with a
+/// sound's name opens in the editor; no file is written.
+@MainActor
+extension DevChecks {
+    /// 3 seconds of silence: 8 kHz, 16-bit, mono.
+    private static var silence: Data {
+        func le(_ n: UInt32, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } }
+        let count: UInt32 = 8_000 * 2 * 3
+        var b = Array("RIFF".utf8) + le(36 + count, 4) + Array("WAVEfmt ".utf8) + le(16, 4) + le(1, 2) + le(1, 2)
+        b += le(8_000, 4) + le(16_000, 4) + le(2, 2) + le(16, 2) + Array("data".utf8) + le(count, 4)
+        return Data(b) + Data(count: Int(count))
+    }
+
+    /// 2 seconds of a 64×48 H.264 test pattern.
+    private static let clip = Data(base64Encoded: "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")!
+
+    static func mediaCheck(_ app: AppDelegate) {
+        func file(_ name: String, _ data: Data) -> URL {
+            let u = dir.appendingPathComponent(name)
+            try? data.write(to: u)
+            return u
+        }
+        let wav = file("silence.wav", silence), noExt = file("movie-no-extension", clip)
+        let bad = file("broken.mp4", Data([0, 0, 0, 24] + Array("ftypisom".utf8) + [UInt8](repeating: 0, count: 200)))
+        let originals = [wav, noExt, bad].map { ($0, try? Data(contentsOf: $0)) }
+        var sound: MediaTabController?
+        var movie: MediaTabController?
+        run([
+            sync {
+                expect(!AVKitRuntime.isInProcess, "AVKit isn't loaded before a player tab opens")
+                let words = app.open(write("lyrics.mp3", "la la la\n"))
+                expect(words?.text == "la la la\n" && app.mediaTabs.isEmpty, "a text file named .mp3 opens in the editor")
+                expect(app.open(wav) == nil && app.mediaTabs.count == 1, "a WAV opens in a player tab")
+                sound = app.mediaTabs.last
+                expect(sound?.isPlaying == false, "it opens paused")
+            },
+            until("the sound is ready") { sound?.isReady == true },
+            sync {
+                let s = sound?.statusBar.position.stringValue ?? "-"
+                expect(s == "Audio · WAV · 0:03 · 48 KB", "the status bar describes the sound", s)
+                sound?.play()
+            },
+            until("it plays") { (sound?.time ?? 0) > 0.2 },
+            sync { app.open(noExt); movie = app.mediaTabs.last },
+            until("the movie is ready") { movie?.isReady == true },
+            sync {
+                expect(movie !== sound && sound?.isPlaying == true, "the sound plays on behind another tab")
+                let s = movie?.statusBar.position.stringValue ?? "-"
+                expect(s.hasPrefix("Video · MP4 · 64×48 · 0:02"), "a movie without an extension is told by its bytes", s)
+                expect(movie?.isPlaying == false, "the movie opens paused")
+                sound?.pause()
+            },
+            snapshot("media-movie.png"),
+            sync {
+                let at = sound?.time ?? 0
+                let saved = sound?.sessionTab.media?.time ?? -1
+                expect(at > 0.2 && abs(saved - at) < 0.05, "the session keeps the place", "\(saved) at \(at)")
+                let player = sound?.player
+                sound?.play()
+                sound?.window?.close()
+                expect((player?.value(forKey: "rate") as? Double) == 0, "closing the tab stops the sound")
+                expect(app.closedTabs.last?.media != nil, "the closed tab is remembered")
+                app.reopenClosedTab(nil)
+                sound = app.mediaTabs.last { $0.fileURL.lastPathComponent == "silence.wav" }
+            },
+            until("Reopen Closed Tab brings it back at its place, paused") {
+                sound?.isReady == true && sound?.isPlaying == false && (sound?.time ?? 0) > 0.2
+            },
+            snapshot("media-sound.png"),
+            sync { app.open(bad) },
+            until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
+            sync {
+                for (u, data) in originals { expect((try? Data(contentsOf: u)) == data, "\(u.lastPathComponent) is unchanged on disk") }
+            },
+        ])
+    }
+}

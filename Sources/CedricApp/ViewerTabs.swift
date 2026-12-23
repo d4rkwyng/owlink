@@ -1,7 +1,7 @@
 import AppKit
 import CedricCore
 
-/// A read-only viewer tab (PDF, image, Office / iWork): its own window in
+/// A read-only viewer tab (PDF, image, Office / iWork, audio and video): its own window in
 /// the editor's tab group, never written. AppDelegate keeps each kind in
 /// its own list (`pdfTabs`, `imageTabs`, `officeTabs`); this is what they
 /// share for the session, Reopen Closed Tab, `cedric -w` and "which tab is
@@ -67,7 +67,7 @@ extension AppDelegate {
     /// Every viewer tab, of every kind.
     var viewerTabs: [any ViewerTab] {
         pdfTabs.map { $0 as any ViewerTab } + imageTabs.map { $0 as any ViewerTab } + officeTabs.map { $0 as any ViewerTab }
-            + certificateTabs.map { $0 as any ViewerTab }
+            + certificateTabs.map { $0 as any ViewerTab } + mediaTabs.map { $0 as any ViewerTab }
     }
 
     /// The viewer tab showing this file, if one is open.
@@ -151,6 +151,8 @@ extension AppDelegate {
                 makeImageTab(ImageTabController(fileURL: url, id: st.id, state: st.image ?? ImageTabState())).ensureLoaded()
             } else if st.certificate != nil {
                 makeCertificateTab(CertificateTabController(fileURL: url, id: st.id)).ensureLoaded()
+            } else if let media = st.media {
+                makeMediaTab(MediaTabController(fileURL: url, id: st.id, state: media)).ensureLoaded()
             } else {
                 makeOfficeTab(OfficeTabController(fileURL: url, id: st.id)).ensureLoaded()
             }
@@ -174,6 +176,12 @@ extension AppDelegate {
         if st.certificate != nil {
             let tab = makeCertificateTab(CertificateTabController(fileURL: url, id: st.id), in: place?.host, newWindow: place == nil,
                                          show: false, tabIndex: place?.index)
+            if place == nil { tab.ensureLoaded() }
+            return tab
+        }
+        if let media = st.media {
+            let tab = makeMediaTab(MediaTabController(fileURL: url, id: st.id, state: media), in: place?.host, newWindow: place == nil,
+                                   show: false, tabIndex: place?.index)
             if place == nil { tab.ensureLoaded() }
             return tab
         }

@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Added
+- **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
+
 ### Fixed
 - **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.

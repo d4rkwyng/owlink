@@ -80,7 +80,7 @@ for label, icon, name, utis, decl, rank in rows:
     check(rank in ('None', 'Alternate') and d.get('LSHandlerRank') == rank, f"{label}: LSHandlerRank {rank}")
 text_names = {r[2] for r in rows}
 others = [d for d in docs if d.get('CFBundleTypeName') not in text_names]
-check(len(others) == 3 and all(d.get('LSHandlerRank') == 'Alternate' for d in others), "PDF, Image and Office types are Alternate")
+check(len(others) == 4 and all(d.get('LSHandlerRank') == 'Alternate' for d in others), "PDF, Image, Office and Audio or Video types are Alternate")
 check(not any(d.get('LSHandlerRank') in ('Owner', 'Default') or 'LSHandlerRank' not in d for d in docs), "no Owner/Default rank anywhere")
 check(not any('CFBundleTypeIconSystemGenerated' in d for d in docs), "no CFBundleTypeIconSystemGenerated")
 claims = [u for label, icon, name, utis, decl, rank in rows if label != '*' for u in utis]

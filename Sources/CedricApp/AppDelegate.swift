@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var imageTabs: [ImageTabController] = []
     var officeTabs: [OfficeTabController] = []
     var certificateTabs: [CertificateTabController] = []
+    var mediaTabs: [MediaTabController] = []
     let store = SessionStore(directory: SessionStore.defaultDirectory())
     /// The lock on the session folder this copy owns (astra-286).
     private let instanceLock = SessionInstanceLock()
@@ -759,6 +760,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             case .office: openOffice(std); return nil
             // A binary (DER) certificate or PKCS#7 bundle: a read-only certificate tab.
             case .certificate: openCertificate(std); return nil
+            // Audio and video: a player tab.
+            case .media: openMedia(std); return nil
             case .text: break
             }
         }
@@ -1624,7 +1627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if st.pdf != nil || st.explicitText != true && !st.hasBuffer && st.path.map(DocumentKind.hasPDFExtension) == true {
             return restorePDFTab(st, into: place)
         }
-        if st.image != nil || st.office != nil || st.certificate != nil { return restoreViewerTab(st, into: place) }
+        if st.image != nil || st.office != nil || st.certificate != nil || st.media != nil { return restoreViewerTab(st, into: place) }
         var text: String?
         var held = false
         if st.hasBuffer {
