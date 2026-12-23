@@ -1247,7 +1247,9 @@ Quick Look's own previewer. Told apart by their first bytes (a zip with
 as Text** takes a Word document's text into a new untitled tab; for an
 .xlsx the same item is **Open Sheet as CSV** (the first sheet, read
 with Owlink's own zip and XML code: strings, numbers, booleans and
-formulas' cached values; dates come out as their serial numbers). File ›
+formulas' cached values; dates come out as their serial numbers). On iPhone
+and iPad a workbook opens in the same read-only grid, one sheet at a time,
+with a tab for each sheet along the bottom (hidden sheets are left out). File ›
 Open in <default app>. Registered as an alternate viewer.
 
 ### Audio and video open in a player tab
