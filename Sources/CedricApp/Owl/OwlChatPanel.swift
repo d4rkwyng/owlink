@@ -237,10 +237,13 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     init(tab: EditorWindowController) {
         self.tab = tab
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 460),
-                        styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: true)
+        let window = AskPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 460),
+                              styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: true)
+        panel = window
         panel.tabbingMode = .disallowed
         super.init()
+        window.documentUndo = { [weak self] redo in self?.documentUndo(redo: redo) }
+        window.didUndoInDocument = { [weak self] in self?.latestChange = .document }
         build()
         askOffObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.askSettingChanged() }
@@ -250,6 +253,26 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     private var askOffObserver: NSObjectProtocol?
 
     var docID: UUID? { tab?.doc.id }
+
+    // MARK: Undo
+
+    /// The name of Apply's undo step.
+    static let editActionName = String(localized: "Cedric’s Edit")
+    /// What changed last: the document (Apply, or ⌘Z from here) or the question field.
+    private var latestChange = OwlPanelUndo.Target.panel
+
+    /// The document's window when ⌘Z (or ⇧⌘Z) in the panel is for Cedric's
+    /// edit there; nil when it is for the panel's own text.
+    private func documentUndo(redo: Bool) -> NSWindow? {
+        guard let tab, let window = tab.window, let um = tab.textView.undoManager else { return nil }
+        let action = redo ? (um.canRedo ? um.redoActionName : nil) : (um.canUndo ? um.undoActionName : nil)
+        // The question field's editor has its own undo manager.
+        let own = panel.firstResponder?.undoManager ?? panel.undoManager
+        let target = OwlPanelUndo.target(documentAction: action, editAction: Self.editActionName,
+                                         panelCan: (redo ? own?.canRedo : own?.canUndo) ?? false, latest: latestChange,
+                                         composing: (panel.firstResponder as? NSTextView)?.hasMarkedText() ?? false)
+        return target == .document ? window : nil
+    }
 
     // MARK: Building
 
@@ -1478,8 +1501,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return false
         }
         let p = c.proposal
-        guard tab.replaceAsOneStep(range, with: p.insertion, actionName: String(localized: "Cedric’s Edit")) else { return false }
+        guard tab.replaceAsOneStep(range, with: p.insertion, actionName: Self.editActionName) else { return false }
         let r = NSRange(location: range.location, length: (p.insertion as NSString).length)
+        latestChange = .document
         tab.textView.setSelectedRange(r)
         tab.reveal(r)
         remove(c)
@@ -1589,6 +1613,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// A key in the question field: the owl listens (throttled in `OwlController.chatCue`).
     func controlTextDidChange(_ obj: Notification) {
         guard (obj.object as? NSTextField) === input else { return }
+        latestChange = .panel
         tab?.owl?.chatCue(.typed)
     }
 
@@ -1661,4 +1686,37 @@ extension EditorWindowController {
 /// Top-down layout for the cards' scroll view.
 private final class CardsDocumentView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// The panel's window. After Apply the keyboard stays here, and the
+/// transcript says "⌘Z undoes it": Undo and Redo then go to the document's
+/// window, as if pressed there (`OwlPanelUndo`).
+private final class AskPanel: NSPanel {
+    /// The document's window when Undo (false) or Redo (true) is for it.
+    var documentUndo: ((_ redo: Bool) -> NSWindow?)?
+    var didUndoInDocument: (() -> Void)?
+    private static let undoAction = #selector(undoFromMenu(_:))
+    private static let redoAction = #selector(redoFromMenu(_:))
+
+    @objc(undo:) func undoFromMenu(_ sender: Any?) { send(Self.undoAction, sender) }
+    @objc(redo:) func redoFromMenu(_ sender: Any?) { send(Self.redoAction, sender) }
+
+    private func send(_ action: Selector, _ sender: Any?) {
+        let redo = action == Self.redoAction
+        if let document = documentUndo?(redo) {
+            document.perform(action, with: sender)
+            didUndoInDocument?()
+        } else if let window = class_getMethodImplementation(NSPanel.self, action) {
+            // NSWindow's own undo: and redo:, which AppKit doesn't declare, so `super` can't name them.
+            unsafeBitCast(window, to: (@convention(c) (AnyObject, Selector, Any?) -> Void).self)(self, action, sender)
+        }
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == Self.undoAction || item.action == Self.redoAction,
+           let document = documentUndo?(item.action == Self.redoAction) {
+            return document.validateMenuItem(item)
+        }
+        return super.validateMenuItem(item)
+    }
 }

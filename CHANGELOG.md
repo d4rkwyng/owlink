@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
+
 ## [0.7.5] - 2026-12-23
 
 ### Added
