@@ -57,6 +57,9 @@ for b in "$@"; do
         # compile: a compiler diagnostic in the log (a real build error)
         compile) echo "/Users/runner/work/owlink/owlink/ios/Owlink/Foo.swift:12:5: error: cannot find 'x' in scope"; cat "$FAKE_DATA/$f" ;;
         short) sed -E 's/Test run with [0-9]+ tests/Test run with 15 tests/' "$FAKE_DATA/$f" ;;
+        # grown: the bundle's real pass output with a 4-digit count (CI run 51407202378: AI reached
+        # 1006 tests, and a pass line told apart by its number of digits was no longer AI's)
+        grown) sed -E 's/Test run with [0-9]+ tests/Test run with 1006 tests/' "$FAKE_DATA/$f" ;;
         fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
     esac
 done
@@ -177,6 +180,21 @@ check "11 per-bundle reasons: Core (runner never connected), AI (no pass line)" 
 run_case 'OwlinkCoreTests=hang OwlinkSnapshotTests=recovered\n\n'
 { [ "$rc" = 0 ] && [ "$ncalls" = 2 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn"; } && r=ok || r="rc=$rc calls=$ncalls [$call2] warn=[$(printf '%s' "$out" | grep 'INFRA RETRY')]"
 check "12 hang plus a recovered Snapshot flake -> only Core retried" "$r"
+
+# 14 (CI run 51407202378): everything passed and AI has 1006 tests -> pass, no retry
+run_case 'OwlinkAITests=grown\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && ! has "failing closed"; } && r=ok || r="rc=$rc calls=$ncalls verdict=[$(printf '%s' "$out" | grep -E 'MISSING|ALL PASSED')]"
+check "14 all pass, AI has 1006 tests -> exit 0, no retry" "$r"
+
+# 14b: AI's 4-digit line must not stand in for Core's missing one
+run_case 'OwlinkCoreTests=short OwlinkAITests=grown\n'
+{ [ "$rc" != 0 ] && [ "$ncalls" = 1 ] && has "failing closed" && has "MISSING OwlinkCoreTests"; } && r=ok || r="rc=$rc calls=$ncalls verdict=[$(printf '%s' "$out" | grep -E 'MISSING|ALL PASSED')]"
+check "14b AI has 1006 tests, Core has no pass line of its own -> non-zero, fails closed" "$r"
+
+# 14c: the same with Core's runner hung -> only Core is retried
+run_case 'OwlinkCoreTests=hang OwlinkAITests=grown\n\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 2 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn"; } && r=ok || r="rc=$rc calls=$ncalls [$call2]"
+check "14c Core hangs, AI has 1006 tests -> only Core retried" "$r"
 
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }
