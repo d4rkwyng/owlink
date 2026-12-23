@@ -228,6 +228,13 @@ owl or no owl. **⌘S never overwrites another app's changes:** if the file
 changed since Owlink read or saved it, a sheet asks first (**Keep What's in
 This Tab**, **Reload from Disk** (undoable), **Compare** or **Cancel**).
 
+**When you keep your own text**, Owlink first copies the version on disk
+and keeps it for 30 days, on this Mac only. **Open Copy** in the notice
+opens it in a new tab, and so does **File › Open Overwritten Version…**
+later. Owlink keeps up to 10 versions of a file and about 500 MB in all;
+the oldest go first. If it can't make a copy, it asks before it replaces
+the file.
+
 **A file deleted or moved away** while its tab is open gets a bar when
 you come back to the window: "“name” was deleted or moved. Its text is
 still here, unsaved." with **Keep Open**, **Save** (writes it back at the
@@ -1791,6 +1798,9 @@ What Owlink keeps on this Mac, all under
   changed, for Undo Replace in Files: the last 5 replaces, at most 7
   days. Also excluded from Time Machine (the files themselves are backed
   up as usual).
+- **`Overwritten/`**: versions other apps saved that you chose to write
+  over, for File › Open Overwritten Version…: at most 30 days, 10 per
+  file. Also excluded from Time Machine.
 - **`Models/`**: downloaded AI models (excluded from Time Machine; they can
   be downloaded again). A model's checksum is checked again before it is
   first loaded and whenever the file changes; a model that doesn't match

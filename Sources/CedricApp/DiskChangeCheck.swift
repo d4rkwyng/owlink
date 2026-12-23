@@ -137,6 +137,12 @@ extension DevChecks {
         sized(tab)
         func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
         let compares = app.compareWindows.count
+        var realStore: SafetyCopyStore?
+        /// The kept versions of this file, newest first.
+        func keptTexts() -> [String] {
+            let store = OverwrittenVersions.store
+            return store.copies(forDocumentPath: SafetyCopyStore.overwrittenPath(url)).map { store.data(for: $0).map { String(decoding: $0, as: UTF8.self) } ?? "-" }
+        }
         // Built in parts, not one `[...] + f() + g() + ...` expression:
         // Swift 6.1's type checker (CI, macOS 15) times out on those.
         var steps: [(@escaping () -> Void) -> Void] = [
@@ -194,6 +200,17 @@ extension DevChecks {
             },
             sync {
                 expect(disk() == "mine one\n" && !tab.doc.isDirty, "Keep What’s in This Tab writes this tab's text", disk())
+                expect(keptTexts() == ["theirs again\n"], "…and keeps a copy of the version it replaced", "\(keptTexts())")
+                expect(tab.noticeBar?.isHidden == false && tab.noticeBar?.label.stringValue.contains("kept for 30 days") == true,
+                       "…and says so", tab.noticeBar?.label.stringValue ?? "no notice")
+                tab.noticeBar?.button("Open Copy")?.performClick(nil)
+            },
+            waitFor("Open Copy opens a tab", 5) { app.tabs.last !== tab && app.tabs.last?.text == "theirs again\n" },
+            sync {
+                let opened = app.tabs.last
+                expect(opened?.doc.fileURL == nil && opened?.doc.isDirty == true, "the copy opens as an unsaved untitled tab", opened?.doc.displayName ?? "-")
+                expect(disk() == "mine one\n", "and the file is left alone", disk())
+                if let opened, opened !== tab { opened.window?.performClose(nil) }
                 focus(tab)
                 tab.textView.setSelectedRange(NSRange(location: 8, length: 0))
                 type(" two")
@@ -214,10 +231,35 @@ extension DevChecks {
             sync {
                 tab.diskBar?.button("Keep Mine")?.performClick(nil)
                 expect(tab.diskBar?.isHidden == true, "Keep Mine hides the bar")
+                expect(keptTexts().first == "changed while away\n" && keptTexts().count == 2, "…and keeps a copy of the other version", "\(keptTexts())")
                 key("s", [.command])
             },
             sync {
                 expect(tab.window?.attachedSheet == nil && disk() == "mine one two three\n", "then ⌘S saves without asking", disk())
+                // No copy can be made (a file where the folder goes): asked before anything is replaced.
+                let blocked = url.deletingLastPathComponent().appendingPathComponent("no-copies-here")
+                try? Data().write(to: blocked)
+                realStore = OverwrittenVersions.store
+                OverwrittenVersions.store = SafetyCopyStore(directory: blocked)
+                rewriteElsewhere(url, "no copy of this\n")
+                focus(tab)
+                type("!")
+                key("s", [.command])
+            },
+            sync { sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil) },
+            sync {
+                expect(sheetButton(tab, "Replace Without a Copy") != nil && disk() == "no copy of this\n", "no copy possible: Keep asks before it replaces the file", disk())
+                sheetButton(tab, "Cancel")?.performClick(nil)
+            },
+            sync {
+                expect(disk() == "no copy of this\n" && tab.doc.isDirty, "Cancel leaves the file and the unsaved text", disk())
+                key("s", [.command])
+            },
+            sync { sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil) },
+            sync { sheetButton(tab, "Replace Without a Copy")?.performClick(nil) },
+            sync {
+                expect(disk() == tab.text && !tab.doc.isDirty, "Replace Without a Copy saves", disk())
+                if let realStore { OverwrittenVersions.store = realStore }
                 rewriteElsewhere(url, "clean reload\n")
                 tab.reloadIfChangedOnDisk()
                 expect(tab.text == "clean reload\n" && tab.diskBar?.isHidden != false, "a tab without edits just reloads", tab.text)

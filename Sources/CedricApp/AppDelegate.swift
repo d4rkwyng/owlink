@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let store = ReplaceInFiles.store
             ReplaceInFiles.queue.async { store.pruneAtLaunch() }
         }
+        AfterFirstFrame.run { OverwrittenVersions.pruneInBackground() }
         if env["CEDRIC_NO_RESTORE"] != "1" { restoreSession() }
         LaunchTrace.mark("restored")
         var toOpen = pendingOpen
