@@ -99,7 +99,9 @@ import Testing
             return String(s[a.upperBound..<b.lowerBound])
         }
         let fix = try body("Owl/OwlController.swift", "func applyPresented() -> Bool {", "// MARK: Popover")
-        #expect(fix.contains("replaceAsOneStep(") && !fix.contains("replaceCharacters("))
+        #expect(fix.contains("applyFixes(") && !fix.contains("replaceCharacters("))
+        let fixes = try body("EditingFeatures.swift", "func applyFixes(", "func replaceAsOneStep(")
+        #expect(fixes.contains("return replaceAsOneStep("), "applyFixes is that path, with the line endings kept")
         let replace = try body("EditorWindowController.swift", "private func replaceSelectionAndStep() {", "private func replaceAll() {")
         #expect(replace.contains("replaceAsOneStep(") && !replace.contains("replaceCharacters("))
         let reload = try body("EditorWindowController.swift", "func reloadFromDisk() -> Bool {", "replaced else")
