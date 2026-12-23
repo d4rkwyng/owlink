@@ -14,6 +14,8 @@ Merged since the last release; ships in the next update.
 ### Fixed
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
 - **Ask Cedric (Mac):** Escape cancels the questions about a large file and about the whole document.
+- **Saving over a changed file (Mac):** If the file changed yet again while Owlink was asking, **Keep What's in This Tab** now asks about the newer version. Before, it only beeped.
+- **Saving (Mac):** Saving no longer freezes Owlink when something has replaced the file with a named pipe. It says why it can't save, and your text stays in the tab.
 - **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
 - **Recovery (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, not only the first one you restore. If a file can't be opened, or another file has replaced it, you can still copy its unsaved text.
 - **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.

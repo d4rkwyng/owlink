@@ -68,6 +68,11 @@ import Testing
         let t = try temp(); defer { try? fm.removeItem(at: t) }
         let store = SafetyCopyStore(directory: t.appendingPathComponent("Overwritten"))
         #expect(try store.keepFile(at: t.appendingPathComponent("gone.txt")) == .noFile)
+        // A folder or a pipe: the save says why it can't be written, not that there is no copy.
+        #expect(try store.keepFile(at: t) == .noFile)
+        let pipe = t.appendingPathComponent("pipe")
+        #expect(mkfifo(pipe.path, 0o600) == 0)
+        #expect(try store.keepFile(at: pipe) == .noFile)
         let file = t.appendingPathComponent("a.txt")
         try Data(count: 100).write(to: file)
         #expect(try store.keepFile(at: file, readingBelow: 99, cloning: false) == .bigRead)
@@ -94,7 +99,6 @@ import Testing
         let blocked = t.appendingPathComponent("blocked")
         try Data().write(to: blocked)
         #expect(throws: (any Error).self) { try SafetyCopyStore(directory: blocked).keepFile(at: file) }
-        #expect(throws: (any Error).self) { try store.keepFile(at: t) }
     }
 
     @Test func copiesGoAfterThirtyDaysOrPastTheLimits() throws {

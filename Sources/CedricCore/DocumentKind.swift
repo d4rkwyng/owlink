@@ -143,6 +143,18 @@ public enum SpecialFile {
         default: return "not a regular file"
         }
     }
+
+    /// The first `count` bytes of the regular file at `url`; empty if there
+    /// are none, it can't be read, or it is anything else. Opening a pipe
+    /// waits for a writer, on the main thread of a save: this never waits.
+    public static func head(of url: URL, count: Int) -> Data {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return Data() }
+        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return Data() }
+        return (try? h.read(upToCount: count)) ?? Data()
+    }
 }
 
 /// 1-based line, column or page numbers from outside (a link, the command

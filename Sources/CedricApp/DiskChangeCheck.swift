@@ -138,6 +138,7 @@ extension DevChecks {
         func disk() -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "-" }
         let compares = app.compareWindows.count
         var realStore: SafetyCopyStore?
+        var firstSheet: NSWindow?
         /// The kept versions of this file, newest first.
         func keptTexts() -> [String] {
             let store = OverwrittenVersions.store
@@ -196,16 +197,24 @@ extension DevChecks {
             },
             sync {
                 expect(tab.window?.attachedSheet != nil, "a second change asks again")
+                // Saved once more while the sheet is up: Keep was about the version before.
+                rewriteElsewhere(url, "theirs a third time\n")
+                firstSheet = tab.window?.attachedSheet
+                sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
+            },
+            waitFor("Keep asks again about a version saved while the sheet was up", 3) { tab.window?.attachedSheet != nil && tab.window?.attachedSheet !== firstSheet },
+            sync {
+                expect(disk() == "theirs a third time\n" && keptTexts().isEmpty, "…with that version still in the file", disk())
                 sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil)
             },
             sync {
                 expect(disk() == "mine one\n" && !tab.doc.isDirty, "Keep What’s in This Tab writes this tab's text", disk())
-                expect(keptTexts() == ["theirs again\n"], "…and keeps a copy of the version it replaced", "\(keptTexts())")
+                expect(keptTexts() == ["theirs a third time\n"], "…and keeps a copy of the version it replaced", "\(keptTexts())")
                 expect(tab.noticeBar?.isHidden == false && tab.noticeBar?.label.stringValue.contains("kept for 30 days") == true,
                        "…and says so", tab.noticeBar?.label.stringValue ?? "no notice")
                 tab.noticeBar?.button("Open Copy")?.performClick(nil)
             },
-            waitFor("Open Copy opens a tab", 5) { app.tabs.last !== tab && app.tabs.last?.text == "theirs again\n" },
+            waitFor("Open Copy opens a tab", 5) { app.tabs.last !== tab && app.tabs.last?.text == "theirs a third time\n" },
             sync {
                 let opened = app.tabs.last
                 expect(opened?.doc.fileURL == nil && opened?.doc.isDirty == true, "the copy opens as an unsaved untitled tab", opened?.doc.displayName ?? "-")
@@ -247,6 +256,7 @@ extension DevChecks {
                 key("s", [.command])
             },
             sync { sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil) },
+            waitFor("the question about the copy", 3) { sheetButton(tab, "Replace Without a Copy") != nil },
             sync {
                 expect(sheetButton(tab, "Replace Without a Copy") != nil && disk() == "no copy of this\n", "no copy possible: Keep asks before it replaces the file", disk())
                 sheetButton(tab, "Cancel")?.performClick(nil)
@@ -256,6 +266,7 @@ extension DevChecks {
                 key("s", [.command])
             },
             sync { sheetButton(tab, "Keep What’s in This Tab")?.performClick(nil) },
+            waitFor("the question about the copy again", 3) { sheetButton(tab, "Replace Without a Copy") != nil },
             sync { sheetButton(tab, "Replace Without a Copy")?.performClick(nil) },
             sync {
                 expect(disk() == tab.text && !tab.doc.isDirty, "Replace Without a Copy saves", disk())

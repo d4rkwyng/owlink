@@ -195,9 +195,7 @@ public enum PlistFile {
 
     /// Whether the file starts with the `bplist00` magic.
     public static func hasMagic(_ url: URL) -> Bool {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? h.close() }
-        return isBinaryPlist((try? h.read(upToCount: magic.count)) ?? Data())
+        isBinaryPlist(SpecialFile.head(of: url, count: magic.count))
     }
 
     /// The save-time backstop: a tab that is not a binary-plist tab must

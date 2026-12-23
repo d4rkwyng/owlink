@@ -22,7 +22,8 @@ extension SafetyCopyStore {
 
     public enum FileCopy: Equatable, Sendable {
         case kept(SafetyCopy)
-        /// Nothing at the path: nothing is written over.
+        /// No regular file at the path (gone, a folder, a pipe): nothing
+        /// is written over, or the save refuses and says why.
         case noFile
         /// It can't share the file's blocks and holds more than
         /// `readingBelow` bytes: call again off the main thread, without a limit.
@@ -44,7 +45,7 @@ extension SafetyCopyStore {
         defer { close(source) }
         var before = stat()
         guard fstat(source, &before) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard before.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadUnknown) }
+        guard before.st_mode & S_IFMT == S_IFREG else { return .noFile }
         try PrivateDirectory.make(directory, root: directory)
         PrivateDirectory.excludeFromBackup(directory)
         var copy = SafetyCopy(id: id, documentPath: Self.overwrittenPath(url), displayName: url.lastPathComponent, kind: .externalVersion,

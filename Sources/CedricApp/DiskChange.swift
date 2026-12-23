@@ -126,13 +126,20 @@ extension EditorWindowController {
         a.addButton(withTitle: Self.conflictCompare)
         a.addButton(withTitle: String(localized: "Cancel"))
         a.buttons[0].hasDestructiveAction = true
-        a.beginSheetModal(for: window) { [weak self] r in
-            guard let self else { return }
-            switch r {
-            case .alertFirstButtonReturn: _ = self.write(toKeeping: url, shown: shown)
-            case .alertSecondButtonReturn: self.reloadFromDisk()
-            case .alertThirdButtonReturn: self.compareWithDisk()
-            default: break
+        a.beginSheetModal(for: window) { r in
+            // After the sheet has gone: what follows may ask again (the file
+            // changed once more, or no copy could be made), and a window
+            // still showing this sheet would only beep.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch r {
+                    case .alertFirstButtonReturn: _ = self.write(toKeeping: url, shown: shown)
+                    case .alertSecondButtonReturn: self.reloadFromDisk()
+                    case .alertThirdButtonReturn: self.compareWithDisk()
+                    default: break
+                    }
+                }
             }
         }
     }
