@@ -1672,7 +1672,9 @@ Studio / Ollama server: only its short text description goes to the
 model, like the rest of the chat), and is offered only for SVG files,
 even to models that get no other tools. Nothing loads until it is
 used; the picture is drawn at most 512 pixels across (larger ones are
-scaled down) and the look is given up after 20 seconds. Image and PDF
+scaled down) and the look is given up after 20 seconds. If the text
+in it can't be read within 5 seconds, Cedric gets the rest and is told
+so. Image and PDF
 tabs don't have Ask Cedric.
 
 The owl in the editor follows the conversation (the panel has no owl
