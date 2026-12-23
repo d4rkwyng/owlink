@@ -396,6 +396,17 @@ extension EditorWindowController {
         colorizer.scheduleViewport()
     }
 
+    /// Cedric's fixes and edits, or a file's Replace in Files matches (ascending, not overlapping), as one step. In a file that mixes line endings,
+    /// a break the fix leaves in place stays as it was (`LineBreaks.replaceAllEdit`): a curly quote made
+    /// straight in line 1 and line 3 doesn't rewrite the CRLF between them.
+    @discardableResult
+    func applyFixes(_ fixes: [(range: NSRange, replacement: String)], actionName: String) -> Bool {
+        guard !fixes.isEmpty else { return false }
+        let edit = LineBreaks.replaceAllEdit(in: textView.string as NSString, matches: fixes.map(\.range),
+                                             replacements: fixes.map(\.replacement), breaks: doc.lineBreaks)
+        return replaceAsOneStep(edit.span, with: edit.text, actionName: actionName, breakKinds: edit.kinds)
+    }
+
     /// Replaces `range` with `replacement` as one undo step (Line
     /// commands, Replace All, Text Tools, filters), in the theme's text
     /// colour. Bookmarks go to `bookmarks` if given, else stay with the

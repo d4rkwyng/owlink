@@ -1517,7 +1517,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return false
         }
         let p = c.proposal
-        guard tab.replaceAsOneStep(range, with: p.insertion, actionName: Self.editActionName) else { return false }
+        guard tab.applyFixes([(range, p.insertion)], actionName: Self.editActionName) else { return false }
         let r = NSRange(location: range.location, length: (p.insertion as NSString).length)
         latestChange = .document
         tab.textView.setSelectedRange(r)

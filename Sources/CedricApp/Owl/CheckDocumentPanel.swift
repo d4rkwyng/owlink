@@ -221,7 +221,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
         let ns = tab.textView.string as NSString
         guard OwlChecks.stillMatches(f, in: ns) else { NSSound.beep(); refresh(); return }
         let edit = OwlEdit.minimal(in: ns, range: range, replacement: replacement)
-        guard tab.replaceAsOneStep(edit.range, with: edit.replacement, actionName: String(localized: "Fix it")) else { return }
+        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: String(localized: "Fix it")) else { return }
         tab.textView.breakUndoCoalescing()
         refresh()
         panel.makeKeyAndOrderFront(nil)
@@ -234,9 +234,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
         let removeBOM = findings.contains(where: { $0.removesBOM }) && tab.doc.encoding == .utf8BOM
         guard !fixes.isEmpty || removeBOM else { NSSound.beep(); return }
         if !fixes.isEmpty {
-            let updated = OwlChecks.applying(fixes, to: ns)
-            let edit = OwlEdit.minimal(in: ns, range: NSRange(location: 0, length: ns.length), replacement: updated)
-            guard tab.replaceAsOneStep(edit.range, with: edit.replacement, actionName: String(localized: "Fix All Safe")) else { return }
+            guard tab.applyFixes(fixes.map { ($0.range, $0.replacement) }, actionName: String(localized: "Fix All Safe")) else { return }
             tab.textView.breakUndoCoalescing()
         }
         if removeBOM { tab.convertEncoding(to: .utf8) }

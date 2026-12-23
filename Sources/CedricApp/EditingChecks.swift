@@ -444,6 +444,24 @@ extension DevChecks {
                 key("z", [.command])
                 expect(tab.text.hasPrefix("one  \n") && marks == [1, 2], "and so does its undo", "\(marks)")
             },
+            // Cedric's fixes in a file that mixes line endings: the breaks they leave in place stay as they were.
+            sync {
+                tab = app.open(write("fix-mixed.txt", "“a”\n“b”\r\nc  \nd\ne\n"))!
+                focus(tab)
+                @MainActor func written() -> String { tab.doc.encoded(tab.text).map { String(decoding: $0, as: UTF8.self) } ?? "nil" }
+                tab.applyFixes([(NSRange(location: 0, length: 9), "\"a\"\n\"b\"\nc")], actionName: "Fix")
+                expect(written() == "\"a\"\n\"b\"\r\nc  \nd\ne\n", "a fix over a CRLF among LFs keeps it", written().debugDescription)
+                tab.applyFixes([(NSRange(location: 0, length: 3), "a"), (NSRange(location: 9, length: 2), "")], actionName: "Fix")
+                expect(written() == "a\n\"b\"\r\nc\nd\ne\n", "two fixes around it keep it too", written().debugDescription)
+            },
+            sync {
+                key("z", [.command])
+                key("z", [.command])
+                let w = tab.doc.encoded(tab.text).map { String(decoding: $0, as: UTF8.self) } ?? "nil"
+                expect(w == "“a”\n“b”\r\nc  \nd\ne\n", "and so does their undo", w.debugDescription)
+                tab = app.open(write("marks-fix-line.txt", "one  \ntwo\n three\nfour\n"))!
+                focus(tab)
+            },
             // Within one line: a bookmark set since stays.
             sync {
                 tab.replaceAsOneStep(NSRange(location: 0, length: 3), with: "ONE", actionName: "Fix")

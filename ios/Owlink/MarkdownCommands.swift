@@ -39,6 +39,13 @@ extension EditorViewController {
                        indentation: indentation, bookmarks: bookmarks)
     }
 
+    /// Cedric's fix or edit. In a file that mixes line endings, one with as many line breaks as the text it
+    /// replaces leaves each of them as it was, as on the Mac (`applyFixes`).
+    @discardableResult
+    func applyFix(_ edit: TextEdit, actionName: String) -> Bool {
+        applyTextEdits([(edit.range, edit.replacement)], selection: edit.selection, actionName: actionName, keepsBreaks: true)
+    }
+
     /// Several edits (ascending, not overlapping, in the current text's
     /// coordinates) as one undo step. They are applied last to first, each
     /// as its own range edit, so earlier ranges stay valid. `indentation`
@@ -55,7 +62,7 @@ extension EditorViewController {
     /// back once the text is (so a CRLF among LFs is still one on save).
     func applyTextEdits(_ edits: [(range: NSRange, replacement: String)], selection: NSRange, actionName: String,
                         indentation: IndentationChange? = nil, bookmarks explicitMarks: Bookmarks? = nil,
-                        restoringBreaks: [[Int]]? = nil) -> Bool {
+                        restoringBreaks: [[Int]]? = nil, keepsBreaks: Bool = false) -> Bool {
         let storage = textView.textStorage
         let length = storage.length
         var floor = 0
@@ -134,7 +141,7 @@ extension EditorViewController {
                 // line (Trim Trailing Whitespace): each stays as it was, as
                 // on the Mac (replaceAsOneStep), not the most common kind.
                 let keptBreaks = document.keptLineBreaks(in: edit.range, of: storage.string as NSString,
-                                                         replacement: edit.replacement)
+                                                         replacement: edit.replacement, sameCount: keepsBreaks)
                 removedBreaks[i] = document.noteTextReplacement(edit.range, newLength: newLength)
                 storage.replaceCharacters(in: edit.range, with: edit.replacement)
                 if let keptBreaks {

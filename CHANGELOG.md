@@ -13,6 +13,8 @@ Merged since the last release; ships in the next update.
 - **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
 - **Recovery (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, not only the first one you restore. If a file can't be opened, or another file has replaced it, you can still copy its unsaved text.
 - **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.
+- **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
+- **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 
 ## [0.7.5] - 2026-12-23
 

@@ -382,7 +382,9 @@ public enum FileReplace {
             guard !edits.isEmpty else { continue }
             let replacements = edits.map(\.replacement).joined()
             if !TextCodec.canEncode(replacements, as: decoded.encoding) { skip(.cannotEncode); continue }
-            if encodingUncertain(decoded.encoding, data: data, replacements: replacements) { skip(.encodingUncertain); continue }
+            if encodingUncertain(decoded, data: data, replacements: replacements, edits: edits) {
+                skip(.encodingUncertain); continue
+            }
             plan.files.append(ReplaceFile(url: c.url, relativePath: c.relativePath, sourceText: decoded.text, edits: edits,
                                           disk: DiskSource(stamp: stamp, sha256: sha256(data), encoding: decoded.encoding,
                                                            lineEnding: decoded.lineEnding),
@@ -548,6 +550,87 @@ public enum FileReplace {
         case .utf8, .utf8BOM, .utf16LE, .utf16LENoBOM, .utf16BE, .utf16BENoBOM:
             return false
         }
+    }
+
+    /// A Western encoding can round-trip a Shift-JIS pair while exposing its trail byte as ASCII.
+    /// The pair check applies only when the file shows positive Shift-JIS evidence (`hasShiftJISEvidence`):
+    /// a lead-byte range alone is not evidence, since cp1252 accented letters (0xE9) and smart quotes
+    /// or dashes (0x91-0x97) live there. Any other Western-guessed file gets no extra refusal. Known limits:
+    /// a Shift-JIS file with fewer than two full-width kana (kanji only, half-width katakana only, one kana) or
+    /// with more invalid sequences than the tolerance of `hasShiftJISEvidence` has no evidence and is not refused.
+    private static func encodingUncertain(_ decoded: DecodedText, data: Data, replacements: String, edits: [ReplaceEdit]) -> Bool {
+        if encodingUncertain(decoded.encoding, data: data, replacements: replacements) { return true }
+        guard decoded.encodingGuessed else { return false }
+        let text = decoded.text as NSString
+        var evidence: Bool?
+        return edits.contains { edit in
+            var start = edit.range.location
+            let end = NSMaxRange(edit.range)
+            for unit in edit.replacement.utf16 {
+                guard start < end, text.character(at: start) == unit else { break }
+                start += 1
+            }
+            guard start < end else { return false }
+            // Either byte can overlap the part of the match after the common prefix.
+            for lead in max(0, start - 1)..<end {
+                guard text.character(at: lead) >= 0x80, lead + 1 < text.length,
+                      (0x40...0x7E).contains(text.character(at: lead + 1)) else { continue }
+                let character = text.substring(with: NSRange(location: lead, length: 1))
+                guard let byte = character.data(using: decoded.encoding.foundation)?.first else { continue }
+                guard (0x81...0x9F).contains(byte) || (0xE0...0xFC).contains(byte) else { continue }
+                if evidence == nil { evidence = hasShiftJISEvidence(data) }
+                if evidence == true { return true }
+            }
+            return false
+        }
+    }
+
+    /// Whether `data` is Shift-JIS with at least two full-width kana in it (Hiragana U+3040-309F or Katakana
+    /// U+30A0-30FF). Kanji alone and half-width katakana alone are NOT evidence: Latin-1 ä ö ü followed by a
+    /// letter (0xE4 0xF6 0xFC are Shift-JIS lead bytes) read as kanji, and Ä Ö Ü ß (0xC4 0xD6 0xDC 0xDF) are
+    /// half-width katakana, so ordinary German, Spanish or Portuguese text decodes as Shift-JIS with both.
+    /// Two ways in:
+    /// 1. All of it decodes as Shift-JIS (Foundation gives nil for invalid input; a U+FFFD in the result is
+    ///    refused too) and the text holds at least two full-width kana scalars.
+    /// 2. (astra-686-l2) A damaged file: it does not decode as a whole, but a tolerant scan finds at least two
+    ///    full-width kana AND few invalid sequences. Bytes are read as ASCII, half-width katakana (0xA1-0xDF), a valid
+    ///    two-byte pair (lead 0x81-0x9F or 0xE0-0xFC, checked by Foundation), or else ONE invalid sequence: one byte,
+    ///    or a lead plus a byte that can never be a trail or a character of its own (0x80, 0xA0, 0xFD-0xFF), and the
+    ///    scan resumes after it. Evidence needs invalid sequences <= max(1, bytes / 100) AND at least 3 valid non-ASCII
+    ///    units per invalid one. The ratio keeps a cp1252 file with a few kana-like pairs apart from a Japanese one:
+    ///    "f\u{192}x and g\u{192}y \u{20AC}5" is two katakana pairs beside one invalid byte (2:1), while one stray byte in a
+    ///    real Japanese file sits among many characters.
+    static func hasShiftJISEvidence(_ data: Data) -> Bool {
+        if let s = String(data: data, encoding: .shiftJIS) {
+            return !s.unicodeScalars.contains("\u{FFFD}") && fullWidthKanaCount(s.unicodeScalars) >= 2
+        }
+        let bytes = [UInt8](data)
+        let maxInvalid = max(1, bytes.count / 100)
+        var invalid = 0, valid = 0, kana = 0
+        var i = 0
+        while i < bytes.count {
+            let b = bytes[i]
+            if b < 0x80 { i += 1; continue }
+            if (0xA1...0xDF).contains(b) { valid += 1; i += 1; continue }
+            if (0x81...0x9F).contains(b) || (0xE0...0xFC).contains(b), i + 1 < bytes.count {
+                if let pair = String(data: Data([b, bytes[i + 1]]), encoding: .shiftJIS), !pair.unicodeScalars.contains("\u{FFFD}") {
+                    valid += 1
+                    kana += fullWidthKanaCount(pair.unicodeScalars)
+                    i += 2
+                    continue
+                }
+                let next = bytes[i + 1]
+                if next == 0x80 || next == 0xA0 || next >= 0xFD { i += 1 }   // the damaged pair is one invalid sequence
+            }
+            invalid += 1
+            if invalid > maxInvalid { return false }
+            i += 1
+        }
+        return kana >= 2 && valid >= 3 * invalid
+    }
+
+    private static func fullWidthKanaCount(_ scalars: String.UnicodeScalarView) -> Int {
+        scalars.reduce(0) { $0 + ((0x3040...0x30FF).contains($1.value) ? 1 : 0) }
     }
 
     /// Whether `data` holds at least one well-formed UTF-8 multibyte sequence.
@@ -910,8 +993,8 @@ public final class ReplaceUndoStore: @unchecked Sendable {
         public var originalSize: Int
         public var writtenModified: Date?
         /// Saved once the writes are done: a crash before that leaves it
-        /// false for files that were written, so undo decides from the
-        /// bytes (SHA-256), not from this flag.
+        /// false for files that were written, so undo goes by the bytes
+        /// (SHA-256) and the backup's mode (`Manifest.marksBackups`) too.
         public var written: Bool
         public var restored = false
         /// Not written (changed since the preview, or the write failed).
@@ -928,7 +1011,13 @@ public final class ReplaceUndoStore: @unchecked Sendable {
         /// The searched folder: undo writes relative to it, links refused
         /// on the way (as the replace did). Optional: older manifests.
         public var root: String?
+        /// Each backup says by its mode whether its file was written (`Operation.noteWritten`). Nil: an older
+        /// version's operation, which has only the `written` flags of the last save.
+        public var marksBackups: Bool?
     }
+
+    /// The mode of a backup whose file the replace wrote (owner execute added; the others stay 0600).
+    static let writtenBackupMode: mode_t = 0o700
 
     public final class Operation: @unchecked Sendable {
         public let id: UUID
@@ -950,7 +1039,10 @@ public final class ReplaceUndoStore: @unchecked Sendable {
                                           originalSize: original.count, writtenModified: nil, written: false))
         }
 
+        /// Said at once on the backup itself, by its mode: that takes no space on a full disk and no rewrite of
+        /// the manifest for each file, and holds if the last `save` fails or the app dies before it.
         func noteWritten(index: Int, stamp: DiskStamp?) {
+            _ = chmod(dir.appendingPathComponent(manifest.entries[index].backup).path, ReplaceUndoStore.writtenBackupMode)
             manifest.entries[index].written = true
             manifest.entries[index].writtenModified = stamp?.modified
         }
@@ -975,7 +1067,7 @@ public final class ReplaceUndoStore: @unchecked Sendable {
         // The originals of replaced files: kept 7 days for Undo, not backed up.
         PrivateDirectory.excludeFromBackup(root)
         let op = Operation(dir: dir, manifest: Manifest(id: id, date: now, query: query, entries: [],
-                                                        root: folder?.standardizedFileURL.path))
+                                                        root: folder?.standardizedFileURL.path, marksBackups: true))
         try op.save()
         // After the new folder exists, so the 5 kept include it.
         prune(now: now, keeping: id)
@@ -1000,8 +1092,10 @@ public final class ReplaceUndoStore: @unchecked Sendable {
     }
 
     /// Puts back every backed-up file whose bytes are exactly what the
-    /// replace wrote, decided from its SHA-256 (not the manifest's written
-    /// flag, which a crash mid-replace never saved): a file still holding
+    /// replace wrote, decided from its SHA-256, and which the replace is
+    /// known to have written (the manifest's flag, or the backup's mode when
+    /// that was never saved): the same bytes in a file it skipped or never
+    /// got to are somebody else's. A file still holding
     /// the original needs nothing; one changed since is skipped and
     /// reported, as is one now read-only or whose backup copy can't be
     /// read (both left to a later undo, with the reason). The
@@ -1040,7 +1134,7 @@ public final class ReplaceUndoStore: @unchecked Sendable {
             checked.digest = FileReplace.sha256(current)
             let sha = FileReplace.sha256(current).sha256Hex
             if sha == e.originalSHA256 { m.entries[k].restored = true; continue }
-            guard sha == e.writtenSHA256 else {
+            guard sha == e.writtenSHA256, e.written || m.marksBackups != true || Self.saysWritten(dir.appendingPathComponent(e.backup)) else {
                 if !quiet { skip(.changedSinceReplace) }
                 m.entries[k].restored = true
                 continue
@@ -1092,6 +1186,13 @@ public final class ReplaceUndoStore: @unchecked Sendable {
         let op = Operation(dir: dir, manifest: m)
         try? op.save()
         return report
+    }
+
+    /// Whether the backup is marked as a written file's (or is gone: reading it then says so).
+    private static func saysWritten(_ backup: URL) -> Bool {
+        var st = stat()
+        guard lstat(backup.path, &st) == 0 else { return true }
+        return st.st_mode & 0o777 == writtenBackupMode
     }
 
     struct BackupError: Error { var text: String }

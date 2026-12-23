@@ -240,10 +240,12 @@ final class TextDocument: UIDocument {
     /// keeps every line (`LineBreaks.keepsLines`: Trim Trailing Whitespace,
     /// indenting) in a file with mixed endings: how each break in `range`
     /// is written, for `placeLineBreaks` once the text is changed. Nil for
-    /// any other edit (its breaks are new ones).
-    func keptLineBreaks(in range: NSRange, of text: NSString, replacement: String) -> [LineEnding]? {
-        guard let breaks = lineBreaks, breaks.isMixed, NSMaxRange(range) <= text.length,
-              LineBreaks.keepsLines(text.substring(with: range) as NSString, replacement as NSString) else { return nil }
+    /// any other edit (its breaks are new ones). `sameCount`: as many breaks as before is enough (Cedric's fixes).
+    func keptLineBreaks(in range: NSRange, of text: NSString, replacement: String, sameCount: Bool = false) -> [LineEnding]? {
+        guard let breaks = lineBreaks, breaks.isMixed, NSMaxRange(range) <= text.length else { return nil }
+        let old = text.substring(with: range) as NSString
+        guard LineBreaks.keepsLines(old, replacement as NSString)
+                || (sameCount && LineBreaks.keepsBreaks(old: [old], new: [replacement as NSString])) else { return nil }
         return breaks.kinds(in: range, of: text)
     }
 

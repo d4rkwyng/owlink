@@ -487,7 +487,7 @@ final class EditorGrammar {
         guard let tab else { return false }
         let ns = tab.textView.string as NSString
         guard NSMaxRange(issue.range) <= ns.length, ns.substring(with: issue.range) == issue.original else { NSSound.beep(); return false }
-        return tab.replaceAsOneStep(issue.range, with: replacement, actionName: String(localized: "Fix Grammar"))
+        return tab.applyFixes([(issue.range, replacement)], actionName: String(localized: "Fix Grammar"))
     }
 }
 

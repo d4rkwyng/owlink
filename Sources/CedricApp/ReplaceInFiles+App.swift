@@ -228,10 +228,11 @@ extension AppDelegate {
                                                            tabURLFileIDNow: open.tabURLFileIDNow, fileIDNow: open.fileIDNow) {
                 skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: refusal)); continue
             }
-            guard tab.textView.isEditable, tab.tail == nil, let (span, new) = FileReplace.span(f.edits, in: before) else {
+            guard tab.textView.isEditable, tab.tail == nil, FileReplace.span(f.edits, in: before) != nil else {
                 skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: .readOnlyTab)); continue
             }
-            guard tab.replaceAsOneStep(span, with: new, actionName: ReplaceInFiles.actionName) else {
+            let edits = f.edits.sorted { $0.range.location < $1.range.location }.map { ($0.range, $0.replacement) }
+            guard tab.applyFixes(edits, actionName: ReplaceInFiles.actionName) else {
                 skipped.append(SkippedFile(url: f.url, relativePath: f.relativePath, reason: .readOnlyTab)); continue
             }
             tab.colorizer.scheduleViewport()
