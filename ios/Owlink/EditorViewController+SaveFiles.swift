@@ -616,10 +616,11 @@ extension EditorViewController {
     func restoreRecovered(_ r: RecoveryRecord) {
         // Kept for later if the file can't be changed now (it stays offered).
         guard explicitChangeAllowed() else { return }
-        replaceAllText(with: r.text)
+        // A draft from an older version doesn't say whether the file mixed its endings: as the file is now.
+        let breaks = r.mixedLineEndings == nil ? (document.mixedLineEndings ? document.currentLineBreaks : nil) : r.lineBreaks
         let change = FormatChange(from: currentFormat, to: .init(encoding: r.encoding, lineEnding: r.lineEnding,
-                                                                 mixedLineEndings: document.mixedLineEndings))
-        if change.changesEverything { applyFormat(change, actionName: String(localized: "Restore")) }
+                                                                 mixedLineEndings: r.mixedLineEndings ?? document.mixedLineEndings))
+        replaceDocumentVersion(text: r.text, format: change, lineBreaks: breaks, actionName: String(localized: "Restore"))
         recoveryWriter.writeNow()
         toast(String(localized: "Restored the unsaved changes."))
     }

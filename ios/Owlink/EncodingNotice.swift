@@ -183,7 +183,8 @@ extension EditorViewController {
             toast(String(localized: "\(document.displayName) is a binary property list; it can’t be reopened as text."))
             return false
         }
-        guard let decoded = TextCodec.decode(data, as: e) else {
+        // `base`: a BOM is what the file has, not what was picked. Reading a file again never adds one.
+        guard let decoded = TextCodec.decode(data, as: e.base) else {
             toast(String(localized: "\(document.displayName) can’t be read as \(e.displayName)."))
             return false
         }
@@ -201,13 +202,25 @@ extension EditorViewController {
         }
         let um = textView.undoManager
         um?.beginUndoGrouping()
+        // Each line of a mixed file keeps its own ending: replacing the text drops them, and so do its Undo
+        // and Redo, so they are set both before and after it.
+        let breaks = decoded.mixedLineEndings ? decoded.lineBreaks : nil
+        let before = document.currentLineBreaks
+        let breaksChange = textChanges && (breaks != nil || before != nil)
+        if breaksChange { setLineBreaks(from: before, to: breaks) }
         if textChanges { replaceAllText(with: decoded.text) }
+        if breaksChange { setLineBreaks(from: before, to: breaks) }
         if change.to != change.from { applyFormat(change, actionName: actionName) }
         setEncodingGuess(guessed: false, kept: true, actionName: actionName)
         um?.setActionName(actionName)
         um?.endUndoGrouping()
         updateStatus()
         return true
+    }
+
+    private func setLineBreaks(from old: LineBreaks?, to new: LineBreaks?) {
+        document.adoptLineBreaks(new)
+        textView.undoManager?.registerUndo(withTarget: self) { $0.setLineBreaks(from: new, to: old) }
     }
 
     /// The guess state and its notice, undoably (part of Reopen's one step).

@@ -97,9 +97,27 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     /// Which writer (one editor, one session) wrote this draft; nil in older records. A draft is replaced in place
     /// without a check only by the writer that wrote it (astra-829).
     public var writerToken: String?
+    /// Whether each line kept its own ending (a file that mixes them, until one is chosen); nil in older records.
+    public var mixedLineEndings: Bool?
+    private var mixedBreaks: MixedBreaks?
+
+    /// `LineBreaks` as stored.
+    private struct MixedBreaks: Codable, Equatable, Sendable {
+        var dominant: LineEnding
+        var others: [Int]
+    }
+
+    /// The breaks of `text` when it mixes them (nil: every one is `lineEnding`, or an older record).
+    public var lineBreaks: LineBreaks? {
+        guard mixedLineEndings == true else { return nil }
+        return mixedBreaks.map { LineBreaks(dominant: $0.dominant, others: $0.others) }
+    }
 
     public init(documentPath: String, displayName: String, bookmark: Data?, savedAt: Date, text: String,
-                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil, writerToken: String? = nil) {
+                encoding: TextEncoding, lineEnding: LineEnding, fileIdentity: String? = nil, writerToken: String? = nil,
+                mixedLineEndings: Bool? = nil, lineBreaks: LineBreaks? = nil) {
+        self.mixedLineEndings = mixedLineEndings
+        self.mixedBreaks = mixedLineEndings == true ? lineBreaks.map { MixedBreaks(dominant: $0.dominant, others: $0.others) } : nil
         self.fileIdentity = fileIdentity
         self.writerToken = writerToken
         self.documentPath = documentPath
@@ -175,12 +193,28 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
         case offer, clear
     }
 
-    /// `diskText`: the file's text as read now, nil if it couldn't be read.
-    public func launchDisposition(documentModified modified: Date?, diskText: String?) -> LaunchDisposition {
+    /// `diskText`: the file's text as read now, nil if it couldn't be read. `diskFormat` and `diskBreaks`: its
+    /// encoding and line endings (nil: only the text is compared).
+    public func launchDisposition(documentModified modified: Date?, diskText: String?, diskFormat: FormatChange.Format? = nil,
+                                  diskBreaks: LineBreaks? = nil) -> LaunchDisposition {
         if isNewer(thanDocumentModified: modified) { return .offer }
         // A later timestamp says only that the file was written, not what it holds.
         guard let diskText else { return .offer }
-        return (diskText as NSString).isEqual(to: text) ? .clear : .offer
+        guard (diskText as NSString).isEqual(to: text) else { return .offer }
+        guard let diskFormat else { return .clear }
+        return writesSameBytes(as: diskFormat, breaks: diskBreaks) ? .clear : .offer
+    }
+
+    /// Whether saving this draft writes what a file with the same text in `format` holds: an encoding, BOM or
+    /// line ending chosen and not yet saved is an unsaved change too.
+    private func writesSameBytes(as format: FormatChange.Format, breaks: LineBreaks?) -> Bool {
+        let fileBreaks = format.mixedLineEndings ? breaks : nil
+        var ours = lineBreaks
+        // An older record doesn't say whether the file mixed its endings: take it as the file is.
+        if mixedLineEndings == nil, lineEnding == format.lineEnding { ours = fileBreaks }
+        if encoding == format.encoding, lineEnding == format.lineEnding, ours == fileBreaks { return true }
+        guard let mine = TextCodec.encodeDocument(text, encoding: encoding, lineEnding: lineEnding, lineBreaks: ours) else { return false }
+        return mine == TextCodec.encodeDocument(text, encoding: format.encoding, lineEnding: format.lineEnding, lineBreaks: fileBreaks)
     }
 }
 
@@ -447,9 +481,11 @@ public struct RecoveryStore: Sendable {
     /// bookmark: astra-878), is left alone and kept: the launch scan offers its text for Copy Text. Otherwise the record's own disposition decides
     /// (`launchDisposition`): a draft whose text differs is offered whatever the dates say, one the file
     /// already holds is cleared quietly, and unknown text (nil) is offered and kept.
-    public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?) -> RecoveryRecord? {
+    public func settleAtReopen(for url: URL, documentModified: Date?, loadedText: String?, loadedFormat: FormatChange.Format? = nil,
+                               loadedBreaks: LineBreaks? = nil) -> RecoveryRecord? {
         guard let r = read(documentPath: url.standardizedFileURL.path), r.fileMatch(for: url) == .same else { return nil }
-        guard r.launchDisposition(documentModified: documentModified, diskText: loadedText) == .clear else { return r }
+        guard r.launchDisposition(documentModified: documentModified, diskText: loadedText, diskFormat: loadedFormat,
+                                  diskBreaks: loadedBreaks) == .clear else { return r }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return nil
     }
@@ -470,8 +506,10 @@ public struct RecoveryStore: Sendable {
     public func settleAtLaunch(_ r: RecoveryRecord, at url: URL?) -> Bool {
         guard let url else { return true }
         let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let diskText = (try? Data(contentsOf: url)).flatMap { TextCodec.decode($0)?.text }
-        guard r.launchDisposition(documentModified: modified, diskText: diskText) == .clear else { return true }
+        let disk = (try? Data(contentsOf: url)).flatMap { TextCodec.decode($0) }
+        guard r.launchDisposition(documentModified: modified, diskText: disk?.text,
+                                  diskFormat: disk.map { .init(encoding: $0.encoding, lineEnding: $0.lineEnding, mixedLineEndings: $0.mixedLineEndings) },
+                                  diskBreaks: disk?.lineBreaks) == .clear else { return true }
         clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
         return false
     }

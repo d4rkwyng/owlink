@@ -87,13 +87,17 @@ enum SaveSafetyStores {
 /// Safety copies of one document, made before anything replaces its text.
 enum DocumentCopies {
     /// The unsaved text, in the document's encoding (UTF-8 if it can't hold
-    /// it). Synchronous: done before the question that could replace it.
+    /// it), each line of a mixed file with its own ending. Synchronous: done before the question that could replace it.
     @MainActor @discardableResult
     static func keepUnsaved(_ text: String, of doc: TextDocument) -> Bool {
-        let enc = TextCodec.encode(text, encoding: doc.encoding, lineEnding: doc.lineEnding)
+        let breaks = doc.mixedLineEndings ? doc.currentLineBreaks : nil
+        func encoded(_ e: TextEncoding) -> Data? {
+            TextCodec.encodeDocument(text, encoding: e, lineEnding: doc.lineEnding, lineBreaks: breaks)
+        }
+        let enc = encoded(doc.encoding)
         let copy = SafetyCopy(documentPath: doc.recoveryPath, displayName: doc.displayName, kind: .unsavedText,
                               encoding: enc == nil ? .utf8 : doc.encoding)
-        return (try? SaveSafetyStores.copies.keep(enc ?? Data(text.utf8), as: copy)) != nil
+        return (try? SaveSafetyStores.copies.keep(enc ?? encoded(.utf8) ?? Data(text.utf8), as: copy)) != nil
     }
 
     #if DEBUG
@@ -160,7 +164,9 @@ extension EditorViewController {
                                store: RecoveryStore = SaveSafetyStores.recovery) -> Recovery? {
         if let recovered { return .restore(recovered) }
         guard !OpenDocuments.isOpen(doc.recoveryPath) else { return nil }
-        if let r = store.settleAtReopen(for: doc.fileURL, documentModified: doc.fileModificationDate, loadedText: doc.text) {
+        if let r = store.settleAtReopen(for: doc.fileURL, documentModified: doc.fileModificationDate, loadedText: doc.text,
+                                        loadedFormat: .init(encoding: doc.encoding, lineEnding: doc.lineEnding, mixedLineEndings: doc.mixedLineEndings),
+                                        loadedBreaks: doc.currentLineBreaks) {
             return .offer(r)
         }
         // Made for a file that was here before this one: never restored into it, but its text can be copied.
@@ -298,7 +304,8 @@ extension EditorViewController {
         lastRecordSavedAt = savedAt
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
-                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token)
+                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token,
+                              mixedLineEndings: doc.mixedLineEndings, lineBreaks: doc.currentLineBreaks)
     }
 
     /// The document was renamed or moved while open (opus-13): key future recovery copies
