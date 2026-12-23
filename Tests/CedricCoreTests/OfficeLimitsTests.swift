@@ -1,11 +1,11 @@
 import Compression
 import Foundation
 import Testing
+import zlib
 @testable import CedricCore
 
 /// A zip writer for fixtures: stored or deflated parts, and sizes the
-/// directory can lie about. (The reader doesn't check CRCs, so none are
-/// written.) Lets a test build an oversized or hostile file in memory
+/// directory can lie about. Lets a test build an oversized or hostile file in memory
 /// instead of committing a binary.
 enum MiniZip {
     struct Part {
@@ -14,6 +14,19 @@ enum MiniZip {
         var deflate = false
         /// What the directory and local header claim, when not the truth.
         var declaredSize: Int?
+        /// The CRC the directory claims, when not the true one.
+        var crc: UInt32?
+        var flags = 0
+        /// A Unix mode (the entry is then marked as made on Unix).
+        var mode: Int?
+        /// MS-DOS date and time.
+        var dosDate = 0x21, dosTime = 0
+        /// Extra field bytes for the directory.
+        var extra: [UInt8] = []
+        /// The name's bytes, when not UTF-8.
+        var rawName: [UInt8]?
+        /// The directory's 32-bit sizes and offset say "see the zip64 field".
+        var zip64 = false
     }
 
     static func part(_ name: String, _ text: String, deflate: Bool = false) -> Part {
@@ -29,24 +42,37 @@ enum MiniZip {
         return Data(dst[0..<n])
     }
 
-    static func build(_ parts: [Part]) -> Data {
+    static func build(_ parts: [Part], zip64: Bool = false) -> Data {
         var out = Data(), central = Data()
         func u16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
         func u32(_ v: Int) -> [UInt8] { u16(v & 0xFFFF) + u16((v >> 16) & 0xFFFF) }
+        func u64(_ v: Int) -> [UInt8] { u32(v & 0xFFFF_FFFF) + u32(v >> 32) }
         for p in parts {
             let body = p.deflate ? deflated(p.data) : p.data
             let size = p.declaredSize ?? p.data.count
             let method = p.deflate ? 8 : 0
-            let name = Array(p.name.utf8)
+            let name = p.rawName ?? Array(p.name.utf8)
             let offset = out.count
-            out.append(contentsOf: u32(0x0403_4B50) + u16(20) + u16(0) + u16(method) + u16(0) + u16(0x21) + u32(0)
+            let crc = Int(p.crc ?? p.data.withUnsafeBytes { UInt32(truncatingIfNeeded: zlib.crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, uInt($0.count))) })
+            let extra = p.zip64 ? u16(1) + u16(24) + u64(size) + u64(body.count) + u64(offset) + p.extra : p.extra
+            func field(_ v: Int) -> [UInt8] { u32(p.zip64 ? 0xFFFF_FFFF : v) }
+            out.append(contentsOf: u32(0x0403_4B50) + u16(20) + u16(p.flags) + u16(method) + u16(p.dosTime) + u16(p.dosDate) + u32(crc)
                        + u32(body.count) + u32(size) + u16(name.count) + u16(0) + name)
             out.append(body)
-            central.append(contentsOf: u32(0x0201_4B50) + u16(20) + u16(20) + u16(0) + u16(method) + u16(0) + u16(0x21) + u32(0)
-                           + u32(body.count) + u32(size) + u16(name.count) + u16(0) + u16(0) + u16(0) + u16(0) + u32(0) + u32(offset) + name)
+            var record: [UInt8] = u32(0x0201_4B50) + u16(p.mode == nil ? 20 : 20 | 3 << 8) + u16(20) + u16(p.flags) + u16(method)
+            record += u16(p.dosTime) + u16(p.dosDate) + u32(crc) + field(body.count) + field(size)
+            record += u16(name.count) + u16(extra.count) + u16(0) + u16(0) + u16(0) + u32((p.mode ?? 0) << 16) + field(offset)
+            central.append(contentsOf: record + name + extra)
         }
         let cdOffset = out.count
         out.append(central)
+        if zip64 {
+            let at = out.count
+            out.append(contentsOf: u32(0x0606_4B50) + u64(44) + u16(45) + u16(45) + u32(0) + u32(0) + u64(parts.count) + u64(parts.count))
+            out.append(contentsOf: u64(central.count) + u64(cdOffset) + u32(0x0706_4B50) + u32(0) + u64(at) + u32(1))
+            out.append(contentsOf: u32(0x0605_4B50) + u32(0) + u32(0xFFFF_FFFF) + u32(0xFFFF_FFFF) + u32(0xFFFF_FFFF) + u16(0))
+            return out
+        }
         out.append(contentsOf: u32(0x0605_4B50) + u16(0) + u16(0) + u16(parts.count) + u16(parts.count) + u32(central.count) + u32(cdOffset) + u16(0))
         return out
     }
