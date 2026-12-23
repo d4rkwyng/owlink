@@ -99,13 +99,20 @@ import CedricCore
         #expect(scrubbed.contains(">Before <span><style>p { background:none }</style></span> after.</p>"))
     }
 
-    // GUARD: Track the existing KNOWN-GAP for comments and escapes in the url token.
-    @Test(arguments: ["u/**/rl", #"u\72l"#])
-    func splitURLToken(function: String) {
-        let html = "<style>p { background:\(function)(http://example.org/a) }</style>"
-        withKnownIssue("KNOWN-GAP: The CSS scrubber matches only a literal url token.") {
-            #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(html) == "<style>p { background:none }</style>")
-        }
+    // FIX: `u\72l(` is an ident whose value is `url` (hex 72 is `r`) followed
+    // by `(`. CSS Syntax §4.3.4 consumes a url token.
+    @Test func escapedURLTokenIsNeutralized() {
+        let html = #"<style>p { background:u\72l(http://example.org/a) }</style>"#
+        #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(html) == "<style>p { background:none }</style>")
+    }
+
+    // GUARD: CSS Syntax §4.3.12, an ident sequence is only ident code points.
+    // `/` is not one, so `u/**/rl` is the ident `u`, then a comment, then the
+    // ident `rl`. A comment ends the ident. The `(` does not follow an ident
+    // whose value is `url`, so this is not a url token. Left unchanged.
+    @Test func commentInsideIdentIsNotAURLToken() {
+        let html = "<style>p { background:u/**/rl(http://example.org/a) }</style>"
+        #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(html) == html)
     }
 
     // GUARD: A navigable link is preserved while its remote image is removed.
