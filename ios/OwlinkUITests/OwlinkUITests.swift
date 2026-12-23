@@ -285,6 +285,40 @@ final class OwlinkUITests: XCTestCase {
         field.typeText("hoot")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'of'")).firstMatch.waitForExistence(timeout: 5))
     }
+    /// A file opens read-only on an iPhone: Edit, then Done, is on the bar
+    /// itself at every text size, also before iOS 27, where the bar's
+    /// buttons have no priorities (iOS 26 moved Edit to the end of the •••
+    /// menu). A tap on it edits; typed text goes in; Done reads again.
+    func testEditStaysInTheIPhonesBarAtEveryTextSize() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "an iPad pins Undo, Redo and Edit")
+        for size in ["L", "XXXL", "AccessibilityXXXL"] {
+            let app = launch("README.md", fresh: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            let tv = editor(app)
+            func shoot(_ name: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "edit-bar-\(size)-\(name)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            sleep(1)
+            shoot("read")
+            let edit = app.navigationBars.buttons["editor.edit"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 5) && edit.isHittable, "\(size): no Edit on the iPhone's bar")
+            XCTAssertEqual(edit.label, "Edit", size)
+            edit.tap()
+            tapText(tv)
+            tv.typeText("hoot")
+            shoot("editing")
+            XCTAssertTrue(edit.exists && edit.isHittable, "\(size): no Done on the iPhone's bar")
+            XCTAssertEqual(edit.label, "Done", size)
+            XCTAssertTrue((tv.value as? String ?? "").contains("hoot"), "\(size): typing after Edit")
+            edit.tap()
+            let reading = NSPredicate(format: "label == 'Edit'")
+            wait(for: [XCTNSPredicateExpectation(predicate: reading, object: edit)], timeout: 5)
+            app.terminate()
+        }
+    }
+
     /// The editor's ••• menu (the system overflow) and its Preview submenu
     /// for a Markdown document, saved as screenshot attachments (named for
     /// the device: iphone-menu, ipad-menu-preview-submenu, …). "Focus
@@ -324,6 +358,8 @@ final class OwlinkUITests: XCTestCase {
         let undo = menuList.buttons["editor.menu.undo"].firstMatch
         let redo = menuList.buttons["editor.menu.redo"].firstMatch
         let historyInMenu = undo.exists || redo.exists
+        var oneHistoryRow = false
+        if #available(iOS 27.0, *) { oneHistoryRow = true }
         var pinnedRepresentative = false
         if UIDevice.current.userInterfaceIdiom == .pad {
             // An iPad pins Undo, Redo and Edit / Done in the bar: seven
@@ -331,13 +367,15 @@ final class OwlinkUITests: XCTestCase {
             XCTAssertFalse(historyInMenu, "a history row in an iPad's ••• menu")
             XCTAssertEqual(rows, 7, "\(rows) rows at the top of an iPad's ••• menu")
         } else {
-            XCTAssertEqual(rows, historyInMenu ? 8 : 7, "\(rows) rows at the top of the ••• menu (Undo and Redo in it: \(historyInMenu))")
-            XCTAssertLessThanOrEqual(rows, 8, "\(rows) rows at the top of the ••• menu")
+            // Before iOS 27 the bar's buttons have no priorities: Undo and
+            // Redo, collapsed, are a row each.
+            let history = !historyInMenu ? 0 : oneHistoryRow ? 1 : 2
+            XCTAssertEqual(rows, 7 + history, "\(rows) rows at the top of the ••• menu (Undo and Redo in it: \(historyInMenu))")
         }
         // Undo and Redo by touch: in the bar, or both side by side in one row.
         if historyInMenu {
             XCTAssertTrue(undo.exists && redo.exists, "Undo and Redo not both in the ••• menu")
-            XCTAssertEqual(undo.frame.midY, redo.frame.midY, accuracy: 2, "Undo and Redo not in one row")
+            if oneHistoryRow { XCTAssertEqual(undo.frame.midY, redo.frame.midY, accuracy: 2, "Undo and Redo not in one row") }
         } else {
             // In the bar: their own buttons, or (an iPad's bar too narrow
             // for the pinned group) its representative, checked below.
@@ -365,7 +403,8 @@ final class OwlinkUITests: XCTestCase {
             XCTAssertTrue(menuList.waitForExistence(timeout: 5), "the ••• menu didn't open again")
         }
         var order = ["Save", "Share & Export", "Find", "Preview", "Ask Cedric", "More", "Settings"]
-        if historyInMenu { order.insert("editor.menu.undo", at: 0) }
+        // iOS 26 puts what the bar collapsed after the menu's own rows.
+        if historyInMenu { if oneHistoryRow { order.insert("editor.menu.undo", at: 0) } else { order += ["editor.menu.undo", "editor.menu.redo"] } }
         let ys = order.map { menuList.buttons[$0].firstMatch.frame.minY }
         XCTAssertEqual(ys, ys.sorted(), "the ••• menu's rows not in the order \(order): \(ys)")
         XCTAssertEqual(Set(ys).count, ys.count, "two rows at the same place: \(ys)")

@@ -253,8 +253,10 @@ final class MenuReachabilityTests: XCTestCase {
     /// pinned group, which UIKit never collapses into the ••• menu, and
     /// not among the buttons that can collapse; its representative (a
     /// narrow slide-over) has the three, by touch. On an iPhone they are
-    /// among the bar's buttons (and not pinned).
-    func testHistoryPinnedOnIPadOnly() {
+    /// among the bar's buttons (and not pinned), but Edit / Done is pinned
+    /// alone where the bar has no priorities (before iOS 27: iOS 26
+    /// collapsed it, and a file opened read-only showed no way to edit it).
+    func testHistoryPinnedOnIPadAndEditOnIPhonesWithoutPriorities() {
         defer { EditorViewController.barPrioritiesOverrideForTests = nil }
         for priorities in BarCollapse.priorityPaths {
             EditorViewController.barPrioritiesOverrideForTests = priorities
@@ -274,6 +276,9 @@ final class MenuReachabilityTests: XCTestCase {
                         for t in ["Undo", "Redo"] + (readMode ? ["Edit"] : []) {
                             XCTAssertTrue(repTitles.contains(t), "\(name): \(t) not in the representative's menu")
                         }
+                    } else if !priorities {
+                        XCTAssertEqual(pinned?.barButtonItems.compactMap(\.accessibilityIdentifier) ?? [], readMode ? ["editor.edit"] : [], "\(name): Edit not pinned")
+                        XCTAssertEqual(bar.filter(want.contains), ["editor.undo", "editor.redo"], "\(name): among the buttons that collapse")
                     } else {
                         XCTAssertNil(pinned, "\(name): pinned on an iPhone")
                         XCTAssertEqual(bar.filter(want.contains), want, "\(name): not in the bar")
