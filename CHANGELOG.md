@@ -10,6 +10,7 @@ Merged since the last release; ships in the next update.
 
 ### Fixed
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
+- **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
 
 ## [0.7.5] - 2026-12-23
 

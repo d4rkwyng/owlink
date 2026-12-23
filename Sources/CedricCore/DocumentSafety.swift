@@ -315,6 +315,9 @@ public struct EditGate: Equatable, Sendable {
         /// UIDocument disabled editing (`disableEditing()`: a revert, a
         /// conflict, another writer).
         case documentLocked
+        /// The document is closing: the text as it is now is what gets
+        /// saved, or kept as a recovery copy.
+        case closing
     }
 
     public private(set) var reasons: Set<Reason> = []

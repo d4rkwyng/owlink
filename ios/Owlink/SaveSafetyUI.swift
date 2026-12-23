@@ -43,6 +43,47 @@ enum SaveSafetyStores {
     #endif
 }
 
+/// Time to finish the queued recovery writes after the app leaves the
+/// screen. iOS suspends the app soon after `didEnterBackground`, and may
+/// then end it: a copy still on the queue at that moment was never written.
+@MainActor enum RecoveryBackgroundTime {
+    struct System {
+        var begin: (_ expired: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier
+        var end: (UIBackgroundTaskIdentifier) -> Void
+    }
+
+    static let real = System(
+        begin: { expired in
+            UIApplication.shared.beginBackgroundTask(withName: "Recovery copy") { MainActor.assumeIsolated { expired() } }
+        },
+        end: { UIApplication.shared.endBackgroundTask($0) })
+
+    #if DEBUG
+    /// Replaced by tests.
+    static var system = real
+    #else
+    static let system = real
+    #endif
+
+    /// Call after the write is queued: the app keeps running until the
+    /// recovery queue has got through it, or iOS says the time is up.
+    static func holdUntilWritten() {
+        let system = self.system
+        var task = UIBackgroundTaskIdentifier.invalid
+        func finish() {
+            guard task != .invalid else { return }
+            let t = task
+            task = .invalid
+            system.end(t)
+        }
+        task = system.begin { finish() }
+        guard task != .invalid else { return }
+        SaveSafetyStores.queue.async {
+            DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+        }
+    }
+}
+
 /// Safety copies of one document, made before anything replaces its text.
 enum DocumentCopies {
     /// The unsaved text, in the document's encoding (UTF-8 if it can't hold

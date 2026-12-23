@@ -130,6 +130,9 @@ extension EditorViewController {
         stopDailyWordTracking()
         owl.cancel()
         textView.resignFirstResponder()
+        // The editor stays up while the file is saved or a large recovery copy is written: text typed
+        // now would be in neither, and would go with the editor.
+        setEditLock(.closing, true)
         document.close { [weak self] _ in
             guard let self else { return }
             // A clean close: the opened copy goes, and the recovery copy
@@ -161,7 +164,7 @@ extension EditorViewController {
 
     /// The document is closed but neither the file nor a recovery copy
     /// could be written: the text stays on screen, read-only (typing would
-    /// go nowhere), with Copy All and Share.
+    /// go nowhere: the `.closing` lock stays on), with Copy All and Share.
     private func enterClosedUnsavedState(_ state: RecoveryClose.ClosedUnsavedState) {
         closing = false
         afterClose = nil
@@ -421,6 +424,7 @@ extension EditorViewController {
     @objc func enteredBackground() {
         commitDailyWords()
         recoveryWriter.writeNow()
+        RecoveryBackgroundTime.holdUntilWritten()
     }
 
     /// The window is going (iPad scene disconnect) while the app keeps running: the recovery copy of the
@@ -433,6 +437,7 @@ extension EditorViewController {
         let text = textView.text ?? ""
         document.currentText = { text }
         recoveryWriter?.writeNow()
+        RecoveryBackgroundTime.holdUntilWritten()
         document.autosave(completionHandler: nil)
     }
 
@@ -711,7 +716,7 @@ extension EditorViewController {
         present(a, animated: true)
     }
 
-    private func resolveConflict(_ choice: ConflictResolution.Choice, _ resolver: ConflictResolver, _ v: ConflictResolver.Versions) {
+    func resolveConflict(_ choice: ConflictResolution.Choice, _ resolver: ConflictResolver, _ v: ConflictResolver.Versions) {
         resolver.resolve(choice, v) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -734,8 +739,9 @@ extension EditorViewController {
                 case .keepOther:
                     // The other version is the file now: read it. The text
                     // shown here (saved or not) is copied already.
-                    self.recoveryWriter.clear()
+                    // Its recovery copy goes only once the other version is here.
                     self.document.revertAfterChoice { [weak self] reloaded in
+                        if reloaded { self?.recoveryWriter.clear() }
                         switch ConflictResolution.outcome(for: .keepOther, reloaded: reloaded) {
                         case .reloadFailed:
                             self?.toast(EditorViewController.reloadFailedMessage)
@@ -823,8 +829,9 @@ extension EditorViewController {
     /// Use Theirs was chosen in the changed-elsewhere alert.
     func useTheirsChosen() {
         externalChoiceUp = false
-        recoveryWriter.clear()
         document.revertAfterChoice { [weak self] reloaded in
+            // Until the other version is here, the text on screen is unsaved and keeps its recovery copy.
+            if reloaded { self?.recoveryWriter.clear() }
             self?.setEditLock(.externalChange, false)
             switch ConflictResolution.useTheirsOutcome(reloaded: reloaded) {
             case .reloadFailed:
