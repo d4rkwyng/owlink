@@ -56,6 +56,8 @@ extension DevChecks {
                 expect(movie?.isPlaying == false, "the movie opens paused")
                 sound?.pause()
             },
+            // Snapshots can't show the picture (it is drawn by the GPU).
+            until("the movie's first frame is on screen") { movie?.playerView?.value(forKey: "readyForDisplay") as? Bool == true },
             snapshot("media-movie.png"),
             sync {
                 let at = sound?.time ?? 0
@@ -73,11 +75,106 @@ extension DevChecks {
                 sound?.isReady == true && sound?.isPlaying == false && (sound?.time ?? 0) > 0.2
             },
             snapshot("media-sound.png"),
+            sync {
+                // A stand-in transcriber: CI's Macs have no speech model.
+                MediaTabController.transcriberForChecks = { _, progress in
+                    progress(0.5)
+                    try await Task.sleep(for: .seconds(20))
+                    return "never"
+                }
+                let item = menuItem(action: #selector(MediaTabController.openAsText(_:)))
+                expect(item.map(enabled) == true && item?.title == "Transcribe to Text", "File › Transcribe to Text", item?.title ?? "-")
+                sound?.openAsText(nil)
+            },
+            until("progress shows") { sound?.transcribeNote.stringValue == "Transcribing on this Mac, 50%" },
+            sync {
+                let x = sound!.transcribeButton.convert(sound!.transcribeButton.bounds, to: nil).minX
+                expect(x < 40, "Cancel stays where Transcribe was, at the left", "x \(x)")
+                press(sound!.transcribeButton)
+            },
+            until("Cancel stops it") { sound?.transcription == nil && sound?.transcribeButton.title == "Transcribe" },
+            sync {
+                expect(!app.tabs.contains { $0.text == "never" } && sound?.transcriptionProblem == nil, "a cancelled run opens nothing and says nothing")
+                MediaTabController.transcriberForChecks = { _, _ in "To be, or not to be.\n" }
+                press(sound!.transcribeButton)
+            },
+            until("the transcript opens in a new tab") { app.tabs.contains { $0.text == "To be, or not to be.\n" } },
+            sync {
+                let t = app.tabs.first { $0.text == "To be, or not to be.\n" }
+                expect(t?.doc.fileURL == nil && t?.doc.isDirty == true && t?.doc.displayName == "silence (transcript)", "untitled and unsaved, named after the file",
+                       t?.doc.displayName ?? "-")
+                MediaTabController.transcriberForChecks = { _, _ in "" }
+                sound?.window?.makeKeyAndOrderFront(nil)
+                press(sound!.transcribeButton)
+            },
+            until("no speech says so") { sound?.transcriptionProblem == "No speech was found in “silence.wav”." },
+            sync {
+                if let s = sound?.window?.attachedSheet { sound?.window?.endSheet(s) }
+                MediaTabController.transcriberForChecks = nil
+            },
             sync { app.open(bad) },
             until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
             sync {
                 for (u, data) in originals { expect((try? Data(contentsOf: u)) == data, "\(u.lastPathComponent) is unchanged on disk") }
             },
         ])
+    }
+
+    /// `CEDRIC_CHECK=transcribe` (Scripts/transcribe-check.sh): the files in
+    /// CEDRIC_CHECK_MEDIA (one path per line; the first has speech) through
+    /// Apple's own transcriber, which the media check stands in for. A file
+    /// named mute… has no sound track. With CEDRIC_CHECK_ASK=1 the first
+    /// language has no speech model here: Owlink asks, and Cancel downloads
+    /// nothing. This check never presses Download.
+    static func transcribeCheck(_ app: AppDelegate) {
+        let files = (DevHooks.env["CEDRIC_CHECK_MEDIA"] ?? "").split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
+        guard let first = files.first else { expect(false, "CEDRIC_CHECK_MEDIA names a file"); finish(); return }
+        let originals = files.map { ($0, try? Data(contentsOf: $0)) }
+        var tab: MediaTabController?
+        var before = Set<ObjectIdentifier>()
+        func transcripts() -> [EditorWindowController] { app.tabs.filter { !before.contains(ObjectIdentifier($0)) } }
+        func start(_ u: URL) -> [Step] {
+            [sync { app.open(u); tab = app.mediaTabs.last },
+             until("\(u.lastPathComponent) is ready") { tab?.isReady == true && tab?.fileURL.lastPathComponent == u.lastPathComponent },
+             sync { before = Set(app.tabs.map { ObjectIdentifier($0) }); press(tab!.transcribeButton) }]
+        }
+        var steps: [Step] = [sync { expect(MediaTabController.transcriberForChecks == nil, "no stand-in transcriber") }]
+        if DevHooks.env["CEDRIC_CHECK_ASK"] == "1" {
+            steps += start(first) + [
+                until("Owlink asks before a download", timeout: 30) { tab?.window?.attachedSheet != nil },
+                snapshot("transcribe-ask.png"),
+                sync { if let s = tab?.window?.attachedSheet { tab?.window?.endSheet(s, returnCode: .alertSecondButtonReturn) } },
+                until("Cancel ends it") { tab?.transcription == nil },
+                sync { expect(transcripts().isEmpty && tab?.transcriptionProblem == nil, "nothing opens and nothing is said") },
+            ]
+        } else {
+            steps += start(first) + [
+                until("real progress shows", timeout: 30) { tab?.transcribeNote.stringValue.hasPrefix("Transcribing on this Mac") == true },
+                sync { press(tab!.transcribeButton) },
+                until("Cancel stops the real transcriber") { tab?.transcription == nil },
+                sync { expect(transcripts().isEmpty && tab?.transcriptionProblem == nil, "a cancelled run opens nothing and says nothing") },
+            ]
+            for u in files {
+                var began = Date()
+                steps += start(u) + [
+                    sync { began = Date() },
+                    until("\(u.lastPathComponent) finishes", timeout: 60) { tab?.transcription == nil },
+                    sync {
+                        if u.lastPathComponent.hasPrefix("mute") {
+                            expect(tab?.transcriptionProblem?.contains("no sound") == true && transcripts().isEmpty, "a movie without sound says so", tab?.transcriptionProblem ?? "-")
+                            if let s = tab?.window?.attachedSheet { tab?.window?.endSheet(s) }
+                            return
+                        }
+                        let t = transcripts().first
+                        print(String(format: "check: transcript of %@ in %.1f s: ", u.lastPathComponent, Date().timeIntervalSince(began)) + (t?.text ?? tab?.transcriptionProblem ?? "-").replacingOccurrences(of: "\n", with: " / "))
+                        expect(t?.text.lowercased().contains("text editor") == true, "\(u.lastPathComponent): the spoken words are in a new tab")
+                        expect(t?.doc.fileURL == nil && t?.doc.isDirty == true, "\(u.lastPathComponent): untitled and unsaved")
+                    },
+                ]
+            }
+            steps.append(snapshot("transcribe.png"))
+        }
+        steps.append(sync { for (u, data) in originals { expect((try? Data(contentsOf: u)) == data, "\(u.lastPathComponent) is unchanged on disk") } })
+        run(steps)
     }
 }

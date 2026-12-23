@@ -139,6 +139,33 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(after.1, before.1)
     }
 
+    func testATranscriptOpensInTheReadOnlyTextView() async throws {
+        FileViewerController.transcriberForTests = { _ in "To be, or not to be.\n" }
+        defer { FileViewerController.transcriberForTests = nil }
+        let viewer = show(try wav())
+        viewer.transcribe()
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) { try await Task.sleep(for: .milliseconds(50)) }
+        let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
+        text.loadViewIfNeeded()
+        XCTAssertEqual(text.textView.text, "To be, or not to be.\n")
+        XCTAssertNil(viewer.recognitionStrip)
+        XCTAssertNil(viewer.failure)
+    }
+
+    func testCancellingATranscriptionShowsNothing() async throws {
+        FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return "never" }
+        defer { FileViewerController.transcriberForTests = nil }
+        let viewer = show(try wav())
+        viewer.transcribe()
+        XCTAssertNotNil(viewer.recognitionStrip)
+        viewer.recognition.cancel()
+        for _ in 0..<100 where viewer.isExtracting { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(viewer.isExtracting)
+        XCTAssertNil(viewer.recognitionStrip)
+        XCTAssertNil(viewer.failure)
+        XCTAssertTrue(viewer.navigationController?.topViewController === viewer)
+    }
+
     func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {
         let url = try xlsx()
         let viewer = show(url)

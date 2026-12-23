@@ -70,7 +70,8 @@ import Testing
 
     @Test func iOSPlaysMediaInQuickLook() {
         let plan = ViewerPlan.plan(kind: .media, office: nil, prefix: Self.ftyp("isom"))
-        #expect(plan.primary == .quickLook && !plan.canOpenAsText)
+        #expect(plan.primary == .quickLook && !plan.canOpenAsText && plan.canTranscribe)
+        #expect(!ViewerPlan.plan(kind: .image, office: nil, prefix: [UInt8]()).canTranscribe)
     }
 
     @Test func mediaIsNeverReplacedInAsText() {

@@ -1,4 +1,5 @@
 import AppKit
+import CedricAI
 import CedricCore
 import CoreMedia
 
@@ -93,6 +94,10 @@ private final class KeyWatch: NSObject {
 ///
 /// Launch speed: AVKit is loaded, and the player made, only when the tab is
 /// first shown.
+///
+/// Transcribe (the button under the player, or File › Transcribe to Text)
+/// turns the speech in it into text in a new untitled tab, on this Mac
+/// (MediaTranscriber). The player stays usable meanwhile.
 @MainActor
 final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, ViewerTab {
     let id: UUID
@@ -111,6 +116,14 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     private let body = NSView()
     let statusBar = StatusBar()
     private var appearanceObserver: NSObjectProtocol?
+    /// Transcribe, or Cancel while it runs. Hidden where macOS can't.
+    let transcribeButton = NSButton(title: String(localized: "Transcribe"), target: nil, action: nil)
+    let transcribeNote = NSTextField(labelWithString: "")
+    private(set) var transcription: Task<Void, Never>?
+    /// Why the last transcription gave no text (checks).
+    private(set) var transcriptionProblem: String?
+    /// Checks: instead of MediaTranscriber.
+    static var transcriberForChecks: (@Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> String)?
 
     var onClose: ((MediaTabController) -> Void)?
 
@@ -127,7 +140,22 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         super.init(window: window)
         window.delegate = self
         for b in [statusBar.languageButton, statusBar.encodingButton, statusBar.lineEndingButton] { b.isHidden = true }
-        let stack = NSStackView(views: [body, statusBar])
+        transcribeButton.bezelStyle = .rounded
+        transcribeButton.controlSize = .small
+        transcribeButton.target = self
+        transcribeButton.action = #selector(transcribeButtonPressed(_:))
+        transcribeNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        transcribeNote.textColor = .secondaryLabelColor
+        transcribeNote.lineBreakMode = .byTruncatingTail
+        transcribeNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The note takes the spare width, so the button stays at the left.
+        transcribeNote.setContentHuggingPriority(.init(1), for: .horizontal)
+        transcribeButton.setContentHuggingPriority(.required, for: .horizontal)
+        let bar = NSStackView(views: [transcribeButton, transcribeNote])
+        bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        bar.alignment = .centerY
+        bar.isHidden = !Self.canTranscribe
+        let stack = NSStackView(views: [body, bar, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .width
@@ -193,6 +221,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         switch item.value(forKey: "status") as? Int {
         case 1:
             isReady = true
+            transcribeButton.isEnabled = true
             let size = (item.value(forKey: "presentationSize") as? NSValue)?.sizeValue ?? .zero
             var parts = [size.width > 0 ? String(localized: "Video") : String(localized: "Audio")]
             if let f = format { parts.append(f.displayName) }
@@ -235,6 +264,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     /// Stops playback and lets the player go.
     private func unload() {
+        transcribeButton.isEnabled = false
         statusWatch = nil
         isReady = false
         message = nil
@@ -273,6 +303,95 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         SessionTab(id: id, path: fileURL.path, untitledName: nil, media: player == nil ? state : MediaTabState(time: time))
     }
 
+    // MARK: Transcribing
+
+    static var canTranscribe: Bool { MediaTranscriber.isSupportedOS || transcriberForChecks != nil }
+
+    @objc private func transcribeButtonPressed(_ sender: Any?) {
+        if let transcription { transcription.cancel() } else { openAsText(sender) }
+    }
+
+    /// File › Transcribe to Text (Open as Text's place in the menu): the
+    /// words in a new untitled tab, unsaved and kept with the session.
+    @objc func openAsText(_ sender: Any?) {
+        guard Self.canTranscribe, isReady, transcription == nil else { NSSound.beep(); return }
+        transcriptionProblem = nil
+        transcribeButton.title = String(localized: "Cancel")
+        transcribeNote.stringValue = String(localized: "Getting ready to transcribe…")
+        let url = fileURL
+        let named = MediaFormat.forExtension(url.lastPathComponent)
+        let mimeType = format == named ? nil : format?.mimeType
+        transcription = Task { [weak self] in
+            let result: Result<String, any Error>
+            do { result = .success(try await Self.transcribe(url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
+            self?.finishTranscription(result, url: url)
+        }
+    }
+
+    private static func transcribe(_ url: URL, mimeType: String?, tab: MediaTabController?) async throws -> String {
+        let progress: @Sendable (Double) -> Void = { [weak tab] done in
+            DispatchQueue.main.async { MainActor.assumeIsolated { tab?.showProgress(done) } }
+        }
+        if let fake = transcriberForChecks { return try await fake(url, progress) }
+        let locale: Locale
+        switch await MediaTranscriber.availability() {
+        case .ready(let l): locale = l
+        case .needsDownload(let l):
+            guard await tab?.askToDownload(l) == true else { throw CancellationError() }
+            tab?.transcribeNote.stringValue = String(localized: "Downloading the speech model from Apple…")
+            try await MediaTranscriber.download(l)
+            locale = l
+        case .osTooOld: throw Problem(text: String(localized: "Transcribing needs macOS 26 or later on Apple silicon."))
+        case .unsupportedDevice: throw Problem(text: String(localized: "This Mac can’t transcribe speech."))
+        case .unsupportedLanguage: throw Problem(text: String(localized: "macOS can’t transcribe any of your preferred languages (System Settings › General › Language & Region)."))
+        }
+        try Task.checkCancellation()
+        return try await MediaTranscriber.transcribe(url, mimeType: mimeType, locale: locale, progress: progress)
+    }
+
+    private struct Problem: Error { let text: String }
+
+    private func showProgress(_ done: Double) {
+        guard transcription != nil else { return }
+        transcribeNote.stringValue = String(localized: "Transcribing on this Mac, \(Int(done * 100))%")
+    }
+
+    /// The model is the only thing that ever comes over the network; ask first.
+    private func askToDownload(_ locale: Locale) async -> Bool {
+        let language = Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
+        let a = NSAlert()
+        a.messageText = String(localized: "Download the speech model for \(language)?")
+        a.informativeText = String(localized: "macOS gets it from Apple once. Transcribing then happens on this Mac, and your recording isn’t sent anywhere.")
+        a.addButton(withTitle: String(localized: "Download"))
+        a.addButton(withTitle: String(localized: "Cancel"))
+        guard let window, window.isVisible else { return false }
+        return await a.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
+    private func finishTranscription(_ result: Result<String, any Error>, url: URL) {
+        transcription = nil
+        transcribeButton.title = String(localized: "Transcribe")
+        transcribeNote.stringValue = ""
+        let name = url.lastPathComponent
+        let problem: String
+        switch result {
+        case .success(let text) where !text.isEmpty:
+            let base = (name as NSString).deletingPathExtension
+            (NSApp.delegate as? AppDelegate)?.openExtractedText(text, named: String(localized: "\(base) (transcript)"), asFileNamed: "transcript.txt")
+            return
+        case .success: problem = String(localized: "No speech was found in “\(name)”.")
+        case .failure(is CancellationError): return
+        case .failure(let e as Problem): problem = e.text
+        case .failure(TranscriptionError.noAudio): problem = String(localized: "“\(name)” has no sound to transcribe.")
+        case .failure(let e as TranscriptionError) where e == .unreadable: problem = String(localized: "The sound in “\(name)” couldn’t be read.")
+        case .failure(let e): problem = String(localized: "“\(name)” couldn’t be transcribed (\(e.localizedDescription)).")
+        }
+        transcriptionProblem = problem
+        let a = NSAlert()
+        a.messageText = problem
+        if let window, window.isVisible { a.beginSheetModal(for: window) }
+    }
+
     // MARK: Window
 
     @objc func openInDefaultApp(_ sender: Any?) {
@@ -293,6 +412,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         appearanceObserver.map { NotificationCenter.default.removeObserver($0) }
         appearanceObserver = nil
         onClose?(self)
+        transcription?.cancel()
         unload()
         window?.delegate = nil
         window?.contentView = NSView()
@@ -333,6 +453,9 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         guard let action = item.action else { return false }
         if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
         switch action {
+        case #selector(openAsText(_:)):
+            item.title = String(localized: "Transcribe to Text")
+            return Self.canTranscribe && isReady && transcription == nil
         case #selector(openInDefaultApp(_:)):
             item.title = AppDelegate.openInTitle(fileURL)
             return AppDelegate.defaultApp(for: fileURL) != nil
