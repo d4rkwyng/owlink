@@ -167,6 +167,10 @@ extension EditorViewController {
         #endif
     }
 
+    /// An iPhone's bar pins Edit / Done alone where nothing else keeps it
+    /// there (barPrioritiesInForce: before iOS 27).
+    static var pinsEdit: Bool { WindowSupport.isPhone && !pinsHistory && !barPrioritiesInForce }
+
     /// Undo, Redo and Edit / Done as the iPad's pinned group; if even that
     /// doesn't fit (a narrow slide-over), one button with the three in its
     /// menu, enabled as the buttons are.
