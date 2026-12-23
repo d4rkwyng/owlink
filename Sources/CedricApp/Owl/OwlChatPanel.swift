@@ -1086,7 +1086,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     }
                 }) { _, _ in }
                 guard let result else {
-                    self.finish(ticket, nil, error: String(localized: "Cancelled; nothing was sent."))
+                    self.finish(ticket, nil, error: String(localized: "Canceled; nothing was sent."))
                     return
                 }
                 if !result.stopped, result.error == nil, plan.parts.count <= OwlChunkedReviewRunner.maxParts {
