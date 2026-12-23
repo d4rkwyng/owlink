@@ -8,6 +8,33 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+## [0.7.5] - 2026-12-23
+
+### Added
+- **Check Document (Mac):** Cedric › Check Document… lists the problems Cedric's offline checks find, by line, with Show Me, Fix it and Fix All Safe. It works with AI off. In very long files it checks the part around what's on screen.
+- **More offline checks:** Cedric now spots missing Markdown link definitions, uneven tables, misnumbered or mixed lists, unmatched quotes, and slips like "faster then" or "we was". On the Mac, when Cedric is shown, he also checks a file soon after you open it and can remove a UTF-8 byte-order mark.
+- **Keyboard and VoiceOver (Mac):** You can reach the owl, his hints and Ask Cedric's edit cards without a mouse. The Cedric menu has new commands to show, fix or dismiss a hint, quiet him for an hour, and bring back hints you dismissed for good.
+- **Command line (Mac):** `cedric --check file` runs the offline checks in Terminal and changes nothing.
+
+### Changed
+- **Fix All typos (Mac)** lists the changes first (up to 8, then how many more) and follows your spelling language. With automatic language, a document in British spelling stays British.
+- **Ask Cedric:** When you ask about a selection or the visible text, earlier questions are included only if they were about that same text. After you scroll or edit it, a follow-up may start fresh.
+- **AI requests:** Cedric sends text to an AI server only when you ask him to, or for automatic checks you've allowed.
+- **Reloading (Mac):** When another app changes an open file you haven't edited, Undo still works, and your selection, folds and scroll position are kept where possible.
+- **Cut (Mac):** With several carets and nothing selected, Cut now takes every caret's line.
+
+### Fixed
+- **Big files (iPhone and iPad):** Opening a large file no longer freezes the app for a long time.
+- **Saving (iPhone and iPad):** Owlink follows a file you rename or move while it's open, keeps iCloud versions that arrive while you resolve a conflict, and promises a recovery copy only once it's written. Keep Mine saves right away even with Save Automatically off.
+- **Restore and Revert (iPhone and iPad):** In files with mixed line breaks, Revert, and Undo after Restore, keep each line's own line break.
+- **Recovery (Mac):** Two running copies of Owlink no longer overwrite each other's unsaved text, one large file no longer delays backing up your other tabs, and backups resume if you cancel quitting after one fails.
+- **Replace in Files (Mac):** More binary files, such as unusual PDFs, are recognized and skipped. The preview also includes matches in unsaved tabs, as long as at least one saved file matches too. Stop now ends the search the preview starts.
+- **Compare (Mac):** Compare shows differences in final line breaks and in how accented letters are stored, scrolls sideways to long lines, and says when a result is approximate.
+- **Hex view (Mac):** Opening a binary file keeps the folder sidebar, Find searches the file's bytes, and renaming the file in the sidebar no longer breaks the view.
+- **Fewer pauses (Mac):** Copying folders in the sidebar, adding large images to a note, Compare with Disk, and Open Recent with a slow network drive no longer freeze the window.
+- **Editing (Mac):** Fixed several problems with multiple carets, folded text, bookmarks, Outdent, undoing an indentation change, and colors in Split Editor.
+- **Markdown and PDF:** Links written as `[text](<https://…>)` work, exported PDFs on iPhone and iPad include images linked by name from elsewhere in your vault, and `cedric file.pdf:3` stays on page 3.
+
 ## [0.7.4] - 2026-12-21
 
 ### Changed

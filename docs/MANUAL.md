@@ -1303,8 +1303,9 @@ changes" off, git never runs.
 
 Everything Cedric does is in the **Cedric** menu (between Format and
 Window): Ask Cedric… (⌥⌘/), Check Grammar with Cedric, Check Script for
-Risks…, Show Cedric / Hide Cedric, Cedric’s Hints (Rules, or Rules + AI)
-and Cedric AI Settings…. "Cedric" is always the assistant; "Owlink" is
+Risks…, Check Document…, Explain Selection (⌥⌘E), Rewrite Selection (⌥⇧⌘E),
+Show Cedric / Hide Cedric, Cedric’s Hints (Rules, or Rules + AI), the hint
+commands below and Cedric AI Settings…. "Cedric" is always the assistant; "Owlink" is
 the app.
 
 ### The owl and his hints
@@ -1319,7 +1320,7 @@ when a fix is applied, thinks / searches / writes while the AI works,
 and falls asleep after 5 minutes without typing (a click wakes him).
 With Reduce Motion on (System Settings › Accessibility) he stays still:
 no gestures, a single still frame for each state. His rules need no AI.
-His rules see an 8 KB window (8,192 UTF-16 units): the whole document when
+His rules see a 32 KB window (32,768 UTF-16 units): the whole document when
 it fits, otherwise the text in view plus about 40 lines either side. Some
 also check saved files. Checks about the whole file wait until the document
 fits in that window:
@@ -1344,7 +1345,7 @@ fits in that window:
   after some full stops but not others; no newline at the end of a saved
   code file. Formatting JSON always does the whole file (checked
   first: if the whole file isn't valid JSON, nothing changes); in a
-  file longer than his 8 KB view, the other fixes change only the part
+  file longer than his 32 KB view, the other fixes change only the part
   around what's on screen, and say so;
 - offers and notes: plain text that is really Markdown, HTML or JSON
   (color it that way); unsaved for two hours (save a copy); CRLF or
@@ -1357,6 +1358,20 @@ fits in that window:
   after a prose file opens.
 
 The bubble keeps off the lines it is about when the window has room.
+
+From the keyboard, the Cedric menu has **Show Hint** (⌥⌘J, the last hint
+again), **Fix Hint** (⌥⌘K, the hint's main button), **Dismiss Hint** (⌥⇧⌘J,
+the same as Not now when the hint has it; Escape just closes the hint),
+**Quiet for 1 Hour** (⌥⌘U; it becomes **Resume Hints**) and **Cedric’s
+Options**, which opens the owl's popover. VoiceOver reads each new hint.
+**Reset Dismissed Hints**, also in Settings › Cedric, brings back hints you
+hid with **Don't show again**.
+
+**Cedric › Check Document…** lists what the offline rules find, by line, with
+AI off or on (in a very long file, only the part around what's on screen).
+**Show Me** jumps to a finding, **Fix it** fixes one, and **Fix All Safe**
+makes the safe text fixes as one undo step. Removing a byte-order mark isn't
+part of that undo.
 
 Optional AI hints (Settings › Cedric, also Cedric › Cedric AI
 Settings…; off by default) use a local model only. Each choice there
@@ -1483,7 +1498,7 @@ autoconf output) and minified code get none of these checks.
 Some checks are about the whole file (a key set twice, a missing `#!`
 line, XML that doesn't parse, `cd` before a delete). Those rules do not
 run on a window of a longer file: they wait until the whole document
-fits in Cedric's 8 KB window.
+fits in Cedric's 32 KB window.
 
 **Settings › Cedric › Style tips in code** (off by default) adds Cedric's style
 suggestions: a bare `except:` in Python (Fix it: `except Exception:`),
@@ -1597,7 +1612,9 @@ functions, or is far shorter than the lines it would replace, gets no card;
 the answer still shows the code. A shorter version of the same kind of text
 (a tightened paragraph or function) still gets its card.)
 History is per document, in memory only, with **Copy as Markdown** and
-**Clear**.
+**Clear**. A question about the whole document includes your last two
+questions and answers. One about a selection or the visible text includes
+them only if they were about that same text.
 **Checking the answer.** Owlink checks what an answer quotes against what
 Cedric was given, with no model involved. A quotation of 12 characters or
 more (in backticks or double quotes) must appear in your document, your
@@ -1726,6 +1743,7 @@ cedric notes.md                 # open (a missing file opens as a new tab that s
 cedric src/main.c:120           # open at line 120 (also: cedric +120 src/main.c)
 cedric src/main.c:120:7         # line 120, column 7 (grep -n / compiler output works too)
 git log | cedric -              # stdin into a new untitled tab
+cedric --check notes.md         # list what the offline rules find; opens and changes nothing (--json for scripts)
 git config --global core.editor "cedric -w"   # -w / --wait: return when the tab closes
 cedric ~/src/project            # a folder opens in the folder sidebar (-w returns at once: no tab to wait for)
 ```
