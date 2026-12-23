@@ -108,11 +108,14 @@ public enum PDFTextExtraction {
         log.notice("PDF OCR: Neural Engine failed, retried on CPU (\(pages) pages)")
     }
 
-    /// Counts the pages of one scan that fell back to the CPU.
+    /// Counts the pages of one scan that fell back to the CPU. A page tried
+    /// twice can fall back twice; it counts once.
     private final class FallbackCount: @unchecked Sendable {
         private let lock = NSLock()
         private var n = 0
-        func bump() { lock.lock(); n += 1; lock.unlock() }
+        private var pageCounted = false
+        func nextPage() { lock.lock(); pageCounted = false; lock.unlock() }
+        func fellBack() { lock.lock(); if !pageCounted { n += 1; pageCounted = true }; lock.unlock() }
         var value: Int { lock.lock(); defer { lock.unlock() }; return n }
     }
 
@@ -126,7 +129,11 @@ public enum PDFTextExtraction {
         progress: @Sendable (Int, Int) -> Void
     ) async -> PDFTextOutcome {
         let count = FallbackCount()
-        let outcome = await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.bump, readText: readText) }, progress: progress)
+        let outcome = await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.fellBack, readText: readText) }, progress: { done, total in
+            // Called before each page; pages run one at a time.
+            count.nextPage()
+            progress(done, total)
+        })
         if count.value > 0 { onCPUFallback(count.value) }
         return outcome
     }
