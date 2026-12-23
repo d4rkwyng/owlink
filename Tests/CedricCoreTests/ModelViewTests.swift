@@ -62,19 +62,41 @@ import Testing
     /// A zip of stored entries, made here so it works on iOS too.
     static func zip(_ files: [(String, String)]) -> Data {
         func crc(_ d: Data) -> UInt32 {
-            ~d.reduce(~UInt32(0)) { c, b in (0..<8).reduce(c ^ UInt32(b)) { x, _ in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 } }
+            var c: UInt32 = 0xFFFF_FFFF
+            for b in d {
+                c ^= UInt32(b)
+                for _ in 0..<8 {
+                    let low = c & 1
+                    c >>= 1
+                    if low == 1 { c ^= 0xEDB8_8320 }
+                }
+            }
+            return ~c
         }
         var out = Data(), directory = Data()
         func le(_ v: Int, _ n: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) }) }
         for (name, text) in files {
             let body = Data(text.utf8), n = Data(name.utf8), at = out.count
-            let common = le(20, 2) + le(0, 2) + le(0, 2) + le(0, 4) + le(Int(crc(body)), 4) + le(body.count, 4) + le(body.count, 4) + le(n.count, 2) + le(0, 2)
-            out += le(0x0403_4B50, 4) + common + n + body
-            directory += le(0x0201_4B50, 4) + le(20, 2) + common + le(0, 2) + le(0, 2) + le(0, 2) + le(0, 4) + le(at, 4) + n
+            // One append at a time: older compilers give up on a long chain of +.
+            var common = Data()
+            for (value, bytes) in [(20, 2), (0, 2), (0, 2), (0, 4), (Int(crc(body)), 4), (body.count, 4), (body.count, 4), (n.count, 2), (0, 2)] as [(Int, Int)] {
+                common.append(contentsOf: le(value, bytes))
+            }
+            out.append(contentsOf: le(0x0403_4B50, 4))
+            for part in [common, n, body] { out.append(part) }
+            directory.append(contentsOf: le(0x0201_4B50, 4))
+            directory.append(contentsOf: le(20, 2))
+            directory.append(common)
+            for (value, bytes) in [(0, 2), (0, 2), (0, 2), (0, 4), (at, 4)] as [(Int, Int)] {
+                directory.append(contentsOf: le(value, bytes))
+            }
+            directory.append(n)
         }
         let start = out.count
         out += directory
-        out += le(0x0605_4B50, 4) + le(0, 4) + le(files.count, 2) + le(files.count, 2) + le(directory.count, 4) + le(start, 4) + le(0, 2)
+        for (value, bytes) in [(0x0605_4B50, 4), (0, 4), (files.count, 2), (files.count, 2), (directory.count, 4), (start, 4), (0, 2)] as [(Int, Int)] {
+            out.append(contentsOf: le(value, bytes))
+        }
         return out
     }
 
@@ -197,7 +219,7 @@ import Testing
         #expect(lie.triangleCount == 12)
         #expect(throws: ModelError.cancelled) { try STLReader.binary(Self.binarySTL(b), limits: Self.limits, isCancelled: { true }) }
         small.maxFileBytes = 100
-        try Self.with(Self.binarySTL(b), named: "a.stl") { url in
+        _ = try Self.with(Self.binarySTL(b), named: "a.stl") { url in
             #expect(throws: ModelError.tooLarge) { try ModelMesh.load(url: url, format: .stlBinary, limits: small) }
         }
     }
@@ -308,7 +330,7 @@ import Testing
                 #expect(abs(simd_determinant(m.view) - 1) < 1e-4)
                 // Points on the unit sphere, where a model's corners are.
                 for p in [V(1, 0, 0), V(0, -1, 0), V(0, 0, 1), V(-0.577, 0.577, -0.577)] {
-                    let q = m.projection * m.view * SIMD4(p, 1)
+                    let q: SIMD4<Float> = m.projection * (m.view * SIMD4<Float>(p, 1))
                     let n = SIMD3(q.x, q.y, q.z) / q.w
                     #expect(abs(n.x) <= 1 && abs(n.y) <= 1 && n.z >= 0 && n.z <= 1, "\(aspect) \(dx) \(dy) \(p) \(n)")
                 }
@@ -326,7 +348,8 @@ import Testing
     @Test func theModelFollowsThePointer() {
         let front = V(cos(ModelCamera().yaw), sin(ModelCamera().yaw), 0)
         func onScreen(_ p: V, _ c: ModelCamera) -> SIMD2<Float> {
-            let m = c.matrices(aspect: 1), q = m.projection * m.view * SIMD4(p, 1)
+            let m = c.matrices(aspect: 1)
+            let q: SIMD4<Float> = m.projection * (m.view * SIMD4<Float>(p, 1))
             return SIMD2(q.x, q.y) / q.w
         }
         var c = ModelCamera()
