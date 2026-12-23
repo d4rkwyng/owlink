@@ -775,6 +775,27 @@ public enum OwlChatRunner {
             answer = again
             retried = true
         }
+        // cedric-use-20: a regex written for this document is run over the text the question is about, never over
+        // text outside a selection or the visible lines (astra-857): the retry tells the model what was counted.
+        // No match gets one retry, and a note (never a block).
+        var regexNote: String?
+        if req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, toolbox.proposals.isEmpty {
+            let said = stripThinking(answer.isEmpty ? streamed.value : answer)
+            if !said.isEmpty {
+                let whole = req.context.scope == .wholeDocument
+                let doc = whole ? req.snapshot.text : req.snapshot.substring(req.context.range)
+                let history = messages
+                let r = try await OwlRegexCheck.resolve(question: req.question, answer: said, document: doc, isWhole: whole) { feedback in
+                    var retry = history
+                    retry.append(.assistant(said))
+                    retry.append(.user(feedback))
+                    onEvent(.phase(.thinking))
+                    return try await retryTurn(req, engine: engine, messages: retry).map(stripThinking)
+                }
+                if r.answer != said { answer = r.answer }
+                regexNote = r.note
+            }
+        }
         var proposals = toolbox.proposals
         if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
@@ -827,6 +848,7 @@ public enum OwlChatRunner {
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
+        if let n = regexNote, !shown.isEmpty { shown += "\n\n" + n }
         let hidden = shownSecrets.didMask || (engine.usesServer && messages.contains { $0.containsSecret })
         if hidden, req.reviewPartHeader == nil {
             shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.secretHiddenNote
@@ -910,11 +932,16 @@ public enum OwlChatRunner {
                            ?? OwlAbsence.retryPrompt(terms: usedTerms, result: r.text, all: exact)))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
+        return try await retryTurn(req, engine: engine, messages: retry)
+    }
+
+    /// One more turn after a finished answer: its text, or nil when it says nothing or can't be had.
+    private static func retryTurn(_ req: OwlChatRequest, engine: any OwlChatEngine, messages: [OwlChatMessage]) async throws -> String? {
         // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
         let turn: OwlTurn
         do {
             turn = try await OwlAskTurnGate.guarded(req.askGate) {
-                try await engine.turn(retry, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
+                try await engine.turn(messages, tools: [], toolbox: nil, maxTokens: req.maxTokens, onText: { _ in })
             }
         } catch is OwlAskStopped {
             return nil
