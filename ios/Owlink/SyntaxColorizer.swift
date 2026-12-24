@@ -70,10 +70,88 @@ final class SyntaxColorizer {
     /// The UTF-16 range on screen.
     static func visibleRange(_ tv: UITextView) -> NSRange? {
         let r = tv.bounds
+        // No size yet: nothing to measure a long line for.
+        if r.isEmpty, r.origin == .zero, tv.textStorage.length >= longLine { return NSRange(location: 0, length: 0) }
+        if let first = longLineCharacters(at: CGPoint(x: r.minX, y: r.minY), in: tv),
+           let last = longLineCharacters(at: CGPoint(x: r.maxX, y: r.maxY), in: tv) {
+            let start = min(first.location, last.location)
+            return NSRange(location: start, length: max(NSMaxRange(first), NSMaxRange(last)) - start)
+        }
         guard let a = tv.closestPosition(to: CGPoint(x: r.minX, y: r.minY)),
               let b = tv.closestPosition(to: CGPoint(x: r.maxX, y: r.maxY)) else { return nil }
         let s = tv.offset(from: tv.beginningOfDocument, to: a), e = tv.offset(from: tv.beginningOfDocument, to: b)
         return NSRange(location: min(s, e), length: abs(e - s))
+    }
+
+    /// From this length on, a line is asked for the character at a point
+    /// itself. `closestPosition(to:)` measures every caret position of the
+    /// line first, about a second for 500,000 characters, on each call.
+    static let longLine = 5_000
+
+    /// The character (all of it, for an emoji) at a point of a long line;
+    /// nil in a shorter one. A point below the text is in its last line.
+    private static func longLineCharacters(at point: CGPoint, in tv: UITextView) -> NSRange? {
+        guard tv.textStorage.length >= longLine,
+              let layout = tv.textLayoutManager, let manager = layout.textContentManager else { return nil }
+        let p = CGPoint(x: point.x - tv.textContainerInset.left, y: point.y - tv.textContainerInset.top)
+        var found = layout.textLayoutFragment(for: p)
+        if found == nil {
+            layout.enumerateTextLayoutFragments(from: layout.documentRange.endLocation, options: .reverse) { found = $0; return false }
+            if let last = found, last.layoutFragmentFrame.minY > max(p.y, 0) { return nil }
+        }
+        guard let fragment = found, let paragraph = fragment.textElement?.elementRange,
+              manager.offset(from: paragraph.location, to: paragraph.endLocation) >= longLine else { return nil }
+        if fragment.state != .layoutAvailable { layout.ensureLayout(for: fragment.rangeInElement) }
+        let y = p.y - fragment.layoutFragmentFrame.minY
+        let lines = fragment.textLineFragments
+        guard fragment.state == .layoutAvailable,
+              let line = lines.last(where: { $0.typographicBounds.minY <= y }) ?? lines.first else { return nil }
+        let frame = line.typographicBounds
+        let index = characterIndex(atX: p.x - fragment.layoutFragmentFrame.minX - frame.minX, in: line)
+        let text = tv.textStorage.string as NSString
+        let start = manager.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        guard index != NSNotFound, start != NSNotFound else { return nil }
+        let inLine = min(max(index, line.characterRange.location), max(line.characterRange.location, NSMaxRange(line.characterRange) - 1))
+        guard start + inLine < text.length else { return NSRange(location: text.length, length: 0) }
+        return text.rangeOfComposedCharacterSequence(at: start + inLine)
+    }
+
+    /// The character at `x` in a line, found by halving: the line's own
+    /// `characterIndex(for:)` goes through every caret position too. That
+    /// one is still asked where the text doesn't simply run left to right.
+    private static func characterIndex(atX x: CGFloat, in line: NSTextLineFragment) -> Int {
+        let range = line.characterRange
+        var low = range.location, high = max(low, NSMaxRange(range) - 1)
+        func position(_ i: Int) -> CGFloat { line.locationForCharacter(at: i).x }
+        if position(high) > position(low) {
+            if x <= position(low) { return low }
+            while high - low > 1 {
+                let middle = (low + high) / 2
+                if position(middle) <= x { low = middle } else { high = middle }
+            }
+            if x >= position(high) { return high }
+            // Next to right-to-left text the two can be far apart.
+            if position(high) - position(low) < line.typographicBounds.height * 8 { return low }
+        }
+        return line.characterIndex(for: CGPoint(x: x, y: line.typographicBounds.height / 2))
+    }
+
+    /// About where the caret is in a long line, without measuring all of the
+    /// line as `caretRect(for:)` does; nil in a shorter one.
+    static func longLineCaret(at position: UITextPosition, in tv: UITextView) -> CGRect? {
+        guard tv.textStorage.length >= longLine,
+              let layout = tv.textLayoutManager, let manager = layout.textContentManager else { return nil }
+        let offset = tv.offset(from: tv.beginningOfDocument, to: position)
+        guard let location = manager.location(layout.documentRange.location, offsetBy: offset),
+              let fragment = layout.textLayoutFragment(for: location), fragment.state == .layoutAvailable,
+              let paragraph = fragment.textElement?.elementRange,
+              manager.offset(from: paragraph.location, to: paragraph.endLocation) >= longLine else { return nil }
+        let index = manager.offset(from: fragment.rangeInElement.location, to: location)
+        guard let line = fragment.textLineFragments.last(where: { $0.characterRange.location <= index }) else { return nil }
+        let point = line.locationForCharacter(at: min(index, max(line.characterRange.location, NSMaxRange(line.characterRange) - 1)))
+        let frame = line.typographicBounds, origin = fragment.layoutFragmentFrame.origin
+        return CGRect(x: origin.x + frame.minX + point.x + tv.textContainerInset.left,
+                      y: origin.y + frame.minY + tv.textContainerInset.top, width: 2, height: frame.height)
     }
 
     @discardableResult

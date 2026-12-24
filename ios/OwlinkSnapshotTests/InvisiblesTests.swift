@@ -208,4 +208,92 @@ final class InvisiblesTests: XCTestCase {
         XCTAssertGreaterThan(range.location, 0)
         XCTAssertEqual(overlay.lastGlyphCount, 1)
     }
+
+    /// Every layout for the width measures the whole of a long line again:
+    /// opening forced about seven, and each key one more. (UIKit still
+    /// measures the line itself when the text ends in it.)
+    func testTypingInALongUnwrappedLineDoesNotMeasureItAgain() async throws {
+        AppSettings.showInvisibles = false
+        AppSettings.wrap = false
+        let editor = editor(String(repeating: "{\"key\":\"value\", ", count: 1_900))
+        XCTAssertLessThanOrEqual(editor.unwrappedLayoutPasses, 3, "opening")
+        editor.view.layoutIfNeeded()
+        let line = editor.textView.contentSize.width
+
+        let opened = editor.unwrappedLayoutPasses
+        editor.textView.selectedRange = NSRange(location: 100, length: 0)
+        for key in ["a", "b", "c", "d"] {
+            editor.textView.insertText(key)
+            editor.view.layoutIfNeeded()
+            await drainRefresh()
+        }
+        for _ in 0..<4 {
+            editor.textView.deleteBackward()
+            editor.view.layoutIfNeeded()
+            await drainRefresh()
+        }
+        XCTAssertLessThanOrEqual(editor.unwrappedLayoutPasses, opened + 1, "typing: at most one new step of the width")
+
+        // A setting that changes no width doesn't either.
+        let typed = editor.unwrappedLayoutPasses
+        AppSettings.post()
+        editor.view.layoutIfNeeded()
+        XCTAssertEqual(editor.unwrappedLayoutPasses, typed, "a settings change")
+
+        // The line still fits on one row and can be scrolled to its end.
+        let layout = try XCTUnwrap(editor.textView.textLayoutManager)
+        layout.ensureLayout(for: layout.documentRange)
+        var rows = 0
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: []) { fragment in
+            rows += fragment.textLineFragments.count
+            return true
+        }
+        XCTAssertEqual(rows, 1)
+        XCTAssertGreaterThanOrEqual(editor.textView.contentSize.width, layout.usageBoundsForTextContainer.maxX)
+        XCTAssertGreaterThanOrEqual(line, layout.usageBoundsForTextContainer.maxX)
+    }
+
+    /// A long line is asked for its visible characters directly; the answer
+    /// is what `closestPosition(to:)` gives, to within the characters cut
+    /// off at the edges. (Below the text that gives the document's end.)
+    func testVisibleRangeOfALongLineMatchesTheCaretPositions() async throws {
+        AppSettings.showInvisibles = false
+        func slow(_ tv: UITextView) throws -> NSRange {
+            let r = tv.bounds
+            let bottom = try XCTUnwrap(tv.textLayoutManager).usageBoundsForTextContainer.maxY + tv.textContainerInset.top
+            let a = try XCTUnwrap(tv.closestPosition(to: CGPoint(x: r.minX, y: r.minY)))
+            let b = try XCTUnwrap(tv.closestPosition(to: CGPoint(x: r.maxX, y: min(r.maxY, bottom - 4))))
+            let s = tv.offset(from: tv.beginningOfDocument, to: a)
+            return NSRange(location: s, length: tv.offset(from: tv.beginningOfDocument, to: b) - s)
+        }
+        let line = String(repeating: "wide \u{1F469}\u{200D}\u{1F680} caf\u{E9} \"key\": 12, ", count: 400)
+        let mixed = String(repeating: "word \u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD} 12\t", count: 700)
+        let hebrew = String(repeating: "\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD} ", count: 900)
+        for (wrap, text) in [(false, line), (true, line), (false, "one\n" + line + "\ntwo\nthree"), (true, "one\n" + line + "\ntwo\nthree"),
+                             (false, mixed), (true, mixed), (true, hebrew)] {
+            AppSettings.wrap = wrap
+            let editor = editor(text)
+            let tv = editor.textView
+            for offset in [CGPoint(x: 0, y: 0), wrap ? CGPoint(x: 0, y: 900) : CGPoint(x: 7_500, y: 0)] {
+                tv.setContentOffset(offset, animated: false)
+                tv.layoutIfNeeded()
+                tv.textLayoutManager?.textViewportLayoutController.layoutViewport()
+                let fast = try XCTUnwrap(SyntaxColorizer.visibleRange(tv))
+                let caret = try slow(tv)
+                // Next to right-to-left words the nearest caret can be a
+                // word away.
+                let slack = text == mixed ? 12 : 6
+                XCTAssertLessThanOrEqual(abs(fast.location - caret.location), slack, "start, wrap \(wrap), \(offset), \(fast) \(caret)")
+                XCTAssertLessThanOrEqual(abs(NSMaxRange(fast) - NSMaxRange(caret)), slack, "end, wrap \(wrap), \(offset), \(fast) \(caret)")
+                XCTAssertGreaterThan(fast.length, 0)
+                if caret.location > 0, let middle = tv.position(from: tv.beginningOfDocument, offset: caret.location + 20) {
+                    let exact = tv.caretRect(for: middle)
+                    if let quick = SyntaxColorizer.longLineCaret(at: middle, in: tv) {
+                        XCTAssertEqual(quick.minX, exact.minX, accuracy: 4, "caret, wrap \(wrap)")
+                        XCTAssertEqual(quick.midY, exact.midY, accuracy: 4, "caret, wrap \(wrap)")
+                    } else if text == line { XCTFail("no quick caret in a long line") }
+                }
+            }
+        }
+    }
 }

@@ -43,7 +43,8 @@ Needs macOS 14 or later, on Apple silicon or Intel.
 - **CSV and TSV as a spreadsheet**: a sortable grid next to the text.
 - **Calendar and contact files**: `.ics` events by month and `.vcf` contacts as
   cards, next to the text.
-- **PDFs, images, Office files, audio and video** open in tabs too.
+- **PDFs, images, Office files, 3D models (STL, 3MF), audio and video** open in tabs too.
+- **Zip files** list what's in them, and you choose what to extract.
 - **Find and replace** with regular expressions, in a file or across a
   folder: Replace in Files previews every change and can undo it.
 - **A folder sidebar** (⇧⌘O): the folder as a tree beside the text.
