@@ -278,6 +278,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var editGate: EditGate
     /// An iCloud conflict is being dealt with (copied, then asked).
     var conflictResolver: ConflictResolver?
+    /// The conflict's versions couldn't all be copied, so nothing was asked.
+    var conflictBackUpFailed = false
     /// A save failed: shown until one succeeds.
     let saveErrorBanner = SaveErrorBanner()
     /// The strip shows the recovery-copy failure (astra-15).

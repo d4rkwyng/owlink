@@ -317,6 +317,30 @@ struct MacAppWiringTests {
         #expect(same.lowerBound < read.lowerBound)
     }
 
+    /// astra-886: ⌘E then ⌘G with the bar hidden only showed the bar.
+    @Test func findNextStepsWithTheBarHidden() throws {
+        let plain = FindOptions()
+        #expect(!FindEngine.stepNeedsBar(hidden: true, query: "owl", options: plain))
+        #expect(!FindEngine.stepNeedsBar(hidden: false, query: "owl", options: plain))
+        #expect(FindEngine.stepNeedsBar(hidden: true, query: "", options: plain))
+        #expect(FindEngine.stepNeedsBar(hidden: false, query: "", options: plain))
+        var pattern = FindOptions()
+        pattern.regex = true
+        #expect(FindEngine.stepNeedsBar(hidden: true, query: "(", options: pattern), "the bar says what is wrong")
+        #expect(!FindEngine.stepNeedsBar(hidden: false, query: "(", options: pattern), "already up: it says so itself")
+        let step = try body("    func find(backwards: Bool) {", in: "Sources/CedricApp/EditorWindowController.swift")
+        #expect(step.contains("FindEngine.stepNeedsBar(hidden: findBar.isHidden"))
+    }
+
+    /// astra-743: the "changed on disk" bar said nothing of edits made after it came up.
+    @Test func theDiskBarFollowsTheTabsUnsavedState() throws {
+        let edit = try body("    func textDidChange(_ notification: Notification) {", in: "Sources/CedricApp/EditorWindowController.swift")
+        let turned = try #require(edit.range(of: "if wasDirty != doc.isDirty {"))
+        let bar = try #require(edit.range(of: "diskBar?.isHidden == false { showDiskBar() }"))
+        #expect(turned.lowerBound < bar.lowerBound)
+        #expect(DiskChangeNotice.text(name: "a", dirty: true, formatChanged: false).contains("unsaved edits"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

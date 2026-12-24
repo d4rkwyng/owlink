@@ -212,11 +212,15 @@ public enum PlistFile {
     /// never from the session alone: the file may have been converted while
     /// Owlink was quit. Only unsaved text restored from a buffer (no read
     /// backed it) takes the saved flag, and only if the file on disk is
-    /// still a binary plist.
+    /// still a binary plist, or is gone: Save then makes it again as it was
+    /// (astra-105: it came back as XML).
     public static func restoredFormat(fromRead: Bool, savedAsBinary: Bool, hasBuffer: Bool, url: URL?) -> Bool {
         if fromRead { return true }
         guard savedAsBinary, hasBuffer, let url else { return false }
-        return hasMagic(url)
+        if hasMagic(url) { return true }
+        // Gone, not only unreadable. A link that leads nowhere counts as gone, as a save through it does.
+        var st = stat()
+        return stat(url.path, &st) != 0 && errno == ENOENT
     }
 
     /// A binary plist file, read for opening: its XML text and the stamp

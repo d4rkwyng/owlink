@@ -797,7 +797,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         handledEdits = storageEdits
         let wasDirty = doc.isDirty
         doc.noteChange()
-        if wasDirty != doc.isDirty { updateTitle() }
+        if wasDirty != doc.isDirty {
+            updateTitle()
+            // The bar says whether there are unsaved edits (astra-743).
+            if doc.changedOnDisk, !doc.missingOnDisk, diskBar?.isHidden == false { showDiskBar() }
+        }
         // An untitled tab nobody picked a language for follows what is
         // typed or pasted (LanguageChoice): a paste at once, typing when
         // it pauses. The sniff reads the first 4 KB, so edits further down
@@ -2490,7 +2494,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func find(backwards: Bool) {
         if findsInHex { hexFindStep(backwards: backwards); return }
-        if findBar.isHidden || findBar.findField.stringValue.isEmpty { showFindBar(replace: false); return }
+        // With the bar hidden (⌘E, or after Esc) it steps too, as in other Mac apps (astra-886). Nothing to
+        // find, or a pattern that needs mending: the bar.
+        if FindEngine.stepNeedsBar(hidden: findBar.isHidden, query: findBar.findField.stringValue, options: findBar.options) {
+            showFindBar(replace: false)
+            return
+        }
         if findStepper.press(backwards: backwards) == .start {
             cancelSearchJobs()
             startFind(.step(backwards: backwards))

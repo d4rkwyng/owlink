@@ -163,6 +163,11 @@ import Testing
         #expect(PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: bin))
         #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: false, hasBuffer: true, url: bin))
         #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: nil))
+        // The file is gone (astra-105): its unsaved text is still a binary plist's, and saves as one.
+        let gone = bin.deletingLastPathComponent().appendingPathComponent("gone-\(UUID().uuidString).plist")
+        #expect(PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: true, url: gone))
+        #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: false, hasBuffer: true, url: gone))
+        #expect(!PlistFile.restoredFormat(fromRead: false, savedAsBinary: true, hasBuffer: false, url: gone))
         // The file as read after the conversion is XML text, which saves as it is.
         let (d, _) = try DocumentRead.read(xml)
         #expect(d.binaryPlist == nil && d.text.hasPrefix("<?xml"))
