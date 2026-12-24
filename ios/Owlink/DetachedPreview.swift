@@ -51,6 +51,28 @@ import CedricCore
         return a
     }
 
+    /// The activity for a drag out of the preview, which any app it is dropped on may read: a token, and only this
+    /// app knows the document it stands for.
+    static func dragActivity(for target: PreviewWindows.Target, snapshot: Snapshot) -> NSUserActivity {
+        latest[target.documentKey] = snapshot
+        let token = dragged.first { $0.value == target }?.key ?? UUID().uuidString
+        dragged[token] = target
+        let a = NSUserActivity(activityType: PreviewWindows.activityType)
+        a.userInfo = PreviewWindows.dragInfo(token: token)
+        a.title = String(localized: "Preview")
+        a.targetContentIdentifier = token
+        return a
+    }
+    private static var dragged: [String: PreviewWindows.Target] = [:]
+
+    /// What kind of window a connecting scene becomes; a dragged activity's token is looked up first.
+    static func route(activities: Set<NSUserActivity>, session: [String: Any]?) -> PreviewWindows.Route {
+        PreviewWindows.route(activities: activities.map { a in
+            let target = PreviewWindows.dragToken(userInfo: a.userInfo).flatMap { dragged[$0] }
+            return (a.activityType, target.map { PreviewWindows.userInfo(for: $0) } ?? a.userInfo)
+        }, sessionUserInfo: session)
+    }
+
     /// Opens a preview window for `target`, or brings its existing one forward.
     static func open(_ target: PreviewWindows.Target, snapshot: Snapshot, from scene: UIScene?, onError: @escaping (Error) -> Void) {
         let activity = activity(for: target, snapshot: snapshot)
@@ -153,8 +175,7 @@ final class PreviewSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
-        let route = PreviewWindows.route(activities: options.userActivities.map { ($0.activityType, $0.userInfo) },
-                                         sessionUserInfo: session.userInfo)
+        let route = DetachedPreviews.route(activities: options.userActivities, session: session.userInfo)
         guard case .preview(let target) = route else { return }
         // Kept with the session, so the window comes back after a relaunch.
         session.userInfo = PreviewWindows.userInfo(for: target)

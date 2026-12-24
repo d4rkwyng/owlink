@@ -32,7 +32,7 @@ final class OwlHub {
         // Dev/test knobs, not saved.
         if let v = env["CEDRIC_OWL_INTERVAL"].flatMap(Double.init) { coordinator.queryInterval = v }
         if let v = env["CEDRIC_OWL_PAUSE"].flatMap(Double.init) { coordinator.typingPause = v }
-        if env["CEDRIC_OWL_RESET"] == "1" { coordinator.resetNeverShown() }
+        if env["CEDRIC_OWL_RESET"] == "1" { coordinator.resetNeverShown(); coordinator.endQuiet() }
         registry.register(RulesHintProvider())
         registry.onChange = { [weak self] in self?.applySource() }
         applySource()

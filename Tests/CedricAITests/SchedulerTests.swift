@@ -42,6 +42,8 @@ import CedricCore
         #expect(await eventually { rig.clock.pendingSleepers == 0 })
         #expect(rig.provider.calls.isEmpty)
         await rig.scheduler.updateConfig(.init(pauseDelay: 1, minInterval: 10, timeout: 20, automatic: true))
+        // What was held while off is not sent (astra-699): the next edit or scroll brings the text as it is.
+        await rig.scheduler.contextChanged(context(gen: 1, doc: doc))
         await rig.advance(1)
         #expect(await eventually { rig.provider.calls == [1] })
         #expect(rig.provider.cancellations == 0)

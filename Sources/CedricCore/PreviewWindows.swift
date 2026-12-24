@@ -22,6 +22,7 @@ public enum PreviewWindows {
     static let pathKey = "owlink.documentPath"
     static let editorKey = "owlink.editorWindow"
     static let titleKey = "owlink.title"
+    static let dragKey = "owlink.drag"
 
     /// Which document a preview window follows, and the editor window it
     /// was detached from.
@@ -45,6 +46,13 @@ public enum PreviewWindows {
     /// plist types only, so it survives state restoration.
     public static func userInfo(for target: Target) -> [String: String] {
         [roleKey: roleValue, pathKey: target.documentPath, editorKey: target.editorWindow, titleKey: target.title]
+    }
+
+    /// The user info of an activity that is dragged out of the preview: any app can be given it, so it holds only a
+    /// token for the target, never its path or name (astra-500).
+    public static func dragInfo(token: String) -> [String: String] { [roleKey: roleValue, dragKey: token] }
+    public static func dragToken(userInfo: [AnyHashable: Any]?) -> String? {
+        userInfo?[roleKey] as? String == roleValue ? userInfo?[dragKey] as? String : nil
     }
 
     /// The target an activity names; nil for any other activity, or one

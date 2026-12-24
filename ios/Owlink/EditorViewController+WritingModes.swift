@@ -72,7 +72,8 @@ extension EditorViewController {
         updateWritingInset()
         applyProseChecking()
         if reason != nil { foldingContextChanged() }
-        if reason == nil { scheduleWritingUpdate() }
+        // The text's own schedule came while the old reason still paused the owl.
+        if reason == nil { scheduleWritingUpdate(); scheduleOwl() }
         else if !writing.isOff { showWritingPaused(reason!) }
     }
 

@@ -1355,6 +1355,7 @@ extension PreviewController: UIDragInteractionDelegate {
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
         guard let activity = detachActivity?() else { return [] }
         let provider = NSItemProvider()
+        // All: the system must read it to make the window. It says nothing about the document.
         provider.registerObject(activity, visibility: .all)
         let item = UIDragItem(itemProvider: provider)
         item.localObject = activity

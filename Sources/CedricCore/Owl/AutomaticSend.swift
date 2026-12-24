@@ -21,7 +21,11 @@ import os
 public final class AutomaticSend: @unchecked Sendable {
     private let lock = NSLock()
     private let clock: () -> Date
+    /// Seconds that only go forward, asleep or awake: Quiet ends by these, so setting the Mac's clock forward
+    /// doesn't end it early (astra-646). `quietEnd` is only what is shown and compared with other dates.
+    private let uptime: () -> TimeInterval
     private var quietEnd: Date?
+    private var quietDeadline: TimeInterval?
     private var epoch = 0
     private var grammarNever = false
     private var hintsOff = Set<UUID>()
@@ -29,9 +33,14 @@ public final class AutomaticSend: @unchecked Sendable {
     // Fail-closed: an owner must wire setGrammarProseOn; OwlHub does so in its init.
     private var grammarProseOn: @Sendable () -> Bool = { false }
 
-    public init(clock: @escaping () -> Date = { Date() }) {
-        self.clock = clock
+    /// `clock` and no `uptime` (tests): the clock's own time is what passes.
+    public init(clock: (() -> Date)? = nil, uptime: (() -> TimeInterval)? = nil) {
+        self.clock = clock ?? { Date() }
+        self.uptime = uptime ?? clock.map { c in { c().timeIntervalSinceReferenceDate } } ?? Self.systemUptime
     }
+
+    /// Seconds since the Mac started, with the time it slept.
+    public static func systemUptime() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
 
     /// Why an automatic grammar send was refused. Only the reason is kept or logged, never any text (astra-662).
     public enum Refusal: String, Sendable, CaseIterable {
@@ -55,8 +64,10 @@ public final class AutomaticSend: @unchecked Sendable {
     }
 
     public func setQuiet(until date: Date?) {
+        let deadline = date.map { uptime() + $0.timeIntervalSince(clock()) }
         lock.withLock {
             quietEnd = date
+            quietDeadline = deadline
             if date != nil { epoch += 1 }
         }
     }
@@ -67,13 +78,25 @@ public final class AutomaticSend: @unchecked Sendable {
     public var quietEpoch: Int { lock.withLock { epoch } }
 
     /// When Quiet ends (nil: not set). The one place Quiet is kept.
-    public var quietUntil: Date? { lock.withLock { quietEnd } }
+    public var quietUntil: Date? {
+        let (end, deadline) = lock.withLock { (quietEnd, quietDeadline) }
+        guard let end, let deadline else { return nil }
+        // The clock was set since: when it will say, by its time now.
+        let now = clock().addingTimeInterval(deadline - uptime())
+        return abs(now.timeIntervalSince(end)) < 1 ? end : now
+    }
+    /// How long Quiet still lasts (nil: it is off or over).
+    public var quietRemaining: TimeInterval? {
+        guard let deadline = lock.withLock({ quietDeadline }) else { return nil }
+        let left = deadline - uptime()
+        return left > 0 ? left : nil
+    }
 
     /// Quiet is on now. Not the other reasons: the context feed uses this,
     /// since it must still pass an asked-for check's edits on.
     public func isQuiet(now: Date? = nil) -> Bool {
-        let at = now ?? clock()
-        return lock.withLock { quietEnd.map { $0 > at } ?? false }
+        guard let now else { return quietRemaining != nil }
+        return quietUntil.map { $0 > now } ?? false
     }
     /// "Don't show this again" on the grammar hint: stops the automatic grammar pass only.
     public func setGrammarNever(_ on: Bool) { lock.withLock { grammarNever = on } }
@@ -120,10 +143,10 @@ public final class AutomaticSend: @unchecked Sendable {
     }
 
     private func refusal(for document: UUID?, now: Date?) -> Refusal? {
-        let at = now ?? clock()
+        let quiet = isQuiet(now: now)
         return lock.withLock {
             if !automaticOn { return .automaticOff }
-            if let q = quietEnd, q > at { return .quiet }
+            if quiet { return .quiet }
             if let d = document, hintsOff.contains(d) { return .notInThisFile }
             return nil
         }

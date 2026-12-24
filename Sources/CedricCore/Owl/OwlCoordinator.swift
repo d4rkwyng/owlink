@@ -57,6 +57,8 @@ public final class OwlProviderRegistry {
 @MainActor
 public final class OwlCoordinator {
     public static let neverKey = "owlNeverShowHints"
+    /// Quiet for 1 Hour, kept over a relaunch (`SavedQuiet`).
+    public static let quietKey = "owlQuiet"
     /// Hints that are shown once ever (the letter easter egg).
     public static let onceEver: Set<String> = [RulesHintProvider.letterID]
 
@@ -200,6 +202,8 @@ public final class OwlCoordinator {
     /// This File" and automatic-off all feed it. Checked at send time.
     public let automaticSend: AutomaticSend
     private let defaults: UserDefaults
+    private let uptime: () -> TimeInterval
+    private let bootSession: String?
 
     public private(set) var lastActivity: Date?
     public private(set) var lastQuery: Date?
@@ -219,11 +223,19 @@ public final class OwlCoordinator {
     public private(set) var queryCount = 0
 
     public init(registry: OwlProviderRegistry = OwlProviderRegistry(), defaults: UserDefaults = .standard,
-                clock: @escaping () -> Date = { Date() }) {
+                clock givenClock: (() -> Date)? = nil, uptime givenUptime: (() -> TimeInterval)? = nil,
+                bootSession: String? = SavedQuiet.currentBootSession) {
+        let clock = givenClock ?? { Date() }
         self.registry = registry
         self.defaults = defaults
         self.clock = clock
-        automaticSend = AutomaticSend(clock: clock)
+        self.bootSession = bootSession
+        uptime = givenUptime ?? givenClock.map { c in { c().timeIntervalSinceReferenceDate } } ?? AutomaticSend.systemUptime
+        automaticSend = AutomaticSend(clock: clock, uptime: uptime)
+        // Quiet from before a relaunch (an update, say) goes on for what is left of it (astra-469).
+        if let left = SavedQuiet(defaults.dictionary(forKey: Self.quietKey))?.remaining(now: clock(), uptime: uptime(), bootSession: bootSession) {
+            automaticSend.setQuiet(until: clock().addingTimeInterval(left))
+        }
         never = Set(defaults.stringArray(forKey: Self.neverKey) ?? [])
         automaticSend.setGrammarNever(never.contains(GrammarMap.globalID))
     }
@@ -267,10 +279,17 @@ public final class OwlCoordinator {
 
     public var isDue: Bool { nextDueDate.map { $0 <= clock() } ?? false }
 
-    public var isQuiet: Bool { automaticSend.isQuiet(now: clock()) }
+    public var isQuiet: Bool { automaticSend.isQuiet() }
 
-    public func quiet(for seconds: TimeInterval) { automaticSend.setQuiet(until: clock().addingTimeInterval(seconds)) }
-    public func endQuiet() { automaticSend.setQuiet(until: nil) }
+    public func quiet(for seconds: TimeInterval) {
+        let end = clock().addingTimeInterval(seconds)
+        automaticSend.setQuiet(until: end)
+        defaults.set(SavedQuiet(end: end, length: seconds, deadline: uptime() + seconds, bootSession: bootSession).dictionary, forKey: Self.quietKey)
+    }
+    public func endQuiet() {
+        automaticSend.setQuiet(until: nil)
+        defaults.removeObject(forKey: Self.quietKey)
+    }
 
     // MARK: Asking
 

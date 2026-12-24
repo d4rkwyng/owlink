@@ -73,6 +73,12 @@ Merged since the last release; ships in the next update.
 - **Ask AI Now (Mac):** The answer is shown during Quiet for 1 Hour too.
 - **Your own AI server:** Its address comes back when you choose another engine and then the server again. Before, it was replaced by localhost.
 - **Ask Cedric:** A private key with no END line is still masked, but no longer takes the rest of the document and your question with it.
+- **Quiet for 1 Hour (Mac):** It lasts its hour even when Owlink is quit or updated in between, or the Mac's clock is set forward. Before, either could end it early.
+- **Automatic checks (Mac):** When you turn them back on, text you deleted while they were off is not sent. The next check uses the text as it is.
+- **Ask Cedric (iPhone and iPad):** It says where the AI runs: on this device, or the address of your server.
+- **Large binary files (iPhone and iPad):** A database or disk image is recognized from its first bytes. Before, all of it was read into memory first.
+- **Preview in a new window (iPad):** Dragging the preview onto another app no longer gives that app the document's path and name.
+- **Cedric (iPhone and iPad):** After restoring a version without very long lines, the owl's automatic hints come back right away.
 
 ## [0.7.5] - 2026-12-23
 

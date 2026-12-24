@@ -176,7 +176,7 @@ public actor OwlScheduler {
                 doc.inflight = nil
             }
             doc.context = context
-            doc.stale = false
+            doc.stale = keptOnlyForAsked(id)
             doc.timer?.cancel()
             doc.timer = nil
             docs[id] = doc
@@ -185,7 +185,7 @@ public actor OwlScheduler {
         if var doc = docs[id] {
             let isEdit = context.editGeneration != doc.context.editGeneration
             doc.context = context
-            doc.stale = false
+            doc.stale = keptOnlyForAsked(id)
             if isEdit {
                 doc.lastEdit = now
                 doc.inflight?.cancel()
@@ -194,10 +194,15 @@ public actor OwlScheduler {
             docs[id] = doc
             if isEdit || doc.timer == nil { arm(id, after: isEdit ? idleDelay : remainingWait(doc, now)) }
         } else {
-            docs[id] = Doc(context: context, opened: now, lastEdit: now)
+            docs[id] = Doc(context: context, opened: now, lastEdit: now, stale: keptOnlyForAsked(id))
             arm(id, after: idleDelay)
         }
     }
+
+    /// Nothing automatic may be sent now, so this text came only so that an edit cancels an asked-for check. What is
+    /// deleted after that check is not fed any more: the text must not go out once automatic checks are on again
+    /// (astra-699). The next edit or scroll then brings the text as it is.
+    private func keptOnlyForAsked(_ id: UUID) -> Bool { !config.automatic || !sendAllowed(id) }
 
     /// Typing must pause this long.
     private var idleDelay: TimeInterval { max(config.pauseDelay, config.minIdle) }
@@ -284,7 +289,8 @@ public actor OwlScheduler {
         for id in Array(docs.keys) {
             docs[id]?.timer?.cancel()
             docs[id]?.timer = nil
-            guard config.automatic, !autoReviewCapped.contains(id), let doc = docs[id], doc.inflight == nil else { continue }
+            if !config.automatic { docs[id]?.stale = true }   // nothing is fed from here on
+            guard config.automatic, !autoReviewCapped.contains(id), let doc = docs[id], !doc.stale, doc.inflight == nil else { continue }
             guard doc.askedGeneration != doc.context.editGeneration else { continue }
             arm(id, after: remainingWait(doc, now))
         }
@@ -323,7 +329,7 @@ public actor OwlScheduler {
         // Resume, or the next edit) may go out automatically. astra-691: Ask AI Now during
         // Quiet, Hints: Rules (interrupting it), the text deleted, Resume (nothing fed while
         // AI hints are paused), Rules + AI: the kept snapshot was re-armed and sent.
-        doc.stale = !sendAllowed(id)
+        doc.stale = keptOnlyForAsked(id)
         docs[id] = doc
         start(id, userAsked: true)
         return true
@@ -336,8 +342,9 @@ public actor OwlScheduler {
     public func gate(for id: UUID) -> Gate {
         if largeDocuments.contains(id) { return .largeDocument }
         if autoReviewCapped.contains(id) { return .autoReviewCapped }
-        guard let doc = docs[id], !doc.stale else { return .unknownDocument }
+        guard let doc = docs[id] else { return .unknownDocument }
         if !config.automatic { return .automaticOff }
+        if doc.stale { return sendAllowed(id) ? .unknownDocument : .sendNotAllowed }
         if !HintPrompt.hasEnoughText(doc.context.text) { return .tooShort }
         let now = clock.now
         if !appActive { return .inactive }

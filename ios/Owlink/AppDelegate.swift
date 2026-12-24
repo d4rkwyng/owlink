@@ -32,8 +32,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let c = UISceneConfiguration(name: "Default", sessionRole: session.role)
         // "Open Preview in New Window" (or a preview dragged out, or one
         // restored after a relaunch): a preview-only window.
-        let route = PreviewWindows.route(activities: options.userActivities.map { ($0.activityType, $0.userInfo) },
-                                         sessionUserInfo: session.userInfo)
+        let route = DetachedPreviews.route(activities: options.userActivities, session: session.userInfo)
         if case .preview = route {
             c.delegateClass = PreviewSceneDelegate.self
         } else {
