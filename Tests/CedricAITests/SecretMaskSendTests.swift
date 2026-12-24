@@ -90,6 +90,37 @@ import CedricCore
         #expect((Self.doc as NSString).substring(with: range) == Self.find)
     }
 
+    /// GUARD: a private key with no END line, in each way it can be written down: none of its lines is in the body of a
+    /// hint, a grammar pass or an Ask, where the lines may also be numbered.
+    @Test(.timeLimit(.minutes(2))) func noLineOfACutKeyIsSent() async throws {
+        let long = "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4", last = "Qx7Zk9aB=="
+        let plain = [Self.pemBegin, Self.pemBody, long, last]
+        let encrypted = [Self.pemBegin, "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123ABCD", "", Self.pemBody, long, last]
+        let gaps = [Self.pemBegin, "", Self.pemBody, "", long, "", last]
+        let forms: [(String) -> String] = [{ $0 }, { "    " + $0 }, { "> " + $0 }, { "# " + $0 }, { "\"" + $0 + "\\n\" +" }, { $0 + "\r" }]
+        for (f, form) in forms.enumerated() {
+            for (n, layout) in [plain, encrypted, gaps].enumerated() {
+                let text = "Notes for the team about the key.\n" + layout.map(form).joined(separator: "\n") + "\nThat was the key, I think.\n"
+                let server = StubServer()
+                server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#))
+                _ = try await LocalModelHintProvider(client: client(server), model: "m").requestHints(for: context(text))
+                let engine = ServerChatEngine(client: client(server), model: "m", kind: .lmStudio)
+                _ = try? await AIGrammar.check(text, engine: engine)
+                let s = OwlDocumentSnapshot(text: text, generation: 1, fileName: "notes.md", language: "markdown")
+                let ctx = try #require(OwlChatContext.build(s, scope: .wholeDocument, budget: 20_000))
+                _ = try? await OwlChatRunner.run(OwlChatRequest(question: "Is this safe?", context: ctx, snapshot: s, useTools: false, prose: true),
+                                                 engine: engine) { _ in }
+                let sent = bodies(server)
+                #expect(sent.count >= 3)
+                for b in sent {
+                    for l in [Self.pemBody, long, last, "0123ABCD"] { #expect(!b.contains(l), "form \(f), layout \(n): \(b)") }
+                    #expect(b.contains("That was the key, I think."), "form \(f), layout \(n): \(b)")
+                }
+                #expect(sent.contains { $0.contains("Is this safe?") })
+            }
+        }
+    }
+
     /// FIX: the grammar request body holds no planted secret.
     @Test(.timeLimit(.minutes(2))) func theGrammarRequestHoldsNoPlantedSecret() async throws {
         let server = StubServer()
