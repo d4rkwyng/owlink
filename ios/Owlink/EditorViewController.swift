@@ -3588,6 +3588,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let rows = viewportGutterRows(index: lineIndex, foldState: foldState)
             ?? caretGutterRows(index: lineIndex, foldState: foldState, visible: vr)
         lineNumberGutter.rows = rows
+        // The visible line before the first number (a fold's own line for a folded one).
+        lineNumberGutter.lineAbove = rows.first.flatMap { row in
+            row.line > 1 ? foldState.visibleLine(row.line - 2, lineIndex) + 1 : nil
+        }
         lineNumberGutter.foldMarks = foldColumnWidth > 0
             ? Dictionary(uniqueKeysWithValues: foldMarks(lines: rows.map { $0.line - 1 }).map { ($0.key + 1, $0.value) }) : [:]
         lineNumberGutter.setNeedsDisplay()

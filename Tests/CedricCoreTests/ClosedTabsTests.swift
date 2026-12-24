@@ -157,4 +157,12 @@ import Testing
         #expect(text.contains("keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))"), "saveSession must use ClosedTabs.bufferIDsToKeep")
         #expect(!text.contains("keep.insert(c.id)"), "a hand-built closed-tab keep set bypasses the tested function")
     }
+
+    /// astra-182: after a rename in the sidebar, Reopen Closed Tab opened whatever had the old name.
+    @Test func closedTabsFollowARenameInTheSidebar() {
+        var list = [SessionTab(path: "/p/a.txt"), SessionTab(path: "/p/dir/b.txt"), SessionTab(untitledName: "Untitled"), SessionTab(path: "/p/a.txt.bak")]
+        ClosedTabs.follow(&list, from: URL(fileURLWithPath: "/p/a.txt"), to: URL(fileURLWithPath: "/p/c.txt"), directory: false)
+        ClosedTabs.follow(&list, from: URL(fileURLWithPath: "/p/dir"), to: URL(fileURLWithPath: "/p/new"), directory: true)
+        #expect(list.map(\.path) == ["/p/c.txt", "/p/new/b.txt", nil, "/p/a.txt.bak"])
+    }
 }

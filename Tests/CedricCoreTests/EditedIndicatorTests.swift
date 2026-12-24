@@ -361,4 +361,25 @@ import Testing
         long.breaksChanged(to: nil, ending: .lf)
         #expect(!long.isDirty)
     }
+
+    /// astra-239: Undo of a line-ending change left a clean file marked edited.
+    @Test func undoOfAFormatChangeIsAsEditedAsBefore() {
+        var s = EditedState()
+        s.saved("a\n")
+        let before = s.formatMark
+        s.noteFormatChange()
+        let after = s.formatMark
+        #expect(s.isDirty)
+        s.formatRestored(to: before)
+        #expect(!s.isDirty)
+        s.formatRestored(to: after)
+        #expect(s.isDirty)
+        // Saved in the new format: undoing it is a change, redoing it isn't.
+        s.saved("a\n")
+        let saved = s.formatMark
+        s.formatRestored(to: before)
+        #expect(s.isDirty)
+        s.formatRestored(to: saved)
+        #expect(!s.isDirty)
+    }
 }

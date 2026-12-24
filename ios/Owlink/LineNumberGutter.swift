@@ -52,10 +52,17 @@ final class LineNumberGutter: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The 1-based line of the row nearest `point` (in the gutter's
-    /// coordinates), nil with no rows shown.
+    /// The line whose number is scrolled off the top while its later rows
+    /// still show (a wrapped line), if any.
+    var lineAbove: Int?
+
+    /// The 1-based line at `point` (in the gutter's coordinates), nil with
+    /// no rows shown. A number sits on its line's first row, so a wrapped
+    /// line goes on to the next number.
     func line(at point: CGPoint) -> Int? {
-        rows.min { abs($0.midY - point.y) < abs($1.midY - point.y) }?.line
+        let half = font.lineHeight / 2 + 1
+        if let row = rows.last(where: { $0.midY - half <= point.y }) { return row.line }
+        return lineAbove ?? rows.first?.line
     }
 
     /// The 1-based lines shown with a bookmark marker (for tests).

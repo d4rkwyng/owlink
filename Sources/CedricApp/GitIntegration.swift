@@ -109,6 +109,8 @@ final class GitTabState {
     private var started = false
     private var refreshing = false
     private var refreshAgain = false
+    /// The next refresh decodes HEAD's text anew.
+    private var decodeBaseAgain = false
     private var refreshTimer: Timer?
     private var diffTimer: Timer?
     private var lastEdit = Date.distantPast
@@ -162,6 +164,12 @@ final class GitTabState {
         refreshTimer = t
     }
 
+    /// Reopen with Encoding: HEAD's text was decoded as the old one.
+    func reopenedWithEncoding() {
+        decodeBaseAgain = true
+        scheduleRefresh()
+    }
+
     private func clear() {
         // Nothing to drop (a large document, a file outside any
         // repository): no gutter or status bar redraw.
@@ -193,7 +201,8 @@ final class GitTabState {
         refreshing = true
         let knownLoc = repo?.location
         let needPath = relativePath == nil
-        let cached = baseText != nil ? baseBlob : nil
+        let cached = baseText != nil && !decodeBaseAgain ? baseBlob : nil
+        decodeBaseAgain = false
         let encoding = tab.doc.encoding
         gitQueue.async { [weak self] in
             let result = Self.work(url: url, knownLocation: knownLoc, needPath: needPath, cached: cached, encoding: encoding)

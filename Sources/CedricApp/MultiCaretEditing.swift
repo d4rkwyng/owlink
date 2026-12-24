@@ -263,12 +263,13 @@ extension EditorTextView {
         // and the second copy landed after the first (astra-76): there the leftmost of them rewrites the line and the others
         // only add their ":".
         var clause: [Int: TextEdit] = [:]
+        let closers = Set(autoClosers)
         let edits: [MultiCaret.Edit] = carets.enumerated().map { i, c in
             let r = c.range
             if s.utf16.count == 1, let u = s.utf16.first {
                 if language == .python, s == ":", let e = pythonClauseEdit(r) { clause[i] = e; return relative(e) }
                 if pairingOn, let e = AutoEdit.typingEdit(u, in: ns, selection: r, language: language,
-                                                         afterIsAutoClosed: autoClosers.contains(NSMaxRange(r))) {
+                                                         afterIsAutoClosed: closers.contains(NSMaxRange(r))) {
                     if e.replacement.utf16.count == 2 { paired.insert(i) }
                     return relative(e)
                 }
@@ -287,8 +288,7 @@ extension EditorTextView {
             }
         }
         applyMulti(edits2, primary: multiPrimary, actionName: String(localized: "Typing")) { sel in
-            for i in paired { self.autoClosers.append(sel[i].location) }
-            if self.autoClosers.count > 64 { self.autoClosers.removeFirst(self.autoClosers.count - 64) }
+            self.autoClosers = MultiCaret.rememberClosers(self.autoClosers, adding: paired.map { sel[$0].location })
         }
     }
 

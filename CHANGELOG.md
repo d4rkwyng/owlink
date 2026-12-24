@@ -138,6 +138,13 @@ Merged since the last release; ships in the next update.
 - **Bookmark All Matches (iPhone and iPad):** With too many matches, Owlink says so and bookmarks none. Before, it bookmarked only the first 100,000.
 - **Save As Encoding (iPhone and iPad):** The encoding you pick is no longer marked "(guessed)".
 - **Find (iPhone and iPad):** Closing Find frees the copy of the text it searched.
+- **Line endings and encoding (Mac):** Undo now takes back a line ending or encoding you picked. The tab is no longer marked edited when everything is back as saved.
+- **Column selection (Mac):** Copying a rectangle over a short line and pasting it at as many carets puts one row at each.
+- **Auto-close (Mac):** Typing paired quotes at more than 64 carets no longer leaves an extra quote.
+- **`cedric -` (Mac):** Piped text is kept on disk until Owlink's session has it, so a crash right after opening can't lose it.
+- **Reopen Closed Tab (Mac):** After a rename in the sidebar, it opens the renamed file.
+- **Change marks (Mac):** Reopen with Encoding reads the committed text in the new encoding too.
+- **Line numbers (iPhone and iPad):** A tap beside a wrapped line bookmarks that line, not the next one.
 
 ## [0.7.5] - 2026-12-23
 

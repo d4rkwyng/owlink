@@ -47,6 +47,8 @@ public struct EditedState {
     public private(set) var textDiffers = false
     /// Encoding or line endings changed: written on save, not visible in the text.
     public private(set) var formatChanged = false
+    /// Counts the saves, opens and clean reloads: what `formatMark` was taken against.
+    private var baseline = 0
     /// Unsaved whatever the text says, until a save (session buffer, Keep Mine).
     public private(set) var forced = false
     /// The file is gone from its path: unsaved until it is back
@@ -143,6 +145,7 @@ public struct EditedState {
         formatChanged = false
         forced = false
         missing = nil
+        baseline += 1
     }
 
     /// The text's storage changed: `range` is what the changed part covers
@@ -204,6 +207,18 @@ public struct EditedState {
 
     /// Encoding or line endings changed (applied on save).
     public mutating func noteFormatChange() { formatChanged = true }
+
+    /// Whether the format is the saved one, for a change's undo step.
+    public struct FormatMark: Equatable, Sendable {
+        let changed: Bool, baseline: Int
+    }
+    public var formatMark: FormatMark { FormatMark(changed: formatChanged, baseline: baseline) }
+
+    /// Undo or redo put the format back to what it was at `mark`: as edited
+    /// as it was then, or edited if the tab was saved since.
+    public mutating func formatRestored(to mark: FormatMark) {
+        formatChanged = mark.baseline == baseline ? mark.changed : true
+    }
 
     /// Unsaved by definition until the next save.
     public mutating func forceDirty() { forced = true }
