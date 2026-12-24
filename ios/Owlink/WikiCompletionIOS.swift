@@ -105,6 +105,8 @@ final class WikiCompletionIOS: NSObject, UITableViewDataSource, UITableViewDeleg
     var isShown: Bool { isActive && !box.isHidden && box.superview != nil }
     /// The hardware keys are the list's: rows to pick, or a list on its way.
     var wantsKeys: Bool { isShown && (ranking || !rows.isEmpty) }
+    /// Escape is the list's even when all it says is that no note matches.
+    var wantsEscape: Bool { isShown }
     /// Listing and ranking are done (tests).
     var isSettled: Bool { listing == nil && !ranking }
 

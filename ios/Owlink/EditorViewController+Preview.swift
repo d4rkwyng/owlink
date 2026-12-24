@@ -235,8 +235,8 @@ extension EditorViewController {
     @objc func toggleFocusPreview() {
         guard hasEditorPreview else { return }
         if focusOn { exitFocusPreview(); return }
-        // The preview alone: a docked Ask Cedric panel closes.
-        closeAskPanel()
+        // The preview alone: a docked Ask Cedric panel closes. An answer in its sheet goes on.
+        if askPanel != nil { closeAskPanel() }
         previewOnBeforeFocus = previewOn
         focusOn = true
         previewOn = true

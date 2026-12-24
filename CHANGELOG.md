@@ -147,6 +147,14 @@ Merged since the last release; ships in the next update.
 - **Line numbers (iPhone and iPad):** A tap beside a wrapped line bookmarks that line, not the next one.
 - **Preview in a new window (iPhone Duo):** Open Preview in New Window is offered on the iPhone Duo too, in the menus and the preview's corner.
 - **Open Quickly (iPhone and iPad):** Closing it frees its memory.
+- **Compare (Mac):** VoiceOver reads a comparison line by line, saying what was added, removed or changed.
+- **Windows (Mac):** Reopened windows come back in the order they were in, with the front one in front.
+- **Close Window (Mac):** With a detached preview in front, it closes the preview, not the tabs it came from.
+- **Export as PDF:** A link to a local file keeps the part after `?`.
+- **Unsaved text (iPhone and iPad):** Copy Text keeps the draft while the file's drive isn't connected.
+- **Focus Preview (iPhone and iPad):** It no longer stops an answer in the Ask Cedric sheet.
+- **`[[` list (iPhone and iPad):** Esc closes it when no note matches.
+- **Settings (iPhone and iPad):** ⌘, no longer opens Settings a second time over the file browser.
 
 ## [0.7.5] - 2026-12-23
 

@@ -1500,6 +1500,28 @@ final class SettingsAndCloseTests: XCTestCase {
     }
 
 
+    /// astra-353: the browser's gear opened a Settings that ⌘, didn't know was there.
+    func testTheBrowsersSettingsIsTheOneCommandCommaLooksFor() {
+        XCTAssertTrue(UIHostingSettings.make() is SettingsHost)
+    }
+
+    /// astra-350: Focus Preview stopped an answer in the Ask Cedric sheet.
+    func testFocusPreviewLeavesTheAskSheetRunning() async throws {
+        let (_, editor) = editor()
+        let engine = DismissProbeEngine()
+        let model = try await startLongAsk(editor, engine: engine)
+        XCTAssertNil(editor.askPanel)
+        editor.toggleFocusPreview()
+        XCTAssertTrue(editor.focusOn)
+        // A stop shows only once the request has ended.
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(model.running)
+        model.stop()
+        let deadline = Date().addingTimeInterval(10)
+        while model.running, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(model.running)
+    }
+
     // MARK: Ask Cedric going away without Done (astra-758)
 
     /// A long whole-document review on a server engine, running in the

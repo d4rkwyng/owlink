@@ -30,6 +30,11 @@ extension AppDelegate {
     /// the session is saved while those tabs are still open (reopen on or
     /// off; with it off, launch reopens only the unsaved ones).
     @objc func closeWindow(_ sender: Any?) {
+        // A detached preview in front is the window to close, not its tab's.
+        if let key = NSApp.keyWindow, tabs.contains(where: { $0.previewWindow?.window === key }) {
+            key.performClose(sender)
+            return
+        }
         guard let w = currentTab?.window else { return }
         closeDocumentWindows(in: w)
     }

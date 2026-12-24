@@ -343,9 +343,7 @@ final class MarkdownPDFExport: NSObject {
     /// folder the PDF is saved in, so they still work beside the files.
     static func relink(_ page: PDFPage, savedIn folder: URL) {
         for a in page.annotations {
-            guard let u = a.url, u.scheme == PreviewFolder.scheme, let file = PreviewFolder.fileURL(for: u) else { continue }
-            var rel = WikiVault.relativeHref(file, from: folder)
-            if let f = u.fragment, !f.isEmpty { rel += "#" + f }
+            guard let u = a.url, u.scheme == PreviewFolder.scheme, let rel = PreviewFolder.relativeLink(for: u, from: folder) else { continue }
             a.url = URL(string: rel)
         }
     }

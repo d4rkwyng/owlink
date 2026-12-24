@@ -440,6 +440,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         textView.allowsEditingTextAttributes = false
         textView.markdownKeysEnabled = { [weak self] in self?.markdownEditable ?? false }
         textView.completionKeysEnabled = { [weak self] in self?.wikiCompletion?.wantsKeys ?? false }
+        textView.completionEscapeEnabled = { [weak self] in self?.wikiCompletion?.wantsEscape ?? false }
         textView.onCompletionKey = { [weak self] key in self?.wikiCompletion?.key(key) }
         textView.onMarkdownTab = { [weak self] in self?.handleMarkdownTab(forward: true) }
         textView.onBacktab = { [weak self] in self?.handleBacktab() }
@@ -3833,6 +3834,7 @@ final class EditorDocumentTextView: UITextView {
     var onBacktab: (() -> Void)?
     /// The `[[` list shows rows: ↑/↓, Return, Tab and Esc are its.
     var completionKeysEnabled: (() -> Bool)?
+    var completionEscapeEnabled: (() -> Bool)?
     var onCompletionKey: ((WikiCompletionIOS.Key) -> Void)?
     var onMarkdownPaste: (() -> Bool)?
     var onKeyboardCaretMove: (() -> Void)?
@@ -3849,9 +3851,10 @@ final class EditorDocumentTextView: UITextView {
 
     override var keyCommands: [UIKeyCommand]? {
         let completes = completionKeysEnabled?() == true
+        let escapes = completes || completionEscapeEnabled?() == true
         let markdown = markdownKeysEnabled?() == true
         let backtab = markdown || linesEditable?() == true
-        guard completes || backtab else { return super.keyCommands }
+        guard escapes || backtab else { return super.keyCommands }
 
         var keys: [UIKeyCommand]
         if completes {
@@ -3860,10 +3863,12 @@ final class EditorDocumentTextView: UITextView {
                 UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(completionDown)),
                 UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(completionEnter)),
                 UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(completionTab)),
-                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)),
             ]
         } else {
             keys = markdown ? [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))] : []
+        }
+        if escapes {
+            keys.append(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)))
         }
         if backtab {
             keys.append(UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backtab(_:))))

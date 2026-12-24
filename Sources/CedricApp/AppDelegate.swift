@@ -1454,7 +1454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for st in w.tabs {
                 let place = host.map { h in (host: h, index: h.tabGroup?.windows.count ?? 1) }
                 guard let tab = restoreTab(st, into: place), let window = tab.window else { continue }
-                if host == nil { host = window; orderInAlone(window, key: true) }
+                if host == nil { host = window; orderInAlone(window) }
             }
         }
         let closed = claimed.flatMap(\.closedTabs)
@@ -1536,6 +1536,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             closedTabs = closed
         }
         if reopen { restoreFolder(session.folder) }
+        // Saved front to back: the first is in front with the keyboard, each other one goes behind the last.
+        var behind: NSWindow?
         for w in plan.windows {
             let openTabs = SessionRestoreList.openTabs(w.tabs) { FileManager.default.fileExists(atPath: $0) }
             let selectedID = w.tabs.indices.contains(w.selectedTab) ? w.tabs[w.selectedTab].id : nil
@@ -1563,17 +1565,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let host else { continue }
             if group.floatOnTop { setWindowFloats(true, host) }
             pendingRestore += rest.sorted().map { PendingTab(tab: openTabs[$0], group: group, index: $0) }
-            orderInAlone(host, key: true)
+            orderInAlone(host, behind: behind)
+            behind = host
         }
     }
 
     /// A restored window, ordered in on its own: AppKit's automatic
     /// tabbing (`.preferred`) otherwise adds it to the window restored
     /// before it, and a session saved with two windows comes back as one.
-    private func orderInAlone(_ window: NSWindow, key: Bool) {
+    private func orderInAlone(_ window: NSWindow, key: Bool = true, behind: NSWindow? = nil) {
         let mode = window.tabbingMode
         window.tabbingMode = .disallowed
-        if key { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) }
+        if let behind {
+            window.order(.below, relativeTo: behind.windowNumber)
+        } else if key {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderFront(nil)
+        }
         window.tabbingMode = mode
     }
 
@@ -1600,7 +1609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             names.append(name)
             built.append(tab)
             // On screen before the next joins its tab group.
-            if host == nil, let w = tab.window { host = w; orderInAlone(w, key: true) }
+            if host == nil, let w = tab.window { host = w; orderInAlone(w) }
         }
         let kept = setAside.map { String(localized: "Its session file was kept as “\($0.lastPathComponent)” in \($0.deletingLastPathComponent().path).") } ?? ""
         let text = unreadableSession

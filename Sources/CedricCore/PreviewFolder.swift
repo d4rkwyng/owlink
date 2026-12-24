@@ -24,6 +24,17 @@ public enum PreviewFolder {
         return URL(fileURLWithPath: path).standardizedFileURL
     }
 
+    /// A page URL as a link relative to `folder` (an exported PDF's), its
+    /// query and heading kept.
+    public static func relativeLink(for url: URL, from folder: URL) -> String? {
+        guard let file = fileURL(for: url) else { return nil }
+        var rel = WikiVault.relativeHref(file, from: folder)
+        let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if let q = c?.percentEncodedQuery, !q.isEmpty { rel += "?" + q }
+        if let f = c?.percentEncodedFragment, !f.isEmpty { rel += "#" + f }
+        return rel
+    }
+
     /// `url`'s file, if it lies inside `folder` (after `..` and symbolic links).
     public static func file(for url: URL, in folder: URL) -> URL? {
         guard let file = fileURL(for: url), isInside(resolved(file), resolved(folder.standardizedFileURL)) else { return nil }

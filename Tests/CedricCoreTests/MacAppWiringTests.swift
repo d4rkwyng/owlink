@@ -190,6 +190,29 @@ struct MacAppWiringTests {
         #expect(try body("func saveSession(sync: Bool", in: "Sources/CedricApp/AppDelegate.swift").components(separatedBy: "removeSavedPipedFiles()").count == 3)
     }
 
+    /// astra-40: each restored window was made key in turn, so the back one ended in front.
+    @Test func restoredWindowsGoBehindTheFrontOne() throws {
+        let order = try body("private func orderInAlone(", in: "Sources/CedricApp/AppDelegate.swift")
+        #expect(order.contains("window.order(.below, relativeTo: behind.windowNumber)"))
+        let all = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/CedricApp/AppDelegate.swift"), encoding: .utf8)
+        #expect(all.contains("orderInAlone(host, behind: behind)\n            behind = host"))
+    }
+
+    /// astra-131: Close Window with a detached preview in front closed its tab's whole window.
+    @Test func closeWindowClosesTheDetachedPreviewInFront() throws {
+        let close = try body("@objc func closeWindow(", in: "Sources/CedricApp/FileCommands.swift")
+        let preview = try #require(close.range(of: "previewWindow?.window === key"))
+        let group = try #require(close.range(of: "closeDocumentWindows(in: w)"))
+        #expect(preview.lowerBound < group.lowerBound)
+    }
+
+    /// astra-90: the comparison is drawn by hand, so it has to say what it shows.
+    @Test func aComparisonCanBeReadAloud() throws {
+        let view = "Sources/CedricApp/CompareView.swift"
+        #expect(try body("private lazy var reading", in: view).contains("accessibilityValue() -> Any? { reading.text }"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {
