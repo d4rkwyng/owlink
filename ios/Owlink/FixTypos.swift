@@ -553,12 +553,17 @@ final class SpellStepCard: UIView, UITableViewDataSource, UITableViewDelegate {
     @objc private func takeFocus() { becomeFirstResponder() }
 
     func update(word: String, progress: String, guesses: [String], hasWord: Bool, canChange: Bool) {
+        // The same word with a new count: the suggestion picked stays (astra-348).
+        let same = hasWord && word == wordLabel.text && guesses == self.guesses
+        let picked = same ? table.indexPathForSelectedRow?.row ?? 0 : 0
         wordLabel.text = word
         progressLabel.text = progress
         self.guesses = guesses
         table.reloadData()
         emptyLabel.isHidden = !guesses.isEmpty || !hasWord
-        if !guesses.isEmpty { table.selectRow(at: IndexPath(row: 0, section: 0), animated: false, scrollPosition: .top) }
+        if !guesses.isEmpty {
+            table.selectRow(at: IndexPath(row: picked, section: 0), animated: false, scrollPosition: picked == 0 ? .top : .middle)
+        }
         changeButton.isEnabled = canChange
         changeAllButton.isEnabled = canChange
         for b in [skipButton, ignoreButton, learnButton] { b?.isEnabled = hasWord }

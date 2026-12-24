@@ -558,9 +558,14 @@ public struct RecoveryStore: Sendable {
     /// `savedAt` (the one an offer showed): a newer draft written since,
     /// by another window, is left.
     public func clear(documentPath path: String, onlyIfSavedAt savedAt: Date) {
+        clear(documentPath: path, onlyIfSavedAtOneOf: [savedAt])
+    }
+
+    /// As above, for a writer whose newest record may not have reached the disk.
+    public func clear(documentPath path: String, onlyIfSavedAtOneOf savedAt: [Date]) {
         locked { _ in
             let url = fileURL(forDocumentPath: path)
-            guard case .record(let r) = live(url), r.documentPath == path, r.savedAt == savedAt else { return }
+            guard case .record(let r) = live(url), r.documentPath == path, savedAt.contains(r.savedAt) else { return }
             try? FileManager.default.removeItem(at: url)
         }
     }

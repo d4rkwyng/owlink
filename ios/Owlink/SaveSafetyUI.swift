@@ -138,6 +138,8 @@ enum DocumentCopies {
 /// over from a crash, and a second open goes to that window.
 @MainActor enum OpenDocuments {
     static var registry = OpenDocumentRegistry()
+    /// Tests: a file another window has (a test host has only one scene).
+    static var openElsewhereForTests: ((URL) -> Bool)?
 
     static func isOpen(_ path: String) -> Bool { registry.contains(path: path) }
 
@@ -192,10 +194,11 @@ extension EditorViewController {
     private var lastWrite: Date?
     private var bookmark: Data?
     private var stopped = false
-    /// When the last record this writer made was saved. `clear` deletes only a record saved at that
-    /// moment: one already there belongs to an earlier session or another file, and a newer one
-    /// under the same path belongs to another window.
-    private var lastRecordSavedAt: Date?
+    /// When the records this writer made were saved, from the last one known to be on disk to the
+    /// newest: the newest may not have been written (a full disk), and then an earlier one is still
+    /// there (astra-622). `clear` deletes only a record saved at one of those moments: another one
+    /// belongs to an earlier session, another file or another window.
+    private var recordsSavedAt: [Date] = []
     private let now: () -> Date
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
@@ -222,7 +225,7 @@ extension EditorViewController {
             // Tests only: a draft write whose result is known.
             self.store = { [draftResults] record in
                 let ok = checkedWrite(record)
-                DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok, savedAt: record.savedAt) } }
             }
         } else {
             self.store = write ?? { [draftResults] record in
@@ -230,7 +233,7 @@ extension EditorViewController {
                 SaveSafetyStores.queue.async {
                     let ok: Bool
                     do { try store.write(record); ok = true } catch { ok = false }
-                    DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok) } }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { draftResults.writer?.noteDraftWrite(ok: ok, savedAt: record.savedAt) } }
                 }
             }
         }
@@ -272,7 +275,9 @@ extension EditorViewController {
         store(makeRecord(doc))
     }
 
-    fileprivate func noteDraftWrite(ok: Bool) {
+    fileprivate func noteDraftWrite(ok: Bool, savedAt: Date) {
+        // It replaced every record before it.
+        if ok, let k = recordsSavedAt.lastIndex(of: savedAt) { recordsSavedAt.removeFirst(k) }
         guard draftWriteFailed == ok else { return }
         draftWriteFailed = !ok
         onDraftWriteFailureChanged?(!ok)
@@ -301,7 +306,7 @@ extension EditorViewController {
     private func makeRecord(_ doc: TextDocument) -> RecoveryRecord {
         if bookmark == nil { bookmark = try? doc.fileURL.bookmarkData(options: .minimalBookmark) }
         let savedAt = now()
-        lastRecordSavedAt = savedAt
+        recordsSavedAt.append(savedAt)
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
                               fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token,
@@ -315,17 +320,16 @@ extension EditorViewController {
         let oldPath = path
         let newPath = newURL.standardizedFileURL.path
         guard oldPath != newPath else { return }
-        let oldSavedAt = lastRecordSavedAt
+        let oldSavedAt = recordsSavedAt
+        recordsSavedAt = []
         path = newPath
         bookmark = try? newURL.bookmarkData(options: .minimalBookmark)
         if !stopped, let doc = document, doc.hasUnsavedChanges {
             writeNow()
-        } else {
-            lastRecordSavedAt = nil
         }
-        if let oldSavedAt {
+        if !oldSavedAt.isEmpty {
             let store = SaveSafetyStores.recovery
-            SaveSafetyStores.queue.async { store.clear(documentPath: oldPath, onlyIfSavedAt: oldSavedAt) }
+            SaveSafetyStores.queue.async { store.clear(documentPath: oldPath, onlyIfSavedAtOneOf: oldSavedAt) }
         }
     }
 
@@ -334,9 +338,10 @@ extension EditorViewController {
         timer?.invalidate()
         timer = nil
         lastWrite = nil
-        guard let savedAt = lastRecordSavedAt else { return }
+        guard !recordsSavedAt.isEmpty else { return }
+        let savedAt = recordsSavedAt
         let store = SaveSafetyStores.recovery, path = path
-        SaveSafetyStores.queue.async { store.clear(documentPath: path, onlyIfSavedAt: savedAt) }
+        SaveSafetyStores.queue.async { store.clear(documentPath: path, onlyIfSavedAtOneOf: savedAt) }
     }
 
     /// As `stop(keepingCopy:)`, but a large kept copy (over

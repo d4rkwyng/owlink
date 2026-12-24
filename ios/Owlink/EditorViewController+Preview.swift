@@ -429,7 +429,6 @@ extension EditorViewController {
     func openLinked(_ url: URL, expecting: Beneath.FileID? = nil) {
         guard url.standardizedFileURL != document.fileURL.standardizedFileURL else { return }
         let opener = linkedNoteOpenerForTests ?? navigationController?.presentingViewController as? LinkedNoteOpener
-        afterClose = { [weak opener] in opener?.openLinkedNote(at: url, expecting: expecting) }
-        closeDocument()
+        close { [weak opener] in opener?.openLinkedNote(at: url, expecting: expecting) }
     }
 }

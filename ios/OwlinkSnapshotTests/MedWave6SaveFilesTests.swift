@@ -146,6 +146,67 @@ final class MedWave6SaveFilesTests: XCTestCase {
         XCTAssertEqual(try saved(editor), edited, "Undo after Revert to Opened Version must restore the pre-revert CRLF break")
     }
 
+    // MARK: astra-853
+
+    private func toasts(in view: UIView) -> [String] {
+        ((view as? PaddingLabel)?.text.map { [$0] } ?? []) + view.subviews.flatMap { toasts(in: $0) }
+    }
+
+    /// "Kept your version." is said once the version is saved, and not at
+    /// all when the save fails.
+    func testKeepMineSaysItKeptTheVersionOnlyOnceItIsSaved() throws {
+        // The copy of the other version can be made; only the save fails.
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("copies"), withIntermediateDirectories: true)
+        for automatically in [true, false] {
+            for fails in [true, false] {
+                let name = "automatic \(automatically), fails \(fails)"
+                AppSettings.saveAutomatically = automatically
+                let (editor, doc, url) = try openedEditor(file: "keep-\(automatically)-\(fails).txt", bytes: "original\n")
+                editor.replaceAllText(with: "mine\n")
+                doc.updateChangeCount(.done)
+                try Data("theirs\n".utf8).write(to: url)
+                var reverted: Bool?
+                doc.revert(toContentsOf: url) { reverted = $0 }
+                spin { reverted != nil }
+                XCTAssertTrue(doc.externalChangePending, name)
+                if fails { XCTAssertEqual(chmod(url.path, 0o444), 0); XCTAssertEqual(chmod(folder.path, 0o555), 0) }
+                defer { chmod(folder.path, 0o755); chmod(url.path, 0o644) }
+
+                editor.keepMineChosen(diskKept: true)
+                let said = { self.toasts(in: editor.view).contains(String(localized: "Kept your version.")) }
+                XCTAssertFalse(said(), "\(name): nothing is saved yet")
+                if fails {
+                    spin { !editor.saveErrorBanner.isHidden }
+                    XCTAssertFalse(editor.saveErrorBanner.isHidden, "\(name): the strip says it isn’t saved")
+                    XCTAssertFalse(said(), name)
+                } else {
+                    spin { said() }
+                    XCTAssertTrue(said(), name)
+                    XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "mine\n", name)
+                }
+                chmod(folder.path, 0o755)
+                chmod(url.path, 0o644)
+                close(doc)
+            }
+        }
+    }
+
+    // MARK: astra-187
+
+    /// A close for another file that stopped without a word (its save
+    /// failed) left that file waiting: Back, much later, opened it.
+    func testBackDoesNotOpenAFileAnEarlierCloseWasFor() throws {
+        AppSettings.saveAutomatically = true
+        let (editor, _, _) = try openedEditor(file: "back.txt", bytes: "text\n")
+        var opened = 0, dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.afterClose = { opened += 1 }
+        editor.closeDocument()
+        spin { dismissed }
+        XCTAssertTrue(dismissed)
+        XCTAssertEqual(opened, 0)
+    }
+
     // MARK: astra-424
 
     /// Keep Mine promises to save the user's version over the other one; with Save Automatically

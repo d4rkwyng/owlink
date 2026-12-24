@@ -30,6 +30,29 @@ final class LastOpenDocumentTests: XCTestCase {
         return url
     }
 
+    // MARK: Two windows
+
+    /// astra-304: the window that lost the race to reopen the last document
+    /// forgot it, though the other window had it open.
+    func testAReopenThatFindsTheFileOpenInAnotherWindowKeepsTheRecord() throws {
+        let url = try tempFile("text\n")
+        let record = LastOpenDocument.shared
+        let before = record.storedPath
+        defer {
+            OpenDocuments.openElsewhereForTests = nil
+            RecoveryOffer.reopenCancelled()
+            record.forget()
+            if let before { record.remember(URL(fileURLWithPath: before)) }
+        }
+        let browser = DocumentBrowserViewController()
+        record.remember(url)
+        let stored = try XCTUnwrap(record.storedPath)
+        OpenDocuments.openElsewhereForTests = { $0 == url }
+        browser.reopenLastDocument(at: url)
+        XCTAssertEqual(record.storedPath, stored)
+        XCTAssertFalse(RecoveryOffer.reopenInFlight, "the reopen still ended")
+    }
+
     // MARK: Setting
 
     func testUnsetSettingReopensAndExplicitValuesWin() {

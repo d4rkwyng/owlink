@@ -34,6 +34,13 @@ Merged since the last release; ships in the next update.
 - **Opening from the Files app (iPhone and iPad):** Opening a file while another is on screen now closes that one, saving it first, and shows the new one. Before, nothing happened.
 - **Ask Cedric shortcut (iPad):** Ask Cedric is now ⌥⌘/, as on the Mac. It shared ⇧⌘K with Delete Line, which keeps it.
 - **Replace in Files (Mac):** The preview now also finds text that is only in an unsaved tab when no saved file has it. Before, it said "Nothing to replace."
+- **Fix Typos (iPhone and iPad):** The suggestion you pick stays picked while the typos are still being counted. Before, Return could use the first one instead.
+- **Fix Typos (Mac):** In a read-only file, Change no longer moves on as if it had changed the word.
+- **Don't Save (iPhone and iPad):** Text you chose not to save is no longer offered again at the next launch when a later recovery copy couldn't be written.
+- **Keep Mine (iPhone and iPad):** "Kept your version." appears once your version is saved, not before.
+- **Back button (iPhone and iPad):** It no longer opens a file you had tried to open earlier.
+- **Two windows (iPad):** The last open file is reopened at launch even when two windows had tried to open it.
+- **Words today (Mac):** Lines added to a file you follow no longer count as words you wrote.
 - **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 - **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.

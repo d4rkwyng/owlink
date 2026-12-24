@@ -164,8 +164,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     static func openFromOutside(_ url: URL, over root: UIViewController, _ open: @escaping () -> Void) {
         if let editor = EditorCommandRouting.editor(presentedBy: root) {
             guard editor.document.fileURL.standardizedFileURL != url.standardizedFileURL else { return }
-            editor.afterClose = open
-            editor.closeDocument()
+            editor.close(then: open)
         } else if let viewer = (root.presentedViewController as? UINavigationController)?.viewControllers.first as? FileViewerController {
             viewer.close(open)
         } else {
@@ -735,7 +734,12 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
 
     /// Already open in another window (iPad): bring that one forward rather
     /// than open a second copy that would overwrite the first's saves.
+    private func isOpenElsewhere(_ url: URL) -> Bool {
+        OpenDocuments.openElsewhereForTests?(url) == true || OpenDocuments.otherWindow(having: url, than: windowID) != nil
+    }
+
     private func bringForwardIfOpenElsewhere(_ url: URL) -> Bool {
+        if OpenDocuments.openElsewhereForTests?(url) == true { return true }
         guard let session = OpenDocuments.otherWindow(having: url, than: windowID) else { return false }
         UIApplication.shared.requestSceneSessionActivation(session, userActivity: nil, options: nil) { [weak self] error in
             self?.alert(String(localized: "\(url.lastPathComponent) is open in another window"), error.localizedDescription)
@@ -758,7 +762,8 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         // the record (and its security scope).
         let finishReopen: (Bool) -> Void = { [weak self] opened in
             guard reopening else { return }
-            if !opened { LastOpenDocument.shared.forget(url) }
+            // Not when another window has it open: the record is that window's now (astra-304).
+            if !opened, self?.isOpenElsewhere(url) != true { LastOpenDocument.shared.forget(url) }
             if let self {
                 RecoveryOffer.reopenFinished(opened: opened, browser: self)
             } else {
