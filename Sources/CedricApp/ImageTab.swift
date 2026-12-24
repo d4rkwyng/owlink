@@ -615,16 +615,13 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// Edit › Copy: the image itself (the file's own bytes for its type,
     /// and TIFF made only when something pastes it).
     @objc func copy(_ sender: Any?) {
-        guard info != nil else { NSSound.beep(); return }
+        guard info != nil, let copied = try? CopiedImage(contentsOf: fileURL) else { NSSound.beep(); return }
         let pb = NSPasteboard.general
         pb.clearContents()
         let item = NSPasteboardItem()
-        let uti = (CGImageSourceCreateWithURL(fileURL as CFURL, nil)).flatMap { CGImageSourceGetType($0) as String? }
         // The file's own bytes as its own type (JPEG stays JPEG, nothing re-encoded).
-        if let uti, let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) {
-            item.setData(data, forType: NSPasteboard.PasteboardType(uti))
-        }
-        let provider = ImagePasteProvider(url: fileURL)
+        if let type = copied.type { item.setData(copied.data, forType: NSPasteboard.PasteboardType(type)) }
+        let provider = ImagePasteProvider(copied)
         ImagePasteProvider.current = provider
         let promised = [NSPasteboard.PasteboardType.tiff, .png].filter { !item.types.contains($0) }
         if !promised.isEmpty { item.setDataProvider(provider, forTypes: promised) }
@@ -738,22 +735,12 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 final class ImagePasteProvider: NSObject, NSPasteboardItemDataProvider {
     /// The pasteboard doesn't keep its provider: the last one stays here.
     @MainActor static var current: ImagePasteProvider?
-    let url: URL
-    init(url: URL) { self.url = url }
+    let image: CopiedImage
+    init(_ image: CopiedImage) { self.image = image }
 
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return }
-        let data = NSMutableData()
-        let uti = (type == .png ? UTType.png : UTType.tiff).identifier as CFString
-        guard let dest = CGImageDestinationCreateWithData(data, uti, 1, nil) else { return }
-        // Turned the way it is shown.
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        var add: [CFString: Any] = [:]
-        if let o = props?[kCGImagePropertyOrientation] { add[kCGImagePropertyOrientation] = o }
-        CGImageDestinationAddImage(dest, img, add as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return }
-        item.setData(data as Data, forType: type)
+        guard let data = image.converted(to: type == .png ? .png : .tiff) else { return }
+        item.setData(data, forType: type)
     }
 }
 

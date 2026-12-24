@@ -219,6 +219,21 @@ final class NoteLinksTests: XCTestCase {
         XCTAssertFalse(other.ok, "opened: \(other.text)")
     }
 
+    /// astra-541: Cancel stops the read of a linked note at the next chunk, not after all of it.
+    func testCancelStopsTheReadOfALinkedNote() throws {
+        let d = try vault()
+        let alpha = d.appendingPathComponent("Alpha.md")
+        try Data(repeating: UInt8(ascii: "a"), count: 5 * LoadProgress.readChunk).write(to: alpha)
+        let note = try checkedAlpha(d)
+        let doc = TextDocument.linkedNote(at: note.url, expecting: note.id)
+        let progress = LoadProgress()
+        progress.onAdvanceForTests = { [weak progress] _, _ in progress?.cancel() }
+        doc.loadProgress = progress
+        XCTAssertFalse(try open(doc).ok)
+        XCTAssertGreaterThan(progress.bytesDone, 0)
+        XCTAssertLessThan(progress.bytesDone, progress.bytesTotal, "read to the end before Cancel was seen")
+    }
+
     /// The same, with the note left alone: it opens (the test's control).
     func testCheckedNoteOpens() throws {
         let d = try vault()

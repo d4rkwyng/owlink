@@ -362,7 +362,7 @@ final class AskCedricModel: ObservableObject {
             refreshScope()
             return
         }
-        guard confirmedCap({ [weak self] in self?.ask(q, action: action, inlineSelection: inlineSelection) }) else { return }
+        guard confirmedCap(wholeFile: inlineSelection == nil && scope == .wholeDocument, { [weak self] in self?.ask(q, action: action, inlineSelection: inlineSelection) }) else { return }
         // A new question doesn't wait behind the last: that one is abandoned.
         abandonRunning()
         var snap = makeSnapshot()
@@ -388,7 +388,7 @@ final class AskCedricModel: ObservableObject {
     /// after a high finding or a partial review.
     func checkScriptSafety() {
         guard canCheckScript else { return }
-        guard confirmedCap({ [weak self] in self?.checkScriptSafety() }) else { return }
+        guard confirmedCap(wholeFile: true, { [weak self] in self?.checkScriptSafety() }) else { return }
         abandonRunning()
         let snap = makeSnapshot()
         let text = snap.text
@@ -494,10 +494,10 @@ final class AskCedricModel: ObservableObject {
     /// Over the auto-review cap, the first request about the file is
     /// confirmed (the Mac's "Ask Cedric about this large file?"), Cancel
     /// the default. True: go ahead now.
-    private func confirmedCap(_ then: @escaping () -> Void) -> Bool {
+    private func confirmedCap(wholeFile: Bool, _ then: @escaping () -> Void) -> Bool {
         guard !capConfirmed, let size = autoReviewCapped() else { return true }
         afterCapConfirmation = then
-        capConfirmation = AutoReviewCap.confirmation(fileName: fileName ?? String(localized: "Untitled"), size: size)
+        capConfirmation = AutoReviewCap.confirmation(fileName: fileName ?? String(localized: "Untitled"), size: size, wholeFile: wholeFile)
         return false
     }
 

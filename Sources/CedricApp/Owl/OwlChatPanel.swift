@@ -789,7 +789,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         guard let tab, docID != nil else { return }
         // Over the auto-review cap: only once the user confirmed.
         guard !tab.autoReviewCapped || tab.autoReviewAskConfirmed else {
-            tab.confirmAskingCedric(over: panel) { [weak self] in self?.checkScriptSafety() }
+            tab.confirmAskingCedric(over: panel, wholeFile: true) { [weak self] in self?.checkScriptSafety() }
             return
         }
         guard let id = docID else { return }
@@ -925,7 +925,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         // user has confirmed (the size, and that auto-review is off). The
         // whole-file chunked review starts only from here.
         guard !tab.autoReviewCapped || tab.autoReviewAskConfirmed else {
-            tab.confirmAskingCedric(over: panel) { [weak self] in
+            tab.confirmAskingCedric(over: panel, wholeFile: scope == .wholeDocument) { [weak self] in
                 self?.ask(question: question, action: action, selection: selection, scope: forced, scan: scan,
                           scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, showQuestion: showQuestion, inline: inline,
                           wideningConfirmed: wideningConfirmed)
@@ -1688,7 +1688,7 @@ extension EditorWindowController {
 
     func checkScriptSafety() {
         guard canCheckScriptSafety else { NSSound.beep(); return }
-        confirmAskingCedric { [weak self] in
+        confirmAskingCedric(wholeFile: true) { [weak self] in
             guard let self else { return }
             let p = self.chatPanel()
             p.show()

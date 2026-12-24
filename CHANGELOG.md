@@ -88,6 +88,11 @@ Merged since the last release; ships in the next update.
 - **Folded code (Mac):** A file that another app changed while Owlink was closed opens unfolded. Before, other parts of it could come back folded.
 - **Files on a network drive (Mac):** A drive that stops answering no longer freezes Owlink when a file in a background tab changes.
 - **Quiet for 1 Hour and Not in This File:** They now also stop a check by the built-in model or Apple Intelligence that was just about to start.
+- **Copying an image (Mac):** What you paste is the picture you copied, even if the file has been replaced since.
+- **Asking about a large file:** When the question is about the whole document, the message before it says that the whole file is sent. Before, it said "what the check needs".
+- **The owl with the built-in model (Mac):** After the model has left memory, the owl says that automatic hints start again when you ask Cedric.
+- **Sharing a workbook (iPhone and iPad):** If another app changed the file after you opened it, Share shows you the new version first.
+- **Canceling a linked note (iPhone and iPad):** Cancel stops opening a large linked note right away.
 
 ## [0.7.5] - 2026-12-23
 

@@ -52,10 +52,10 @@ extension EditorWindowController {
     /// text is replaced. Under the cap, or already confirmed: `proceed`
     /// at once. `host`: the window to attach the sheet to (Ask Cedric's
     /// panel when asked from there; the tab's window otherwise).
-    func confirmAskingCedric(over host: NSWindow? = nil, then proceed: @escaping @MainActor () -> Void) {
+    func confirmAskingCedric(over host: NSWindow? = nil, wholeFile: Bool = false, then proceed: @escaping @MainActor () -> Void) {
         guard autoReviewCapped, !autoReviewAskConfirmed else { proceed(); return }
         guard let w = host ?? window, w.attachedSheet == nil else { NSSound.beep(); return }
-        let text = AutoReviewCap.confirmation(fileName: doc.displayName, size: autoReviewSize)
+        let text = AutoReviewCap.confirmation(fileName: doc.displayName, size: autoReviewSize, wholeFile: wholeFile)
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = text.title

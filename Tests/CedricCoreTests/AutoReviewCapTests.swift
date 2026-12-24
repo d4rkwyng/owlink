@@ -108,5 +108,10 @@ import Testing
         #expect(c.message.contains("730 KB, 6,132 lines"))
         #expect(c.message.contains("100 KB or 2,000 lines"))
         #expect(c.message.contains("auto-review is off"))
+        #expect(!c.message.contains("whole file"), "a hint about what is on screen sends that only")
+        // astra-792: a question about the whole document says that all of it goes.
+        let whole = AutoReviewCap.confirmation(fileName: "pwnagotchi.log", size: size, wholeFile: true)
+        #expect(whole.title == c.title && whole.message.contains("730 KB, 6,132 lines"))
+        #expect(whole.message.contains("sends the whole file") && whole.message.contains("many requests"))
     }
 }

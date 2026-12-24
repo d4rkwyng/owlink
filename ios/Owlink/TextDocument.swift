@@ -176,7 +176,9 @@ final class TextDocument: UIDocument {
         var head = Data(count: TextCodec.binarySample)
         let got = head.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
         try refuseBinary(head: head.prefix(max(got, 0)))
-        let data = try handle.readToEnd() ?? Data()
+        // Cancel stops this read too, not only an ordinary open's (astra-541).
+        let data = try TextCodec.contents(of: handle.fileDescriptor, at: url, progress: loadProgress)
+        try loadProgress?.check()
         expectedFile = nil
         try load(fromContents: data, ofType: fileType)
     }
