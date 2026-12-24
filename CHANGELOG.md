@@ -11,6 +11,8 @@ Merged since the last release; ships in the next update.
 ### Added
 - **Zip files:** Opening a zip lists the files in it, and you can extract one, several or all of them to a folder you choose. Existing files are never replaced without asking. On Mac, iPhone and iPad.
 - **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
+- **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
+- **3D models:** STL and 3MF files open in 3D on Mac, iPhone and iPad. Turn, move and zoom the model, and see its size and triangle count. An STL that is a text file can still be edited with Open as Text. Viewing never changes the file.
 
 ### Fixed
 - **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.

@@ -21,6 +21,8 @@ public enum DocumentKind: String, Codable, Sendable {
     case archive
     /// An audio or video file: a read-only player tab.
     case media
+    /// A 3D model (STL, 3MF): a read-only 3D viewer tab.
+    case model
 
     /// The PDF header every PDF file starts with.
     public static let pdfMagic: [UInt8] = Array("%PDF-".utf8)
@@ -62,6 +64,7 @@ public enum DocumentKind: String, Codable, Sendable {
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &dir), dir.boolValue {
             return OfficeFormat.forDirectory(url.lastPathComponent) != nil ? .office : .text
         }
+        if ModelFormat.forFile(url: url) != nil { return .model }
         var prefix: [UInt8] = []
         if let h = try? FileHandle(forReadingFrom: url) {
             prefix = Array((try? h.read(upToCount: prefixLength)) ?? Data())

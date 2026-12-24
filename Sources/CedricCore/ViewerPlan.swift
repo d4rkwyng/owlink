@@ -20,6 +20,8 @@ public struct ViewerPlan: Equatable, Sendable {
         case sheetGrid
         /// A zip's contents, with Extract.
         case archive
+        /// The 3D model viewer (STL, 3MF).
+        case model
     }
 
     /// What `DocumentKind.detect` says: the Mac's classification.
@@ -30,6 +32,8 @@ public struct ViewerPlan: Equatable, Sendable {
     /// (The Mac also reads `.doc` and `.rtfd` through AppKit, which iOS
     /// does not have.)
     public var canOpenAsText: Bool
+    /// "Transcribe to Text" is offered: an audio or video file.
+    public var canTranscribe: Bool { kind == .media }
     /// The file is a PDF (its text comes from PDFKit).
     public var isPDF: Bool { kind == .pdf }
 
@@ -49,6 +53,9 @@ public struct ViewerPlan: Equatable, Sendable {
             return ViewerPlan(kind: kind, office: nil, primary: .editor, canOpenAsText: false)
         case .pdf:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: true)
+        case .model:
+            // `plan(url:)` knows whether an STL is text.
+            return ViewerPlan(kind: kind, office: nil, primary: .model, canOpenAsText: false)
         case .image, .certificate, .media:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: false)
         case .archive:
@@ -66,6 +73,9 @@ public struct ViewerPlan: Equatable, Sendable {
     /// with no telling extension, its directory); never writes.
     public static func plan(url: URL) -> ViewerPlan {
         let kind = DocumentKind.detect(url: url)
+        if kind == .model {
+            return ViewerPlan(kind: kind, office: nil, primary: .model, canOpenAsText: ModelFormat.forFile(url: url) == .stlText)
+        }
         let office = kind == .office ? OfficeFormat.detect(url: url) : nil
         var prefix: [UInt8] = []
         var dir: ObjCBool = false

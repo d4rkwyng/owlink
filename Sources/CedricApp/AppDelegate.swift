@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var certificateTabs: [CertificateTabController] = []
     var zipTabs: [ZipTabController] = []
     var mediaTabs: [MediaTabController] = []
+    /// 3D models (ModelTab.swift).
+    var modelTabs: [ModelTabController] = []
     let store = SessionStore(directory: SessionStore.defaultDirectory())
     /// The lock on the session folder this copy owns (astra-286).
     private let instanceLock = SessionInstanceLock()
@@ -736,7 +738,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return nil
         }
         restorePendingTab(for: std)
-        if let existing = viewerTab(for: std) {
+        // Open as Text on a 3D model: its text opens beside the model's tab.
+        if let existing = viewerTab(for: std), !(asText && existing is ModelTabController) {
             existing.window?.makeKeyAndOrderFront(nil)
             return nil
         }
@@ -765,6 +768,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             case .archive: openZip(std); return nil
             // Audio and video: a player tab.
             case .media: openMedia(std); return nil
+            // STL, 3MF: a 3D tab.
+            case .model: openModel(std); return nil
             case .text: break
             }
         }
@@ -1630,7 +1635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if st.pdf != nil || st.explicitText != true && !st.hasBuffer && st.path.map(DocumentKind.hasPDFExtension) == true {
             return restorePDFTab(st, into: place)
         }
-        if st.image != nil || st.office != nil || st.certificate != nil || st.archive != nil || st.media != nil { return restoreViewerTab(st, into: place) }
+        if st.image != nil || st.office != nil || st.certificate != nil || st.archive != nil || st.media != nil || st.model != nil { return restoreViewerTab(st, into: place) }
         var text: String?
         var held = false
         if st.hasBuffer {

@@ -1779,4 +1779,26 @@ final class OwlinkUITests: XCTestCase {
         gateShot("6-pdf-viewer")
     }
 
+    /// A text STL opens in 3D, turns under a finger, and Open as Text puts
+    /// the file itself in the editor.
+    func testATextSTLOpensIn3DAndAsText() {
+        let app = launch("sample.stl", fresh: true)
+        let model = app.descendants(matching: .any)["viewer.model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 15), "the 3D viewer didn't open")
+        let facts = app.staticTexts["viewer.model.facts"]
+        expectation(for: NSPredicate(format: "label == '20 × 30 × 25 · 6 triangles'"), evaluatedWith: facts)
+        waitForExpectations(timeout: 10)
+        let before = model.screenshot().pngRepresentation
+        model.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: model.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "3d-viewer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertNotEqual(model.screenshot().pngRepresentation, before, "the model didn't turn")
+        app.descendants(matching: .any)["viewer.more"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["Open in Quick Look"].exists, "Quick Look has no STL preview on iOS")
+        app.buttons["Open as Text"].firstMatch.tap()
+        XCTAssertTrue((editor(app).value as? String)?.hasPrefix("solid pyramid") == true, "not the file's text")
+    }
 }
