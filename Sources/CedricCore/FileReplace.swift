@@ -70,6 +70,18 @@ public struct ReplaceEdit: Sendable, Equatable {
         if removedCut { s += "… (" + String(localized: "match continues") + ")" }
         return s
     }
+
+    /// The preview row in words: on screen only color and a line through the text tell old from new (astra-722).
+    public var spoken: String {
+        let text = lineText as NSString
+        let at = min(lineRange.location, text.length)
+        let old = removedLineBreaks > 0 ? struckDisplay
+            : text.substring(with: NSRange(location: at, length: min(lineRange.length, text.length - at)))
+        let new = replacement.replacingOccurrences(of: "\n", with: "⏎")
+        let whole = lineText.trimmingCharacters(in: .whitespaces)
+        if new.isEmpty { return String(localized: "Line \(line): delete “\(old)” from “\(whole)”") }
+        return String(localized: "Line \(line): replace “\(old)” with “\(new)” in “\(whole)”")
+    }
 }
 
 /// Why a file is left out of a replace.

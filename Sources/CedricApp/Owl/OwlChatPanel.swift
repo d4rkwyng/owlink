@@ -981,6 +981,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             let made = await OwlAskTurnGate.makeEngine(settings: { AskCedricEngine.settings() },
                                                        make: { await OwlChatStore.shared.engine() })
             guard let engine = made.engine else {
+                if let s = AskCedricEngine.settings(), await OwlChatEngines.needsModelChoice(settings: s) {
+                    self.finish(ticket, nil, error: String(localized: "Your server has no model that Cedric picks on his own. Choose one in Cedric › Cedric AI Settings…"))
+                    return
+                }
                 self.finish(ticket, nil, error: String(localized: "No AI engine is ready. Set one up in Cedric › Cedric AI Settings…"))
                 return
             }

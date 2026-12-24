@@ -197,6 +197,7 @@ final class EditorGrammar {
         timer = nil
         offerTimer?.invalidate()
         offerTimer = nil
+        aiPass?.cancel()
     }
 
     /// Edits move the underlines with their words; touched ones go.
@@ -296,6 +297,8 @@ final class EditorGrammar {
     /// AI passes started (checks).
     private(set) var aiPasses = 0
     private(set) var aiRunning = false
+    /// The pass under way: it stops when the tab closes (astra-802).
+    private var aiPass: Task<Void, Never>?
     private var lastAIPass: Date?
 
     /// An AI engine is on (or the test fake), Owl chat is on, and the text
@@ -319,7 +322,7 @@ final class EditorGrammar {
         // the pass waits (masking, server discovery, the name lookup).
         let gate = send.sendGate(userAsked: userAsked, document: docID, fileAllows: { [weak self] in
             Self.onMain { MainActor.assumeIsolated { self?.fileStillAllowsGrammar ?? false } }
-        })
+        }, askAllows: { Self.onMain { MainActor.assumeIsolated { Settings.shared.owlChat } } })
         let window = tab.owlContextWindow(sent: true)
         let ctx = window.context
         let generation = tab.doc.changeCount
@@ -333,7 +336,7 @@ final class EditorGrammar {
         tab.owl?.setThinking(true)
         // Asked for: may load the built-in model. Automatic: may not
         // (BuiltInModelHost refuses; `automaticAIAllowed` already checked).
-        BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) { Task { @MainActor [weak self] in
+        BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) { aiPass = Task { @MainActor [weak self] in
             let masked = await Task.detached(priority: .utility) {
                 ProseMask.masked(text as NSString, language: language, openFence: lead.fence, blankPrefix: lead.frontMatter)
             }.value
@@ -352,6 +355,8 @@ final class EditorGrammar {
             self.aiRunning = false
             guard let tab = self.tab else { return }
             tab.owl?.setThinking(false)
+            // Stopped, or Ask Cedric went off: nothing was checked, so nothing is said about the text.
+            guard !Task.isCancelled, Settings.shared.owlChat else { done?(0); return }
             guard tab.doc.changeCount == generation, self.mayCheck else { done?(0); return }
             let ns = tab.textView.string as NSString
             let found = GrammarMap.issues(results, text: masked as NSString, offset: start).filter { i in

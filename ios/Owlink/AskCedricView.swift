@@ -336,7 +336,7 @@ final class AskCedricModel: ObservableObject {
         previewTools = OwlChatEngines.configuredScoreKey(settings: s).map { gate.allowsTools($0) } ?? false
         refreshScope()
         guard let engine = await makeEngine(s) else {
-            unavailable = AIStatus.noEngineMessage
+            unavailable = await AIStatus.noEngine(for: s)
             return
         }
         unavailable = nil
@@ -564,7 +564,9 @@ final class AskCedricModel: ObservableObject {
             // Abandoned for a newer question while the engine was made.
             guard self.requestID == id else { return }
             guard let engine = made else {
-                self.finish(error: AIStatus.noEngineMessage)
+                let why = await AIStatus.noEngine(for: startedWith)
+                guard self.requestID == id else { return }
+                self.finish(error: why)
                 return
             }
             self.rememberEngine(engine)

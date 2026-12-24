@@ -154,4 +154,39 @@ import CedricCore
         let gate = try #require(send.sendGate(userAsked: false, document: doc))
         #expect(gate())
     }
+
+    /// astra-626: Ask Cedric went off while a pass the user asked for was still looking for its model.
+    @Test func anAskedForPassSendsNothingOnceAskCedricIsOff() async throws {
+        let (send, doc) = wiredSend()
+        let c = Counter()
+        for on in [true, false] {
+            let gate = send.sendGate(userAsked: true, document: doc, askAllows: { on })
+            _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c), sendAllowed: gate)
+            #expect(c.count == 1, "Ask Cedric \(on ? "on" : "off")")
+        }
+        // GUARD: an automatic pass is still held to its own rules.
+        send.setQuiet(until: Date().addingTimeInterval(3600))
+        #expect(send.sendGate(userAsked: false, document: doc, askAllows: { true })?() == false)
+    }
+
+    /// astra-802: the tab closed (`Grammar.stop` cancels the pass) before the request went out.
+    @Test func aPassWhoseTabClosedSendsNothing() async throws {
+        let c = Counter()
+        let pass = Task {
+            while !Task.isCancelled { await Task.yield() }
+            _ = try await AIGrammar.check("This are a sentence with a mistake.", engine: CountingEngine(counter: c))
+        }
+        pass.cancel()
+        await #expect(throws: CancellationError.self) { try await pass.value }
+        #expect(c.count == 0)
+    }
+
+    /// CedricApp has no test target: that closing a tab reaches the pass is read from the source.
+    @Test func closingATabCancelsThePass() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/Grammar.swift"), encoding: .utf8)
+        let stop = try #require(source.components(separatedBy: "    func stop() {").last?.components(separatedBy: "\n    }").first)
+        #expect(stop.contains("aiPass?.cancel()") && source.contains("{ aiPass = Task { @MainActor"))
+        #expect(source.contains("askAllows: {"))
+    }
 }

@@ -42,6 +42,8 @@ public enum AIGrammar {
         // The client asks the same gate again after its name lookup, right before the POST (and before a retry).
         let check = sendAllowed.map { SendGate.Check($0) }
         let wire = messages(text: capped, model: engine.scoreKey, server: engine.usesServer)
+        // Its tab was closed while the engine was made (astra-802).
+        try Task.checkCancellation()
         let turn: OwlTurn
         do {
             turn = try await SendGate.$consent.withValue(consent) { try await SendGate.$current.withValue(check) {

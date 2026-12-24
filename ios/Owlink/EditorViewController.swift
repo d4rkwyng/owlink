@@ -3162,7 +3162,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             showExportError(CocoaError(.fileNoSuchFile))
             return
         }
-        let directory = caches.appendingPathComponent("ShareCopy-\(UUID().uuidString)", isDirectory: true)
+        let directory = caches.appendingPathComponent("\(ShareCopy.prefix)\(UUID().uuidString)", isDirectory: true)
         // A binary file opened as text shares the file's own bytes, read
         // through a coordinated read that waits for another app's coordinated
         // write: off the main thread, with a limit and a Cancel, never
@@ -3944,4 +3944,13 @@ final class ShareCopy {
     init(directory: URL) { self.directory = directory }
     func remove() { try? FileManager.default.removeItem(at: directory) }
     deinit { remove() }
+
+    static let prefix = "ShareCopy-"
+    /// The copies an earlier run left: iOS ended the app while its share sheet was up. Asked at launch, before this
+    /// run makes any.
+    static func leftovers(in folder: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first) -> [URL] {
+        guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        return names.filter { $0.hasPrefix(prefix) && UUID(uuidString: String($0.dropFirst(prefix.count))) != nil }
+            .map { folder.appendingPathComponent($0, isDirectory: true) }
+    }
 }
