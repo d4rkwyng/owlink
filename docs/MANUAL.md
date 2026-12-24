@@ -1744,7 +1744,8 @@ labels are a photo classifier's guesses and are often wrong for icons
 and line art; Cedric is told so and weighs them against the file's
 code. On macOS 27 with Apple Intelligence, the model also gets the
 rendered picture itself and can say what it shows. describe_image is
-read-only, looks only at the open document, sends nothing anywhere
+read-only, looks only at the open document (a picture file the SVG
+links to is left out), sends nothing anywhere
 (the picture never leaves your Mac, even when the chat uses an LM
 Studio / Ollama server: only its short text description goes to the
 model, like the rest of the chat), and is offered only for SVG files,

@@ -536,7 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// A tokenless `path=` (a link, not the cedric script): ask, one at a time; never with `wait=`.
     private func askToOpenFromLink(_ path: String, _ q: [String: String]) {
         guard !Self.askingAboutLink else { refuseURL("a link is already being asked about"); return }
-        if Self.linkAnswerForChecks == false { refuseURL("declined: \(path)"); return }
+        if Self.linkAnswerForChecks == false { refuseURL(CLIToken.declined + path); return }
         Self.askingAboutLink = true
         defer { Self.askingAboutLink = false }
         NSApp.activate(ignoringOtherApps: true)
@@ -548,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         a.informativeText = String(localized: "Another app or a web page asked Owlink to open this file. Open it only if you expected this.")
         a.addButton(withTitle: String(localized: "Open"))
         a.addButton(withTitle: String(localized: "Cancel"))
-        guard a.runModal() == .alertFirstButtonReturn else { refuseURL("declined: \(path)"); return }
+        guard a.runModal() == .alertFirstButtonReturn else { refuseURL(CLIToken.declined + path); return }
         var q = q
         q["wait"] = nil
         openFromURL(path, q)

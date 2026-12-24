@@ -258,8 +258,13 @@ public enum CLIToken {
         return t.replacingOccurrences(of: #"(?i)(token(=|%3D))[^&\s)]*"#, with: "$1•••", options: .regularExpression)
     }
 
+    /// What a declined link's reason starts with.
+    public static let declined = "declined: "
+
     /// The line logged when a cedric:// URL is refused (never with the token).
+    /// A link the user declined is logged without its path: anyone can write one.
     public static func refusal(_ why: String, secret: String? = nil) -> String {
-        "cedric://: refused (" + redacted(why, secret: secret) + ")"
+        if why.hasPrefix(declined) { return "cedric://: refused (declined)" }
+        return "cedric://: refused (" + redacted(why, secret: secret) + ")"
     }
 }

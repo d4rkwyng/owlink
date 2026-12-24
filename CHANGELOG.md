@@ -176,6 +176,9 @@ Merged since the last release; ships in the next update.
 - **Typewriter Scrolling (Mac):** With Wrap Lines off, a caret or a misspelled word past the side of the window is scrolled into view.
 - **Deleted binary files (Mac):** The tab no longer says its text is still there, and quitting no longer warns about it.
 - **Cedric's hints (Mac):** Fix it says so when the text can't be changed.
+- **Ask Cedric (Mac):** The check results sent to a model no longer suggest another file's name for a broken link. You still see the suggestion.
+- **Ask Cedric about a picture (Mac):** Cedric looks only at the SVG itself. A picture file it links to is left out.
+- **Links into Owlink (Mac):** When you decline a link, its path is no longer written to the log.
 
 ## [0.7.5] - 2026-12-23
 

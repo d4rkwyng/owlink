@@ -561,7 +561,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let tools = OwlChatStore.shared.previewUsesTools
         let server = AskCedricEngine.fakeDelay == nil && (AskCedricEngine.settings()?.backend.usesServer ?? false)
         let picture = OwlPicture.isPicture(fileName: s.fileName)
-            ? SVGPictureSource(text: s.text, folder: tab.doc.fileURL?.deletingLastPathComponent()) : nil
+            ? SVGPictureSource(text: s.text) : nil
         let budget = OwlInlineAssist.documentBudget(engineBudget: OwlChatStore.shared.contextBudget, instructionWrapper: "",
                                                     systemPrompt: OwlPrompts.chatSystem(toolsOn: tools, server: server),
                                                     history: history)
@@ -1003,7 +1003,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             // An SVG may offer describe_image even when the selected action
             // otherwise has no tools.
             let picture = OwlPicture.isPicture(fileName: snap.fileName)
-                ? SVGPictureSource(text: snap.text, folder: tab.doc.fileURL?.deletingLastPathComponent()) : nil
+                ? SVGPictureSource(text: snap.text) : nil
             func context(for scope: OwlChatScope) -> OwlChatContext? {
                 OwlChatRequest.documentContext(snap, scope: scope, engineBudget: engine.contextBudget,
                                                history: history, question: question, action: action,

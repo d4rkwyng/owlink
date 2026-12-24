@@ -144,7 +144,7 @@ extension DevChecks {
         }
 
         var tab: ImageTabController?
-        var savedPasteboard: [NSPasteboardItem] = []
+        var savedPasteboard: SavedPasteboard?
         var opened: [(URL, URL)] = []
         AppDelegate.openWithOverride = { file, appURL in opened.append((file, appURL)) }
         func status() -> String { tab?.statusText ?? "-" }
@@ -327,11 +327,7 @@ extension DevChecks {
             },
             // Copy: the image on the clipboard.
             sync {
-                savedPasteboard = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-                    let copy = NSPasteboardItem()
-                    for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-                    return copy
-                }
+                savedPasteboard = SavedPasteboard(.general)
                 key("c", .command)
                 let pb = NSPasteboard.general
                 expect(pb.types?.contains(.png) == true, "⌘C puts the PNG on the clipboard", "\(pb.types ?? [])")
@@ -340,8 +336,7 @@ extension DevChecks {
                 expect(rep?.pixelsWide == 2400 && rep?.pixelsHigh == 1600, "the copied image is the whole image", "\(rep?.pixelsWide ?? -1)×\(rep?.pixelsHigh ?? -1)")
                 let tiff = pb.data(forType: .tiff)
                 expect(tiff.flatMap { NSBitmapImageRep(data: $0) }?.pixelsWide == 2400, "and TIFF on demand, for apps that paste TIFF")
-                pb.clearContents()
-                if !savedPasteboard.isEmpty { pb.writeObjects(savedPasteboard) }
+                savedPasteboard?.restore(to: pb)
             },
         ]
         steps += steps3

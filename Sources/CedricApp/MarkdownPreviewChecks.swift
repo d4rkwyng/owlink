@@ -1233,7 +1233,7 @@ extension DevChecks {
         let swift = app.open(write("x.swift", "let a = 1\n"))!
         sized(tab); sized(swift)
         let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
+        let saved = SavedPasteboard(pb)
         let pdfURL = dir.appendingPathComponent("out/report.pdf")
         try? FileManager.default.createDirectory(at: pdfURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var steps: [Step] = []
@@ -1365,8 +1365,7 @@ extension DevChecks {
                 closing.window?.performClose(nil)
             },
             sync {
-                pb.clearContents()
-                if let saved { pb.setString(saved, forType: .string) }
+                saved.restore(to: pb)
                 for t in [tab, swift] { t.doc.markSaved() }
             },
         ]

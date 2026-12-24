@@ -437,7 +437,7 @@ public struct OwlChatRequest: Sendable {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
-        var report = OwlChecks.run(snapshot)
+        var report = OwlChecks.run(snapshot, forModel: true)
         if context.scope == .selection {
             // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
             // unselected part (and quote it), so such a line's findings are dropped. A fully selected line keeps them.

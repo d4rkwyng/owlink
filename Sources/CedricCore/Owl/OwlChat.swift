@@ -1359,7 +1359,7 @@ public enum OwlTools {
                                      proposal: p, summary: summary, ok: true)
             }
         case .checkDocument:
-            let r = OwlChecks.run(s)
+            let r = OwlChecks.run(s, forModel: true)
             return OwlToolResult(text: OwlChecks.listing(r, bytes: maxOutputBytes), proposal: nil,
                                  summary: String(localized: "Ran the document checks"), ok: true)
         case .readSection:

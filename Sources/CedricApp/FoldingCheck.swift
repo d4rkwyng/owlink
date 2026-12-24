@@ -87,7 +87,7 @@ extension DevChecks {
         var folds: [NSRange] { tab.folding?.state.folds ?? [] }
         func caretAt(_ offset: Int) { tv.setSelectedRange(NSRange(location: offset, length: 0)) }
         func clickFold(_ line: Int) { click(tab.gutter, at: foldPoint(tab, line: line)) }
-        var savedPasteboard: String?
+        var savedPasteboard: SavedPasteboard?
         var foldAllCount = 0
         var dirtyBefore = false
         var copy: EditorWindowController?
@@ -244,7 +244,7 @@ extension DevChecks {
                 expect(folds.isEmpty, "a caret in a fold opens it", "\(folds)")
                 escape()
                 // Copy of a folded range: the whole text.
-                savedPasteboard = NSPasteboard.general.string(forType: .string)
+                savedPasteboard = SavedPasteboard(.general)
                 clickFold(3)
                 tv.setSelectedRange(NSRange(location: start(3), length: start(7) - start(3)))
                 key("c", [.command])
@@ -388,10 +388,7 @@ extension DevChecks {
             sync {
                 tab.unfoldAll()
                 expect(tv.string == src, "after everything, the text is the original")
-                if let s = savedPasteboard {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(s, forType: .string)
-                }
+                savedPasteboard?.restore(to: .general)
                 tab.doc.markSaved()
             },
         ]

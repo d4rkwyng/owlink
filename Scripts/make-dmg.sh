@@ -184,6 +184,21 @@ make_dmg() { # APP OUT
     echo "made $out ($(stat -f '%z' "$out") bytes)"
 }
 
+# build APP OUT: made and checked in a private folder beside OUT, then
+# renamed over it. A build that fails or is stopped leaves OUT as it was.
+build() {
+    local app=$1 out=$2 dir new
+    dir=$(dirname "$out")
+    [ -d "$dir" ] || fail "no folder $dir"
+    [ ! -d "$out" ] || fail "$out is a folder"
+    new=$(mktemp -d "$dir/.owlink-dmg-new.XXXXXX")
+    TMPS+=("$new")
+    make_dmg "$app" "$new/$(basename "$out")"
+    check "$new/$(basename "$out")" "$app"
+    mv -f "$new/$(basename "$out")" "$out"
+    echo "in place: $out"
+}
+
 selftest() {
     local t app other dmg
     newtmp; t=$NEWTMP
@@ -207,6 +222,20 @@ selftest() {
     # A separate process, so its own trap detaches what it mounted.
     if "$0" --check "$dmg" "$other" >/dev/null 2>&1; then fail "self-test: --check accepted a different app"; fi
     echo "self-test: --check refuses a different app"
+    # A rebuild that fails at its last step leaves the good image alone.
+    local before
+    before=$(shasum -a 256 "$dmg")
+    mkdir "$t/bin"
+    printf '#!/bin/bash\n[ "$1" != convert ] || exit 1\nexec /usr/bin/hdiutil "$@"\n' > "$t/bin/hdiutil"
+    chmod +x "$t/bin/hdiutil"
+    if PATH="$t/bin:$PATH" "$0" --volname "$VOLNAME" --no-layout "$app" "$dmg" >/dev/null 2>&1; then
+        fail "self-test: a failed convert was not reported"
+    fi
+    [ "$(shasum -a 256 "$dmg" 2>/dev/null)" = "$before" ] || fail "self-test: a failed rebuild changed the image that was there"
+    echo "self-test: a failed rebuild leaves the image that was there"
+    "$0" --volname "$VOLNAME" --no-layout "$other" "$dmg" >/dev/null || fail "self-test: a rebuild over an image failed"
+    check "$dmg" "$other"
+    [ "$(ls -A "$t/out")" = "$(basename "$dmg")" ] || fail "self-test: files left beside the image: $(ls -A "$t/out")"
     echo "make-dmg.sh self-test: OK"
 }
 
@@ -215,7 +244,6 @@ case $MODE in
     check) [ ${#ARGS[@]} = 2 ] || fail "usage: --check DMG APP"; check "${ARGS[0]}" "${ARGS[1]}" ;;
     make)
         [ ${#ARGS[@]} = 2 ] || fail "usage: [--volname NAME] [--no-layout] APP OUT.dmg"
-        make_dmg "${ARGS[0]}" "${ARGS[1]}"
-        check "${ARGS[1]}" "${ARGS[0]}"
+        build "${ARGS[0]}" "${ARGS[1]}"
         ;;
 esac
