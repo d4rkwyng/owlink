@@ -366,6 +366,7 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
             })
         }
         updateStatus()
+        recountMatches()
         // Not before the first frame: the controls aren't needed to draw the page.
         AfterFirstFrame.run { [weak self] in self?.buildOverlay() }
     }
@@ -601,6 +602,7 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         pdfView = nil
         thumbnails = nil
         matches = []
+        if findBarBuilt { findBar.status.stringValue = "" }
     }
 
     // MARK: Status
@@ -733,6 +735,16 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
             select(first)
         }
         doc.beginFindString(s, withOptions: findOptions)
+    }
+
+    /// The file was read again with a search in the bar: counts its matches
+    /// in the new pages. The page stays, so nothing is selected.
+    private func recountMatches() {
+        findInProgress = false
+        guard isFindBarOpen, let doc = pdfDocument, !findBar.findField.stringValue.isEmpty else { return }
+        findInProgress = true
+        findBar.status.stringValue = String(localized: "Searching…")
+        doc.beginFindString(findBar.findField.stringValue, withOptions: findOptions)
     }
 
     /// From the top of the page shown, so a new search starts where you are.

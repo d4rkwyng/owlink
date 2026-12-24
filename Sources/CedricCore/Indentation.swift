@@ -15,6 +15,17 @@ public struct Indentation: Codable, Equatable, Hashable, Sendable {
     /// The widths offered in menus and Settings.
     public static let widths = [2, 3, 4, 8]
 
+    /// How many spaces Tab types at `offset` in the line that starts at
+    /// `lineStart`, up to the next tab stop. Only the characters since the
+    /// last tab count (a tab ends at a stop), so a long line is right too.
+    public func spacesToNextStop(in text: NSString, lineStart: Int, offset: Int) -> Int {
+        guard lineStart < offset else { return width }
+        let line = NSRange(location: lineStart, length: offset - lineStart)
+        let tab = text.range(of: "\t", options: [.backwards, .literal], range: line)
+        let from = tab.location == NSNotFound ? lineStart : NSMaxRange(tab)
+        return width - (offset - from) % width
+    }
+
     /// One indent step as text.
     public var unit: String { usesTabs ? "\t" : String(repeating: " ", count: width) }
 

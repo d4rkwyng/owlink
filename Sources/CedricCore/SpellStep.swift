@@ -120,11 +120,13 @@ public struct SpellStepper: Sendable {
     /// Words found in a scanned chunk. Ignored words are dropped; words
     /// with a Change All rule are changed at once: the returned edits
     /// (offsets already applied here) are for the app to make, last first.
+    /// `canChange` false (the text became read-only since Change All): no
+    /// edits, those words wait to be shown like any other.
     @discardableResult
-    public mutating func add(_ found: [SpellStepItem]) -> [SpellStepEdit] {
+    public mutating func add(_ found: [SpellStepItem], canChange: Bool = true) -> [SpellStepEdit] {
         var auto: [SpellStepItem] = []
         for item in found where !ignored.contains(item.word) {
-            if changeAll[item.word] != nil { auto.append(item); continue }
+            if canChange, changeAll[item.word] != nil { auto.append(item); continue }
             guard !pending.contains(where: { $0.range == item.range }), current?.range != item.range else { continue }
             let k = key(item.range.location)
             let i = pending.firstIndex { key($0.range.location) > k } ?? pending.count

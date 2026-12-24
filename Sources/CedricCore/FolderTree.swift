@@ -427,8 +427,14 @@ public final class FolderNode {
     /// Forgets the listing (the folder reads as not loaded again).
     public func unload() { children = nil }
 
-    /// The child with this name, if loaded.
-    public func child(named name: String) -> FolderNode? { children?.first { $0.name == name } }
+    /// The child with this name, if loaded: the one with the same bytes
+    /// before one that only looks the same. A volume can hold "é" written
+    /// in both Unicode forms as two files, and Move to Trash acts on the
+    /// one this finds.
+    public func child(named name: String) -> FolderNode? {
+        guard let children else { return nil }
+        return children.first { FolderTree.sameBytes($0.name, name) } ?? children.first { $0.name == name }
+    }
 
     /// The node at the listed `relativePath` below this one, each name
     /// matched by its bytes (a key from the listing itself, as

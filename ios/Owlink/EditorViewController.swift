@@ -1060,12 +1060,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             let resolved = resolvedLineIndentation(text)
             if resolved.tabTypesSpaces {
                 let start = lineIndex.starts[lineIndex.line(containing: range.location)]
-                var column = 0
-                for position in max(start, range.location - 4096)..<range.location {
-                    column = text.character(at: position) == 9
-                        ? (column / resolved.indentation.width + 1) * resolved.indentation.width : column + 1
-                }
-                let spaces = String(repeating: " ", count: resolved.indentation.width - column % resolved.indentation.width)
+                let count = resolved.indentation.spacesToNextStop(in: text, lineStart: start, offset: range.location)
+                let spaces = String(repeating: " ", count: count)
                 return !applyTextEdit(TextEdit(range: range, replacement: spaces,
                                                selection: NSRange(location: range.location + spaces.utf16.count, length: 0)),
                                       actionName: String(localized: "Typing"))

@@ -109,6 +109,11 @@ Merged since the last release; ships in the next update.
 - **Locked PDFs (Mac):** If the file is replaced while the password sheet is open, the password opens the new file. Before, the old pages came back.
 - **`cedric +2026-notes.md` (Mac):** A file whose name starts with + and a digit opens. Before, it was taken for a line number.
 - **Undo back to the saved text (iPhone and iPad):** The undone edit is no longer offered as unsaved work after a crash.
+- **Reopening your tabs (Mac):** One damaged tab, or a setting saved by a newer version, no longer keeps all the other tabs from coming back. If the damaged tab had unsaved text, the text opens in an untitled tab.
+- **Folder sidebar (Mac):** With two files whose accented names look the same, clicking one no longer selects the other, so Move to Trash takes the one you clicked.
+- **Change All in Fix Typos:** It stops when the text becomes read-only. Before, it went on changing words in a long document.
+- **Find in a PDF (Mac):** When the file changes on disk, the matches are counted again. Before, the old count stayed.
+- **Tab in very long lines (iPhone and iPad):** It types the right number of spaces past column 4,096.
 
 ## [0.7.5] - 2026-12-23
 

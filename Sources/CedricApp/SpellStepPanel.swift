@@ -160,7 +160,7 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
             guard NSMaxRange(r) <= ns.length, !SpellScope.isInLinkOrPath(ns, at: r) else { return nil }
             return SpellStepItem(range: r, word: ns.substring(with: r))
         }
-        return stepper.add(found)
+        return stepper.add(found, canChange: canEdit)
     }
 
     /// Shows the next word: from what has been found, else checking a few

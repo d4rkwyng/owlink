@@ -37,6 +37,25 @@ import Testing
         #expect(s.visited == 3)
     }
 
+    /// astra-278: Change All went on changing words found after the text
+    /// had become read-only. They wait to be shown instead.
+    @Test func changeAllStopsWhenTheTextBecomesReadOnly() {
+        let text = "wrod one wrod two wrod three" as NSString
+        var s = SpellStepper(text: text, caret: 0, chunkLength: 16)
+        s.add(flagged(text, ["wrod"], in: s.nextChunk() ?? NSRange()))
+        #expect(s.advance()?.word == "wrod")
+        let changed = NSMutableString(string: text)
+        apply(s.changeAll(to: "word"), to: changed)
+        let done = s.changed
+        while let c = s.nextChunk() {
+            #expect(s.add(flagged(changed, ["wrod"], in: c), canChange: false).isEmpty)
+        }
+        #expect(s.changed == done)
+        let next = s.advance()
+        #expect(next?.word == "wrod")
+        #expect(next.map { changed.substring(with: $0.range) } == "wrod")
+    }
+
     /// astra-413: a pass over a selection, widened to whole words.
     @Test func aSelectionPassScansOnlyTheSelection() {
         let text = "tpyo one tpyo two tpyo three" as NSString

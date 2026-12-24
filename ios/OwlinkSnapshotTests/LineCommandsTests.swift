@@ -310,6 +310,18 @@ final class LineCommandsTests: XCTestCase {
         }
     }
 
+    /// astra-214: the columns were counted in the last 4,096 characters only.
+    func testTabReachesTheStopPastColumn4096() {
+        withIndentDefaultsRestored {
+            AppSettings.defaultIndentation = Indentation(usesTabs: false, width: 3)
+            let line = String(repeating: "a", count: 4_100)
+            let editor = editor(line)
+            editor.textView.selectedRange = NSRange(location: 4_100, length: 0)
+            XCTAssertFalse(editor.textView(editor.textView, shouldChangeTextIn: editor.textView.selectedRange, replacementText: "\t"))
+            XCTAssertTrue(editor.textView.text == line + " ", "one space to column 4,101, not \((editor.textView.text as NSString).length - 4_100)")
+        }
+    }
+
     func testDetectedIndentationWinsOverSavedDefault() {
         withIndentDefaultsRestored {
             let defaults = AppSettings.defaults
