@@ -1976,9 +1976,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)):
             return tab != nil && tab?.binaryBlocksSave != true
         case #selector(showFind(_:)), #selector(showReplace(_:)),
-             #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)), #selector(useSelectionForFind(_:)),
-             #selector(printDocument(_:)):
+             #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:)), #selector(useSelectionForFind(_:)):
             return tab != nil
+        case #selector(printDocument(_:)):
+            // A file shown as hex has no text to print: the pages came out empty.
+            return tab != nil && tab?.hexPane == nil
         default: return validateWritingItem(item) ?? validateSplitItem(item) ?? validateReplaceInFilesItem(item) ?? validateFolderItem(item) ?? validateMultiCaretItem(item) ?? validateFoldingItem(item) ?? validateGitItem(item) ?? validateMarkdownItem(item) ?? validateEditingItem(item) ?? validateIndentationItem(item) ?? validateFileItem(item) ?? validateFilterItem(item) ?? validateToolItem(item)
         }
         return true

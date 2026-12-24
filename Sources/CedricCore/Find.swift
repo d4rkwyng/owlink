@@ -256,6 +256,18 @@ public enum FindEngine {
         return result
     }
 
+    /// What the find bar says when Replace or Replace All was refused: the
+    /// text is locked, shown read-only, or has unfinished input.
+    public static var replaceRefusedMessage: String {
+        String(localized: "This text can’t be edited right now, so nothing was replaced.")
+    }
+
+    /// What the find bar says after Replace All: the count only if the
+    /// change really went in.
+    public static func replaceAllStatus(count: Int, applied: Bool) -> String {
+        applied ? String(localized: "Replaced \(count)") : replaceRefusedMessage
+    }
+
     /// The message for a Replace All that did not finish: as `message`, but
     /// past the match cap it says that nothing was replaced.
     public static func replaceAllMessage(for error: Error) -> String? {

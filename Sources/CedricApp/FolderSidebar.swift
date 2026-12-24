@@ -22,13 +22,24 @@ extension AppDelegate {
     @objc func toggleFolderSidebarMenu(_ sender: Any?) {
         if let s = FolderSidebar.shared {
             if s.isShown { s.hide() }
-            else if let viewer = currentViewerTab { s.show(in: viewer) }
-            else if let tab = currentTab ?? tabs.last { s.show(in: tab) }
+            else { dockFolder(s) }
             scheduleSessionSave()
         } else if let p = FolderSidebar.pendingFolder {
             // Saved in the session while hidden: built now, on first use.
             openFolder(URL(fileURLWithPath: p.path, isDirectory: true), state: p)
         }
+    }
+
+    /// Whether some tab can hold the folder sidebar: a text tab, or a PDF,
+    /// picture or Office tab.
+    var canDockFolder: Bool { (currentTab ?? tabs.last) != nil || viewerTabs.contains { $0.sidebarHost?.split != nil } }
+
+    /// Shows the sidebar in the tab in front, a viewer tab included, else in
+    /// the last text tab, else in the last viewer tab.
+    func dockFolder(_ s: FolderSidebar) {
+        if let viewer = currentViewerTab, viewer.sidebarHost?.split != nil { s.show(in: viewer) }
+        else if let tab = currentTab ?? tabs.last { s.show(in: tab) }
+        else if let viewer = viewerTabs.last(where: { $0.sidebarHost?.split != nil }) { s.show(in: viewer) }
     }
 
     /// The file in the selected tab (a text tab or a viewer tab); nil when
@@ -51,9 +62,8 @@ extension AppDelegate {
     func validateFolderItem(_ item: NSMenuItem) -> Bool? {
         switch item.action {
         case #selector(openFolderMenu(_:)): return true
-        // The sidebar docks in a text tab: none open, nothing to dock in.
         case #selector(openEnclosingFolderMenu(_:)):
-            return FolderTree.enclosingFolder(of: currentFileURL) != nil && (currentTab ?? tabs.last) != nil
+            return FolderTree.enclosingFolder(of: currentFileURL) != nil && canDockFolder
         case #selector(revealFileInFinderMenu(_:)): return currentFileURL != nil
         case #selector(openInTerminalMenu(_:)): return TerminalHere.folder(forDocument: currentFileURL) != nil
         case #selector(toggleFolderSidebarMenu(_:)):
@@ -78,9 +88,9 @@ extension AppDelegate {
     func openFolder(_ url: URL, state: SessionFolder? = nil, reveal: URL? = nil, dock: ((FolderSidebar) -> Bool)? = nil) {
         // At launch (a folder dropped on the Dock icon, CEDRIC_OPEN): after
         // the first frame, once the window's tab exists.
-        guard AfterFirstFrame.passed, dock != nil || (currentTab ?? tabs.last) != nil else {
+        guard AfterFirstFrame.passed, dock != nil || canDockFolder else {
             AfterFirstFrame.run { [weak self] in
-                guard let self, AfterFirstFrame.passed, dock != nil || (self.currentTab ?? self.tabs.last) != nil else { return }
+                guard let self, AfterFirstFrame.passed, dock != nil || self.canDockFolder else { return }
                 self.openFolder(url, state: state, reveal: reveal, dock: dock)
             }
             return
@@ -117,7 +127,7 @@ extension AppDelegate {
             self.findInFilesMenu(nil)
             self.findInFiles?.showFolder(dir.path)
         }
-        if state?.visible ?? true, dock?(s) != true, let tab = currentTab ?? tabs.last { s.show(in: tab) }
+        if state?.visible ?? true, dock?(s) != true { dockFolder(s) }
         // Backlinks and Tags panes follow the new folder (the notification);
         // an open `[[` list goes (wikiFolderChanged).
         NotificationCenter.default.post(name: WikiNotes.didChange, object: nil)

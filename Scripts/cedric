@@ -204,7 +204,8 @@ line=""
 failed=""
 for arg in ${args[@]+"${args[@]}"}; do
     case "$arg" in
-        +[0-9]*) line=${arg#+}; continue ;;
+        # A line number is all digits: +2026-notes.md is a file.
+        +[0-9]*) case "${arg#+}" in *[!0-9]*) ;; *) line=${arg#+}; continue ;; esac ;;
         -)
             tmp=$(mktemp "$tmpdir/cedric-stdin.XXXXXX")
             cat > "$tmp"

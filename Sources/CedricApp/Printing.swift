@@ -156,7 +156,7 @@ extension EditorWindowController {
     }
 
     func printText() {
-        guard let window else { return }
+        guard let window, hexPane == nil else { NSSound.beep(); return }
         let (op, _, _) = makePrintOperation()
         op.showsPrintPanel = true
         op.showsProgressPanel = true

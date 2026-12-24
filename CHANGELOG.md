@@ -103,6 +103,12 @@ Merged since the last release; ships in the next update.
 - **A model that is gone from the server:** Automatic hints pause until the server has it again, and Ask Cedric tells you to check the model. Before, text went on being sent for nothing.
 - **Ask Cedric with VoiceOver (Mac):** The answer is spoken when it is ready, and the keyboard stays where you are reading.
 - **Cedric AI settings:** The text about privacy now says that a question can send the whole document.
+- **Replace All in a locked file (Mac):** The find bar says that nothing was replaced. Before, it said "Replaced" with a count, though the text hadn't changed.
+- **Open Folder (Mac):** It works when the only tab is a PDF, a picture or an Office document. Before, nothing happened.
+- **Print (Mac):** Print is off for a file shown as hex. Before, it printed empty pages.
+- **Locked PDFs (Mac):** If the file is replaced while the password sheet is open, the password opens the new file. Before, the old pages came back.
+- **`cedric +2026-notes.md` (Mac):** A file whose name starts with + and a digit opens. Before, it was taken for a line number.
+- **Undo back to the saved text (iPhone and iPad):** The undone edit is no longer offered as unsaved work after a crash.
 
 ## [0.7.5] - 2026-12-23
 

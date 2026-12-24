@@ -558,7 +558,9 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.passwordAlert = nil
-                guard resp == .alertFirstButtonReturn else { return }
+                // The document of now: the file may have been replaced (and
+                // read again) while the sheet was open.
+                guard resp == .alertFirstButtonReturn, let doc = self.pdfDocument, doc.isLocked else { return }
                 if doc.unlock(withPassword: field.stringValue) {
                     self.password = field.stringValue
                     self.attach(doc)
