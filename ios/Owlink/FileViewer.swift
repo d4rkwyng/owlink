@@ -155,8 +155,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         applyTheme()
     }
 
-    /// Stops the file access once the viewer is gone.
-    func close() {
+    /// Stops the file access once the viewer is gone; then runs `then`.
+    func close(_ then: (() -> Void)? = nil) {
         recognition.cancel()
         pdfViewer?.cancelSearch()
         zip?.session.cancel()
@@ -170,12 +170,12 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         // close the viewer.
         if let ql = presentedQuickLook, ql.presentingViewController != nil {
             ql.dismiss(animated: false) { [weak self, scope] in
-                guard let self else { scope.stop(); return }
-                self.dismiss(animated: true) { [scope] in scope.stop() }
+                guard let self else { scope.stop(); then?(); return }
+                self.dismiss(animated: true) { [scope] in scope.stop(); then?() }
             }
             return
         }
-        dismiss(animated: true) { [scope] in scope.stop() }
+        dismiss(animated: true) { [scope] in scope.stop(); then?() }
     }
 
     /// Leaving the viewer (popped, or its sheet dismissed) stops a running

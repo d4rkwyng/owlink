@@ -689,6 +689,46 @@ final class IOSDraftsTests: XCTestCase {
                       "file lacks edit 2: record=\(String(describing: out.record).debugDescription) file=\(out.file.debugDescription)")
     }
 
+    /// astra-56: a file opened from the Files app over a document did
+    /// nothing on screen, and was remembered as the one to reopen.
+    func testAFileOpenedFromOutsideClosesTheDocumentOnScreenFirst() throws {
+        let saveSetting = AppSettings.defaults.object(forKey: AppSettings.Key.saveAutomatically)
+        AppSettings.saveAutomatically = true
+        cleanup.append {
+            if let saveSetting { AppSettings.defaults.set(saveSetting, forKey: AppSettings.Key.saveAutomatically) }
+            else { AppSettings.defaults.removeObject(forKey: AppSettings.Key.saveAutomatically) }
+        }
+        let (doc, url) = try openDocument("first\n")
+        cleanup.append { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let nav = UINavigationController(rootViewController: editor)
+        let root = CloseRoot()
+        root.shown = nav
+        editor.loadViewIfNeeded()
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; root.shown = nil; done() }
+        editor.replaceAllText(with: "first\nedited\n")
+
+        var opened = 0
+        SceneDelegate.openFromOutside(url, over: root) { opened += 1 }
+        XCTAssertEqual(opened, 0, "the file already on screen stays as it is")
+        XCTAssertFalse(dismissed)
+
+        let second = try tempFile("second\n")
+        SceneDelegate.openFromOutside(second, over: root) {
+            XCTAssertTrue(dismissed, "opened over the document still on screen")
+            opened += 1
+        }
+        spin { opened > 0 }
+        XCTAssertEqual(opened, 1)
+        XCTAssertTrue(dismissed)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "first\nedited\n", "the first document was saved")
+
+        // Nothing on screen: it opens at once.
+        SceneDelegate.openFromOutside(second, over: root) { opened += 1 }
+        XCTAssertEqual(opened, 2)
+    }
+
     /// CONTROL: when the throttle has passed before edit 2, the same close leaves edit 2 in the record, so the
     /// harness reads the real store.
     func testControlEditAfterTheThrottleIsInTheRecordAfterClose() throws {

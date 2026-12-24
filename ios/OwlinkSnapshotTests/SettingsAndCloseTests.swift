@@ -185,8 +185,7 @@ final class SettingsAndCloseTests: XCTestCase {
     /// shortcuts the system, UIKit, `UITextView` or `WKWebView` can take
     /// ahead of Owlink's (Close Window, zoom, bold / italic, history, …)
     /// claim priority over the system's behavior, with or without the app
-    /// menu's Settings…; no advertised shortcut changed (⇧⌘K is still
-    /// Delete Line and Ask Cedric…).
+    /// menu's Settings….
     func testContestableShortcutsAreClaimed() {
         let contestable: [(String, UIKeyModifierFlags, String)] = [
             ("w", .command, "⌘W"), ("p", [.command, .shift], "⇧⌘P"), ("p", [.command, .alternate], "⌥⌘P"),
@@ -206,9 +205,25 @@ final class SettingsAndCloseTests: XCTestCase {
                                   "\(name) (\(k.title)) doesn't claim priority over the system (hasAppSettings: \(hasAppSettings))")
                 }
             }
-            let shiftK = all.filter { $0.input == "k" && $0.modifierFlags == [.command, .shift] }.compactMap(\.action)
-            XCTAssertEqual(Set(shiftK), [#selector(EditorViewController.deleteLine(_:)), #selector(EditorViewController.askCedric)])
         }
+    }
+
+    /// astra-130: ⇧⌘K was both Delete Line and Ask Cedric…. As on the Mac
+    /// it is Delete Line, and Ask Cedric… is ⌥⌘/.
+    func testNoTwoMenuCommandsShareAShortcut() {
+        let all = MenuBar.insertions(hasFind: true, hasSpelling: true, hasAppSettings: true).flatMap { Self.commands($0.menu) }
+        var seen: [String: String] = [:]
+        for key in all {
+            guard let input = key.input else { continue }
+            let shortcut = "\(key.modifierFlags.rawValue) \(input)"
+            if let other = seen[shortcut] { XCTFail("\(other) and \(key.title) share \(input)") }
+            seen[shortcut] = key.title
+        }
+        func action(_ input: String, _ modifiers: UIKeyModifierFlags) -> [Selector] {
+            all.filter { $0.input == input && $0.modifierFlags == modifiers }.compactMap(\.action)
+        }
+        XCTAssertEqual(action("k", [.command, .shift]), [#selector(EditorViewController.deleteLine(_:))])
+        XCTAssertEqual(action("/", [.command, .alternate]), [#selector(EditorViewController.askCedric)])
     }
 
     // MARK: -OwlinkOpen / -OwlinkFreshSample (Debug launch fixtures)

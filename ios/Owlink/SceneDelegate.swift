@@ -152,7 +152,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         guard let ctx = contexts.first, let browser = window?.rootViewController as? DocumentBrowserViewController else { return }
-        browser.open(ctx.url, importIfNeeded: !ctx.options.openInPlace)
+        Self.openFromOutside(ctx.url, over: browser) { [weak browser] in
+            browser?.open(ctx.url, importIfNeeded: !ctx.options.openInPlace)
+        }
+    }
+
+    /// A file opened from the Files app or another app while this window
+    /// shows one: that one closes first, as with its own back button (saved,
+    /// or asked about; Cancel keeps it and opens nothing). The browser can't
+    /// present a second editor over the first (astra-56).
+    static func openFromOutside(_ url: URL, over root: UIViewController, _ open: @escaping () -> Void) {
+        if let editor = EditorCommandRouting.editor(presentedBy: root) {
+            guard editor.document.fileURL.standardizedFileURL != url.standardizedFileURL else { return }
+            editor.afterClose = open
+            editor.closeDocument()
+        } else if let viewer = (root.presentedViewController as? UINavigationController)?.viewControllers.first as? FileViewerController {
+            viewer.close(open)
+        } else {
+            open()
+        }
     }
 }
 

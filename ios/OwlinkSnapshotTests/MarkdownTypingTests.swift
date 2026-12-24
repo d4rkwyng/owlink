@@ -174,7 +174,7 @@ final class MarkdownTypingTests: XCTestCase {
         XCTAssertEqual(swift.textView.text, "- item\n")
 
         XCTAssertFalse(swift.textView.markdownKeysEnabled?() ?? true)
-        XCTAssertFalse((swift.textView.keyCommands ?? []).contains { $0.input == "\t" })
+        XCTAssertFalse((swift.textView.keyCommands ?? []).contains { $0.input == "\t" && $0.modifierFlags.isEmpty })
     }
 
     func testYAMLListContinuation() {
@@ -339,18 +339,57 @@ final class MarkdownTypingTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, original)
     }
 
-    func testHardwareTabFallbackReplacesMultilineSelectionWithTab() {
+    /// A selection inside one line is replaced, as by any key; ⇧Tab has
+    /// nothing to outdent there.
+    func testHardwareTabReplacesASelectionInsideOneLine() {
         let tabEditor = editor(text: "plain")
         tabEditor.textView.selectedRange = NSRange(location: 0, length: 5)
         tabEditor.handleMarkdownTab(forward: true)
         XCTAssertEqual(tabEditor.textView.text, "\t")
-        tabEditor.handleMarkdownTab(forward: false)
-        XCTAssertEqual(tabEditor.textView.text, "\t")
+    }
 
-        let multiline = editor(text: "one\ntwo")
-        multiline.textView.selectedRange = NSRange(location: 0, length: 7)
-        multiline.handleMarkdownTab(forward: true)
-        XCTAssertEqual(multiline.textView.text, "\t")
+    /// astra-310: Tab replaced several selected lines with one tab.
+    func testTabOnSeveralLinesIndentsThemAndShiftTabTakesItBack() {
+        for language in [Language.markdown, .swift, .plain] {
+            let original = "one\n\n  two\nthree"
+            let editor = editor(language, text: original)
+            editor.setIndentation(Indentation(usesTabs: false, width: 4))
+            editor.textView.selectedRange = NSRange(location: 0, length: 9)
+            if language == .markdown { editor.handleMarkdownTab(forward: true) } else { XCTAssertFalse(type("\t", in: editor)) }
+            XCTAssertEqual(editor.textView.text, "    one\n\n      two\nthree", "\(language)")
+            editor.textView.undoManager?.undo()
+            XCTAssertEqual(editor.textView.text, original, "\(language): one undo step")
+            editor.textView.undoManager?.redo()
+            editor.handleBacktab()
+            XCTAssertEqual(editor.textView.text, original, "\(language): ⇧Tab")
+        }
+    }
+
+    /// ⇧Tab outdents in code too, as on the Mac; read-only text leaves the
+    /// key to the system.
+    func testShiftTabIsAKeyCommandWhereverLinesCanBeEdited() throws {
+        let code = editor(.swift, text: "    let a = 1")
+        let keys = try XCTUnwrap(code.textView.keyCommands)
+        XCTAssertTrue(keys.contains { $0.input == "\t" && $0.modifierFlags == .shift && $0.wantsPriorityOverSystemBehavior })
+        XCTAssertFalse(keys.contains { $0.input == "\t" && $0.modifierFlags.isEmpty })
+        code.textView.selectedRange = NSRange(location: 8, length: 0)
+        code.handleBacktab()
+        XCTAssertEqual(code.textView.text, "let a = 1")
+        code.textView.isEditable = false
+        XCTAssertFalse((code.textView.keyCommands ?? []).contains { $0.input == "\t" })
+    }
+
+    /// astra-283: substitutions are off, so a dash or curly quote only
+    /// comes from the person typing it.
+    func testTypedDashesAndCurlyQuotesAreKept() {
+        for language in [Language.markdown, .plain, .swift] {
+            for mark in ["\u{2014}", "\u{2013}", "\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}", "\u{201E}"] {
+                let editor = editor(language, text: "a")
+                editor.textView.selectedRange = NSRange(location: 1, length: 0)
+                type(mark, in: editor)
+                XCTAssertEqual(editor.textView.text, "a" + mark, "\(language)")
+            }
+        }
     }
 
     func testDetectedIndentationControlsMarkdownListTab() {

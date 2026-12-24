@@ -497,7 +497,7 @@ enum MenuBar {
         out.append(Insertion(menu: UIMenu(title: String(localized: "Format"), children: [markdown]), place: .after(.view)))
 
         let ask = UIKeyCommand(title: String(localized: "Ask Cedric…"), action: #selector(EditorViewController.askCedric),
-                               input: "k", modifierFlags: [.command, .shift])
+                               input: "/", modifierFlags: [.command, .alternate])
         let check = UIKeyCommand(title: String(localized: "Check with Cedric"), action: #selector(EditorViewController.checkWithCedric),
                                  input: "h", modifierFlags: [.command, .alternate])
         let checkScript = UICommand(title: String(localized: "Check Script for Risks…"),

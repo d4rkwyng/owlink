@@ -759,6 +759,29 @@ extension DevChecks {
                 expect(read(draft) == "nothing here\n", "wave10 astra-181: …and not the file behind it")
                 expect(read(unsavedRoot.appendingPathComponent("saved.txt")) == "hoot saved\n", "wave10 astra-181: the disk match is replaced")
             },
+            // vm075-02: the only match anywhere is in an unsaved tab.
+            sync {
+                expect(!read(unsavedRoot.appendingPathComponent("saved.txt")).contains("owl"), "wave10 vm075-02: no file on disk matches")
+                draftTab?.textView.insertText("owl ", replacementRange: NSRange(location: 0, length: 0))
+                fresh(unsavedRoot, "owl", "hoot")
+                preview()
+            },
+            until("wave10 vm075-02: the preview is ready", timeout: 10) { replacePreviewReady },
+            sync {
+                let files = panel.plan?.files.map(\.relativePath) ?? []
+                expect(panel.previewing && files == ["draft.txt"], "wave10 vm075-02: the preview has the match that is only in the unsaved tab",
+                       "\(files) \(panel.summary.stringValue)")
+                panel.cancelPreview()
+            },
+            sync {
+                fresh(unsavedRoot, "zebra", "horse")
+                preview()
+            },
+            until("wave10 vm075-02: a search with no match ends", timeout: 10) { replacePreviewReady },
+            sync {
+                expect(!panel.previewing && panel.summary.stringValue == String(localized: "Nothing to replace."),
+                       "wave10 vm075-02: with no match in the open tab either it says so", panel.summary.stringValue)
+            },
             // astra-342
             sync {
                 for k in 0..<400 { _ = put("big/f\(k).txt", String(repeating: "needle line\n", count: 200)) }

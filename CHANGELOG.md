@@ -27,6 +27,11 @@ Merged since the last release; ships in the next update.
 - **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
 - **Recovery (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, not only the first one you restore. If a file can't be opened, or another file has replaced it, you can still copy its unsaved text.
 - **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.
+- **Tab (iPad with a keyboard):** Tab on several selected lines indents them. Before, it replaced them with one tab. ⇧Tab moves lines back a step in every kind of file, not only Markdown.
+- **Dashes and quotes (iPhone and iPad):** A long dash or curly quote you type stays as you typed it. Before, it turned into a hyphen or a straight quote.
+- **Opening from the Files app (iPhone and iPad):** Opening a file while another is on screen now closes that one, saving it first, and shows the new one. Before, nothing happened.
+- **Ask Cedric shortcut (iPad):** Ask Cedric is now ⌥⌘/, as on the Mac. It shared ⇧⌘K with Delete Line, which keeps it.
+- **Replace in Files (Mac):** The preview now also finds text that is only in an unsaved tab when no saved file has it. Before, it said "Nothing to replace."
 - **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 - **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.
