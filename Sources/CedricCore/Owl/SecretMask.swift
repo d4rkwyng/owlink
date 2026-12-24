@@ -104,17 +104,63 @@ public enum SecretMask {
     public static func containsSecret(_ text: String) -> Bool { firstMatch(in: text) != nil }
 
     /// What is masked for `m`: a private key goes from its BEGIN line to
-    /// its END line (to the end of the text when the END isn't in it: the
-    /// key's body must not go out either); anything else is `m.range`.
+    /// its END line (past every line that can be the key's body when the END
+    /// isn't in it: the body must not go out either); anything else is `m.range`.
     static func maskRange(_ m: Match, in ns: NSString) -> NSRange {
         guard m.kind == privateKeyKind else { return m.range }
         let from = NSMaxRange(m.range)
         let rest = NSRange(location: from, length: ns.length - from)
         let end = ns.range(of: "-----END ", options: [], range: rest)
-        guard end.location != NSNotFound else { return NSRange(location: m.range.location, length: ns.length - m.range.location) }
+        guard end.location != NSNotFound else {
+            return NSRange(location: m.range.location, length: openKeyEnd(ns, from: from) - m.range.location)
+        }
         let close = ns.range(of: "-----", options: [], range: NSRange(location: NSMaxRange(end), length: ns.length - NSMaxRange(end)))
         let stop = close.location == NSNotFound ? ns.length : NSMaxRange(close)
         return NSRange(location: m.range.location, length: stop - m.range.location)
+    }
+
+    /// Where a private key without an END line stops: before the first line that can't be part of one. Masking to the
+    /// end of the text took the rest of the document along, and the question asked about it (astra-848). In doubt a
+    /// line is the key's: hiding too much is better than sending a part of a key.
+    private static func openKeyEnd(_ ns: NSString, from: Int) -> Int {
+        // The rest of the BEGIN line is always the key's: a key in a string has its lines there, after \n.
+        var stop = 0, next = 0, strange = 0
+        ns.getLineStart(nil, end: &next, contentsEnd: &stop, for: NSRange(location: from, length: 0))
+        while next < ns.length {
+            let start = next
+            var contents = 0
+            ns.getLineStart(nil, end: &next, contentsEnd: &contents, for: NSRange(location: start, length: 0))
+            let line = ns.substring(with: NSRange(location: start, length: contents - start))
+            if line.contains("-----BEGIN ") { return stop }
+            switch keyLine(line) {
+            case .empty: continue   // the key's only when more of it follows
+            case .body where strange == 0, .longRun: stop = contents; strange = 0
+            default:
+                // Up to three lines of something else in the middle of a key don't end it.
+                strange += 1
+                if strange > 3 { return stop }
+            }
+        }
+        return strange == 0 ? ns.length : stop
+    }
+
+    private enum KeyLine { case empty, body, longRun, other }
+
+    /// What `line` can be in a key, without what may be in front of it: spaces, quote marks, comment signs, list and
+    /// diff signs, line numbers, in any order, and HTML tags.
+    private static func keyLine(_ line: String) -> KeyLine {
+        func has(_ pattern: String, _ s: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
+        let bare = line.replacingOccurrences(of: "<[^<>]*>|&[A-Za-z0-9#]+;", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "^([^A-Za-z0-9]|[0-9]+[\\s\\p{Z}]*[|:.)][\\s\\p{Z}]*|[0-9]{1,6}[\\s\\p{Z}]+)+", with: "",
+                                  options: .regularExpression)
+        if has("[A-Za-z0-9+/=]{30,}", bare) { return .longRun }
+        if !has("[A-Za-z0-9]", bare) { return .empty }
+        // Part of a line, one of an encrypted key's header lines, a short last line (one unbroken word), or base64
+        // broken up by spaces.
+        let body = has("[A-Za-z0-9+/=]{16,}|Proc-Type:|DEK-Info:", bare)
+            || has("^[A-Za-z0-9+/=]+(\\\\[nr]|[^A-Za-z0-9.?!])*$", bare)
+            || has("^(?=.*([0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/=\\s\\p{Z}]+$", bare)
+        return body ? .body : .other
     }
 
     // MARK: One-shot mask

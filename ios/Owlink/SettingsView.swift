@@ -266,7 +266,10 @@ struct SettingsView: View {
                     LabeledContent(String(localized: "Apple Intelligence"), value: AIStatus.appleLine)
                         .accessibilityIdentifier("settings.appleStatus")
                     Picker(String(localized: "Engine"), selection: Binding(get: { ai.backend.usesServer ? .custom : ai.backend },
-                                                                           set: { b in change { $0.selectBackend(b) } })) {
+                                                                           set: { b in
+                        change { $0.selectBackend(b) }
+                        if ai.backend.usesServer { address = ai.baseURL.absoluteString }
+                    })) {
                         ForEach([LocalAISettings.Backend.apple, .builtIn, .custom], id: \.self) { b in
                             Text(AIStatus.backendTitle(b)).tag(b)
                         }

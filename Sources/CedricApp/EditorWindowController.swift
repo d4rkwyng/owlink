@@ -2002,11 +2002,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         }
     }
 
-    /// What the providers see: the visible lines and their margin.
-    func owlContextWindow(cap: Int = OwlContextWindow.byteCap) -> OwlContextWindow {
+    /// What the providers see: the visible lines and their margin. `sent`: for an AI, which is sent 8 KB at most.
+    func owlContextWindow(cap: Int = OwlContextWindow.byteCap, sent: Bool = false) -> OwlContextWindow {
         OwlContextWindow(text: textView.string as NSString, visible: textView.visibleCharacterRange ?? NSRange(location: 0, length: 0),
                          selection: textView.selectedRange(), fileName: doc.fileURL?.lastPathComponent,
-                         language: doc.language.rawValue, documentID: doc.id, editGeneration: doc.changeCount, cap: cap)
+                         language: doc.language.rawValue, documentID: doc.id, editGeneration: doc.changeCount, cap: cap,
+                         maxUTF8: sent ? OwlContextWindow.byteCap : nil)
     }
 
     func owlFacts(wholeDocument: Bool, textStart: Int = 0) -> OwlDocumentFacts {

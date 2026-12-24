@@ -137,7 +137,7 @@ final class EditorOwl {
             guard !Task.isCancelled, let self else { return }
             let s = snap()
             if quiet && s.autoReviewCapped { return }
-            let window = Self.window(s, documentID: self.documentID)
+            let window = Self.window(s, documentID: self.documentID, sent: true)
             guard HintPrompt.hasEnoughText(window.context.text) else {
                 if !quiet { self.onNote?(String(localized: "Type a little more and Cedric will take a look.")) }
                 return
@@ -167,7 +167,12 @@ final class EditorOwl {
                 provider = p
             }
             if quiet && AIStore.load(from: self.defaults) != settings { return }
-            let found = await provider.hints(for: window.context)
+            let found: [OwlHint]
+            do { found = try await provider.checkedHints(for: window.context) } catch {
+                // Not "nothing to point out": nobody looked (astra-819). An automatic check stays silent.
+                if !Task.isCancelled, !quiet { self.onNote?(String(localized: "Cedric couldn’t finish the check: the AI didn’t answer.")) }
+                return
+            }
             guard !Task.isCancelled else { return }
             // The answer is about the text the owl was sent. If the document was edited while it was away, a range in it
             // may now hold other text, so Fix it would edit the wrong place: drop it (astra-765; the Mac's acceptAI rule).
@@ -181,9 +186,11 @@ final class EditorOwl {
         } } } }
     }
 
-    static func window(_ s: Snapshot, documentID: UUID) -> OwlContextWindow {
+    /// `sent`: for an AI, which is sent 8 KB at most.
+    static func window(_ s: Snapshot, documentID: UUID, sent: Bool = false) -> OwlContextWindow {
         OwlContextWindow(text: s.text, visible: s.visible, selection: s.selection, fileName: s.fileName,
-                         language: s.language.rawValue, documentID: documentID, editGeneration: s.generation)
+                         language: s.language.rawValue, documentID: documentID, editGeneration: s.generation,
+                         maxUTF8: sent ? OwlContextWindow.byteCap : nil)
     }
 
     private func merge(_ found: [OwlHint], window: OwlContextWindow, generation: Int, source: String) {

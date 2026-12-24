@@ -34,6 +34,8 @@ public struct LocalModelHintProvider: OwlHintProvider {
         (try? await requestHints(for: context)) ?? []
     }
 
+    public func checkedHints(for context: OwlContext) async throws -> [OwlHint] { try await requestHints(for: context) }
+
     /// The throwing variant, for "Test" buttons and the real check.
     public func requestHints(for context: OwlContext) async throws -> [OwlHint] {
         guard HintPrompt.hasEnoughText(context.text) else { return [] }

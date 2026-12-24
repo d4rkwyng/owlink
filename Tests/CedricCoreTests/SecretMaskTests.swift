@@ -100,4 +100,55 @@ import Testing
         shown += filter.finish()
         #expect(shown == "Hello world, this is fine.\nBye")
     }
+
+    /// FIX (astra-848): with no END line the mask ran to the end of the text, over the rest of the document and the question.
+    @Test func aKeyWithoutItsEndLineTakesOnlyItsOwnLines() {
+        let ask = "\(Self.pemBegin)\n\(Self.pemBody)\n\(Self.pemBody)\nab==\n\nThe rest of the notes.\n```\n\nQuestion: is this safe?"
+        #expect(SecretMask.mask(ask).text == "[secret-1]\n\nThe rest of the notes.\n```\n\nQuestion: is this safe?")
+        // Two of them, each on its own.
+        let two = "a b.\n\(Self.pemBegin)\n\(Self.pemBody)\nc d.\n\(Self.pemBegin)\nMIIEother0123456789abc\ne f."
+        #expect(SecretMask.mask(two).text == "a b.\n[secret-1]\nc d.\n[secret-2]\ne f.")
+    }
+
+    /// What can be in front of or after each line of a key, one or two of them at once.
+    static let keyForms: [(name: String, line: @Sendable (String) -> String)] = {
+        let one: [(String, @Sendable (String) -> String)] = [
+            ("plain", { $0 }), ("indented", { "    " + $0 }), ("tab", { "\t" + $0 }), ("quoted", { "> " + $0 }), ("hash", { "# " + $0 }),
+            ("slashes", { "// " + $0 }), ("star", { " * " + $0 }), ("string", { "\"" + $0 + "\\n\" +" }), ("JSON", { "\"" + $0 + "\"," }),
+            ("numbered", { "12| " + $0 }), ("numbered, spaced", { "12 | " + $0 }), ("numbered, colon", { "7: " + $0 }), ("numbered, bare", { "12  " + $0 }),
+            ("CR", { $0 + "\r" }), ("trailing spaces", { $0 + "  " }), ("added", { "+" + $0 }), ("removed", { "-" + $0 }), ("HTML", { "<p>" + $0 + "<br>" }),
+            ("no-break space", { "\u{A0}" + $0 }),
+        ]
+        return one + one.flatMap { a in one.map { b in (a.0 + " + " + b.0, { @Sendable in a.1(b.1($0)) }) } }
+    }()
+
+    static let keyBody = ["MIIEowIBAAKCAQEAfakefakefakefakefakefakefakefakefakefakefakefake0",
+                          "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4", "Qx7+Zk/9=="]
+    /// The BEGIN line and what follows it, for a plain key, an encrypted one, and one with empty lines in it.
+    static let keyLayouts: [[String]] = [
+        [pemBegin] + keyBody,
+        [pemBegin, "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123ABCD", ""] + keyBody,
+        [pemBegin, "", keyBody[0], "", "", keyBody[1], "", keyBody[2]],
+    ]
+
+    /// GUARD: no line of the body goes out, however the key is written down, and the text after it is kept.
+    @Test func noLineOfACutKeyIsLeft() {
+        for form in Self.keyForms {
+            for (n, layout) in Self.keyLayouts.enumerated() {
+                let text = "Notes.\n" + (layout + [""]).map(form.line).joined(separator: "\n") + "\nThat was the key, I think.\n"
+                let masked = SecretMask.mask(text).text
+                for l in Self.keyBody + ["0123ABCD"] { #expect(!masked.contains(l), "\(form.name), \(n): \(masked)") }
+                #expect(masked.hasPrefix("Notes.") && masked.contains("That was the key, I think."), "\(form.name), \(n): \(masked)")
+                // Nothing after it: masked to the end.
+                let end = SecretMask.mask(layout.map(form.line).joined(separator: "\n")).text
+                for l in Self.keyBody { #expect(!end.contains(l), "\(form.name), \(n), at the end: \(end)") }
+            }
+        }
+        let oneLine = "key = \"\(Self.pemBegin)\\n\(Self.pemBody)\\n\"\nnext line here."
+        #expect(SecretMask.mask(oneLine).text == "key = \"[secret-1]\nnext line here.")
+        #expect(SecretMask.mask("\(Self.pemBegin)\nMIIE owIB AAKC AQEA\nThat was it.").text == "[secret-1]\nThat was it.")
+        // A line of something else in the middle of it.
+        let broken = "\(Self.pemBegin)\n\(Self.keyBody[0])\n(page 2 of 3)\n\(Self.keyBody[1])\n\(Self.keyBody[2])\nThat was it."
+        #expect(SecretMask.mask(broken).text == "[secret-1]\nThat was it.")
+    }
 }

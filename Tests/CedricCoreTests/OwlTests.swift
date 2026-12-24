@@ -345,6 +345,16 @@ func context(_ text: String, language: String = "plain") -> OwlContext { window(
         return (c, ctx, tip, { TestDefaults.remove(suite) })
     }
 
+    /// FIX (astra-629): Ask AI Now during Quiet was sent, and its answer dropped.
+    @Test func quietDoesNotHoldBackAnAnswerTheUserAskedFor() {
+        let (c, ctx, h, done) = rig()
+        defer { done() }
+        c.quiet(for: 3600)
+        #expect(c.acceptAI([h], context: ctx, length: 11, generation: 7) == nil, "on its own: Quiet holds it")
+        #expect(c.acceptAI([h], context: ctx, length: 11, generation: 8, userAsked: true) == nil, "edited since")
+        #expect(c.acceptAI([h], context: ctx, length: 11, generation: 7, userAsked: true) == h)
+    }
+
     /// astra-694: a rangeless AI hint skipped the generation check, so an answer about text edited since was shown.
     @Test func acceptAIDropsARangelessHintForAnEditedDocument() {
         let (c, ctx, tip, done) = rig()

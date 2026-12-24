@@ -234,6 +234,36 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
         #expect(rig.bridge.thinking.isEmpty)
     }
 
+    /// FIX (astra-819): a server that answered with an error, or not at all, was reported as "no suggestions".
+    @Test func aFailedCheckIsNotACleanOne() async {
+        for status in [200, 500] {
+            let server = StubServer()
+            server.json("/v1/chat/completions", chatCompletion(#"{"hints":[]}"#), status: status)
+            let rig = Rig(provider: LocalModelHintProvider(client: LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline(),
+                                                           model: "test-qwen"))
+            var s = Self.fast; s.timeout = 30
+            await rig.bridge.apply(s)
+            #expect(rig.bridge.checkNow(context()))
+            #expect(await eventually { @MainActor in rig.bridge.lastCheck != nil })
+            let line = rig.bridge.statusLine() ?? ""
+            #expect(line.hasSuffix(status == 200 ? "no suggestions" : "the check failed"), "\(status): \(line)")
+            #expect(rig.bridge.thinking.isEmpty)
+        }
+    }
+
+    /// What Ask AI Now brought back is known as asked for while it is delivered (astra-629).
+    @Test func anAskedForAnswerIsKnownAsOne() async {
+        let rig = Rig(provider: SlowProvider(delay: 0))
+        await rig.bridge.apply(Self.fast)
+        var asked: [Bool] = []
+        rig.bridge.onHints = { [unowned rig] c, _ in asked.append(rig.bridge.isAsked(c.documentID)) }
+        #expect(rig.bridge.checkNow(context()))
+        #expect(await eventually { @MainActor in asked.count == 1 && rig.bridge.lastCheck != nil })
+        rig.bridge.contextChanged(context(gen: 2))
+        #expect(await eventually { @MainActor in asked.count == 2 })
+        #expect(asked == [true, false])
+    }
+
     @Test func timeoutGoesBackToIdleWithoutHints() async {
         let rig = Rig(provider: SlowProvider(delay: 5))
         var s = Self.fast; s.timeout = 0.2

@@ -23,4 +23,42 @@ import Testing
         let dup = hints.first { $0.id == ConfigRules.jsonDuplicateID }
         #expect(dup != nil, "the whole-file duplicate-key rule runs: \(hints.map(\.id))")
     }
+
+    /// FIX (astra-467): a Japanese file under 8,192 characters was a whole window, and the cut to 8 KB for the AI
+    /// then kept the top of the file, whatever was on screen.
+    @Test func whatIsSentIsAroundTheVisibleText() throws {
+        let lines = (0..<200).map { String(format: "%03d ", $0) + String(repeating: "漢字かな", count: 8) }
+        let ns = lines.joined(separator: "\n") as NSString
+        #expect(ns.length < 8192)
+        let visible = ns.range(of: lines[150] + "\n" + lines[151])
+        let w = OwlContextWindow(text: ns, visible: visible, selection: nil, fileName: "a.txt", language: "plain",
+                                 documentID: UUID(), editGeneration: 1, maxUTF8: OwlContextWindow.byteCap)
+        #expect(w.context.text.utf8.count <= 8192 && w.context.text.utf8.count > 7000, "\(w.context.text.utf8.count)")
+        #expect(!w.isWholeDocument)
+        #expect(w.context.text.contains(lines[150]) && w.context.text.contains(lines[151]))
+        #expect(ns.substring(with: NSRange(location: w.offset, length: (w.context.text as NSString).length)) == w.context.text)
+        #expect((w.context.text as NSString).substring(with: w.context.visibleRange) == lines[150] + "\n" + lines[151])
+    }
+
+    /// One long line, all of it visible: cut between whole characters, never inside an emoji.
+    @Test func aLongLineIsCutBetweenCharacters() {
+        for pad in 0..<4 {
+            let text = String(repeating: "a", count: pad) + String(repeating: "漢👨‍👩‍👧", count: 900)
+            let ns = text as NSString
+            let w = OwlContextWindow(text: ns, visible: NSRange(location: 0, length: ns.length), selection: nil, fileName: nil,
+                                     language: "plain", documentID: UUID(), editGeneration: 1, maxUTF8: 8192)
+            #expect(w.context.text.utf8.count <= 8192 && w.context.text.utf8.count > 8100)
+            #expect(text.hasPrefix(w.context.text), "a whole character at the cut, pad \(pad)")
+        }
+    }
+
+    /// GUARD: for ASCII text the two limits are the same window.
+    @Test func asciiTextIsSentAsBefore() {
+        let ns = (0..<1000).map { "line \($0) ......" }.joined(separator: "\n") as NSString
+        func window(_ maxUTF8: Int?) -> OwlContextWindow {
+            OwlContextWindow(text: ns, visible: NSRange(location: 9000, length: 100), selection: nil, fileName: nil, language: "plain",
+                             documentID: UUID(), editGeneration: 1, maxUTF8: maxUTF8)
+        }
+        #expect(window(nil).context.text == window(8192).context.text && window(nil).offset == window(8192).offset)
+    }
 }

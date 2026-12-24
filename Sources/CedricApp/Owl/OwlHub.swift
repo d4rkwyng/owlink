@@ -220,7 +220,7 @@ final class OwlHub {
         aiFeedTimer = nil
         let pending = aiPending.values.compactMap(\.tab)
         aiPending = [:]
-        for tab in pending where tab.owl != nil && !tab.owlIdleForSpeed { ai.contextChanged(tab.owlContextWindow().context) }
+        for tab in pending where tab.owl != nil && !tab.owlIdleForSpeed { ai.contextChanged(tab.owlContextWindow(sent: true).context) }
     }
 
     /// A tab entered or left large mode: the AI forgets it (or may see it
@@ -263,7 +263,7 @@ final class OwlHub {
     func askAI(in tab: EditorWindowController) -> Bool {
         guard canAskAI, tab.owl != nil, !tab.owlIdleForSpeed else { return false }
         guard !tab.autoReviewCapped || tab.autoReviewAskConfirmed else { return false }
-        return ai.checkNow(tab.owlContextWindow().context)
+        return ai.checkNow(tab.owlContextWindow(sent: true).context)
     }
 
     /// Hints from the AI scheduler: same dedupe/snooze/range checks as the
@@ -274,7 +274,8 @@ final class OwlHub {
         guard enabled, let tab = tab(for: context.documentID), let owl = tab.owl,
               owl.bubble == nil, !owl.popoverShown, !owl.chatBusy else { return }
         let length = tab.textView.textStorage?.length ?? -1
-        guard let hint = coordinator.acceptAI(hints, context: context, length: length, generation: tab.doc.changeCount) else { return }
+        guard let hint = coordinator.acceptAI(hints, context: context, length: length, generation: tab.doc.changeCount,
+                                              userAsked: ai.isAsked(context.documentID)) else { return }
         owl.present(hint, context: context)
         onPresent?(tab, hint)
     }

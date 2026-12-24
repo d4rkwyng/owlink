@@ -540,6 +540,8 @@ final class AISettingsSection: NSObject {
 
     private func adopt(_ next: LocalAISettings) {
         if next.backend != settings.backend || next.baseURL != settings.baseURL { report = nil }
+        // Custom's own address is back: `refresh` leaves the field alone while it can be edited.
+        if next.backend != settings.backend { urlField.stringValue = next.baseURL.absoluteString }
         settings = next
     }
 

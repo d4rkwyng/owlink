@@ -320,7 +320,7 @@ final class EditorGrammar {
         let gate = send.sendGate(userAsked: userAsked, document: docID, fileAllows: { [weak self] in
             Self.onMain { MainActor.assumeIsolated { self?.fileStillAllowsGrammar ?? false } }
         })
-        let window = tab.owlContextWindow()
+        let window = tab.owlContextWindow(sent: true)
         let ctx = window.context
         let generation = tab.doc.changeCount
         let language = tab.doc.language

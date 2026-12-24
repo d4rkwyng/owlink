@@ -37,4 +37,41 @@ import Testing
         #expect(ServerAddressDraft.commitOnDone("192.168.1.50:1234", into: &apple) == .unchanged)
         #expect(apple.backend == .apple)
     }
+
+    /// FIX (astra-633): choosing another engine for a moment replaced the server's address with localhost.
+    @Test func theServersAddressComesBackWithIt() throws {
+        var s = custom("http://192.168.1.20:1234/v1")
+        s.automaticChecks = true
+        s.selectBackend(.apple)
+        #expect(s.baseURL == LocalAISettings.Backend.apple.defaultBaseURL)
+        s = try JSONDecoder().decode(LocalAISettings.self, from: JSONEncoder().encode(s))
+        s.selectBackend(.ollama)
+        #expect(s.baseURL.absoluteString == "http://localhost:11434/v1")
+        s.selectBackend(.custom)
+        #expect(s.baseURL.absoluteString == "http://192.168.1.20:1234/v1")
+        #expect(!s.automaticChecks, "asked again before anything is sent on its own")
+    }
+
+    /// The Mac's address field shows the other engine's address while that one is chosen; it isn't Custom's.
+    @Test func theAddressFieldLeftAloneDoesNotReplaceIt() {
+        var s = custom("http://192.168.1.20:1234/v1")
+        s.selectBackend(.lmStudio)
+        func pick(_ field: String) -> LocalAISettings.ControlRead {
+            s.readControls(.init(enabled: true, backend: .custom, addressText: field, model: nil, minInterval: s.minInterval,
+                                 automaticChecks: false, loadModelAtLaunch: false))
+        }
+        guard case .apply(let next) = pick(s.baseURL.absoluteString) else { Issue.record("not applied"); return }
+        #expect(next.baseURL.absoluteString == "http://192.168.1.20:1234/v1")
+        guard case .apply(let typed) = pick("192.168.1.30:1234") else { Issue.record("not applied"); return }
+        #expect(typed.baseURL.absoluteString == "http://192.168.1.30:1234/v1", "a typed one counts")
+    }
+
+    /// GUARD: settings saved before this one existed still load.
+    @Test func olderSettingsStillLoad() throws {
+        let s = custom("http://192.168.1.20:1234/v1")
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
+        json["customURL"] = nil
+        let old = try JSONDecoder().decode(LocalAISettings.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old == s)
+    }
 }
