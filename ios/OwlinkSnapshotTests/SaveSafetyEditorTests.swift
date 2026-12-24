@@ -342,6 +342,47 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertFalse(writer.draftWriteFailed)
     }
 
+    /// astra-622: a later draft write that failed left the one before it on
+    /// disk, and Don’t Save didn’t delete it: it was offered at the next launch.
+    func testClearDeletesTheDraftOnDiskWhenALaterWriteFailed() {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        let path = doc.recoveryPath
+        defer { SaveSafetyStores.recovery.clear(documentPath: path) }
+        nonisolated(unsafe) var fail = false
+        let writer = RecoveryWriter(document: doc, snapshot: { "unsaved" }, checkedWrite: { record in
+            if fail { return false }
+            do { try SaveSafetyStores.recovery.write(record); return true } catch { return false }
+        })
+        writer.writeNow()
+        XCTAssertNotNil(SaveSafetyStores.recovery.read(documentPath: path))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        fail = true
+        writer.writeNow()
+        spin { writer.draftWriteFailed }
+        XCTAssertTrue(writer.draftWriteFailed)
+        writer.clear()
+        SaveSafetyStores.flush()
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: path))
+    }
+
+    /// Another window's draft for the same path stays.
+    func testClearLeavesADraftThisEditorDidNotWrite() throws {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.updateChangeCount(.done)
+        let path = doc.recoveryPath
+        defer { SaveSafetyStores.recovery.clear(documentPath: path) }
+        let mine = RecoveryWriter(document: doc, snapshot: { "mine" }, checkedWrite: { _ in false })
+        let other = RecoveryWriter(document: doc, snapshot: { "theirs" }, now: { Date(timeIntervalSince1970: 1_000) },
+                                   checkedWrite: { (try? SaveSafetyStores.recovery.write($0)) != nil })
+        other.writeNow()
+        mine.writeNow()
+        spin { mine.draftWriteFailed }
+        mine.clear()
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text, "theirs")
+    }
+
     /// FIX: confirmCopy says whether the recovery copy reached the disk, and leaves the writer running.
     func testConfirmCopyReportsWhetherTheCopyWasWritten() {
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))

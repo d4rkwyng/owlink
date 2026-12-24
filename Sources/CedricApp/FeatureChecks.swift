@@ -98,6 +98,16 @@ extension DevChecks {
                 snapshot("spellstep-panel-only.png", window: p)(next)
             },
             sync {
+                // astra-414: a read-only tab refuses the change, so nothing moves on.
+                guard let s else { return }
+                tv.isEditable = false
+                press(s.changeButton)
+                press(s.changeAllButton)
+                expect(md.text == text && now() == "mispeled" && progress() == "1 of 7",
+                       "a read-only tab: Change and Change All leave the word and the count", "\(now()) \(progress())")
+                tv.isEditable = true
+            },
+            sync {
                 guard let p = s?.panel else { return }
                 keyTo(p, "\r", code: 36)
                 expect(md.text.contains("A \(guess) word"), "Return changes it to the first suggestion", md.text)

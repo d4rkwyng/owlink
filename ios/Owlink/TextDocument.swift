@@ -685,13 +685,14 @@ final class TextDocument: UIDocument {
     /// Keep Mine: the edits stay unsaved, and the next save replaces theirs.
     /// `copyDeclined`: the alert said no copy of the other version exists (it could not be made) and the person
     /// chose Keep Mine anyway; otherwise the save first copies what is on disk and writes nothing if it cannot.
-    func keepMineAfterExternalChange(copyDeclined: Bool = false) {
+    /// `saved`: whether that write worked, with Save Automatically on.
+    func keepMineAfterExternalChange(copyDeclined: Bool = false, saved: ((Bool) -> Void)? = nil) {
         keepMineNeedsCopy = !copyDeclined
         externalChangePending = false
         markDiskStateStale()
         updateChangeCount(.done)
         // The held text is written now, not at UIKit's next timer.
-        if saveAutomatically() { autosave() }
+        if saveAutomatically() { autosave(completionHandler: saved) }
     }
 
     var displayName: String { fileURL.lastPathComponent }

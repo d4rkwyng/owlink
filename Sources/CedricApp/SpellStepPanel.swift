@@ -264,15 +264,19 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     // MARK: Actions
 
+    /// Asked before the stepper counts a change the text would refuse
+    /// (astra-414: the words after it were then selected in the wrong place).
+    private var canEdit: Bool { tab?.textView.isEditable == true }
+
     @objc func change(_ sender: Any?) {
         guard stepper.current != nil else { if stepper.isFinished { done(nil) }; return }
-        guard let rep = selectedGuess, let edit = stepper.change(to: rep) else { NSSound.beep(); return }
+        guard canEdit, let rep = selectedGuess, let edit = stepper.change(to: rep) else { NSSound.beep(); return }
         apply([edit], name: String(localized: "Change Spelling"))
         showNext()
     }
 
     @objc func changeAll(_ sender: Any?) {
-        guard let rep = selectedGuess else { NSSound.beep(); return }
+        guard canEdit, let rep = selectedGuess else { NSSound.beep(); return }
         apply(stepper.changeAll(to: rep), name: String(localized: "Change All Spelling"))
         showNext()
     }

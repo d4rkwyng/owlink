@@ -669,6 +669,7 @@ enum DevChecks {
         let log = write("app.log", (1...300).map { "2026-11-17 12:00:\(String(format: "%02d", $0 % 60)) INFO line \($0)" }.joined(separator: "\n") + "\n")
         let tab = app.open(log)!
         sized(tab)
+        var writtenBefore = 0
         func append(_ s: String) {
             let fh = try! FileHandle(forWritingTo: log)
             fh.seekToEndOfFile()
@@ -685,6 +686,8 @@ enum DevChecks {
                 expect(tab.isScrolledToBottom, "…and scrolled to the end")
             },
             { next in
+                tab.commitDailyWords()
+                writtenBefore = app.dailyWords.wordsToday
                 append("2026-11-17 12:01:00 WARN appended one\n2026-11-17 12:01:01 ERROR appended two\n")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { next() }
             },
@@ -692,6 +695,10 @@ enum DevChecks {
                 expect(tab.text.hasSuffix("ERROR appended two\n"), "appended lines show up", String(tab.text.suffix(60)))
                 expect(tab.lineIndex.lineCount == 303, "line index follows", "\(tab.lineIndex.lineCount)")
                 expect(!tab.doc.isDirty, "the tab stays clean")
+                // astra-332
+                tab.commitDailyWords()
+                expect(app.dailyWords.wordsToday == writtenBefore, "followed lines don't count as words written today",
+                       "\(app.dailyWords.wordsToday), was \(writtenBefore)")
                 expect(tab.isScrolledToBottom, "still at the bottom after the append")
             },
             snapshot("follow-appended.png"),

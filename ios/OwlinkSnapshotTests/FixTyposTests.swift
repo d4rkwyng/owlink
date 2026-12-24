@@ -362,6 +362,24 @@ final class FixTyposTests: XCTestCase {
         s.done()
     }
 
+    /// astra-348: the count going up put the choice back on the first
+    /// suggestion, so Return used that one.
+    func testThePickedSuggestionStaysWhileTheCountGoesUp() throws {
+        let e = editor("Teh start.\n" + String(repeating: "word wrod\n", count: 4_000), fileName: "notes.txt")
+        let s = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["Teh": ["The", "Tech"], "wrod": ["word", "rod"]])))
+        XCTAssertFalse(s.stepper.scanComplete)
+        s.card.moveSelection(by: 1)
+        XCTAssertEqual(s.selectedGuess, "Tech")
+        settle(0.3)
+        XCTAssertTrue(s.stepper.scanComplete)
+        XCTAssertEqual(s.selectedGuess, "Tech")
+        s.change()
+        XCTAssertTrue(e.textView.text.hasPrefix("Tech start."))
+        XCTAssertEqual(s.current?.word, "wrod")
+        XCTAssertEqual(s.selectedGuess, "word", "the next word starts at its first suggestion")
+        s.done()
+    }
+
     func testNormalDocumentCountsTheRestInIdleTurns() throws {
         let e = editor("Teh start.\n" + String(repeating: "word wrod\n", count: 4_000), fileName: "notes.txt")
         XCTAssertNil(e.writingLargeReason)

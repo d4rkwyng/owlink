@@ -533,6 +533,9 @@ extension EditorWindowController {
             } else {
                 refreshLineEndingNoticeIfChanged()
             }
+            // Nor words written today: the next count is a new baseline (astra-332).
+            editing.dailyArm &+= 1
+            (NSApp.delegate as? AppDelegate)?.dailyWords.beginBaseline(key: doc.id.uuidString)
             // A followed log can grow past the auto-review cap.
             updateAutoReviewCap(newText: false)
         case .reset(let s):

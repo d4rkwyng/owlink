@@ -2,8 +2,11 @@ import UIKit
 import CedricCore
 
 extension EditorViewController {
-    @objc func saveDocument() {
+    @objc func saveDocument() { save(then: nil) }
+
+    func save(then: ((Bool) -> Void)?) {
         document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
+            defer { then?(ok) }
             // A Save held for the pending Keep Mine / Use Theirs choice is not a failure.
             if !ok, self?.document.externalChangePending != true { self?.saveFailed(nil) }
         }
@@ -26,8 +29,16 @@ extension EditorViewController {
 
     /// With "Save automatically" off and unsaved changes: Save / Don't
     /// Save / Cancel. Otherwise it closes (autosave saves first when on).
-    @objc func closeDocument() {
-        guard !closing else { return }
+    @objc func closeDocument() { close(then: nil) }
+
+    /// `then` runs once the editor is off screen (the next file opens). A
+    /// close that stops drops it: a later Back opens nothing (astra-187).
+    func close(then: (() -> Void)?) {
+        guard !closing else {
+            if let then { afterClose = then }
+            return
+        }
+        afterClose = then
         // The last save failed and the text is still unsaved: say so first.
         if !saveErrorBanner.isHidden, document.hasUnsavedChanges {
             presentNotSavedPrompt()
@@ -816,15 +827,19 @@ extension EditorViewController {
     /// Keep Mine was chosen in the changed-elsewhere alert.
     func keepMineChosen(diskKept: Bool) {
         externalChoiceUp = false
-        document.keepMineAfterExternalChange(copyDeclined: !diskKept)
+        // Said once it is true: a save that fails says so itself (astra-853).
+        let kept: (Bool) -> Void = { [weak self] ok in
+            guard let self, ok, !self.closing, !self.document.externalChangePending else { return }
+            self.toast(String(localized: "Kept your version."))
+        }
+        document.keepMineAfterExternalChange(copyDeclined: !diskKept, saved: kept)
         setEditLock(.externalChange, false)
         // The alert promises "Keep Mine saves your version over the other one".
         // With Save Automatically on, keepMineAfterExternalChange autosaves;
         // with it off, save explicitly so the other version doesn't stay on disk (astra-424).
         if !document.saveAutomatically(), !document.documentState.contains(.closed) {
-            saveDocument()
+            save(then: kept)
         }
-        toast(String(localized: "Kept your version."))
     }
 
     /// Use Theirs was chosen in the changed-elsewhere alert.
