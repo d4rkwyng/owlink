@@ -408,7 +408,7 @@ final class WikiCompletionTests: XCTestCase {
 
         let commands = try XCTUnwrap(e.textView.keyCommands)
         let backtab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags == .shift })
-        XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(backtab.action)), "markdownBacktab")
+        XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(backtab.action)), "backtab:")
         XCTAssertTrue(backtab.wantsPriorityOverSystemBehavior)
         let tab = try XCTUnwrap(commands.first { $0.input == "\t" && $0.modifierFlags.isEmpty })
         XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(tab.action)), "completionTab")
