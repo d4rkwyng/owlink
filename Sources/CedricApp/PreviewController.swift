@@ -393,7 +393,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let key = "\(language.rawValue)|\(palette.name)|\(palette.isDark)|\(csp)|\(baseURL?.absoluteString ?? "-")|\(allowJavaScript)|\(allowNetwork)"
         // Diagrams and math only with JavaScript on (PreviewRich).
         let js = allowJavaScript, net = allowNetwork, pageScripts = !bundledScriptsOnly
-        guard language == .markdown else {
+        guard language == .markdown || language.hasCardPreview else {
             shellKey = nil
             lastNeeds = []
             load(Self.injectCSP(csp, into: text), key: nil, baseURL: baseURL, pageKey: pageKey)
@@ -412,8 +412,9 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             var options: Markdown.Options = exportLinks ? .export(vault: vault)
                 : .preview(vault: vault, frontMatterExpanded: frontMatterExpanded)
             options.math = js
-            let body = Markdown.render(text, options: options)
-            let needs = js ? PreviewRich.needs(body: body) : []
+            let cards = language.hasCardPreview
+            let body = cards ? CardPreview.body(text, language: language) : Markdown.render(text, options: options)
+            let needs = js && !cards ? PreviewRich.needs(body: body) : []
             let pageCSP = needs.isEmpty ? csp : PreviewRich.csp(allowJavaScript: js, allowNetwork: net, needs: needs, pageScripts: pageScripts)
             let ms = Double(DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1e6
             DispatchQueue.main.async {
@@ -421,7 +422,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
                     guard gen == self.generation else { return }
                     let applyStart = DispatchTime.now()
                     self.lastRenderMs = ms
-                    self.apply(body: body, key: key, palette: palette, csp: pageCSP, baseURL: baseURL, needs: needs, pageKey: pageKey)
+                    self.apply(body: body, key: key, palette: palette, csp: pageCSP, baseURL: baseURL, needs: needs, pageKey: pageKey,
+                               styles: cards ? CardPreview.styles(palette) : "")
                     self.noteMainThread(applyStart)
                 }
             }
@@ -447,7 +449,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Swaps the body into the loaded page, or loads the page.
     private func apply(body: String, key: String, palette: EditorPalette, csp: String, baseURL: URL?, needs: PreviewRich.Needs,
-                       pageKey: String?) {
+                       pageKey: String?, styles: String = "") {
         lastNeeds = needs
         if key == shellKey, !allowJavaScript {
             if loadingShell { pendingBody = body; return }
@@ -460,7 +462,11 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         readFrontMatter { [weak self] open in
             guard let self, self.generation == gen else { return }
             let body = open.map { FrontMatterDisclosure.setting(open: $0, in: body) } ?? body
-            self.load(Self.page(body: body, palette: palette, csp: csp, head: PreviewRich.headTags(needs),
+            // A calendar opens at the first month with something to come.
+            // An edit swaps the body instead, and keeps the reader's place.
+            if !styles.isEmpty { self.pendingAnchor = CardPreview.openingAnchor }
+            self.load(Self.page(body: body, palette: palette, csp: csp,
+                                head: (styles.isEmpty ? "" : "<style>\n\(styles)\n</style>") + PreviewRich.headTags(needs),
                                 tail: PreviewRich.tailTags(needs, dark: palette.isDark)), key: key, baseURL: baseURL, pageKey: pageKey)
         }
     }

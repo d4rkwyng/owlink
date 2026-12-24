@@ -27,7 +27,7 @@ extension Language {
 
     /// Whether a fenced block in this language gets its own colours (a
     /// Markdown block inside Markdown, plain text and CSV stay flat).
-    public var colorsFencedCode: Bool { self != .plain && self != .markdown && self != .csv }
+    public var colorsFencedCode: Bool { self != .plain && self != .markdown && self != .csv && !hasCardPreview }
 }
 
 /// Code coloured as HTML spans by Cedric's own tokenizers (no JavaScript

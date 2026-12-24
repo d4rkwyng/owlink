@@ -117,7 +117,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     private func refreshHome() {
         guard isHome, let home, !showingCSV else { return }
-        render(.markdown(home.markdown), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: true)
+        render(Self.source(home.markdown, home.language), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: true)
     }
 
     private static var blockRules: WKContentRuleList?
@@ -151,7 +151,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     var onRefreshHome: (() -> Void)?
     /// The open document's latest render (This Document), kept while the
     /// reader is on a linked page so edits don't pull them back.
-    private var home: (markdown: String, palette: EditorPalette, document: URL?)?
+    private var home: (markdown: String, language: Language, palette: EditorPalette, document: URL?)?
     /// Where This Document was scrolled when the reader left it.
     private var homeFraction: Double?
     /// A scroll share to apply once the page has loaded (and laid out).
@@ -358,12 +358,20 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// Renders the open document. Away from it (a linked page), only the
     /// stored copy changes: the reader stays where they are.
-    func show(markdown: String, palette: EditorPalette) {
+    /// `language`: a calendar or contacts file is drawn as its CardPreview.
+    func show(markdown: String, language: Language = .markdown, palette: EditorPalette) {
         loadViewIfNeeded()
-        home = (markdown, palette, documentURL)
+        // A calendar opens at the first month with something to come, once.
+        let opens = language == .calendar && home?.language != .calendar
+        home = (markdown, language, palette, documentURL)
         updateNav()
         guard isHome else { return }
-        render(.markdown(markdown), palette: palette, document: documentURL, rootOverride: nil, keepPlace: true)
+        render(Self.source(markdown, language), palette: palette, document: documentURL, rootOverride: nil, keepPlace: !opens)
+        if opens { pendingAnchor = (CardPreview.openingAnchor, generation) }
+    }
+
+    private static func source(_ text: String, _ language: Language) -> Source {
+        language.hasCardPreview ? .cards(text, language) : .markdown(text)
     }
 
     /// Rebuilds the current page through the checked local render path.
@@ -376,7 +384,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         folderAccess = nil
         vaultKey = nil
         if isHome {
-            if let onRefreshHome { onRefreshHome() } else { show(markdown: home.markdown, palette: home.palette) }
+            if let onRefreshHome { onRefreshHome() } else { show(markdown: home.markdown, language: home.language, palette: home.palette) }
         } else {
             displayEntry(keepPlace: true, scrollToFragment: false)
         }
@@ -391,6 +399,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private enum Source {
         case markdown(String)
         case html(String)
+        /// A calendar or contacts file's text.
+        case cards(String, Language)
     }
 
     /// Renders `source` for `document` (its folder is the page's base) in
@@ -494,6 +504,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 options.math = rich
                 body = Markdown.render(markdown, options: options)
             case .html(let html): body = html
+            case .cards(let text, let language): body = CardPreview.body(text, language: language)
             }
             if !js {
                 body = network ? HTMLScrub.noScript(body) : HTMLScrub.noScriptNoRemoteKeepingLinks(body)
@@ -522,6 +533,10 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                     : Self.richCSP(needs)
                 page = Self.richPage(PreviewHTML.page(body: body, palette: palette, csp: policy, viewport: true),
                                      needs: needs, dark: dark)
+            case .cards:
+                needs = []
+                // No scripts and nothing remote, whatever the document's trust.
+                page = PreviewHTML.page(body: body, palette: palette, csp: Self.csp, viewport: true, extraStyles: CardPreview.styles(palette))
             case .html:
                 needs = []
                 page = Self.htmlPage(body)
@@ -1137,7 +1152,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             if !keepPlace, let f = homeFraction { pendingFraction = f }
             homeFraction = nil
             if let home {
-                render(.markdown(home.markdown), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: keepPlace)
+                render(Self.source(home.markdown, home.language), palette: home.palette, document: home.document, rootOverride: nil, keepPlace: keepPlace)
             }
         case .local(let file, let root, let fragment):
             retireTrustedPage()

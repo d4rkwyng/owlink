@@ -1751,7 +1751,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     func setLanguage(_ l: Language) {
         let oldHasPreview = hasEditorPreview
-        let newHasPreview = l == .markdown || l == .csv
+        let newHasPreview = l == .markdown || l == .csv || l.hasCardPreview
         if l != document.language.language, previewOn, !(oldHasPreview && newHasPreview) {
             if focusOn { exitFocusPreview() }
             if previewOn { togglePreview() }
@@ -1765,7 +1765,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateBarButtons()
         updatePreviewHeader()
         if previewOn, hasEditorPreview {
-            // Markdown <-> CSV/TSV keeps the preview open and swaps the renderer.
+            // Markdown <-> CSV/TSV <-> calendar or contacts keeps the preview open and swaps the renderer.
             refreshPreview()
             layoutPreview()
         }

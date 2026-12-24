@@ -1,7 +1,7 @@
 import AppKit
 import CedricCore
 
-/// What draws a preview: the web view for Markdown and HTML
+/// What draws a preview: the web view for Markdown, HTML, calendars and contacts
 /// (PreviewController), the grid for CSV and TSV (CSVPreview).
 @MainActor
 protocol PreviewRenderer: AnyObject {
@@ -34,7 +34,7 @@ extension PreviewController: PreviewRenderer {
         sync(line: line, fraction: fraction, markdown: language == .markdown)
     }
 
-    func handles(_ language: Language) -> Bool { language == .markdown || language == .html }
+    func handles(_ language: Language) -> Bool { language == .markdown || language == .html || language.hasCardPreview }
 
     var zoom: Double {
         get { Double(webView.pageZoom) }
