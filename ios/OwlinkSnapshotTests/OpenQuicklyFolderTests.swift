@@ -48,4 +48,16 @@ final class OpenQuicklyFolderTests: XCTestCase {
         XCTAssertEqual(root?.standardizedFileURL.path, folder.standardizedFileURL.path)
         XCTAssertFalse(probe.asked.isEmpty || probe.asked.contains(true))
     }
+
+    /// astra-138: each sheet that was closed stayed in memory, because its own closures held it.
+    func testTheSheetDoesNotHoldItself() {
+        let editor = EditorViewController(document: TextDocument(fileURL: URL(fileURLWithPath: "/nowhere/\(UUID().uuidString)/note.md")))
+        weak var sheet: UIViewController?
+        autoreleasepool {
+            let made = editor.quickOpenSheet()
+            sheet = made
+            XCTAssertNotNil(sheet)
+        }
+        XCTAssertNil(sheet)
+    }
 }

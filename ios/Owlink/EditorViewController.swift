@@ -3327,26 +3327,30 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// Headings of the open Markdown file, and files under a folder this
     /// app can list (the document's folder, or a folder the preview was
     /// granted). The sheet closes before a file is opened.
-    @objc func openQuickly() {
+    @objc func openQuickly() { present(quickOpenSheet(), animated: true) }
+
+    func quickOpenSheet() -> UIViewController {
         let headings = document.language.language == .markdown ? MarkdownOutline.headings(in: textView.text) : []
-        var host: UIHostingController<QuickOpenView>!
+        // Weak: the sheet holds these closures.
+        weak var shown: UIViewController?
         let rootView = QuickOpenView(headings: headings, findRoot: { [weak self] in await self?.quickOpenRoot() }, onHeading: { [weak self] heading in
-            host.dismiss(animated: true) { self?.revealLine(heading.line + 1) }
+            shown?.dismiss(animated: true) { self?.revealLine(heading.line + 1) }
         }, onFile: { [weak self] url, root in
-            host.dismiss(animated: true) {
+            shown?.dismiss(animated: true) {
                 // A symlink out of the folder is listed nowhere, and is
                 // refused again here: the resolved path has to stay under root.
                 guard let self, QuickOpen.containedFile(url, under: root) != nil else { return }
                 self.openLinked(url)
             }
         })
-        host = UIHostingController(rootView: rootView)
+        let host = UIHostingController(rootView: rootView)
+        shown = host
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
         }
-        present(host, animated: true)
+        return host
     }
 
     /// The document's own folder when a file in it can actually be opened,

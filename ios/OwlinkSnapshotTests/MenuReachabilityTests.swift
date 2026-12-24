@@ -231,6 +231,19 @@ final class MenuReachabilityTests: XCTestCase {
         }
     }
 
+    /// An iPhone Duo is a phone with two windows: the preview's is offered.
+    func testAPhoneWithTwoWindowsOffersThePreviewWindow() {
+        let editor = editor(Self.sizeClasses[0], "md")
+        XCTAssertFalse(menuTitles(editor).contains("Open Preview in New Window"), "one window")
+        WindowSupport.overrideForTests = (multipleScenes: true, isPhone: true)
+        XCTAssertTrue(menuTitles(editor).contains("Open Preview in New Window"))
+        XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.openPreviewInNewWindow), withSender: nil))
+    }
+
+    private func menuTitles(_ editor: EditorViewController) -> [String] {
+        editor.moreMenuItems().flatMap(titles)
+    }
+
     /// Share… (new in 0.5.2 (18), a copy of the document in the share
     /// sheet) is reachable by touch in every layout, bar wide and collapsed,
     /// in Share & Export › beside Print… and the exports.

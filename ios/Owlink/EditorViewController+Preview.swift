@@ -44,7 +44,7 @@ extension EditorViewController {
         return a
     }
 
-    /// "Open Preview in New Window": iPad only (hidden on an iPhone).
+    /// "Open Preview in New Window": where there can be two windows (iPad, iPhone Duo).
     private func detachPreviewAction() -> UIAction? {
         guard document.language.language == .markdown, DetachedPreviews.available else { return nil }
         let a = UIAction(title: String(localized: "Open Preview in New Window"), image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
@@ -111,8 +111,8 @@ extension EditorViewController {
         updatePreviewHeader()
     }
 
-    /// The preview's own corner controls: Focus Preview in and out, and on
-    /// iPad Open Preview in New Window (also dragged out to make one).
+    /// The preview's own corner controls: Focus Preview in and out, and
+    /// (iPad, iPhone Duo) Open Preview in New Window (also dragged out to make one).
     func updatePreviewHeader() {
         guard let p = preview else { return }
         let detach = document.language.language == .markdown && DetachedPreviews.available
@@ -122,7 +122,7 @@ extension EditorViewController {
                           detachActivity: detach ? { [weak self] in self?.detachedPreviewActivity() } : nil)
     }
 
-    // MARK: Detached preview (iPad)
+    // MARK: Detached preview (iPad, iPhone Duo)
 
     private var detachedTarget: PreviewWindows.Target {
         PreviewWindows.Target(documentPath: document.recoveryPath, editorWindow: windowID, title: document.displayName)
