@@ -263,6 +263,20 @@ import Testing
         #expect(try Data(contentsOf: f) == Data("owl on disk\n".utf8))
     }
 
+    /// astra-535: a PDF of plain characters is skipped with its tab closed;
+    /// open as text it was changed, which breaks the offsets inside it.
+    @Test func aPDFOpenAsTextIsSkippedToo() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pdf = "%PDF-1.4\n1 0 obj\n(owl)\nendobj\n"
+        let f = try put(root, "a.pdf", Data(pdf.utf8))
+        let q = ReplaceQuery(query: "owl", template: "eagle")
+        let plan = try FileReplace.plan(q, root: root, candidates: candidates(root, [f]),
+                                        buffers: [f.standardizedFileURL.path: OpenBuffer(text: pdf, fileID: DiskStamp.of(f)?.identity)])
+        #expect(plan.files.isEmpty)
+        #expect(plan.skipped.map(\.reason) == [.binary])
+    }
+
     /// Another file put at `url`'s spelling, as a sync client or a restore
     /// does: written next to it, then renamed over it (a new inode).
     func replaceAtSamePath(_ url: URL, _ data: Data) throws {

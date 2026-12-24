@@ -15,6 +15,19 @@ import Testing
 
     static func pattern(_ n: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ ($0 >> 8)) }) }
 
+    /// astra-581, astra-374: Copy after the file was cut short put the bytes
+    /// that were left, or nothing, over what the clipboard held.
+    @Test func aCopyOfBytesThatAreGoneIsRefused() throws {
+        let url = try Self.tempFile(Self.pattern(100))
+        let src = try HexSource(url: url)
+        #expect(truncate(url.path, 40) == 0)
+        #expect(src.copyString(of: 32..<64, ascii: false) == .failure(.shrunk))
+        #expect(src.copyString(of: 50..<60, ascii: true) == .failure(.shrunk))
+        #expect(src.hexString(of: 50..<60) == nil)
+        #expect(src.copyString(of: 0..<4, ascii: false) == .success("00 07 0E 15"))
+        #expect(src.copyString(of: 0..<0, ascii: false) == .success(""))
+    }
+
     @Test func readsRowsAcrossPageBoundaries() throws {
         let data = Self.pattern(HexSource.pageSize * 3 + 123)
         let url = try Self.tempFile(data)

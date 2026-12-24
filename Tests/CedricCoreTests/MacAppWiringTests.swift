@@ -72,6 +72,27 @@ struct MacAppWiringTests {
         #expect(!recount.contains("select("), "the page stays where the reader was")
     }
 
+    /// astra-382: the find bar kept the count of the text before an edit.
+    @Test func anEditCountsTheMatchesAgain() throws {
+        let file = "Sources/CedricApp/EditorWindowController.swift"
+        #expect(try body("func textDidChange(", in: file).contains("scheduleFindRecount()"))
+        let schedule = try body("private func scheduleFindRecount()", in: file)
+        #expect(schedule.contains("startFind(.recount)"))
+        // Not built for a tab that never searched.
+        #expect(schedule.contains("isFindBarOpen") && !schedule.contains("findBar.isHidden"))
+        // "Replaced 3" isn't counted over.
+        #expect(try body("private func finishReplaceAll(", in: file).contains("findRecount?.cancel()"))
+        #expect(try body("private func finishFind(", in: file).contains("case .recount: break"))
+    }
+
+    /// astra-581, in the app: a refused copy leaves the clipboard alone.
+    @Test func aRefusedHexCopyLeavesTheClipboard() throws {
+        let copy = try body("private func copySelection(ascii: Bool)", in: "Sources/CedricApp/HexView.swift")
+        let refused = try #require(copy.range(of: "case .failure"))
+        let clear = try #require(copy.range(of: "clearContents()"))
+        #expect(refused.lowerBound < clear.lowerBound)
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

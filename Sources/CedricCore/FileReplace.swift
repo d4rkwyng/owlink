@@ -416,6 +416,8 @@ public enum FileReplace {
                     continue
                 }
                 if !edits.isEmpty {
+                    // A PDF of plain characters open as text: skipped, as it is with its tab closed.
+                    if hasBinaryMagic(Data(text.utf8)) { skip(.binary); continue }
                     room -= edits.count
                     plan.files.append(ReplaceFile(url: c.url, relativePath: c.relativePath, sourceText: text, edits: edits, disk: nil, fileID: id))
                 }

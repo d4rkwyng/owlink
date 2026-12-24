@@ -222,7 +222,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
             }
             DispatchQueue.main.async {
                 guard let self, self.request == token, self.enabled,
-                      let editor = self.editor, editor.textView.textStorage.string == text else {
+                      let editor = self.editor, FindDelivery.sameText(editor.textView.textStorage.string, text) else {
                     aggregator.value.finishedSearching()
                     return
                 }
@@ -322,7 +322,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         guard !refusesWhileComposing() else { return }
         let location = view.offset(from: view.beginningOfDocument, to: range.start)
         let length = view.offset(from: range.start, to: range.end)
-        guard view.textStorage.string == snapshot, let expression,
+        guard FindDelivery.sameText(view.textStorage.string, snapshot), let expression,
               let index = matches.firstIndex(where: { $0.range == NSRange(location: location, length: length) }) else { return }
         let match = matches[index]
         if options.regex, let why = FindEngine.templateError(replacementText, groupCount: expression.numberOfCaptureGroups) { report(why); return }
@@ -383,7 +383,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
                     self.report(String(localized: "The document is read-only."))
                     return
                 }
-                guard editor.textView.textStorage.string == text else {
+                guard FindDelivery.sameText(editor.textView.textStorage.string, text) else {
                     // Edited while searching: search again on the new text.
                     if attempt < Self.replaceAllRetries {
                         self.runReplaceAll(query: query, findOptions: findOptions, template: template, attempt: attempt + 1)

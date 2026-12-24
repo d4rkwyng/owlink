@@ -49,4 +49,23 @@ import Testing
         #expect(out.hasSuffix("```\nlet a = 1\n\nlet b = 2\n```\n"))
         #expect(out.hasPrefix("A long sentence that\nneeds wrapping here.\n"))
     }
+
+    /// astra-569: every line break in a `<pre>` shows, so its rows are kept.
+    @Test func anHTMLPreBlockIsLeftAlone() {
+        let pre = "<pre>\none  two\nthree four\n\nfive\nsix\n</pre>"
+        let t = "Some words before that are long.\n\n\(pre)\n\nAfter one.\nAfter two.\n"
+        for marker in ["one  two", "four", "five", "six", "<pre>"] {
+            #expect(apply(t, at: at(t, marker) + 1) == t, "caret in \(marker)")
+        }
+        #expect(HardWrap.reflow(t, columns: 80).contains(pre))
+        #expect(HardWrap.reflow("<PRE class=\"x\">a\nb\n</PRE>\n", columns: 80) == "<PRE class=\"x\">a\nb\n</PRE>\n")
+        // Never closed: as far as the text goes, as Markdown reads it.
+        #expect(HardWrap.reflow("<pre>\na\n\nb\nc\n", columns: 80) == "<pre>\na\n\nb\nc\n")
+    }
+
+    @Test func proseBesideAPreIsStillReflowed_GUARD() {
+        #expect(HardWrap.reflow("<pre>x</pre>\none\ntwo\n", columns: 80) == "<pre>x</pre>\none two\n")
+        #expect(HardWrap.reflow("<prefix one\ntwo\n", columns: 80) == "<prefix one two\n")
+        #expect(HardWrap.reflow("a <pre> in\nprose\n", columns: 80) == "a <pre> in prose\n")
+    }
 }

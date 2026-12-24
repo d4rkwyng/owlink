@@ -471,4 +471,14 @@ import Testing
         #expect(FindDelivery.bookmarkOutcome(.success(ranges), textUnchanged: true) == .bookmark(ranges))
         #expect(FindDelivery.bookmarkOutcome(.success([]), textUnchanged: true) == .bookmark([]), "no match: nothing to bookmark (the beep)")
     }
+
+    /// astra-379: "é" as one code or as two is `==` in Swift, but ranges
+    /// found in one don't fit the other.
+    @Test func textsThatOnlyLookTheSameAreNotTheSame() {
+        #expect("e\u{301} a" == "\u{E9} a")
+        #expect(!FindDelivery.sameText("e\u{301} a", "\u{E9} a"))
+        #expect(FindDelivery.sameText("e\u{301} a", "e\u{301} a"))
+        #expect(!FindDelivery.sameText("a\r\nb", "a\nb"))
+        #expect(FindDelivery.sameText("", ""))
+    }
 }

@@ -114,6 +114,12 @@ Merged since the last release; ships in the next update.
 - **Change All in Fix Typos:** It stops when the text becomes read-only. Before, it went on changing words in a long document.
 - **Find in a PDF (Mac):** When the file changes on disk, the matches are counted again. Before, the old count stayed.
 - **Tab in very long lines (iPhone and iPad):** It types the right number of spaces past column 4,096.
+- **Find bar (Mac):** The number of matches follows your edits and Undo. Before, it stayed as it was until you searched again.
+- **Replace in Files (Mac):** A PDF open as text is skipped, as it is when closed. Replacing in it could damage the file.
+- **Copy from the hex view (Mac):** If the file has become shorter, the clipboard keeps what it had and Owlink says why. Before, it could be emptied.
+- **Reflow Paragraph:** The lines of an HTML `<pre>` block are left as they are.
+- **Reopen files from last session (iPhone and iPad):** A file on a drive that isn't connected at one launch is opened again at a later one.
+- **Replace All (iPhone and iPad):** If the text changes during the search, even only in how an accent is stored, it searches again. Before, it could change the wrong characters.
 
 ## [0.7.5] - 2026-12-23
 

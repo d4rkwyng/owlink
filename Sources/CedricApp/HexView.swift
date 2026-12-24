@@ -355,8 +355,12 @@ final class HexView: NSView, NSUserInterfaceValidations {
 
     private func copySelection(ascii: Bool) {
         guard let range = viewport.selection else { NSSound.beep(); return }
-        guard let s = ascii ? source.asciiString(of: range) : source.hexString(of: range) else {
-            notice = String(localized: "That selection is too large to copy (16 MB at most).")
+        let s: String
+        switch source.copyString(of: range, ascii: ascii) {
+        case .success(let copied): s = copied
+        case .failure(let why):
+            notice = why == .tooLarge ? String(localized: "That selection is too large to copy (16 MB at most).")
+                : String(localized: "The file is shorter now, so nothing was copied.")
             NSSound.beep()
             return
         }

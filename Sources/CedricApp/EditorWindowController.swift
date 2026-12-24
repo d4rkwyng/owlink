@@ -302,6 +302,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// Next / Previous presses, one step searching at a time (FindStepper).
     var findStepper = FindStepper()
     var findDebounce: DispatchWorkItem?
+    /// The find bar's count, made again once typing in the text pauses.
+    private var findRecount: DispatchWorkItem?
     /// Bookmark All Matches' search running off the main thread (EditingFeatures.swift).
     var bookmarkToken: FindCancelToken?
     /// Watches this tab's file for changes by other processes (FileWatch.swift).
@@ -816,6 +818,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         setGuttersNeedDisplay()
         editingTextChanged()
         updateStatus()
+        scheduleFindRecount()
         refreshLineEndingNoticeIfChanged()
         schedulePreview()
         outlineTextChanged()
@@ -2324,6 +2327,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         case incremental(from: FindOrigin)
         /// Next / Previous: count, and go to the match after (or before) the selection.
         case step(backwards: Bool)
+        /// The text was edited: count again, and leave the selection alone.
+        case recount
     }
 
     /// Searches run off the main thread, one at a time (a new one cancels
@@ -2346,6 +2351,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     private func cancelSearchJobs() {
         findDebounce?.cancel()
         findDebounce = nil
+        findRecount?.cancel()
+        findRecount = nil
         findToken?.cancel()
         findToken = nil
     }
@@ -2358,6 +2365,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // The origin is taken now, at the keystroke, not after the pause:
         // a click or a key in the text meanwhile means no selection.
         runFind(.incremental(from: findOrigin()), after: 0.15)
+    }
+
+    /// The text was edited or undone with a search in the bar: its count
+    /// was the old text's. Any search started meanwhile counts by itself.
+    private func scheduleFindRecount() {
+        findRecount?.cancel()
+        findRecount = nil
+        guard hexFind == nil, isFindBarOpen, !findBar.findField.stringValue.isEmpty else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.findRecount = nil
+            guard self.findToken == nil, self.findDebounce == nil, self.isFindBarOpen else { return }
+            self.startFind(.recount)
+        }
+        findRecount = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
     private func runFind(_ action: FindAction, after pause: TimeInterval = 0) {
@@ -2432,6 +2455,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 // The first match at or after the selection start, unless the
                 // user has gone back to the text since typing in the bar.
                 if let r = FindDelivery.incrementalSelection(from: found.ranges, started: started, now: findOrigin()) { select(r) }
+            case .recount: break
             case .step:
                 // Read before select(): a change since `started` is the user's, not the bar's.
                 let now = findOrigin()
@@ -2556,6 +2580,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // gains or loses a break (LineBreaks.replaceAllEdit, which the tests run too).
             let applied = replaceAsOneStep(plan.edit.span, with: plan.edit.text, actionName: String(localized: "Replace All"), breakKinds: plan.edit.kinds)
             findBar.status.stringValue = FindEngine.replaceAllStatus(count: plan.count, applied: applied)
+            // "Replaced 3" stays until the next edit.
+            findRecount?.cancel()
+            findRecount = nil
             if !applied { NSSound.beep() }
         }
     }
