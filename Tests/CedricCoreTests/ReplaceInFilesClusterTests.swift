@@ -97,6 +97,21 @@ import Testing
         #expect(TextCodec.decode(utf32LE, as: .utf16LENoBOM) == nil)
     }
 
+    /// astra-533: a UTF-32 file cut off part way through a character was read, and could be saved, as UTF-16.
+    @Test func rifACutOffUTF32FileIsRefusedToo() throws {
+        let whole = Data([0xFF, 0xFE, 0, 0]) + Data("Hi 😀\n".unicodeScalars.flatMap { c in (0..<4).map { UInt8(c.value >> (8 * $0) & 0xFF) } })
+        for cut in 1...3 {
+            let bytes = Data(whole.dropLast(cut))
+            #expect(TextCodec.hasUTF32BOM(bytes) && TextCodec.looksBinary(bytes) && FileSearch.looksBinary(bytes), "\(cut) bytes short")
+            #expect(TextCodec.decode(bytes, as: .utf16LE) == nil)
+        }
+        // GUARD: UTF-16 LE text that starts with a NUL, and one with a character outside the BMP.
+        for text in ["\0ab", "\0Hello", "\0a😀b"] {
+            let le = Data([0xFF, 0xFE]) + Data(text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+            if le.count % 4 != 0 { #expect(TextCodec.decode(le, as: .utf16LE)?.text == text) }
+        }
+    }
+
     @Test func rifUTF32BEWithARememberedUTF16BEIsRefused() {
         let be = Data([0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x41])
         #expect(TextCodec.decode(be, as: .utf16BE) == nil)

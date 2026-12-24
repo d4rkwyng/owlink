@@ -301,6 +301,14 @@ struct MacAppWiringTests {
         #expect(refresh.contains("previewLabel($0, question: input.stringValue)"))
     }
 
+    /// astra-502: the log repeated the file's name and the path of its kept text.
+    @Test func aRecoveryProblemIsLoggedWithoutItsText() throws {
+        let note = try body("func noteRecoveryProblem(", in: "Sources/CedricApp/AppDelegate.swift")
+        let line = try #require(note.components(separatedBy: "\n").first { $0.contains("standardError") })
+        #expect(!line.contains("\\("), "\(line)")
+        #expect(note.contains("recoveryProblems.append(text)"), "GUARD: the window still says it")
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

@@ -1641,10 +1641,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         noteRecoveryProblem(String(localized: "Owlink couldn’t read unsaved text from its last session (\(why)). It is kept as \(store.bufferURL(id).path) and tried again next launch."))
     }
 
-    /// Something launch couldn't recover: on stderr, and on the front tab
-    /// once launch is done (after the notices restored tabs show).
+    /// Something launch couldn't recover: on stderr (without the file's name
+    /// or path), and on the front tab once launch is done (after the notices restored tabs show).
     func noteRecoveryProblem(_ text: String, buttons: [(String, () -> Void)] = []) {
-        FileHandle.standardError.write(Data("session: recovery problem: \(text)\n".utf8))
+        FileHandle.standardError.write(Data("session: recovery problem (the notice in the window says which file)\n".utf8))
         recoveryProblems.append(text)
         recoveryProblemButtons += buttons
         guard recoveryProblems.count == 1 else { return }

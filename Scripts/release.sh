@@ -112,13 +112,14 @@ for a in "$@"; do
     esac
 done
 
-# Prints the command; runs it unless --dry-run. Secrets are masked.
+# Prints the command; runs it unless --dry-run. Secrets and the notary
+# account's names are masked.
 run() {
     local shown=() hide=0
     for w in "$@"; do
         if [ $hide = 1 ]; then shown+=("****"); hide=0; continue; fi
         shown+=("$(printf '%q' "$w")")
-        [ "$w" = "--password" ] && hide=1
+        case "$w" in --password|--apple-id|--team-id|--keychain-profile) hide=1 ;; esac
     done
     echo "+ ${shown[*]}"
     [ $DRY = 1 ] || "$@"
@@ -232,6 +233,15 @@ if [ $APPCAST = 1 ]; then
             || fail "--appcast: can't check $f for versions above ${CEDRIC_VERSION:-$SOURCE_VERSION}"
         [ -z "$newer" ] || fail "--appcast: $f already has $newer, which is higher than ${CEDRIC_VERSION:-$SOURCE_VERSION}; nothing was built and $ZIP and the feed are as they were (is the version a typo?)"
     done
+    # The new feed is made from CEDRIC_SPARKLE_APPCAST alone: a stale copy
+    # would drop what dist/appcast.xml already lists.
+    if [ -n "${CEDRIC_SPARKLE_APPCAST:-}" ] && [ -f dist/appcast.xml ]; then
+        top=$(Scripts/appcast-versions.sh --newer dist/appcast.xml 0) || fail "--appcast: can't read dist/appcast.xml"
+        if [ -n "$top" ]; then
+            have=$(Scripts/appcast-versions.sh "$CEDRIC_SPARKLE_APPCAST" "$top") || fail "--appcast: can't read $CEDRIC_SPARKLE_APPCAST"
+            [ "$have" != 0 ] || fail "--appcast: $CEDRIC_SPARKLE_APPCAST has no item for $top, which dist/appcast.xml lists: the new feed would lose it; nothing was built (use a current copy, or move dist/appcast.xml aside)"
+        fi
+    fi
 fi
 
 # 0b. Without --appcast: this run rewrites $ZIP (the ad-hoc / --skip-notarize

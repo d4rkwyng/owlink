@@ -409,6 +409,21 @@ for how in "dist/appcast.xml" "CEDRIC_SPARKLE_APPCAST"; do
         bad "release.sh --appcast with $RV in $how (exit $rc): $(grep -m2 -E 'release.sh:|^\+ ' "$W/rel.out" | tr '\n' ' ')"
     fi
 done
+# A stale CEDRIC_SPARKLE_APPCAST, without what dist/appcast.xml lists.
+sed "s/$RV/0.0.2/" "$W/has-version.xml" > "$W/newer-feed.xml"
+sed "s/$RV/0.0.1/" "$W/has-version.xml" > "$W/stale-feed.xml"
+rc=0; rel "$W/newer-feed.xml" "$W/stale-feed.xml" || rc=$?
+if [ $rc != 0 ] && grep -q "has no item for 0.0.2" "$W/rel.out" && untouched "$W/newer-feed.xml"; then
+    ok "release.sh --appcast refuses a stale CEDRIC_SPARKLE_APPCAST before building; the zip and feed are byte-identical"
+else
+    bad "release.sh --appcast with a stale feed (exit $rc): $(grep -m2 'release.sh:' "$W/rel.out")"
+fi
+rc=0; rel "$W/newer-feed.xml" "$W/newer-feed.xml" || rc=$?
+if [ $rc = 0 ] && grep -q '^+ Scripts/bundle-app.sh' "$W/rel.out" && ! grep -qE -- '--(keychain-profile|apple-id|team-id) [^*]' "$W/rel.out"; then
+    ok "release.sh --appcast goes on with a current feed, and prints no notary account names"
+else
+    bad "release.sh --appcast with a current feed (exit $rc): $(grep -m2 -E 'release.sh:|--(keychain-profile|apple-id)' "$W/rel.out")"
+fi
 # A feed with ${RV//./-} only isn't a duplicate: the dry run goes on.
 rc=0; rel "$W/other-version.xml" "$W/other-version.xml" || rc=$?
 if [ $rc = 0 ] && ! grep -q 'already has an item' "$W/rel.out" && grep -q '^+ Scripts/bundle-app.sh' "$W/rel.out" && untouched "$W/other-version.xml"; then

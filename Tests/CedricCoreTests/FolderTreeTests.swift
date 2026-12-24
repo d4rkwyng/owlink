@@ -260,6 +260,26 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(((try? fm.contentsOfDirectory(atPath: outside.path)) ?? ["?"]).isEmpty, "the outside folder is untouched")
     }
 
+    /// astra-222: after a case-only rename in Finder the tab has the old spelling and the sidebar the new one.
+    @Test func aTabWithAnotherSpellingFollowsARename() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("owlink-case-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sensitive = try dir.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
+        func at(_ p: String) -> URL { dir.appendingPathComponent(p) }
+        let file = FolderActions.movedURL(at("notes.txt"), from: at("Notes.txt"), to: at("Plan.txt"), directory: false)
+        let inside = FolderActions.movedURL(at("docs/a/Note.md"), from: at("Docs"), to: at("Texts"), directory: true)
+        if sensitive == false {
+            #expect(file == at("Plan.txt"))
+            #expect(inside?.path == at("Texts/a/Note.md").path, "names below the folder keep their spelling")
+        } else {
+            #expect(file == nil && inside == nil, "two different files there")
+        }
+        // GUARD: another name is another file.
+        #expect(FolderActions.movedURL(at("notes2.txt"), from: at("Notes.txt"), to: at("Plan.txt"), directory: false) == nil)
+        #expect(FolderActions.movedURL(at("docs2/a.md"), from: at("Docs"), to: at("Texts"), directory: true) == nil)
+    }
+
     @Test func explorerMovesOnlyTheRenamedPathAndDescendants() {
         let old = URL(fileURLWithPath: "/p/dir")
         let new = URL(fileURLWithPath: "/p/new")

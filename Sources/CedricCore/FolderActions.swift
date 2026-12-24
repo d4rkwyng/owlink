@@ -57,10 +57,27 @@ public enum FolderActions {
         return destination
     }
 
+    /// Where `url` is once `source` became `destination`; nil when it isn't
+    /// `source` or inside it. On a volume that ignores case, a path spelled
+    /// another way is the same file: a tab keeps the old spelling after a
+    /// case-only rename in Finder, and its next Save would make the old
+    /// file again (astra-222).
     public static func movedURL(_ url: URL, from source: URL, to destination: URL, directory: Bool) -> URL? {
-        guard let relative = FolderTree.relativePath(of: url, in: source),
+        guard let relative = FolderTree.relativePath(of: url, in: source) ?? relativeIgnoringCase(url, in: source, on: destination),
               directory || relative.isEmpty else { return nil }
         return relative.isEmpty ? destination : destination.appendingPathComponent(relative)
+    }
+
+    /// `relativePath` by names that differ only in case, when `destination`'s
+    /// volume ignores case. The volume is asked only once the names match.
+    private static func relativeIgnoringCase(_ url: URL, in source: URL, on destination: URL) -> String? {
+        let from = FolderTree.components(source.standardizedFileURL.path)
+        let path = FolderTree.components(url.standardizedFileURL.path)
+        guard !from.isEmpty, path.count >= from.count,
+              zip(path, from).allSatisfy({ $0.compare($1, options: .caseInsensitive) == .orderedSame }) else { return nil }
+        let volume = try? destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+        guard volume?.volumeSupportsCaseSensitiveNames == false else { return nil }
+        return path.dropFirst(from.count).joined(separator: "/")
     }
 
     private static func error(_ url: URL) -> NSError {

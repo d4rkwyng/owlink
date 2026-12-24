@@ -19,15 +19,19 @@ protocol SpellStepChecking: AnyObject {
 }
 
 /// UITextChecker: the system's checker, on the device (nothing downloaded,
-/// nothing sent anywhere). One per pass, so Ignore All stays with it.
+/// nothing sent anywhere). One per open document, so Ignore All stays with it.
 @MainActor
 final class TextCheckerSpelling: SpellStepChecking {
     private let checker = UITextChecker()
     let language: String
 
-    init(language: String) {
+    init(language: String, ignoring: [String] = []) {
         self.language = language
+        checker.ignoredWords = ignoring
     }
+
+    /// The words Ignore All was used on.
+    var ignored: [String] { checker.ignoredWords ?? [] }
 
     /// The checker's language for this editor: the keyboard's, else the
     /// first preferred language the checker has, else its first.
@@ -655,6 +659,16 @@ extension EditorViewController {
     /// Edit › Spelling and Grammar › Fix Typos… and the editor menu's.
     @objc func fixTypos() { startFixTypos() }
 
+    /// The document's own checker: words ignored earlier stay ignored, also
+    /// when the keyboard's language changed since.
+    func documentTypoChecker() -> TextCheckerSpelling {
+        let language = TextCheckerSpelling.language(for: textView)
+        if let known = typoChecker, known.language == language { return known }
+        let new = TextCheckerSpelling(language: language, ignoring: typoChecker?.ignored ?? [])
+        typoChecker = new
+        return new
+    }
+
     /// Starts (or brings back) the step-through. Nil for data files, where
     /// spelling isn't checked.
     @discardableResult
@@ -668,7 +682,7 @@ extension EditorViewController {
             s.bringForward()
             return s
         }
-        let s = SpellStepController(editor: self, checker: checker ?? TextCheckerSpelling(language: TextCheckerSpelling.language(for: textView)),
+        let s = SpellStepController(editor: self, checker: checker ?? documentTypoChecker(),
                                     selectionOnly: selectionOnly)
         spellStep = s
         s.onClose = { [weak self, weak s] in
