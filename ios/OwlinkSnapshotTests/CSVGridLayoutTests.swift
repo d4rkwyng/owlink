@@ -199,6 +199,23 @@ final class CSVGridLayoutTests: XCTestCase {
         }
     }
 
+    /// Titles and cells show all of their text when the column has room.
+    /// Text with narrow letters lost its end, with no ellipsis.
+    func testTitlesAndCellsShowAllOfTheirText() async throws {
+        let text = "Total,Item 1.1,Bill\nillicit,\"1,111.11\",Prices 3.0\n"
+        let (preview, _) = try await showCSV(header: .hidden, size: CGSize(width: 844, height: 390), text: text)
+        for id in (0..<3).flatMap({ ["preview.csv.header.\($0)", "preview.csv.cell.1.\($0)"] }) {
+            let button = try XCTUnwrap(find(id, in: preview.view) as? UIButton, id)
+            button.layoutIfNeeded()
+            let label = try XCTUnwrap(button.titleLabel, id)
+            let shown = try XCTUnwrap(label.text, id)
+            let font = try XCTUnwrap(label.font, id)
+            XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace), id)
+            let needed = (shown as NSString).size(withAttributes: [.font: font]).width
+            XCTAssertGreaterThanOrEqual(label.bounds.width + epsilon, needed, "\(id) cuts off \(shown)")
+        }
+    }
+
     // MARK: Grid height
 
     /// Visible Focus header: the grid keeps at least 400 pt in an 800x600

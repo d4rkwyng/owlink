@@ -17,6 +17,7 @@ Merged since the last release; ships in the next update.
 ### Fixed
 - **Excel files (iPhone and iPad):** A workbook with more than one sheet now has a tab for each along the bottom. Before, only the first sheet could be seen.
 - **CSV and Excel (iPhone):** With the phone sideways, column titles sit over their columns again and clear of the camera.
+- **CSV and Excel (iPhone and iPad):** Titles and cells no longer lose their last letters or digits when the column has room for them.
 - **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
 

@@ -292,11 +292,11 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         columnWidth = columnWidths.max() ?? 150
         let starts = columnWidths.reduce(into: [rowWidth]) { $0.append($0.last! + $1) }
         columnStarts = starts
+        let titleFont = UIFont.monospacedSystemFont(ofSize: scaledFont.pointSize, weight: .semibold)
         var hash = UIButton.Configuration.plain()
-        hash.title = "#"
+        hash.setGridTitle("#", font: titleFont)
         hash.contentInsets = .zero
         fileOrderButton.configuration = hash
-        fileOrderButton.titleLabel?.font = UIFont.monospacedSystemFont(ofSize: scaledFont.pointSize, weight: .semibold)
         // Lit while sorted, as the Mac's "#" cell is: a tap does something.
         fileOrderButton.tintColor = sortColumn == nil ? UIColor(hex: palette.gutterForeground) : .tintColor
         fileOrderButton.backgroundColor = UIColor(hex: palette.gutterBackground)
@@ -308,10 +308,9 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
             let title = column < headerCells.count && !headerCells[column].isEmpty
                 ? headerCells[column] : String(localized: "Column \(column + 1)")
             var config = UIButton.Configuration.plain()
-            config.title = title + (sortColumn == column ? (ascending ? " ↑" : " ↓") : "")
+            config.setGridTitle(title + (sortColumn == column ? (ascending ? " ↑" : " ↓") : ""), font: titleFont)
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
             button.configuration = config
-            button.titleLabel?.font = UIFont.monospacedSystemFont(ofSize: scaledFont.pointSize, weight: .semibold)
             button.tintColor = UIColor(hex: palette.foreground)
             button.backgroundColor = UIColor(hex: palette.gutterBackground)
             button.layer.borderWidth = 0.5
@@ -380,6 +379,16 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
     }
 }
 
+private extension UIButton.Configuration {
+    /// One line in `font`. The font goes in here and not on the button's
+    /// label: the button would measure the text in its own narrower font
+    /// and cut off the end ("Total" showed as "Tota").
+    mutating func setGridTitle(_ text: String, font: UIFont) {
+        attributedTitle = AttributedString(text, attributes: AttributeContainer([.font: font]))
+        titleLineBreakMode = .byTruncatingTail
+    }
+}
+
 @MainActor
 private final class CSVGridCell: UITableViewCell {
     static let identifier = "preview.csv.row"
@@ -401,7 +410,6 @@ private final class CSVGridCell: UITableViewCell {
         while buttons.count < columns {
             let button = UIButton(type: .system)
             button.contentHorizontalAlignment = .leading
-            button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.tag = buttons.count
             let column = buttons.count
             button.addAction(UIAction { [weak self] _ in
@@ -417,12 +425,11 @@ private final class CSVGridCell: UITableViewCell {
             guard index < columns else { continue }
             let value = index < values.count ? values[index] : ""
             var config = UIButton.Configuration.plain()
-            config.title = value
+            config.setGridTitle(value, font: font)
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
             button.configuration = config
             button.tintColor = UIColor(hex: palette.foreground)
             button.backgroundColor = UIColor(hex: palette.background)
-            button.titleLabel?.font = font
             button.layer.borderWidth = 0.5
             button.layer.borderColor = UIColor(hex: palette.currentLine).cgColor
             button.frame = CGRect(x: columnStarts[index], y: 0, width: columnWidths[index], height: rowHeight)
