@@ -530,8 +530,11 @@ public struct OwlChatRequest: Sendable {
     /// and for a selection he was shown whole (the user chose it).
     public func coverageNote(linesRead: IndexSet = IndexSet(), looks: Set<OwlToolName> = []) -> String? {
         guard reviewPartHeader == nil else { return nil }
-        guard action == nil, snapshot.lineCount > 0 else { return nil }
-        guard OwlTools.coverageNoteApplies(question, snapshot: snapshot) else { return nil }
+        guard snapshot.lineCount > 0 else { return nil }
+        if let action {
+            // Rewrite and Add Comments edit only the lines sent: said when that isn't the whole document asked for.
+            guard action.proposesEdit, context.scope == .wholeDocument, context.truncated else { return nil }
+        } else if !OwlTools.coverageNoteApplies(question, snapshot: snapshot) { return nil }
         if context.scope == .selection, !context.truncated { return nil }
         var seen = linesRead
         seen.insert(integersIn: context.firstLine...max(context.firstLine, context.lastLine))
@@ -871,6 +874,10 @@ public enum OwlChatRunner {
         } else if !note.value.isEmpty, !shown.isEmpty {
             said = note.value.trimmingCharacters(in: .newlines)
             shown = note.value + shown
+        } else if shown.isEmpty, !proposals.isEmpty, let n = coverage() {
+            // Only an edit card, no words: the note alone, so a change to part of a document never looks like all of it.
+            said = n
+            shown = n
         }
         var outcome = OwlChatOutcome(answer: shown, proposals: proposals, toolCalls: toolbox.callCount, rounds: rounds, coverageNote: said,
                                      absenceRetried: retried)
@@ -1205,8 +1212,7 @@ public struct ServerChatEngine: OwlChatEngine {
             return .toolCalls(acc.toolCalls.map { var c = $0; c.arguments = secrets.restoreJSON(c.arguments); return c })
         }
         // Small models sometimes write the call as text: accept our envelope.
-        if !tools.isEmpty, case .toolCalls(let c)? = EnvelopeStreamParser.parse(content),
-           content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") { return .toolCalls(c) }
+        if let c = EnvelopeStreamParser.toolCall(content, offered: tools) { return .toolCalls([c]) }
         return .answer(content)
     }
 

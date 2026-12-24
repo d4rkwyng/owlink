@@ -306,6 +306,15 @@ import CedricCore
         #expect(OwlChunkedReviewRunner.previewLabel(visible) == visible.label)
     }
 
+    /// cedric-scope-02: a change request sends only the lines that fit, and the chip said "Whole document".
+    @Test func theChipSaysWhatAChangeRequestSends() {
+        let preview = OwlChatRequest.documentContext(Self.doc282(), scope: .wholeDocument, engineBudget: 5_000, history: [], question: "",
+                                                     action: nil, tools: false, server: false, prose: true, preview: true)!
+        #expect(OwlChunkedReviewRunner.previewLabel(preview, question: "Rewrite this in plain words") == preview.label)
+        // GUARD: a question is read in parts.
+        #expect(OwlChunkedReviewRunner.previewLabel(preview, question: "What does this say?") == "Whole document (282 lines)")
+    }
+
     @Test func longEarlierAnswersDoNotShrinkThePartsToNothing() throws {
         let s = Self.doc282()
         let long = String(repeating: "An earlier long answer about lines 1–236. ", count: 40)

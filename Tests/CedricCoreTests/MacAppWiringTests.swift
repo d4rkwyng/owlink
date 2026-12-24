@@ -293,6 +293,14 @@ struct MacAppWiringTests {
         #expect(load.contains("baseURL: nil)"))
     }
 
+    /// cedric-scope-02: typing a change request changes the chip.
+    @Test func theAskChipFollowsATypedChangeRequest() throws {
+        let typed = try body("func controlTextDidChange(", in: "Sources/CedricApp/Owl/OwlChatPanel.swift")
+        #expect(typed.contains("asksForChange(input.stringValue)") && typed.contains("!running { refresh() }"))
+        let refresh = try body("    func refresh() {", in: "Sources/CedricApp/Owl/OwlChatPanel.swift")
+        #expect(refresh.contains("previewLabel($0, question: input.stringValue)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

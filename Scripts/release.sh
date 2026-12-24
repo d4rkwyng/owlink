@@ -228,6 +228,9 @@ if [ $APPCAST = 1 ]; then
         have=$(Scripts/appcast-versions.sh "$f" "${CEDRIC_VERSION:-$SOURCE_VERSION}") \
             || fail "--appcast: can't check $f for version ${CEDRIC_VERSION:-$SOURCE_VERSION}"
         [ "$have" = 0 ] || fail "--appcast: $f already has an item for ${CEDRIC_VERSION:-$SOURCE_VERSION}; nothing was built and $ZIP and the feed are as they were (bump the version, or move the feed aside to redo this one)"
+        newer=$(Scripts/appcast-versions.sh --newer "$f" "${CEDRIC_VERSION:-$SOURCE_VERSION}") \
+            || fail "--appcast: can't check $f for versions above ${CEDRIC_VERSION:-$SOURCE_VERSION}"
+        [ -z "$newer" ] || fail "--appcast: $f already has $newer, which is higher than ${CEDRIC_VERSION:-$SOURCE_VERSION}; nothing was built and $ZIP and the feed are as they were (is the version a typo?)"
     done
 fi
 

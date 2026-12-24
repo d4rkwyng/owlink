@@ -157,9 +157,11 @@ public enum OwlChunkedReviewRunner {
 
     /// The chip before asking: a whole-document context that had to be
     /// trimmed says "Whole document (N lines)", because a whole-document
-    /// question or review is read in parts, never trimmed to fit.
-    public static func previewLabel(_ context: OwlChatContext) -> String {
-        guard context.scope == .wholeDocument, context.truncated else { return context.label }
+    /// question or review is read in parts, never trimmed to fit. A typed
+    /// change request isn't read in parts (`eligible`): only the lines that
+    /// fit are sent, and the chip names them (cedric-scope-02).
+    public static func previewLabel(_ context: OwlChatContext, question: String = "") -> String {
+        guard context.scope == .wholeDocument, context.truncated, !OwlTools.asksForChange(question) else { return context.label }
         return String(localized: "Whole document (\(context.totalLines) lines)")
     }
 
