@@ -84,7 +84,7 @@ struct QuickOpenView: View {
                     .foregroundStyle(.secondary)
             }
         } else if let match {
-            let hits = match.rank(q).filter { contained($0, match) }
+            let hits = match.rank(q) { contained($0, match) }
             if hits.isEmpty {
                 Text(String(localized: "No matching files."))
                     .foregroundStyle(.secondary)

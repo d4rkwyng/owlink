@@ -91,6 +91,8 @@ public struct FileIndex: Sendable {
         var subdirs: [String]
         /// The file names were cut to the room left under `limit`.
         var clipped = false
+        /// It has a .gitignore, so losing it changes what is listed below.
+        var gitignore = false
         /// The walk tried to list this folder and could not. It holds no
         /// files. Not a reason to show the limited-results note: the cap
         /// did not leave readable files out. A later walk with room
@@ -149,6 +151,7 @@ public struct FileIndex: Sendable {
     private func list(_ rel: String, ignore: FolderIgnore) -> Dir? {
         guard let entries = try? FolderTree.list(url(rel), showHidden: showHidden, ignore: ignore) else { return nil }
         var d = Dir(files: [], subdirs: [])
+        d.gitignore = FileManager.default.fileExists(atPath: url(rel).appendingPathComponent(".gitignore").path)
         for e in entries where !e.isIgnored {
             if e.isDirectory {
                 if !e.isSymlink { d.subdirs.append(e.name) }
@@ -317,6 +320,11 @@ public struct FileIndex: Sendable {
             dropSubtree(rel)
             return
         }
+        // Its .gitignore was deleted: what it hid below is listed again (astra-43).
+        if dirs[rel]?.gitignore == true, !d.gitignore {
+            refresh(rel, base: base, recursive: true, cancelled: cancelled)
+            return
+        }
         let old = dirs[rel]
         fileCount -= old?.files.count ?? 0
         let room = limit - fileCount
@@ -421,6 +429,22 @@ public struct FileMatchIndex: Sendable {
     /// at most `limit`. An empty query: the first `limit`, shallowest first.
     public func rank(_ query: String, limit: Int = QuickOpen.shownLimit) -> [Int] {
         rank(query, limit: limit, earlyExit: true)
+    }
+
+    /// The same, without the paths `keep` refuses (files moved away since
+    /// the folder was read): later matches take their places, so the list is
+    /// empty only when nothing matches. `keep` may read the disk, so it is
+    /// asked about at most `asking` paths.
+    public func rank(_ query: String, limit: Int = QuickOpen.shownLimit, asking: Int = 2000, keep: (Int) -> Bool) -> [Int] {
+        let first = rank(query, limit: limit)
+        let kept = first.filter(keep)
+        if kept.count == first.count || first.count < limit { return kept }
+        var out = kept
+        for i in rank(query, limit: asking, earlyExit: true).dropFirst(limit) {
+            if out.count == limit { break }
+            if keep(i) { out.append(i) }
+        }
+        return out
     }
 
     func rank(_ query: String, limit: Int, earlyExit: Bool) -> [Int] {
