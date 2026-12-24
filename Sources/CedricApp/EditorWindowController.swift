@@ -309,6 +309,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var fileWatchClosed = false
     /// The file changed while this tab was hidden: checked when it is shown.
     var diskCheckPending = false
+    let missingFileProbe = MissingFileProbe()
     /// For the checks: watch events acted on at once, and deferred to show.
     var fileWatchChecks = 0
     var fileWatchDeferrals = 0

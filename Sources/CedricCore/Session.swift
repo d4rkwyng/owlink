@@ -46,6 +46,11 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// Folded regions, by header line (0-based); nil when none is folded
     /// and in sessions saved before folding.
     public var folds: [Int]?
+    /// `folds` for the text the tab opens with. They are line numbers only, so in a file another app has changed since
+    /// they would fold whatever is on those lines now: none then (astra-402).
+    public func folds(fromBuffer: Bool, file now: DiskStamp?) -> [Int]? {
+        fromBuffer || !DiskStamp.changed(known: diskStamp, current: now) ? folds : nil
+    }
     /// View › Split Editor: the second pane (nil unsplit and in sessions
     /// saved before 0.3.0).
     public var split: SplitEditorState?

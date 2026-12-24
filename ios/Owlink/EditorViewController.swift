@@ -166,6 +166,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// edits (storageEdited, applyTextEdits) and are not kept on close or
     /// reload.
     var bookmarks = Bookmarks()
+    /// Whether a folder's files can be opened, for Open Quickly (tests replace it).
+    var canReadFolder: @Sendable (_ folder: URL, _ document: URL) -> Bool = {
+        PreviewFolderAccess.canRead(PreviewFolderAccess.facts(folder: $0, document: $1))
+    }
     /// Code folding (Folding.swift): nil until the first fold. Not kept on
     /// close or reload.
     var folding: FoldingController?
@@ -3320,15 +3324,14 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// granted). The sheet closes before a file is opened.
     @objc func openQuickly() {
         let headings = document.language.language == .markdown ? MarkdownOutline.headings(in: textView.text) : []
-        let root = quickOpenRoot()
         var host: UIHostingController<QuickOpenView>!
-        let rootView = QuickOpenView(headings: headings, root: root, onHeading: { [weak self] heading in
+        let rootView = QuickOpenView(headings: headings, findRoot: { [weak self] in await self?.quickOpenRoot() }, onHeading: { [weak self] heading in
             host.dismiss(animated: true) { self?.revealLine(heading.line + 1) }
-        }, onFile: { [weak self] url in
+        }, onFile: { [weak self] url, root in
             host.dismiss(animated: true) {
                 // A symlink out of the folder is listed nowhere, and is
                 // refused again here: the resolved path has to stay under root.
-                guard let self, let root, QuickOpen.containedFile(url, under: root) != nil else { return }
+                guard let self, QuickOpen.containedFile(url, under: root) != nil else { return }
                 self.openLinked(url)
             }
         })
@@ -3345,10 +3348,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// else the nearest folder the preview was granted (its security scope
     /// started once). A listing on its own is not access: Files often lists
     /// a parent the app was not granted, and those siblings then fail to open.
-    private func quickOpenRoot() -> URL? {
+    /// Looked at off the main thread, with the sheet already up: a Files provider that doesn't answer can take any
+    /// time (astra-422).
+    func quickOpenRoot() async -> URL? {
         let folder = document.fileURL.deletingLastPathComponent()
         let granted = PreviewFolderGrants.shared.root(for: folder)
-        let readable = PreviewFolderAccess.canRead(PreviewFolderAccess.facts(folder: folder, document: document.fileURL))
+        let file = document.fileURL, probe = canReadFolder
+        let readable = await Task.detached(priority: .userInitiated) { probe(folder, file) }.value
         return QuickOpen.folderRoot(documentFolder: folder, readable: readable, granted: granted)
     }
 

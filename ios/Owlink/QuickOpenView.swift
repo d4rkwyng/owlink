@@ -7,12 +7,15 @@ import CedricCore
 /// sheet opens. There is no folder sidebar and no live watcher.
 struct QuickOpenView: View {
     let headings: [MarkdownOutline.Heading]
-    /// A folder `FileIndex` can list. Nil: files stay unavailable.
-    let root: URL?
+    /// Finds a folder `FileIndex` can list. Nil: files stay unavailable.
+    let findRoot: () async -> URL?
     var onHeading: (MarkdownOutline.Heading) -> Void
-    var onFile: (URL) -> Void
+    /// The file, and the folder it was listed in.
+    var onFile: (URL, URL) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var root: URL?
+    @State private var looking = true
     @State private var query = ""
     @State private var match: FileMatchIndex?
     @State private var truncated = false
@@ -21,7 +24,7 @@ struct QuickOpenView: View {
     var body: some View {
         NavigationStack {
             List {
-                switch QuickOpen.parse(query, filesMode: root != nil) {
+                switch QuickOpen.parse(query, filesMode: looking || root != nil) {
                 case .commands:
                     Text(String(localized: "Menu commands are on the Mac. Type # to search this document’s headings."))
                         .foregroundStyle(.secondary)
@@ -71,10 +74,10 @@ struct QuickOpenView: View {
     }
 
     @ViewBuilder private func fileRows(_ q: String) -> some View {
-        if root == nil {
+        if root == nil && !looking {
             Text(String(localized: "Owlink can’t list a folder for this file. Open the folder from the preview, or type # to search headings."))
                 .foregroundStyle(.secondary)
-        } else if indexing && match == nil {
+        } else if (looking || indexing) && match == nil {
             HStack {
                 ProgressView()
                 Text(String(localized: "Reading the folder…"))
@@ -89,7 +92,7 @@ struct QuickOpenView: View {
             ForEach(hits, id: \.self) { i in
                 let path = match.paths[i]
                 Button {
-                    if let file = containedFile(path) { onFile(file) }
+                    if let root, let file = containedFile(path) { onFile(file, root) }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(match.name(i)).lineLimit(1)
@@ -120,6 +123,8 @@ struct QuickOpenView: View {
     }
 
     private func indexFolder() async {
+        root = await findRoot()
+        looking = false
         guard let root else { return }
         indexing = true
         let built = await Task.detached(priority: .userInitiated) {
