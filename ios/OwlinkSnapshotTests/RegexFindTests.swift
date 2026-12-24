@@ -339,6 +339,20 @@ final class RegexFindTests: XCTestCase {
         XCTAssertTrue(done, "saw \(editor.textView.text ?? "")")
     }
 
+    /// astra-379: "é" pasted over the same letter in its other form looks
+    /// the same to `==`, and the matches after it are one place off.
+    func testReplaceAllSearchesAgainAfterAnEditThatOnlyLooksTheSame() async throws {
+        let editor = editor("e\u{301} a xx")
+        editor.textView.becomeFirstResponder()
+        let session = try session(editor)
+        session.replaceAll(searchQuery: "a", replacementString: "b", options: FindTestOptions())
+        editor.textView.selectedRange = NSRange(location: 0, length: 2)
+        editor.textView.insertText("\u{E9}")
+        let done = try await until { editor.textView.text.contains("b") }
+        XCTAssertTrue(done)
+        XCTAssertEqual(Array(editor.textView.text.utf16), Array("\u{E9} b xx".utf16))
+    }
+
     func testEditDuringInFlightSearchGivesResultsForTheNewText() async throws {
         let editor = editor("a a")
         editor.textView.becomeFirstResponder()

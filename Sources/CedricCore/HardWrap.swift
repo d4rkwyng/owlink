@@ -50,7 +50,7 @@ public enum HardWrap {
     public static func paragraphRange(for selection: NSRange, in text: NSString) -> NSRange? {
         let length = text.length
         guard length > 0, selection.location != NSNotFound, selection.location <= length else { return nil }
-        // A fenced code block (``` or ~~~) is opaque: its blank lines are not
+        // A fenced code block (``` or ~~~) or an HTML `<pre>` is opaque: its blank lines are not
         // paragraph breaks, so the range always holds the whole block with
         // its opening fence and reflow leaves it alone.
         let fenced = fencedRanges(in: text)
@@ -98,26 +98,35 @@ public enum HardWrap {
     /// The fenced code blocks of `text`, opening to closing fence line,
     /// both included (an unclosed fence runs to the end), by the same
     /// fence rules `reflow` uses (CommonMark: the closing fence is at least
-    /// as long as the opening one and of the same character).
+    /// as long as the opening one and of the same character). So are the
+    /// HTML blocks whose text is kept as written (`rawHTMLOpen`).
     static func fencedRanges(in text: NSString) -> [NSRange] {
         var result: [NSRange] = []
         var open: (char: Character, length: Int, start: Int)?
+        var html: Int?
         var loc = 0
         while loc < text.length {
             let lineRange = text.lineRange(for: NSRange(location: loc, length: 0))
             var content = text.substring(with: lineRange)
             while content.last == "\n" || content.last == "\r" { content.removeLast() }
-            if let o = open {
+            if let start = html {
+                if rawHTMLCloses(content) {
+                    result.append(NSRange(location: start, length: NSMaxRange(lineRange) - start))
+                    html = nil
+                }
+            } else if let o = open {
                 if isFenceClose(content, o.char, o.length) {
                     result.append(NSRange(location: o.start, length: NSMaxRange(lineRange) - o.start))
                     open = nil
                 }
             } else if let f = fenceOpen(content) {
                 open = (f.char, f.length, lineRange.location)
+            } else if rawHTMLOpen(content), !rawHTMLCloses(content) {
+                html = lineRange.location
             }
             loc = NSMaxRange(lineRange)
         }
-        if let o = open { result.append(NSRange(location: o.start, length: text.length - o.start)) }
+        if let start = html ?? open?.start { result.append(NSRange(location: start, length: text.length - start)) }
         return result
     }
 
@@ -133,6 +142,7 @@ public enum HardWrap {
         var out: [String] = []
         var item: Item?
         var fence: (char: Character, length: Int)?
+        var inHTML = false
         func flush() {
             if let it = item { out += it.render(columns: limitColumns); item = nil }
         }
@@ -144,6 +154,11 @@ public enum HardWrap {
             start = end + 1
         }
         for raw in lines[start...] {
+            if inHTML {
+                out.append(raw)
+                if rawHTMLCloses(raw) { inHTML = false }
+                continue
+            }
             if let f = fence {
                 out.append(raw)
                 if isFenceClose(raw, f.char, f.length) { fence = nil }
@@ -152,6 +167,12 @@ public enum HardWrap {
             if let f = fenceOpen(raw) {
                 flush()
                 fence = f
+                out.append(raw)
+                continue
+            }
+            if rawHTMLOpen(raw) {
+                flush()
+                inHTML = !rawHTMLCloses(raw)
                 out.append(raw)
                 continue
             }
@@ -257,6 +278,28 @@ public enum HardWrap {
         // A backtick fence's info string has no backtick (else it is inline code).
         if c == "`", t.dropFirst(n).contains("`") { return nil }
         return (c, n)
+    }
+
+    /// The HTML tags whose text Markdown keeps as written, blank lines too,
+    /// up to a line with a closing tag (CommonMark's first kind of HTML
+    /// block): every line break in a `<pre>` shows.
+    private static let rawHTMLTags = ["pre", "script", "style", "textarea"]
+
+    static func rawHTMLOpen(_ raw: String) -> Bool {
+        let t = raw.drop { $0 == " " }
+        guard t.first == "<", raw.count - t.count <= 3 else { return false }
+        let start = t.dropFirst().prefix(9).lowercased()
+        return rawHTMLTags.contains { tag in
+            guard start.hasPrefix(tag) else { return false }
+            guard let next = start.dropFirst(tag.count).first else { return true }
+            return next == ">" || next == " " || next == "\t"
+        }
+    }
+
+    static func rawHTMLCloses(_ raw: String) -> Bool {
+        guard raw.contains("</") else { return false }
+        let lower = raw.lowercased()
+        return rawHTMLTags.contains { lower.contains("</\($0)>") }
     }
 
     static func isFenceClose(_ raw: String, _ c: Character, _ n: Int) -> Bool {

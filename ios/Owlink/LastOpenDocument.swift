@@ -80,8 +80,10 @@ import Foundation
     }
 
     /// The document if it is still there (with its security scope
-    /// started and owned here until it is forgotten), else nil and the
-    /// record is forgotten. Ends the scope of an earlier resolve.
+    /// started and owned here until it is forgotten), else nil. The record
+    /// is forgotten if the file is gone from its folder, and kept if the
+    /// folder isn't there either (a drive that isn't connected): the next
+    /// launch may find it. Ends the scope of an earlier resolve.
     func resolve() -> URL? {
         endAccess()
         guard let path = storedPath else { return nil }
@@ -99,7 +101,7 @@ import Foundation
         }
         let url = URL(fileURLWithPath: path)
         if FileManager.default.fileExists(atPath: url.path) { return url }
-        forget()
+        if FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) { forget() }
         return nil
     }
 

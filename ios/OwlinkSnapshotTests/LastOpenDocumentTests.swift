@@ -123,6 +123,26 @@ final class LastOpenDocumentTests: XCTestCase {
         XCTAssertNil(d.object(forKey: LastOpenDocument.bookmarkKey))
     }
 
+    /// astra-146: with the drive disconnected at one launch, the document
+    /// was never reopened again.
+    func testADocumentOnADriveThatIsAwayIsKeptForLater() throws {
+        let d = defaults()
+        let store = LastOpenDocument(defaults: d)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drive-\(UUID().uuidString)", isDirectory: true)
+        let away = folder.appendingPathExtension("away")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { for f in [folder, away] { try? FileManager.default.removeItem(at: f) } }
+        let url = folder.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: url)
+        store.remember(url)
+        // By path only: a bookmark would follow the renamed folder.
+        d.removeObject(forKey: LastOpenDocument.bookmarkKey)
+        try FileManager.default.moveItem(at: folder, to: away)
+        XCTAssertNil(store.resolve())
+        try FileManager.default.moveItem(at: away, to: folder)
+        XCTAssertEqual(store.resolve()?.lastPathComponent, "notes.txt")
+    }
+
     func testEmptyOrClearedStoreResolvesToNil() throws {
         let store = LastOpenDocument(defaults: defaults())
         XCTAssertNil(store.resolve())

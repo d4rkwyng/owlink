@@ -184,24 +184,29 @@ public final class HexSource: @unchecked Sendable {
         return Self.offsetString(row * Int64(Self.bytesPerRow), digits: Self.offsetDigits(forLength: length)) + "  " + hex + " |" + ascii + "|"
     }
 
-    /// The selected bytes as hex pairs, or nil when there are more than
-    /// `maxCopyBytes` of them.
-    public func hexString(of range: Range<Int64>) -> String? {
-        guard let b = copyBytes(range) else { return nil }
-        return Self.hexString(b)
+    /// Why a selection isn't copied (the clipboard then stays as it was).
+    public enum CopyFailure: Error, Equatable, Sendable {
+        /// More than `maxCopyBytes`.
+        case tooLarge
+        /// The file was cut short: some of the selected bytes are gone.
+        case shrunk
     }
+
+    /// The selected bytes for the clipboard: hex pairs, or the characters
+    /// the ASCII column shows. All of them, or why not.
+    public func copyString(of range: Range<Int64>, ascii: Bool) -> Result<String, CopyFailure> {
+        let r = range.clamped(to: 0..<length)
+        guard r.count <= Self.maxCopyBytes else { return .failure(.tooLarge) }
+        let b = bytes(offset: r.lowerBound, count: Int(r.count))
+        guard b.count == Int(r.count) else { return .failure(.shrunk) }
+        return .success(ascii ? String(b.map { Self.asciiCharacter($0) }) : Self.hexString(b))
+    }
+
+    /// The selected bytes as hex pairs, or nil when they can't be copied.
+    public func hexString(of range: Range<Int64>) -> String? { try? copyString(of: range, ascii: false).get() }
 
     /// The selected bytes as the ASCII column shows them.
-    public func asciiString(of range: Range<Int64>) -> String? {
-        guard let b = copyBytes(range) else { return nil }
-        return String(b.map { Self.asciiCharacter($0) })
-    }
-
-    private func copyBytes(_ range: Range<Int64>) -> [UInt8]? {
-        let r = range.clamped(to: 0..<length)
-        guard r.count <= Self.maxCopyBytes else { return nil }
-        return bytes(offset: r.lowerBound, count: Int(r.count))
-    }
+    public func asciiString(of range: Range<Int64>) -> String? { try? copyString(of: range, ascii: true).get() }
 
     /// Go to Offset's input: decimal ("4096"), or hex with a `0x` or `$`
     /// prefix ("0x1000", "$1000"); underscores and spaces are ignored.

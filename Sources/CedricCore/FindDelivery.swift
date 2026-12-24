@@ -61,6 +61,13 @@ public enum FindDelivery {
         startBreaks == nowBreaks && nowText.isEqual(to: startText)
     }
 
+    /// Whether two texts are the same, character code by character code, so
+    /// that ranges found in one fit the other. Swift's `==` also takes "é"
+    /// written as one code or as two for the same text.
+    public static func sameText(_ a: String, _ b: String) -> Bool {
+        (a as NSString).isEqual(to: b)
+    }
+
     /// Bookmark All Matches' search for the find bar's pattern, run off the
     /// main thread: every match within `timeLimit` and up to `cap`, or it
     /// throws (`timedOut`, `tooManyMatches`, `cancelled`), never a partial
