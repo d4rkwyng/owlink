@@ -924,12 +924,17 @@ enum DevChecks {
                 _ = rename(next.path, url.path)
                 tab.reloadIfChangedOnDisk()
             })
-            steps.append(waitFor("\(c.name): the new version is held") { tabs[c.name]?.binaryHeldText == c.shown })
+            // Shown as hex: nothing is decoded until Open as Text reads the file.
+            steps.append(waitFor("\(c.name): the new version is held") {
+                guard let tab = tabs[c.name], case .held = tab.binary, let now = DiskStamp.of(url) else { return false }
+                let known = tab.doc.diskStamp
+                return known.identity == now.identity && known.size == now.size
+            })
             steps.append(sync {
                 guard let tab = tabs[c.name] else { expect(false, "\(c.name): has its tab"); return }
                 let want: TextEncoding = c.then.starts(with: bom) ? .utf8BOM : .utf8
-                expect(tab.doc.encoding == want, "\(c.name): held, the new version's BOM", "\(tab.doc.encoding)")
                 tab.binaryBar?.button.performClick(nil)
+                expect(tab.doc.encoding == want, "\(c.name): Open Anyway takes the new version's BOM", "\(tab.doc.encoding)")
                 expect(tab.binary == .readOnly && tab.text == c.shown, "\(c.name): Open Anyway shows the new version",
                        tab.text.debugDescription)
                 tab.binaryBar?.button.performClick(nil)
@@ -1093,8 +1098,15 @@ enum DevChecks {
                 try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: raced.path)
                 expect(DiskStamp.changed(known: read, current: DiskStamp.of(raced)), "raced: the rewrite is a change on disk")
             },
-            waitFor("raced: the append shows") { tabs["raced"]?.text == "one\ntwo\n" },
+            // The tail may look at the file again before its event is
+            // handled: then the tab shows the rewrite, never a mix.
+            waitFor("raced: the append or the rewrite shows") { ["one\ntwo\n", "ONE\nTWO\n"].contains(tabs["raced"]?.text) },
             sync {
+                if let tab = tabs["raced"], tab.text == "ONE\nTWO\n" {
+                    tab.toggleFollow()
+                    expect(!tab.isFollowing, "raced: Follow stopped, the rewrite already shown")
+                    return
+                }
                 // Stopped and saved in one turn: the catch-up read (off
                 // the main thread) can't have landed.
                 stopAndSave("raced", raced, "one\ntwo\n", Data("ONE\nTWO\n".utf8))
