@@ -106,6 +106,49 @@ import CedricCore
         #expect(o.coverageNote == note && o.modelAnswer == "Each has 60.")
     }
 
+    /// Proposes one edit, then says nothing.
+    final class SilentEditor: OwlChatEngine, @unchecked Sendable {
+        var title: String { "editor" }; var scoreKey: String { "editor" }; var contextBudget: Int { 5_000 }
+        let find: String
+        var turns = 0
+        init(find: String) { self.find = find }
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            turns += 1
+            guard turns == 1 else { return .answer("") }
+            return .toolCalls([OwlToolCall(name: "propose_edit", arguments: .object(["find": .string(find), "replace": .string("New words")]))])
+        }
+    }
+
+    /// cedric-scope-02: an edit card alone said nothing about the lines that weren't sent.
+    @Test func anEditOfPartOfTheDocumentSaysWhichPart() async throws {
+        let s = Self.snap()
+        let first = (s.text as NSString).substring(with: s.lines.contentRange(ofLine: 0))
+        func request(_ budget: Int) -> OwlChatRequest {
+            OwlChatRequest(question: "Rewrite the title", action: nil, context: OwlChatContext.build(s, scope: .wholeDocument, budget: budget)!,
+                           snapshot: s, useTools: true, prose: true)
+        }
+        let part = request(600)
+        let o = try await OwlChatRunner.run(part, engine: SilentEditor(find: first)) { _ in }
+        #expect(o.proposals.count == 1)
+        #expect(o.answer == "I can see lines 1–\(part.context.lastLine) of 184.")
+        #expect(o.modelAnswer.isEmpty)
+        // GUARD: the whole document was sent, so there is nothing to say.
+        let whole = try await OwlChatRunner.run(request(50_000), engine: SilentEditor(find: first)) { _ in }
+        #expect(whole.proposals.count == 1 && whole.answer.isEmpty)
+    }
+
+    @Test func rewriteOfATrimmedDocumentSaysWhichPart() {
+        let s = Self.snap()
+        func note(_ action: OwlQuickAction, _ budget: Int) -> String? {
+            OwlChatRequest(question: "", action: action, context: OwlChatContext.build(s, scope: .wholeDocument, budget: budget)!,
+                           snapshot: s, useTools: false, prose: true).coverageNote()
+        }
+        #expect(note(.rewrite, 600)?.hasPrefix("I can see lines 1–") == true)
+        #expect(note(.rewrite, 50_000) == nil)
+        #expect(note(.explain, 600) == nil)
+    }
+
     /// Records every message of the first turn, not just the last user one.
     final class AllMessagesProbe: OwlChatEngine, @unchecked Sendable {
         var title: String { "all" }; var scoreKey: String { "all" }; var contextBudget: Int { 5_000 }

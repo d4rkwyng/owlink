@@ -304,6 +304,14 @@ cat > "$W/dup-lines.xml" <<'XML'
 </rss>
 XML
 cp "$FEEDOUT" "$W/last-signed.xml"
+# A version below the feed's highest (astra-508), before signing.
+rc=0; item 1.2.9 --from "$W/dup-lines.xml" || rc=$?
+if [ $rc != 0 ] && grep -q 'already has 1.3.0, which is higher than 1.2.9' "$W/item.out" && cmp -s "$FEEDOUT" "$W/last-signed.xml" \
+    && [ ! -s "$W/stub.log" ] && [ -z "$(leftovers)" ]; then
+    ok "appcast-item.sh refuses 1.2.9 for a feed with 1.3.0, before signing, feed unchanged"
+else
+    bad "appcast-item.sh with a lower version (exit $rc): $(tail -2 "$W/item.out")"
+fi
 for d in dup-prefix dup-lines; do
     rc=0; item 1.3.0 --from "$W/$d.xml" || rc=$?
     if [ $rc != 0 ] && grep -q 'already has an item for 1.3.0' "$W/item.out" && cmp -s "$FEEDOUT" "$W/last-signed.xml" \

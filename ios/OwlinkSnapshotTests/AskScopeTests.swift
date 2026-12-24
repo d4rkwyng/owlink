@@ -401,6 +401,10 @@ final class AskScopeTests: XCTestCase {
         let chip = OwlChunkedReviewRunner.previewLabel(expected)
         XCTAssertEqual(chip, "Whole document (900 lines)")
         XCTAssertEqual(model.scopeLabel, chip)
+        // cedric-scope-02: a change request isn't read in parts, so the chip names the lines sent.
+        model.question = "Rewrite this in plain words"
+        model.refreshScope()
+        XCTAssertEqual(model.scopeLabel, expected.label)
         model.question = String(repeating: "another question ", count: 100)
         model.refreshScope()
         XCTAssertEqual(model.scopeLabel, chip)

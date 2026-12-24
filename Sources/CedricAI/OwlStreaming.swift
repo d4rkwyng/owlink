@@ -175,6 +175,19 @@ public struct EnvelopeStreamParser: Sendable {
         return out
     }
 
+    /// The one tool call a whole reply stands for, or nil: the reply is the
+    /// envelope and nothing else, for a tool that was offered. A JSON
+    /// document the model repeats, which may have a "name" or "tool" of its
+    /// own, is an answer (astra-801).
+    public static func toolCall(_ raw: String, offered: [OwlToolSpec]) -> OwlToolCall? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}"), case .object(let fields)? = OwlJSON.parse(trimmed),
+              Set(fields.keys).isSubset(of: ["tool", "name", "args", "arguments"]),
+              case .toolCalls(let calls)? = parse(trimmed), let call = calls.first,
+              offered.contains(where: { $0.name.rawValue == call.name }) else { return nil }
+        return call
+    }
+
     /// The finished envelope: an answer or one tool call.
     public static func parse(_ raw: String) -> OwlTurn? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

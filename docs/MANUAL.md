@@ -1664,8 +1664,9 @@ larger than the engine's context, whole-document questions that don't request ed
 and **Find Problems** review consecutive overlapping parts, up to eight
 requests, and show progress. If eight parts cannot cover the file, the
 parts are centered on the caret or selection and the chip and answer say
-which lines were reviewed and that the rest was not. Other actions keep
-the single caret-centered window; Selection and Visible text are not split.
+which lines were reviewed and that the rest was not. Other actions,
+and a typed request for a change, keep the single caret-centered window,
+and the chip and answer say which lines that is; Selection and Visible text are not split.
 Quick actions **Explain** (**What Does It
 Do?** for scripts), **Explain Line** (the selection or the caret's
 line), **Find Problems**, **Summarize** / **Rewrite** (prose),

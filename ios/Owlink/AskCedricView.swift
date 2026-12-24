@@ -87,7 +87,10 @@ final class AskCedricModel: ObservableObject {
         entries[i].cited = LineCitations.cited(in: OwlCitations.displayText(shown), text: s.text as NSString, lines: s.lines)
     }
 
-    @Published var question = ""
+    @Published var question = "" {
+        // The chip says what a change request sends (`previewLabel`).
+        didSet { if OwlTools.asksForChange(question) != OwlTools.asksForChange(oldValue) { scheduleScopeRefresh() } }
+    }
     @Published var entries: [Entry] = []
     @Published var running = false
     @Published var engineTitle: String?
@@ -300,7 +303,8 @@ final class AskCedricModel: ObservableObject {
         let label = OwlChatRequest.documentContext(snap, scope: selected, engineBudget: contextBudget,
                                                    history: history, question: "", action: nil,
                                                    tools: previewTools, server: previewServer, prose: prose,
-                                                   preview: true).map(OwlChunkedReviewRunner.previewLabel) ?? selected.title
+                                                   preview: true)
+            .map { OwlChunkedReviewRunner.previewLabel($0, question: question) } ?? selected.title
         if readScopeLabel != nil, snap.generation != readScopeGeneration { readScopeLabel = nil }
         if scopes != offered { scopes = offered }
         if scope != selected { scope = selected }

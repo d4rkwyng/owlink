@@ -55,6 +55,20 @@ import CedricCore
         #expect(EnvelopeStreamParser.parse(q.raw) == .toolCalls([OwlToolCall(id: "call_0", name: "get_outline")]))
     }
 
+    /// astra-801: a JSON document the model repeated ran as a tool call.
+    @Test func aRepeatedJSONDocumentIsNoToolCall() {
+        let offered = OwlTools.specs([.getLines, .getOutline])
+        func call(_ raw: String) -> String? { EnvelopeStreamParser.toolCall(raw, offered: offered)?.name }
+        #expect(call(#"{"name":"get_lines","version":"1.0.0","main":"index.js"}"#) == nil)
+        #expect(call(#"{"name":"my-app"}"#) == nil)
+        #expect(call(#"{"tool":"get_selection","args":{}}"#) == nil, "not offered")
+        #expect(call(#"{"tool":"get_lines","args":{}} is what the file says"#) == nil)
+        // GUARD: the envelope alone still runs, both spellings.
+        #expect(call(" {\"tool\":\"get_lines\",\"args\":{\"start\":1,\"end\":2}}\n") == "get_lines")
+        #expect(call(#"{"name":"get_outline","arguments":{}}"#) == "get_outline")
+        #expect(EnvelopeStreamParser.toolCall(#"{"tool":"get_lines"}"#, offered: []) == nil)
+    }
+
     @Test func envelopeGrammarListsOnlyTheOfferedTools() {
         let g = OwlToolGrammar.envelope(OwlTools.specs([.getLines, .proposeEdit]))
         #expect(g.contains(#"call ::= "{" ws "\"tool\"" ws ":" ws ( tool-get-lines | tool-propose-edit )"#))

@@ -553,9 +553,13 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         tab?.owl?.chatClosed()
     }
 
+    /// The chip was last made for a typed change request.
+    private var chipIsForChange = false
+
     /// The scope chip, the action titles (prose or code), the footer and the transcript.
     func refresh() {
         guard let tab else { return }
+        chipIsForChange = OwlTools.asksForChange(input.stringValue)
         let s = snapshot()
         let history = docID.map { OwlChatStore.shared.history($0) } ?? []
         let tools = OwlChatStore.shared.previewUsesTools
@@ -578,7 +582,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 ?? OwlChatRequest.documentContext(s, scope: sc, engineBudget: OwlChatStore.shared.contextBudget,
                                                        history: history, question: "", action: nil, tools: tools,
                                                        server: server, prose: isProse, imageSource: picture,
-                                                       preview: true).map(OwlChunkedReviewRunner.previewLabel) ?? sc.title
+                                                       preview: true)
+                    .map { OwlChunkedReviewRunner.previewLabel($0, question: input.stringValue) } ?? sc.title
             scopePopup.addItem(withTitle: label)
             scopePopup.lastItem?.representedObject = sc.rawValue
         }
@@ -1666,6 +1671,9 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         guard (obj.object as? NSTextField) === input else { return }
         latestChange = .panel
         tab?.owl?.chatCue(.typed)
+        // The chip says what a change request sends (`previewLabel`); a running ask keeps its own.
+        let change = OwlTools.asksForChange(input.stringValue)
+        if change != chipIsForChange, !running { refresh() }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {

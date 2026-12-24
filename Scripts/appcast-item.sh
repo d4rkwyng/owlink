@@ -71,6 +71,8 @@ if [ -n "$FROM" ]; then
     # By XML value: Sparkle's fields by namespace URI, the text as text.
     have=$("$HERE/appcast-versions.sh" "$FROM" "$VERSION") || fail "can't read $FROM as an appcast"
     [ "$have" = 0 ] || fail "$FROM already has an item for $VERSION"
+    newer=$("$HERE/appcast-versions.sh" --newer "$FROM" "$VERSION") || fail "can't read $FROM as an appcast"
+    [ -z "$newer" ] || fail "$FROM already has $newer, which is higher than $VERSION: Sparkle would never offer $VERSION to anyone on it"
 fi
 
 DIR=$(dirname "$OUT")

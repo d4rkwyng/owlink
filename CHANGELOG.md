@@ -179,6 +179,8 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric (Mac):** The check results sent to a model no longer suggest another file's name for a broken link. You still see the suggestion.
 - **Ask Cedric about a picture (Mac):** Cedric looks only at the SVG itself. A picture file it links to is left out.
 - **Links into Owlink (Mac):** When you decline a link, its path is no longer written to the log.
+- **Ask Cedric:** When you ask for a change to a long document, the panel's label says which lines are sent, not "Whole document". The answer says it too, also for Rewrite and Add Comments.
+- **Ask Cedric with an AI server:** A JSON file that the model repeats in its answer is no longer taken for a request to look something up.
 
 ## [0.7.5] - 2026-12-23
 
