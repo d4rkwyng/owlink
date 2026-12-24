@@ -177,7 +177,7 @@ final class SpellStepController {
                 found.append(SpellStepItem(range: abs, word: ns.substring(with: abs)))
             }
         }
-        return stepper.add(found)
+        return stepper.add(found, canChange: canEdit)
     }
 
     /// The parts of `range` spelling is checked in (EditorSpelling.scope on the Mac).

@@ -60,6 +60,25 @@ struct MacAppWiringTests {
         let unlock = try #require(after.range(of: "doc.unlock("))
         #expect(now.lowerBound < unlock.lowerBound)
     }
+
+    /// astra-225: after the PDF was read again from disk, the find bar kept
+    /// the old file's match count.
+    @Test func aReloadedPDFIsSearchedAgain() throws {
+        let file = "Sources/CedricApp/PDFTab.swift"
+        #expect(try body("private func attach(", in: file).contains("recountMatches()"))
+        #expect(try body("private func teardownView()", in: file).contains("findBar.status.stringValue = \"\""))
+        let recount = try body("private func recountMatches()", in: file)
+        #expect(recount.contains("beginFindString("))
+        #expect(!recount.contains("select("), "the page stays where the reader was")
+    }
+
+    /// astra-278, in the app: both Fix Typos panels say whether the text
+    /// can be changed when they add what a scan found.
+    @Test func fixTyposAsksBeforeEachLaterChange() throws {
+        for file in ["Sources/CedricApp/SpellStepPanel.swift", "ios/Owlink/FixTypos.swift"] {
+            #expect(try body("private func scan(_ chunk: NSRange)", in: file).contains("stepper.add(found, canChange: canEdit)"))
+        }
+    }
 }
 
 #if os(macOS)   // Process

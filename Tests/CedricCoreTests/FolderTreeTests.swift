@@ -347,6 +347,21 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(rows == new)
     }
 
+    /// astra-193: a volume can hold one accented name in both Unicode forms.
+    /// Clicking one selected the other, and Move to Trash took that one.
+    @Test func aNameFindsItsOwnBytesBeforeItsTwin() {
+        let composed = "caf\u{E9}.txt", decomposed = "cafe\u{301}.txt"
+        let root = FolderNode(root: URL(fileURLWithPath: "/p"))
+        root.apply([e(composed), e(decomposed)])
+        for name in [composed, decomposed] {
+            #expect(root.child(named: name).map { Array($0.name.utf8) } == Array(name.utf8))
+            #expect(root.descendant(name).map { Array($0.name.utf8) } == Array(name.utf8))
+        }
+        // Alone, the other form still finds it.
+        root.apply([e(composed)])
+        #expect(root.child(named: decomposed)?.name == composed)
+    }
+
     @Test func nodesLoadLazilyAndKeepTheirChildrenAcrossRelistings() {
         let root = FolderNode(root: URL(fileURLWithPath: "/p"))
         #expect(!root.isLoaded && root.children == nil)

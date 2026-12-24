@@ -156,6 +156,92 @@ public struct SessionTab: Codable, Equatable, Sendable {
     }
 }
 
+extension SessionTab {
+    /// Reads what can be read. Only the id and `hasBuffer` must be there: a
+    /// value this version doesn't know (a language a newer one added) or a
+    /// damaged number costs that one setting, not every tab in the session.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func optional<T: Decodable>(_ key: CodingKeys) -> T? {
+            guard let value = try? c.decodeIfPresent(T.self, forKey: key) else { return nil }
+            return value
+        }
+        // Never negative: the caret arithmetic at launch would trap.
+        func position(_ key: CodingKeys) -> Int {
+            let value: Int? = optional(key)
+            return max(0, value ?? 0)
+        }
+        // There but unreadable: still a tab of that viewer, from its start.
+        func viewer<T: Decodable>(_ key: CodingKeys, _ start: T) -> T? {
+            guard c.contains(key), (try? c.decodeNil(forKey: key)) != true else { return nil }
+            let value: T? = optional(key)
+            return value ?? start
+        }
+        self.init(id: try c.decode(UUID.self, forKey: .id), hasBuffer: try c.decode(Bool.self, forKey: .hasBuffer),
+                  selectionLocation: position(.selectionLocation), selectionLength: position(.selectionLength),
+                  topLine: position(.topLine))
+        path = optional(.path)
+        untitledName = optional(.untitledName)
+        language = optional(.language)
+        fileModified = optional(.fileModified)
+        fileSize = optional(.fileSize)
+        fileID = optional(.fileID)
+        fileChangeTime = optional(.fileChangeTime)
+        fileDigest = optional(.fileDigest)
+        fileKnownAt = optional(.fileKnownAt)
+        bookmarks = optional(.bookmarks)
+        indentation = optional(.indentation)
+        folds = optional(.folds)
+        split = optional(.split)
+        previewDetached = optional(.previewDetached)
+        previewFrame = optional(.previewFrame)
+        previewShown = optional(.previewShown)
+        previewWidth = optional(.previewWidth)
+        explicitText = optional(.explicitText)
+        encodingGuessed = optional(.encodingGuessed)
+        encodingChosen = optional(.encodingChosen)
+        mixedLineEndings = optional(.mixedLineEndings)
+        binaryPlist = optional(.binaryPlist)
+        writing = optional(.writing)
+        wordGoal = optional(.wordGoal)
+        closed = optional(.closed)
+        pdf = viewer(.pdf, PDFTabState())
+        image = viewer(.image, ImageTabState())
+        office = viewer(.office, OfficeTabState())
+        certificate = viewer(.certificate, OfficeTabState())
+        archive = viewer(.archive, OfficeTabState())
+        media = viewer(.media, MediaTabState())
+        model = viewer(.model, OfficeTabState())
+        if let known: LineEnding = optional(.lineEnding) { lineEnding = known }
+        if let known: TextEncoding = optional(.encoding) {
+            encoding = known
+        } else {
+            // Not known here: a guess, which the tab says before it is saved.
+            encodingChosen = nil
+            encodingGuessed = true
+        }
+    }
+}
+
+/// A list read one element at a time: one that can't be read is left out,
+/// and `dropped` says where it was.
+private struct SparedList<Element: Decodable>: Decodable {
+    var elements: [Element] = []
+    var dropped: [Int] = []
+
+    private struct Entry: Decodable {
+        let value: Element?
+        init(from decoder: Decoder) throws { value = try? Element(from: decoder) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let entries = try decoder.singleValueContainer().decode([Entry].self)
+        for (i, entry) in entries.enumerated() {
+            if let value = entry.value { elements.append(value) } else { dropped.append(i) }
+        }
+    }
+}
+
 /// One window's tabs, in order.
 public struct SessionWindow: Codable, Equatable, Sendable {
     public var tabs: [SessionTab]
@@ -166,12 +252,28 @@ public struct SessionWindow: Codable, Equatable, Sendable {
     /// saved before the key) is off. The app keeps this apart from the
     /// live window level, which full screen changes on its own.
     public var floatOnTop: Bool?
+    /// Some of its tabs couldn't be read (`Session.lostTabs`). Never stored.
+    var lostTabs = false
+
+    private enum CodingKeys: String, CodingKey { case tabs, selectedTab, frame, floatOnTop }
 
     public init(tabs: [SessionTab], selectedTab: Int = 0, frame: String? = nil, floatOnTop: Bool? = nil) {
         self.tabs = tabs
         self.selectedTab = selectedTab
         self.frame = frame
         self.floatOnTop = floatOnTop
+    }
+
+    /// One damaged tab costs that tab, not its window.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let list = try c.decode(SparedList<SessionTab>.self, forKey: .tabs)
+        let selected = (try? c.decode(Int.self, forKey: .selectedTab)) ?? 0
+        let droppedBefore = list.dropped.filter { $0 < selected }.count
+        self.init(tabs: list.elements, selectedTab: min(max(0, selected - droppedBefore), max(0, list.elements.count - 1)),
+                  frame: (try? c.decodeIfPresent(String.self, forKey: .frame)) ?? nil,
+                  floatOnTop: (try? c.decodeIfPresent(Bool.self, forKey: .floatOnTop)) ?? nil)
+        lostTabs = !list.dropped.isEmpty
     }
 }
 
@@ -204,6 +306,40 @@ public struct Session: Codable, Equatable, Sendable {
     /// held, across any number of commits. Nil with none and in older
     /// sessions (which then keep it held and closed, as before).
     public var heldReopened: [UUID]?
+    /// Part of the saved session couldn't be read, so it may not name every
+    /// buffer that holds unsaved text: launch brings back the ones it
+    /// doesn't name (`SessionStore.loadForLaunch`). Never stored.
+    public internal(set) var lostTabs = false
+
+    private enum CodingKeys: String, CodingKey {
+        case version, windows, untitledCounter, closedTabs, folder, wordGoals, heldBuffers, heldReopened
+    }
+
+    /// One damaged tab, or a damaged folder or goal, costs only itself.
+    /// The version and the list of windows must be readable.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        let list = try c.decode(SparedList<SessionWindow>.self, forKey: .windows)
+        windows = list.elements
+        var lost = !list.dropped.isEmpty || list.elements.contains { $0.lostTabs }
+        windows.removeAll { $0.lostTabs && $0.tabs.isEmpty }
+        // As written: the marks are told once, for the whole session.
+        for i in windows.indices { windows[i].lostTabs = false }
+        untitledCounter = (try? c.decode(Int.self, forKey: .untitledCounter)) ?? 0
+        /// A value that names buffers: unreadable is not the same as absent.
+        func naming<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
+            do { return try c.decodeIfPresent(type, forKey: key) } catch { lost = true; return nil }
+        }
+        let closed = naming(SparedList<SessionTab>.self, .closedTabs)
+        closedTabs = closed?.elements
+        if closed?.dropped.isEmpty == false { lost = true }
+        heldBuffers = naming([UUID].self, .heldBuffers)
+        heldReopened = naming([UUID].self, .heldReopened)
+        folder = (try? c.decodeIfPresent(SessionFolder.self, forKey: .folder)) ?? nil
+        wordGoals = (try? c.decodeIfPresent([FileWordGoal].self, forKey: .wordGoals)) ?? nil
+        lostTabs = lost
+    }
 
     public init(windows: [SessionWindow], untitledCounter: Int = 0, closedTabs: [SessionTab]? = nil, folder: SessionFolder? = nil,
                 wordGoals: [FileWordGoal]? = nil) {
@@ -670,6 +806,12 @@ public final class SessionStore: @unchecked Sendable {
             if damaged {
                 do { candidates = try bufferFiles() } catch { hold = "the session folder couldn’t be listed: \(error.localizedDescription)" }
                 reopened = Set(candidates)
+            } else if s.lostTabs {
+                // A tab record that can't be read: its unsaved text, if it
+                // has any, is a buffer the session doesn't name. Opened as
+                // an untitled tab, never left for the prune.
+                let named = s.bufferIDs.union(candidates)
+                do { candidates += try bufferFiles().filter { !named.contains($0) } } catch { hold = "the session folder couldn’t be listed: \(error.localizedDescription)" }
             }
             reopened.formUnion(owed)
             // What launch replays is what the journal says from now on: a
