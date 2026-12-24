@@ -284,7 +284,8 @@ extension EditorWindowController {
     var sessionSplit: SplitEditorState? {
         guard let s = splitEditor else { return nil }
         return SplitEditorState(sideBySide: s.sideBySide, ratio: s.ratio, topLine: topLine(in: s.second),
-                                secondFocused: s.focus.active == .second ? true : nil)
+                                secondFocused: s.focus.active == .second ? true : nil,
+                                selection: s.second.textView.selectedRange())
     }
 
     /// A split from the session, after the first frame.
@@ -293,6 +294,10 @@ extension EditorWindowController {
             guard let self, self.splitEditor == nil, self.window != nil else { return }
             self.splitPanes(sideBySide: st.sideBySide, ratio: st.ratio, focusSecond: st.secondFocused == true)
             guard let s = self.splitEditor else { return }
+            if let r = st.selection {
+                let length = self.lineIndex.length, at = min(r.location, length)
+                s.second.textView.setSelectedRange(NSRange(location: at, length: min(r.length, length - at)))
+            }
             let top = st.topLine
             // Once the new pane has its size.
             DispatchQueue.main.async { [weak self] in

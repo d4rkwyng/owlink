@@ -79,6 +79,18 @@ import Testing
         #expect(!plain.contains("split"))
     }
 
+    /// astra-292: the second pane's selection was gone after a relaunch.
+    @Test func theSecondPanesSelectionIsKept() throws {
+        let split = SplitEditorState(topLine: 4, secondFocused: true, selection: NSRange(location: 90, length: 12))
+        let back = try JSONDecoder().decode(SplitEditorState.self, from: JSONEncoder().encode(split))
+        #expect(back.selection == NSRange(location: 90, length: 12))
+        // GUARD: older sessions have none, and damaged ones aren't used.
+        let old = try JSONDecoder().decode(SplitEditorState.self, from: Data(#"{"sideBySide":false,"ratio":0.5,"topLine":10}"#.utf8))
+        #expect(old.selection == nil)
+        let bad = try JSONDecoder().decode(SplitEditorState.self, from: Data(#"{"sideBySide":false,"ratio":0.5,"topLine":1,"selectionLocation":-4,"selectionLength":2}"#.utf8))
+        #expect(bad.selection == nil)
+    }
+
     @Test func olderSessionsStillLoad() throws {
         // A 0.2 session tab (no split key) and a split without the optional focus.
         let old = #"{"id":"\#(UUID().uuidString)","hasBuffer":false,"encoding":"utf8","lineEnding":"lf","selectionLocation":0,"selectionLength":0,"topLine":3,"folds":[1]}"#

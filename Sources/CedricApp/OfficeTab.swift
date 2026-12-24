@@ -218,6 +218,8 @@ final class OfficeTabController: NSWindowController, NSWindowDelegate, NSMenuIte
                     text = csv
                     name = "\(base) (\(sheet))"
                     asFile = "sheet.csv"
+                } catch let limit as OfficeLimitError {
+                    failure = limit.asTextMessage(name: url.lastPathComponent)
                 } catch {
                     failure = String(localized: "“\(url.lastPathComponent)”’s first sheet couldn’t be read (\(String(describing: error))).")
                 }

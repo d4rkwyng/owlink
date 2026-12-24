@@ -42,6 +42,18 @@ public struct FileSearchOptions: Sendable {
 }
 
 public struct FileSearchResult: Sendable, Equatable {
+    /// Whether `range` of `document` still holds what was found: a result
+    /// can be older than the file (edited, or renamed and another put there).
+    public func isStill(at range: NSRange, in document: NSString) -> Bool {
+        guard range.location >= 0, NSMaxRange(range) <= document.length else { return false }
+        let line = text as NSString
+        guard let shown = ranges.first, shown.location >= 0, NSMaxRange(shown) <= line.length else { return true }
+        // `text` is cut to one line: a longer match begins with it.
+        let n = min(shown.length, range.length)
+        return document.substring(with: NSRange(location: range.location, length: n))
+            == line.substring(with: NSRange(location: shown.location, length: n))
+    }
+
     public var url: URL
     public var relativePath: String
     /// 1-based.

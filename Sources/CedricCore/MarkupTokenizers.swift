@@ -198,7 +198,7 @@ public struct MarkdownTokenizer: Tokenizer {
         if i < n, b[i] == C.hash {
             var j = i
             while j < n, b[j] == C.hash { j += 1 }
-            if j - i <= 6, j == n || C.isSpace(b[j]) { t.add(0, n, .heading); return }
+            if j - i <= 6, j == n || C.isSpace(b[j]) { heading(b, from: j, into: &t); return }
         }
         // Setext underline / thematic break.
         if i < n, b[i] == C.eq || b[i] == C.minus || b[i] == C.star || b[i] == C.underscore {
@@ -224,6 +224,20 @@ public struct MarkdownTokenizer: Tokenizer {
             }
         }
         inline(b, from: i, into: &t)
+    }
+
+    /// A heading line in its color, code spans in theirs (they aren't words
+    /// to check, as in any other line).
+    private func heading(_ b: UnsafeBufferPointer<UInt16>, from start: Int, into t: inout [Token]) {
+        var spans: [Token] = []
+        inline(b, from: start, into: &spans)
+        var at = 0
+        for s in spans where s.kind == .code {
+            t.add(at, s.start, .heading)
+            t.add(s.start, s.end, .code)
+            at = s.end
+        }
+        t.add(at, b.count, .heading)
     }
 
     /// A closing fence: only fence characters, then spaces.

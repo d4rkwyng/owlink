@@ -164,6 +164,12 @@ Merged since the last release; ships in the next update.
 - **Ask AI Now (Mac):** If the check finds nothing, takes too long or gets no answer, Cedric says so. Before, nothing happened. It also waits longer, so a model that is still loading has time to answer.
 - **Ask Cedric (Mac):** Escape stops an answer or closes the panel wherever the keyboard is in it. After you use Apply or Skip from the keyboard, you are back in the question field.
 - **AI server (Mac):** Typing a new server address no longer keeps the model you had picked on the old one.
+- **Fix Typos (Mac, iPhone and iPad):** If you correct the word yourself in the document, your next letter goes where you are typing. Before, it could replace the next typo further down.
+- **Spelling in Markdown headings (Mac, iPhone and iPad):** Code between backticks in a heading is no longer checked as words.
+- **PDF export (Mac, iPhone and iPad):** A document that just fills its last page no longer gets a blank page after it.
+- **Find in Files (Mac):** Opening an old result selects the match only if it is still there. The search also says how many files couldn't be read.
+- **Split Editor (Mac):** The second pane's selection comes back when Owlink reopens your tabs.
+- **Excel files (Mac):** If a sheet is too large to open as text, the message says so.
 
 ## [0.7.5] - 2026-12-23
 

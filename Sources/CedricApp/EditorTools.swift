@@ -206,7 +206,8 @@ extension AppDelegate: NSMenuDelegate {
         if let length = r.primaryRange?.length ?? r.ranges.first?.length {
             let start = tab.lineIndex.starts[max(0, min(r.line - 1, tab.lineIndex.lineCount - 1))]
             let range = NSRange(location: start + r.column - 1, length: length)
-            if NSMaxRange(range) <= tab.lineIndex.length {
+            // Not over other text, when the file changed since the search.
+            if r.isStill(at: range, in: tab.textView.string as NSString) {
                 tab.textView.setSelectedRange(range)
                 tab.textView.showFindIndicator(for: range)
             }

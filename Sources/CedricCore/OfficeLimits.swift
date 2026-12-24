@@ -73,6 +73,14 @@ public enum OfficeLimitError: Error, Equatable, CustomStringConvertible {
 }
 
 extension OfficeLimitError {
+    /// Why a workbook's first sheet can't open as text.
+    public func asTextMessage(name: String) -> String {
+        switch self {
+        case .tooLarge: return String(localized: "“\(name)”’s first sheet is too large to open as text (\(reason())).")
+        case .unsafeXML: return String(localized: "“\(name)”’s first sheet can’t be opened as text (\(reason())).")
+        }
+    }
+
     /// Why, in words for a person and without enum names: "more than 5,000
     /// parts". For `.unsafeXML`, what was found instead.
     public func reason(limits l: OfficeLimits = .standard) -> String {

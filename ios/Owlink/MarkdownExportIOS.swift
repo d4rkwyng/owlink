@@ -235,18 +235,20 @@ private final class MarkdownPDFJob: NSObject, WKNavigationDelegate {
         \(PDFFit.script)
         const out = [], y = window.scrollY;
         for (const e of document.querySelectorAll('body > *, li, tr, pre')) { const r = e.getBoundingClientRect(); out.push(r.bottom + y); }
-        return [document.documentElement.scrollHeight, out];
+        return [document.documentElement.scrollHeight, \(PageBreaks.contentEndScript), out];
         """
         webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, !self.finished else { return }
                 var total = h
                 var bottoms: [CGFloat] = []
+                var end: CGFloat?
                 if case .success(let v) = result, let a = v as? [Any] {
                     total = CGFloat((a.first as? NSNumber)?.doubleValue ?? Double(h))
+                    if a.count == 3 { end = (a[1] as? NSNumber).map { CGFloat($0.doubleValue) } }
                     bottoms = ((a.last as? [Any]) ?? []).compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
                 }
-                let cuts = PageBreaks.cuts(total: total, pageHeight: h, boundaries: bottoms)
+                let cuts = PageBreaks.cuts(total: total, pageHeight: h, boundaries: bottoms, contentEnd: end)
                 self.makePages(MarkdownExportIOS.PDFLayout(total: total, bottoms: bottoms, cuts: cuts))
             }
         }
