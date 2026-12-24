@@ -85,6 +85,29 @@ public enum PreviewFolder {
     }
 }
 
+/// Run in an exported page before it is cut into PDF pages. On screen a wide code block scrolls and a wide table runs on;
+/// on paper what is past the edge was lost (astra-358). What fits is left as it is.
+public enum PDFFit {
+    public static let script = """
+    {
+      const body = document.body, style = getComputedStyle(body);
+      const edge = body.getBoundingClientRect().right - parseFloat(style.paddingRight) + 1;
+      const wide = e => e.getBoundingClientRect().right > edge || e.scrollWidth > e.clientWidth + 1;
+      const past = e => e.getBoundingClientRect().right > edge;
+      for (const e of document.querySelectorAll('pre')) {
+        if (wide(e)) { e.style.whiteSpace = 'pre-wrap'; e.style.overflowWrap = 'anywhere'; }
+      }
+      for (const t of document.querySelectorAll('table')) {
+        if (past(t)) { t.style.overflowWrap = 'anywhere'; }
+        if (past(t)) { const r = t.getBoundingClientRect(); t.style.zoom = Math.max(0.1, (edge - 1 - r.left) / r.width); }
+      }
+      for (const e of document.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, dt, dd')) {
+        if (wide(e)) { e.style.overflowWrap = 'anywhere'; }
+      }
+    }
+    """
+}
+
 /// Where to cut a tall rendered page into PDF pages: at the lowest block
 /// bottom that fits on each page (so no line is cut in two), or at the
 /// page height when no block ends on it.

@@ -14,7 +14,23 @@ enum AILog {
 ///
 /// Ranges in the returned hints are UTF-16 offsets into `context.text`
 /// (the text the provider was given), not document offsets.
-public struct LocalModelHintProvider: OwlHintProvider {
+public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
+    private let presence = ServerModelPresence()
+
+    /// Not while the server says it doesn't have the model: the text would be sent for nothing (astra-778). The server's
+    /// list (no text) is asked now and then whether it is back.
+    public var allowsAutomaticRequests: Bool {
+        guard presence.missing else { return true }
+        if presence.mayLook(now: clock.now) {
+            let (client, model, presence) = (client, model, presence)
+            Task.detached(priority: .utility) {
+                if let models = try? await client.listModels(), models.contains(where: { $0.id == model }) { presence.set(missing: false) }
+            }
+        }
+        return false
+    }
+    public var isUnhealthy: Bool { false }
+
     public let client: LocalModelClient
     public let model: String
     public let maxTokens: Int
@@ -45,6 +61,7 @@ public struct LocalModelHintProvider: OwlHintProvider {
         do {
             let result = try await client.chat(model: model, messages: messages, maxTokens: maxTokens,
                                                jsonSchema: HintPrompt.schema, clock: clock)
+            presence.set(missing: false)
             try Task.checkCancellation()
             let hints = HintPrompt.parse(result.content, text: text, source: name, language: context.language,
                                      wholeDocument: HintPrompt.sentIsWhole(context, text: text))
@@ -60,12 +77,32 @@ public struct LocalModelHintProvider: OwlHintProvider {
             switch error {
             case LocalAIError.cancelled, is CancellationError: kind = "cancelled"
             case LocalAIError.timedOut: kind = "timeout"
-            case LocalAIError.http(let code): kind = "http\(code)"
+            case LocalAIError.http(let code):
+                kind = "http\(code)"
+                if code == 404 { presence.set(missing: true) }
             case LocalAIError.endpointNotLocal: kind = "refused-nonlocal"
             default: kind = "error"
             }
             AILog.logger.info("owl-ai \(kind, privacy: .public) model=\(model, privacy: .public) gen=\(context.editGeneration) sentBytes=\(sentBytes)")
             throw error
+        }
+    }
+}
+
+/// Whether the server still has the model a provider was made for.
+final class ServerModelPresence: @unchecked Sendable {
+    static let lookEvery: TimeInterval = 60
+    private let lock = NSLock()
+    private var _missing = false
+    private var looked: TimeInterval?
+
+    var missing: Bool { lock.withLock { _missing } }
+    func set(missing: Bool) { lock.withLock { _missing = missing; if !missing { looked = nil } } }
+    func mayLook(now: TimeInterval) -> Bool {
+        lock.withLock {
+            if let looked, now - looked < Self.lookEvery { return false }
+            looked = now
+            return true
         }
     }
 }

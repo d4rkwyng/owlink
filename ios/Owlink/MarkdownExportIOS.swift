@@ -234,6 +234,7 @@ private final class MarkdownPDFJob: NSObject, WKNavigationDelegate {
         guard !finished else { return }
         let h = MarkdownExportIOS.pageHeight
         let js = """
+        \(PDFFit.script)
         const out = [], y = window.scrollY;
         for (const e of document.querySelectorAll('body > *, li, tr, pre')) { const r = e.getBoundingClientRect(); out.push(r.bottom + y); }
         return [document.documentElement.scrollHeight, out];

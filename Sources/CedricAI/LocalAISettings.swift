@@ -456,9 +456,9 @@ extension LocalAISettings.Backend {
 
 extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
-    public static let privacyNote = "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
+    public static let privacyNote = "Hints and grammar checks send only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name. Ask Cedric sends what you ask about, which can be the whole document. All of it goes to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
     /// The same promise for engines without an address.
-    public static let privacyNoteOnDevice = "Uses only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name, on this Mac. Never the cloud."
+    public static let privacyNoteOnDevice = "Hints and grammar checks use only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name. Ask Cedric uses what you ask about, which can be the whole document. All of it stays on this Mac, never the cloud."
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."
     /// The interval menu, in seconds (default 90).
