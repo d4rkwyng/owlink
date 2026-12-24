@@ -48,7 +48,8 @@ import CedricCore
         for (name, bytes) in cases {
             let url = dir.appendingPathComponent(name)
             try bytes.write(to: url)
-            #expect(DocumentKind.detect(url: url) == .text, "\(name): not Word any more, so the editor path")
+            // Not Word any more: the read-only zip list (which calls it damaged), or the editor path.
+            #expect(DocumentKind.detect(url: url) == (name.hasPrefix("zip") ? .archive : .text), "\(name)")
             #expect(TextCodec.looksBinary(bytes), "\(name): bytes must read as binary")
             let (d, _) = try DocumentRead.read(url, forOpen: true)
             #expect(d.looksBinary, "\(name): the open path must hold it as binary")

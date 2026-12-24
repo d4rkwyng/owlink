@@ -103,7 +103,7 @@ extension AppDelegate {
         guard let st = closedTabs.last(where: { !closedTabsPassedOver.contains($0.id) }) else { NSSound.beep(); return }
         closedTabsPassedOver.remove(st.id)
         if st.pdf != nil { closedTabs.removeAll { $0.id == st.id }; reopenClosedPDF(st); return }
-        if st.image != nil || st.office != nil || st.certificate != nil || st.media != nil || st.model != nil { closedTabs.removeAll { $0.id == st.id }; reopenClosedViewer(st); return }
+        if st.image != nil || st.office != nil || st.certificate != nil || st.archive != nil || st.media != nil || st.model != nil { closedTabs.removeAll { $0.id == st.id }; reopenClosedViewer(st); return }
         // A restored tab for the same file may not be built yet: build them
         // all first, so the check below sees it and it isn't opened twice.
         finishRestore()
