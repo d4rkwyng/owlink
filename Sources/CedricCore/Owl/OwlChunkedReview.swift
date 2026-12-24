@@ -45,7 +45,11 @@ public enum OwlChunkedReview {
             for range in HardWrap.fencedRanges(in: text) {
                 let first = snapshot.lineNumber(at: range.location)
                 let last = snapshot.lineNumber(at: NSMaxRange(range) - 1)
-                let needed = (first...last).reduce(last - first) { $0 + snapshot.lines.contentRange(ofLine: $1 - 1).length + String($1).count + 2 }
+                var needed = last - first
+                for line in first...max(first, last) {
+                    needed += snapshot.lines.contentRange(ofLine: line - 1).length
+                    needed += String(line).count + 2
+                }
                 if first < last, needed <= budget { noBreakAfter.insert(integersIn: first..<last) }
             }
         }

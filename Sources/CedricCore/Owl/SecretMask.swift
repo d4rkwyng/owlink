@@ -147,18 +147,21 @@ public enum SecretMask {
         if low.hasPrefix("your") || low.hasPrefix("[secret-") || low.hasPrefix("env.") || low.hasPrefix("process.env") { return false }
         if v.hasPrefix("<") && v.hasSuffix(">") || v.hasPrefix("${") || v.hasPrefix("$(") || v.hasPrefix("{{") || v.hasPrefix("%(") { return false }
         if v.range(of: "^(\\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_]+%?|\\.{0,2}~?/[^=+]*)$", options: .regularExpression) != nil { return false }
-        let mixed = v.contains(where: \.isNumber) || v.contains { "!@#%^&*?~+".contains($0) }
+        let signs = Set<Character>("!@#%^&*?~+")
+        let mixed: Bool = v.contains(where: { (c: Character) -> Bool in c.isNumber || signs.contains(c) })
         // Words for people ("Enter your password") are no secret; a phrase of words with a digit or sign may be.
         if quoted { return !v.contains(" ") || mixed }
         if literal { return true }
         if v.range(of: "^(String|Data|URL|Any|Int|Bool|[A-Z][A-Za-z]*(Token|Key|Password|Secret|Credential))[?!]$", options: .regularExpression) != nil { return false }
-        return mixed && !v.contains { "([{<".contains($0) }
+        let brackets = Set<Character>("([{<")
+        return mixed && !v.contains(where: { brackets.contains($0) })
     }
 
     /// Everything `mask` hides, as ranges of the original text, in order: what overlaps is hidden together.
     static func masked(in text: String) -> [Match] {
         let ns = text as NSString
-        let found = matches(in: text).map { Match(range: maskRange($0, in: ns), kind: $0.kind) } + namedMatches(in: text)
+        var found: [Match] = matches(in: text).map { Match(range: maskRange($0, in: ns), kind: $0.kind) }
+        found += namedMatches(in: text)
         var out: [Match] = []
         for m in found.sorted(by: { $0.range.location < $1.range.location }) {
             if let last = out.last, NSMaxRange(last.range) > m.range.location {
