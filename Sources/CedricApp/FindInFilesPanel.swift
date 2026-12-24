@@ -374,12 +374,6 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             onPreviewReady?()
             return
         }
-        guard let root = lastOptions?.root, !results.isEmpty else {
-            summary.stringValue = String(localized: "Nothing to replace.")
-            updateReplaceControls()
-            onPreviewReady?()
-            return
-        }
         var seen = Set<URL>()
         var candidates: [FileReplace.Candidate] = []
         for r in results where seen.insert(r.url).inserted {
@@ -388,6 +382,12 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         // Open tabs whose match is only in unsaved text aren't in the disk results (astra-181).
         if let o = lastOptions, let tabs = openTabFiles?() {
             candidates += FileReplace.openTabCandidates(tabs, options: o, existing: candidates)
+        }
+        guard let root = lastOptions?.root, !candidates.isEmpty else {
+            summary.stringValue = String(localized: "Nothing to replace.")
+            updateReplaceControls()
+            onPreviewReady?()
+            return
         }
         let searchSkipped = lastSummary?.skippedFiles ?? []
         let query = ReplaceQuery(query: queryField.stringValue, template: replaceField.stringValue,
@@ -412,6 +412,10 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
                     guard let p = me.value, p.planning === job else { return }
                     p.planning = nil
                     switch out.value {
+                    case .success(let plan) where !plan.cancelled && plan.files.isEmpty && plan.skipped.isEmpty && p.results.isEmpty:
+                        // Only open tabs were looked at, and none matches.
+                        p.summary.stringValue = String(localized: "Nothing to replace.")
+                        p.status.stringValue = ""
                     case .success(let plan) where !plan.cancelled:
                         p.showPreview(plan, searchSkipped: searchSkipped)
                     case .success:

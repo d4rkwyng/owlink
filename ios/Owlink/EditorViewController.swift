@@ -435,7 +435,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         textView.markdownKeysEnabled = { [weak self] in self?.markdownEditable ?? false }
         textView.completionKeysEnabled = { [weak self] in self?.wikiCompletion?.wantsKeys ?? false }
         textView.onCompletionKey = { [weak self] key in self?.wikiCompletion?.key(key) }
-        textView.onMarkdownTab = { [weak self] forward in self?.handleMarkdownTab(forward: forward) }
+        textView.onMarkdownTab = { [weak self] in self?.handleMarkdownTab(forward: true) }
+        textView.onBacktab = { [weak self] in self?.handleBacktab() }
+        textView.linesEditable = { [weak self] in self?.lineEditable ?? false }
         textView.onMarkdownPaste = { [weak self] in self?.handleMarkdownPaste() ?? false }
         textView.onKeyboardCaretMove = { [weak self] in
             self?.scheduleWritingUpdate(center: true)
@@ -1042,6 +1044,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
               NSMaxRange(range) <= text.length else { return true }
         let language = document.language.language
 
+        // Tab on several lines indents them (astra-310: it replaced them).
+        if replacement == "\t", !self.textView.isPasting, spansLines(range, in: text) {
+            indentLines(nil)
+            return false
+        }
         if replacement == "\t", !self.textView.isPasting {
             let resolved = resolvedLineIndentation(text)
             if resolved.tabTypesSpaces {
@@ -1106,16 +1113,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         guard !self.textView.isPasting, replacement.utf16.count == 1, let raw = replacement.utf16.first else {
             return true
         }
-        let typed = straightenedTyping(replacement) ?? replacement
-        let character = typed.utf16.first ?? raw
-
-        if typed == ":", language == .python,
+        if replacement == ":", language == .python,
            let edit = pythonClauseEdit(in: text, selection: range) {
             return !applyTextEdit(edit, actionName: String(localized: "Typing"))
         }
 
         if AppSettings.autoCloseBrackets, AutoEdit.pairs(in: language) {
-            switch AutoEdit.typing(character, before: range.location > 0 ? text.character(at: range.location - 1) : nil,
+            switch AutoEdit.typing(raw, before: range.location > 0 ? text.character(at: range.location - 1) : nil,
                                    after: NSMaxRange(range) < text.length ? text.character(at: NSMaxRange(range)) : nil,
                                    hasSelection: range.length > 0, language: language,
                                    afterIsAutoClosed: autoClosers.contains(NSMaxRange(range))) {
@@ -1139,30 +1143,15 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                 break
             }
         }
-        // Quotes (and typographic dashes) are inserted exactly so UITextView
-        // cannot rewrite them into typographic forms.
-        if typed == "\"" || typed == "'" || typed != replacement {
-            let edit = TextEdit(range: range, replacement: typed,
-                                selection: NSRange(location: range.location + (typed as NSString).length, length: 0))
+        // Straight quotes are inserted exactly so UITextView cannot rewrite
+        // them into typographic forms. (Its substitutions are off: a curly
+        // quote or a long dash was typed on purpose and stays.)
+        if replacement == "\"" || replacement == "'" {
+            let edit = TextEdit(range: range, replacement: replacement,
+                                selection: NSRange(location: range.location + 1, length: 0))
             return !applyTextEdit(edit, actionName: String(localized: "Typing"))
         }
         return true
-    }
-
-    /// Straight quotes and dashes for typed punctuation; nil if `replacement`
-    /// needs no typography fix.
-    private func straightenedTyping(_ replacement: String) -> String? {
-        let map: [Character: Character] = [
-            "\u{201C}": "\"", "\u{201D}": "\"", "\u{201E}": "\"", "\u{201F}": "\"",
-            "\u{2018}": "'", "\u{2019}": "'", "\u{201A}": "'", "\u{201B}": "'",
-            "\u{2013}": "-", "\u{2014}": "-",
-        ]
-        var changed = false
-        let exact = String(replacement.map { ch in
-            if let straight = map[ch] { changed = true; return straight }
-            return ch
-        })
-        return changed ? exact : nil
     }
 
     func handleMarkdownTab(forward: Bool) {
@@ -1173,8 +1162,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
               NSMaxRange(selection) <= text.length else {
             return
         }
-        let singleLine = selection.length == 0
-            || text.rangeOfCharacter(from: .newlines, options: [], range: selection).location == NSNotFound
+        let singleLine = !spansLines(selection, in: text)
         if singleLine, !isInMarkdownFence(at: selection.location, in: text) {
             if let edit = MarkdownTable.tab(in: text, selection: selection, forward: forward),
                applyTextEdit(edit, actionName: String(localized: "Format Table")) { return }
@@ -1183,7 +1171,17 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                                                   useTabs: indentation.usesTabs, tabWidth: indentation.width),
                applyTextEdit(edit, actionName: forward ? String(localized: "Indent") : String(localized: "Outdent")) { return }
         }
-        if forward { textView.insertText("\t") }
+        if !forward { outdentLines(nil) } else if singleLine { textView.insertText("\t") } else { indentLines(nil) }
+    }
+
+    /// ⇧Tab: a table cell or list item back in Markdown, else the lines out
+    /// a step, as on the Mac.
+    func handleBacktab() {
+        if markdownEditable { handleMarkdownTab(forward: false) } else { outdentLines(nil) }
+    }
+
+    private func spansLines(_ range: NSRange, in text: NSString) -> Bool {
+        range.length > 0 && text.rangeOfCharacter(from: .newlines, options: [], range: range).location != NSNotFound
     }
 
     func handleMarkdownPaste() -> Bool {
@@ -3786,7 +3784,10 @@ final class EditorDocumentTextView: UITextView {
     }
     var minimumContentWidth: CGFloat = 0
     var markdownKeysEnabled: (() -> Bool)?
-    var onMarkdownTab: ((Bool) -> Void)?
+    var onMarkdownTab: (() -> Void)?
+    /// ⇧Tab is claimed where lines can be edited.
+    var linesEditable: (() -> Bool)?
+    var onBacktab: (() -> Void)?
     /// The `[[` list shows rows: ↑/↓, Return, Tab and Esc are its.
     var completionKeysEnabled: (() -> Bool)?
     var onCompletionKey: ((WikiCompletionIOS.Key) -> Void)?
@@ -3806,7 +3807,8 @@ final class EditorDocumentTextView: UITextView {
     override var keyCommands: [UIKeyCommand]? {
         let completes = completionKeysEnabled?() == true
         let markdown = markdownKeysEnabled?() == true
-        guard completes || markdown else { return super.keyCommands }
+        let backtab = markdown || linesEditable?() == true
+        guard completes || backtab else { return super.keyCommands }
 
         var keys: [UIKeyCommand]
         if completes {
@@ -3818,17 +3820,17 @@ final class EditorDocumentTextView: UITextView {
                 UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(completionDismiss)),
             ]
         } else {
-            keys = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))]
+            keys = markdown ? [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(markdownTab))] : []
         }
-        if markdown {
-            keys.append(UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(markdownBacktab)))
+        if backtab {
+            keys.append(UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backtab(_:))))
         }
         for key in keys { key.wantsPriorityOverSystemBehavior = true }
         return keys + (super.keyCommands ?? [])
     }
 
-    @objc private func markdownTab() { onMarkdownTab?(true) }
-    @objc private func markdownBacktab() { onMarkdownTab?(false) }
+    @objc private func markdownTab() { onMarkdownTab?() }
+    @objc private func backtab(_ sender: Any?) { onBacktab?() }
     @objc private func completionUp() { onCompletionKey?(.up) }
     @objc private func completionDown() { onCompletionKey?(.down) }
     @objc private func completionEnter() { onCompletionKey?(.enter) }

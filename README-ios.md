@@ -421,7 +421,7 @@ Details for both are under What it does below.
   screen Ask Cedric is always the side panel and takes the preview's
   place while open (a sheet left up from the folded phone becomes the
   panel on unfolding); the owl stays in the text pane, off the panel.
-- Cedric's offline hints with **Fix it**; Ask Cedric (`⇧⌘K`) and Check
+- Cedric's offline hints with **Fix it**; Ask Cedric (`⌥⌘/`) and Check
   with Cedric (`⌥⌘H`).
 - iPad: menu bar and keyboard shortcuts, several windows, Stage Manager.
 - Cedric sits in the editor's corner as on the Mac (the same owl art):

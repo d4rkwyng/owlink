@@ -123,7 +123,7 @@ final class HelpMenuTests: XCTestCase {
             KeyboardShortcuts.Row(keys: "⌘F2", path: "Text › Bookmarks › Bookmark Line"),
             KeyboardShortcuts.Row(keys: "⌥⇧⌘←", path: "Text › Folding › Fold All"),
             KeyboardShortcuts.Row(keys: "⌘B", path: "Format › Markdown › Bold"),
-            KeyboardShortcuts.Row(keys: "⇧⌘K", path: "Cedric › Ask Cedric…"),
+            KeyboardShortcuts.Row(keys: "⌥⌘/", path: "Cedric › Ask Cedric…"),
             KeyboardShortcuts.Row(keys: "⌘,", path: "Owlink › Settings…"),
             KeyboardShortcuts.Row(keys: "⌘?", path: "Help › Owlink Help"),
         ] {
@@ -478,7 +478,7 @@ final class HelpMenuTests: XCTestCase {
             KeyboardShortcuts.Row(keys: "⇧⌘P", path: "View › Preview"),
             KeyboardShortcuts.Row(keys: "⌘F2", path: "Text › Bookmarks › Bookmark Line"),
             KeyboardShortcuts.Row(keys: "⌘B", path: "Format › Markdown › Bold"),
-            KeyboardShortcuts.Row(keys: "⇧⌘K", path: "Cedric › Ask Cedric…"),
+            KeyboardShortcuts.Row(keys: "⌥⌘/", path: "Cedric › Ask Cedric…"),
             KeyboardShortcuts.Row(keys: "⌘,", path: "Owlink › Settings…"),
             KeyboardShortcuts.Row(keys: "⌘?", path: "Help › Owlink Help"),
         ] {
