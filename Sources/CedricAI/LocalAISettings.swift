@@ -557,7 +557,9 @@ extension LocalAISettings {
         if draft.backend == .custom, !untouched, let url = Self.parseEndpoint(draft.addressText), url != next.baseURL {
             next.baseURL = url
         }
-        next.model = draft.model
+        // The model still shown was picked on the server before this one: back to automatic.
+        let otherServer = next.backend == .custom && next.baseURL != baseURL
+        next.model = otherServer && draft.model == model ? nil : draft.model
         next.minInterval = draft.minInterval
         next.automaticChecks = switchedToServer ? false : draft.automaticChecks
         if let v = draft.loadModelAtLaunch { next.loadModelAtLaunch = v }

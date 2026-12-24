@@ -701,6 +701,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
 
     static let builtInUnhealthyID = "cedric.builtin-unhealthy"
     static let staleTipID = "cedric.stale-tip"
+    static let askedCheckID = "cedric.asked-check"
 
     /// A notice in the owl's bubble (not an alert: it takes no focus and
     /// blocks nothing). OK, or the close button, dismisses it.

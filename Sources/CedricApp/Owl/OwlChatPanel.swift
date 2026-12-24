@@ -249,6 +249,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         panel.tabbingMode = .disallowed
         super.init()
         window.documentUndo = { [weak self] redo in self?.documentUndo(redo: redo) }
+        window.onEscape = { [weak self] in self?.escape() }
         window.didUndoInDocument = { [weak self] in self?.latestChange = .document }
         build()
         askOffObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
@@ -1564,10 +1565,18 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     }
 
     private func remove(_ c: OwlEditCard) {
+        // The keyboard was on this card's Apply or Skip: it goes back to the question, not nowhere.
+        let hadFocus = (panel.firstResponder as? NSView)?.isDescendant(of: c) == true
         cardsStack.removeArrangedSubview(c)
         c.removeFromSuperview()
         cards.removeAll { $0 === c }
         refreshCards()
+        if hadFocus { panel.makeFirstResponder(input) }
+    }
+
+    /// Escape, anywhere in the panel: stops an answer under way, else closes it.
+    private func escape() {
+        if running { stop(nil) } else { panel.performClose(nil) }
     }
 
     /// Every card goes (a new question, Clear); with a sender, a note says so.
@@ -1661,7 +1670,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.cancelOperation(_:)) {
-            if running { stop(nil) } else { panel.performClose(nil) }
+            escape()
             return true
         }
         return false
@@ -1737,6 +1746,19 @@ private final class AskPanel: NSPanel {
     /// The document's window when Undo (false) or Redo (true) is for it.
     var documentUndo: ((_ redo: Bool) -> NSWindow?)?
     var didUndoInDocument: (() -> Void)?
+    /// Escape with the keyboard outside the question field.
+    var onEscape: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+
+    /// A button with the keyboard doesn't turn Escape into `cancelOperation`: the key comes here as it is.
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        if event.keyCode == 53, plain, let onEscape { onEscape() } else { super.keyDown(with: event) }
+    }
+
     private static let undoAction = #selector(undoFromMenu(_:))
     private static let redoAction = #selector(redoFromMenu(_:))
 

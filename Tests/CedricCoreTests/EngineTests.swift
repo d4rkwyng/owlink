@@ -248,6 +248,55 @@ import Testing
     }
 }
 
+/// astra-211: Go to Line far down a large source file scanned every line
+/// above it in one go, on the main thread.
+@Suite struct HighlightEngineReadyLinesTests {
+    /// 5,000 lines, all of them in one comment that ends at line 4,000.
+    private static let source: String = {
+        var s = "/* open\n"
+        for i in 1..<5000 { s += i == 4000 ? "end */\n" : "let v\(i) = \(i)\n" }
+        return s
+    }()
+
+    @Test func aFarJumpIsScannedALittleAtATime() {
+        let text = Self.source as NSString
+        let idx = LineIndex(text)
+        let engine = HighlightEngine(language: .swift)
+        let wanted = IndexSet(3990..<4010)
+        var calls = 0
+        while engine.readyLines(wanted, in: text, index: idx, budget: 0) != wanted {
+            calls += 1
+            #expect(engine.scannedLineCount <= calls * HighlightEngine.linesPerLook)
+            guard calls < 1000 else { Issue.record("never gets there"); return }
+        }
+        #expect(calls > 10, "\(calls) calls")
+        // What it leads to is what one long scan gives.
+        let fresh = HighlightEngine(language: .swift)
+        let got = engine.tokens(forLines: 3990..<4010, in: text, index: idx)
+        #expect(got == fresh.tokens(forLines: 3990..<4010, in: text, index: idx))
+        #expect(got.first?.kind == .comment && got.last?.kind != .comment)
+    }
+
+    /// GUARD: lines already reached come back at once, those further down later.
+    @Test func linesNearTheTopDontWaitForThoseFarDown() {
+        let text = Self.source as NSString
+        let idx = LineIndex(text)
+        let engine = HighlightEngine(language: .swift)
+        var wanted = IndexSet(0..<20)
+        wanted.insert(integersIn: 4500..<4520)
+        #expect(engine.readyLines(wanted, in: text, index: idx, budget: 0) == IndexSet(0..<20))
+    }
+
+    /// GUARD: no state between lines, nothing to wait for.
+    @Test func statelessLanguagesAreAlwaysReady() {
+        let text = Self.source as NSString
+        let engine = HighlightEngine(language: .json)
+        let wanted = IndexSet(4500..<4520)
+        #expect(engine.readyLines(wanted, in: text, index: LineIndex(text), budget: 0) == wanted)
+        #expect(engine.scannedLineCount == 0)
+    }
+}
+
 @Suite struct HighlightEngineEditRestoreTests {
     /// 400 Swift lines, with a block comment on lines 300–302.
     static func source() -> NSMutableString {

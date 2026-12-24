@@ -53,6 +53,7 @@ final class OwlHub {
         coordinator.automaticSend.setGrammarProseOn { Settings.checkGrammarNow }
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }
         ai.onHints = { [weak self] ctx, hints in self?.presentAI(hints, context: ctx) }
+        ai.onAskedCheckEnded = { [weak self] id, outcome in self?.askedCheckEnded(id, outcome) }
         ai.onStateChange = { [weak self] in self?.applySource() }
         ai.onConsentNeeded = { [weak self] s in self?.presentServerConsent(s) }
         OwlView.statusProvider = { OwlHub.shared.ai.statusLine() }
@@ -278,6 +279,14 @@ final class OwlHub {
                                               userAsked: ai.isAsked(context.documentID)) else { return }
         owl.present(hint, context: context)
         onPresent?(tab, hint)
+    }
+
+    /// Ask AI Now ended. Its hint is up, or the owl says why there is none:
+    /// the popover with the status line closed when the check began.
+    private func askedCheckEnded(_ id: UUID, _ outcome: OwlScheduler.Outcome) {
+        guard enabled, let owl = tab(for: id)?.owl, owl.bubble == nil, !owl.popoverShown, !owl.chatBusy,
+              let note = LocalAIOwlBridge.askedCheckNote(outcome) else { return }
+        owl.showNotice(id: OwlController.askedCheckID, title: note, detail: "")
     }
 
     var enabled: Bool { Settings.shared.showOwl }

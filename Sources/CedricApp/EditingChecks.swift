@@ -1541,7 +1541,7 @@ extension DevChecks {
         func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(1, n))) }
         func settle(_ tab: EditorWindowController) {
             TypingCheck.settle(0.05)
-            tab.colorizer.colorViewport()
+            tab.colorizer.colorViewport(wait: true)
             TypingCheck.settle(0.05)
         }
         func verify(_ tab: EditorWindowController, _ what: String) {

@@ -86,7 +86,7 @@ extension DevChecks {
                 expect(tab.editorArea === tab.editorContainer && tab.textView === first, "unsplit: the editor area is the primary pane")
                 first.setSelectedRange(NSRange(location: start(3), length: 0))
                 firstSelBefore = first.selectedRange()
-                tab.colorizer.colorViewport()
+                tab.colorizer.colorViewport(wait: true)
                 coloursBeforeSplit = Self.foregrounds(first)
                 key("\\", [.control, .command])
             },
@@ -203,7 +203,7 @@ extension DevChecks {
                 type("x")
             },
             sync {
-                tab.colorizer.colorViewport()
+                tab.colorizer.colorViewport(wait: true)
                 // astra-87: typing at the top re-tokenizes the lines near both
                 // viewports only, not every line down to pane 1.
                 let scanned = tab.colorizer.engine.scannedLineCount - scannedBeforeTyping

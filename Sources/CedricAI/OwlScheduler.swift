@@ -395,6 +395,10 @@ public actor OwlScheduler {
         return g
     }
 
+    /// Seconds a check the user asked for may take, at least: it may have to
+    /// load the model first, and someone is waiting for the answer.
+    static let askedTimeout: TimeInterval = 60
+
     /// `userAsked`: from `checkNow`. The request runs as
     /// `BuiltInLoadIntent.userAsked` (it may load the built-in model);
     /// one from a timer stays automatic (it may not).
@@ -408,7 +412,8 @@ public actor OwlScheduler {
         doc.askedGeneration = context.editGeneration
         requestCount += 1
         onStart?(context)
-        let provider = self.provider, clock = self.clock, timeout = config.timeout
+        let provider = self.provider, clock = self.clock
+        let timeout = userAsked ? max(config.timeout, Self.askedTimeout) : config.timeout
         // An automatic request carries its gate, so a retry inside the provider asks it again.
         let sendAllowed = self.sendAllowed
         var gate: SendGate.Check?
