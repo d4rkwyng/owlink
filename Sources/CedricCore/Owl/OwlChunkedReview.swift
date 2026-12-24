@@ -36,26 +36,42 @@ public enum OwlChunkedReview {
 
     public static func plan(_ snapshot: OwlDocumentSnapshot, budget: Int) -> Plan {
         let total = snapshot.countedLines
+        // A break after any line from the opener up to (but excluding) the closer
+        // would split the block. The same boundaries apply to overlap. A block that is over the budget by itself (a
+        // long listing, a fence never closed) is cut between lines all the same: read in pieces, not left out.
+        var noBreakAfter = IndexSet()
+        let text = snapshot.text as NSString
+        if text.contains("```") || text.contains("~~~") {
+            for range in HardWrap.fencedRanges(in: text) {
+                let first = snapshot.lineNumber(at: range.location)
+                let last = snapshot.lineNumber(at: NSMaxRange(range) - 1)
+                let needed = (first...last).reduce(last - first) { $0 + snapshot.lines.contentRange(ofLine: $1 - 1).length + String($1).count + 2 }
+                if first < last, needed <= budget { noBreakAfter.insert(integersIn: first..<last) }
+            }
+        }
         var all: [Part] = []
         var first = 1
         while first <= total {
-            var last = first
+            var last = first - 1
             var used = 0
+            var pending = 0
             for line in first...total {
-                let length = snapshot.lines.contentRange(ofLine: line - 1).length + String(line).count + 2
+                pending += snapshot.lines.contentRange(ofLine: line - 1).length + String(line).count + 2
                     + (line == first ? 0 : 1)
-                if line > first && used + length > budget { break }
-                used += length
+                if noBreakAfter.contains(line) { continue }
+                if last >= first && used + pending > budget { break }
+                used += pending
+                pending = 0
                 last = line
             }
             let numbered = snapshot.numbered(lines: first, last)
             all.append(Part(first: first, last: last, numbered: numbered, fits: used <= budget))
             if last == total { break }
-            // When the budget cannot hold overlap plus a new line, progress takes priority.
+            // Reserve the entire next line or block, including its leading newline.
             var next = max(first + 1, last - overlapLines + 1)
             while next <= last {
-                let candidate = snapshot.numbered(lines: next, last + 1)
-                if (candidate as NSString).length <= budget { break }
+                if !noBreakAfter.contains(next - 1),
+                   snapshot.numbered(lines: next, last).utf16.count + pending <= budget { break }
                 next += 1
             }
             first = next

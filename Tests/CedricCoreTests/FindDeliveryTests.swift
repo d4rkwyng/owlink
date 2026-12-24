@@ -455,9 +455,10 @@ import Testing
         let src = try Self.source(Self.editing)
         let fn = try #require(Self.body(of: "func bookmarkAllMatches(", in: src))
         #expect(!fn.contains("FindEngine.matches("), "no unbounded search in bookmarkAllMatches")
-        #expect(fn.contains("FindJob.start("), "the search runs through FindJob")
         #expect(fn.contains("FindDelivery.bookmarkSearch("), "with the bounded search")
-        #expect(fn.contains("FindDelivery.bookmarkOutcome("), "and its result goes through bookmarkOutcome")
+        let shared = try #require(Self.body(of: "func bookmark(foundBy ", in: src))
+        #expect(fn.contains("bookmark { token in") && shared.contains("FindJob.start("), "the search runs through FindJob")
+        #expect(shared.contains("FindDelivery.bookmarkOutcome("), "and its result goes through bookmarkOutcome")
     }
 
     /// GUARD: a normal pattern finds every match, and they are all bookmarked.

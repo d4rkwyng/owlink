@@ -357,6 +357,21 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "a b\n\nc\n")
     }
 
+    /// astra-749: in a huge file the word under the caret is looked for in the background.
+    func testBookmarkAllMatchesInAHugeFileDoesNotHoldUpTheEditor() async {
+        let text = String(repeating: "beta gamma delta epsilon\n", count: 45_000) + "alpha\nbeta alpha\n"
+        XCTAssertGreaterThan((text as NSString).length, Occurrences.backgroundLength)
+        let editor = self.editor(text)
+        let at = (text as NSString).range(of: "alpha").location
+        editor.textView.selectedRange = NSRange(location: at, length: 5)
+        var count: Int?
+        editor.bookmarkAllMatchesCommand { count = $0 }
+        XCTAssertNil(count, "searched on the main thread")
+        for _ in 0..<400 where count == nil { try? await Task.sleep(nanoseconds: 25_000_000) }
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(editor.bookmarks.lines, [45_000, 45_001])
+    }
+
     func testBookmarkAllMatchesWorksReadOnly() throws {
         let editor = editor("a\nb\na\n", readOnly: true)
         XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.bookmarkAllMatchesMenu(_:)), withSender: nil))

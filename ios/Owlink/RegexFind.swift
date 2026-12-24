@@ -144,6 +144,22 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     /// bookmark search. It receives `textChanged` if the UTF-16 contents differ
     /// from the snapshot.
     func boundedRanges(query: String, options: FindOptions, completion: @escaping @MainActor (SearchOutcome) -> Void) {
+        ranges(completion: completion) { text, limit, isCancelled in
+            let regex = try FindEngine.regex(query, options)
+            return try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
+                                                 isCancelled: isCancelled).map(\.range)
+        }
+    }
+
+    /// Every place `needle` is, the same way.
+    func boundedRanges(of needle: Occurrences.Needle, completion: @escaping @MainActor (SearchOutcome) -> Void) {
+        ranges(completion: completion) { text, _, isCancelled in
+            try Occurrences.findAll(needle, in: text as NSString, isCancelled: isCancelled)
+        }
+    }
+
+    private func ranges(completion: @escaping @MainActor (SearchOutcome) -> Void,
+                        search: @escaping @Sendable (String, TimeInterval, () -> Bool) throws -> [NSRange]) {
         guard let editor else { return }
         let text = EditorViewController.immutableCopy(editor.textView.textStorage) as String
         let limit = searchTimeLimit(forLength: (text as NSString).length)
@@ -155,9 +171,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
             gate?()
             let result = Result { () -> [NSRange] in
                 if job.isCancelled { throw FindEngine.FindError.cancelled }
-                let regex = try FindEngine.regex(query, options)
-                return try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: Self.maxReplacements,
-                                                     isCancelled: { job.isCancelled }).map(\.range)
+                return try search(text, limit, { job.isCancelled })
             }
             job.finish()
             DispatchQueue.main.async {
