@@ -181,6 +181,10 @@ Merged since the last release; ships in the next update.
 - **Links into Owlink (Mac):** When you decline a link, its path is no longer written to the log.
 - **Ask Cedric:** When you ask for a change to a long document, the panel's label says which lines are sent, not "Whole document". The answer says it too, also for Rewrite and Add Comments.
 - **Ask Cedric with an AI server:** A JSON file that the model repeats in its answer is no longer taken for a request to look something up.
+- **Binary files:** A file of small numbers that only looked like UTF-16 text no longer opens as text, so text can't be saved over it. The same goes for a UTF-32 file that was cut off.
+- **Folder sidebar (Mac):** When you change only the case of a file's name in Finder and then rename it in the sidebar, its open tab follows. Saving no longer makes a second file with the old name.
+- **Fix Typos (iPhone and iPad):** Ignore All now lasts as long as the document is open, not only until the card closes.
+- **Log (Mac):** A problem with restoring unsaved text is no longer logged with the file's name and path. The window still shows them.
 
 ## [0.7.5] - 2026-12-23
 

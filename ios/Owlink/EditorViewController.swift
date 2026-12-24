@@ -115,6 +115,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var highlightEngine: HighlightEngine { colorizer.engine }
     /// Fix Typos…, while its card is up.
     var spellStep: SpellStepController?
+    /// Fix Typos' checker, kept so Ignore All lasts while the document is open (astra-416).
+    var typoChecker: TextCheckerSpelling?
     /// Each refreshSpellingMarks(): whether the system's checking was
     /// toggled to redraw the underlines (for the tests).
     private(set) var spellingMarkRefreshes: [Bool] = []

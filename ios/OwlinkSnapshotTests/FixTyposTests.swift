@@ -488,6 +488,25 @@ final class FixTyposTests: XCTestCase {
         s.done()
     }
 
+    /// astra-416: Ignore All was forgotten when the card closed.
+    func testIgnoreAllLastsWhileTheDocumentIsOpen() throws {
+        guard TextCheckerSpelling.language(for: nil).hasPrefix("en") else { throw XCTSkip("No English checker in this simulator.") }
+        let e = editor("Some recieve text and tomorow.\n")
+        let first = try XCTUnwrap(e.startFixTypos())
+        XCTAssertEqual(first.current?.word, "recieve")
+        e.documentTypoChecker().ignore("recieve")
+        first.done()
+        XCTAssertNil(e.spellStep)
+        let again = try XCTUnwrap(e.startFixTypos())
+        XCTAssertEqual(again.current?.word, "tomorow")
+        again.done()
+        // GUARD: another document asks again.
+        let other = editor("Some recieve text.\n")
+        let s = try XCTUnwrap(other.startFixTypos())
+        XCTAssertEqual(s.current?.word, "recieve")
+        s.done()
+    }
+
     // MARK: With code folding (0.4.6)
 
     func testAWordInsideAFoldOpensItAndChangesTheRightText() throws {

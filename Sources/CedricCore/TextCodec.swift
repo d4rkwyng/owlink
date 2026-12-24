@@ -161,15 +161,31 @@ public enum TextCodec {
     }
 
     /// Whether `data` starts with a UTF-32 byte-order mark (FF FE 00 00,
-    /// 00 00 FE FF) and holds whole four-byte units. Cedric doesn't read or
+    /// 00 00 FE FF) and holds whole four-byte units, or, cut off part way
+    /// through one, has only UTF-32 characters before the cut (astra-533).
+    /// Text in UTF-16 LE that starts with a NUL is not such a file: two of
+    /// its characters read as one UTF-32 unit are no character. Cedric doesn't read or
     /// write UTF-32: the little-endian BOM is also UTF-16 LE's BOM followed
     /// by a NUL, and reading it as UTF-16 shows a NUL after every character
     /// and writes the file back as UTF-16 (astra-517, sonnet-08). Such a
     /// file is refused as not text, never reinterpreted.
     public static func hasUTF32BOM(_ data: Data) -> Bool {
-        guard data.count >= 4, data.count % 4 == 0 else { return false }
+        guard data.count >= 4 else { return false }
         let head = [UInt8](data.prefix(4))
-        return head == [0xFF, 0xFE, 0x00, 0x00] || head == [0x00, 0x00, 0xFE, 0xFF]
+        let little = head == [0xFF, 0xFE, 0x00, 0x00]
+        guard little || head == [0x00, 0x00, 0xFE, 0xFF] else { return false }
+        if data.count % 4 == 0 { return true }
+        guard data.count >= 8 else { return false }
+        let units = [UInt8](data.prefix(binarySample))
+        for at in stride(from: 4, through: units.count - 4, by: 4) {
+            var value: UInt32 = 0
+            for k in 0..<4 {
+                let byte = UInt32(units[at + (little ? 3 - k : k)])
+                value = value << 8 | byte
+            }
+            if Unicode.Scalar(value) == nil { return false }
+        }
+        return true
     }
 
     /// UTF-32 isn't read: see `hasUTF32BOM`. (One place to turn the refusal
@@ -184,20 +200,33 @@ public enum TextCodec {
     /// than tab, line breaks, form feed, backspace and escape, which logs
     /// and terminal output use). Text Cedric reads is never binary: a
     /// UTF-8 or UTF-16 byte-order mark, or UTF-16 without one (its zero
-    /// bytes fall in one parity, `guessUTF16`).
+    /// bytes fall in one parity, `guessUTF16`), unless what that reads as
+    /// is itself more than 10% control characters: small numbers in two
+    /// bytes each, not text (astra-631).
     public static func looksBinary(_ data: Data) -> Bool {
         let sample = data.prefix(binarySample)
         guard !sample.isEmpty else { return false }
         if utf32Refused(data) { return true }
         let head = [UInt8](sample.prefix(3))
         if head.starts(with: [0xEF, 0xBB, 0xBF]) || head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return false }
-        if guessUTF16(sample) != nil { return false }
+        if let guess = guessUTF16(sample) {
+            let units = [UInt8](sample)
+            let low = guess == .utf16LENoBOM ? 0 : 1
+            var controls = 0
+            for at in stride(from: 0, to: units.count - 1, by: 2) where units[at + 1 - low] == 0 && isControl(units[at + low]) { controls += 1 }
+            return controls * 10 > units.count / 2
+        }
         var controls = 0
         for b in sample {
             if b == 0 { return true }
-            if (b < 0x20 && b != 9 && b != 10 && b != 13 && b != 12 && b != 8 && b != 0x1B) || b == 0x7F { controls += 1 }
+            if isControl(b) { controls += 1 }
         }
         return controls * 10 > sample.count
+    }
+
+    /// A control character text files don't use (see `looksBinary`).
+    private static func isControl(_ b: UInt8) -> Bool {
+        (b < 0x20 && b != 9 && b != 10 && b != 13 && b != 12 && b != 8 && b != 0x1B) || b == 0x7F
     }
 
     /// Not UTF-8: Windows-1252, Mac Roman or Latin-1, from the bytes over

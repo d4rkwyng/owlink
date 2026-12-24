@@ -57,6 +57,10 @@ import Testing
         }
         #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("", blocked: true) }
         #expect(try Data(contentsOf: url) == binary, "0 bytes must not be written over the binary")
+        // These bytes once passed for UTF-16 text (astra-631): refused by what they are, too.
+        #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("text", blocked: false) }
+        #expect(try Data(contentsOf: url) == binary)
+        try Data("old text\n".utf8).write(to: url)
         try save("text", blocked: false)
         #expect(try Data(contentsOf: url) == Data("text".utf8))
     }
@@ -109,6 +113,31 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("", over: url, tabFile: url) }
         #expect(try Data(contentsOf: url) == binary, "the binary must be left as it was")
+    }
+
+    /// astra-631: small two-byte numbers passed for UTF-16 text, at open and at save.
+    @Test func aBinaryThatOnlyLooksLikeUTF16IsRefused() throws {
+        for bytes: [UInt8] in [[1, 0, 2, 0, 3, 0, 4, 0], [0, 1, 0, 2, 0, 3, 0, 4]] {
+            let binary = Data(bytes)
+            #expect(TextCodec.looksBinary(binary))
+            let (dir, url) = try makeFile("blob.dat", binary)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            #expect(throws: BinaryHeldPolicy.SaveRefused.self) { try save("", over: url, tabFile: url) }
+            #expect(try Data(contentsOf: url) == binary, "the binary must be left as it was")
+        }
+    }
+
+    @Test func realUTF16WithoutABOMStillSaves_GUARD() throws {
+        let text = "Name\tValue\r\n\u{1B}[1mbold\u{1B}[0m\u{0C}ok\n"
+        for big in [false, true] {
+            let bytes = Data(text.utf16.flatMap { big ? [UInt8($0 >> 8), UInt8($0 & 0xFF)] : [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+            #expect(!TextCodec.looksBinary(bytes))
+            #expect(TextCodec.decode(bytes)?.text.contains("bold") == true)
+            let (dir, url) = try makeFile("notes.txt", bytes)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            try save("more", over: url, tabFile: url)
+            #expect(try Data(contentsOf: url) == Data("more".utf8))
+        }
     }
 
     @Test func aBplistWithATextLookingBodyIsRefusedByItsMagic() throws {
