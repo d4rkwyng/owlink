@@ -341,6 +341,12 @@ struct MacAppWiringTests {
         #expect(DiskChangeNotice.text(name: "a", dirty: true, formatChanged: false).contains("unsaved edits"))
     }
 
+    /// astra-334: the Mac's daily words follow the time zone (DailyWordTests checks it for iPhone and iPad).
+    @Test func dailyWordsFollowTheTimeZone() throws {
+        let made = try body("    init(defaults: UserDefaults = .standard, calendar: Calendar", in: "Sources/CedricApp/DailyWords.swift")
+        #expect(made.contains("calendar: Calendar = .autoupdatingCurrent"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

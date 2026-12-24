@@ -165,6 +165,25 @@ import UniformTypeIdentifiers
         #expect(m.previousApp(for: sh) == nil, "forgotten once given back")
     }
 
+    /// astra-156: saying no to macOS for one of a type's files was reported as done, and its earlier app forgotten.
+    @Test func aPartlyRefusedUntickIsSaidAndCanBeTriedAgain() async {
+        let f = Fake()
+        for c in ["public.shell-script", "public.zsh-script", "public.bash-script"] { f.map[c] = other }
+        let (m, n) = make(f)
+        defer { TestDefaults.remove(n) }
+        let sh = DocumentTypes.all.first { $0.label == "SH" }!
+        #expect(await m.setOwlink(true, for: sh) == .done)
+        f.refuse = ["public.zsh-script"]
+        if case .partlyRestored(let why) = await m.setOwlink(false, for: sh) { #expect(!why.isEmpty) } else { Issue.record("not said") }
+        #expect(f.map["public.shell-script"] == other && f.map["public.bash-script"] == other)
+        #expect(f.map["public.zsh-script"] == owlink)
+        // Ticked and unticked again, macOS allowing it now: all of them go back.
+        f.refuse = []
+        #expect(await m.setOwlink(true, for: sh) == .done)
+        #expect(await m.setOwlink(false, for: sh) == .done)
+        #expect(sh.contentTypes.allSatisfy { f.map[$0] == other })
+    }
+
     @Test func untickWithNoEarlierApp() async {
         let f = Fake()
         f.map["public.toml"] = owlink

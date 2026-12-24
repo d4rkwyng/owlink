@@ -15,11 +15,12 @@ final class DailyWordCounter {
 
     private var log: DailyWordLog
     private let defaults: UserDefaults
+    /// Follows the Mac's time zone: "today" is where you are now, not where Owlink was started (astra-334).
     private let calendar: Calendar
     private let persists: Bool
     var onChange: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard, calendar: Calendar = .current, now: Date = Date()) {
+    init(defaults: UserDefaults = .standard, calendar: Calendar = .autoupdatingCurrent, now: Date = Date()) {
         self.defaults = defaults
         self.calendar = calendar
         // A check types a lot. That isn't the user's writing day.

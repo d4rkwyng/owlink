@@ -33,16 +33,20 @@ final class OwlHintBar: UIView {
         shape.lineWidth = 0.5
         layer.addSublayer(shape)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.updateColors() }
+        // Text size changed while the hint is open (astra-328): the editor lays the bubble out again.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.updateFonts()
+            self.superview?.setNeedsLayout()
+        }
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.15
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 2)
         accessibilityIdentifier = "owl.hint"
 
-        title.font = .preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+        updateFonts()
         title.numberOfLines = 2
         title.accessibilityIdentifier = "owl.hint.title"
-        detail.font = .preferredFont(forTextStyle: .footnote)
         detail.textColor = .secondaryLabel
         detail.numberOfLines = 3
         fix.configuration?.title = String(localized: "Fix it")
@@ -123,6 +127,11 @@ final class OwlHintBar: UIView {
         shape.frame = bounds
         shape.path = path.cgPath
         layer.shadowPath = path.cgPath
+    }
+
+    private func updateFonts() {
+        title.font = .preferredFont(forTextStyle: .subheadline, compatibleWith: traitCollection).withWeight(.semibold)
+        detail.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traitCollection)
     }
 
     private func updateColors() {

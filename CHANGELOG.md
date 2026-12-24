@@ -193,6 +193,10 @@ Merged since the last release; ships in the next update.
 - **Binary property lists (Mac):** Unsaved text whose file was deleted while Owlink was closed is saved as a binary property list again. Before, it was saved as XML.
 - **iCloud conflicts (iPhone and iPad):** If Owlink couldn't copy every version, the text can be edited again once the conflict is settled on another device. Before, you had to close the document.
 - **Changed on disk (Mac):** The bar now says that your unsaved edits are still here when you start typing after it appears.
+- **Open Quickly (iPhone and iPad):** With no folder to list, what you type searches the document's headings. Before, it only said that menu commands are on the Mac.
+- **Words today:** The day follows your time zone when you travel. Before, it stayed in the one Owlink was started in.
+- **Cedric's hints (iPhone and iPad):** An open hint follows a change of text size.
+- **Default editor (Mac):** If you say no when macOS asks about giving some of a type's files back to their earlier app, Settings says so, and you can try again. Before, it said they were back and forgot the app.
 
 ## [0.7.5] - 2026-12-23
 

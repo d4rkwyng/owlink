@@ -8,10 +8,11 @@ final class DailyWordCounter {
 
     private let defaults: UserDefaults
     private var log: DailyWordLog
+    /// Follows the device's time zone: "today" is where you are now, not where Owlink was started (astra-334).
     private let calendar: Calendar
     private let now: () -> Date
 
-    init(defaults: UserDefaults = .standard, calendar: Calendar = .current, now: @escaping () -> Date = Date.init) {
+    init(defaults: UserDefaults = .standard, calendar: Calendar = .autoupdatingCurrent, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.calendar = calendar
         self.now = now
