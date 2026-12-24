@@ -76,10 +76,15 @@ extension AppDelegate {
     }
 
     @objc func showKeyboardShortcuts(_ sender: Any?) {
-        if let w = ShortcutsWindow.shared { w.makeKeyAndOrderFront(nil); return }
         let rows = MenuShortcuts.list() + MenuShortcuts.extraRows
         let width = rows.map(\.0.count).max() ?? 4
         let body = rows.map { k, p in k.padding(toLength: max(width, 6) + 2, withPad: " ", startingAt: 0) + p }.joined(separator: "\n")
+        // Open already, or opened before: the menus may have changed since (Open Recent, a theme).
+        if let w = ShortcutsWindow.shared {
+            if let tv = (w.contentView as? NSScrollView)?.documentView as? NSTextView, tv.string != body { tv.string = body }
+            w.makeKeyAndOrderFront(nil)
+            return
+        }
         let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
                         styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: true)
         w.title = String(localized: "Keyboard Shortcuts")

@@ -945,6 +945,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         let oldRange = NSRange(location: edited.location, length: edited.length - delta)
         shiftAutoClosers(oldRange: oldRange, newLength: edited.length)
+        if edited.length == 2, delta == 2, textView.undoManager?.isRedoing == true { redidQuotePair(at: edited.location) }
         folding?.textEdited(oldRange: oldRange, newLength: edited.length, storage: textStorage)
         spellStep?.textEdited(oldRange, newLength: edited.length)
         let oldLines = lineIndex.lineCount
@@ -1229,6 +1230,14 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             if offset >= end { return offset + delta }
             return offset < oldRange.location ? offset : nil
         }
+    }
+
+    /// Redo put a pair of quotes back: typing the closing one steps over it again.
+    private func redidQuotePair(at location: Int) {
+        let text = textView.textStorage.string as NSString
+        let open = text.character(at: location)
+        guard open == text.character(at: location + 1), [0x22, 0x27, 0x60].contains(open), AutoEdit.pairs(in: document.language.language) else { return }
+        autoClosers.append(location + 1)
     }
 
     private func pythonClauseEdit(in text: NSString, selection: NSRange) -> TextEdit? {

@@ -752,9 +752,12 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         guard let v = pdfView, let page = v.currentPage, let doc = pdfDocument else { return nil }
         if let cur = v.currentSelection, cur.pages.contains(page) { return cur }
         let index = doc.index(for: page)
-        guard index > 0, let prev = doc.page(at: index - 1), let text = prev.string, !text.isEmpty else { return nil }
-        // The end of the previous page: the search goes on from there.
-        return prev.selection(for: NSRange(location: (text as NSString).length - 1, length: 1))
+        // The end of the last page before it with text (a scanned page has none): the search goes on from there.
+        for i in stride(from: index - 1, through: 0, by: -1) {
+            guard let prev = doc.page(at: i), let text = prev.string, !text.isEmpty else { continue }
+            return prev.selection(for: NSRange(location: (text as NSString).length - 1, length: 1))
+        }
+        return nil
     }
 
     private func foundMatch(_ sel: PDFSelection?) {

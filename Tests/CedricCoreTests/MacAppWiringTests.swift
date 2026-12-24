@@ -213,6 +213,21 @@ struct MacAppWiringTests {
         #expect(try body("private lazy var reading", in: view).contains("accessibilityValue() -> Any? { reading.text }"))
     }
 
+    /// astra-363: after a scanned page with no text, Find in a PDF went back to the document's start.
+    @Test func pdfFindSkipsPagesWithoutText() throws {
+        let start = try body("private func startSelection()", in: "Sources/CedricApp/PDFTab.swift")
+        #expect(start.contains("for i in stride(from: index - 1, through: 0, by: -1)"))
+    }
+
+    /// astra-432: the shortcuts list kept what the menus held the first time it was opened.
+    @Test func theShortcutsListIsReadAgainEachTime() throws {
+        let show = try body("@objc func showKeyboardShortcuts(", in: "Sources/CedricApp/HelpMenu.swift")
+        let list = try #require(show.range(of: "MenuShortcuts.list()"))
+        let shown = try #require(show.range(of: "if let w = ShortcutsWindow.shared"))
+        #expect(list.lowerBound < shown.lowerBound)
+        #expect(show.contains("tv.string = body"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

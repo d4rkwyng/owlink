@@ -448,4 +448,20 @@ final class MarkdownTypingTests: XCTestCase {
             }
         }
     }
+
+    /// astra-281: Redo brought the pair back, but typing the closing quote added a third.
+    func testRedoneQuotePairIsSteppedOver() {
+        let e = editor(.swift, text: "")
+        XCTAssertFalse(type("\"", in: e))
+        XCTAssertEqual(e.textView.text, "\"\"")
+        e.textView.undoManager?.undo()
+        XCTAssertEqual(e.textView.text, "")
+        e.textView.undoManager?.redo()
+        XCTAssertEqual(e.textView.text, "\"\"")
+        e.textView.selectedRange = NSRange(location: 1, length: 0)
+        type("x", in: e)
+        XCTAssertFalse(type("\"", in: e))
+        XCTAssertEqual(e.textView.text, "\"x\"")
+        XCTAssertEqual(e.textView.selectedRange, NSRange(location: 3, length: 0))
+    }
 }

@@ -30,3 +30,14 @@ import Testing
         #expect(LineDiff.apply(ops, a: a, b: b) == b)
     }
 }
+
+/// astra-619: a cancelled compare kept a core busy until the diff ended.
+@Suite struct LineDiffCancelTests {
+    @Test func aCancelStopsTheSearch() {
+        let a = (0..<3000).map { "a\($0)" }.joined(separator: "\n"), b = (0..<3000).map { "b\($0)" }.joined(separator: "\n")
+        var asked = 0
+        let c = LineDiff.compareTexts(a, b, isCancelled: { asked += 1; return asked == 2 })
+        #expect(asked == 2, "it went on after the cancel, or never asked")
+        #expect(LineDiff.apply(c.ops, a: c.left, b: c.right) == c.right)
+    }
+}

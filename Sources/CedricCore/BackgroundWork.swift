@@ -206,7 +206,7 @@ public enum FileCompare {
         if decoded.looksBinary { return .binary }
         // Compare's lines: final-newline and canonical-equivalence
         // differences show (astra-542).
-        let c = LineDiff.compareTexts(leftText, decoded.text)
+        let c = LineDiff.compareTexts(leftText, decoded.text, isCancelled: isCancelled)
         let a = c.left, b = c.right
         if isCancelled() { return .cancelled }
         let d = (ops: c.ops, approximate: c.approximate)

@@ -118,7 +118,8 @@ import Testing
         Waits.signal(done, "the wait ended", observed: { "outcomes=\(outcomes.value) workDone=\(workDone.value) gaveUp=\(gaveUp.value)" })
         #expect(outcomes.value == ["timedOut"], "\(outcomes.value)")
         #expect(!workDone.value, "the timeout came only after the read finished")
-        #expect(gaveUp.value, "the worker was told to let go")
+        // Told just after the completion is queued, so maybe a moment later than `done`.
+        Waits.poll("the worker was told to let go", observed: { "gaveUp=\(gaveUp.value)" }) { gaveUp.value }
         // The late bytes are never delivered after the timeout.
         gate.signal()
         Waits.poll("the released read finished", observed: { "workDone=\(workDone.value) outcomes=\(outcomes.value)" }) { workDone.value }

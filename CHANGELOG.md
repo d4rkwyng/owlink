@@ -155,6 +155,11 @@ Merged since the last release; ships in the next update.
 - **Focus Preview (iPhone and iPad):** It no longer stops an answer in the Ask Cedric sheet.
 - **`[[` list (iPhone and iPad):** Esc closes it when no note matches.
 - **Settings (iPhone and iPad):** ⌘, no longer opens Settings a second time over the file browser.
+- **Compare (Mac):** Cancelling a long comparison stops its work at once.
+- **Find in a PDF (Mac):** A new search starts at the page you're on, also after scanned pages with no text.
+- **Open Quickly (Mac, iPhone and iPad):** After a `.gitignore` is deleted, the files it hid are listed (Mac). Files moved away no longer push out others that match (iPhone and iPad).
+- **Keyboard Shortcuts (Mac):** The list is up to date each time you open it.
+- **Quotes (iPhone and iPad):** After Redo brings back a pair of quotes, typing the closing one steps over it.
 
 ## [0.7.5] - 2026-12-23
 

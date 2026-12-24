@@ -44,8 +44,9 @@ public enum LineDiff {
     /// same. String equality is canonical equivalence, so an NFC line and
     /// its NFD spelling counted as the same line and Compare hid the change
     /// (astra-542).
-    public static func diffTextWithStatus(_ a: [String], _ b: [String]) -> (ops: [Op], approximate: Bool) {
-        diffWithStatus(a.map(ScalarLine.init), b.map(ScalarLine.init))
+    public static func diffTextWithStatus(_ a: [String], _ b: [String], isCancelled: () -> Bool = { false })
+        -> (ops: [Op], approximate: Bool) {
+        diffWithStatus(a.map(ScalarLine.init), b.map(ScalarLine.init), key: { $0 }, isCancelled: isCancelled)
     }
 
     /// A line compared by its exact scalars, not by canonical equivalence.
@@ -70,7 +71,8 @@ public enum LineDiff {
         diffWithStatus(a, b, key: { $0 })
     }
 
-    static func diffWithStatus<L, K: Hashable>(_ a: [L], _ b: [L], key: (L) -> K) -> (ops: [Op], approximate: Bool) {
+    static func diffWithStatus<L, K: Hashable>(_ a: [L], _ b: [L], key: (L) -> K, isCancelled: () -> Bool = { false })
+        -> (ops: [Op], approximate: Bool) {
         // Lines as integers: hashing once makes the inner loop cheap.
         var ids: [K: Int] = [:]
         let x = a.map { s in let k = key(s); return ids[k] ?? { let n = ids.count; ids[k] = n; return n }() }
@@ -82,7 +84,7 @@ public enum LineDiff {
         var suf = 0
         while suf < x.count - pre, suf < y.count - pre, x[x.count - 1 - suf] == y[y.count - 1 - suf] { suf += 1 }
         let xa = Array(x[pre..<(x.count - suf)]), yb = Array(y[pre..<(y.count - suf)])
-        let mid = middle(xa, yb)
+        let mid = middle(xa, yb, isCancelled: isCancelled)
         ops += mid.ops.map {
             switch $0 {
             case .equal(let i, let j): return .equal(i + pre, j + pre)
@@ -94,7 +96,9 @@ public enum LineDiff {
         return (ops, mid.approximate)
     }
 
-    static func middle(_ x: [Int], _ y: [Int]) -> (ops: [Op], approximate: Bool) {
+    /// Cancelled, it stops where it is and answers as past the limit: the
+    /// caller asks again and drops the result (astra-619).
+    static func middle(_ x: [Int], _ y: [Int], isCancelled: () -> Bool = { false }) -> (ops: [Op], approximate: Bool) {
         let n = x.count, m = y.count
         if n == 0 { return ((0..<m).map { .insert($0) }, false) }
         if m == 0 { return ((0..<n).map { .delete($0) }, false) }
@@ -105,6 +109,7 @@ public enum LineDiff {
         var trace: [[Int32]] = []
         var found = -1
         outer: for d in 0...maxD {
+            if d & 15 == 15, isCancelled() { break }
             for k in stride(from: -d, through: d, by: 2) {
                 var px: Int
                 if k == -d || (k != d && v[off + k - 1] < v[off + k + 1]) {
@@ -125,7 +130,7 @@ public enum LineDiff {
         }
         guard found >= 0 else {
             // Too different: one replaced block. The distance is at most
-            // n + m, so this only happens once the limit cut the search short.
+            // n + m, so this only happens once the limit (or a cancel) cut the search short.
             return ((0..<n).map { .delete($0) } + (0..<m).map { .insert($0) }, true)
         }
         // Walk back through the trace.
@@ -190,7 +195,7 @@ public enum LineDiff {
     /// with and without one gave the same lines, and String equality folds
     /// NFC and NFD together: Conflict Compare showed no difference, and Keep
     /// then wrote the tab's ending and spelling over the file's.
-    public static func compareTexts(_ leftText: String, _ rightText: String)
+    public static func compareTexts(_ leftText: String, _ rightText: String, isCancelled: () -> Bool = { false })
         -> (left: [String], right: [String], ops: [Op], approximate: Bool) {
         var a = lines(leftText), b = lines(rightText)
         let endsA = leftText.hasSuffix("\n"), endsB = rightText.hasSuffix("\n")
@@ -200,7 +205,7 @@ public enum LineDiff {
         if endsA != endsB, !lacking.isEmpty {
             if endsA { b.append(noFinalNewlineMarker) } else { a.append(noFinalNewlineMarker) }
         }
-        let d = diffTextWithStatus(a, b)
+        let d = diffTextWithStatus(a, b, isCancelled: isCancelled)
         return (a, b, d.ops, d.approximate)
     }
 
