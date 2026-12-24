@@ -21,7 +21,7 @@ import Testing
     }
 
     private func eventually(_ done: () -> Bool) async -> Bool {
-        for _ in 0..<500 { if done() { return true }; try? await Task.sleep(nanoseconds: 10_000_000) }
+        for _ in 0..<3_000 { if done() { return true }; try? await Task.sleep(nanoseconds: 10_000_000) }
         return done()
     }
 

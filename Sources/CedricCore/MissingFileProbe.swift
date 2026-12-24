@@ -21,7 +21,8 @@ public final class MissingFileProbe {
         }
         running = true
         let exists = exists
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        // A thread of its own: a question that waits for minutes must not use up the shared queues' threads, nor wait for one.
+        Thread.detachNewThread { [weak self] in
             let there = exists(path)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
