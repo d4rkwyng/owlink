@@ -1277,6 +1277,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if matches {
             document.textMatchesDisk()
             if document.hasUnsavedChanges { document.updateChangeCount(.cleared) }
+            // Undone back to the file: the copy of the undone edit would be
+            // offered as unsaved work after a crash.
+            recoveryWriter?.clear()
         } else {
             document.updateChangeCount(.done)
         }

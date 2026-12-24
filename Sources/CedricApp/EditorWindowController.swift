@@ -2477,6 +2477,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// only the caret after the last replacement and replaced nothing).
     private func replaceOne() {
         guard refreshReplaceState(), currentRegex() != nil else { NSSound.beep(); return }
+        guard textView.isEditable else {
+            findBar.status.stringValue = FindEngine.replaceRefusedMessage
+            NSSound.beep()
+            return
+        }
         guard findStepper.pressReplace() == .start else { return }
         cancelSearchJobs()
         replaceSelectionAndStep()
@@ -2549,8 +2554,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // One undo step: register the whole affected span as one change. A mixed file's
             // breaks: each one between the matches stays as it was, whether or not a match
             // gains or loses a break (LineBreaks.replaceAllEdit, which the tests run too).
-            replaceAsOneStep(plan.edit.span, with: plan.edit.text, actionName: String(localized: "Replace All"), breakKinds: plan.edit.kinds)
-            findBar.status.stringValue = String(localized: "Replaced \(plan.count)")
+            let applied = replaceAsOneStep(plan.edit.span, with: plan.edit.text, actionName: String(localized: "Replace All"), breakKinds: plan.edit.kinds)
+            findBar.status.stringValue = FindEngine.replaceAllStatus(count: plan.count, applied: applied)
+            if !applied { NSSound.beep() }
         }
     }
 

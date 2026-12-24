@@ -268,6 +268,42 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertFalse(wroteOnMain.value)
     }
 
+    /// astra-57: an edit undone back to the file's text left its recovery
+    /// copy, which the next launch after a crash offered as unsaved work.
+    func testUndoingBackToTheFileRemovesTheRecoveryCopy() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("undo-draft-\(UUID().uuidString).txt")
+        try Data("hello\n".utf8).write(to: url)
+        let path = url.standardizedFileURL.path
+        addTeardownBlock {
+            SaveSafetyStores.recovery.clear(documentPath: path)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let doc = TextDocument(fileURL: url)
+        var opened = false
+        doc.open { opened = $0 }
+        let deadline = Date().addingTimeInterval(5)
+        while !opened, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(opened)
+        let editor = EditorViewController(document: doc, windowID: "undo-draft-\(UUID().uuidString)", readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        windows.append(window)
+        editor.loadViewIfNeeded()
+        func type(_ text: String) -> String? {
+            editor.textView.text = text
+            editor.textViewDidChange(editor.textView)
+            SaveSafetyStores.flush()
+            return SaveSafetyStores.recovery.read(documentPath: path)?.text
+        }
+
+        XCTAssertEqual(type("hello\nedit\n"), "hello\nedit\n")
+        XCTAssertNil(type("hello\n"), "back to the file: nothing is unsaved")
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        XCTAssertEqual(type("hello\nredone\n"), "hello\nredone\n", "the next edit is copied at once again")
+        doc.close { _ in }
+    }
+
     // MARK: opus-13: document renamed or moved while open
 
     /// FIX: renaming or moving an open document updates OpenDocuments.registry, moves the

@@ -1,0 +1,104 @@
+import Foundation
+import Testing
+@testable import CedricCore
+
+/// The Mac app target has no unit tests: what it does with a refusal, a
+/// viewer tab or a replaced file is read from its source.
+struct MacAppWiringTests {
+    /// One function of a source file, from its declaration to the next
+    /// line that closes it at the same depth.
+    private func body(_ declaration: String, in file: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+        let start = try #require(source.range(of: declaration), "\(declaration) in \(file)")
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
+        return String(source[start.lowerBound..<end.lowerBound])
+    }
+
+    /// astra-88: "Replaced 3" over a locked file whose text hadn't changed.
+    @Test func replaceAllSaysReplacedOnlyWhenItWas() throws {
+        #expect(FindEngine.replaceAllStatus(count: 3, applied: true) == "Replaced 3")
+        let refused = FindEngine.replaceAllStatus(count: 3, applied: false)
+        #expect(refused.contains("nothing was replaced"))
+        #expect(!refused.contains("3"))
+        let all = try body("private func finishReplaceAll(", in: "Sources/CedricApp/EditorWindowController.swift")
+        #expect(all.contains("let applied = replaceAsOneStep("))
+        #expect(all.contains("replaceAllStatus(count: plan.count, applied: applied)"))
+        let one = try body("private func replaceOne()", in: "Sources/CedricApp/EditorWindowController.swift")
+        #expect(one.contains("guard textView.isEditable else"))
+    }
+
+    /// astra-45: with only a PDF, picture or Office tab open, File › Open
+    /// Folder asked for a folder and then did nothing.
+    @Test func openFolderDocksInAViewerTab() throws {
+        let file = "Sources/CedricApp/FolderSidebar.swift"
+        let open = try body("func openFolder(_ url: URL", in: file)
+        #expect(open.contains("dock != nil || canDockFolder"))
+        #expect(open.contains("dock != nil || self.canDockFolder"))
+        #expect(open.contains("dockFolder(s)"))
+        #expect(!open.contains("tabs.last"))
+        let dock = try body("func dockFolder(", in: file)
+        #expect(dock.contains("currentViewerTab"))
+        #expect(dock.contains("viewerTabs.last"))
+    }
+
+    /// astra-89: Print on a file shown as hex printed empty pages.
+    @Test func printIsOffForAFileShownAsHex() throws {
+        #expect(try body("func printText()", in: "Sources/CedricApp/Printing.swift").contains("hexPane == nil"))
+        let menu = try body("func validateMenuItem(", in: "Sources/CedricApp/AppDelegate.swift")
+        let print = try #require(menu.range(of: "case #selector(printDocument(_:)):"))
+        #expect(menu[print.upperBound...].prefix(200).contains("tab?.hexPane == nil"))
+    }
+
+    /// astra-54: the password sheet unlocked and showed the document it was
+    /// opened for, though the file had been replaced meanwhile.
+    @Test func thePasswordOpensThePDFOfNow() throws {
+        let ask = try body("private func askPassword(retry: Bool)", in: "Sources/CedricApp/PDFTab.swift")
+        let sheet = try #require(ask.range(of: "beginSheetModal"))
+        let after = ask[sheet.upperBound...]
+        let now = try #require(after.range(of: "let doc = self.pdfDocument"))
+        let unlock = try #require(after.range(of: "doc.unlock("))
+        #expect(now.lowerBound < unlock.lowerBound)
+    }
+}
+
+#if os(macOS)   // Process
+/// astra-44: `cedric +2026-notes.md summary.md` took the first file for a
+/// line number and opened only the second, at line "2026-notes.md".
+@Suite(.offPool) struct LauncherLineArgumentTests {
+    private func urls(_ arguments: [String]) throws -> [String] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cedric-line-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [root.appendingPathComponent("Scripts/cedric").path] + arguments
+        p.currentDirectoryURL = home
+        p.environment = ["HOME": home.path, "CEDRIC_DRY_RUN": "1", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0)
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+    }
+
+    @Test func aFileNameThatStartsWithPlusAndADigitIsOpened() throws {
+        let urls = try urls(["+2026-notes.md", "summary.md"])
+        #expect(urls.count == 2)
+        #expect(urls.first?.contains("2026-notes.md") == true)
+        #expect(urls.first?.contains("path=") == true)
+        #expect(urls.allSatisfy { !$0.contains("&line=") })
+    }
+
+    @Test func aLineNumberBeforeTheFileStillWorks_GUARD() throws {
+        let urls = try urls(["+42", "summary.md", "other.md"])
+        #expect(urls.count == 2)
+        #expect(urls.first?.contains("summary.md&line=42") == true)
+        #expect(urls.last?.contains("&line=") == false)
+    }
+}
+#endif
