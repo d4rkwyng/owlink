@@ -131,6 +131,68 @@ final class DontSaveTests: XCTestCase {
         XCTAssertEqual(recordText(url), "DISCARDED original owls\n", "the recovery copy keeps the edits")
     }
 
+    /// astra-410: a failed save offered no way to try again. From the "isn't saved" alert it saves, then closes.
+    func testTryAgainFromTheNotSavedAlertSavesAndCloses() throws {
+        AppSettings.saveAutomatically = false
+        let (editor, nav, url) = try openEdited("original owls\n")
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        var dismissed = false
+        editor.dismissEditorForTests = { done in dismissed = true; done() }
+        editor.saveFailed(CocoaError(.fileWriteOutOfSpace))
+        editor.closeDocument()
+        try tap("Try Again", in: try closeAlert(nav))
+        spin { dismissed }
+        XCTAssertTrue(dismissed, "the editor closed")
+        XCTAssertEqual(try Data(contentsOf: url), Data("DISCARDED original owls\n".utf8), "the text was saved")
+        XCTAssertNil(recordText(url), "saved: no recovery copy is left")
+    }
+
+    /// astra-410: the strip has Try Again too; a save that works takes the strip away.
+    func testTryAgainOnTheStripSaves() throws {
+        AppSettings.saveAutomatically = false
+        let (editor, _, url) = try openEdited("original owls\n")
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        editor.saveFailed(CocoaError(.fileWriteOutOfSpace))
+        let button = try XCTUnwrap(self.button("editor.saveError.action", in: editor.saveErrorBanner))
+        XCTAssertFalse(button.isHidden)
+        XCTAssertEqual(button.title(for: .normal), "Try Again")
+        button.sendActions(for: .primaryActionTriggered)
+        spin { editor.saveErrorBanner.isHidden }
+        XCTAssertTrue(editor.saveErrorBanner.isHidden, "saved: the strip goes")
+        XCTAssertEqual(try Data(contentsOf: url), Data("DISCARDED original owls\n".utf8))
+        var closed = false
+        editor.document.close { _ in closed = true }
+        spin { closed }
+    }
+
+    /// Save as UTF-8 on the strip did nothing: its closure went to the strip's hidden second button.
+    func testSaveAsUTF8OnTheStripSaves() throws {
+        AppSettings.saveAutomatically = false
+        let (editor, _, url) = try openEdited("original owls\n")
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: url.standardizedFileURL.path) }
+        editor.document.encoding = .latin1
+        let end = NSRange(location: 0, length: 0)
+        editor.textView.textStorage.replaceCharacters(in: end, with: "🦉 ")
+        editor.textViewDidChange(editor.textView)
+        editor.saveDocument()
+        let button = try XCTUnwrap(self.button("editor.saveError.action", in: editor.saveErrorBanner))
+        spin { button.title(for: .normal) == "Save as UTF-8" }
+        XCTAssertEqual(button.title(for: .normal), "Save as UTF-8")
+        XCTAssertEqual(try Data(contentsOf: url), Data("original owls\n".utf8), "the failed save wrote nothing")
+        button.sendActions(for: .primaryActionTriggered)
+        spin { editor.saveErrorBanner.isHidden }
+        XCTAssertTrue(editor.saveErrorBanner.isHidden, "saved: the strip goes")
+        XCTAssertEqual(try Data(contentsOf: url), Data("🦉 DISCARDED original owls\n".utf8))
+        var closed = false
+        editor.document.close { _ in closed = true }
+        spin { closed }
+    }
+
+    private func button(_ id: String, in view: UIView) -> UIButton? {
+        if let b = view as? UIButton, b.accessibilityIdentifier == id { return b }
+        return view.subviews.lazy.compactMap { self.button(id, in: $0) }.first
+    }
+
     /// LOCK-IN: Don't Save leaves the file untouched and keeps no recovery copy (the edits were discarded on purpose).
     func testDontSaveKeepsNoRecoveryCopyAndLeavesTheFile() throws {
         let original = "original owls\n"

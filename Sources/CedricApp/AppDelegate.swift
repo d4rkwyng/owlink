@@ -767,7 +767,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             existing.window?.makeKeyAndOrderFront(nil)
             return nil
         }
-        if let existing = tabs.first(where: { $0.doc.fileURL?.standardizedFileURL == std }) {
+        // By its name, or the same file by another one (a link to it, other capitals: astra-191).
+        if let existing = tabs.first(where: { $0.doc.fileURL?.standardizedFileURL == std })
+            ?? SameFile.index(of: std, among: tabs.map { ($0.doc.fileURL, $0.doc.diskStamp.identity) }).map({ tabs[$0] }) {
             existing.window?.makeKeyAndOrderFront(nil)
             then?(existing)
             return existing

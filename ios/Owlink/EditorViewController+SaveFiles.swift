@@ -106,6 +106,13 @@ extension EditorViewController {
                                   message: Self.notSavedMessage(banner: saveErrorBanner.message, recoveryKept: recoveryKept),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel) { [weak self] _ in self?.afterClose = nil })
+        // The file may be writable again (space freed, a drive back): saves, then closes (astra-410).
+        // Not while another version waits for Keep Mine or Use Theirs, which holds every save.
+        if !document.externalChangePending {
+            a.addAction(UIAlertAction(title: String(localized: "Try Again"), style: .default) { [weak self] _ in
+                self?.finishClose(saveFirst: true)
+            })
+        }
         a.addAction(UIAlertAction(title: String(localized: "Close"), style: .destructive) { [weak self] _ in
             // Closing from this alert must not write the file (astra-774); the recovery copy keeps the text.
             self?.document.closeWithoutSaving = true
@@ -668,13 +675,16 @@ extension EditorViewController {
         recoveryWriter.writeNow()
         if let error, case TextDocument.OpenError.unencodable(let enc) = error {
             saveErrorBanner.show(String(localized: "\(name) isn’t saved: some characters can’t be saved as \(enc.displayName). Your text is kept here."),
-                                 actionTitle: String(localized: "Save as UTF-8")) { [weak self] in
+                                 actionTitle: String(localized: "Save as UTF-8"), action: { [weak self] in
                 self?.saveAsUTF8()
-            }
+            })
             return
         }
         let why = error.map { " " + $0.localizedDescription } ?? ""
-        saveErrorBanner.show(String(localized: "Couldn’t save \(name).\(why) Your text is kept here, unsaved."))
+        saveErrorBanner.show(String(localized: "Couldn’t save \(name).\(why) Your text is kept here, unsaved."),
+                             actionTitle: String(localized: "Try Again"), action: { [weak self] in
+            self?.saveDocument()
+        })
     }
 
     /// A background recovery-copy write failed (astra-15): say so while the text is still here.
