@@ -142,9 +142,11 @@ final class AskLifecycleTests: XCTestCase {
         let engine = IntentEngine()
         let m = model(engine)
         var routed = 0
-        m.routeSpelling = { routed += 1; return .opened }
+        var selectionOnly: [Bool] = []
+        m.routeSpelling = { routed += 1; selectionOnly.append($0); return .opened }
         m.ask("Fix the spelling mistakes.")
         XCTAssertEqual(routed, 1)
+        XCTAssertEqual(selectionOnly, [false])
         XCTAssertFalse(m.running)
         XCTAssertEqual(m.entries.map(\.role), [.user, .note])
         XCTAssertEqual(m.entries.last?.text, AskCedricModel.spellingRoutedNote)
@@ -152,8 +154,9 @@ final class AskLifecycleTests: XCTestCase {
         let count = await engine.recordedCount()
         XCTAssertEqual(count, 0)
         // A data file: nothing to step through, said so.
-        m.routeSpelling = { .notChecked }
-        m.ask("fix typos")
+        m.routeSpelling = { selectionOnly.append($0); return .notChecked }
+        m.ask("fix typos in the selection")
+        XCTAssertEqual(selectionOnly, [false, true])
         XCTAssertEqual(m.entries.last?.text, OwlSpellingIntent.notCheckedNote)
         // Not a spelling request: the model answers.
         m.ask("Explain the second line.")

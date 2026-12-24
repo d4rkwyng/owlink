@@ -62,6 +62,18 @@ public struct SpellStepper: Sendable {
                                 + Self.chunks(text, from: 0, to: a, chunkLength: chunkLength))
     }
 
+    /// A pass over `selection` only, widened to whole words (at most 256
+    /// characters on each side): nothing outside it is looked at or changed.
+    public init(text: NSString, selection: NSRange, chunkLength: Int = 16_384) {
+        let a = Self.wordStart(text, min(max(0, selection.location), text.length))
+        var e = min(max(a, NSMaxRange(selection)), text.length)
+        let end = e
+        let ws = CharacterSet.whitespacesAndNewlines
+        func inWord(_ i: Int) -> Bool { UnicodeScalar(text.character(at: i)).map { !ws.contains($0) } ?? true }
+        if e > a, inWord(e - 1) { while e < text.length, e - end < 256, inWord(e) { e += 1 } }
+        self.init(anchor: a, chunks: Self.chunks(text, from: a, to: e, chunkLength: chunkLength))
+    }
+
     /// Back to the start of the word at `offset` (at most 256 characters).
     static func wordStart(_ text: NSString, _ offset: Int) -> Int {
         var s = offset

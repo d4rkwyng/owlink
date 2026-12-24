@@ -224,6 +224,7 @@ extension DevChecks {
                 let (op, view, _) = tab.makePrintOperation(lineNumbers: true, info: info)
                 op.showsPrintPanel = false
                 op.showsProgressPanel = false
+                expect(view.layouts == 1, "the text is laid out once before the panel", "\(view.layouts)")
                 let ok = op.run()
                 expect(ok, "printing to a PDF succeeds")
                 let printed = view.textStorage?.string ?? ""

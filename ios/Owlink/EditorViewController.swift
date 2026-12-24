@@ -2670,7 +2670,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return self.autoReviewCapSize
         }
         model.onCapConfirmed = { [weak self] in self?.autoReviewAskConfirmed = true }
-        model.routeSpelling = { [weak self] in self?.routeSpellingRequest() ?? .notChecked }
+        model.routeSpelling = { [weak self] in self?.routeSpellingRequest(selectionOnly: $0) ?? .notChecked }
         #if DEBUG
         GateAI.pinIfAsked(model)
         #endif
@@ -2689,12 +2689,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     /// "Fix the typos" in Ask Cedric opens Fix Typos (offline), as on the
     /// Mac. The step-through works on the text: a sheet over it goes first.
-    private func routeSpellingRequest() -> AskCedricModel.SpellingRoute {
+    private func routeSpellingRequest(selectionOnly: Bool) -> AskCedricModel.SpellingRoute {
         guard spellingChecksThisDocument else { return .notChecked }
         if let sheet = askSheet, !sheet.isBeingDismissed {
-            sheet.dismiss(animated: true) { [weak self] in self?.startFixTypos() }
+            sheet.dismiss(animated: true) { [weak self] in self?.startFixTypos(selectionOnly: selectionOnly) }
         } else {
-            startFixTypos()
+            startFixTypos(selectionOnly: selectionOnly)
         }
         return .opened
     }

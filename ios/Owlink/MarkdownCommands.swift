@@ -81,20 +81,12 @@ extension EditorViewController {
         let previousBookmarks = bookmarks
         var marks = explicitMarks
         if marks == nil, changesText, !bookmarks.isEmpty {
-            // Last to first, as the text is changed: earlier ranges and the
-            // lines above them are still those of the original text.
-            var m = bookmarks
             if edits.count == 1, let edit = edits.first {
-                m = m.replacing(edit.range, with: edit.replacement, in: original, firstLine: lineIndex.line(containing: edit.range.location))
+                marks = bookmarks.replacing(edit.range, with: edit.replacement, in: original,
+                                            firstLine: lineIndex.line(containing: edit.range.location))
             } else {
-                let working = NSMutableString(string: original)
-                for edit in edits.reversed() {
-                    m = m.replacing(edit.range, with: edit.replacement, in: working,
-                                    firstLine: lineIndex.line(containing: edit.range.location))
-                    working.replaceCharacters(in: edit.range, with: edit.replacement)
-                }
+                marks = bookmarks.replacing(edits, in: original, lines: lineIndex)
             }
-            marks = m
         }
         // The inverse, in the new text's coordinates.
         var inverse: [(range: NSRange, replacement: String)] = []

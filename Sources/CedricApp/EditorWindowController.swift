@@ -2584,7 +2584,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let pane = PreviewPane(renderer: makeRenderer(for: doc.language))
         pane.titleLabel.stringValue = pane.renderer is CertificatePanel ? String(localized: "Certificate") : String(localized: "Preview")
         pane.bar.onAction = { [weak self] item in self?.previewBarAction(item) }
-        pane.bar.onExport = { [weak self] html in html ? self?.exportHTML() : self?.exportPDF() }
+        pane.bar.onExport = { [weak self] html in
+            guard let self, let source = self.previewExportSource() else { NSSound.beep(); return }
+            if html { self.exportHTML(source) } else { self.exportPDF(source) }
+        }
         pane.applyPalette(palette)
         previewPane = pane
         updatePreviewBar()

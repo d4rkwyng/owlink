@@ -31,10 +31,26 @@ extension EditorWindowController {
         return r.length > 0 ? ns.substring(with: r) : ns as String
     }
 
-    func exportHTML() {
-        guard doc.language == .markdown else { NSSound.beep(); return }
-        let text = textView.string, title = exportBaseName
-        let vault = PreviewController.exportVault(for: doc.fileURL?.deletingLastPathComponent())
+    /// What an export writes: Markdown, its name without the extension, and its folder.
+    typealias ExportSource = (markdown: String, name: String, folder: URL?)
+
+    /// This tab's document (the File menu); nil if it isn't Markdown.
+    var documentExportSource: ExportSource? {
+        guard doc.language == .markdown else { return nil }
+        return (textView.string, exportBaseName, doc.fileURL?.deletingLastPathComponent())
+    }
+
+    /// The document the preview shows (its Export button): after a link,
+    /// the linked one (astra-356).
+    func previewExportSource() -> ExportSource? {
+        guard let preview, let linked = preview.linked else { return preview?.isHome == false ? nil : documentExportSource }
+        guard linked.language == .markdown else { return nil }
+        return (linked.text, MarkdownExport.baseName(displayName: linked.url.lastPathComponent), linked.url.deletingLastPathComponent())
+    }
+
+    func exportHTML(_ source: ExportSource? = nil) {
+        guard let (text, title, folder) = source ?? documentExportSource else { NSSound.beep(); return }
+        let vault = PreviewController.exportVault(for: folder)
         // Rendered off the main thread (a crafted document must not hang
         // the app), then the save panel.
         MarkdownWork.run({ Self.exportPage(markdown: text, title: title, vault: vault) }) { [weak self] html in
@@ -42,7 +58,7 @@ extension EditorWindowController {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.html]
             panel.nameFieldStringValue = title + ".html"
-            if let dir = self.doc.fileURL?.deletingLastPathComponent() { panel.directoryURL = dir }
+            if let folder { panel.directoryURL = folder }
             let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
                 guard r == .OK, let url = panel.url else { return }
                 self?.writeExport(Data(html.utf8), to: url)
@@ -51,19 +67,17 @@ extension EditorWindowController {
         }
     }
 
-    func exportPDF() {
-        guard doc.language == .markdown else { NSSound.beep(); return }
+    func exportPDF(_ source: ExportSource? = nil) {
+        guard let (text, title, folder) = source ?? documentExportSource else { NSSound.beep(); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = exportBaseName + ".pdf"
-        if let dir = doc.fileURL?.deletingLastPathComponent() { panel.directoryURL = dir }
-        let text = textView.string
-        let folder = doc.fileURL?.deletingLastPathComponent()
+        panel.nameFieldStringValue = title + ".pdf"
+        if let folder { panel.directoryURL = folder }
         // Diagrams and math are drawn when the preview's Allow JavaScript is on.
         let rich = preview?.liveDocumentJavaScript ?? false
         let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
             guard r == .OK, let url = panel.url else { return }
-            MarkdownPDFExport.run(markdown: text, folder: folder, title: self?.exportBaseName ?? "", rich: rich, to: url) { error in
+            MarkdownPDFExport.run(markdown: text, folder: folder, title: title, rich: rich, to: url) { error in
                 if let error { self?.showSaveError(error, saving: url, offer: .none) }
             }
         }

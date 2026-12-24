@@ -57,9 +57,13 @@ final class PrintTextView: NSTextView {
     var source = ""
     var printFont = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
     var tabWidth = 4
-    var lineNumbers = false { didSet { if lineNumbers != oldValue { reload() } } }
+    /// Lays the text out again once it is shown, not while the view is set
+    /// up (a long file was laid out twice before the panel: astra-355).
+    var lineNumbers = false { didSet { if lineNumbers != oldValue, layouts > 0 { reload() } } }
+    private(set) var layouts = 0
 
     func reload() {
+        layouts += 1
         textStorage?.setAttributedString(PrintLayout.attributedText(source, font: printFont, tabWidth: tabWidth, lineNumbers: lineNumbers))
         fitHeight()
     }

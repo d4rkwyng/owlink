@@ -380,6 +380,27 @@ final class FixTyposTests: XCTestCase {
         s.done()
     }
 
+    /// astra-413: asked for the selection, words outside it stay as they are.
+    func testASelectionOnlyPassLeavesTheRestAlone() throws {
+        let text = "wrod one.\nwrod two wrod.\nwrod three.\n"
+        let e = editor(text)
+        e.textView.selectedRange = (text as NSString).range(of: "wrod two wrod.")
+        let s = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["wrod": ["word"]]), selectionOnly: true))
+        settle()
+        XCTAssertEqual(s.stepper.progress.total, 2)
+        s.changeAll()
+        settle()
+        XCTAssertEqual(e.textView.text, "wrod one.\nword two word.\nwrod three.\n")
+        XCTAssertTrue(s.stepper.isFinished)
+        s.done()
+        // Nothing selected: the whole text.
+        e.textView.selectedRange = NSRange(location: 0, length: 0)
+        let all = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["wrod": ["word"]]), selectionOnly: true))
+        settle()
+        XCTAssertEqual(all.stepper.progress.total, 2)
+        all.done()
+    }
+
     func testNormalDocumentCountsTheRestInIdleTurns() throws {
         let e = editor("Teh start.\n" + String(repeating: "word wrod\n", count: 4_000), fileName: "notes.txt")
         XCTAssertNil(e.writingLargeReason)

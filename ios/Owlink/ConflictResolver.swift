@@ -49,6 +49,10 @@ import CedricCore
         try NSFileVersion.removeOtherVersionsOfItem(at: url)
     }
     private let queue = DispatchQueue(label: "app.owlink.conflict", qos: .userInitiated)
+    /// Keep Both that failed part way: the versions already saved beside the
+    /// file (the version's path, the copy's name), so trying again doesn't
+    /// save them twice (astra-305).
+    private var savedBeside: [String: String] = [:]
 
     init(document: TextDocument) { self.document = document }
 
@@ -107,12 +111,20 @@ import CedricCore
         let known = Set(v.others.map { $0.url.standardizedFileURL.path })
         let currentOthers = self.currentOthers
         let removeOtherVersions = self.removeOtherVersions
+        let savedBefore = savedBeside
         /// Versions that arrived after the chooser was built: they were not copied.
         func arrived(at target: URL) -> Bool {
             currentOthers(target).contains { !known.contains($0.standardizedFileURL.path) }
         }
         queue.async {
             var savedName: String?
+            var saved = savedBefore
+            func finish(_ result: Result<String?, Failure>) {
+                DispatchQueue.main.async { [saved] in
+                    self.savedBeside = saved
+                    done(result)
+                }
+            }
             do {
                 if arrived(at: url) { throw Failure.versionsChanged }
                 for step in ConflictResolution.steps(for: choice) {
@@ -121,10 +133,8 @@ import CedricCore
                         break // done before (backUp) and after (by the editor)
                     case .saveOthersAsCopies:
                         do {
-                            for other in v.others {
-                                savedName = try Self.saveBeside(url, data: try Data(contentsOf: other.url),
-                                                                date: other.modificationDate ?? Date(), presenter: doc)
-                            }
+                            savedName = try Self.saveOthers(v.others.map { ($0.url, $0.modificationDate ?? Date()) },
+                                                            beside: url, saved: &saved, presenter: doc)
                         } catch {
                             throw Failure.copyBeside(error.localizedDescription)
                         }
@@ -158,13 +168,33 @@ import CedricCore
                         }
                     }
                 }
-                DispatchQueue.main.async { done(.success(savedName)) }
+                finish(.success(savedName))
             } catch let f as Failure {
-                DispatchQueue.main.async { done(.failure(f)) }
+                finish(.failure(f))
             } catch {
-                DispatchQueue.main.async { done(.failure(.resolve(error.localizedDescription))) }
+                finish(.failure(.resolve(error.localizedDescription)))
             }
         }
+    }
+
+    /// Saves each version beside the file, but not one `saved` says was
+    /// saved before while that copy is still there with the same bytes.
+    /// The last one's name.
+    nonisolated static func saveOthers(_ others: [(url: URL, date: Date)], beside url: URL, saved: inout [String: String],
+                                       presenter: NSFilePresenter) throws -> String? {
+        var last: String?
+        for other in others {
+            let data = try Data(contentsOf: other.url)
+            let key = other.url.standardizedFileURL.path
+            if let name = saved[key], (try? Data(contentsOf: url.deletingLastPathComponent().appendingPathComponent(name))) == data {
+                last = name
+                continue
+            }
+            let name = try saveBeside(url, data: data, date: other.date, presenter: presenter)
+            saved[key] = name
+            last = name
+        }
+        return last
     }
 
     /// Writes `data` as "<name> (conflict <date>).<ext>" in the file's folder.

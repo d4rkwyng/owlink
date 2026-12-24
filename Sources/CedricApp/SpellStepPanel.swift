@@ -43,10 +43,12 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     var current: SpellStepItem? { stepper.current }
 
-    init(tab: EditorWindowController) {
+    init(tab: EditorWindowController, selectionOnly: Bool = false) {
         self.tab = tab
         let tv = tab.textView
-        stepper = SpellStepper(text: tv.string as NSString, caret: tv.selectedRange().location)
+        let selection = tv.selectedRange()
+        stepper = selectionOnly && selection.length > 0 ? SpellStepper(text: tv.string as NSString, selection: selection)
+            : SpellStepper(text: tv.string as NSString, caret: selection.location)
         panel = SpellStepPanel(contentRect: NSRect(x: 0, y: 0, width: 330, height: 236),
                                styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
         super.init()
@@ -423,14 +425,16 @@ extension EditorWindowController {
     }
 
     /// Edit › Spelling and Grammar › Fix Typos…: starts (or brings back) the step-through.
-    func startSpellStep() {
+    /// `selectionOnly`: just the selected text, if there is any (astra-413).
+    func startSpellStep(selectionOnly: Bool = false) {
         // Data files (JSON, CSV…) aren't spell checked: nothing to step through.
         guard spellingChecksThisDocument else { NSSound.beep(); return }
+        if selectionOnly, textView.selectedRange().length > 0 { spellStep?.done(nil) }
         if let s = spellStep, s.panel.parent != nil {
             s.panel.makeKeyAndOrderFront(nil)
             return
         }
-        let s = SpellStepController(tab: self)
+        let s = SpellStepController(tab: self, selectionOnly: selectionOnly)
         spellStep = s
         s.onClose = { [weak self, weak s] in
             if let self, self.spellStep === s { self.spellStep = nil }

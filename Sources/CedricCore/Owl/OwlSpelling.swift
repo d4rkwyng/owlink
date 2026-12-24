@@ -55,6 +55,11 @@ public enum OwlSpellingIntent {
         return request.firstMatch(in: q, range: r) != nil
     }
 
+    /// The request names the selection: only that is checked, when there is one.
+    public static func isAboutTheSelection(_ question: String) -> Bool {
+        question.range(of: #"\bselection\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// What the chat says when the request opened Fix Typos.
     public static let routedNote = String(localized: "Opened Fix Typos. It checks spelling on this Mac with the system spell checker; nothing is sent anywhere, and each change is yours to make.")
     /// …and when the document isn't spell checked (data files).

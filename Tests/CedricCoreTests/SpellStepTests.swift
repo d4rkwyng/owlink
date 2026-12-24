@@ -37,6 +37,22 @@ import Testing
         #expect(s.visited == 3)
     }
 
+    /// astra-413: a pass over a selection, widened to whole words.
+    @Test func aSelectionPassScansOnlyTheSelection() {
+        let text = "tpyo one tpyo two tpyo three" as NSString
+        let sel = NSRange(location: 11, length: 9) // "yo two tp"
+        var s = SpellStepper(text: text, selection: sel, chunkLength: 16)
+        #expect(s.anchor == 9)
+        #expect(s.unscanned.reduce(0) { $0 + $1.length } == ("tpyo two tpyo" as NSString).length)
+        scanAll(&s, text, ["tpyo"])
+        s.advance()
+        let edits = s.changeAll(to: "typo")
+        let out = NSMutableString(string: text)
+        apply(edits, to: out)
+        #expect(out as String == "tpyo one typo two typo three")
+        #expect(s.isFinished)
+    }
+
     @Test func chunksCoverTheTextAtWordBoundaries() {
         let text = String(repeating: "alpha beta gamma\n", count: 40) as NSString
         let chunks = SpellStepper.chunks(text, from: 0, to: text.length, chunkLength: 100)

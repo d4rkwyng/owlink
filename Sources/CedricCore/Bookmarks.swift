@@ -158,6 +158,36 @@ public struct Bookmarks: Equatable, Sendable {
         return Bookmarks(r.lines.filter { $0 < limit })
     }
 
+    /// Bookmarks after `edits` (in order, not overlapping, all ranges in
+    /// `text`, whose lines `index` has) are made at once: as `replacing` for
+    /// each, last to first. An edit that takes no newline away and is inside
+    /// its line needs only counting, not a read of the line: with one long
+    /// line every match read all of it again (astra-378).
+    public func replacing(_ edits: [(range: NSRange, replacement: String)], in text: NSString, lines index: LineIndex) -> Bookmarks {
+        guard !lines.isEmpty else { return self }
+        var m = self
+        // `text` with the edits so far, made when an edit has to read it.
+        var working: NSMutableString?
+        var made = edits.count
+        for k in edits.indices.reversed() {
+            let e = edits[k]
+            let first = index.line(containing: e.range.location)
+            let inserted = e.replacement.utf16.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+            if index.line(containing: NSMaxRange(e.range)) == first, inserted == 0 || index.starts[first] < e.range.location {
+                m.adjust(firstLine: first, removed: 0, inserted: inserted, wholeLines: false)
+                continue
+            }
+            let now = working ?? NSMutableString(string: text)
+            working = now
+            while made > k + 1 {
+                made -= 1
+                now.replaceCharacters(in: edits[made].range, with: edits[made].replacement)
+            }
+            m = m.replacing(e.range, with: e.replacement, in: now, firstLine: first)
+        }
+        return m
+    }
+
     static func splitLines(_ s: String, _ endsLine: Bool) -> [Substring] {
         if endsLine, s.isEmpty { return [] }
         var parts = s.split(separator: "\n", omittingEmptySubsequences: false)

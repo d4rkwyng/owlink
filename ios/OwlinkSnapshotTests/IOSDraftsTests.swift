@@ -298,6 +298,37 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertEqual(r.asked, 1, "the chooser was raised again", file: file, line: line)
     }
 
+    /// astra-305: Keep Both saved one version beside the file, failed on the
+    /// next and was tried again: the first was saved a second time.
+    func testRetryingKeepBothDoesNotSaveAVersionTwice() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("owl-305-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        cleanup.append { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("notes.txt")
+        try Data("mine\n".utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        let versions = folder.appendingPathComponent("versions")
+        try FileManager.default.createDirectory(at: versions, withIntermediateDirectories: true)
+        let first = versions.appendingPathComponent("1"), second = versions.appendingPathComponent("2")
+        try Data("first\n".utf8).write(to: first)
+        let others = [(url: first, date: Date(timeIntervalSince1970: 1_000)), (url: second, date: Date(timeIntervalSince1970: 1_000))]
+        var saved: [String: String] = [:]
+        XCTAssertThrowsError(try ConflictResolver.saveOthers(others, beside: url, saved: &saved, presenter: doc), "the second can't be read")
+        try Data("second\n".utf8).write(to: second)
+        let name = try ConflictResolver.saveOthers(others, beside: url, saved: &saved, presenter: doc)
+        func copies() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+                .filter { $0.lastPathComponent.contains("conflict") }.map { try String(contentsOf: $0, encoding: .utf8) }.sorted()
+        }
+        XCTAssertEqual(try copies(), ["first\n", "second\n"])
+        XCTAssertEqual(name, saved[second.path])
+
+        // A copy changed or deleted since is not that version any more: it is saved again.
+        try Data("edited\n".utf8).write(to: folder.appendingPathComponent(try XCTUnwrap(saved[first.path])))
+        _ = try ConflictResolver.saveOthers(others, beside: url, saved: &saved, presenter: doc)
+        XCTAssertEqual(try copies(), ["edited\n", "first\n", "second\n"])
+    }
+
     /// FIX route 1: after the chooser, the file grows past the copy cap; Keep Mine must not overwrite it uncopied.
     func testKeepMineAbortsWhenTheFileGrewPastTheCopyCap() throws {
         assertAborted(try keepMineWithNoCopy(.grewPastTheCap))

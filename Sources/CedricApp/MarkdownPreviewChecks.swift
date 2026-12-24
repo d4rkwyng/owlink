@@ -926,11 +926,18 @@ extension DevChecks {
                        "JS \(tab.previewAllowsJavaScript) Network \(tab.previewAllowsNetwork)")
                 expect(p()?.webView.configuration.defaultWebpagePreferences.allowsContentJavaScript == false,
                        "the linked document's page runs with JavaScript off")
+                // astra-356: the preview's Export writes the page it shows.
+                let linked = tab.previewExportSource()
+                expect(linked?.name == "other" && linked?.markdown.contains("Part") == true && linked?.markdown != tab.text
+                       && linked?.folder?.lastPathComponent == "anchors",
+                       "the preview's Export takes the linked document", "\(linked?.name ?? "-") \(linked?.markdown.prefix(40) ?? "-")")
                 // The live document reloads from disk while the preview is
                 // away from it: Back must not turn JavaScript/Network on
                 // again for the new content.
                 tab.reloadFromDisk()
                 tab.previewBarAction(.back)
+                expect(tab.previewExportSource()?.markdown == tab.text && tab.previewExportSource()?.name == tab.exportBaseName,
+                       "and back on the live document, that one", tab.previewExportSource()?.name ?? "-")
                 expect(p()?.isHome == true && tab.previewAllowsJavaScript == false && tab.previewAllowsNetwork == false,
                        "after a reload from disk while navigated away, Back keeps JavaScript and Network off",
                        "JS \(tab.previewAllowsJavaScript) Network \(tab.previewAllowsNetwork)")
