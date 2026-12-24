@@ -68,6 +68,11 @@ Merged since the last release; ships in the next update.
 - **Recovery (iPhone and iPad):** Checking for unsaved text at launch no longer holds up the app when the file is large.
 - **Ask Cedric:** After a file is reloaded, your next question no longer sends the earlier answers about the old text.
 - **`cedric -` (Mac):** When more than 64 MB comes in, it says so and where the text is. Before, nothing opened and nothing was said.
+- **Hints from an AI:** When the AI doesn’t answer or its server reports an error, Cedric says the check failed. Before, it said there were no suggestions.
+- **Hints in Chinese and Japanese files:** The 8 KB sent for a hint is the text around what you’re looking at. Before, a file of a few thousand characters was sent from its top.
+- **Ask AI Now (Mac):** The answer is shown during Quiet for 1 Hour too.
+- **Your own AI server:** Its address comes back when you choose another engine and then the server again. Before, it was replaced by localhost.
+- **Ask Cedric:** A private key with no END line is still masked, but no longer takes the rest of the document and your question with it.
 
 ## [0.7.5] - 2026-12-23
 

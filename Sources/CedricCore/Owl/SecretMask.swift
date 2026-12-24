@@ -104,17 +104,46 @@ public enum SecretMask {
     public static func containsSecret(_ text: String) -> Bool { firstMatch(in: text) != nil }
 
     /// What is masked for `m`: a private key goes from its BEGIN line to
-    /// its END line (to the end of the text when the END isn't in it: the
-    /// key's body must not go out either); anything else is `m.range`.
+    /// its END line (past every line that can be the key's body when the END
+    /// isn't in it: the body must not go out either); anything else is `m.range`.
     static func maskRange(_ m: Match, in ns: NSString) -> NSRange {
         guard m.kind == privateKeyKind else { return m.range }
         let from = NSMaxRange(m.range)
         let rest = NSRange(location: from, length: ns.length - from)
         let end = ns.range(of: "-----END ", options: [], range: rest)
-        guard end.location != NSNotFound else { return NSRange(location: m.range.location, length: ns.length - m.range.location) }
+        guard end.location != NSNotFound else {
+            return NSRange(location: m.range.location, length: openKeyEnd(ns, from: from) - m.range.location)
+        }
         let close = ns.range(of: "-----", options: [], range: NSRange(location: NSMaxRange(end), length: ns.length - NSMaxRange(end)))
         let stop = close.location == NSNotFound ? ns.length : NSMaxRange(close)
         return NSRange(location: m.range.location, length: stop - m.range.location)
+    }
+
+    /// Where a private key without an END line stops: at the first line that can't be part of one. Masking to the
+    /// end of the text took the rest of the document along, and the question asked about it (astra-848).
+    private static func openKeyEnd(_ ns: NSString, from: Int) -> Int {
+        // The rest of the BEGIN line is always the key's: a key in a string has its lines there, after \n.
+        var line = NSRange(), stop = 0, next = 0
+        ns.getLineStart(nil, end: &next, contentsEnd: &stop, for: NSRange(location: from, length: 0))
+        while next < ns.length {
+            line.location = next
+            var contents = 0
+            ns.getLineStart(nil, end: &next, contentsEnd: &contents, for: NSRange(location: line.location, length: 0))
+            line.length = contents - line.location
+            let text = ns.substring(with: line)
+            if text.allSatisfy(\.isWhitespace) { continue }   // the key's only when more of it follows
+            guard canBeKeyBody(text) else { return stop }
+            stop = contents
+        }
+        return ns.length
+    }
+
+    /// A run of base64, one of the header lines an encrypted key has, one unbroken word (a key's short last line),
+    /// whatever is in front of it (a quote mark, a comment sign, a line number), or base64 broken up by spaces.
+    private static func canBeKeyBody(_ line: String) -> Bool {
+        line.range(of: "[A-Za-z0-9+/=]{16,}|Proc-Type:|DEK-Info:", options: .regularExpression) != nil
+            || line.range(of: "^[\\s>#/*;|\"'`+-]*([0-9]+\\s*[:|]?\\s+)?[\"'`]?[A-Za-z0-9+/=]+(\\\\[nr]|[\\s\"'`,;+\\\\])*$", options: .regularExpression) != nil
+            || line.range(of: "^(?=.*([0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/=\\s]+$", options: .regularExpression) != nil
     }
 
     // MARK: One-shot mask

@@ -29,6 +29,8 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public var backend: Backend
     /// The OpenAI-compatible root, ending in `/v1`.
     public var baseURL: URL
+    /// The address typed for Custom, kept while another engine is chosen (nil: none was).
+    public private(set) var customURL: URL?
     /// The model id as `/v1/models` lists it; nil = auto-pick a small Qwen.
     public var model: String?
     /// Minimum seconds between two requests for the same document.
@@ -192,7 +194,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case enabled, backend, baseURL, model, minInterval, pauseDelay, timeout, minIdle, automaticChecks, loadModelAtLaunch
+        case enabled, backend, baseURL, model, minInterval, pauseDelay, timeout, minIdle, automaticChecks, loadModelAtLaunch, customURL
     }
 
     /// Settings saved before `minIdle` or `automaticChecks` existed still
@@ -202,6 +204,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         enabled = try c.decode(Bool.self, forKey: .enabled)
         backend = try c.decode(Backend.self, forKey: .backend)
         baseURL = try c.decode(URL.self, forKey: .baseURL)
+        customURL = try? c.decodeIfPresent(URL.self, forKey: .customURL)
         model = try c.decodeIfPresent(String.self, forKey: .model)
         minInterval = try c.decode(TimeInterval.self, forKey: .minInterval)
         pauseDelay = try c.decode(TimeInterval.self, forKey: .pauseDelay)
@@ -462,12 +465,13 @@ extension LocalAISettings {
     public static let intervalChoices: [TimeInterval] = [30, 60, 90, 120, 300]
 
     /// Picks an endpoint preset. LM Studio and Ollama set their localhost
-    /// URL; Custom keeps the current URL for the user to edit. A different
-    /// server means a different model list, so the model goes back to auto.
+    /// URL; Custom brings back the address it had, or keeps the current URL for
+    /// the user to edit when it never had one. A different server means a different model list, so the model goes back to auto.
     public mutating func selectBackend(_ b: Backend) {
         guard b != backend else { return }
+        if backend == .custom { customURL = baseURL }
         backend = b
-        if b != .custom { baseURL = b.defaultBaseURL }
+        if b != .custom { baseURL = b.defaultBaseURL } else if let customURL { baseURL = customURL }
         model = nil
         if b.usesServer { automaticChecks = false }
     }
@@ -548,7 +552,9 @@ extension LocalAISettings {
         var next = self
         next.enabled = draft.enabled
         if draft.backend != next.backend { next.selectBackend(draft.backend) }
-        if draft.backend == .custom, let url = Self.parseEndpoint(draft.addressText), url != next.baseURL {
+        // While another engine was chosen the field showed that engine's address: left as it was, it isn't Custom's.
+        let untouched = backend != .custom && draft.addressText == baseURL.absoluteString
+        if draft.backend == .custom, !untouched, let url = Self.parseEndpoint(draft.addressText), url != next.baseURL {
             next.baseURL = url
         }
         next.model = draft.model

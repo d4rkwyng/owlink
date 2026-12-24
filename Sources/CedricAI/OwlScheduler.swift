@@ -90,6 +90,8 @@ public actor OwlScheduler {
     public enum Outcome: Sendable, Equatable {
         case delivered(count: Int)
         case timedOut
+        /// The engine or its server didn't answer, or answered with an error (astra-819).
+        case failed
         case cancelled
         case stale
     }
@@ -436,36 +438,54 @@ public actor OwlScheduler {
     func debugStartAsIfTimerFired(_ id: UUID) { start(id) }
     #endif
 
-    /// nil = timed out or cancelled.
+    /// What came of one request.
+    enum Answer: Sendable, Equatable {
+        case hints([OwlHint])
+        case failed
+        /// Timed out or cancelled.
+        case noAnswer
+    }
+
+    /// One check. A request a gate stopped before it was sent (`cancelled`) found nothing; it didn't fail.
+    static func ask(_ provider: any OwlHintProvider, _ context: OwlContext) async -> Answer {
+        do { return .hints(try await provider.checkedHints(for: context)) } catch {
+            switch error {
+            case LocalAIError.cancelled, is CancellationError: return .hints([])
+            case LocalAIError.timedOut: return .noAnswer
+            default: return .failed
+            }
+        }
+    }
+
     static func race(provider: any OwlHintProvider, context: OwlContext,
-                     clock: any OwlClock, timeout: TimeInterval) async -> [OwlHint]? {
-        await withTaskGroup(of: [OwlHint]?.self) { group in
-            group.addTask { await provider.hints(for: context) }
+                     clock: any OwlClock, timeout: TimeInterval) async -> Answer {
+        await withTaskGroup(of: Answer.self) { group in
+            group.addTask { await ask(provider, context) }
             group.addTask {
                 try? await clock.sleep(seconds: timeout)
-                return nil
+                return .noAnswer
             }
-            let first = await group.next() ?? nil
+            let first = await group.next() ?? .noAnswer
             group.cancelAll()
             return first
         }
     }
 
-    private func finish(_ context: OwlContext, _ result: [OwlHint]?) async {
+    private func finish(_ context: OwlContext, _ result: Answer) async {
         let id = context.documentID
         guard var doc = docs[id] else { onOutcome?(id, .cancelled); return }   // closed meanwhile
         let current = doc.context.editGeneration == context.editGeneration
         if current { doc.inflight = nil; docs[id] = doc }
         let outcome: Outcome
-        if Task.isCancelled || (!current && result == nil) {
+        if Task.isCancelled || (!current && result == .noAnswer) {
             outcome = .cancelled
         } else if !current {
             outcome = .stale
-        } else if let hints = result {
+        } else if case .hints(let hints) = result {
             outcome = .delivered(count: hints.count)
             await deliver(context, hints)
         } else {
-            outcome = .timedOut
+            outcome = result == .failed ? .failed : .timedOut
         }
         onOutcome?(id, outcome)
     }

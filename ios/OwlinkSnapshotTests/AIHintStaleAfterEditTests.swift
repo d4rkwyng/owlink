@@ -118,4 +118,25 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         XCTAssertEqual(owl.hints.first?.hint.id, "ai-late")
         owl.cancel()
     }
+
+    private struct FailingProvider: OwlHintProvider {
+        var name: String { "local:test" }
+        func hints(for context: OwlContext) async -> [OwlHint] { [] }
+        func checkedHints(for context: OwlContext) async throws -> [OwlHint] { throw LocalAIError.http(500) }
+    }
+
+    /// FIX (astra-819): a server that failed was reported as "Cedric found nothing to point out."
+    func testAFailedCheckSaysSo() async {
+        for quiet in [false, true] {
+            let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+            let text = Text(base())
+            let owl = owl(d)
+            let notes = NoteLog(); owl.onNote = { notes.add($0) }
+            owl.providerOverride = { _ in FailingProvider() }
+            owl.askAI({ self.snapshot(text) }, quiet: quiet)
+            if !quiet { await wait("a note", { !notes.all.isEmpty }) } else { try? await Task.sleep(nanoseconds: 300_000_000) }
+            XCTAssertEqual(notes.all, quiet ? [] : ["Cedric couldn’t finish the check: the AI didn’t answer."])
+            owl.cancel()
+        }
+    }
 }

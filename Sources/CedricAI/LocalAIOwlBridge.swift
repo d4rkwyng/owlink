@@ -284,6 +284,7 @@ public final class LocalAIOwlBridge {
         switch outcome {
         case .delivered(let n): result = n == 0 ? "no suggestions" : n == 1 ? "1 suggestion" : "\(n) suggestions"
         case .timedOut: result = "timed out"
+        case .failed: result = "the check failed"
         case .cancelled, .stale: result = "interrupted by an edit"
         }
         return "Last checked \(ago) ago · \(engine) · \(result)"
@@ -448,6 +449,9 @@ public final class LocalAIOwlBridge {
     /// Documents with an asked-for check started and not yet finished
     /// (set at once by `checkNow`, before the scheduler's onStart arrives).
     private var asked: Set<UUID> = []
+
+    /// The hints being delivered (`onHints`) answer a check the user asked for.
+    public func isAsked(_ id: UUID) -> Bool { asked.contains(id) }
 
     /// The AI can be asked right now (on, not paused).
     public var canCheckNow: Bool { scheduler != nil && !paused }

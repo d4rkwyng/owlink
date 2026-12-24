@@ -125,6 +125,8 @@ public struct BuiltInHintProvider: OwlHintProvider, OwlAutomaticGate, OwlPreload
         (try? await requestHints(for: context).hints) ?? []
     }
 
+    public func checkedHints(for context: OwlContext) async throws -> [OwlHint] { try await requestHints(for: context).hints }
+
     public func request(for context: OwlContext) -> (request: GenerationRequest, text: String) {
         let text = HintPrompt.capped(context.text)
         let messages = OwlPrompts.messages(for: .codeHints, context: context, text: text, model: model.promptModelName)

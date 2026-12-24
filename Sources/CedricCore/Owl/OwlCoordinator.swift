@@ -319,9 +319,10 @@ public final class OwlCoordinator {
     /// quiet, not shown/snoozed/never — then the first is marked shown and
     /// returned. `length`/`generation` describe the document now. Nil when
     /// the source is Rules or nothing is left.
-    public func accept(_ hints: [OwlHint], context: OwlContext, length: Int, generation: Int) -> OwlHint? {
+    /// `userAsked`: the answer to Ask AI Now, which Quiet doesn't hold back (it was sent in spite of it).
+    public func accept(_ hints: [OwlHint], context: OwlContext, length: Int, generation: Int, userAsked: Bool = false) -> OwlHint? {
         let ok = hints.filter { Self.matchesDocument($0, context: context, length: length, generation: generation) }
-        guard !isQuiet, let hint = ok.first(where: { isEligible($0, documentID: context.documentID) }) else { return nil }
+        guard userAsked || !isQuiet, let hint = ok.first(where: { isEligible($0, documentID: context.documentID) }) else { return nil }
         markShown(hint, documentID: context.documentID, context: context)
         return hint
     }
@@ -331,10 +332,10 @@ public final class OwlCoordinator {
     /// live one) every hint is dropped, a rangeless one too (astra-694): `matchesDocument` only tests
     /// the generation for a hint with a range. A scroll (same generation) drops nothing. Rules hints
     /// through `accept` keep their own rule: a rangeless one always matches.
-    public func acceptAI(_ hints: [OwlHint], context: OwlContext, length: Int, generation: Int) -> OwlHint? {
+    public func acceptAI(_ hints: [OwlHint], context: OwlContext, length: Int, generation: Int, userAsked: Bool = false) -> OwlHint? {
         guard source == .rulesAndAI, registry.hasAIProvider else { return nil }
         guard generation == context.editGeneration else { return nil }
-        return accept(hints, context: context, length: length, generation: generation)
+        return accept(hints, context: context, length: length, generation: generation, userAsked: userAsked)
     }
 
     /// The hint's range, converted to the document (`location + textStart`).

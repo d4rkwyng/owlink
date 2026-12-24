@@ -50,4 +50,10 @@ public struct OwlContext: Sendable {
 public protocol OwlHintProvider: Sendable {
     var name: String { get }
     func hints(for context: OwlContext) async -> [OwlHint]
+    /// The same, but a check that failed throws, so it isn't taken for one that found nothing.
+    func checkedHints(for context: OwlContext) async throws -> [OwlHint]
+}
+
+extension OwlHintProvider {
+    public func checkedHints(for context: OwlContext) async throws -> [OwlHint] { await hints(for: context) }
 }

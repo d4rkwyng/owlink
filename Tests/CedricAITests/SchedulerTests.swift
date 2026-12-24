@@ -199,7 +199,7 @@ import CedricCore
     @Test func raceOnSystemClockTimesOut() async {
         let p = FakeProvider(hang: true)
         let r = await OwlScheduler.race(provider: p, context: context(), clock: SystemClock(), timeout: 0.05)
-        #expect(r == nil)
+        #expect(r == .noAnswer)
         #expect(p.cancellations == 1)
     }
 
@@ -211,7 +211,7 @@ import CedricCore
         let p = FakeProvider(hang: true)
         let clock = FakeClock()
         let done = Box(false)
-        let race = Task { () -> [OwlHint]? in
+        let race = Task { () -> OwlScheduler.Answer in
             let r = await OwlScheduler.race(provider: p, context: context(), clock: clock, timeout: 0.5)
             done.mutate { $0 = true }
             return r
@@ -221,7 +221,7 @@ import CedricCore
         try? await Task.sleep(nanoseconds: 30_000_000)
         #expect(!done.value && p.cancellations == 0)
         clock.advance(0.25)
-        #expect(await race.value == nil)
+        #expect(await race.value == .noAnswer)
         #expect(p.cancellations == 1)
     }
 }

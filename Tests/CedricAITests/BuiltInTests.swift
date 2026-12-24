@@ -691,7 +691,7 @@ final class FakeRuntime: BuiltInRuntime, @unchecked Sendable {
         let result = Task { await BuiltInLoad.userAsked { await OwlScheduler.race(provider: provider, context: context(), clock: clock, timeout: 20) } }
         #expect(await eventually { rt.requests.value.count == 1 && clock.pendingSleepers == 1 })
         clock.advance(21)
-        #expect(await result.value == nil)
+        #expect(await result.value == .noAnswer)
     }
 
     @Test func unknownOrMissingModelGivesNoProvider() async throws {

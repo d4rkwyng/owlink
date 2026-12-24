@@ -82,6 +82,8 @@ public struct AppleFoundationModelsProvider: OwlHintProvider {
         (try? await requestHints(for: context).hints) ?? []
     }
 
+    public func checkedHints(for context: OwlContext) async throws -> [OwlHint] { try await requestHints(for: context).hints }
+
     /// The throwing variant with the raw JSON and the latency, for the live check.
     public func requestHints(for context: OwlContext) async throws -> (hints: [OwlHint], raw: String, seconds: TimeInterval) {
         guard HintPrompt.hasEnoughText(context.text) else { return ([], "", 0) }

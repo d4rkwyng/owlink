@@ -100,4 +100,31 @@ import Testing
         shown += filter.finish()
         #expect(shown == "Hello world, this is fine.\nBye")
     }
+
+    /// FIX (astra-848): with no END line the mask ran to the end of the text, over the rest of the document and the question.
+    @Test func aKeyWithoutItsEndLineTakesOnlyItsOwnLines() {
+        let ask = "\(Self.pemBegin)\n\(Self.pemBody)\n\(Self.pemBody)\nab==\n\nThe rest of the notes.\n```\n\nQuestion: is this safe?"
+        #expect(SecretMask.mask(ask).text == "[secret-1]\n\nThe rest of the notes.\n```\n\nQuestion: is this safe?")
+        // Two of them, each on its own.
+        let two = "a b.\n\(Self.pemBegin)\n\(Self.pemBody)\nc d.\n\(Self.pemBegin)\nMIIEother0123456789abc\ne f."
+        #expect(SecretMask.mask(two).text == "a b.\n[secret-1]\nc d.\n[secret-2]\ne f.")
+    }
+
+    /// GUARD: no part of the body goes out, however the key is written down.
+    @Test func noLineOfACutKeyIsLeft() {
+        let lines = ["MIIEowIBAAKCAQEAfakefakefakefakefake", "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4", "Qx7+Zk/9=="]
+        let forms: [(String) -> String] = [{ $0 }, { "    " + $0 }, { "> " + $0 }, { "# " + $0 }, { "// " + $0 }, { "\"" + $0 + "\\n\" +" },
+                                           { "12 | " + $0 }, { "7: " + $0 }, { $0 + "\r" }, { $0 + "  " }, { "+" + $0 }]
+        for form in forms {
+            let text = "Notes.\n" + form(Self.pemBegin) + "\n" + lines.map(form).joined(separator: "\n") + "\nThat was the key.\n"
+            let masked = SecretMask.mask(text).text
+            for l in lines { #expect(!masked.contains(l), "\(masked)") }
+            #expect(masked.hasPrefix("Notes.") && masked.hasSuffix("[secret-1]" + (form("") == "\r" ? "\r" : "") + "\nThat was the key.\n"), "\(masked)")
+        }
+        let header = "\(Self.pemBegin)\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123ABCD\n\n\(Self.pemBody)\nQx7+Zk/9==\n"
+        #expect(SecretMask.mask(header).text == "[secret-1]")
+        let oneLine = "key = \"\(Self.pemBegin)\\n\(Self.pemBody)\\n\"\nnext line here."
+        #expect(SecretMask.mask(oneLine).text == "key = \"[secret-1]\nnext line here.")
+        #expect(SecretMask.mask("\(Self.pemBegin)\nMIIE owIB AAKC AQEA\nThat was it.").text == "[secret-1]\nThat was it.")
+    }
 }

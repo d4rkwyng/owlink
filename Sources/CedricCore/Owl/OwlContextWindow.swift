@@ -28,10 +28,16 @@ public struct OwlContextWindow: Sendable {
     public let isWholeDocument: Bool
 
     public init(text full: NSString, visible: NSRange, selection: NSRange?, fileName: String?, language: String,
-                documentID: UUID, editGeneration: Int, cap: Int = OwlContextWindow.byteCap, margin: Int = OwlContextWindow.marginLines) {
+                documentID: UUID, editGeneration: Int, cap: Int = OwlContextWindow.byteCap, margin: Int = OwlContextWindow.marginLines,
+                maxUTF8: Int? = nil) {
         let length = full.length
         var range: NSRange
-        if length <= cap {
+        // `maxUTF8`: what is sent to an AI is limited in bytes. Cut to it here, around the visible text; a cut made
+        // later kept the start of the window, which in a Japanese file can be far from what is on screen (astra-467).
+        func fits(_ start: Int, _ end: Int) -> Bool {
+            end - start <= cap && maxUTF8.map { Self.utf8Length(full, start, end) <= $0 } ?? true
+        }
+        if fits(0, length) {
             range = NSRange(location: 0, length: length)
         } else {
             let vis = NSIntersectionRange(visible, NSRange(location: 0, length: length))
@@ -42,9 +48,13 @@ public struct OwlContextWindow: Sendable {
                 if end < length { end = NSMaxRange(full.lineRange(for: NSRange(location: end, length: 0))) }
             }
             // Over the cap: drop margin lines from the larger side.
-            while end - start > cap {
+            while !fits(start, end) {
                 let top = vis.location - start, bottom = end - NSMaxRange(vis)
-                if top <= 0 && bottom <= 0 { end = start + cap; break }
+                if top <= 0 && bottom <= 0 {
+                    end = min(end, start + cap)
+                    if let maxUTF8 { end = Self.end(full, from: start, to: end, maxUTF8: maxUTF8) }
+                    break
+                }
                 if top >= bottom {
                     start = min(NSMaxRange(full.lineRange(for: NSRange(location: start, length: 0))), vis.location)
                 } else {
@@ -68,6 +78,34 @@ public struct OwlContextWindow: Sendable {
         context = OwlContext(fileName: fileName, language: language, text: full.substring(with: range), textStart: range.location,
                              visibleRange: local(visible), selection: selection.map(local),
                              documentID: documentID, editGeneration: editGeneration, isWholeDocument: isWholeDocument)
+    }
+
+    private static func utf8Units(_ u: unichar) -> Int {
+        // Half of a surrogate pair is half of its four bytes.
+        u < 0x80 ? 1 : u < 0x800 || (0xD800...0xDFFF).contains(u) ? 2 : 3
+    }
+
+    private static func units(_ text: NSString, _ start: Int, _ end: Int) -> [unichar] {
+        var out = [unichar](repeating: 0, count: max(0, end - start))
+        if end > start { text.getCharacters(&out, range: NSRange(location: start, length: end - start)) }
+        return out
+    }
+
+    static func utf8Length(_ text: NSString, _ start: Int, _ end: Int) -> Int {
+        units(text, start, end).reduce(0) { $0 + utf8Units($1) }
+    }
+
+    /// The last end up to `end` with at most `maxUTF8` bytes from `start`, between whole characters.
+    private static func end(_ text: NSString, from start: Int, to end: Int, maxUTF8: Int) -> Int {
+        var at = start, bytes = 0
+        for u in units(text, start, end) {
+            bytes += utf8Units(u)
+            if bytes > maxUTF8 { break }
+            at += 1
+        }
+        guard at < text.length else { return at }
+        let whole = text.rangeOfComposedCharacterSequence(at: at).location
+        return whole > start ? whole : at
     }
 }
 
