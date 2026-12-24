@@ -33,8 +33,11 @@ fi
 #   Scripts/test.sh                 stages 1-2 (macOS build and suite); its own changes are not iOS changes
 #   Scripts/appcast-notes-check.sh  stage 3 release-script check
 #   Scripts/release-candidate.sh    stage 3 release-script self-test
+#   Scripts/mac-jobs-needed.sh, bundle-app.sh, sign-adhoc.sh, owl-check-bundle.sh
+#                                   stage 4b, the macOS release build
 #   Scripts/verify-stamp.sh         writes the stamp; the astra-470 cases above pin it as not-needed
-VERIFY_SH_EXEMPT=("Scripts/test.sh" "Scripts/appcast-notes-check.sh" "Scripts/release-candidate.sh" "Scripts/verify-stamp.sh")
+VERIFY_SH_EXEMPT=("Scripts/test.sh" "Scripts/appcast-notes-check.sh" "Scripts/release-candidate.sh" "Scripts/verify-stamp.sh"
+    "Scripts/mac-jobs-needed.sh" "Scripts/bundle-app.sh" "Scripts/sign-adhoc.sh" "Scripts/owl-check-bundle.sh")
 vsh="${VERIFY_SH_UNDER_TEST:-$here/verify.sh}"
 if [ ! -f "$vsh" ]; then echo "FAIL verify.sh not found: $vsh"; drift=1
 else
