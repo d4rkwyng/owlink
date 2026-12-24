@@ -39,6 +39,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
     var isHome: Bool { if case .home = history[historyIndex] { return true }; return false }
     var canGoBack: Bool { historyIndex > 0 }
     var canGoForward: Bool { historyIndex + 1 < history.count }
+    /// The linked document shown, as it was read; nil on the live one.
+    private(set) var linked: (text: String, language: Language, url: URL)?
     var navigationTitle: String {
         switch history[historyIndex] {
         case .home: return String(localized: "Preview")
@@ -314,6 +316,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         pendingBody = nil
         loadingShell = false
         pendingAnchor = nil
+        linked = nil
         switch history[historyIndex] {
         case .home:
             if let home { show(text: home.0, language: home.1, palette: home.2, baseURL: home.3) }
@@ -330,6 +333,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             // so the folder's prefix checks against the root still hold):
             // the page's relative loads come from where the file really is.
             let language = LanguageDetector.language(forFileName: target.lastPathComponent) ?? .markdown
+            linked = (text, language, target)
             // Scrolled to after the page has loaded (didFinish), also on Back/Forward.
             pendingAnchor = fragment
             if let hook = Self.afterLinkedReadForChecks { Self.afterLinkedReadForChecks = nil; hook() }

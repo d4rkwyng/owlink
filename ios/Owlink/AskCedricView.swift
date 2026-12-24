@@ -84,7 +84,8 @@ final class AskCedricModel: ObservableObject {
     /// A spelling request ("fix the typos") goes to the offline Fix Typos,
     /// as on the Mac. Nil: the document isn't spell checked.
     enum SpellingRoute { case opened, notChecked }
-    var routeSpelling: () -> SpellingRoute = { .notChecked }
+    /// True: the request names the selection.
+    var routeSpelling: (Bool) -> SpellingRoute = { _ in .notChecked }
     /// The document's size when it is over the auto-review cap (100 KB or
     /// 2,000 lines), else nil: asking about it is confirmed once first.
     var autoReviewCapped: () -> AutoReviewCap.Size? = { nil }
@@ -292,7 +293,7 @@ final class AskCedricModel: ObservableObject {
             abandonRunning()
             question = ""
             addTagged(Entry(role: .user, text: q))
-            let note = routeSpelling() == .opened ? Self.spellingRoutedNote : OwlSpellingIntent.notCheckedNote
+            let note = routeSpelling(OwlSpellingIntent.isAboutTheSelection(q)) == .opened ? Self.spellingRoutedNote : OwlSpellingIntent.notCheckedNote
             entries.append(Entry(role: .note, text: note))
             return
         }

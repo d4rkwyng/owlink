@@ -14,7 +14,7 @@ extension OwlChatPanel {
         OwlChatStore.shared.append(OwlChatEntry(role: .user, text: question), to: id)
         if tab.spellingChecksThisDocument {
             OwlChatStore.shared.append(OwlChatEntry(role: .note, text: OwlSpellingIntent.routedNote), to: id)
-            tab.startSpellStep()
+            tab.startSpellStep(selectionOnly: OwlSpellingIntent.isAboutTheSelection(question))
         } else {
             OwlChatStore.shared.append(OwlChatEntry(role: .note, text: OwlSpellingIntent.notCheckedNote), to: id)
         }

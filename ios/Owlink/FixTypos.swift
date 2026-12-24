@@ -109,11 +109,13 @@ final class SpellStepController {
 
     var current: SpellStepItem? { stepper.current }
 
-    init(editor: EditorViewController, checker: SpellStepChecking) {
+    init(editor: EditorViewController, checker: SpellStepChecking, selectionOnly: Bool = false) {
         self.editor = editor
         self.checker = checker
         let tv = editor.textView
-        stepper = SpellStepper(text: tv.textStorage.string as NSString, caret: tv.selectedRange.location)
+        let text = tv.textStorage.string as NSString, selection = tv.selectedRange
+        stepper = selectionOnly && selection.length > 0 ? SpellStepper(text: text, selection: selection)
+            : SpellStepper(text: text, caret: selection.location)
         card.onChange = { [weak self] in self?.change() }
         card.onChangeAll = { [weak self] in self?.changeAll() }
         card.onSkip = { [weak self] in self?.skip() }
@@ -643,16 +645,18 @@ extension EditorViewController {
     /// Starts (or brings back) the step-through. Nil for data files, where
     /// spelling isn't checked.
     @discardableResult
-    func startFixTypos(checker: SpellStepChecking? = nil) -> SpellStepController? {
+    func startFixTypos(checker: SpellStepChecking? = nil, selectionOnly: Bool = false) -> SpellStepController? {
         guard spellingChecksThisDocument else {
             toast(String(localized: "Spelling isn’t checked in data files."))
             return nil
         }
+        if selectionOnly, textView.selectedRange.length > 0 { spellStep?.done() }
         if let s = spellStep, s.isOpen {
             s.bringForward()
             return s
         }
-        let s = SpellStepController(editor: self, checker: checker ?? TextCheckerSpelling(language: TextCheckerSpelling.language(for: textView)))
+        let s = SpellStepController(editor: self, checker: checker ?? TextCheckerSpelling(language: TextCheckerSpelling.language(for: textView)),
+                                    selectionOnly: selectionOnly)
         spellStep = s
         s.onClose = { [weak self, weak s] in
             if let self, self.spellStep === s { self.spellStep = nil }

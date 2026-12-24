@@ -41,6 +41,11 @@ Merged since the last release; ships in the next update.
 - **Back button (iPhone and iPad):** It no longer opens a file you had tried to open earlier.
 - **Two windows (iPad):** The last open file is reopened at launch even when two windows had tried to open it.
 - **Words today (Mac):** Lines added to a file you follow no longer count as words you wrote.
+- **Export from the preview (Mac):** After you follow a link in the preview, its Export button exports the page you see. Before, it exported the file open in the editor.
+- **"Fix typos in the selection":** Asked that, Cedric's Fix Typos stays in the selected text. Before, Change All could also change words outside it.
+- **iCloud conflicts (iPhone and iPad):** If Keep Both fails partway and you try again, it no longer saves the same version twice.
+- **Replace All with bookmarks (iPhone and iPad):** It no longer freezes for a long time on a file with one very long line.
+- **Printing with line numbers (Mac):** The print window opens faster for long files.
 - **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 - **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.

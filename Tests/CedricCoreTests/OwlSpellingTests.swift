@@ -36,6 +36,10 @@ import Testing
         }
         // The typos corpus' own text isn't a request either.
         #expect(!OwlSpellingIntent.isSpellingRequest(Self.typos))
+        for q in ["Fix typos in the selection", "check spelling in my Selection."] {
+            #expect(OwlSpellingIntent.isSpellingRequest(q) && OwlSpellingIntent.isAboutTheSelection(q), "\(q)")
+        }
+        #expect(!OwlSpellingIntent.isAboutTheSelection("fix the typos in this file"))
     }
 
     @Test func grammarIsExactlyTheCandidates() {
