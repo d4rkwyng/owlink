@@ -106,7 +106,7 @@ extension DevChecks {
         let manualMod = modified(manual)
         var tab: PDFTabController?
         var textTabs = 0
-        var savedPasteboard: String?
+        var savedPasteboard: SavedPasteboard?
         func status() -> String { tab?.statusBar.position.stringValue ?? "-" }
         func page() -> Int { tab?.currentPageIndex ?? -1 }
         func scale() -> CGFloat { tab?.pdfView?.scaleFactor ?? -1 }
@@ -271,7 +271,7 @@ extension DevChecks {
             },
             // Select and copy (⌘A, ⌘C go to PDFView).
             sync {
-                savedPasteboard = NSPasteboard.general.string(forType: .string)
+                savedPasteboard = SavedPasteboard(.general)
                 NSPasteboard.general.clearContents()
                 key("a", .command)
                 key("c", .command)
@@ -280,8 +280,7 @@ extension DevChecks {
                 let copied = NSPasteboard.general.string(forType: .string) ?? ""
                 expect(copied.contains("Page 1 of the owl manual") && copied.contains("Page 5 of the owl manual"), "⌘A ⌘C copies the PDF's text",
                        String(copied.prefix(80)))
-                NSPasteboard.general.clearContents()
-                if let savedPasteboard { NSPasteboard.general.setString(savedPasteboard, forType: .string) }
+                savedPasteboard?.restore(to: .general)
                 tab?.pdfView?.clearSelection()
             },
             // Go to Page (⌘L, Go to Line's shortcut).

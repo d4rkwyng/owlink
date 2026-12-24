@@ -153,7 +153,7 @@ extension DevChecks {
         let json = app.open(write("data.json", "{\"a\": 1}\n"))!
         sized(tab)
         let pb = NSPasteboard.general
-        let savedClipboard = pb.string(forType: .string)
+        let savedClipboard = SavedPasteboard(pb)
         func caret(_ off: Int) { tab.textView.setSelectedRange(NSRange(location: off, length: 0)) }
         let lineA = 11 + 4 // inside "let a"
         run([
@@ -221,7 +221,7 @@ extension DevChecks {
                 tab.textView.setSelectedRange(NSRange(location: 15, length: 3))
                 key("x", [.command])
                 expect(tab.text == "func f() {\n     a = 1\n    let b = 2\n}\n", "⌘X with a selection cuts the selection", tab.text)
-                if let savedClipboard { pb.clearContents(); pb.setString(savedClipboard, forType: .string) }
+                savedClipboard.restore(to: pb)
             },
             sync {
                 focus(json)

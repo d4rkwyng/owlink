@@ -63,7 +63,6 @@ extension DevChecks {
         weak var oldSecond: EditorTextView?
         weak var oldSecondLM: NSTextLayoutManager?
         weak var oldSplit: SplitEditor?
-        var savedPasteboard: String?
         var restored: EditorWindowController?
         var saved: SplitEditorState?
         var md: EditorWindowController?
@@ -442,7 +441,6 @@ extension DevChecks {
                 // Light theme, split, with a fold and a selection.
                 TypingCheck.apply(TypingCheck.themes.first { $0.name == "light" }!)
                 key("\\", [.control, .command])
-                savedPasteboard = nil
                 second.setSelectedRange(NSRange(location: start(14), length: 30))
                 tab.toggleFold(line: 8)
                 tab.setGuttersNeedDisplay()
@@ -453,10 +451,6 @@ extension DevChecks {
                 tab.unfoldAll()
                 key("\\", [.control, .command])
                 expect(!tab.isSplit && first.string == src, "after everything: unsplit, the original text")
-                if let s = savedPasteboard {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(s, forType: .string)
-                }
                 tab.doc.markSaved()
             },
         ]

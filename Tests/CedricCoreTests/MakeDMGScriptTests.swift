@@ -33,6 +33,8 @@ import Testing
         #expect(p.terminationStatus == 0, "\(text)")
         #expect(text.contains("make-dmg.sh self-test: OK"), "\(text)")
         #expect(text.contains("Applications -> /Applications"), "\(text)")
+        // astra-452: a failed rebuild deleted the good image first.
+        #expect(text.contains("a failed rebuild leaves the image that was there"))
         let left = try FileManager.default.contentsOfDirectory(atPath: tmp.path)
         #expect(left.isEmpty, "temp folders left behind: \(left)")
     }

@@ -155,7 +155,7 @@ extension DevChecks {
         sized(tab)
         let tv = tab.textView
         let general = NSPasteboard.general
-        let savedClip = general.string(forType: .string)
+        let savedClip = SavedPasteboard(general)
         func select(_ s: String) { selectText(s, in: tab) }
         run([
             sync {
@@ -230,8 +230,7 @@ extension DevChecks {
                 let item = menuItem("b", [.command])
                 expect(item != nil && !app.validateMenuItem(item!), "Bold is off outside Markdown")
                 expect(swift.text == "let x = 1", "and changes nothing there", swift.text)
-                general.clearContents()
-                if let savedClip { general.setString(savedClip, forType: .string) }
+                savedClip.restore(to: general)
             },
             snapshot("mdformat.png"),
         ])
@@ -282,8 +281,8 @@ extension DevChecks {
         ])
     }
 
-    /// Paste and drop in Markdown. Uses the general pasteboard (its text is
-    /// put back afterwards) and a private drag pasteboard.
+    /// Paste and drop in Markdown. Uses the general pasteboard (put back
+    /// afterwards) and a private drag pasteboard.
     static func markdownPaste(_ app: AppDelegate) {
         let tab = app.open(write("notes/paste.md", "Read the docs\n"))!
         let swift = app.open(write("notes/code.swift", "let a = 1\n"))!
@@ -303,7 +302,7 @@ extension DevChecks {
         sized(tab)
         let tv = tab.textView
         let general = NSPasteboard.general
-        let savedClip = general.string(forType: .string)
+        let savedClip = SavedPasteboard(general)
         let drag = NSPasteboard(name: NSPasteboard.Name("cedric-check-mddrop-\(getpid())"))
         func select(_ s: String) { selectText(s, in: tab) }
         run([
@@ -430,8 +429,7 @@ extension DevChecks {
                 expect(sheet != nil, "it asks to save first")
                 if let sheet { untitled.window?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
                 drag.releaseGlobally()
-                general.clearContents()
-                if let savedClip { general.setString(savedClip, forType: .string) }
+                savedClip.restore(to: general)
             },
             snapshot("mdpaste.png", window: tab.window),
         ])

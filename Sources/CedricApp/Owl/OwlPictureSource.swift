@@ -5,13 +5,13 @@ import CedricAI
 
 /// describe_image's picture of an SVG document: the text as it is in the
 /// editor (unsaved edits included), rendered by the preview's own renderer
-/// (a `PreviewController`: WebKit with page JavaScript and network off,
-/// files from the document's folder only), snapshotted off screen and
+/// (a `PreviewController`: WebKit with page JavaScript and network off),
+/// with no folder: a picture file the SVG links to is left out, because
+/// Cedric looks only at the open document. Snapshotted off screen and
 /// flattened onto white. If WebKit can't snapshot it, AppKit's own SVG
 /// support (NSImage) draws it instead. Made only when the tool runs.
 struct SVGPictureSource: OwlImageSource {
     let text: String
-    let folder: URL?
     /// Larger SVG text isn't rendered.
     static let maxBytes = 8 << 20
     /// Margin around the drawing, as a fraction of its long side: an icon
@@ -22,7 +22,7 @@ struct SVGPictureSource: OwlImageSource {
         guard text.utf8.count <= Self.maxBytes else { throw OwlImageError.tooLarge }
         // The long side of the drawing, leaving room for the margin.
         let side = Double(min(maxPixels, 512)) / (1 + 2 * Self.padding)
-        if let shot = try? await SVGSnapshotter.snapshot(text: text, folder: folder, side: side),
+        if let shot = try? await SVGSnapshotter.snapshot(text: text, side: side),
            let picture = OwlRenderedImage.padded(shot.image, padding: Self.padding, width: shot.width, height: shot.height) {
             return picture
         }
@@ -41,12 +41,12 @@ enum SVGSnapshotter {
     /// Snapshots taken (checks).
     private(set) static var count = 0
 
-    static func snapshot(text: String, folder: URL?, side: Double) async throws -> (image: CGImage, width: Int, height: Int) {
+    static func snapshot(text: String, side: Double) async throws -> (image: CGImage, width: Int, height: Int) {
         let preview = PreviewController()
         let web = preview.webView
         web.frame = NSRect(origin: .zero, size: page)
         defer { preview.onLoaded = nil; web.stopLoading() }
-        try await load(preview, text: text, folder: folder)
+        try await load(preview, text: text)
         // In the app's own content world: works with page JavaScript off.
         // The SVG's own size, then scaled to fit the page if larger.
         let js = """
@@ -81,13 +81,13 @@ enum SVGSnapshotter {
         return (cg, Int(box[4].rounded()), Int(box[5].rounded()))
     }
 
-    private static func load(_ preview: PreviewController, text: String, folder: URL?) async throws {
+    private static func load(_ preview: PreviewController, text: String) async throws {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             // The body runs right away, on the main actor (the caller's).
             MainActor.assumeIsolated {
                 let waiter = LoadWaiter(c, preview)
                 preview.onLoaded = { waiter.finish(nil) }
-                preview.show(text: text, language: .html, palette: EditorPalettes.light, baseURL: folder)
+                preview.show(text: text, language: .html, palette: EditorPalettes.light, baseURL: nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + loadLimit) { MainActor.assumeIsolated { waiter.finish(OwlImageError.timedOut) } }
             }
         }

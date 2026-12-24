@@ -287,6 +287,12 @@ struct MacAppWiringTests {
         #expect(try body("func applyPresented()", in: "Sources/CedricApp/Owl/OwlController.swift").contains("guard tv.isEditable else {"))
     }
 
+    /// astra-480: a picture question on an SVG also read a picture file beside it.
+    @Test func aPictureQuestionLooksOnlyAtTheDocument() throws {
+        let load = try body("private static func load(", in: "Sources/CedricApp/Owl/OwlPictureSource.swift")
+        #expect(load.contains("baseURL: nil)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

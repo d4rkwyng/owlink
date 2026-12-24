@@ -16,6 +16,15 @@ import Testing
 
     func cleanup(_ d: (temp: String, home: String)) { try? fm.removeItem(atPath: (d.temp as NSString).deletingLastPathComponent) }
 
+    /// astra-501: a declined link's whole path went to the log.
+    @Test func aDeclinedLinkIsLoggedWithoutItsPath() {
+        let line = CLIToken.refusal(CLIToken.declined + "/Users/someone/private\u{1b}[31m.txt")
+        #expect(!line.contains("someone") && !line.contains("private") && !line.contains("\u{1b}"))
+        #expect(line.contains("declined"))
+        // GUARD: other reasons are still said.
+        #expect(CLIToken.refusal("path isn’t absolute").contains("path isn’t absolute"))
+    }
+
     @Test func theScriptsOwnFileIsAccepted() throws {
         let d = try dirs(); defer { cleanup(d) }
         let p = d.temp + "/cedric-stdin.Ab12Cd"

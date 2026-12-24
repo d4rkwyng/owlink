@@ -462,7 +462,7 @@ extension DevChecks {
         let tab = app.open(write("app.log", src))!
         sized(tab)
         let pb = NSPasteboard.general
-        let savedClipboard = pb.string(forType: .string)
+        let savedClipboard = SavedPasteboard(pb)
         UserDefaults.standard.set(false, forKey: "filterLinesRegex")
         UserDefaults.standard.set(true, forKey: "filterLinesMatchCase")
         run([
@@ -512,7 +512,7 @@ extension DevChecks {
                 expect(tab.text == "WARN disk\nDEBUG y=2\n", "Keep Lines Matching (regex) keeps only matching lines", tab.text)
                 expect(tab.filterLines(pattern: "nothing", regex: false, caseSensitive: true, keepMatching: false) == nil,
                        "no match: nothing changes (beep)")
-                if let savedClipboard { pb.clearContents(); pb.setString(savedClipboard, forType: .string) }
+                savedClipboard.restore(to: pb)
                 restore()
             },
             snapshot("filter-lines.png"),

@@ -81,7 +81,9 @@ public enum OwlChecks {
 
     /// Runs the rules over the snapshot (whole, or the window around the
     /// visible text) and adds the grammar findings, sorted by line.
-    public static func run(_ s: OwlDocumentSnapshot) -> Report {
+    /// `forModel`: what goes to a model names no other file of the folder (a broken
+    /// link's nearest-file suggestion does); the document's own words stay.
+    public static func run(_ s: OwlDocumentSnapshot, forModel: Bool = false) -> Report {
         let ns = s.text as NSString
         let window = OwlContextWindow(text: ns, visible: s.visible, selection: nil, fileName: s.fileName, language: s.language,
                                       documentID: UUID(), editGeneration: s.generation, cap: ruleCap)
@@ -90,6 +92,7 @@ public enum OwlChecks {
         // The file's state (changed on disk, unsaved for hours) isn't a problem in its text.
         facts.changedOnDisk = false
         facts.unsavedSince = nil
+        if forModel, let probe = facts.fileExists { facts.fileExists = OwlFileProbe(exists: probe.exists) }
         let hints = RulesHintProvider().check(window.context, facts: facts)
         var out: [Finding] = []
         for h in hints where !notProblems.contains(h.id) && h.kind != .explain {
