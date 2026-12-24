@@ -172,6 +172,50 @@ final class CSVGridLayoutTests: XCTestCase {
         }
     }
 
+    // MARK: Side insets (a phone in landscape)
+
+    /// Each column's title stays over its cells, and clear of the camera
+    /// side at rest, however far the grid is scrolled sideways.
+    func testColumnTitlesStayOverTheirCellsBesideTheCamera() async throws {
+        let columns = (0..<12).map { "column\($0)" }.joined(separator: ",") + "\n"
+        let wide = String(repeating: columns, count: 40)
+        for (name, text) in [("narrow", Self.twoColumns), ("wide", wide)] {
+            let (preview, grid) = try await showCSV(header: .hidden, size: CGSize(width: 844, height: 390), text: text)
+            preview.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 60, bottom: 0, right: 60)
+            layout(preview, grid)
+            let scroll = try XCTUnwrap(grid.table.superview?.superview as? UIScrollView)
+            XCTAssertEqual(try frame("preview.csv.header.fileOrder", in: preview).minX, preview.view.safeAreaInsets.left,
+                           accuracy: epsilon, "\(name): the first title is clear of the camera")
+            for x in name == "wide" ? [scroll.contentOffset.x, 40, 300] : [scroll.contentOffset.x] {
+                scroll.contentOffset.x = x
+                layout(preview, grid)
+                for column in 0..<2 {
+                    let title = try frame("preview.csv.header.\(column)", in: preview)
+                    let cell = try frame("preview.csv.cell.1.\(column)", in: preview)
+                    XCTAssertEqual(title.minX, cell.minX, accuracy: epsilon, "\(name) scrolled \(x), column \(column)")
+                    XCTAssertEqual(title.width, cell.width, accuracy: epsilon, "\(name) scrolled \(x), column \(column)")
+                }
+            }
+        }
+    }
+
+    /// Titles and cells show all of their text when the column has room.
+    /// Text with narrow letters lost its end, with no ellipsis.
+    func testTitlesAndCellsShowAllOfTheirText() async throws {
+        let text = "Total,Item 1.1,Bill\nillicit,\"1,111.11\",Prices 3.0\n"
+        let (preview, _) = try await showCSV(header: .hidden, size: CGSize(width: 844, height: 390), text: text)
+        for id in (0..<3).flatMap({ ["preview.csv.header.\($0)", "preview.csv.cell.1.\($0)"] }) {
+            let button = try XCTUnwrap(find(id, in: preview.view) as? UIButton, id)
+            button.layoutIfNeeded()
+            let label = try XCTUnwrap(button.titleLabel, id)
+            let shown = try XCTUnwrap(label.text, id)
+            let font = try XCTUnwrap(label.font, id)
+            XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace), id)
+            let needed = (shown as NSString).size(withAttributes: [.font: font]).width
+            XCTAssertGreaterThanOrEqual(label.bounds.width + epsilon, needed, "\(id) cuts off \(shown)")
+        }
+    }
+
     // MARK: Grid height
 
     /// Visible Focus header: the grid keeps at least 400 pt in an 800x600

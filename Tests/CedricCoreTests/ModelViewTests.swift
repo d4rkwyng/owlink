@@ -149,6 +149,14 @@ import Testing
         try Self.with(der, named: "authroot.stl") { #expect(DocumentKind.detect(url: $0) != .model) }
     }
 
+    /// A 3MF is a zip, so only its name keeps it out of the zip list.
+    @Test func a3MFOpensIn3DAndTheSameBytesNamedZipAreListed() throws {
+        let bytes = Self.threeMF("", build: "")
+        #expect(OfficeFormat.isZip(Array(bytes.prefix(8))))
+        try Self.with(bytes, named: "part.3MF") { #expect(ViewerPlan.plan(url: $0).primary == .model) }
+        try Self.with(bytes, named: "part.zip") { #expect(ViewerPlan.plan(url: $0).primary == .archive) }
+    }
+
     @Test func aModelTabIsAViewerAndSurvivesTheSession() throws {
         let tab = SessionTab(path: "/a.stl", model: OfficeTabState())
         #expect(tab.isViewer)
