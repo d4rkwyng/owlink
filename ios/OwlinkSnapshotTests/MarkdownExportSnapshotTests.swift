@@ -6,6 +6,24 @@ import CedricCore
 
 @MainActor
 final class MarkdownExportSnapshotTests: XCTestCase {
+    override func setUp() async throws {
+        MarkdownExportIOS.timeLimit = 180
+    }
+
+    override func tearDown() async throws {
+        MarkdownExportIOS.timeLimit = 30
+    }
+
+    func testAnExportThatRunsOutOfTimeSaysSo() async throws {
+        MarkdownExportIOS.timeLimit = 0.02
+        let result = await withCheckedContinuation { continuation in
+            MarkdownExportIOS.makePDF(html: "<p>Hello</p>", folder: nil, openedRoot: nil, vaultRoot: nil) { continuation.resume(returning: $0) }
+        }
+        XCTAssertThrowsError(try result.get()) {
+            XCTAssertEqual($0.localizedDescription, "The PDF could not be made in time.")
+        }
+    }
+
     func testProseFontSettingsDefaultsAndLanguageSelection() {
         let defaults = AppSettings.defaults
         let oldEnabled = defaults.object(forKey: AppSettings.Key.useProseFont)

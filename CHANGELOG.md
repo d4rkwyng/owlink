@@ -12,6 +12,8 @@ Merged since the last release; ships in the next update.
 - **Keep Mine (Mac):** When you keep your text over a version another app saved, Owlink keeps a copy of that version for 30 days. Open it from the notice, or later with **File › Open Overwritten Version…**. If no copy can be made, Owlink asks before replacing the file.
 - **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
 - **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
+- **3D models:** STL and 3MF files open in 3D on Mac, iPhone and iPad. Turn, move and zoom the model, and see its size and triangle count. An STL that is a text file can still be edited with Open as Text. Viewing never changes the file.
+- **Zip files:** Opening a zip lists the files in it, and you can extract one, several or all of them to a folder you choose. Existing files are never replaced without asking. On Mac, iPhone and iPad.
 - **Calendar files (Mac, iPhone and iPad):** The preview of an `.ics` file shows its events in month grids with a list under each month, repeating events included. The text stays as it is and can still be edited.
 - **Contact cards (Mac, iPhone and iPad):** The preview of a `.vcf` file shows each contact as a readable card. Linked photos are never downloaded; only photos inside the file are shown.
 
@@ -36,6 +38,7 @@ Merged since the last release; ships in the next update.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 - **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.
 - **AI settings (iPad):** With Settings open in two windows, changing something in one no longer brings back AI settings you turned off in the other.
+- **Very long lines (iPhone and iPad):** With Wrap Lines off, a file with one extremely long line opens up to three times faster.
 - **Automatic checks:** After you change the AI server, an automatic check that had already started sends nothing more to the old one.
 
 ## [0.7.5] - 2026-12-23

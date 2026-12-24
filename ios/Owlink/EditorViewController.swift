@@ -135,6 +135,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var isApplyingTextEdits = false
     /// Gutter layouts run by scheduleGutterLayout (for tests).
     private(set) var scheduledGutterLayoutCount = 0
+    /// Layouts forced for the width of unwrapped lines (for tests): each one
+    /// measures the whole of a long line.
+    private(set) var unwrappedLayoutPasses = 0
+    /// The font unwrapped text was last laid out in; nil while it wraps.
+    private var unwrappedLayoutFont: UIFont?
     var dailyIdleInterval: TimeInterval = 1
     var dailyWordCountLimit = TextStats.maxCounted
     private var wordCountGeneration: Int?
@@ -880,6 +885,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         textView.typingAttributes = [.font: font, .foregroundColor: UIColor(hex: palette.foreground)]
         lineIndex = LineIndex(textView.textStorage.string as NSString)
         writingLargeReason = LargeDocument.reason(for: lineIndex)
+        // Before anything lays the new text out at the old width.
+        updateUnwrappedContentSize()
         clearFocusRendering()
         updateWritingInset()
         applyProseChecking()
@@ -2082,22 +2089,38 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             textView.showsHorizontalScrollIndicator = false
             textView.alwaysBounceHorizontal = false
             textView.minimumContentWidth = 0
+            unwrappedLayoutFont = nil
+            textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
         } else {
+            // One layout measures the whole of a long line, so only what
+            // changes it (wrap turned off, another font or width) lays out,
+            // and at the final width rather than an endless one first.
+            let relayout = c.widthTracksTextView || unwrappedLayoutFont != textView.font
             c.widthTracksTextView = false
-            c.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            unwrappedLayoutFont = textView.font
             textView.showsHorizontalScrollIndicator = true
             textView.alwaysBounceHorizontal = true
+            layoutTextInsets()
+            let passes = unwrappedLayoutPasses
+            updateUnwrappedContentSize()
+            if relayout, textView.bounds.width > 0, unwrappedLayoutPasses == passes { layoutUnwrappedViewport() }
         }
-        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
         if showLineNumbers { layoutGutter() } else { layoutTextInsets() }
         updateUnwrappedContentSize()
+    }
+
+    private func layoutUnwrappedViewport() {
+        unwrappedLayoutPasses += 1
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
     }
 
     /// TextKit 2 keeps a UITextView's contentSize.width at the viewport even
     /// when unwrapped fragments are much wider. Grow the scroller from the
     /// laid-out text and from a font estimate of the longest line.
     private func updateUnwrappedContentSize() {
-        guard !AppSettings.wrap else { return }
+        // Before the view has a size there is nothing to fit, and UITextView
+        // sets the container's width again when it gets one.
+        guard !AppSettings.wrap, textView.bounds.width > 0 else { return }
         preserveTextViewportDuringLayout {
             updateUnwrappedContentSizeWithoutViewportChange()
         }
@@ -2120,6 +2143,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         )), 1)
         // longestLine includes the newline; a little slack covers tabs.
         width = max(width, ceil(CGFloat(max(0, lineIndex.longestLine)) * charWidth + insets.left + insets.right + 8))
+        // A new width measures the whole line again, seconds on a very long
+        // one, so there it grows and shrinks in steps, not with each key.
+        if lineIndex.longestLine > LargeDocument.lineThreshold {
+            let step = ceil(1_000 * charWidth)
+            let current = textView.textContainer.size.width + insets.left + insets.right
+            width = current >= width && current <= width + 2 * step ? current : ceil(width / step) * step
+        }
         textView.minimumContentWidth = width
         // UITextView/TextKit 2 replaces an infinite container width with the
         // viewport width, which wraps the line again. Pin a finite width.
@@ -2127,7 +2157,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let c = textView.textContainer
         if abs(c.size.width - containerWidth) > 1 {
             c.size = CGSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
-            textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            layoutUnwrappedViewport()
         }
         if textView.contentSize.width + 0.5 < width {
             textView.contentSize = CGSize(width: width, height: textView.contentSize.height)
@@ -2468,7 +2498,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func fadeOwlNearCaret() {
         if owlInRail { owlSprite.setFaded(false); return }
         guard !textView.isHidden, let sel = textView.selectedTextRange else { owlSprite.setFaded(false); return }
-        let caret = textView.convert(textView.caretRect(for: sel.end), to: view)
+        let caret = textView.convert(SyntaxColorizer.longLineCaret(at: sel.end, in: textView) ?? textView.caretRect(for: sel.end), to: view)
         owlSprite.setFaded(caret.insetBy(dx: -28, dy: -18).intersects(owlFrame))
     }
 

@@ -220,9 +220,14 @@ extension DevChecks {
                 expect(!tab.doc.missingOnDisk && tab.doc.isDirty, "undone while gone: the file back leaves the edited tab unsaved")
                 move(inside, away)
                 tab.textView.undoManager?.undo()
+            },
+            // In the next turn: an undo made in code, not by a key, reaches textDidChange there.
+            sync {
+                let away = folder.appendingPathComponent("note-away.txt")
                 expect(tab.text == "recreated\n" && tab.doc.isDirty && tab.window?.title.hasSuffix(EditedIndicator.mark) == true,
                        "undone while gone: the only copy of the text is unsaved", "\(tab.window?.title ?? "-"), text \(tab.text.debugDescription)")
-                move(away, inside)
+                try? FileManager.default.moveItem(at: away, to: inside)
+                tab.reloadIfChangedOnDisk()
                 expect(!tab.doc.missingOnDisk && !tab.doc.isDirty, "undone while gone: the same file back, clean again")
             },
         ]
