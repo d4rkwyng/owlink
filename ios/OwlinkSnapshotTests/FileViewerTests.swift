@@ -281,6 +281,28 @@ final class FileViewerTests: XCTestCase {
         XCTAssertNil(viewer.failure)
     }
 
+    /// astra-178: Share sends the file as it is now, so a workbook changed since it was read is shown first.
+    func testShareShowsAChangedWorkbookBeforeItIsSent() async throws {
+        let url = try xlsx()
+        let viewer = show(url)
+        for _ in 0..<100 where viewer.grid?.renders ?? 0 == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        let renders = try XCTUnwrap(viewer.grid).renders
+        viewer.share()
+        for _ in 0..<100 where viewer.sharesForTests == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.sharesForTests, 1, "unchanged: shared at once")
+        XCTAssertEqual(viewer.grid?.renders, renders)
+        // Another app saves it.
+        try Data(contentsOf: url).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: url.path)
+        viewer.share()
+        for _ in 0..<100 where viewer.grid?.renders == renders { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThan(viewer.grid?.renders ?? 0, renders, "read again")
+        XCTAssertEqual(viewer.sharesForTests, 1, "not sent before it was shown")
+        viewer.share()
+        for _ in 0..<100 where viewer.sharesForTests == 1 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.sharesForTests, 2, "the version on screen is sent")
+    }
+
     func testViewingNeverChangesTheOriginals() async throws {
         for url in [try xlsx(), try docx(), try pdf(), try png()] {
             let before = try stamp(url)

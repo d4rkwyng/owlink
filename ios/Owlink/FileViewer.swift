@@ -78,6 +78,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private(set) var grid: CSVPreviewController?
     /// The workbook in the grid, once it is open, and which sheet is shown.
     private var workbook: XLSXWorkbook?
+    /// The file as it was when its sheets were read.
+    private var workbookStamp: DiskStamp?
     private(set) var sheetIndex = 0
     private var sheetRead: DispatchWorkItem?
     private static let sheetQueue = DispatchQueue(label: "owlink.sheet-read", qos: .userInitiated)
@@ -281,7 +283,42 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     }
 
     /// The share sheet, with the file itself (never a changed copy).
+    /// Share sends the file as it is now. If that is no longer the workbook on screen, it is shown first, and Share is
+    /// for the user to press again (astra-178).
     func share() {
+        guard let known = workbookStamp else { presentShare(); return }
+        let url = url
+        Task { [weak self] in
+            let now = await Task.detached(priority: .userInitiated) { DiskStamp.of(url) }.value
+            guard let self else { return }
+            if DiskStamp.changed(known: known, current: now) { self.showChangedWorkbook() } else { self.presentShare() }
+        }
+    }
+
+    private func showChangedWorkbook() {
+        workbook = nil
+        workbookStamp = nil
+        sheetTabs?.removeFromSuperview()
+        sheetTabs = nil
+        gridBottom?.isActive = true
+        sheetIndex = 0
+        failure = nil
+        tooLarge = nil
+        grid?.clear()
+        grid?.view.isHidden = false
+        readSheet()
+        let a = UIAlertController(title: String(localized: "This file has changed"),
+                                  message: String(localized: "Another app changed “\(url.lastPathComponent)” after you opened it. This is the new version. To send it, tap Share again."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController { top = next }
+        top.present(a, animated: true)
+    }
+
+    private(set) var sharesForTests = 0
+    private func presentShare() {
+        sharesForTests += 1
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
         var top: UIViewController = navigationController ?? self
@@ -386,9 +423,15 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         let url = url, index = sheetIndex, open = workbook
         let item = DispatchWorkItem { [weak self] in
             let result = Result {
+                let stamp = open == nil ? DiskStamp.of(url) : nil
                 let workbook = try open ?? XLSXWorkbook(url: url)
                 // The tabs don't wait for the first sheet, which may be slow or too large.
-                if open == nil { DispatchQueue.main.async { self?.showTabs(workbook) } }
+                if open == nil {
+                    DispatchQueue.main.async {
+                        self?.workbookStamp = stamp
+                        self?.showTabs(workbook)
+                    }
+                }
                 return try workbook.csv(workbook.sheets[index])
             }
             DispatchQueue.main.async {

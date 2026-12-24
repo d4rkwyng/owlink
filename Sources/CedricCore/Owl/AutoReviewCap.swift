@@ -114,8 +114,12 @@ public enum AutoReviewCap {
     }
 
     /// The confirmation before a manual check of a capped document.
-    public static func confirmation(fileName: String, size: Size) -> (title: String, message: String) {
-        (String(localized: "Ask Cedric about this large file?"),
-         String(localized: "“\(fileName)” is \(describe(size)). Cedric doesn’t review files over \(limits) on his own, so auto-review is off for it. Asking now sends what the check needs to the AI engine, which may take a while."))
+    /// `wholeFile`: the question is about the whole document, so all of it goes, in parts (astra-792).
+    public static func confirmation(fileName: String, size: Size, wholeFile: Bool = false) -> (title: String, message: String) {
+        let why = String(localized: "“\(fileName)” is \(describe(size)). Cedric doesn’t review files over \(limits) on his own, so auto-review is off for it.")
+        let what = wholeFile
+            ? String(localized: "Asking now sends the whole file to the AI engine. A file this large can take many requests and a long time.")
+            : String(localized: "Asking now sends what the check needs to the AI engine, which may take a while.")
+        return (String(localized: "Ask Cedric about this large file?"), why + " " + what)
     }
 }

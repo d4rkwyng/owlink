@@ -396,6 +396,15 @@ public enum TextCodec {
         return (r.data ?? Data(), r.stamp)
     }
 
+    /// The rest of an open file, read as `snapshotStamped(of:progress:)` reads one: it reports how far it has got and
+    /// stops, throwing `userCancelled`, when cancelled. `fd` stays open.
+    public static func contents(of fd: Int32, at url: URL, progress: LoadProgress?) throws -> Data {
+        var st = stat()
+        let size = fstat(fd, &st) == 0 ? Int(st.st_size) : 0
+        progress?.begin(total: size)
+        return try readAll(fd, url: url, sizeHint: size, limit: nil, stopAtBinary: false, progress: progress) ?? Data()
+    }
+
     /// `snapshotStamped`, optionally stopping early: with `stopAtBinary`, a
     /// file whose first 8 KB look binary (`looksBinary`) is not read any
     /// further and comes back with nil `data` (and its stamp), so opening a

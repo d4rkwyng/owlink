@@ -274,7 +274,10 @@ public final class LocalAIOwlBridge {
         guard let last = lastCheck else {
             return isAutomatic && !autoReviewCapped ? "\(engine) · waiting for a pause in typing" : "\(engine) · checks only when you ask"
         }
-        return Self.statusLine(engine: engine, outcome: last.outcome, age: (now ?? wallClock()).timeIntervalSince(last.date))
+        let line = Self.statusLine(engine: engine, outcome: last.outcome, age: (now ?? wallClock()).timeIntervalSince(last.date))
+        // The built-in model leaves memory after a while without use, and automatic checks never load it (astra-679).
+        guard isAutomatic, !autoReviewCapped, !automaticAllowedNow else { return line }
+        return line + " · automatic hints start again after you ask Cedric"
     }
 
     nonisolated public static func statusLine(engine: String, outcome: OwlScheduler.Outcome, age: TimeInterval) -> String {

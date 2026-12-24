@@ -127,6 +127,24 @@ extension BuiltInWatchdogFiringTests {
         }
     }
 
+    /// astra-679: once the idle timer has let the model go, "Last checked" alone hides that automatic hints have stopped.
+    @Test func theStatusSaysThatHintsStoppedOnceTheModelLeftMemory() async throws {
+        let rt = FakeRuntime(), clock = FakeClock()
+        let host = BuiltInModelHost(runtime: rt, clock: clock)
+        let b = try await bridge(host, clock: clock)
+        #expect(b.checkNow(context(gen: 1, doc: UUID())))
+        #expect(await eventually { await b.lastCheck != nil })
+        #expect(b.automaticAllowedNow)
+        #expect(b.statusLine()?.hasSuffix("no suggestions") == true, "\(b.statusLine() ?? "nil")")
+        #expect(await eventually { clock.pendingSleepers >= 1 })
+        clock.advance(BuiltInModelHost.defaultIdleTimeout + 1)
+        #expect(await eventually { rt.unloaded.value.count == 1 })
+        #expect(!b.automaticAllowedNow)
+        let line = b.statusLine() ?? ""
+        #expect(line.hasPrefix("Last checked") && line.hasSuffix("automatic hints start again after you ask Cedric"), "\(line)")
+        #expect(b.statusLine(autoReviewCapped: true)?.hasSuffix("no suggestions") == true)
+    }
+
     @Test func openingAFileAndIdlingNeverLoadsTheBuiltInModel() async throws {
         #expect(Self.savedSettings.loadModelAtLaunch == false)
         let rt = FakeRuntime(), clock = FakeClock()
