@@ -2573,6 +2573,15 @@ and `notary-log.json` are kept as the workflow artifact `notary-<tag>` (90 days)
 pinned by commit SHA. `.github/workflows/tests.yml` runs `Scripts/test.sh` on pushes to
 `main`, `release-*` and `release/**` and on pull requests, and logs `swift --version`.
 
+GitHub runs at most 5 Mac jobs at once for the account, so on a pull request into `main` two
+of its Mac jobs, `release-config` and `appcast-notes-selftest`, run only when the change can
+affect them. `Scripts/mac-jobs-needed.sh` decides from the changed paths and says yes when it
+can't tell; `Scripts/verify-mac-jobs-check.sh` fails if one of those jobs starts using a script
+the lists don't name. Both jobs always run on pushes to `main` and on pull requests into any
+other branch. Ordinary app code skips `release-config` on GitHub, so `Scripts/verify.sh` makes
+the same universal release build before the push and records `release_build=ran` in the stamp.
+It doesn't launch that app: the launch checks run on GitHub only.
+
 The llama.cpp binary target (a 65 MB zip from the llama.cpp GitHub releases) has hung
 while fetching on the build Mac. Both workflows cache SwiftPM's global artifact cache
 (`~/Library/Caches/org.swift.swiftpm/artifacts`, keyed on `Package.swift`, where the URL

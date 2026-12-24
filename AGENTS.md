@@ -19,7 +19,7 @@ Two review rounds, then stop and ask the maintainer. A must-fix finding needs ev
 
 ## Tests
 
-- Full local pass: `Scripts/verify.sh` (build, `Scripts/test.sh`, and a Swift 6.1 build when that toolchain is usable).
+- Full local pass: `Scripts/verify.sh` (build, `Scripts/test.sh`, a Swift 6.1 build when that toolchain is usable, and a universal release build when app code changed).
 - Suite only: `Scripts/test.sh`.
 - Any change to saving, encoding, BOM, reload, revert, or Follow File needs a byte-for-byte open/save/reload round-trip test, plus fault-injection tests that an interrupted or rejected write does not lose or invent bytes.
 
