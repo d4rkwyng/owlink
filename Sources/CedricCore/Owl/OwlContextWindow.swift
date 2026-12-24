@@ -89,7 +89,9 @@ public struct OwlContextWindow: Sendable {
             let stop = min(end, from + cap)
             return maxUTF8.map { Self.end(full, from: from, to: stop, maxUTF8: $0) } ?? stop
         }
-        let at = min(max(caret.map(\.location).flatMap { $0 >= start && $0 <= end ? $0 : nil } ?? visible.location, start), end)
+        var at = visible.location
+        if let caret, caret.location >= start, caret.location <= end { at = caret.location }
+        at = min(max(at, start), end)
         let line = full.lineRange(for: NSRange(location: at, length: 0))
         var from = start
         if NSMaxRange(line) > upTo(start) {
@@ -107,14 +109,23 @@ public struct OwlContextWindow: Sendable {
         if lastLine > from { return (from, lastLine) }
         // One line, over the cap.
         let lineEnd = min(NSMaxRange(line), end)
-        func cost(_ a: Int, _ b: Int) -> Bool { b - a <= cap && maxUTF8.map { utf8Length(full, a, b) <= $0 } ?? true }
+        func fits(_ a: Int, _ b: Int) -> Bool {
+            guard b - a <= cap else { return false }
+            guard let maxUTF8 else { return true }
+            return utf8Length(full, a, b) <= maxUTF8
+        }
+        /// The text before the caret takes at most half the room.
+        func isHalf(_ a: Int) -> Bool {
+            guard let maxUTF8 else { return true }
+            return utf8Length(full, a, at) <= maxUTF8 / 2
+        }
         var low = max(line.location, at - cap / 2)
-        while low < at, !cost(low, at) || (maxUTF8.map { utf8Length(full, low, at) > $0 / 2 } ?? false) { low += max(1, (at - low) / 8) }
+        while low < at, !fits(low, at) || !isHalf(low) { low += max(1, (at - low) / 8) }
         if upTo(low) >= lineEnd {
             // Near the line's end: use all there is room for.
             var step = cap
             while step > 0 {
-                while low - step >= line.location, cost(low - step, lineEnd) { low -= step }
+                while low - step >= line.location, fits(low - step, lineEnd) { low -= step }
                 step /= 2
             }
         }
