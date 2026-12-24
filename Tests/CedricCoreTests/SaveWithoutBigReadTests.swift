@@ -283,7 +283,7 @@ import Testing
         let document = try source("EditorDocument.swift"), change = try source("DiskChange.swift"), controller = try source("EditorWindowController.swift")
         // The conflict sheet's Keep, before anything can fail; Keep Open; a save that failed.
         #expect(change.contains("keepTextUnsaved()\n        guard let check = DiskCheck.runWithoutBigRead(known: shown, at: url, for: .save) else {"))
-        #expect(change.contains("(Self.missingKeep, { [weak self] in\n                self?.doc.keepTextOfMissing()\n"))
+        #expect(change.contains("(Self.missingKeep, { [weak self] in\n                if !held { self?.doc.keepTextOfMissing() }\n"))
         #expect(controller.contains("if !saved, doc.missingOnDisk { doc.keepTextOfMissing() }"))
         // The look says which file is back.
         #expect(controller.contains("if doc.missingOnDisk { fileCameBack(unchanged: true) }"))
@@ -291,11 +291,16 @@ import Testing
         #expect(document.contains("updateEdited { $0.fileIsBack(unchanged: unchanged) }"))
     }
 
-    /// A tab with edits is marked too when its file goes: nothing in the app skips it.
+    /// A tab with edits is marked too when its file goes: nothing in the app skips it. Only a
+    /// held binary file's tab is left out (astra-580): it is read-only, so it has no edits.
     @Test func wiredInTheApp_FIXM6() throws {
         let document = try source("EditorDocument.swift"), change = try source("DiskChange.swift")
         #expect(document.contains("func markDirtyForMissing() -> Bool {\n        var became = false\n        updateEdited { became = $0.fileWentMissing() }\n"))
-        #expect(change.contains("doc.missingOnDisk = true\n        if doc.markDirtyForMissing() {\n"))
+        #expect(change.contains("doc.missingOnDisk = true\n        showMissingBar()\n"))
+        #expect(change.contains("let held = binaryBlocksSave\n        if !held, doc.markDirtyForMissing() {\n"))
+        // Allow Editing: the shown text is the tab's own from then on, so it is marked then.
+        let controller = try source("EditorWindowController.swift")
+        #expect(controller.contains("if oldValue != nil, binary == .editable, doc.missingOnDisk { showMissingBar() }"))
     }
 
     /// A plain look that saw nothing doesn't drop a save's comparison that

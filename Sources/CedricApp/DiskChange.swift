@@ -231,7 +231,15 @@ extension EditorWindowController {
     func showFileMissing() {
         guard !doc.missingOnDisk else { return }
         doc.missingOnDisk = true
-        if doc.markDirtyForMissing() {
+        showMissingBar()
+    }
+
+    /// The missing file's bar, again once Allow Editing makes the shown
+    /// text the tab's own. Until then a binary file's tab isn't unsaved:
+    /// quitting said its text wasn't written.
+    func showMissingBar() {
+        let held = binaryBlocksSave
+        if !held, doc.markDirtyForMissing() {
             updateTitle()
             updateStatus()
             onChange?(self)
@@ -244,16 +252,18 @@ extension EditorWindowController {
             stack.insertArrangedSubview(bar, at: 0)
             diskBar = bar
         }
-        bar.show(String(localized: "“\(doc.displayName)” was deleted or moved. Its text is still here, unsaved."), buttons: [
+        let buttons: [(String, () -> Void)] = [
             (Self.missingKeep, { [weak self] in
-                self?.doc.keepTextOfMissing()
+                if !held { self?.doc.keepTextOfMissing() }
                 self?.hideDiskBar()
                 if let self { self.window?.makeFirstResponder(self.textView) }
             }),
             (Self.missingSave, { [weak self] in _ = self?.save() }),
             (Self.missingSaveAs, { [weak self] in _ = self?.saveAs() }),
             (Self.missingClose, { [weak self] in self?.window?.performClose(nil) }),
-        ])
+        ]
+        bar.show(BinaryHeldPolicy.missingMessage(name: doc.displayName, binaryBlocksSave: held),
+                 buttons: held ? buttons.filter { $0.0 == Self.missingKeep || $0.0 == Self.missingClose } : buttons)
         bar.setAccessibilityLabel(bar.label.stringValue)
         NSAccessibility.post(element: bar, notification: .announcementRequested,
                              userInfo: [.announcement: bar.label.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])

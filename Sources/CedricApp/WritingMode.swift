@@ -46,9 +46,10 @@ extension EditorWindowController {
     func wireWriting(_ pane: EditorPane) {
         let on = typewriterActive
         editing.typewriterLast[ObjectIdentifier(pane.textView)] = nil
-        pane.textView.onScrollRangeToVisible = on ? { [weak self, weak pane] _ in
+        pane.textView.onScrollRangeToVisible = on ? { [weak self, weak pane] range in
             guard let self, let pane else { return false }
             self.typewriterScroll(in: pane, animated: false)
+            if !self.wrapsLines { self.showSideways(range, in: pane) }
             return true
         } : nil
         updateTypewriterInset(pane)
@@ -155,6 +156,26 @@ extension EditorWindowController {
             clip.setBoundsOrigin(p)
             sv.reflectScrolledClipView(clip)
         }
+    }
+
+    /// Wrap Lines off: typewriter scrolling moves up and down only, so a
+    /// caret or a found word past the side of the view is scrolled to here.
+    /// Not for a selection over several lines.
+    private func showSideways(_ range: NSRange, in pane: EditorPane) {
+        let tv = pane.textView
+        guard let tlm = tv.textLayoutManager, let r = tv.textRange(for: range) else { return }
+        var rects: [CGRect] = []
+        tlm.enumerateTextSegments(in: r, type: .standard, options: [.rangeNotRequired]) { _, f, _, _ in
+            rects.append(f)
+            return rects.count < 2
+        }
+        guard rects.count == 1, let rect = rects.first else { return }
+        let clip = pane.scrollView.contentView, x = tv.textContainerOrigin.x
+        guard let target = Typewriter.horizontalTarget(minX: Double(rect.minX + x), maxX: Double(rect.maxX + x),
+                                                       currentX: Double(clip.bounds.minX), visibleWidth: Double(clip.bounds.width))
+        else { return }
+        clip.setBoundsOrigin(NSPoint(x: CGFloat(target), y: clip.bounds.minY))
+        pane.scrollView.reflectScrolledClipView(clip)
     }
 
     /// After a selection change in the active pane (EditorWindowController).

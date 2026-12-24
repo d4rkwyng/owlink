@@ -330,6 +330,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         document.onExternalChange = { [weak self] in self?.externalChange() }
         document.onSaveHeldForConflict = { [weak self] in self?.saveHeldForConflict() }
         document.onSaveError = { [weak self] error in self?.saveFailed(error) }
+        document.onVersionNotKept = { [weak self] in
+            guard let self, !self.closing else { return }
+            self.toast(String(localized: "Couldn’t keep the version before this save, so it won’t be in Restore Previous Version."))
+        }
         document.onEditingAllowed = { [weak self] allowed in self?.setEditLock(.documentLocked, !allowed) }
         document.onEditedChange = { [weak self] in self?.updateEdited() }
         document.onFileMoved = { [weak self] oldURL, newURL in self?.documentMoved(from: oldURL, to: newURL) }

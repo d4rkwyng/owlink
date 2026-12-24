@@ -276,6 +276,17 @@ struct MacAppWiringTests {
         #expect(office.contains("limit.asTextMessage(name: url.lastPathComponent)"))
     }
 
+    /// astra-336, astra-580 and astra-839, in the app.
+    @Test func sidewaysScrollMissingBinaryAndLockedFixAreWired() throws {
+        let writing = "Sources/CedricApp/WritingMode.swift"
+        #expect(try body("func wireWriting(", in: writing).contains("if !self.wrapsLines { self.showSideways(range, in: pane) }"))
+        #expect(try body("private func showSideways(", in: writing).contains("Typewriter.horizontalTarget("))
+        let bar = try body("func showMissingBar()", in: "Sources/CedricApp/DiskChange.swift")
+        #expect(bar.contains("if !held, doc.markDirtyForMissing()"))
+        #expect(bar.contains("BinaryHeldPolicy.missingMessage("))
+        #expect(try body("func applyPresented()", in: "Sources/CedricApp/Owl/OwlController.swift").contains("guard tv.isEditable else {"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

@@ -52,6 +52,40 @@ final class ExternalChangeGiveUpTests: XCTestCase {
         XCTAssertTrue(editor.textView.isEditable, "the editor must not stay locked")
     }
 
+    /// astra-585: a Save while the other version was still being copied asked a second time.
+    func testTheChoiceCountsAsAskedWhileTheOtherVersionIsCopied() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("one\n".utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        var opened = false
+        doc.open { opened = $0 }
+        wait("opened") { opened }
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        editor.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        windows.append(window)
+        editor.startEditing()
+        editor.testAlertTop = .otherAlert
+        doc.saveAutomatically = { false }
+        editor.textView.text = "mine\n"
+        doc.updateChangeCount(.done)
+        try Data("theirs\n".utf8).write(to: url)
+        var asked = false
+        doc.onExternalChange = { [weak editor] in
+            editor?.externalChange()
+            asked = editor?.externalChoiceUp == true   // before the copy's callback
+        }
+        var reverted = false
+        doc.revert(toContentsOf: url) { _ in reverted = true }
+        wait("the change was seen") { reverted && doc.externalChangePending }
+        wait("asked at once") { asked }
+        doc.close()
+    }
+
     func testGivingUpAfterWaitingFreesTheEditor() {
         let editor = editor()
         editor.setEditLock(.externalChange, true)
