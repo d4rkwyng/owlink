@@ -771,7 +771,9 @@ final class AskCedricModel: ObservableObject {
         bufferReplacements += 1
         recheck?.cancel()
         var list = entries
-        var changed = false
+        // What was said so far is about the old text: it goes with no later question (astra-797).
+        var changed = !list.isEmpty
+        for i in list.indices { list[i].subject = .replaced }
         for i in list.indices where !list[i].cards.isEmpty {
             list[i].cards = OwlBufferReplacement.kept(list[i].cards.map(\.proposal)).enumerated().map { j, p in
                 Card(id: j, proposal: p, needsShowAll: false, firstLine: p.firstLine, lastLine: p.lastLine)

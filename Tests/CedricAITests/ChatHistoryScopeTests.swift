@@ -95,6 +95,14 @@ import CedricCore
         #expect(sent == [.user("Q-same"), .assistant("A-same")])
     }
 
+    /// FIX (astra-797): what was said about text that has been replaced goes with no request, whatever it is about.
+    @Test func aTurnAboutReplacedTextStaysOut() async throws {
+        let s = Self.snapshot(selection: Self.range(from: "MIDDLE", through: "MIDDLE"))
+        let h = Self.turn("old", .replaced) + Self.turn("new", .wholeDocument)
+        #expect(try await Self.earlierTurns(s, .wholeDocument, h, absent: ["old"]) == [.user("Q-new"), .assistant("A-new")])
+        #expect(try await Self.earlierTurns(s, .selection, h, absent: ["old", "new"]).isEmpty)
+    }
+
     /// A question and its answer go together: when they disagree, neither goes.
     @Test func aQuestionAndItsAnswerGoOrStayTogether() async throws {
         let s = Self.snapshot(selection: Self.range(from: "MIDDLE", through: "MIDDLE"))

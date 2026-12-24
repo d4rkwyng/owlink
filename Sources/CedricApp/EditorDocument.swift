@@ -185,6 +185,7 @@ final class EditorDocument {
     /// document stays clean: this is not a user edit.
     func noteBufferReplacement() {
         bufferReplacements += 1
+        OwlChatStore.shared.markReplaced(id)
         changeCount = OwlBufferReplacement.generation(after: changeCount)
         textRevision &+= 1
         rebaseIfClean()

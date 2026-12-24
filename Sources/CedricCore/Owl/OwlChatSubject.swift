@@ -9,6 +9,8 @@ public enum OwlChatSubject: Sendable, Equatable {
     /// A selection or the visible lines: the part's full text when it was asked, not what was left of it after
     /// trimming to the model's budget.
     case part(String)
+    /// Text that was replaced since (a reload, a revert): it goes with no later request (astra-797).
+    case replaced
 
     /// The subject of a question about `scope` of `snapshot`.
     public init(_ snapshot: OwlDocumentSnapshot, scope: OwlChatScope) {
@@ -23,7 +25,7 @@ public enum OwlChatSubject: Sendable, Equatable {
     /// part whose text is, character for character, inside this one; never one about the whole document, nor one
     /// that doesn't say (nil).
     public func admits(_ entry: OwlChatSubject?) -> Bool {
-        guard case .part(let now) = self else { return true }
+        guard case .part(let now) = self else { return entry != .replaced }
         guard case .part(let then)? = entry else { return false }
         if then.isEmpty { return now.isEmpty }
         return (now as NSString).range(of: then, options: .literal).location != NSNotFound
@@ -32,7 +34,7 @@ public enum OwlChatSubject: Sendable, Equatable {
     /// The entries of `history` that may go with a request about this subject. A question and what was answered to
     /// it stay or go together.
     public func admitted(_ history: [OwlChatEntry]) -> [OwlChatEntry] {
-        guard case .part = self else { return history }
+        if case .part = self {} else if !history.contains(where: { $0.subject == .replaced }) { return history }
         var out: [OwlChatEntry] = []
         var turn: [OwlChatEntry] = []
         func close() {

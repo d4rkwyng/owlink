@@ -159,22 +159,57 @@ extension EditorViewController {
     /// Unsaved changes are replaced by the file read again: asked first
     /// (Undo brings them back either way).
     func confirmReopen(with e: TextEncoding) {
-        guard document.hasUnsavedChanges else { reopen(with: e); return }
+        guard document.hasUnsavedChanges else { readAndReopen(with: e); return }
         let a = UIAlertController(title: String(localized: "Reopen “\(document.displayName)” as \(e.displayName)?"),
                                   message: String(localized: "The text is read again from the file, so your unsaved changes are replaced. You can undo this with Undo."),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        a.addAction(UIAlertAction(title: String(localized: "Reopen"), style: .destructive) { [weak self] _ in self?.reopen(with: e) })
+        a.addAction(UIAlertAction(title: String(localized: "Reopen"), style: .destructive) { [weak self] _ in self?.readAndReopen(with: e) })
         present(a, animated: true)
     }
 
-    /// The file read again from disk now (`bytesForReopen`) as `e`, as one
+    /// How long Reopen waits for a file another app is writing.
+    static let reopenReadTimeout: TimeInterval = 10
+
+    /// Reads the file off the main thread, then `reopen(with:data:)`: a coordinated read waits for other apps'
+    /// writes, and the editor froze until they were done (astra-13). Text typed meanwhile is never replaced.
+    func readAndReopen(with e: TextEncoding, timeout: TimeInterval = EditorViewController.reopenReadTimeout,
+                       done: ((Bool) -> Void)? = nil) {
+        reopenRead?.cancel()
+        let started = generation
+        let coordinator = NSFileCoordinator(filePresenter: document)
+        nonisolated(unsafe) let doc = document
+        nonisolated(unsafe) let done = done
+        let read = BoundedRead<Data>(timeout: timeout, onGiveUp: { coordinator.cancel() },
+                                     work: { doc.bytesForReopen(coordinator: coordinator) }) { [weak self] outcome in
+            MainActor.assumeIsolated {
+                guard let self, !self.closing else { done?(false); return }
+                var ok = false
+                switch outcome {
+                case .value(let data):
+                    if self.generation == started {
+                        ok = self.reopen(with: e, data: data)
+                    } else {
+                        self.toast(String(localized: "The text changed while the file was being read, so it wasn’t reopened. Try again."))
+                    }
+                case .failed: ok = self.reopen(with: e, data: nil)
+                case .timedOut: self.toast(String(localized: "The file is busy in another app. Try again when that app is done with it."))
+                case .cancelled: break
+                }
+                done?(ok)
+            }
+        }
+        reopenRead = read
+        read.start()
+    }
+
+    /// `data`, the file as it is on disk now (`bytesForReopen`), as `e`, as one
     /// undoable change of text, encoding and guess (the encoding is then
     /// the user's pick, not a guess; Undo brings the guess back). Nothing
     /// changes when the file can't be read or isn't valid in `e`.
     @discardableResult
-    func reopen(with e: TextEncoding) -> Bool {
-        guard let data = document.bytesForReopen() else {
+    func reopen(with e: TextEncoding, data: Data?) -> Bool {
+        guard let data else {
             toast(String(localized: "\(document.displayName) can’t be read as \(e.displayName)."))
             return false
         }

@@ -201,12 +201,19 @@ done
 # With -w: one marker file per file; the app deletes it when that tab closes.
 markers=()
 line=""
+failed=""
 for arg in ${args[@]+"${args[@]}"}; do
     case "$arg" in
         +[0-9]*) line=${arg#+}; continue ;;
         -)
             tmp=$(mktemp "$tmpdir/cedric-stdin.XXXXXX")
             cat > "$tmp"
+            # The app takes at most 64 MB this way (CLIHandoff). The text may exist nowhere else, so it is kept.
+            if [ "$(stat -f %z "$tmp")" -gt 67108864 ]; then
+                echo "cedric: more than 64 MB came in, too much for an untitled tab. It is in $tmp; move that file and open it." >&2
+                failed=1
+                continue
+            fi
             send "cedric://open?untitled=$(urlencode "$tmp")"
             continue ;;
     esac
@@ -245,3 +252,6 @@ if [ -n "$wait" ] && [ -z "$DRY" ] && [ ${#markers[@]} -gt 0 ]; then
         sleep 0.2
     done
 fi
+
+# Not everything was opened.
+[ -z "$failed" ]
