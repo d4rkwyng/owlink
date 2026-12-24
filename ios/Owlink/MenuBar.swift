@@ -333,11 +333,13 @@ enum MenuBar {
                                  input: "w", modifierFlags: .command)
         let window = UIKeyCommand(title: String(localized: "New Window"), action: #selector(EditorViewController.newWindow),
                                   input: "n", modifierFlags: [.command, .alternate])
-        for k in [save, close, window] { k.wantsPriorityOverSystemBehavior = true }
+        let quickly = UIKeyCommand(title: String(localized: "Open Quickly…"), action: #selector(EditorViewController.openQuickly),
+                                   input: "o", modifierFlags: [.command, .alternate])
+        for k in [quickly, save, close, window] { k.wantsPriorityOverSystemBehavior = true }
         let print = UICommand(title: String(localized: "Print…"), action: #selector(EditorViewController.printDocument))
         let exportHTML = UICommand(title: String(localized: "Export as HTML…"), action: #selector(EditorViewController.exportHTMLDocument))
         let exportPDF = UICommand(title: String(localized: "Export as PDF…"), action: #selector(EditorViewController.exportPDFDocument))
-        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [save, print, exportHTML, exportPDF, close, window]), place: .endOf(.file)))
+        out.append(Insertion(menu: UIMenu(options: .displayInline, children: [save, quickly, print, exportHTML, exportPDF, close, window]), place: .endOf(.file)))
 
         let goTo = UIKeyCommand(title: String(localized: "Go to Line…"), action: #selector(EditorViewController.goToLine),
                                 input: "l", modifierFlags: .command)

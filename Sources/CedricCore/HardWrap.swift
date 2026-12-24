@@ -194,6 +194,25 @@ public enum HardWrap {
         return out.joined(separator: "\n") + (trailingNewline ? "\n" : "")
     }
 
+    /// The lines that differ between a paragraph (at `location` in the
+    /// document) and its reflow, so an edit leaves the others alone: in a
+    /// file that mixes line endings, a heading below the paragraph keeps
+    /// its own. The last changed line's break is outside the edit too.
+    public static func changedLines(at location: Int, from old: String, to new: String) -> (range: NSRange, replacement: String) {
+        let a = old.utf16.split(separator: 10, omittingEmptySubsequences: false)
+        let b = new.utf16.split(separator: 10, omittingEmptySubsequences: false)
+        // At least one line of each stays in the edit.
+        let most = min(a.count, b.count) - 1
+        var head = 0, tail = 0
+        while head < most, a[head].elementsEqual(b[head]) { head += 1 }
+        while head + tail < most, a[a.count - 1 - tail].elementsEqual(b[b.count - 1 - tail]) { tail += 1 }
+        let start = a[..<head].reduce(0) { $0 + $1.count + 1 }
+        let changed = a[head..<(a.count - tail)]
+        let length = changed.reduce(0) { $0 + $1.count + 1 } - 1
+        let replacement = b[head..<(b.count - tail)].map { String($0) ?? "" }.joined(separator: "\n")
+        return (NSRange(location: location + start, length: length), replacement)
+    }
+
     // MARK: Lines
 
     struct Parsed {

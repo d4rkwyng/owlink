@@ -68,4 +68,21 @@ import Testing
         #expect(HardWrap.reflow("<prefix one\ntwo\n", columns: 80) == "<prefix one two\n")
         #expect(HardWrap.reflow("a <pre> in\nprose\n", columns: 80) == "a <pre> in prose\n")
     }
+
+    /// astra-568: the edit held the heading below the paragraph too.
+    @Test func onlyTheChangedLinesAreEdited() {
+        func edit(_ old: String, _ new: String) -> [String] {
+            let e = HardWrap.changedLines(at: 10, from: old, to: new)
+            let pad = String(repeating: "-", count: 10)
+            #expect(((pad + old) as NSString).replacingCharacters(in: e.range, with: e.replacement) == pad + new)
+            return [((pad + old) as NSString).substring(with: e.range), e.replacement]
+        }
+        #expect(edit("one\ntwo\n# Keep\n", "one two\n# Keep\n") == ["one\ntwo", "one two"])
+        #expect(edit("# Keep\none\ntwo", "# Keep\none two") == ["one\ntwo", "one two"])
+        #expect(edit("a b c\n", "a b\nc\n") == ["a b c", "a b\nc"])
+        #expect(edit("same\nsame\n", "same\n") == ["same\n", ""])
+        #expect(edit("\u{1F989} a\nb\n# K\n", "\u{1F989} a b\n# K\n") == ["\u{1F989} a\nb", "\u{1F989} a b"])
+        // The same letter in its other form is a change.
+        #expect(edit("e\u{301}\nx", "\u{E9}\nx") == ["e\u{301}", "\u{E9}"])
+    }
 }

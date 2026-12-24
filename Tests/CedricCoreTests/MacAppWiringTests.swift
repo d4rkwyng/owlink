@@ -93,6 +93,44 @@ struct MacAppWiringTests {
         #expect(refused.lowerBound < clear.lowerBound)
     }
 
+    /// astra-176: a file put back from a backup has an older date.
+    @Test func viewersReadAFileWithAnOlderDateAgain() throws {
+        for name in ["PDFTab", "ImageTab", "CertificateTab", "MediaTab", "OfficeTab", "ZipTab"] {
+            let reload = try body("func reloadIfChangedOnDisk()", in: "Sources/CedricApp/\(name).swift")
+            #expect(reload.contains("mod != known"), "\(name)")
+        }
+    }
+
+    /// astra-186: the "was deleted" bar stayed after Undo Move to Trash.
+    @Test func aRestoredFilesViewerDropsItsDeletedBar() throws {
+        let file = "Sources/CedricApp/ViewerTabs.swift"
+        #expect(try body("func followRename(_ url: URL)", in: file).contains("?.hideMissing()"))
+        #expect(try body("func hideMissing()", in: file).contains("missing.isHidden = true"))
+    }
+
+    /// astra-163: a hex tab has no text, so it compared as an empty file.
+    @Test func compareWithOffersNoHexTabs() throws {
+        #expect(try body("@objc func compareWithMenu(", in: "Sources/CedricApp/EditorTools.swift").contains("$0.hexPane == nil"))
+    }
+
+    /// astra-431: a text tool was on in a read-only tab, where it only beeps.
+    @Test func textToolsAreOffInAReadOnlyTab() throws {
+        let validate = try body("func validateToolItem(", in: "Sources/CedricApp/EditorTools.swift")
+        #expect(validate.contains("textView.isEditable == true"))
+    }
+
+    /// astra-280, on the Mac: Tab in a table that is lined up already.
+    @Test func anEditThatChangesNothingIsNoUndoStep() throws {
+        let apply = try body("func apply(_ edit: TextEdit, actionName: String", in: "Sources/CedricApp/EditingFeatures.swift")
+        #expect(apply.contains("if !unchanged || bookmarks != nil {"))
+    }
+
+    /// astra-568, on the Mac.
+    @Test func reflowEditsOnlyTheChangedLines() throws {
+        let tool = try body("func applyTextTool(_ tool: TextTool)", in: "Sources/CedricApp/EditorTools.swift")
+        #expect(tool.contains("HardWrap.changedLines("))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

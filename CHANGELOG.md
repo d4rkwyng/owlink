@@ -120,6 +120,14 @@ Merged since the last release; ships in the next update.
 - **Reflow Paragraph:** The lines of an HTML `<pre>` block are left as they are.
 - **Reopen files from last session (iPhone and iPad):** A file on a drive that isn't connected at one launch is opened again at a later one.
 - **Replace All (iPhone and iPad):** If the text changes during the search, even only in how an accent is stored, it searches again. Before, it could change the wrong characters.
+- **Reflow Paragraph:** In a file with mixed line endings, the lines it doesn't change keep theirs.
+- **PDFs, images, certificates, media and Office files (Mac):** An open file that is replaced by an older copy, such as one from a backup, is shown again.
+- **Folder sidebar (Mac):** After Undo Move to Trash, a PDF or image tab no longer says the file was deleted.
+- **Compare With (Mac):** Files open in the hex view are no longer listed. They compared as empty.
+- **Text tools (Mac):** They are off in the menu when the text is read-only.
+- **Tab in a Markdown table:** When the table is already lined up, Tab only moves to the next cell, so Redo still works.
+- **Fold to Level (iPhone and iPad):** When nothing is that deep, folded text opens, as on the Mac.
+- **Open Quickly (iPad):** It is now in the File menu and in the list of keyboard shortcuts.
 
 ## [0.7.5] - 2026-12-23
 

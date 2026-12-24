@@ -120,7 +120,8 @@ extension EditorViewController {
             let end = newRange.location + newRange.length - (output.hasSuffix("\n") ? 1 : 0)
             selection = NSRange(location: max(end, newRange.location), length: 0)
         }
-        applyTextEdit(TextEdit(range: range, replacement: output, selection: selection),
+        let edit = tool.isParagraphBased ? HardWrap.changedLines(at: range.location, from: input, to: output) : (range, output)
+        applyTextEdit(TextEdit(range: edit.0, replacement: edit.1, selection: selection),
                       actionName: tool.displayName)
     }
 }

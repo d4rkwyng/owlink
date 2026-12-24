@@ -388,7 +388,13 @@ extension EditorWindowController {
     /// colour (the highlighter recolours it), then its selection.
     /// `bookmarks`: where they go (else they follow their lines' text).
     func apply(_ edit: TextEdit, actionName: String, bookmarks: Bookmarks? = nil) {
-        replaceAsOneStep(edit.range, with: edit.replacement, actionName: actionName, bookmarks: bookmarks)
+        // Tab in a table that is already lined up only moves the caret: no undo step, and Redo stays.
+        let text = textView.string as NSString
+        let unchanged = NSMaxRange(edit.range) <= text.length
+            && text.substring(with: edit.range).utf16.elementsEqual(edit.replacement.utf16)
+        if !unchanged || bookmarks != nil {
+            replaceAsOneStep(edit.range, with: edit.replacement, actionName: actionName, bookmarks: bookmarks)
+        }
         let len = (textView.string as NSString).length
         let s = NSRange(location: min(edit.selection.location, len), length: min(edit.selection.length, len - min(edit.selection.location, len)))
         textView.setSelectedRange(s)

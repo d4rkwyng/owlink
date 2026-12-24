@@ -247,6 +247,16 @@ final class EditorFoldingTests: XCTestCase {
         XCTAssertEqual(e.textView.text, swift)
     }
 
+    /// astra-403: with nothing that deep, what was folded stayed folded.
+    func testFoldToALevelThatIsNotThereOpensWhatIsFolded() {
+        let e = editor(swift)
+        e.foldAll()
+        XCTAssertTrue(e.hasFolds)
+        e.foldAll(level: 6)
+        XCTAssertFalse(e.hasFolds)
+        XCTAssertEqual(e.textView.text, swift)
+    }
+
     func testGutterMarks() {
         let e = editor(swift)
         XCTAssertEqual(e.foldMarks(lines: Array(0..<8)), [0: .open, 2: .open])

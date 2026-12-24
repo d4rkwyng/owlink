@@ -144,6 +144,12 @@ final class HelpMenuTests: XCTestCase {
     }
 
     /// The keys in a column (six wide at least, plus two), then the path.
+    /// astra-354: the shortcut worked, but no menu or list named it.
+    func testOpenQuicklyIsInTheFileMenu() {
+        let rows = KeyboardShortcuts.rows(MenuBar.insertions(hasFind: true, hasSpelling: true, hasAppSettings: true, hasHelp: true))
+        XCTAssertEqual(rows.filter { $0.path.contains("Open Quickly") }.count, 1, "\(rows)")
+    }
+
     func testShortcutTextLinesUpTheColumns() {
         let text = KeyboardShortcuts.text([
             KeyboardShortcuts.Row(keys: "⌘S", path: "File › Save"),

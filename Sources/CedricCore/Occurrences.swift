@@ -54,6 +54,8 @@ public enum Occurrences {
                 return CharacterSet.alphanumerics.contains(s)
             }
         }
+        // Half of a pair on its own is no character at all.
+        if UTF16.isSurrogate(u) { return false }
         return isWordUnit(u)
     }
 

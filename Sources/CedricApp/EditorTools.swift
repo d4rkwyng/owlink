@@ -218,7 +218,8 @@ extension AppDelegate: NSMenuDelegate {
 
     @objc func compareWithMenu(_ sender: Any?) {
         guard let tab = currentTab, let window = tab.window else { return }
-        let others = tabs.filter { $0 !== tab }
+        // A binary file in the hex view has no text here: it compared as an empty file.
+        let others = tabs.filter { $0 !== tab && $0.hexPane == nil }
         let a = NSAlert()
         a.messageText = String(localized: "Compare “\(tab.doc.displayName)” With")
         a.informativeText = String(localized: "Shows the two files side by side, line by line. Read-only.")
@@ -311,7 +312,7 @@ extension AppDelegate: NSMenuDelegate {
     func validateToolItem(_ item: NSMenuItem) -> Bool {
         let tab = currentTab
         switch item.action {
-        case #selector(textToolMenu(_:)): return tab != nil && tab?.tail == nil
+        case #selector(textToolMenu(_:)): return tab?.tail == nil && tab?.textView.isEditable == true
         case #selector(compareWithMenu(_:)): return tab != nil && tab?.hexPane == nil
         case #selector(followFileMenu(_:)):
             item.state = tab?.tail != nil ? .on : .off
@@ -357,7 +358,8 @@ extension EditorWindowController {
             return
         }
         guard output != input else { return }
-        replaceAsOneStep(range, with: output, actionName: tool.displayName)
+        let edit = tool.isParagraphBased ? HardWrap.changedLines(at: range.location, from: input, to: output) : (range, output)
+        replaceAsOneStep(edit.0, with: edit.1, actionName: tool.displayName)
         let newRange = NSRange(location: range.location, length: (output as NSString).length)
         if tool.isParagraphBased, !hadSelection {
             // The caret ends the paragraph, as Emacs's M-q does (before its final newline).
