@@ -109,6 +109,26 @@ public enum Occurrences {
 
     /// Every occurrence in the whole text, up to `limit` (Bookmark All
     /// Matches: user-initiated, like Find's match count).
+    /// A text longer than this is searched off the main thread (Bookmark All Matches, astra-749); up to it a search
+    /// takes a few milliseconds.
+    public static let backgroundLength = 1_000_000
+
+    /// `findAll` for a long text off the main thread: stops within a chunk once cancelled.
+    public static func findAll(_ needle: Needle, in text: NSString, limit: Int = 100_000, chunk: Int = 1 << 20,
+                               isCancelled: () -> Bool) throws -> [NSRange] {
+        var out: [NSRange] = [], pos = 0
+        let overlap = max((needle.text as NSString).length - 1, 0)
+        while pos < text.length, out.count < limit {
+            if isCancelled() { throw FindEngine.FindError.cancelled }
+            let end = min(text.length, pos + chunk + overlap)
+            let found = scan(needle, in: text, from: pos, to: end, limit: limit - out.count)
+            out += found
+            // The next chunk starts where a match could still start, and not inside the last one.
+            pos = max(end == text.length ? end : end - overlap, found.last.map { $0.location + max(1, needle.wholeWord ? 1 : $0.length) } ?? 0)
+        }
+        return out
+    }
+
     public static func findAll(_ needle: Needle, in text: NSString, limit: Int = 100_000) -> [NSRange] {
         scan(needle, in: text, from: 0, to: text.length, limit: limit)
     }

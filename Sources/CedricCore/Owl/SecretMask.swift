@@ -5,7 +5,7 @@ import Foundation
 /// placeholder (`[secret-1]`) before it goes to an AI server.
 ///
 /// Pattern-based and best effort: it finds the shapes listed in `patterns`
-/// and nothing else.
+/// (and, for the mask, `namedPatterns`) and nothing else.
 public enum SecretMask {
     /// One flagged span, as the rule reports it (a private key is its BEGIN
     /// line; a password in a URL is the password alone).
@@ -96,6 +96,78 @@ public enum SecretMask {
         found.sort { $0.0.range.location != $1.0.range.location ? $0.0.range.location < $1.0.range.location : $0.1 < $1.1 }
         var out: [Match] = []
         for (m, _) in found where out.last.map({ NSMaxRange($0.range) <= m.range.location }) ?? true { out.append(m) }
+        return out
+    }
+
+    // MARK: Named secrets
+
+    /// Shapes that are a secret because of what is written before them (`password = …`, `Bearer …`): hidden from an AI
+    /// server, not reported by the rule, which only names what is almost never anything else (astra-847).
+    private static let namedPatterns: [NSRegularExpression] = {
+        let name = "(?:pass(?:word|wd|phrase|code)|pwd|secret|token|credential|(?:api|access|account|private|secret|signing|encryption|shared|auth|client)[_-]?key)"
+        return [
+            // 1: a quoted value, 2: its quote; 3: one without quotes.
+            "(?i)(" + name + ")[\"'`]?\\]?[ \\t]*(?:=>|:=|=|:)[ \\t]*(?:([\"'`])((?:(?!\\2)[^\\n\\r]){4,}?)\\2|([^\\s\"'`]{4,}))",
+            "(?i)\\bBearer[ \\t]+([A-Za-z0-9._~+/-]{16,}=*)",
+            "(?i)\\bAuthorization[\"']?[ \\t]*:[ \\t]*[\"']?Basic[ \\t]+([A-Za-z0-9+/]{8,}=*)",
+            "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]*)?",
+        ].map { try! NSRegularExpression(pattern: $0) }
+    }()
+    public static let namedKind = String(localized: "a password or token")
+
+    /// The spans `namedPatterns` finds: the value alone, without its quotes.
+    static func namedMatches(in text: String) -> [Match] {
+        let ns = text as NSString, all = NSRange(location: 0, length: ns.length)
+        var out: [Match] = []
+        for (i, regex) in namedPatterns.enumerated() {
+            for m in regex.matches(in: text, range: all) {
+                guard i == 0 else {
+                    let r = m.numberOfRanges > 1 ? m.range(at: 1) : m.range
+                    if i != 1 || ns.substring(with: r).contains(where: \.isNumber) { out.append(Match(range: r, kind: namedKind)) }
+                    continue
+                }
+                let quoted = m.range(at: 3).location != NSNotFound
+                var r = quoted ? m.range(at: 3) : m.range(at: 4)
+                // `KEY=value`, as in an .env file: everything up to the space is the value.
+                let name = ns.substring(with: m.range(at: 1))
+                let literal = name == name.uppercased() && r.location > 0 && ns.character(at: r.location - 1) == 61
+                if !quoted, !literal {
+                    while r.length > 0, let u = Unicode.Scalar(ns.character(at: NSMaxRange(r) - 1)), ",;.)}]".unicodeScalars.contains(u) { r.length -= 1 }
+                }
+                if isRealNamedValue(ns.substring(with: r), quoted: quoted, literal: literal) { out.append(Match(range: r, kind: namedKind)) }
+            }
+        }
+        return out
+    }
+
+    /// Not a placeholder (`<password>`, `${TOKEN}`, `changeme`), nor, without quotes, code: a type, a variable, a call.
+    static func isRealNamedValue(_ value: String, quoted: Bool, literal: Bool) -> Bool {
+        let v = value.trimmingCharacters(in: .whitespaces), low = v.lowercased()
+        if v.count < 4 || placeholderPasswords.contains(low) || Set(low).count <= 2 { return false }
+        if low.hasPrefix("your") || low.hasPrefix("[secret-") || low.hasPrefix("env.") || low.hasPrefix("process.env") { return false }
+        if v.hasPrefix("<") && v.hasSuffix(">") || v.hasPrefix("${") || v.hasPrefix("$(") || v.hasPrefix("{{") || v.hasPrefix("%(") { return false }
+        if v.range(of: "^(\\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_]+%?|\\.{0,2}~?/[^=+]*)$", options: .regularExpression) != nil { return false }
+        let signs = Set<Character>("!@#%^&*?~+")
+        let mixed: Bool = v.contains(where: { (c: Character) -> Bool in c.isNumber || signs.contains(c) })
+        // Words for people ("Enter your password") are no secret; a phrase of words with a digit or sign may be.
+        if quoted { return !v.contains(" ") || mixed }
+        if literal { return true }
+        if v.range(of: "^(String|Data|URL|Any|Int|Bool|[A-Z][A-Za-z]*(Token|Key|Password|Secret|Credential))[?!]$", options: .regularExpression) != nil { return false }
+        let brackets = Set<Character>("([{<")
+        return mixed && !v.contains(where: { brackets.contains($0) })
+    }
+
+    /// Everything `mask` hides, as ranges of the original text, in order: what overlaps is hidden together.
+    static func masked(in text: String) -> [Match] {
+        let ns = text as NSString
+        var found: [Match] = matches(in: text).map { Match(range: maskRange($0, in: ns), kind: $0.kind) }
+        found += namedMatches(in: text)
+        var out: [Match] = []
+        for m in found.sorted(by: { $0.range.location < $1.range.location }) {
+            if let last = out.last, NSMaxRange(last.range) > m.range.location {
+                out[out.count - 1] = Match(range: NSUnionRange(last.range, m.range), kind: last.kind)
+            } else { out.append(m) }
+        }
         return out
     }
 
@@ -235,7 +307,7 @@ public enum SecretMask {
         public func mask(_ text: String) -> String { maskWithSpans(text).text }
 
         public func maskWithSpans(_ text: String) -> Masked {
-            let ms = SecretMask.matches(in: text)
+            let ms = SecretMask.masked(in: text)
             guard !ms.isEmpty else { return Masked(text: text, spans: []) }
             let ns = text as NSString
             var out = ""
@@ -244,8 +316,7 @@ public enum SecretMask {
             var outLength = 0
             lock.lock(); defer { lock.unlock() }
             for m in ms {
-                let r = SecretMask.maskRange(m, in: ns)
-                guard r.location >= at else { continue }   // inside a key block already masked
+                let r = m.range
                 let before = ns.substring(with: NSRange(location: at, length: r.location - at))
                 out += before
                 outLength += (before as NSString).length

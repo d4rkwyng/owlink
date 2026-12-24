@@ -90,15 +90,11 @@ extension EditorViewController {
     /// timeout or too many matches is said as Find says it, and nothing is
     /// bookmarked if the text changed meanwhile. Without a search of the
     /// navigator's (or with one that isn't a valid pattern) it is the
-    /// selection or the word under the caret, at once. `completion` gets
+    /// selection or the word under the caret, at once unless the file is
+    /// huge. `completion` gets
     /// the number of lines that matched.
     func bookmarkAllMatchesCommand(completion: ((Int) -> Void)? = nil) {
-        guard let find = findNavigatorSearch, (try? FindEngine.regex(find.query, find.options)) != nil else {
-            let count = bookmarkAllMatches(find: nil)
-            completion?(count)
-            return
-        }
-        regexFind.boundedRanges(query: find.query, options: find.options) { [weak self] outcome in
+        let deliver: @MainActor (RegexFind.SearchOutcome) -> Void = { [weak self] outcome in
             guard let self else { return }
             switch outcome {
             case .matches(let ranges):
@@ -111,6 +107,19 @@ extension EditorViewController {
                 completion?(0)
             }
         }
+        if let find = findNavigatorSearch, (try? FindEngine.regex(find.query, find.options)) != nil {
+            regexFind.boundedRanges(query: find.query, options: find.options, completion: deliver)
+            return
+        }
+        // A huge file: the word is looked for in the background too (astra-749).
+        let text = textView.textStorage.string as NSString, selection = textView.selectedRange
+        if text.length > Occurrences.backgroundLength, selection.location != NSNotFound, NSMaxRange(selection) <= text.length,
+           let needle = Occurrences.needle(selection: selection, in: text) {
+            regexFind.boundedRanges(of: needle, completion: deliver)
+            return
+        }
+        let count = bookmarkAllMatches(find: nil)   // not inside `completion?(…)`: without one it wouldn't run
+        completion?(count)
     }
 
     /// Bookmarks the lines the matches start on (in the current text) and

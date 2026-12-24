@@ -79,6 +79,10 @@ Merged since the last release; ships in the next update.
 - **Large binary files (iPhone and iPad):** A database or disk image is recognized from its first bytes. Before, all of it was read into memory first.
 - **Preview in a new window (iPad):** Dragging the preview onto another app no longer gives that app the document's path and name.
 - **Cedric (iPhone and iPad):** After restoring a version without very long lines, the owl's automatic hints come back right away.
+- **Passwords and tokens:** Before text goes to an AI server, Cedric now also hides values that are secret by their name, such as `password = …`, `API_KEY=…`, a Bearer token or an account key. This still only catches common formats.
+- **Hints in very long lines:** What is sent for a hint is the text around the caret. Before, it was the start of the line.
+- **Reviewing a long document:** Code blocks between ``` lines are no longer split between two parts of the review, unless one is too long for a part by itself.
+- **Bookmark All Matches:** Bookmarking a word in a huge file no longer freezes the editor.
 
 ## [0.7.5] - 2026-12-23
 

@@ -151,4 +151,61 @@ import Testing
         let broken = "\(Self.pemBegin)\n\(Self.keyBody[0])\n(page 2 of 3)\n\(Self.keyBody[1])\n\(Self.keyBody[2])\nThat was it."
         #expect(SecretMask.mask(broken).text == "[secret-1]\nThat was it.")
     }
+
+    // MARK: Named secrets (astra-847)
+
+    private static let word = "Xk29f" + "Pq7vLm"
+    private static let jwt = "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0." + "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1g"
+
+    /// FIX: a value that is a secret because of its name is not sent.
+    @Test func namedSecretsAreMasked() {
+        let v = Self.word
+        for text in ["password = \(v)", "Password: \(v)", "DB_PASSWORD=\(v)", "DB_PASSWORD=correcthorse", "export API_KEY=\"\(v)\"", "\"api_key\": \"\(v)\",",
+                     "{'client_secret': '\(v)'}", "secretKey: `\(v)`", "config[\"token\"] = \"\(v)\";", "auth-token=\(v)", "pwd := \"\(v)\"", ":password => '\(v)'",
+                     "https://example.com/hook?token=\(v)", "\"password\": \"correcthorse\"", "passphrase: \"four words and 1\"",
+                     "Authorization: Bearer \(v)\(v)", "curl -H 'Authorization: Basic \(v)==' x", "AccountName=me;AccountKey=\(v)\(v)==;EndpointSuffix=net",
+                     "cookie \(Self.jwt) end", "password = Pa$$" + "w0rd*9"] {
+            let m = SecretMask.mask(text), hidden = m.spans.map { (text as NSString).substring(with: $0.original) }
+            #expect(!hidden.isEmpty, "\(text)")
+            for s in [v, "correcthorse", "four words", Self.jwt, "w0rd"] { #expect(!m.text.contains(s), "\(m.text)") }
+            // The placeholder stands for the same text, and masking again changes nothing.
+            let session = SecretMask.Session()
+            #expect(session.restore(session.mask(text)) == text)
+            #expect(SecretMask.mask(m.text).text == m.text, "\(m.text)")
+        }
+        #expect(SecretMask.mask("\"api_key\": \"\(v)\",").text == "\"api_key\": \"[secret-1]\",")
+        #expect(SecretMask.mask("token: \(v), next").text == "token: [secret-1], next")
+        #expect(SecretMask.mask("AccountKey=\(v)\(v)==;x=1").text.hasPrefix("AccountKey=[secret-1]"))
+    }
+
+    /// GUARD: code and prose about passwords and tokens go out as they are.
+    @Test func codeAndProseAboutSecretsAreLeft() {
+        for text in ["let token = nextToken()", "password: String", "password: String?", "var apiKey: APIKey!", "token = tokens[index1]", "secret = os.environ['X1']", "password = config.password",
+                     "Password: ", "The password: ask Anna.", "max_tokens: 4096", "token_type: bearer", "API_KEY=${API_KEY1}", "api_key: <your-key-1>", "password: \"changeme\"",
+                     "\"password\": \"Enter your password\"", "TOKEN=$TOKEN", "pwd=/Users/anna/work1", "Bearer of bad news and more of it", "secret: ****", "key: value1",
+                     "tokens: [1, 2, 3]", "password = getenv(\"DB_PASS1\")", "She kept the secret = her own."] {
+            #expect(SecretMask.mask(text).text == text)
+        }
+    }
+
+    /// GUARD: the rule on screen names what it named before, and a named key block is still hidden whole.
+    @Test func theRuleIsUnchangedAndAKeyBlockStaysHidden() {
+        #expect(!SecretMask.containsSecret("password = \(Self.word)"))
+        #expect(RulesHintProvider.secret("password = \(Self.word)") == nil)
+        let named = "private_key = \"\(Self.pemBegin)\n\(Self.pemBody)\n\(Self.pemEnd)\"\nnext line."
+        let m = SecretMask.mask(named).text
+        #expect(!m.contains(Self.pemBody) && m.hasSuffix("next line."), "\(m)")
+        let oneLine = "private_key = \"\(Self.pemBegin)\\n\(Self.pemBody)\\n\(Self.pemEnd)\"\nnext line."
+        #expect(!SecretMask.mask(oneLine).text.contains(Self.pemBody) && SecretMask.mask(oneLine).text.hasSuffix("next line."))
+        let token = "token: \(Self.github)"
+        #expect(SecretMask.mask(token).text == "token: [secret-1]")
+    }
+
+    @Test func aLongTextIsMaskedQuickly() {
+        let line = "let password = makePassword(from: seed) // token, secret and api_key are words here: nothing else\n"
+        let text = String(repeating: line, count: 4_000) + String(repeating: "a", count: 200_000)
+        let start = Date()
+        #expect(SecretMask.mask(text).text == text)
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
 }

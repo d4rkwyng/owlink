@@ -51,8 +51,8 @@ public struct OwlContextWindow: Sendable {
             while !fits(start, end) {
                 let top = vis.location - start, bottom = end - NSMaxRange(vis)
                 if top <= 0 && bottom <= 0 {
-                    end = min(end, start + cap)
-                    if let maxUTF8 { end = Self.end(full, from: start, to: end, maxUTF8: maxUTF8) }
+                    (start, end) = Self.cut(full, from: start, to: end, caret: selection.map { NSRange(location: $0.location, length: 0) },
+                                            visible: vis, cap: cap, maxUTF8: maxUTF8)
                     break
                 }
                 if top >= bottom {
@@ -78,6 +78,62 @@ public struct OwlContextWindow: Sendable {
         context = OwlContext(fileName: fileName, language: language, text: full.substring(with: range), textStart: range.location,
                              visibleRange: local(visible), selection: selection.map(local),
                              documentID: documentID, editGeneration: editGeneration, isWholeDocument: isWholeDocument)
+    }
+
+    /// The visible text alone is over the cap: the whole lines of it that fit, from its top, or up to the caret's line
+    /// when that is further down. Only a line that is itself over the cap is cut in the middle, around the caret
+    /// (or where the visible text starts), so what is looked at is what is asked about (astra-729, astra-777).
+    private static func cut(_ full: NSString, from start: Int, to end: Int, caret: NSRange?, visible: NSRange,
+                            cap: Int, maxUTF8: Int?) -> (Int, Int) {
+        func upTo(_ from: Int) -> Int {
+            let stop = min(end, from + cap)
+            return maxUTF8.map { Self.end(full, from: from, to: stop, maxUTF8: $0) } ?? stop
+        }
+        var at = visible.location
+        if let caret, caret.location >= start, caret.location <= end { at = caret.location }
+        at = min(max(at, start), end)
+        let line = full.lineRange(for: NSRange(location: at, length: 0))
+        var from = start
+        if NSMaxRange(line) > upTo(start) {
+            // Up from the caret's line, while it still fits.
+            from = line.location
+            while from > start {
+                let above = full.lineRange(for: NSRange(location: from - 1, length: 0)).location
+                guard above >= start, upTo(above) >= NSMaxRange(line) else { break }
+                from = above
+            }
+        }
+        let stop = upTo(from)
+        if stop == end || stop == full.length { return (from, stop) }
+        let lastLine = full.lineRange(for: NSRange(location: stop, length: 0)).location
+        if lastLine > from { return (from, lastLine) }
+        // One line, over the cap.
+        let lineEnd = min(NSMaxRange(line), end)
+        func fits(_ a: Int, _ b: Int) -> Bool {
+            guard b - a <= cap else { return false }
+            guard let maxUTF8 else { return true }
+            return utf8Length(full, a, b) <= maxUTF8
+        }
+        /// The text before the caret takes at most half the room.
+        func isHalf(_ a: Int) -> Bool {
+            guard let maxUTF8 else { return true }
+            return utf8Length(full, a, at) <= maxUTF8 / 2
+        }
+        var low = max(line.location, at - cap / 2)
+        while low < at, !fits(low, at) || !isHalf(low) { low += max(1, (at - low) / 8) }
+        if upTo(low) >= lineEnd {
+            // Near the line's end: use all there is room for.
+            var step = cap
+            while step > 0 {
+                while low - step >= line.location, fits(low - step, lineEnd) { low -= step }
+                step /= 2
+            }
+        }
+        if low > line.location, low < full.length {
+            let whole = full.rangeOfComposedCharacterSequence(at: low)
+            if whole.location < low { low = NSMaxRange(whole) <= at ? NSMaxRange(whole) : whole.location }
+        }
+        return (low, min(upTo(low), lineEnd))
     }
 
     private static func utf8Units(_ u: unichar) -> Int {

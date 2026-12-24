@@ -41,7 +41,7 @@ import Testing
         #expect((doc as NSString).length > OwlContextWindow.byteCap)
         let w = Self.window(doc)
         #expect(!w.isWholeDocument)
-        #expect(w.context.text.hasSuffix("The cat  "))
+        #expect(w.context.text.hasSuffix("p\n"), "the window ends with a whole line (astra-777)")
         let hints = RulesHintProvider().check(w.context, facts: OwlDocumentFacts(isWholeDocument: false))
         let trim = try #require(hints.first { $0.id == RulesHintProvider.trailingID })
         let after = Self.apply(trim, window: w, to: doc)

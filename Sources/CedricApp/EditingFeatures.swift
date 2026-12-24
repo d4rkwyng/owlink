@@ -589,29 +589,40 @@ extension EditorWindowController {
             // An immutable copy: the text may change while the search runs.
             let text = NSString(string: storage.string) as String
             let limit = FindEngine.timeLimit(forLength: storage.length)
-            let revision = doc.textRevision
-            let token = FindCancelToken()
-            bookmarkToken = token
-            FindJob.start(token: token, on: Self.findQueue, work: {
+            bookmark { token in
                 try FindDelivery.bookmarkSearch(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
-            }, deliver: { [weak self] result in
-                MainActor.assumeIsolated {
-                    guard let self, self.bookmarkToken === token else { return }
-                    self.bookmarkToken = nil
-                    switch FindDelivery.bookmarkOutcome(result, textUnchanged: self.doc.textRevision == revision) {
-                    case .bookmark(let ranges):
-                        self.bookmark(matches: ranges)
-                    case .refused(let why):
-                        if let why { self.findBar.status.stringValue = why }
-                        NSSound.beep()
-                    }
-                }
-            })
+            }
             return
         }
         let ns = textView.string as NSString
         guard let needle = Occurrences.needle(selection: textView.selectedRange(), in: ns) else { NSSound.beep(); return }
-        bookmark(matches: Occurrences.findAll(needle, in: ns))
+        guard ns.length > Occurrences.backgroundLength else {
+            bookmark(matches: Occurrences.findAll(needle, in: ns))
+            return
+        }
+        // A huge file: off the main thread, as the find bar's search (astra-749).
+        let text = NSString(string: textView.string) as String
+        bookmark { token in try Occurrences.findAll(needle, in: text as NSString, isCancelled: { token.isCancelled }) }
+    }
+
+    /// Bookmarks what `search` finds, off the main thread, unless it is stopped or the text changes meanwhile.
+    private func bookmark(foundBy search: @escaping @Sendable (FindCancelToken) throws -> [NSRange]) {
+        let revision = doc.textRevision
+        let token = FindCancelToken()
+        bookmarkToken = token
+        FindJob.start(token: token, on: Self.findQueue, work: { try search(token) }, deliver: { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self, self.bookmarkToken === token else { return }
+                self.bookmarkToken = nil
+                switch FindDelivery.bookmarkOutcome(result, textUnchanged: self.doc.textRevision == revision) {
+                case .bookmark(let ranges):
+                    self.bookmark(matches: ranges)
+                case .refused(let why):
+                    if let why { self.findBar.status.stringValue = why }
+                    NSSound.beep()
+                }
+            }
+        })
     }
 
     /// Stops a Bookmark All Matches search still running (nothing is bookmarked).
