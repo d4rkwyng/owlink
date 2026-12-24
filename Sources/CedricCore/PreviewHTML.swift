@@ -9,15 +9,16 @@ public enum PreviewHTML {
     /// The whole page. `csp` nil: none (an exported file). `viewport`:
     /// laid out at the device's width (iOS; without it WebKit lays the page
     /// out 980 px wide and scales it down to fit, shrinking the text).
+    /// `extraStyles`: CSS after the page's own.
     public static func page(body: String, palette p: EditorPalette, csp: String?, title: String? = nil,
-                            viewport: Bool = false) -> String {
+                            viewport: Bool = false, extraStyles: String = "") -> String {
         var meta = csp.map { "<meta http-equiv=\"Content-Security-Policy\" content=\"\($0)\">\n" } ?? ""
         if viewport { meta += viewportMeta + "\n" }
         let titleTag = title.map { "<title>\(Markdown.escape($0))</title>\n" } ?? ""
         return """
         <!doctype html><html><head><meta charset="utf-8">
         \(meta)\(titleTag)<style>
-        \(styles(p))
+        \(styles(p))\(extraStyles.isEmpty ? "" : "\n" + extraStyles)
         </style></head><body>
         \(body)
         </body></html>

@@ -74,7 +74,7 @@ extension EditorViewController {
     // MARK: Preview
 
     var hasEditorPreview: Bool {
-        document.language.language == .markdown || document.language.language == .csv
+        document.language.language == .markdown || document.language.language == .csv || document.language.language.hasCardPreview
     }
 
     @objc func togglePreview() {
@@ -389,9 +389,9 @@ extension EditorViewController {
         UIAccessibility.post(notification: .layoutChanged, argument: divider)
     }
 
-    /// Refresh Preview (menu, ⌥⌘R): Markdown with its preview open.
+    /// Refresh Preview (menu, ⌥⌘R): Markdown, a calendar or contacts with its preview open.
     var canRefreshPreview: Bool {
-        previewOn && !closing && document.language.language == .markdown
+        previewOn && !closing && (document.language.language == .markdown || document.language.language.hasCardPreview)
     }
 
     @objc func refreshPreviewMenu() {
@@ -422,7 +422,7 @@ extension EditorViewController {
                 if self.textView.isEditable { self.textView.becomeFirstResponder() }
             }
         } else {
-            p.show(markdown: textView.text, palette: palette)
+            p.show(markdown: textView.text, language: document.language.language, palette: palette)
         }
     }
 

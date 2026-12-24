@@ -315,6 +315,7 @@ Details for both are under What it does below.
 - Settings › Editor sets the default indent for files without detected indentation.
 - This document's Indent Using Spaces/Tabs and Tab Width are in the ⋯ menu (More › Indentation) and apply until the document is closed or reloaded.
 - Read-only CSV and TSV grid preview in the editor palette: pinned header, zoom, sortable columns (a third tap restores file order), VoiceOver sort state, and field navigation back into the text.
+- Read-only calendar (`.ics`) and contact card (`.vcf`) previews: month grids with event lists, repeating events worked out on the device, and no network requests.
 - Opens and saves files from the Files app, iCloud Drive and other file
   providers (a document browser in each window). The encoding and line
   ending are detected and written back unchanged (the core's `TextCodec`).
