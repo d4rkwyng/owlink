@@ -32,8 +32,18 @@ final class AskCedricModel: ObservableObject {
         var destination: String?
         /// What this question or answer was about (`OwlChatSubject`).
         var subject: OwlChatSubject?
+        /// What was asked for this answer: its own Ask Again asks that, not the latest question (astra-392).
+        var asked: Asked?
         /// How each line the answer cites read when it was asked, so a tap finds it after an edit.
         var cited: [Int: String] = [:]
+    }
+
+    struct Asked: Equatable {
+        var question: String
+        var action: OwlQuickAction?
+        /// The selection an inline action was about, and its text then.
+        var selection: NSRange?
+        var selectionText: String?
     }
 
     /// The live document, for Apply / Skip. Tools still read the snapshot
@@ -508,7 +518,9 @@ final class AskCedricModel: ObservableObject {
     private func begin(_ q: String, action: OwlQuickAction?, snapshot snap: OwlDocumentSnapshot, scope: OwlChatScope,
                        history: [OwlChatEntry], inlineSelection: NSRange?, scan: ScanRequest? = nil,
                        made madeEngine: (engine: any OwlChatEngine, started: LocalAISettings)? = nil) {
-        let answer = Entry(role: .owl, text: "")
+        var answer = Entry(role: .owl, text: "")
+        answer.asked = Asked(question: q, action: action, selection: inlineSelection == nil ? nil : snap.selection,
+                             selectionText: inlineSelection == nil ? nil : snap.substring(snap.selection))
         addTagged(answer)
         markPending(about: OwlChatSubject(snap, scope: scope))
         question = ""
@@ -842,13 +854,21 @@ final class AskCedricModel: ObservableObject {
         removeCard(entry: entry, card: card, note: String(localized: "Skipped."))
     }
 
-    func askAgain() {
+    /// Asks again what the answer `entry` was asked, and drops the cards that go with it: the other answers' stay.
+    /// nil: the latest question.
+    func askAgain(entry: UUID? = nil) {
         guard !running else { return }
-        let q = lastQuestion
-        let action = lastAction
-        if let original = lastInlineSelection {
+        let last = Asked(question: lastQuestion, action: lastAction, selection: lastInlineSelection?.range, selectionText: lastInlineSelection?.text)
+        let asked = entry.flatMap { id in entries.first { $0.id == id }?.asked } ?? last
+        let q = asked.question
+        let action = asked.action
+        func dropCards() {
+            guard let i = entries.firstIndex(where: { $0.id == entry }) ?? entries.lastIndex(where: { $0.asked == asked }) else { return }
+            entries[i].cards = []
+        }
+        if let range = asked.selection, let text = asked.selectionText {
             let now = documentNow()
-            guard let selection = OwlInlineAssist.askAgainSelection(originalRange: original.range, originalText: original.text,
+            guard let selection = OwlInlineAssist.askAgainSelection(originalRange: range, originalText: text,
                                                                      currentText: now.text as String) else {
                 entries.append(Entry(role: .note, text: String(localized: "The original selection changed; select the text again.")))
                 return
@@ -863,11 +883,11 @@ final class AskCedricModel: ObservableObject {
                 entries.append(Entry(role: .note, text: String(localized: "This model is not enabled for proposed edits.")))
                 return
             }
-            for i in entries.indices { entries[i].cards = [] }
+            dropCards()
             ask(q, action: action, inlineSelection: selection)
             return
         }
-        for i in entries.indices { entries[i].cards = [] }
+        dropCards()
         if action == .scriptSafety { checkScriptSafety(); return }
         guard !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || action != nil else { return }
         ask(action == nil ? q : "", action: action)
@@ -1182,11 +1202,11 @@ struct AskCedricView: View {
                                 apply: { model.applyCard(entry: e.id, card: card.id) },
                                 skip: { model.skipCard(entry: e.id, card: card.id) },
                                 showAll: { model.showAll(entry: e.id, card: card.id) },
-                                askAgain: { model.askAgain() },
+                                askAgain: { model.askAgain(entry: e.id) },
                                 noteWidth: { model.noteWidth(entry: e.id, card: card.id, charsPerRow: $0) })
                 }
                 if model.lastInlineAnswer == e.id && !model.running && !e.cards.contains(where: { $0.state == .stale }) {
-                    Button(String(localized: "Ask Again")) { model.askAgain() }
+                    Button(String(localized: "Ask Again")) { model.askAgain(entry: e.id) }
                         .font(.footnote)
                         .accessibilityIdentifier("ask.again")
                 }

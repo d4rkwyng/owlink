@@ -232,6 +232,8 @@ public actor BuiltInModelHost {
         let model = try await lease(at: path)
         defer { release(model) }
         try Task.checkCancellation()
+        // Loading can take a while: Quiet, Not in This File or automatic checks turned off meanwhile stop it here (astra-806).
+        guard SendGate.mayRetry() else { throw LocalAIError.cancelled }
         if let onText { return try await model.generate(request, onText: onText) }
         return try await model.generate(request)
     }

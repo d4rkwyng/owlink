@@ -1706,7 +1706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let top = st.topLine
         DispatchQueue.main.async { tab.scrollToLine(top, in: tab.primaryPane) }
         // Folds come back after the first frame (Folding.swift).
-        if let folds = st.folds { tab.restoreFolds(folds) }
+        if let folds = st.folds(fromBuffer: fromBuffer, file: doc.diskStamp) { tab.restoreFolds(folds) }
         // So does a split (SplitEditor.swift).
         if let sp = st.split { tab.restoreSplit(sp) }
         // A detached preview comes back in its window, after the first

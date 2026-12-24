@@ -83,6 +83,11 @@ Merged since the last release; ships in the next update.
 - **Hints in very long lines:** What is sent for a hint is the text around the caret. Before, it was the start of the line.
 - **Reviewing a long document:** Code blocks between ``` lines are no longer split between two parts of the review, unless one is too long for a part by itself.
 - **Bookmark All Matches:** Bookmarking a word in a huge file no longer freezes the editor.
+- **Ask Again (iPhone and iPad):** On an older answer it asks that answer's question again, and the edits offered by your other answers stay. Before, it asked your latest question and removed them all.
+- **Open Quickly (iPhone and iPad):** The sheet opens at once, even when the folder is slow to answer.
+- **Folded code (Mac):** A file that another app changed while Owlink was closed opens unfolded. Before, other parts of it could come back folded.
+- **Files on a network drive (Mac):** A drive that stops answering no longer freezes Owlink when a file in a background tab changes.
+- **Quiet for 1 Hour and Not in This File:** They now also stop a check by the built-in model or Apple Intelligence that was just about to start.
 
 ## [0.7.5] - 2026-12-23
 

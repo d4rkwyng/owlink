@@ -438,4 +438,40 @@ final class AskScopeTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(snapshots, 1)
     }
+
+    /// astra-392: Ask Again on an older answer asks that answer's question, and only its own cards go.
+    func testAskAgainOnAnOlderAnswerAsksItsQuestionAndKeepsTheOtherCards() async throws {
+        let text = "one\ntwo\nthree\n"
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1) }
+        model.documentNow = {
+            AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false, lines: LineIndex(text as NSString))
+        }
+        let engine = RecordingInlineEngine()
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in engine }
+        func waitForAnswer() async {
+            let finished = expectation(description: "answered")
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            await fulfillment(of: [finished], timeout: 10)
+            withExtendedLifetime(completion) {}
+        }
+        model.ask("What is the first word?")
+        await waitForAnswer()
+        model.ask("What is the last word?")
+        await waitForAnswer()
+        let answers = model.entries.indices.filter { model.entries[$0].role == .owl }
+        XCTAssertEqual(answers.count, 2)
+        for i in answers {
+            let p = OwlEditProposal(range: NSRange(location: 0, length: 3), original: "one", replacement: "uno", reason: "test",
+                                    firstLine: 1, lastLine: 1, generation: 1, anchor: .text)
+            model.entries[i].cards = [.init(id: 0, proposal: p, needsShowAll: false, firstLine: 1, lastLine: 1)]
+        }
+        let older = model.entries[answers[0]].id, newer = model.entries[answers[1]].id
+        model.askAgain(entry: older)
+        await waitForAnswer()
+        XCTAssertEqual(model.entries.last { $0.role == .user }?.text, "What is the first word?")
+        XCTAssertEqual(model.entries.first { $0.id == older }?.cards.count, 0)
+        XCTAssertEqual(model.entries.first { $0.id == newer }?.cards.count, 1, "the other answer's edit is still offered")
+    }
 }

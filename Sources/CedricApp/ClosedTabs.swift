@@ -224,7 +224,7 @@ extension AppDelegate {
         tab.updateTitle()
         let top = st.topLine
         DispatchQueue.main.async { tab.scrollToLine(top, in: tab.primaryPane) }
-        if let folds = st.folds { tab.restoreFolds(folds) }
+        if let folds = st.folds(fromBuffer: fromBuffer, file: doc.diskStamp) { tab.restoreFolds(folds) }
         if let sp = st.split { tab.restoreSplit(sp) }
         saveSession()
     }
