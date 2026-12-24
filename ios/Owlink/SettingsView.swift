@@ -5,6 +5,13 @@ import CedricAI
 /// What the AI engines can do here, for Settings and messages.
 enum AIStatus {
     static let noEngineMessage = String(localized: "No AI engine is ready. Turn on Apple Intelligence, download a built-in model (on a device) or set up a server on your network in Settings › Cedric AI.")
+    static let chooseModelMessage = String(localized: "Your server has no model that Cedric picks on his own. In Settings › Cedric AI, tap Test Connection, then choose a model.")
+
+    /// What to say when no engine could be made with `settings`.
+    static func noEngine(for settings: LocalAISettings?) async -> String {
+        guard let settings, await OwlChatEngines.needsModelChoice(settings: settings) else { return noEngineMessage }
+        return chooseModelMessage
+    }
 
     static var device: ModelCatalog.Device {
         UIDevice.current.userInterfaceIdiom == .pad
@@ -92,6 +99,8 @@ struct SettingsView: View {
     @State private var showAutomaticServerNotice = false
     @State private var address = ""
     @State private var testResult: String?
+    /// What the server listed at the last Test Connection, to choose from.
+    @State private var serverModels: [String] = []
     @State private var testRuns = AIResultCurrency.Latest()
     @StateObject private var models = ModelsModel()
 
@@ -299,6 +308,15 @@ struct SettingsView: View {
                             .onSubmit { _ = applyAddress() }
                         Button(String(localized: "Test Connection")) { if applyAddress() { test() } }
                         if let testResult { Text(testResult).font(.footnote).foregroundStyle(.secondary) }
+                        if !modelChoices.isEmpty {
+                            Picker(String(localized: "Model"), selection: Binding(get: { ai.model ?? "" }, set: { id in
+                                change { $0.model = id.isEmpty ? nil : id }
+                            })) {
+                                Text(String(localized: "Automatic")).tag("")
+                                ForEach(modelChoices, id: \.self) { Text($0).tag($0) }
+                            }
+                            .accessibilityIdentifier("settings.serverModel")
+                        }
                     } header: {
                         Text(String(localized: "Server on Your Network"))
                     } footer: {
@@ -465,6 +483,12 @@ struct SettingsView: View {
         change { $0.automaticChecks = enabled }
     }
 
+    /// The chosen model stays in the list when the server hasn't been asked, or no longer has it.
+    private var modelChoices: [String] {
+        guard let chosen = ai.model, !chosen.isEmpty, !serverModels.contains(chosen) else { return serverModels }
+        return [chosen] + serverModels
+    }
+
     /// False when the typed address was rejected: nothing may be tested then (the old server is not the one typed).
     private func applyAddress() -> Bool {
         switch change({ ServerAddressDraft.commit(address, into: &$0) }) {
@@ -486,6 +510,7 @@ struct SettingsView: View {
 
     private func test() {
         testResult = String(localized: "Testing…")
+        serverModels = []
         let engine = AIEngines.engine(for: ai)
         let started = ai
         let run = testRuns.begin()
@@ -500,8 +525,13 @@ struct SettingsView: View {
             if let e = r.error {
                 testResult = AIStatus.describe(e)
             } else {
+                serverModels = r.models.filter { !$0.isEmbedding }.map(\.id)
                 testResult = String(localized: "Connected: \(r.models.count) models, \(Int(r.latency * 1000)) ms.")
-                    + (r.suggested.map { " " + String(localized: "Suggested: \($0.id).") } ?? "")
+                if let pick = r.suggested {
+                    testResult? += " " + String(localized: "Suggested: \(pick.id).")
+                } else if !serverModels.isEmpty, ai.model == nil {
+                    testResult? += " " + String(localized: "Cedric picks none of these on his own. Choose a model below.")
+                }
             }
         }
     }

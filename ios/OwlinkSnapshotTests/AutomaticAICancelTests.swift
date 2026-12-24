@@ -108,6 +108,35 @@ final class AutomaticAICancelTests: XCTestCase {
         XCTAssertEqual(probe.gate, false, "the gate must read the setting now, not when the request began")
     }
 
+    /// astra-803: closing the window left a request running, with no Stop to reach it.
+    func testClosingTheWindowStopsWhatCedricWasAsked() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cedric-tests-\(UUID().uuidString).txt")
+        try Data(longText.utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        let opened = await doc.open()
+        XCTAssertTrue(opened)
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        let (d, name) = suite()
+        settings(automatic: false, in: d)
+        let probe = Probe()
+        editor.owl.defaults = d
+        editor.owl.providerOverride = { _ in WaitingProvider(probe: probe) }
+        editor.owl.askAI({ self.snapshot(self.longText) }, quiet: false)
+        await wait("the request started", { probe.started })
+        editor.flushForWindowClose()   // what SceneDelegate.windowGone runs
+        await wait("the request was cancelled", { probe.cancelled })
+        editor.owl.cancel()
+        window.isHidden = true
+        window.rootViewController = nil
+        _ = await doc.close()
+        d.removePersistentDomain(forName: name)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     func testGuardAnAskedForRequestHasNoGate() async {
         let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
         settings(automatic: true, in: d)

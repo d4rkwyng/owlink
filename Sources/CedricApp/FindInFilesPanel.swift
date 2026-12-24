@@ -821,7 +821,9 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         if let box = cell.box {
             box.allowsMixedState = node.kind == .file
             box.state = node.kind == .file ? node.fileState : (node.checked ? .on : .off)
+            box.setAccessibilityLabel(node.edit?.spoken ?? String(localized: "Replace in \(node.relativePath)"))
         }
+        cell.label.setAccessibilityLabel(node.edit?.spoken)
         cell.label.attributedStringValue = Self.oneLine(Self.format(node))
         cell.label.toolTip = node.url.map { u in node.result.map { "\(u.path):\($0.line)" } ?? node.edit.map { "\(u.path):\($0.line)" } ?? u.path }
             ?? node.relativePath

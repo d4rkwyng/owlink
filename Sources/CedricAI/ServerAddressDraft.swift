@@ -21,6 +21,8 @@ public enum ServerAddressDraft {
         guard LocalEndpointPolicy.isAllowed(url) else {
             return .rejected(String(localized: "Only addresses on your local network are allowed."))
         }
+        // A model chosen on another server isn't this one's.
+        if url != settings.baseURL { settings.model = nil }
         settings.baseURL = url
         settings.selectBackend(.custom)
         settings.baseURL = url

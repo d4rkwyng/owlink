@@ -12,7 +12,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         SaveSafetyStores.revert.clearAll()
         // Safety copies (conflict versions and the like) are kept 7 days.
         let copies = SaveSafetyStores.copies
-        DispatchQueue.global(qos: .utility).async { copies.prune() }
+        let shared = ShareCopy.leftovers()
+        DispatchQueue.global(qos: .utility).async {
+            copies.prune()
+            for folder in shared { try? FileManager.default.removeItem(at: folder) }
+        }
         if TestLaunch.enabled, ProcessInfo.processInfo.arguments.contains("-OwlinkResetSettings") {
             for k in AppSettings.launchResetKeys {
                 UserDefaults.standard.removeObject(forKey: k)

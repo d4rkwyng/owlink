@@ -93,6 +93,11 @@ Merged since the last release; ships in the next update.
 - **The owl with the built-in model (Mac):** After the model has left memory, the owl says that automatic hints start again when you ask Cedric.
 - **Sharing a workbook (iPhone and iPad):** If another app changed the file after you opened it, Share shows you the new version first.
 - **Canceling a linked note (iPhone and iPad):** Cancel stops opening a large linked note right away.
+- **A server without a small Qwen model:** Ask Cedric now says that you need to choose a model. Before, it said that no AI engine was ready. On iPhone and iPad, Settings › Cedric AI lets you choose one after Test Connection.
+- **Check Grammar with Cedric (Mac):** Closing the tab or turning off Ask Cedric stops a check that hasn't been sent yet.
+- **Closing a window (iPad):** What you asked Cedric in that window stops with it.
+- **Sharing (iPhone and iPad):** If iOS ends Owlink while the Share sheet is open, the temporary copy is removed the next time Owlink starts.
+- **Replace in Files with VoiceOver (Mac):** Each checkbox in the preview has a name that says what is replaced with what.
 
 ## [0.7.5] - 2026-12-23
 

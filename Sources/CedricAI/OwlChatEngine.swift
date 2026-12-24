@@ -1525,6 +1525,16 @@ public enum OwlChatEngines {
         }
     }
 
+    /// Why `make` gave nothing: the server answers and has models, but none that Cedric picks on his own
+    /// (`ModelPicker`), and none was chosen. "No AI engine is ready" would be wrong (astra-62).
+    public static func needsModelChoice(settings: LocalAISettings, session: URLSession? = nil) async -> Bool {
+        guard settings.enabled, settings.backend.usesServer, settings.model?.isEmpty ?? true,
+              LocalEndpointPolicy.isAllowed(settings.baseURL) else { return false }
+        let client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
+        guard let models = try? await client.listModels() else { return false }
+        return models.contains { !$0.isEmbedding } && ModelPicker.pickSmallQwen(models) == nil
+    }
+
     /// The chat engine for the AI settings (nil: off, unavailable, no model).
     public static func make(settings: LocalAISettings, session: URLSession? = nil) async -> (any OwlChatEngine)? {
         guard settings.enabled else { return nil }

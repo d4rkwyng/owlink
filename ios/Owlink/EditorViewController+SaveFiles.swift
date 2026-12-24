@@ -443,6 +443,9 @@ extension EditorViewController {
     /// with Save Automatically on). Skipped when the editor is already closing itself.
     func flushForWindowClose() {
         guard !closing else { return }
+        // What Cedric was asked goes with the window, as when the document is closed: no Stop is left for it (astra-803).
+        askModel?.stop()
+        owl.cancel()
         // The editor is released right after this, and the document's text callback reads the editor's
         // text view ("" once it is gone): any save from here on writes this text, never an empty file.
         let text = textView.text ?? ""

@@ -1026,4 +1026,19 @@ import Testing
         #expect(try Data(contentsOf: f2) == lateNUL)
         #expect(try Data(contentsOf: f3) == TextCodec.encode("owlet\n", encoding: .utf16LE, lineEnding: .lf))
     }
+
+    /// astra-722: on screen a preview row tells old from new by color alone; VoiceOver gets it in words.
+    @Test func aPreviewRowSaysWhatIsReplaced() throws {
+        func rows(_ text: String, _ query: String, _ template: String) throws -> [String] {
+            let q = ReplaceQuery(query: query, template: template, regex: true)
+            return FileReplace.edits(in: text, regex: try FindEngine.regex(q.query, q.findOptions), query: q).map(\.spoken)
+        }
+        #expect(try rows("one\n  an owl here\n", "owl", "cat") == ["Line 2: replace “owl” with “cat” in “an owl here”"])
+        #expect(try rows("an owl\n", " owl", "") == ["Line 1: delete “ owl” from “an owl”"])
+        let across = try rows("an owl\nhoots\n", "owl\\nhoots", "a\nb")
+        #expect(across.first?.contains("replace “owl⏎hoots” with “a⏎b”") == true, "\(across)")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let panel = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/FindInFilesPanel.swift"), encoding: .utf8)
+        #expect(panel.contains("box.setAccessibilityLabel(node.edit?.spoken"))
+    }
 }

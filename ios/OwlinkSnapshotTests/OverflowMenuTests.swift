@@ -351,6 +351,22 @@ final class OverflowMenuTests: XCTestCase {
         return Set(names.filter { $0.hasPrefix("ShareCopy-") })
     }
 
+    /// vm075-08: iOS ended the app while its share sheet was up, and the copy stayed. The next launch finds it, and nothing else.
+    func testACopyLeftByAnEarlierRunIsFoundAtLaunch() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cedric-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let left = "ShareCopy-\(UUID().uuidString)"
+        for name in [left, "ShareCopy-notes", "Other", "x-ShareCopy-\(UUID().uuidString)"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(ShareCopy.leftovers(in: folder).map(\.lastPathComponent), [left])
+        XCTAssertEqual(ShareCopy.leftovers(in: folder.appendingPathComponent("none")), [])
+        // The launch asks for them before it can make one of its own.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Owlink/AppDelegate.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("let shared = ShareCopy.leftovers()"))
+    }
+
     /// When UIKit can't show the share sheet (an alert is up, or the
     /// editor isn't on screen), Share… leaves no copy behind.
     func testRefusedShareLeavesNoCopy() throws {
