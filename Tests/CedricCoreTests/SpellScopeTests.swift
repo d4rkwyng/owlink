@@ -35,6 +35,17 @@ import Testing
         #expect(!covered("exmple", in: ns, scope))
     }
 
+    /// astra-419: a code span in a heading was offered as a typo.
+    @Test func markdownSkipsCodeInAHeading() {
+        let (ns, t, all) = tokens("## The `codde` sentense `foo_br` end\n", .markdown)
+        let scope = SpellScope.ranges(language: .markdown, tokens: t, in: all)
+        #expect(!covered("codde", in: ns, scope))
+        #expect(!covered("foo_br", in: ns, scope))
+        #expect(covered("sentense", in: ns, scope))
+        #expect(covered("end", in: ns, scope))
+        #expect(t.map(\.kind) == [.heading, .code, .heading, .code, .heading])
+    }
+
     @Test func markdownSkipsCodeInAColouredFence() {
         let (ns, t, all) = tokens("A sentense.\n```swift\nlet mispeledName = foo(bar) // wrod\n```\nAfter sentense.\n", .markdown)
         let scope = SpellScope.ranges(language: .markdown, tokens: t, in: all)

@@ -12,12 +12,21 @@ public struct SplitEditorState: Codable, Equatable, Sendable {
     public var topLine: Int
     /// The second pane had the focus.
     public var secondFocused: Bool?
+    /// The second pane's own selection (nil in sessions from before 0.7.6).
+    public var selection: NSRange? {
+        guard let at = selectionLocation, at >= 0, let length = selectionLength, length >= 0 else { return nil }
+        return NSRange(location: at, length: length)
+    }
+    var selectionLocation: Int?
+    var selectionLength: Int?
 
-    public init(sideBySide: Bool = false, ratio: Double = 0.5, topLine: Int = 0, secondFocused: Bool? = nil) {
+    public init(sideBySide: Bool = false, ratio: Double = 0.5, topLine: Int = 0, secondFocused: Bool? = nil, selection: NSRange? = nil) {
         self.sideBySide = sideBySide
         self.ratio = ratio
         self.topLine = topLine
         self.secondFocused = secondFocused
+        selectionLocation = selection?.location
+        selectionLength = selection?.length
     }
 
     /// Neither pane smaller than this (points), when the room allows.

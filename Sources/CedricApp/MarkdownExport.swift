@@ -287,7 +287,7 @@ final class MarkdownPDFExport: NSObject {
         (() => { \(PDFFit.script)
           const out = [], y = window.scrollY;
           for (const e of document.querySelectorAll('body > *, li, tr, pre')) { const r = e.getBoundingClientRect(); out.push(r.bottom + y); }
-          return [document.documentElement.scrollHeight, out]; })()
+          return [document.documentElement.scrollHeight, \(PageBreaks.contentEndScript), out]; })()
         """
         guard !finished else { return }
         preview.webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
@@ -295,11 +295,13 @@ final class MarkdownPDFExport: NSObject {
                 guard let self, !self.finished else { return }
                 var total = h
                 var bottoms: [CGFloat] = []
+                var end: CGFloat?
                 if case .success(let v) = result, let a = v as? [Any] {
                     total = CGFloat((a.first as? NSNumber)?.doubleValue ?? Double(h))
+                    if a.count == 3 { end = (a[1] as? NSNumber).map { CGFloat($0.doubleValue) } }
                     bottoms = ((a.last as? [Any]) ?? []).compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
                 }
-                self.makePages(PageBreaks.cuts(total: total, pageHeight: h, boundaries: bottoms))
+                self.makePages(PageBreaks.cuts(total: total, pageHeight: h, boundaries: bottoms, contentEnd: end))
             }
         }
     }

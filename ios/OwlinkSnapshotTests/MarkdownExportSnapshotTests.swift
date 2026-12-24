@@ -149,6 +149,22 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         XCTAssertTrue(drawn.contains("Short"))
     }
 
+    /// astra-360: the page's own bottom padding got a blank page to itself.
+    func testTheBottomPaddingGetsNoPageOfItsOwn() async throws {
+        let h = MarkdownExportIOS.pageHeight
+        var full = 0
+        for lines in 42...56 {
+            let code = (1...lines).map { "line \($0)" }.joined(separator: "\n")
+            let (pdf, layout) = try await pagedPDF(await render("```\n\(code)\n```"))
+            guard let last = layout.bottoms.max(), last <= h, layout.total > h else { continue }
+            full += 1
+            XCTAssertEqual(pdf.pageCount, 1, "\(lines) lines")
+            XCTAssertTrue(pdf.page(at: 0)?.string?.contains("line \(lines)") == true)
+            assertFullSizePages(pdf)
+        }
+        XCTAssertGreaterThan(full, 0, "no length filled the page")
+    }
+
     func testPDFPagesAreCutBetweenBlocksAtFullPageSize() async throws {
         XCTAssertEqual(MarkdownExportIOS.pageHeight, (760 * 11 / 8.5).rounded())
 

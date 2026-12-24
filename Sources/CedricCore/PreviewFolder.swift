@@ -123,18 +123,28 @@ public enum PDFFit {
 /// bottom that fits on each page (so no line is cut in two), or at the
 /// page height when no block ends on it.
 public enum PageBreaks {
-    public static func cuts(total: CGFloat, pageHeight h: CGFloat, boundaries: [CGFloat]) -> [CGFloat] {
+    /// The script part that measures where the content ends (`contentEnd`):
+    /// everything in the body, bare text too, without the body's own padding.
+    public static let contentEndScript = """
+    (() => { const r = document.createRange(); r.selectNodeContents(document.body);
+      return r.getBoundingClientRect().bottom + window.scrollY; })()
+    """
+
+    /// `contentEnd`: below it is only the page's own bottom padding, which
+    /// gets no page of its own when the content fills the last one.
+    public static func cuts(total: CGFloat, pageHeight h: CGFloat, boundaries: [CGFloat], contentEnd: CGFloat? = nil) -> [CGFloat] {
         guard total > 0, h > 0 else { return [0, max(total, 1)] }
         let sorted = Array(Set(boundaries.filter { $0 > 0 && $0 < total })).sorted()
         var cuts: [CGFloat] = [0]
         var y: CGFloat = 0
-        while total - y > h {
+        let end = min(total, max(contentEnd ?? total, boundaries.max() ?? 0))
+        while end - y > h {
             // Not less than half a page, so a page is never nearly empty.
             let best = sorted.last { $0 <= y + h && $0 >= y + h / 2 }
             y = best ?? y + h
             cuts.append(y)
         }
-        cuts.append(total)
+        cuts.append(min(total, y + h))
         return cuts
     }
 }

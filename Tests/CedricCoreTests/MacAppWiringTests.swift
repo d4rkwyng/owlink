@@ -253,6 +253,29 @@ struct MacAppWiringTests {
         #expect(try body("private func remove(_ c: OwlEditCard)", in: file).contains("if hadFocus { panel.makeFirstResponder(input) }"))
     }
 
+    /// astra-277, on the Mac: typing over the word shown keeps the caret there.
+    @Test func fixTyposLeavesTheCaretToTyping() throws {
+        let file = "Sources/CedricApp/SpellStepPanel.swift"
+        #expect(try body("private func reveal()", in: file).contains("if !typingOn {"))
+        #expect(try body("func textEdited(", in: file).contains("self.typingOn = self.tab?.window?.isKeyWindow == true"))
+        for action in ["change", "changeAll", "skip", "ignoreAll", "learn"] {
+            #expect(try body("@objc func \(action)(_ sender: Any?)", in: file).contains("typingOn = false"), "\(action)")
+        }
+    }
+
+    /// astra-183, astra-292, astra-360, a2-02 and a2-04, in the app.
+    @Test func smallFixesAreWired() throws {
+        #expect(try body("func openResult(", in: "Sources/CedricApp/EditorTools.swift").contains("if r.isStill(at: range"))
+        let split = "Sources/CedricApp/SplitEditor.swift"
+        #expect(try body("var sessionSplit: SplitEditorState?", in: split).contains("selection: s.second.textView.selectedRange()"))
+        #expect(try body("func restoreSplit(", in: split).contains("st.selection"))
+        #expect(try body("private func print()", in: "Sources/CedricApp/MarkdownExport.swift").contains("contentEnd: end)"))
+        #expect(try body("private func finished(", in: "Sources/CedricApp/FindInFilesPanel.swift").contains("s.skippedUnreadable > 0"))
+        let office = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/CedricApp/OfficeTab.swift"), encoding: .utf8)
+        #expect(office.contains("limit.asTextMessage(name: url.lastPathComponent)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

@@ -36,6 +36,10 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
     private(set) var doneButton: NSButton!
     /// Our own edits: not reported back to the stepper as the user's.
     private var applying = false
+    /// The user typed over the word shown while writing in the document: the
+    /// next one is offered, but the caret stays where they are typing.
+    /// Selecting it would put their next letter in its place (astra-277).
+    private var typingOn = false
     private var scanScheduled = false
     /// Chunks checked per run-loop turn while looking for the next word.
     static let chunksPerTurn = 4
@@ -239,8 +243,10 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func reveal() {
         guard let tab, let c = stepper.current else { return }
         let tv = tab.textView
-        tv.setSelectedRange(c.range)
-        tab.reveal(c.range)
+        if !typingOn {
+            tv.setSelectedRange(c.range)
+            tab.reveal(c.range)
+        }
         position()
     }
 
@@ -271,6 +277,7 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
     private var canEdit: Bool { tab?.textView.isEditable == true }
 
     @objc func change(_ sender: Any?) {
+        typingOn = false
         guard stepper.current != nil else { if stepper.isFinished { done(nil) }; return }
         guard canEdit, let rep = selectedGuess, let edit = stepper.change(to: rep) else { NSSound.beep(); return }
         apply([edit], name: String(localized: "Change Spelling"))
@@ -278,18 +285,21 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc func changeAll(_ sender: Any?) {
+        typingOn = false
         guard canEdit, let rep = selectedGuess else { NSSound.beep(); return }
         apply(stepper.changeAll(to: rep), name: String(localized: "Change All Spelling"))
         showNext()
     }
 
     @objc func skip(_ sender: Any?) {
+        typingOn = false
         guard stepper.current != nil else { NSSound.beep(); return }
         stepper.skip()
         showNext()
     }
 
     @objc func ignoreAll(_ sender: Any?) {
+        typingOn = false
         guard let c = stepper.current, let tab else { return }
         EditorTextView.spellDictionary.ignoreWord(c.word, inSpellDocumentWithTag: tab.textView.spellCheckerDocumentTag)
         stepper.ignoreAll()
@@ -298,6 +308,7 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc func learn(_ sender: Any?) {
+        typingOn = false
         guard let c = stepper.current else { return }
         EditorTextView.spellDictionary.learnWord(c.word)
         stepper.ignoreAll()
@@ -369,6 +380,7 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
             // The word itself was edited: on to the next (after this edit is done).
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.stepper.current == nil, self.panel.parent != nil else { return }
+                self.typingOn = self.tab?.window?.isKeyWindow == true
                 self.showNext()
             }
         } else {

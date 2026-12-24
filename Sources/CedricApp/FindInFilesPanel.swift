@@ -746,6 +746,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             if s.cancelled { parts.append(String(localized: "stopped")) }
             if s.skippedBinary > 0 { parts.append(String(localized: "\(s.skippedBinary) binary skipped")) }
             if s.skippedLarge > 0 { parts.append(String(localized: "\(s.skippedLarge) over 20 MB skipped")) }
+            if s.skippedUnreadable > 0 { parts.append(String(localized: "\(s.skippedUnreadable) couldn’t be read")) }
             status.stringValue = parts.joined(separator: ", ")
             status.toolTip = status.stringValue
             if s.truncated, replaceMode { summary.stringValue = String(localized: "Too many matches: narrow the search.") }

@@ -238,6 +238,26 @@ final class FixTyposTests: XCTestCase {
 
     // MARK: The system's underlines
 
+    /// astra-277: typing over the word shown selected the next typo, so the
+    /// next letter replaced that word.
+    func testTypingOverTheWordKeepsTheCaretThere() throws {
+        let e = editor("Teh first line.\nThen a wrod here.\n")
+        let s = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["Teh": ["The"], "wrod": ["word"]])))
+        XCTAssertEqual(s.current?.word, "Teh")
+        XCTAssertTrue(e.textView.becomeFirstResponder())
+        e.textView.selectedRange = NSRange(location: 2, length: 0)
+        e.textView.insertText("x")
+        settle()
+        XCTAssertEqual(s.current?.word, "wrod", "the next word is offered")
+        e.textView.insertText("y")
+        settle()
+        XCTAssertEqual(e.textView.text, "Texyh first line.\nThen a wrod here.\n")
+        // GUARD: a button in the card goes back to showing the word.
+        s.change()
+        XCTAssertEqual(e.textView.text, "Texyh first line.\nThen a word here.\n")
+        s.done()
+    }
+
     func testIgnoreAllAndLearnWordRefreshTheSystemUnderlines() throws {
         AppSettings.defaults.set(true, forKey: AppSettings.Key.checkSpellingWhileTyping)
         let md = editor("A zorb, a wrod and a qux.\n")

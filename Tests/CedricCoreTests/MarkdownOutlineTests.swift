@@ -58,4 +58,13 @@ import Testing
         // One block taller than a page: cut at the page height.
         #expect(PageBreaks.cuts(total: 2500, pageHeight: 1000, boundaries: [100, 2400]) == [0, 1000, 2000, 2500])
     }
+
+    /// astra-360: a page only for the padding under the last block.
+    @Test func paddingAloneGetsNoPage() {
+        #expect(PageBreaks.cuts(total: 1040, pageHeight: 1000, boundaries: [980], contentEnd: 980) == [0, 1000])
+        #expect(PageBreaks.cuts(total: 2040, pageHeight: 1000, boundaries: [900, 1890], contentEnd: 1890) == [0, 900, 1900])
+        // GUARD: content past the last block (bare text) keeps its page, and so does a block past `contentEnd`.
+        #expect(PageBreaks.cuts(total: 1080, pageHeight: 1000, boundaries: [980], contentEnd: 1020) == [0, 980, 1080])
+        #expect(PageBreaks.cuts(total: 1080, pageHeight: 1000, boundaries: [980, 1015], contentEnd: 900) == [0, 980, 1080])
+    }
 }

@@ -93,6 +93,10 @@ final class SpellStepController {
     /// Our own edits: not reported back to the stepper as the user's.
     private var applying = false
     private var scanScheduled = false
+    /// The user typed over the word shown while writing in the document: the
+    /// next one is offered, but the caret stays where they are typing.
+    /// Selecting it would put their next letter in its place (astra-277).
+    private var typingOn = false
     private(set) var isOpen = false
     /// Chunks checked per run-loop turn while looking for the next word.
     static let chunksPerTurn = 4
@@ -159,6 +163,7 @@ final class SpellStepController {
         guard let editor, isOpen else { return }
         editor.view.bringSubviewToFront(card)
         card.becomeFirstResponder()
+        typingOn = false
         reveal()
     }
 
@@ -265,8 +270,10 @@ final class SpellStepController {
     /// drawn while the card has focus).
     private func reveal() {
         guard let editor, let c = stepper.current else { return }
-        editor.textView.selectedRange = c.range
-        editor.revealRange(c.range)
+        if !typingOn {
+            editor.textView.selectedRange = c.range
+            editor.revealRange(c.range)
+        }
         paint(c.range)
         position()
     }
@@ -329,6 +336,7 @@ final class SpellStepController {
 
     func change() {
         guard stepper.current != nil else { if stepper.isFinished { done() }; return }
+        typingOn = false
         guard canEdit, let rep = selectedGuess, let edit = stepper.change(to: rep) else { return }
         apply([edit], name: String(localized: "Change Spelling"))
         showNext()
@@ -336,18 +344,21 @@ final class SpellStepController {
 
     func changeAll() {
         guard stepper.current != nil, canEdit, let rep = selectedGuess else { return }
+        typingOn = false
         apply(stepper.changeAll(to: rep), name: String(localized: "Change All Spelling"))
         showNext()
     }
 
     func skip() {
         guard stepper.current != nil else { return }
+        typingOn = false
         stepper.skip()
         showNext()
     }
 
     func ignoreAll() {
         guard let c = stepper.current else { return }
+        typingOn = false
         checker.ignore(c.word)
         stepper.ignoreAll()
         editor?.refreshSpellingMarks()
@@ -356,6 +367,7 @@ final class SpellStepController {
 
     func learn() {
         guard let c = stepper.current else { return }
+        typingOn = false
         checker.learn(c.word)
         stepper.ignoreAll()
         editor?.refreshSpellingMarks()
@@ -410,6 +422,7 @@ final class SpellStepController {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isOpen, self.stepper.current == nil else { return }
                 self.clearPaint()
+                self.typingOn = self.editor?.textView.isFirstResponder == true
                 self.showNext()
             }
         } else {
