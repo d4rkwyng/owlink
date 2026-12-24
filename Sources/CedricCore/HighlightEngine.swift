@@ -95,14 +95,7 @@ public final class HighlightEngine {
         var state: UInt32 = 0
         if tokenizer.carriesState {
             // Walk forward from the last line with a known state.
-            var line = states.count - 1
-            state = states[line]
-            while line < lines.lowerBound {
-                scratch.removeAll(keepingCapacity: true)
-                scan(line: line, text: text, index: index, state: &state, into: &scratch)
-                line += 1
-                states.append(state)
-            }
+            scanStates(upTo: lines.lowerBound, in: text, index: index)
             state = states[lines.lowerBound]
         }
         var out: [Token] = []
@@ -116,6 +109,41 @@ public final class HighlightEngine {
         return out
     }
 
+    /// Lines `readyLines` scans between two looks at the clock.
+    static let linesPerLook = 64
+
+    /// The lines of `lines` that can be colored now, scanning toward them
+    /// for at most about `budget` seconds. In a language with state between
+    /// lines, a jump far down needs every line above scanned first, which
+    /// takes seconds in a very large file: the caller colors what this
+    /// returns and asks again on a later turn for the rest. Every call gets
+    /// further, so asking again ends.
+    public func readyLines(_ lines: IndexSet, in text: NSString, index: LineIndex, budget: TimeInterval) -> IndexSet {
+        guard tokenizer.carriesState else { return lines }
+        let deadline = ProcessInfo.processInfo.systemUptime + budget
+        var ready = IndexSet()
+        for r in lines.rangeView {
+            let target = min(r.lowerBound, index.lineCount - 1)
+            while states.count <= target {
+                scanStates(upTo: min(target, states.count - 1 + Self.linesPerLook), in: text, index: index)
+                if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            }
+            guard states.count > target else { return ready }
+            ready.insert(integersIn: r)
+        }
+        return ready
+    }
+
+    /// Scans forward from the last line with a known start state until line `line` has one.
+    private func scanStates(upTo line: Int, in text: NSString, index: LineIndex) {
+        var state = states[states.count - 1]
+        while states.count <= line {
+            scratch.removeAll(keepingCapacity: true)
+            scan(line: states.count - 1, text: text, index: index, state: &state, into: &scratch)
+            states.append(state)
+        }
+    }
+
     /// One line's tokens (offsets relative to the line start) and the
     /// state at its start and end, for code folding. Walks from the last
     /// known state like `tokens(forLines:)` and extends the cache.
@@ -124,14 +152,7 @@ public final class HighlightEngine {
         guard line >= 0, line < index.lineCount else { return (0, 0) }
         var state: UInt32 = 0
         if tokenizer.carriesState {
-            var l = states.count - 1
-            state = states[l]
-            while l < line {
-                scratch.removeAll(keepingCapacity: true)
-                scan(line: l, text: text, index: index, state: &state, into: &scratch)
-                l += 1
-                states.append(state)
-            }
+            scanStates(upTo: line, in: text, index: index)
             state = states[line]
         }
         let start = state

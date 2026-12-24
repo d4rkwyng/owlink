@@ -160,6 +160,10 @@ Merged since the last release; ships in the next update.
 - **Open Quickly (Mac, iPhone and iPad):** After a `.gitignore` is deleted, the files it hid are listed (Mac). Files moved away no longer push out others that match (iPhone and iPad).
 - **Keyboard Shortcuts (Mac):** The list is up to date each time you open it.
 - **Quotes (iPhone and iPad):** After Redo brings back a pair of quotes, typing the closing one steps over it.
+- **Large source files (Mac, iPhone and iPad):** Jumping far down a very large file no longer freezes Owlink while it works out the colors. They appear a moment later.
+- **Ask AI Now (Mac):** If the check finds nothing, takes too long or gets no answer, Cedric says so. Before, nothing happened. It also waits longer, so a model that is still loading has time to answer.
+- **Ask Cedric (Mac):** Escape stops an answer or closes the panel wherever the keyboard is in it. After you use Apply or Skip from the keyboard, you are back in the question field.
+- **AI server (Mac):** Typing a new server address no longer keeps the model you had picked on the old one.
 
 ## [0.7.5] - 2026-12-23
 

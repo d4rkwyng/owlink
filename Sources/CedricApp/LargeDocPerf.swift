@@ -70,7 +70,7 @@ enum LargeDocPerf {
             for k in 0..<n {
                 let s = DevHooks.now()
                 tab.textView.insertText(String(keys[k % keys.count]), replacementRange: tab.textView.selectedRange())
-                tab.colorizer.colorViewport()
+                tab.colorizer.colorViewport(wait: true)
                 if writing { tab.applyFocusNow() }   // its deferred pass, timed with the key
                 tab.window?.displayIfNeeded()
                 samples.append((DevHooks.now() - s) * 1000)

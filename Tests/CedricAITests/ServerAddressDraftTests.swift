@@ -66,6 +66,23 @@ import Testing
         #expect(typed.baseURL.absoluteString == "http://192.168.1.30:1234/v1", "a typed one counts")
     }
 
+    /// astra-47: the Mac's settings kept the old server's model for a new address.
+    @Test func aNewAddressForgetsTheOldServersModel() {
+        var s = custom("http://192.168.1.20:1234/v1")
+        s.model = "qwen"
+        func read(_ field: String, model: String?) -> LocalAISettings? {
+            guard case .apply(let next) = s.readControls(.init(enabled: true, backend: .custom, addressText: field, model: model,
+                                                               minInterval: s.minInterval, automaticChecks: false)) else { return nil }
+            return next
+        }
+        #expect(read("192.168.1.30:1234", model: "qwen")?.model == nil)
+        #expect(read("192.168.1.30:1234", model: "qwen")?.baseURL.absoluteString == "http://192.168.1.30:1234/v1")
+        // GUARD: the same server keeps it, and a model picked now counts.
+        #expect(read("192.168.1.20:1234", model: "qwen")?.model == "qwen")
+        #expect(read("192.168.1.20:1234", model: "llama")?.model == "llama")
+        #expect(read("192.168.1.30:1234", model: "llama")?.model == "llama")
+    }
+
     /// GUARD: settings saved before this one existed still load.
     @Test func olderSettingsStillLoad() throws {
         let s = custom("http://192.168.1.20:1234/v1")

@@ -228,6 +228,31 @@ struct MacAppWiringTests {
         #expect(show.contains("tv.string = body"))
     }
 
+    /// astra-211: coloring after a far jump goes a slice at a time.
+    @Test func coloringAFarJumpIsSliced() throws {
+        let color = try body("func colorViewport(", in: "Sources/CedricApp/SyntaxColorizer.swift")
+        #expect(color.contains("engine.readyLines(todo, in: text, index: index, budget: Self.scanBudget)"))
+        #expect(color.contains("if ready != todo { scheduleViewport() }"))
+    }
+
+    /// astra-885: Ask AI Now that ended without a hint said nothing.
+    @Test func askAINowSaysWhyThereIsNoHint() throws {
+        let hub = "Sources/CedricApp/Owl/OwlHub.swift"
+        #expect(try body("ai.onThinking = {", in: hub).contains("self?.askedCheckEnded(id, outcome)"))
+        let ended = try body("private func askedCheckEnded(", in: hub)
+        #expect(ended.contains("LocalAIOwlBridge.askedCheckNote(outcome)"))
+        #expect(ended.contains("owl.showNotice("))
+    }
+
+    /// astra-721: Escape worked only in the question field, and the keyboard
+    /// was left nowhere after Apply or Skip was pressed with it.
+    @Test func askCedricKeepsTheKeyboard() throws {
+        let file = "Sources/CedricApp/Owl/OwlChatPanel.swift"
+        #expect(try body("init(tab: EditorWindowController) {", in: file).contains("window.onEscape = { [weak self] in self?.escape() }"))
+        #expect(try body("override func keyDown(with event: NSEvent)", in: file).contains("event.keyCode == 53"))
+        #expect(try body("private func remove(_ c: OwlEditCard)", in: file).contains("if hadFocus { panel.makeFirstResponder(input) }"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

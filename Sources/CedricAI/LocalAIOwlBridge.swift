@@ -39,6 +39,21 @@ public final class LocalAIOwlBridge {
     /// After each finished check (delivered, timed out, cancelled, stale).
     public var onCheck: (() -> Void)?
 
+    /// A check the user asked for ended, after `onHints` had what it found.
+    public var onAskedCheckEnded: ((UUID, OwlScheduler.Outcome) -> Void)?
+
+    /// What to say when a check the user asked for ended with no hint to
+    /// show; nil when nothing needs saying (an edit or a newer check ended it).
+    nonisolated public static func askedCheckNote(_ outcome: OwlScheduler.Outcome) -> String? {
+        switch outcome {
+        case .delivered(count: 0): return String(localized: "Cedric found nothing to point out.")
+        case .delivered: return String(localized: "Cedric found nothing new to point out.")
+        case .timedOut: return String(localized: "Cedric couldn’t finish the check: the AI took too long. Try again.")
+        case .failed: return String(localized: "Cedric couldn’t finish the check: the AI didn’t answer.")
+        case .cancelled, .stale: return nil
+        }
+    }
+
     /// A request started (true) or ended, timed out or was cancelled (false).
     public var onThinking: ((UUID, Bool) -> Void)?
     /// Hints for a context; ranges are relative to `context.text`.
@@ -182,9 +197,10 @@ public final class LocalAIOwlBridge {
             clock: clock, power: power,
             onOutcome: { [weak self] id, outcome in
                 Task { @MainActor in
-                    if token == self?.applyToken { self?.asked.remove(id) }
+                    let wasAsked = token == self?.applyToken && self?.asked.remove(id) != nil
                     self?.setThinking(id, false, token: token)
                     self?.recordCheck(outcome, token: token)
+                    if wasAsked { self?.onAskedCheckEnded?(id, outcome) }
                 }
             },
             onStart: { [weak self] ctx in

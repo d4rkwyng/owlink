@@ -16,6 +16,8 @@ final class SyntaxColorizer {
     private(set) var foreground: UIColor = .label
     private var pending = false
     static let margin = 80
+    /// Seconds one pass may spend scanning lines above the viewport.
+    static let scanBudget: TimeInterval = 0.008
     var lineIndex: () -> LineIndex = { LineIndex() }
 
     init(textView: UITextView, language: Language) {
@@ -154,8 +156,10 @@ final class SyntaxColorizer {
                       y: origin.y + frame.minY + tv.textContainerInset.top, width: 2, height: frame.height)
     }
 
+    /// Colors the lines near the viewport that aren't colored yet and returns
+    /// how many. `wait`: all of them now, however long the scan takes (tests).
     @discardableResult
-    func colorViewport() -> Int {
+    func colorViewport(wait: Bool = false) -> Int {
         guard let tv = textView else { return 0 }
         let storage = tv.textStorage
         if tv.markedTextRange != nil { scheduleLater(); return 0 }
@@ -169,6 +173,14 @@ final class SyntaxColorizer {
         todo.subtract(colored)
         guard !todo.isEmpty else { return 0 }
         let text = storage.string as NSString
+        if !wait {
+            // Far below what has been scanned, the lines above come first:
+            // a little on each turn, so a jump in a large file doesn't freeze.
+            let ready = engine.readyLines(todo, in: text, index: index, budget: Self.scanBudget)
+            if ready != todo { scheduleViewport() }
+            todo = ready
+            guard !todo.isEmpty else { return 0 }
+        }
         var count = 0
         storage.beginEditing()
         for r in todo.rangeView {

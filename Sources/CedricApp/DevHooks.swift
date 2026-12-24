@@ -478,7 +478,7 @@ enum DevHooks {
         let t2 = now()
         metric("load_text_ms", (t2 - t1) * 1000)
         tab.window?.displayIfNeeded()
-        let colored = tab.colorizer.colorViewport()
+        let colored = tab.colorizer.colorViewport(wait: true)
         tab.window?.displayIfNeeded()
         let t3 = now()
         metric("first_paint_ms", (t3 - t2) * 1000)
@@ -490,7 +490,7 @@ enum DevHooks {
         tab.textView.setSelectedRange(NSRange(location: tab.lineIndex.length, length: 0))
         tab.reveal(NSRange(location: tab.lineIndex.length, length: 0))
         tab.window?.displayIfNeeded()
-        tab.colorizer.colorViewport()
+        tab.colorizer.colorViewport(wait: true)
         tab.window?.displayIfNeeded()
         metric("jump_to_end_ms", (now() - t4) * 1000)
 
@@ -501,14 +501,14 @@ enum DevHooks {
         tab.textView.setSelectedRange(NSRange(location: mid, length: 0))
         tab.reveal(NSRange(location: mid, length: 0))
         tab.window?.displayIfNeeded()
-        tab.colorizer.colorViewport()
+        tab.colorizer.colorViewport(wait: true)
         let n = env["CEDRIC_PERF_TYPE"].flatMap(Int.init) ?? 200
         var samples: [Double] = []
         let keys = Array("let value = 42 // typing\n")
         for k in 0..<n {
             let s = now()
             tab.textView.insertText(String(keys[k % keys.count]), replacementRange: tab.textView.selectedRange())
-            tab.colorizer.colorViewport()
+            tab.colorizer.colorViewport(wait: true)
             tab.window?.displayIfNeeded()
             samples.append((now() - s) * 1000)
         }
