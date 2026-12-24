@@ -69,12 +69,15 @@ public final class OwlCoordinator {
         fileprivate let after: [UInt16]
         // The run starts at the document start, so the empty before side is a known edge.
         fileprivate let startsDocument: Bool
+        // The run ends at the document end.
+        fileprivate let endsDocument: Bool
         public static let empty = Anchor(before: [], after: [])
 
-        init(before: [UInt16], after: [UInt16], startsDocument: Bool = false) {
+        init(before: [UInt16], after: [UInt16], startsDocument: Bool = false, endsDocument: Bool = false) {
             self.before = before
             self.after = after
             self.startsDocument = startsDocument
+            self.endsDocument = endsDocument
         }
 
         /// Require the exact UTF-16 run. One matching informative side is enough.
@@ -88,6 +91,8 @@ public final class OwlCoordinator {
         /// out the hint. A run at the document start counts the start as an informative edge:
         /// it stays valid while it starts there and its suffix is intact, even if text was appended.
         /// For Fix it, the owl says the text changed and checks again.
+        /// An empty run (a fix that only inserts) has no text of its own to compare, so one side is not enough:
+        /// both must match, and one captured at the document's start or end must still be there (astra-713).
         func matches(range: NSRange, expected: String, in text: NSString) -> Bool {
             func holds(_ units: some Collection<UInt16>, at start: Int) -> Bool {
                 guard start >= 0, start <= text.length - units.count else { return false }
@@ -96,6 +101,10 @@ public final class OwlCoordinator {
             guard range.length == expected.utf16.count, holds(expected.utf16, at: range.location) else { return false }
             let beforeStart = range.location - before.count
             let end = NSMaxRange(range)
+            if expected.isEmpty {
+                return (!startsDocument || range.location == 0) && (!endsDocument || end == text.length)
+                    && (before.isEmpty || holds(before, at: beforeStart)) && (after.isEmpty || holds(after, at: end))
+            }
             // A run captured at the document start stays valid while it still starts there
             // and the short suffix after it is untouched; text may have been added after it.
             // An edit inside the suffix or before the run rules it out.
@@ -122,7 +131,8 @@ public final class OwlCoordinator {
         let before = side(max(0, r.location - Anchor.sideLength)..<r.location, edgeKnown: context.textStart == 0)
         let after = side(end..<min(text.length, end + Anchor.sideLength), edgeKnown: context.isWholeDocument)
         return (range, text.substring(with: r), Anchor(before: before, after: after,
-                                                       startsDocument: context.textStart == 0 && r.location == 0))
+                                                       startsDocument: context.textStart == 0 && r.location == 0,
+                                                       endsDocument: context.isWholeDocument && end == text.length))
     }
 
     /// A hint the owl showed, kept for the popover's "Recent hints" so it

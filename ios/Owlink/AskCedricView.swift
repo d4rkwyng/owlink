@@ -32,6 +32,8 @@ final class AskCedricModel: ObservableObject {
         var destination: String?
         /// What this question or answer was about (`OwlChatSubject`).
         var subject: OwlChatSubject?
+        /// How each line the answer cites read when it was asked, so a tap finds it after an edit.
+        var cited: [Int: String] = [:]
     }
 
     /// The live document, for Apply / Skip. Tools still read the snapshot
@@ -52,6 +54,27 @@ final class AskCedricModel: ObservableObject {
             return p.revalidated(text: text, generation: generation, language: language, fileName: fileName,
                                  script: JSCSyntaxChecker())
         }
+    }
+
+    /// The text the running answer is about, until its cited lines are kept with it.
+    private var askedSnapshot: OwlDocumentSnapshot?
+
+    /// Where a line `entry` cites is in the document now; nil: it has changed since it was read.
+    func lineNow(_ line: Int, in entry: Entry) -> Int? {
+        var cited = entry.cited
+        if entry.id == answerID, let s = askedSnapshot {
+            cited = LineCitations.cited(in: entry.text, text: s.text as NSString, lines: s.lines)
+        }
+        guard let was = cited[line] else { return line }
+        let now = documentNow()
+        return LineCitations.now(line, was: was, text: now.text, lines: now.lines)
+    }
+
+    private func keepCitedLines(_ id: UUID) {
+        defer { askedSnapshot = nil }
+        guard let s = askedSnapshot, let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        let shown = ([entries[i].text] + entries[i].sections.map(\.text)).joined(separator: "\n\n")
+        entries[i].cited = LineCitations.cited(in: OwlCitations.displayText(shown), text: s.text as NSString, lines: s.lines)
     }
 
     @Published var question = ""
@@ -435,6 +458,7 @@ final class AskCedricModel: ObservableObject {
                 entries[i].role = .note
                 entries[i].text = String(localized: "Stopped.")
             }
+            keepCitedLines(id)
         }
         answerID = nil
         running = false
@@ -481,6 +505,7 @@ final class AskCedricModel: ObservableObject {
         let id = requestID
         let answerID = answer.id
         self.answerID = answerID
+        askedSnapshot = snap
         lastQuestion = q
         lastAction = action
         readScopeLabel = nil
@@ -498,6 +523,7 @@ final class AskCedricModel: ObservableObject {
                 if self.requestID == id {
                     self.running = false
                     self.startedAt = nil
+                    self.keepCitedLines(answerID)
                     self.answerID = nil
                     self.verdictStream = nil
                     self.reviewProgress = nil
@@ -662,10 +688,12 @@ final class AskCedricModel: ObservableObject {
             } }
         }
         guard requestID == id else { return true }
-        guard let result = reviewed else {
+        guard var result = reviewed else {
             finish(error: String(localized: "Canceled; nothing was sent."))
             return true
         }
+        // Stop after the combined answer came but before this resumed: it isn't shown as finished; the notes stay (astra-813).
+        result = result.published(cancelled: Task.isCancelled)
         if !result.stopped, result.error == nil, plan.parts.count <= maxParts {
             readScopeLabel = OwlChunkedReview.readLabel(plan)
             readScopeGeneration = request.snapshot.generation
@@ -907,6 +935,8 @@ struct AskCedricView: View {
     var onPopOut: (() -> Void)? = nil
     /// A "Line N" citation was tapped. The editor jumps; the text is not changed.
     var onJumpToLine: ((Int) -> Void)? = nil
+    /// A tapped citation's line is no longer in the document.
+    var onLineChanged: ((Int) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
@@ -956,15 +986,7 @@ struct AskCedricView: View {
         .tint(c.accent)
         .background(c.background.ignoresSafeArea())
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
-        .environment(\.openURL, OpenURLAction { [onJumpToLine] url in
-            switch LineCitations.decision(for: url) {
-            case .jumpToLine(let line):
-                onJumpToLine?(line)
-                return .handled
-            case .discard:
-                return .discarded
-            }
-        })
+        .environment(\.openURL, links(in: nil))
         .presentationBackground(c.background)
         .onReceive(NotificationCenter.default.publisher(for: AppSettings.changed)) { _ in theme = AppSettings.theme }
         .task { await model.prepare() }
@@ -1134,9 +1156,10 @@ struct AskCedricView: View {
                     Text(.init(LineCitations.linked(OwlCitations.displayText(e.text)))).font(.body).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .tint(c.accent)
+                        .environment(\.openURL, links(in: e))
                         .accessibilityIdentifier("ask.answer")
                 }
-                if !e.sections.isEmpty { AskSectionNotes(sections: e.sections, colors: c) }
+                if !e.sections.isEmpty { AskSectionNotes(sections: e.sections, colors: c).environment(\.openURL, links(in: e)) }
                 ForEach(e.cards) { card in
                     AskEditCard(entry: e.id, card: card, count: e.cards.count, colors: c,
                                 apply: { model.applyCard(entry: e.id, card: card.id) },
@@ -1167,6 +1190,20 @@ struct AskCedricView: View {
             .accessibilityIdentifier("ask.scan")
         default:
             Text(e.text).font(.footnote).foregroundStyle(c.secondary)
+        }
+    }
+
+    /// A tapped link in an answer: only a line citation does anything, and it goes to that line as it is now.
+    private func links(in entry: AskCedricModel.Entry?) -> OpenURLAction {
+        OpenURLAction { [onJumpToLine, onLineChanged, weak model] url in
+            switch LineCitations.decision(for: url) {
+            case .jumpToLine(let line):
+                guard let entry, let model else { onJumpToLine?(line); return .handled }
+                if let now = model.lineNow(line, in: entry) { onJumpToLine?(now) } else { onLineChanged?(line) }
+                return .handled
+            case .discard:
+                return .discarded
+            }
         }
     }
 

@@ -80,4 +80,27 @@ import Testing
         #expect(ret("‸| a | b |\n|---|---|") == nil)
         #expect(ret("| a | b |\n|---|---|‸") == nil)
     }
+
+    /// FIX (astra-74): one long cell pads every row to its width, and one row with thousands of cells gives every row
+    /// as many, so Tab could turn a 5 MB table into gigabytes. Past the limit the table is left as it is.
+    @Test func aTableThatWouldGrowTooMuchIsLeftAlone() {
+        let head = "| a | b |\n| --- | --- |\n"
+        let caret = NSRange(location: 2, length: 0)
+        let long = head + "| \(String(repeating: "x", count: 9_000)) | y |\n"
+        let wide = head + String(repeating: "|", count: 3_000) + "\n"
+        for start in [long, wide] {
+            let text = (start + String(repeating: "| c | d |\n", count: 300)) as NSString
+            #expect(MarkdownTable.tab(in: text, selection: caret, forward: true) == nil)
+            #expect(MarkdownTable.tab(in: text, selection: caret, forward: false) == nil)
+            #expect(MarkdownTable.format(in: text, selection: caret) == nil)
+            #expect(MarkdownTable.newline(in: text, selection: NSRange(location: 5, length: 0)) == nil)
+            // The same cell in a small table is lined up as before.
+            #expect(MarkdownTable.format(in: start as NSString, selection: caret) != nil)
+        }
+        // Already lined up, a big table doesn't grow, so it still works.
+        let row = "| " + String(repeating: "x", count: 5_000) + " | y   |\n"
+        let big = "| " + "a".padding(toLength: 5_000, withPad: " ", startingAt: 0) + " | b   |\n| "
+            + String(repeating: "-", count: 5_000) + " | --- |\n" + String(repeating: row, count: 400)
+        #expect(MarkdownTable.tab(in: big as NSString, selection: caret, forward: true) != nil)
+    }
 }

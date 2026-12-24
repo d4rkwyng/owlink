@@ -38,6 +38,27 @@ import Testing
         return try #require(c.recent.first)
     }
 
+    /// FIX (astra-713): a fix that only inserts has no text of its own to compare, so it was put in at the old place
+    /// after more was typed there: a final newline ended up in the middle of the new words.
+    @Test func anInsertionNeedsWhatWasOnBothSides() throws {
+        let text = "#!/bin/sh\ncd build\nrm -rf out/old/files/and/folders/here"
+        let end = text.utf16.count
+        let newline = try shownRun(text, at: end, length: 0)
+        #expect(!OwlCoordinator.replay(newline, document: text as NSString).isStale)
+        #expect(OwlCoordinator.replay(newline, document: (text + " more") as NSString).isStale, "typed at the end")
+        #expect(OwlCoordinator.replay(newline, document: String(text.dropLast(4)) as NSString).isStale)
+
+        let after = ("#!/bin/sh\ncd build" as NSString).length
+        let exit = try shownRun(text, at: after, length: 0)
+        #expect(!OwlCoordinator.replay(exit, document: (text + "\nls\n") as NSString).isStale, "far from it")
+        let longer = text.replacingOccurrences(of: "cd build", with: "cd build-new") as NSString
+        #expect(OwlCoordinator.replay(exit, document: longer).isStale, "typed right after it")
+
+        let first = try shownRun("echo hi\n", at: 0, length: 0)
+        #expect(!OwlCoordinator.replay(first, document: "echo hi\n" as NSString).isStale)
+        #expect(OwlCoordinator.replay(first, document: "#!/bin/sh\necho hi\n" as NSString).isStale)
+    }
+
     @Test func shiftedLineDeleted() throws {
         let b = "B: the the end\n"
         let shown = try shownRun("A: the the end\n" + b, at: 3)

@@ -16,6 +16,8 @@ final class EditorOwl {
         var offset: Int
         var generation: Int
         var seen: String?
+        /// The text around it then, as on the Mac.
+        var anchor: OwlCoordinator.Anchor = .empty
     }
 
     let documentID = UUID()
@@ -28,6 +30,8 @@ final class EditorOwl {
         var isOn: Bool { get { lock.withLock { on } } set { lock.withLock { on = newValue } } }
     }
     let largeMode = LargeModeFlag()
+    /// Whether an input method is composing: its text isn't the document's yet, so an automatic check waits (astra-728).
+    var isComposing: () -> Bool = { false }
     private let rules = RulesHintProvider()
     private(set) var hints: [Shown] = []
     private(set) var current = 0
@@ -86,12 +90,16 @@ final class EditorOwl {
         cancelAutomaticIfNotAllowed()   // every settings change and edit comes through here
         guard AppSettings.owlHints else { if !hints.isEmpty { hints = []; onChange?() }; return }
         task = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(800))
-            guard !Task.isCancelled, let self else { return }
+            // Ending a composition isn't always an edit, so nothing else would start the check: it waits here.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled, self != nil else { return }
+            } while self?.isComposing() == true
+            guard let self else { return }
             let s = snap()
             let window = Self.window(s, documentID: self.documentID)
             let found = self.rules.check(window.context, facts: s.facts)
-            self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: "rules")
+            self.merge(found, window: window, generation: s.generation, source: "rules")
             let ai = AIStore.load(from: self.defaults)
             if ai.isUsable, ai.automaticChecks, !s.autoReviewCapped, Date().timeIntervalSince(self.lastAICheck) >= ai.minInterval {
                 self.askAI(snap, quiet: true)
@@ -169,7 +177,7 @@ final class EditorOwl {
                 return
             }
             if found.isEmpty, !quiet { self.onNote?(String(localized: "Cedric found nothing to point out.")) }
-            self.merge(found, offset: window.offset, generation: s.generation, text: s.text, source: provider.name)
+            self.merge(found, window: window, generation: s.generation, source: provider.name)
         } } } }
     }
 
@@ -178,19 +186,16 @@ final class EditorOwl {
                          language: s.language.rawValue, documentID: documentID, editGeneration: s.generation)
     }
 
-    private func merge(_ found: [OwlHint], offset: Int, generation: Int, text: NSString, source: String) {
+    private func merge(_ found: [OwlHint], window: OwlContextWindow, generation: Int, source: String) {
         let isRules = source == "rules"
         // Rules replace the rules' hints, an AI check the AI's.
         let kept = hints.filter { ($0.hint.source == "rules") != isRules }
         var fresh: [Shown] = []
         for h in found where !dismissed.contains(h.id) {
-            var seen: String?
-            if let r = h.range {
-                let abs = NSRange(location: r.location + offset, length: r.length)
-                guard abs.location >= 0, NSMaxRange(abs) <= text.length else { continue }
-                seen = text.substring(with: abs)
-            }
-            fresh.append(Shown(hint: h, offset: offset, generation: generation, seen: seen))
+            let captured = OwlCoordinator.capture(h, context: window.context)
+            if h.range != nil, captured == nil { continue }
+            fresh.append(Shown(hint: h, offset: window.offset, generation: generation, seen: captured?.expected,
+                               anchor: captured?.anchor ?? .empty))
         }
         // The rules' hints first, then the AI's; at most 4 in all.
         let list = Array((isRules ? fresh + kept : kept + fresh).prefix(4))
@@ -216,13 +221,18 @@ final class EditorOwl {
         onChange?()
     }
 
-    /// The fix's document range and replacement, if the text there is
-    /// still what the provider saw.
+    /// Where `shown` is in the document, if the text there and around it
+    /// is still what the provider saw (the Mac's check: `stillApplies`).
+    static func range(of shown: Shown, in text: NSString) -> NSRange? {
+        guard let r = shown.hint.range, let seen = shown.seen else { return nil }
+        let abs = NSRange(location: r.location + shown.offset, length: r.length)
+        return RulesHintProvider.stillApplies(shown.hint, range: abs, expected: seen, in: text, anchor: shown.anchor) ? abs : nil
+    }
+
+    /// The fix's document range and replacement, if it still applies.
     func fix(in text: NSString) -> (range: NSRange, replacement: String)? {
-        guard let v = visible, let r = v.hint.range, let rep = v.hint.replacement else { return nil }
-        let abs = NSRange(location: r.location + v.offset, length: r.length)
-        guard NSMaxRange(abs) <= text.length, text.substring(with: abs) == v.seen else { return nil }
-        return (abs, rep)
+        guard let v = visible, let rep = v.hint.replacement, let range = Self.range(of: v, in: text) else { return nil }
+        return (range, rep)
     }
 
     /// Automatic checks were turned off (or the owl's hints were): an automatic AI request already
@@ -255,7 +265,8 @@ final class EditorOwl {
     /// `s` was shown in the bubble.
     func markShown(_ s: Shown, now: Date = Date()) {
         let range = s.hint.range.map { NSRange(location: $0.location + s.offset, length: $0.length) }
-        let entry = OwlCoordinator.Shown(hint: s.hint, documentID: documentID, date: now, documentRange: range, expected: s.seen)
+        let entry = OwlCoordinator.Shown(hint: s.hint, documentID: documentID, date: now, documentRange: range, expected: s.seen,
+                                         anchor: s.anchor)
         if recent.first?.hint == entry.hint, recent.first?.documentRange == range { return }
         recent.removeAll { $0.hint.id == s.hint.id }
         recent.insert(entry, at: 0)
@@ -273,7 +284,7 @@ final class EditorOwl {
                            replacement: r.isStale ? nil : h.replacement, source: h.source)
         dismissed.remove(hint.id)
         hints.removeAll { $0.hint.id == hint.id }
-        hints.insert(Shown(hint: hint, offset: 0, generation: generation, seen: r.expected), at: 0)
+        hints.insert(Shown(hint: hint, offset: 0, generation: generation, seen: r.expected, anchor: r.anchor), at: 0)
         if hints.count > 4 { hints.removeLast(hints.count - 4) }
         current = 0
         onChange?()

@@ -55,4 +55,27 @@ import Testing
         #expect(LineCitations.decision(for: URL(string: "owlink-line://40")!) == .jumpToLine(40))
         #expect(LineCitations.decision(for: URL(string: "OWLINK-LINE://7")!) == .jumpToLine(7))
     }
+
+    /// astra-815: a cited line is found by what it said, wherever an edit moved it.
+    @Test func aCitedLineIsFoundAfterAnEdit() {
+        func at(_ n: Int, _ was: String, in text: String) -> Int? {
+            LineCitations.now(n, was: was, text: text as NSString, lines: LineIndex(text as NSString))
+        }
+        let text = "one\ntwo\n\nfour\ntwo"
+        let cited = LineCitations.cited(in: "Line 2, lines 4-5, line 5 and line 99.", text: text as NSString,
+                                        lines: LineIndex(text as NSString))
+        #expect(cited == [2: "two", 4: "four", 5: "two"])
+        #expect(at(4, "four", in: text) == 4)
+        #expect(at(4, "four", in: "zero\n" + text) == 5)
+        #expect(at(4, "four", in: "four\ntwo") == 1)
+        #expect(at(5, "two", in: text + "\nend") == 5, "still there, though line 2 says the same")
+        #expect(at(5, "two", in: "a\ntwo\nc\nd\ne\ntwo") == 6, "the nearest")
+        #expect(at(4, "four", in: "one\ntwo") == nil)
+        #expect(at(3, "", in: "one\n\nthree") == nil, "a blank line isn't looked for")
+        #expect(at(1, "", in: "") == 1)
+        let long = String(repeating: "x", count: 5_000)
+        let kept = LineCitations.cited(in: "line 1", text: long as NSString, lines: LineIndex(long as NSString))
+        #expect(kept[1]?.count == 400)
+        #expect(at(1, kept[1] ?? "", in: "new\n" + long) == 2)
+    }
 }

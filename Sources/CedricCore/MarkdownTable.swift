@@ -11,6 +11,9 @@ import Foundation
 public enum MarkdownTable {
     static let maxLines = 2000
     static let maxLine = 10_000
+    /// The most lining a table up may add to it: one very long cell pads every row to its width, and one row with
+    /// thousands of cells gives every row as many (astra-74). Past this the table is left as it is.
+    static let maxGrowth = 1_000_000
 
     public enum Alignment: Sendable { case none, left, center, right }
 
@@ -163,16 +166,20 @@ public enum MarkdownTable {
     /// padding, the delimiter row's dashes as wide as each column (at
     /// least 3) and its colons kept. Also each formatted row's cells'
     /// text starts (UTF-16 offsets). `lines[1]` is the delimiter row.
-    static func layout(_ lines: [String]) -> (lines: [String], starts: [[Int]], columns: Int) {
+    /// Nil when that would add more than `maxGrowth`.
+    static func layout(_ lines: [String]) -> (lines: [String], starts: [[Int]], columns: Int)? {
         let indent = String(lines[0].prefix { $0 == " " || $0 == "\t" })
         var rows = lines.map { cells($0).map(\.text) }
         let columns = rows.map(\.count).max() ?? 1
-        for k in rows.indices { while rows[k].count < columns { rows[k].append("") } }
         let aligns = rows[1].map { alignment($0) ?? Alignment.none }
         var widths = [Int](repeating: 3, count: columns)
         for (k, row) in rows.enumerated() where k != 1 {
             for (c, cell) in row.enumerated() { widths[c] = max(widths[c], displayWidth(cell)) }
         }
+        // Every row comes out this wide ("| " and " " around each cell), whatever it holds now.
+        let size = rows.count * (indent.utf16.count + 1 + widths.reduce(0) { $0 + $1 + 3 })
+        guard size - lines.reduce(0, { $0 + $1.utf16.count }) <= maxGrowth else { return nil }
+        for k in rows.indices { while rows[k].count < columns { rows[k].append("") } }
         var out: [String] = []
         var starts: [[Int]] = []
         for (k, row) in rows.enumerated() {
@@ -268,8 +275,8 @@ public enum MarkdownTable {
     /// Format › Markdown › Format Table: lines the table up; the caret
     /// stays in its cell.
     public static func format(in text: NSString, selection sel: NSRange) -> TextEdit? {
-        guard let f = find(in: text, selection: sel), isTable(f.region.lines) else { return nil }
-        let l = layout(f.region.lines)
+        guard let f = find(in: text, selection: sel), isTable(f.region.lines),
+              let l = layout(f.region.lines) else { return nil }
         let row = f.region.index
         let cell = min(f.cell, l.columns - 1)
         let at = row == 1 ? l.starts[row][cell] : l.starts[row][cell] + min(f.offset, cellLength(l.lines[row], cell))
@@ -290,7 +297,7 @@ public enum MarkdownTable {
             let n = max(1, cells(lines[0]).count)
             lines.append("|" + String(repeating: " --- |", count: n))
         }
-        var lay = layout(lines)
+        guard var lay = layout(lines) else { return nil }
         var cell = min(f.cell, lay.columns)
         if forward {
             cell += 1
@@ -299,7 +306,8 @@ public enum MarkdownTable {
             if row == 1 { row = 2 }
             if row >= lines.count {
                 lines.append("|" + String(repeating: "  |", count: lay.columns))
-                lay = layout(lines)
+                guard let more = layout(lines) else { return nil }
+                lay = more
                 row = lines.count - 1
             }
         } else {
@@ -329,15 +337,15 @@ public enum MarkdownTable {
         guard row != 1, sel.location - lineStart > lead else { return nil }
         if row >= 2, row == lines.count - 1, cells(line).allSatisfy({ $0.text.isEmpty }) {
             lines.removeLast()
-            let l = layout(lines)
+            guard let l = layout(lines) else { return nil }
             return MarkdownLists.finish(f.region, l.lines + [""], caretLine: row, caretColumn: 0)
         }
         var next = row == 0 ? 2 : row + 1
         if next >= lines.count {
-            lines.append("|" + String(repeating: "  |", count: layout(lines).columns))
+            lines.append("|" + String(repeating: "  |", count: lines.map { cells($0).count }.max() ?? 1))
             next = lines.count - 1
         }
-        let l = layout(lines)
+        guard let l = layout(lines) else { return nil }
         // After the row's last pipe: the new row's first cell.
         let cell = f.cell >= l.columns ? 0 : f.cell
         return MarkdownLists.finish(f.region, l.lines, caretLine: next, caretColumn: l.starts[next][cell])

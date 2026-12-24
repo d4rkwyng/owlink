@@ -118,4 +118,50 @@ final class AskChunkedReviewTests: XCTestCase {
             }
         }
     }
+
+    /// The user presses Stop just as the combined answer arrives.
+    private struct StoppedAtTheEnd: OwlChatEngine {
+        let stop: @MainActor @Sendable () -> Void
+        let fake = FakeChatEngine(delay: 0)
+        var title: String { fake.title }
+        var scoreKey: String { fake.scoreKey }
+        var contextBudget: Int { fake.contextBudget }
+        func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            let combining = messages.contains { if case .user(let s) = $0 { return s.contains(OwlChunkedReviewRunner.notesLabel) }; return false }
+            guard combining else {
+                return try await fake.turn(messages, tools: tools, toolbox: toolbox, maxTokens: maxTokens, onText: onText)
+            }
+            // The main thread is busy with that press while the answer goes back, so the review ends uncancelled
+            // and only what shows it can notice.
+            await withCheckedContinuation { (pressing: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async {
+                    pressing.resume()
+                    Thread.sleep(forTimeInterval: 0.5)
+                    MainActor.assumeIsolated { stop() }
+                }
+            }
+            return .answer("The combined answer.")
+        }
+    }
+
+    /// FIX (astra-813): Stop at the very end still showed the combined answer as finished.
+    func testStopAsTheCombinedAnswerArrivesDoesNotShowItAsFinished() async throws {
+        let text = (1...2000).map { "Line \($0): some text in this document" }.joined(separator: "\n")
+        let model = AskCedricModel(fileName: nil, language: .plain)
+        model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 0) }
+        model.settingsProvider = { .default }
+        model.makeEngine = { _ in StoppedAtTheEnd(stop: { [weak model] in model?.stop() }) }
+        await model.prepare()
+        model.selectScope(.wholeDocument)
+        let finished = expectation(description: "finished")
+        let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+        model.ask("What does this document say?")
+        await fulfillment(of: [finished], timeout: 60)
+        withExtendedLifetime(completion) {}
+        let last = try XCTUnwrap(model.entries.last)
+        XCTAssertFalse(last.text.contains("The combined answer."), last.text)
+        XCTAssertTrue(last.text.contains(String(localized: "Stopped.")), last.text)
+        XCTAssertFalse(last.sections.isEmpty, "the parts' notes stay")
+    }
 }
