@@ -148,6 +148,26 @@ else
     DEVELOPER_DIR="$SDK16" TOOLCHAINS="$SWIFT61_ID" xcrun --toolchain "$SWIFT61_ID" swift build --build-tests --jobs "$JOBS"
 fi
 
+# The build CI's release-config job makes (universal, release, no CEDRIC_CHECKS), which
+# the debug build above can't stand in for. GitHub skips that job on a pull request that
+# only changes app code, so it is made here and the stamp says so (release_build=ran);
+# the merge gate wants that line. The app is built, signed ad hoc and searched, never
+# launched: the launch checks use the account's real Application Support and stay on CI.
+echo "==> [4b/6] release build"
+RELEASE_BUILD="not-needed"
+needed="$(Scripts/mac-jobs-needed.sh "${VERIFY_IOS_BASE:-origin/main}" HEAD)"
+if [ "$TAG_RUN" = 1 ] || ! grep -qx "release_build=false" <<<"$needed"; then
+    RB_OUT="$(pwd)/.dd/release-build"
+    RB_DEVDIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    mkdir -p "$RB_OUT"
+    DEVELOPER_DIR="$RB_DEVDIR" Scripts/bundle-app.sh --no-sign --release --universal --out "$RB_OUT"
+    DEVELOPER_DIR="$RB_DEVDIR" Scripts/sign-adhoc.sh "$RB_OUT/Owlink.app"
+    Scripts/owl-check-bundle.sh --absent "$RB_OUT/Owlink.app"
+    RELEASE_BUILD="ran"
+else
+    echo "verify.sh: release build not needed"
+fi
+
 # CI's ios-test job compiles the test targets for iOS, which the macOS build
 # above never does (a bare `Process` in Tests/CedricCoreTests passed here and
 # failed there). Generic simulator destination: no simulator is booted. The
@@ -310,7 +330,7 @@ if [ "$TAG_RUN" = 1 ] && { [ "$IOS_TESTS" != ran ] || [ "$IOS_CORE" != ran ] || 
     echo "verify.sh: tag-time verify FAILED: ios_tests=$IOS_TESTS ios_core=$IOS_CORE ios_ai=$IOS_AI (all three must be ran)." >&2
     exit 1
 fi
-stamp_extra=("verify_kind=$([ "$TAG_RUN" = 1 ] && echo tag || echo dev)" "ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS" "ios_core=$IOS_CORE" "ios_ai=$IOS_AI" ${ios_stamp_extra[@]+"${ios_stamp_extra[@]}"})
+stamp_extra=("verify_kind=$([ "$TAG_RUN" = 1 ] && echo tag || echo dev)" "ios_build=$IOS_BUILD" "ios_tests=$IOS_TESTS" "ios_core=$IOS_CORE" "ios_ai=$IOS_AI" "release_build=$RELEASE_BUILD" ${ios_stamp_extra[@]+"${ios_stamp_extra[@]}"})
 if [ "$IOS_BUILD" = "skipped" ]; then stamp_extra+=("ios_build_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 if [ "$IOS_TESTS" = "skipped" ]; then stamp_extra+=("ios_tests_skip_approval=$VERIFY_SKIP_APPROVAL"); fi
 # Rechecks HEAD == $SHA and a clean tree, then writes the stamp (or exits 1 without one).

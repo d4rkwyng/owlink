@@ -6,6 +6,12 @@ name: Tests
 # job also builds the iOS app (ios/Owlink.xcodeproj) and runs the package's
 # tests on an iOS Simulator. No secrets, no signing, read-only token.
 # Docs-only changes don't trigger it.
+#
+# GitHub runs at most 5 Mac jobs at once for the whole account, so on a pull request
+# into main release-config and appcast-notes-selftest run only when it changes something
+# that can affect them (the `changes` job, Scripts/mac-jobs-needed.sh). They always run on
+# pushes, by hand, and on pull requests into any other branch. If `changes` fails or says
+# anything but a plain "false", they run.
 
 on:
   push:
@@ -24,6 +30,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which of the two release jobs this run needs. A few seconds on Linux.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release_config: ${{ steps.needed.outputs.release_config }}
+      appcast_notes: ${{ steps.needed.outputs.appcast_notes }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 2   # a pull request is checked out as a merge commit: its first parent is the base
+
+      - name: Decide
+        id: needed
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = main ] && git rev-parse --verify -q 'HEAD^2' >/dev/null; then
+            Scripts/mac-jobs-needed.sh 'HEAD^1' HEAD | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "not a pull request into main: everything runs"
+            printf 'release_config=true\nappcast_notes=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     runs-on: macos-26   # same runner and toolchain as release.yml, so CI tests what ships
     timeout-minutes: 30
@@ -349,7 +381,11 @@ jobs:
   # (bundle-app.sh --no-sign --release --universal). Debug-config Tests
   # define CEDRIC_CHECKS; this build does not, so a missing guard around a
   # check-only API fails PR CI instead of the Release workflow after a tag.
+  # For ordinary app code this job is skipped on a pull request, and
+  # Scripts/verify.sh (stage 4b) makes the same build before the push.
   release-config:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.release_config != 'false' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -559,6 +595,8 @@ jobs:
   # sparkle-public-key.swift, and xmllint. The release workflow's own codesign,
   # notarytool and stapler steps are covered only by a real candidate run.
   appcast-notes-selftest:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.appcast_notes != 'false' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:

@@ -48,11 +48,13 @@ preview-copy-check.sh
 perf-compare-check.sh
 release-candidate-check.sh
 verify-owl-bin-info-check.sh
+verify-mac-jobs-check.sh
 ci-collect-crash-reports-check.sh
 "
-# Sourced libraries that guard mktemp themselves ("|| { ...; return 0; }"), and this script (its own first line
+# Sourced libraries that guard mktemp themselves ("|| { ...; return 0; }"), mac-jobs-needed.sh (a failed
+# mktemp means "everything is needed", exit 0), and this script (its own first line
 # does, and running it under the stub would only hit the nested-run stop above).
-SELF_GUARDED=" verify-ios-trigger.sh mktemp-guard-check.sh "
+SELF_GUARDED=" verify-ios-trigger.sh mac-jobs-needed.sh mktemp-guard-check.sh "
 mkdir -p "$tmp/bin"; printf '#!/bin/bash\necho "stub: no temp dir for you" >&2\nexit 1\n' > "$tmp/bin/mktemp"; chmod +x "$tmp/bin/mktemp"
 n=0
 for entry in $GUARDED; do
