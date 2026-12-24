@@ -169,6 +169,15 @@ public struct LineIndex: Sendable {
         return r.location + OneBased.index(column, count: r.length + 1)
     }
 
+    /// The same in `text`, never inside a character: a column between the
+    /// halves of an emoji is the emoji's start.
+    public func offset(line: Int, column: Int, in text: NSString) -> Int {
+        let o = offset(line: line, column: column)
+        let content = contentRange(ofLine: OneBased.index(line, count: lineCount))
+        guard o > content.location, o < NSMaxRange(content), o < text.length else { return o }
+        return text.rangeOfComposedCharacterSequence(at: o).location
+    }
+
     /// Updates the index after `text` (already edited) had `oldRange`
     /// replaced by `newLength` characters. Returns the first line whose
     /// content changed, for the highlighter's invalidation.

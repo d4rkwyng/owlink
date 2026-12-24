@@ -57,6 +57,22 @@ final class EncodingNoticeTests: XCTestCase {
         XCTAssertTrue(bar.isHidden)
     }
 
+    /// astra-49: the status still said "(guessed)" after Save As Encoding.
+    func testAnEncodingThatWasPickedIsNoGuess() throws {
+        let editor = try editor(bytes: Data([0x63, 0x61, 0x66, 0xE9]))
+        XCTAssertTrue(editor.document.encodingGuessed)
+        let to = FormatChange.Format(encoding: .utf8, lineEnding: editor.document.lineEnding)
+        editor.applyFormat(FormatChange(from: editor.currentFormat, to: to), actionName: "Encoding")
+        XCTAssertEqual(editor.document.encoding, .utf8)
+        XCTAssertFalse(editor.document.encodingGuessed)
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        undo.undo()
+        XCTAssertTrue(editor.document.encodingGuessed, "the guess is back with the encoding it was for")
+        undo.redo()
+        XCTAssertFalse(editor.document.encodingGuessed)
+        XCTAssertEqual(editor.document.encoding, .utf8)
+    }
+
     func testReopenReadsTheBytesAgainAsOneUndo() throws {
         let e = try editor(bytes: eightBit)
         let guessed = e.document.encoding

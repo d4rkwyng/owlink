@@ -1865,15 +1865,21 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     }
 
     /// Sets the encoding and line ending as one undoable step.
-    func applyFormat(_ change: FormatChange, actionName: String) {
+    /// An encoding that was picked is no guess any more; Undo brings the guess back.
+    func applyFormat(_ change: FormatChange, actionName: String, guess: (guessed: Bool, kept: Bool)? = nil) {
+        let before = (guessed: document.encodingGuessed, kept: encodingNoticeKept)
+        let after = guess ?? (change.to.encoding == change.from.encoding ? before : (guessed: false, kept: true))
+        document.encodingGuessed = after.guessed
+        encodingNoticeKept = after.kept
         document.encoding = change.to.encoding
         document.lineEnding = change.to.lineEnding
         document.mixedLineEndings = change.to.mixedLineEndings
         updateDocumentChangeCount()
         if let um = textView.undoManager {
-            um.registerUndo(withTarget: self) { $0.applyFormat(change.undo, actionName: actionName) }
+            um.registerUndo(withTarget: self) { $0.applyFormat(change.undo, actionName: actionName, guess: before) }
             um.setActionName(actionName)
         }
+        refreshEncodingNotice()
         updateStatus()
         updateUndoItems()
     }

@@ -78,10 +78,19 @@ extension EditorViewController {
             let selection = textView.selectedRange
             if selection.location != NSNotFound, NSMaxRange(selection) <= text.length,
                let needle = Occurrences.needle(selection: selection, in: text) {
-                ranges = Occurrences.findAll(needle, in: text)
+                ranges = Occurrences.findAll(needle, in: text, limit: RegexFind.maxReplacements + 1)
+                if tooManyToBookmark(ranges) { return 0 }
             }
         }
         return bookmark(matches: ranges)
+    }
+
+    /// More than a search lists: says so, as for the find navigator's
+    /// search, rather than bookmarking only the first of them.
+    private func tooManyToBookmark(_ ranges: [NSRange]) -> Bool {
+        guard ranges.count > RegexFind.maxReplacements else { return false }
+        regexFind.reportBookmarkSearchFailure(FindEngine.FindError.tooManyMatches)
+        return true
     }
 
     /// Bookmark All Matches as the menus run it: the find navigator's

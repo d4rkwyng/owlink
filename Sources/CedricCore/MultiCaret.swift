@@ -249,25 +249,20 @@ public enum MultiCaret {
 
     /// The visual column of `offset` on its line (tabs advance to the next stop).
     public static func visualColumn(of offset: Int, in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> Int {
-        let start = lines.starts[lines.line(containing: offset)]
-        var col = 0
-        var i = start
-        let w = max(1, tabWidth)
-        while i < offset {
-            let c = text.character(at: i)
-            if c == 9 { col = (col / w + 1) * w } else if !UTF16.isTrailSurrogate(c) { col += 1 }
-            i += 1
-        }
-        return col
+        visualColumns(of: [offset], in: text, lines: lines, tabWidth: tabWidth)[0]
     }
 
     /// Visual columns in input order, scanning each line at most once.
     public static func visualColumns(of offsets: [Int], in text: NSString, lines: LineIndex, tabWidth: Int = 4) -> [Int] {
-        visualColumns(of: offsets, lines: lines, tabWidth: tabWidth) { text.character(at: $0) }
+        visualColumns(of: offsets, lines: lines, tabWidth: tabWidth,
+                      sequenceEnd: { NSMaxRange(text.rangeOfComposedCharacterSequence(at: $0)) }) { text.character(at: $0) }
     }
 
     /// The scan behind `visualColumns`; `unit` reads one UTF-16 unit (a test counts the reads).
-    static func visualColumns(of offsets: [Int], lines: LineIndex, tabWidth: Int, unit: (Int) -> unichar) -> [Int] {
+    /// `sequenceEnd`: where the character starting at an offset ends, asked only where it may be several units (an
+    /// accent of its own, an emoji): it is one column, as `offset(forColumn:)` counts it.
+    static func visualColumns(of offsets: [Int], lines: LineIndex, tabWidth: Int, sequenceEnd: ((Int) -> Int)? = nil,
+                              unit: (Int) -> unichar) -> [Int] {
         let w = max(1, tabWidth)
         var columns = [Int](repeating: 0, count: offsets.count)
         var i = 0, col = 0
@@ -280,6 +275,11 @@ public enum MultiCaret {
             }
             while i < offset {
                 let c = unit(i)
+                if let sequenceEnd, c != 9, c >= 0x300 || (i + 1 < lines.length && unit(i + 1) >= 0x300) {
+                    col += 1
+                    i = max(i + 1, sequenceEnd(i))
+                    continue
+                }
                 if c == 9 { col = (col / w + 1) * w } else if !UTF16.isTrailSurrogate(c) { col += 1 }
                 i += 1
             }
@@ -313,7 +313,8 @@ public enum MultiCaret {
         var i = p
         while i > 0, !Occurrences.isWordUnit(text.character(at: i - 1)) { i -= 1 }
         while i > 0, Occurrences.isWordUnit(text.character(at: i - 1)) { i -= 1 }
-        return i
+        // Not inside a character: a joined emoji holds units that end a word.
+        return i > 0 && i < text.length ? text.rangeOfComposedCharacterSequence(at: i).location : i
     }
 
     /// The end of the word after `p` (skipping non-word units first).
@@ -322,7 +323,9 @@ public enum MultiCaret {
         let n = text.length
         while i < n, !Occurrences.isWordUnit(text.character(at: i)) { i += 1 }
         while i < n, Occurrences.isWordUnit(text.character(at: i)) { i += 1 }
-        return i
+        guard i > 0, i < n else { return i }
+        let character = text.rangeOfComposedCharacterSequence(at: i)
+        return character.location < i ? NSMaxRange(character) : i
     }
 
     // MARK: Adding carets

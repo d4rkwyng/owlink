@@ -344,6 +344,15 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.bookmarks.lines, [1, 2])
     }
 
+    /// astra-213: only the first 100,000 were bookmarked, and nothing said so.
+    func testBookmarkAllMatchesSaysWhenThereAreTooMany() {
+        let editor = editor(String(repeating: "a\n", count: RegexFind.maxReplacements + 1))
+        editor.textView.selectedRange = NSRange(location: 0, length: 1)
+        XCTAssertEqual(editor.bookmarkAllMatches(), 0)
+        XCTAssertTrue(editor.bookmarks.isEmpty)
+        XCTAssertEqual(editor.regexFind.lastMessage?.contains("Too many matches"), true)
+    }
+
     func testBookmarkAllMatchesWithNoMatchChangesNothing() {
         let editor = editor("a b\n\nc\n")
         editor.bookmarks = Bookmarks([2])

@@ -581,6 +581,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         // The files being written stay the preview's until the writes land.
         guard !replacing else { NSSound.beep(); return }
         planning?.cancel()
+        if planning != nil { status.stringValue = "" }   // it said "Preparing preview…"
         planning = nil
         guard previewing else { updateReplaceControls(); return }
         endPreview()

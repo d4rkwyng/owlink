@@ -68,6 +68,16 @@ final class RegexFindTests: XCTestCase {
         return try XCTUnwrap(view.textRange(from: start, to: end))
     }
 
+    /// astra-212: a copy of the whole text was kept after Find closed.
+    func testClosingFindLetsGoOfTheText() async throws {
+        let editor = editor("cat cats")
+        let session = try session(editor)
+        try await search(session, "cat", FindTestOptions(), expecting: 2)
+        XCTAssertEqual(editor.regexFind.snapshot, "cat cats")
+        editor.regexFind.endSession()
+        XCTAssertEqual(editor.regexFind.snapshot, "")
+    }
+
     func testSessionFindsRegexAndRespectsCaseAndWholeWords() async throws {
         let editor = editor("cat CAT cats")
         let interaction = try XCTUnwrap(editor.textView.findInteraction)

@@ -131,6 +131,42 @@ struct MacAppWiringTests {
         #expect(tool.contains("HardWrap.changedLines("))
     }
 
+    /// astra-617: two open tabs were compared on the main thread.
+    @Test func comparingTwoTabsRunsInTheBackground() throws {
+        let compare = try body("func showCompare(_ left: EditorWindowController", in: "Sources/CedricApp/EditorTools.swift")
+        #expect(compare.contains("compareInBackground(host: left"))
+    }
+
+    /// astra-433: Checkbox's shortcut was shown with a line break.
+    @Test func returnHasASymbolInTheShortcutList() throws {
+        #expect(try body("static func name(_ i: NSMenuItem)", in: "Sources/CedricApp/HelpMenu.swift").contains("case 13?, 3?: s += \"\u{21A9}\""))
+    }
+
+    /// astra-716: "Preparing preview…" stayed after Cancel.
+    @Test func cancellingAPreviewClearsItsStatus() throws {
+        let cancel = try body("@objc func cancelPreview()", in: "Sources/CedricApp/FindInFilesPanel.swift")
+        #expect(cancel.contains("if planning != nil { status.stringValue = \"\" }"))
+    }
+
+    /// astra-201: a PDF that is gone "may be scanned images".
+    @Test func aPDFThatIsGoneIsNotCalledAScan() throws {
+        let open = try body("@objc func openAsText(", in: "Sources/CedricApp/PDFTab.swift")
+        let gone = try #require(open.range(of: "guard opened else")), scan = try #require(open.range(of: "scanned images"))
+        #expect(gone.lowerBound < scan.lowerBound)
+    }
+
+    /// astra-29: `cedric -w` with more files than Owlink counts waited for good.
+    @Test func aWaitThatIsOneTooManyEnds() throws {
+        let add = try body("func addWaiter(_ marker: String, forID id: UUID)", in: "Sources/CedricApp/CLIWait.swift")
+        #expect(add.contains("< Self.waiterLimit else { CLIHandoff.remove(h); return }"))
+    }
+
+    /// astra-118, in the app.
+    @Test func goToLineNeverStopsInsideACharacter() throws {
+        let go = try body("func goToLine(", in: "Sources/CedricApp/EditorWindowController.swift")
+        #expect(go.contains("lineIndex.offset(line: line, column: column, in: textView.string as NSString)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {
