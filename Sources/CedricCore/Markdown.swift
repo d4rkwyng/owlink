@@ -2071,6 +2071,7 @@ public enum HTMLScrub {
     /// Counts the times `replaceLinear` runs a full pattern at a start (debug builds only). A start that
     /// `feasible` rejects costs none, so on text that never closes its tags the count stays near zero;
     /// code that tried the full pattern at every start would count one per start (quadratic reading).
+    /// The escaped-CSS pass bumps it once per url-like token or `@import` string it rewrites.
     /// Task-local, so parallel tests cannot disturb each other.
     final class AttemptCounter: @unchecked Sendable {
         private let lock = NSLock()
@@ -2160,6 +2161,386 @@ public enum HTMLScrub {
             // `url(` form: a `)` after the scheme; `@import "` form: a closing quote after it.
             c.range(at: 1).location != NSNotFound ? NSMaxRange(c.range) <= lastParen : NSMaxRange(c.range) <= lastQuote
         }
+    }
+
+    // MARK: Escaped CSS url (Network off)
+    //
+    // `remoteCSS` matches a literal `url(` only. Each style context is read on
+    // its own: a `style` attribute's value, any other attribute's value, or a
+    // `<style>` body (the HTML parser's attribute rules, `scanAttributes`).
+    // Nothing is read across a context end, so an unterminated `url(` or string
+    // stops at the attribute's closing quote, or at the end of the body.
+    //
+    // Without a character reference: a context that contains `\` (U+005C) loses
+    // every url-like token and every `@import` string, each replaced by `none`.
+    // Escapes are not decoded: any one CSS escape stands in for a letter, so an
+    // escape that is really some other character (`\41rl(` is `Arl`) is
+    // neutralized too. A context with no `\` stays as `removeRemoteCSS` left it
+    // (a local or `data:` `url(` is kept), except that `@import`, a CSS comment
+    // and a string are one token: `@import/**/"x"` is replaced.
+    //
+    // With a character reference (`neutralizeStyleContext`, `style` attribute
+    // and `<style>` body only): there is no offset arithmetic. The browser
+    // decodes references in an attribute (and in SVG's `<style>`) before CSS
+    // sees the text, so the rule is whole-context and fails closed.
+    //   1. A `\` (literal, or a reference that decodes to one) plus any other
+    //      character reference: the whole CSS goes. The `style` attribute is
+    //      removed; the `<style>` body is emptied.
+    //   2. Otherwise the decoded copy is scanned for a remote `url(` or
+    //      `@import` string, escaped or not. A hit drops the whole CSS the same
+    //      way. The copy is only read, never written back, so an unrelated
+    //      `&#92;` in the same tag stays as written.
+    //   3. No hit: the context comes back untouched (a harmless `&#92;` stays).
+    // Other attributes are never rewritten from a decoded copy.
+    //
+    // No new regex. A string-aware argument plus an escape skip does not stay
+    // one linear pattern. The scan tries a token only at `@`, `u`, `U`, or
+    // `\`, so a longer ident that merely ends in `url` is still taken. A miss
+    // at `u`, `U`, or `\` reads at most three pieces. A miss at `@` reads the
+    // six `import` letters and, only when those match, the spaces and closed
+    // comments after them; the scan resumes after those, so they are not read
+    // again. One escape is a slash, up to six hex digits, and one whitespace
+    // (CR LF counts as one). A hit is consumed, and the scan resumes after it.
+    // `removeRemoteCSS` runs first, so a `\` that lived only inside a remote
+    // token it already replaced does not by itself put the context into this pass.
+
+    /// Hex digit, ASCII only.
+    private static func isHexDigit(_ c: UInt16) -> Bool {
+        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66)
+    }
+
+    /// End index of one CSS escape starting at `i` (`\`), or nil when those
+    /// units are not an escape. A hex escape is 1 to 6 hex digits and one
+    /// optional whitespace; CR LF counts as that one whitespace, the way CSS
+    /// preprocessing collapses it. Any other character that is not a newline
+    /// is the backslash plus that one character. U+000A is a newline, and so
+    /// are CR and FF, which preprocessing would already have turned into one.
+    /// The decoded scalar is not read.
+    private static func cssEscapeEnd(_ u: [UInt16], _ i: Int) -> Int? {
+        let n = u.count
+        guard i + 1 < n, u[i] == 0x5C else { return nil }
+        let next = u[i + 1]
+        if next == 0x0A || next == 0x0D || next == 0x0C { return nil }
+        if isHexDigit(next) {
+            var j = i + 2
+            var digits = 1
+            while digits < 6, j < n, isHexDigit(u[j]) { j += 1; digits += 1 }
+            if j + 1 < n, u[j] == 0x0D, u[j + 1] == 0x0A { j += 2 }
+            else if j < n, isHTMLSpace(u[j]) { j += 1 }
+            return j
+        }
+        return i + 2
+    }
+
+    /// One ident piece for `lower` (ASCII): that letter in either case, or
+    /// any one CSS escape. The escape is not checked against `lower`.
+    private static func identPieceEnd(_ u: [UInt16], _ i: Int, _ lower: UInt16) -> Int? {
+        if i < u.count {
+            let c = u[i]
+            if c == lower || c == lower - 0x20 { return i + 1 }
+        }
+        return cssEscapeEnd(u, i)
+    }
+
+    /// Index just after the `(` of a url-like token (`u` `r` `l`, each a
+    /// letter or one escape), or nil. The `(` is the next unit: a space
+    /// there ends the ident (CSS Syntax §4.3.3). Whitespace that ends a hex
+    /// escape is part of that escape, not a gap before the `(`.
+    private static func urlLikeEnd(_ u: [UInt16], _ i: Int) -> Int? {
+        guard let a = identPieceEnd(u, i, 0x75),
+              let b = identPieceEnd(u, a, 0x72),
+              let c = identPieceEnd(u, b, 0x6C),
+              c < u.count, u[c] == 0x28 else { return nil }
+        return c + 1
+    }
+
+    /// Literal `import`, ASCII case only. Escapes do not count: `@\69mport url(`
+    /// is not this prefix (the url-like token is found on its own).
+    private static func literalImportEnd(_ u: [UInt16], _ i: Int) -> Int? {
+        let letters: [UInt16] = [0x69, 0x6D, 0x70, 0x6F, 0x72, 0x74]
+        var j = i
+        for letter in letters {
+            guard j < u.count else { return nil }
+            let c = u[j]
+            guard c == letter || c == letter - 0x20 else { return nil }
+            j += 1
+        }
+        return j
+    }
+
+    /// `import` with each letter a literal or any CSS escape (not decoded).
+    private static func escapedImportEnd(_ u: [UInt16], _ i: Int) -> Int? {
+        let letters: [UInt16] = [0x69, 0x6D, 0x70, 0x6F, 0x72, 0x74]
+        var j = i
+        for letter in letters {
+            guard let next = identPieceEnd(u, j, letter) else { return nil }
+            j = next
+        }
+        return j
+    }
+
+    private static func skipHTMLSpaces(_ u: [UInt16], _ i: Int) -> Int {
+        var j = i
+        while j < u.count, isHTMLSpace(u[j]) { j += 1 }
+        return j
+    }
+
+    /// Literal `@import`, one or more HTML spaces, then a url-like token.
+    /// Returns the index just after that `(`. No space means the at-keyword
+    /// is longer than `import` (`@importurl` is not `@import`).
+    private static func importURLEnd(_ u: [UInt16], _ i: Int) -> Int? {
+        guard i < u.count, u[i] == 0x40, let word = literalImportEnd(u, i + 1) else { return nil }
+        guard word < u.count, isHTMLSpace(u[word]) else { return nil }
+        return urlLikeEnd(u, skipHTMLSpaces(u, word))
+    }
+
+    /// `@import` (each letter a literal or any escape), then any run of HTML
+    /// spaces and CSS comments, then `"` or `'`. Zero spaces is a real at-keyword
+    /// plus a string (`@import"file"`), and so is `@import/**/"file"`.
+    ///
+    /// `quote` is the string's opening quote. `skipTo` is where the scan resumes
+    /// when this is not an `@import` string: past the spaces and the closed
+    /// comments (a closed comment holds no token). `sawComment` is whether a
+    /// comment came before the string. `open` is a comment that never closes:
+    /// a browser reads the rest of the context as comment; fail closed, the
+    /// caller replaces `@import` through the end of the context.
+    private static func importQuoteIndex(_ u: [UInt16], _ i: Int)
+        -> (quote: Int?, skipTo: Int, sawComment: Bool, open: Bool)? {
+        let n = u.count
+        guard i < n, u[i] == 0x40, let word = escapedImportEnd(u, i + 1) else { return nil }
+        var j = word
+        var saw = false
+        scan: while j < n {
+            if isHTMLSpace(u[j]) { j += 1; continue }
+            guard u[j] == 0x2F, j + 1 < n, u[j + 1] == 0x2A else { break }
+            saw = true
+            j += 2
+            while j + 1 < n {
+                if u[j] == 0x2A, u[j + 1] == 0x2F { j += 2; continue scan }
+                j += 1
+            }
+            return (nil, n, true, true)
+        }
+        if j < n, u[j] == 0x22 || u[j] == 0x27 { return (j, j, saw, false) }
+        return (nil, j, saw, false)
+    }
+
+    /// A `\` that is not an escape: move past it, and past one newline when
+    /// that is what follows (CR LF as one). A trailing `\` moves one unit.
+    private static func skipBrokenEscape(_ u: [UInt16], _ i: Int) -> Int {
+        let j = i + 1
+        let n = u.count
+        if j + 1 < n, u[j] == 0x0D, u[j + 1] == 0x0A { return j + 2 }
+        if j < n, u[j] == 0x0A || u[j] == 0x0D || u[j] == 0x0C { return j + 1 }
+        return j
+    }
+
+    /// Index just after the quote that closes the string opened at `q`, or
+    /// nil when it never closes. An escape is skipped, so `\"` is not the end.
+    private static func cssStringEnd(_ u: [UInt16], _ q: Int) -> Int? {
+        let n = u.count
+        guard q < n else { return nil }
+        let quote = u[q]
+        var j = q + 1
+        while j < n {
+            if u[j] == quote { return j + 1 }
+            if u[j] == 0x5C {
+                let next = cssEscapeEnd(u, j).flatMap { $0 > j ? $0 : nil } ?? skipBrokenEscape(u, j)
+                j = next > j ? next : j + 1
+                continue
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    /// Index just after the `)` that closes the url token whose argument
+    /// starts at `i`, or `n` when it never closes. A browser reads an
+    /// unterminated token through the end of the style context. A `)` inside
+    /// a quoted argument does not close it, and neither does `\)`.
+    private static func urlArgumentEnd(_ u: [UInt16], _ i: Int) -> Int {
+        let n = u.count
+        var j = i
+        while j < n {
+            let c = u[j]
+            if c == 0x29 { return j + 1 }
+            if c == 0x22 || c == 0x27 {
+                guard let e = cssStringEnd(u, j) else { return n }
+                j = e
+                continue
+            }
+            if c == 0x5C {
+                let next = cssEscapeEnd(u, j).flatMap { $0 > j ? $0 : nil } ?? skipBrokenEscape(u, j)
+                j = next > j ? next : j + 1
+                continue
+            }
+            j += 1
+        }
+        return n
+    }
+
+    /// What the scan does at `i`: replace through `end` (`replace`), or skip to
+    /// `end` without replacing (a closed comment after a bare `@import`), or
+    /// nothing (nil). A quoted `@import` is tried before `@import` plus a url,
+    /// so `@import "url(…)"` is one string. An unterminated quote, `(` or
+    /// comment runs to the end of `u`.
+    ///
+    /// `commentsOnly` is the mode for a context with no `\`: only `@import`,
+    /// a comment and a string are taken (the string is the one the base
+    /// pattern cannot see), and a url-like token is never replaced.
+    private static func escapedCSSTokenEnd(_ u: [UInt16], _ i: Int, commentsOnly: Bool) -> (end: Int, replace: Bool)? {
+        let n = u.count
+        guard i < n else { return nil }
+        let c = u[i]
+        if c == 0x40 {
+            if let q = importQuoteIndex(u, i) {
+                if q.open { return (n, true) }
+                if let quote = q.quote {
+                    if commentsOnly, !q.sawComment { return nil }
+                    return (cssStringEnd(u, quote) ?? n, true)
+                }
+                if !commentsOnly, let afterParen = importURLEnd(u, i) { return (urlArgumentEnd(u, afterParen), true) }
+                if q.skipTo > i + 1 { return (q.skipTo, false) }
+                return nil
+            }
+            if !commentsOnly, let afterParen = importURLEnd(u, i) { return (urlArgumentEnd(u, afterParen), true) }
+            return nil
+        }
+        if !commentsOnly, c == 0x75 || c == 0x55 || c == 0x5C, let afterParen = urlLikeEnd(u, i) {
+            return (urlArgumentEnd(u, afterParen), true)
+        }
+        return nil
+    }
+
+    /// Replace every url-like token and every `@import` string in one style
+    /// context that contains `\` (or, with no `\`, an `@import` string that
+    /// follows a comment). Nothing replaced: `context` itself comes back.
+    private static func neutralizeEscapedCSSContext(_ context: String) -> String {
+        let hasBackslash = context.contains("\\")
+        guard hasBackslash || context.contains("/*") else { return context }
+        let ns = context as NSString
+        let u = Array(context.utf16)
+        let n = u.count
+        var out = ""
+        var last = 0
+        var i = 0
+        var replaced = false
+        while i < n {
+            if let t = escapedCSSTokenEnd(u, i, commentsOnly: !hasBackslash), t.end > i {
+                if t.replace {
+                    #if DEBUG
+                    HTMLScrub.fullAttempts?.bump()
+                    #endif
+                    out += ns.substring(with: NSRange(location: last, length: i - last))
+                    out += "none"
+                    last = t.end
+                    replaced = true
+                }
+                i = t.end
+            } else {
+                i += 1
+            }
+        }
+        guard replaced else { return context }
+        return out + ns.substring(from: last)
+    }
+
+    /// One `style` attribute value or `<style>` body, with the rule in the
+    /// section comment. Returns the text to keep, or nil: drop the whole CSS.
+    private static func neutralizeStyleContext(_ css: String) -> String? {
+        let ns = css as NSString
+        let refs = characterReference.matches(in: css, range: NSRange(location: 0, length: ns.length))
+        guard !refs.isEmpty else { return neutralizeEscapedCSSContext(css) }
+        var otherReference = false
+        for m in refs where decodeCharacterReferences(ns.substring(with: m.range)) != "\\" {
+            otherReference = true
+            break
+        }
+        let decoded = decodeCharacterReferences(css)
+        var drop = otherReference && decoded.contains("\\")
+        if !drop { drop = removeRemoteCSS(decoded, with: "none") != decoded || neutralizeEscapedCSSContext(decoded) != decoded }
+        guard drop else { return css }
+        #if DEBUG
+        HTMLScrub.fullAttempts?.bump()
+        #endif
+        return nil
+    }
+
+    /// One start tag (or a `<style>` tag plus its body) with each of its CSS
+    /// contexts scrubbed: every attribute value is a context of its own (only
+    /// `style` is read with its references), and so is the body. A dropped
+    /// `style` attribute is cut from its name through its closing quote; a
+    /// dropped body is emptied. Then the whole tag is scanned once more by the
+    /// no-reference rule, for text outside every value.
+    private static func neutralizeStyleChunk(_ chunk: String, name: String) -> String {
+        guard chunk.contains("\\") || chunk.contains("&") || chunk.contains("/*") else { return chunk }
+        let u = Array(chunk.utf16)
+        func text(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
+        var j = 2
+        while j < u.count, !isHTMLSpace(u[j]), u[j] != 0x2F, u[j] != 0x3E { j += 1 }
+        var edits: [(from: Int, to: Int, with: String)] = []
+        let end = scanAttributes(u, from: j) { span in
+            guard span.valueEnd > span.valueStart else { return }
+            let value = text(span.valueStart, span.valueEnd)
+            guard value.contains("\\") || value.contains("&") || value.contains("/*") else { return }
+            let isStyle = asciiLowercased(text(span.nameStart, span.nameEnd)) == "style"
+            let kept = isStyle ? neutralizeStyleContext(value) : neutralizeEscapedCSSContext(value)
+            if let kept {
+                if kept != value { edits.append((span.valueStart, span.valueEnd, kept)) }
+            } else {
+                edits.append((span.nameStart, span.end, ""))
+            }
+        }
+        if name == "style", end < u.count {
+            let body = text(end, u.count)
+            let kept = neutralizeStyleContext(body) ?? ""
+            if kept != body { edits.append((end, u.count, kept)) }
+        }
+        var edited = chunk
+        if !edits.isEmpty {
+            var out = ""
+            var last = 0
+            for e in edits {
+                out += text(last, e.from) + e.with
+                last = e.to
+            }
+            edited = out + text(last, u.count)
+        }
+        // Defence in depth for what no context holds: a tag whose quotes the
+        // HTML parser and this scan could read differently (`style="@import "x""`
+        // ends the value at the second quote). Every token inside a context is
+        // already gone, so what is left here lies outside the values, and a
+        // token that crosses a quote ends at its own closing quote or `)`.
+        return neutralizeEscapedCSSContext(edited)
+    }
+
+    /// Each start tag and `<style>` body from `startTags(_:includingStyleBodies:)`
+    /// run through `neutralizeStyleChunk`. Text outside those ranges is not CSS
+    /// here. Nothing replaced: `html` itself comes back. The cheap check is a
+    /// `\`, a `&` (a reference) or a comment.
+    private static func neutralizeEscapedCSSURLs(_ html: String) -> String {
+        guard html.contains("\\") || html.contains("&") || html.contains("/*") else { return html }
+        return mapStyleChunks(html, pre: { $0 })
+    }
+
+    /// `startTags` chunks with `pre` applied, then `neutralizeStyleChunk`.
+    private static func mapStyleChunks(_ html: String, pre: (String) -> String) -> String {
+        let ns = html as NSString
+        var out = ""
+        var last = 0
+        var changed = false
+        for (range, name) in startTags(in: html, includingStyleBodies: true) {
+            if range.location > last {
+                out += ns.substring(with: NSRange(location: last, length: range.location - last))
+            }
+            let chunk = ns.substring(with: range)
+            let cleaned = neutralizeStyleChunk(pre(chunk), name: name)
+            if cleaned != chunk { changed = true }
+            out += cleaned
+            last = NSMaxRange(range)
+        }
+        guard changed else { return html }
+        return out + ns.substring(from: last)
     }
 
     /// No script, frames, handlers, `ping` or script URLs.
@@ -2259,21 +2640,25 @@ public enum HTMLScrub {
         return out
     }
 
-    /// Reads a start tag's attributes from `start` (just after the tag
-    /// name, in UTF-16 code units) as the HTML tokenizer does: where the
-    /// tag ends (after its `>`, or the end of the text) and the raw value
-    /// of the first attribute called `name` (ASCII-lowercased; empty when
-    /// it has no value, nil when absent).
-    static func startTag(_ u: [UInt16], attributesFrom start: Int, named name: String?) -> (end: Int, value: String?) {
+    /// One attribute as `scanAttributes` found it, in UTF-16 offsets: the name,
+    /// the value (inside the quotes, when quoted; empty when it has none), and
+    /// `end`, just past the closing quote (or the value, or the name).
+    struct AttributeSpan {
+        var nameStart: Int, nameEnd: Int, valueStart: Int, valueEnd: Int, end: Int
+    }
+
+    /// Reads a start tag's attributes from `start` (just after the tag name,
+    /// in UTF-16 code units) as the HTML tokenizer does, calls `visit` for
+    /// each, and returns where the tag ends (after its `>`, or the end of the
+    /// text).
+    static func scanAttributes(_ u: [UInt16], from start: Int, _ visit: (AttributeSpan) -> Void) -> Int {
         let n = u.count
         let gt: UInt16 = 0x3E, slash: UInt16 = 0x2F, eq: UInt16 = 0x3D, dq: UInt16 = 0x22, sq: UInt16 = 0x27
-        func text(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
         var i = start
-        var found: String?
         while i < n {
             while i < n, isHTMLSpace(u[i]) || u[i] == slash { i += 1 }
             guard i < n else { break }
-            if u[i] == gt { return (i + 1, found) }
+            if u[i] == gt { return i + 1 }
             // The name: a leading `=` belongs to it.
             let nameStart = i
             i += 1
@@ -2281,7 +2666,7 @@ public enum HTMLScrub {
             let nameEnd = i
             var j = i
             while j < n, isHTMLSpace(u[j]) { j += 1 }
-            var value = ""
+            var valueStart = nameEnd, valueEnd = nameEnd
             if j < n, u[j] == eq {
                 i = j + 1
                 while i < n, isHTMLSpace(u[i]) { i += 1 }
@@ -2289,17 +2674,34 @@ public enum HTMLScrub {
                     let from = i + 1
                     i = from
                     while i < n, u[i] != q { i += 1 }
-                    value = text(from, i)
+                    valueStart = from
+                    valueEnd = i
                     if i < n { i += 1 }
                 } else {
                     let from = i
                     while i < n, case let c = u[i], !isHTMLSpace(c), c != gt { i += 1 }
-                    value = text(from, i)
+                    valueStart = from
+                    valueEnd = i
                 }
             }
-            if let name, found == nil, asciiLowercased(text(nameStart, nameEnd)) == name { found = value }
+            visit(AttributeSpan(nameStart: nameStart, nameEnd: nameEnd, valueStart: valueStart, valueEnd: valueEnd, end: i))
         }
-        return (n, found)
+        return n
+    }
+
+    /// Reads a start tag's attributes from `start` (just after the tag
+    /// name, in UTF-16 code units) as the HTML tokenizer does: where the
+    /// tag ends (after its `>`, or the end of the text) and the raw value
+    /// of the first attribute called `name` (ASCII-lowercased; empty when
+    /// it has no value, nil when absent).
+    static func startTag(_ u: [UInt16], attributesFrom start: Int, named name: String?) -> (end: Int, value: String?) {
+        var found: String?
+        let end = scanAttributes(u, from: start) { span in
+            guard let name, found == nil,
+                  asciiLowercased(String(decoding: u[span.nameStart..<span.nameEnd], as: UTF16.self)) == name else { return }
+            found = String(decoding: u[span.valueStart..<span.valueEnd], as: UTF16.self)
+        }
+        return (end, found)
     }
 
     /// Every start tag without its event-handler and `ping` attributes, and
@@ -2390,13 +2792,18 @@ public enum HTMLScrub {
         return out
     }
 
-    /// `noScript`, and nothing that loads from the network.
+    /// `noScript`, and nothing that loads from the network. A style context
+    /// that contains `\` also loses every CSS `url(` and `@import` string,
+    /// escaped or not (CSS escapes are not decoded). A `style` attribute or
+    /// `<style>` body that has a character reference is dropped whole when it
+    /// holds a `\` and another reference, or when its decoded text holds a
+    /// remote token (see "Escaped CSS url" above).
     public static func noScriptNoRemote(_ html: String) -> String {
         var s = noScript(html)
         s = replaceTags(links, starts: linkStarts, in: s, with: "")
         s = replace(remoteAttr, in: s, with: "")
         s = removeRemoteCSS(s, with: "none")
-        return s
+        return neutralizeEscapedCSSURLs(s)
     }
 
     /// `noScriptNoRemote`, except that a link's own `href` (`<a>`,
@@ -2435,17 +2842,16 @@ public enum HTMLScrub {
     private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
 
     /// Scrub tag attributes (including SVG) and style bodies, leaving
-    /// visible text such as code samples alone.
+    /// visible text such as code samples alone. A `\` with no literal `url(`
+    /// is still scanned: an escaped function name does not match
+    /// `remoteCSSStarts`. A character reference is the same door: the
+    /// attribute has no literal `url(`, or no literal U+005C. `&` is the cheap
+    /// check; `neutralizeStyleContext` decides.
     private static func scrubPreviewCSS(_ html: String) -> String {
         let ns = html as NSString
-        guard remoteCSSStarts.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) != nil else { return html }
-        var out = "", last = 0
-        for (range, _) in startTags(in: html, includingStyleBodies: true) {
-            out += ns.substring(with: NSRange(location: last, length: range.location - last))
-            out += removeRemoteCSS(ns.substring(with: range), with: "none")
-            last = NSMaxRange(range)
-        }
-        return out + ns.substring(from: last)
+        let whole = NSRange(location: 0, length: ns.length)
+        guard remoteCSSStarts.firstMatch(in: html, range: whole) != nil || html.contains("\\") || html.contains("&") || html.contains("/*") else { return html }
+        return mapStyleChunks(html, pre: { removeRemoteCSS($0, with: "none") })
     }
 
     /// Every start tag with the `fetchingRel` keywords taken out of its

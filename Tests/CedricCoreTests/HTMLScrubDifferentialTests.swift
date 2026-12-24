@@ -150,6 +150,7 @@ import Testing
     struct Tally {
         var same = 0, more = 0, less = 0, changed = 0
         var moreCases: [String] = [], lessCases: [String] = []
+        var propertyChecked = 0, propertyFailures: [String] = []
         mutating func add(_ v: Verdict, _ input: String, _ what: String) {
             switch v {
             case .same: same += 1
@@ -176,6 +177,21 @@ import Testing
             ("noScriptNoRemote", HTMLScrub.noScriptNoRemote, plainNoScriptNoRemote),
         ]
         for (name, new, old) in steps {
+            // The escaped-url pass (HTMLScrubEscapedURLTests) strips more than the
+            // plain patterns when the input contains U+005C, and `none` is not a
+            // subsequence of the old text, so `judge` would call that LESS. For
+            // those inputs this step is a PROPERTY check instead: after the scrub no
+            // style context holds a remote url( or @import string, once character
+            // references and CSS escapes are decoded (an independent decoder, in
+            // HTMLScrubProbeTableTests). The other steps stay on the plain patterns.
+            if name == "noScriptNoRemote", input.contains("\\") {
+                let out = new(input)
+                for css in HTMLScrubProbeTableTests.styleContexts(of: out) where HTMLScrubProbeTableTests.remoteSurvives(inCSS: css) {
+                    t.propertyFailures.append("\(input.debugDescription) -> \(out.debugDescription)")
+                }
+                t.propertyChecked += 1
+                continue
+            }
             let want = old(input)
             if want != input { t.changed += 1 }
             t.add(judge(new: new(input), old: want), input, name)
@@ -188,9 +204,10 @@ import Testing
         var t = Tally()
         let n = Self.seedCount
         for seed in 0..<n { Self.compare(Self.generate(seed: seed), into: &t) }
-        print("SCRUB-DIFF seeds=\(n) same=\(t.same) changedByPlainPatterns=\(t.changed) more=\(t.more) less=\(t.less)")
+        print("SCRUB-DIFF seeds=\(n) same=\(t.same) changedByPlainPatterns=\(t.changed) more=\(t.more) less=\(t.less) backslashPropertyChecked=\(t.propertyChecked)")
         for c in t.moreCases { print("SCRUB-MORE \(c)") }
         #expect(t.less == 0, "stripped less: \(t.lessCases.prefix(5))")
+        #expect(t.propertyFailures.isEmpty, "a remote token survived: \(t.propertyFailures.prefix(5))")
         #expect(t.more == 0, "stripped more (allowed, but list it): \(t.moreCases.prefix(5))")
     }
 
@@ -241,11 +258,19 @@ import Testing
         "<meta http-equiv=refresh>\u{1F600}<meta http-equiv=refresh",
         "x)<p style=\"background:url(http://x\"",
         "\"<p style=\"url(//x\">)",
+        // Backslash inputs go through the property check (decoded text holds no remote token).
+        "<p style=\"background:\\75rl(http://x)\">t</p>",
+        "<p style=\"a:\\&#x37;5rl(http://x)\" title=\"&#92;\">t</p>",
+        "<style>\\61 {}@import/**/\"http://x\";</style>",
+        "<svg><style>p{\\61;background:&#117;rl(http://x)}</style></svg>",
+        "<p style=\"a:\\72;b:url(\"><img src=x>t",
+        "<p style='\\75rl(\"//x\"'",
     ]
 
     @Test func fixedCasesAreNotStrippedLess() {
         var t = Tally()
         for c in Self.fixedCases { Self.compare(c, into: &t) }
         #expect(t.less == 0, "stripped less: \(t.lessCases)")
+        #expect(t.propertyFailures.isEmpty, "a remote token survived: \(t.propertyFailures)")
     }
 }

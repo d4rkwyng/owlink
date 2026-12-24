@@ -43,9 +43,7 @@ public enum BinaryHeldPolicy {
     /// The first bytes of the file at `url`, as many as `looksBinary` looks at
     /// when opening (`TextCodec.binarySample`); empty if it can't be read.
     public static func head(of url: URL) -> Data {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return Data() }
-        defer { try? h.close() }
-        return (try? h.read(upToCount: TextCodec.binarySample)) ?? Data()
+        SpecialFile.head(of: url, count: TextCodec.binarySample)
     }
 
     /// Whether a save of text over a file starting `existingHead` is refused:

@@ -343,7 +343,8 @@ final class EditorGrammar {
                 // An automatic pass also asks the consent record for the server it will POST to (never a flag, never the
                 // address saved when the pass began); a pass the user asked for is not held.
                 let consent: SendGate.Consent? = userAsked ? nil : SendGate.Consent { url in
-                    LocalAISettings.hasServerConsent(for: url, in: AIStore.defaultsAnyThread())
+                    LocalAISettings.mayPostAutomatically(to: url, in: AIStore.defaultsAnyThread(),
+                                                         address: DevEnvironment.values["CEDRIC_AI_URL"].flatMap(LocalAISettings.parseEndpoint))
                 }
                 results = (try? await AIGrammar.check(masked, engine: engine, sendAllowed: gate, consent: consent)) ?? []
             }
@@ -487,7 +488,7 @@ final class EditorGrammar {
         guard let tab else { return false }
         let ns = tab.textView.string as NSString
         guard NSMaxRange(issue.range) <= ns.length, ns.substring(with: issue.range) == issue.original else { NSSound.beep(); return false }
-        return tab.replaceAsOneStep(issue.range, with: replacement, actionName: String(localized: "Fix Grammar"))
+        return tab.applyFixes([(issue.range, replacement)], actionName: String(localized: "Fix Grammar"))
     }
 }
 

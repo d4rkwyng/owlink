@@ -225,6 +225,8 @@ func buildMainMenu() -> NSMenu {
         item(String(localized: "Save As…"), #selector(AppDelegate.saveDocumentAs(_:)), "s", [.command, .shift]),
         item(String(localized: "Save All"), #selector(AppDelegate.saveAll(_:)), "s", [.command, .option]),
         item(String(localized: "Revert to Saved"), #selector(AppDelegate.revertToSaved(_:))),
+        // What Keep Mine wrote over, kept for 30 days (OverwrittenVersionsUI.swift).
+        item(String(localized: "Open Overwritten Version…"), #selector(AppDelegate.openOverwrittenVersionMenu(_:))),
         // Reloads the file as it grows, like tail -f (EditorTools.swift). In File, not View (0.4.1):
         // it changes where the tab's text comes from, not how the window looks.
         item(String(localized: "Follow File"), #selector(AppDelegate.followFileMenu(_:)), "t", [.command, .option]),

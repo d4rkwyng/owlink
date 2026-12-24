@@ -77,4 +77,41 @@ final class AskChunkedReviewTests: XCTestCase {
         XCTAssertEqual(model.entries.last?.text, String(localized: "Stopped."))
         XCTAssertNil(model.reviewProgress)
     }
+
+    /// FIX (fable-08b on iOS): a review of more passes than are made in one go started without a word. It asks first;
+    /// Cancel and Stop send nothing, and Continue says which lines were left out.
+    func testAVeryLongReviewAsksFirstAndSaysWhatItLeftOut() async throws {
+        let text = (1...2000).map { "Line \($0): some text in this document" }.joined(separator: "\n")
+        for (go, stops) in [(false, false), (false, true), (true, false)] {
+            let model = AskCedricModel(fileName: nil, language: .plain)
+            model.maxReviewParts = 1
+            model.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 0) }
+            model.settingsProvider = { .default }
+            model.makeEngine = { _ in FakeChatEngine(delay: 0.001) }
+            await model.prepare()
+            model.selectScope(.wholeDocument)
+            var parts = 0
+            let progress = model.$reviewProgress.compactMap { $0 }.sink { _ in parts += 1 }
+            let asked = expectation(description: "asked")
+            let question = model.$passesConfirmation.compactMap { $0 }.sink { _ in asked.fulfill() }
+            let finished = expectation(description: "finished")
+            let completion = model.$running.dropFirst().filter { !$0 }.sink { _ in finished.fulfill() }
+            model.ask("What does this document say?")
+            await fulfillment(of: [asked], timeout: 20)
+            XCTAssertEqual(parts, 0, "nothing is sent before the answer")
+            XCTAssertTrue(model.passesConfirmation?.contains("will not be reviewed") == true, model.passesConfirmation ?? "nil")
+            if stops { model.stop() } else { model.answerPassesConfirmation(go) }
+            await fulfillment(of: [finished], timeout: 60)
+            withExtendedLifetime((progress, question, completion)) {}
+            XCTAssertNil(model.passesConfirmation)
+            let last = try XCTUnwrap(model.entries.last)
+            if go {
+                XCTAssertEqual(last.role, .owl)
+                XCTAssertTrue(last.text.contains("2000") && last.text.contains("not reviewed"), last.text)
+            } else {
+                XCTAssertEqual(last.role, .note)
+                XCTAssertEqual(parts, 0, "nothing was sent")
+            }
+        }
+    }
 }

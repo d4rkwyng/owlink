@@ -43,16 +43,61 @@ enum SaveSafetyStores {
     #endif
 }
 
+/// Time to finish the queued recovery writes after the app leaves the
+/// screen. iOS suspends the app soon after `didEnterBackground`, and may
+/// then end it: a copy still on the queue at that moment was never written.
+@MainActor enum RecoveryBackgroundTime {
+    struct System {
+        var begin: (_ expired: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier
+        var end: (UIBackgroundTaskIdentifier) -> Void
+    }
+
+    static let real = System(
+        begin: { expired in
+            UIApplication.shared.beginBackgroundTask(withName: "Recovery copy") { MainActor.assumeIsolated { expired() } }
+        },
+        end: { UIApplication.shared.endBackgroundTask($0) })
+
+    #if DEBUG
+    /// Replaced by tests.
+    static var system = real
+    #else
+    static let system = real
+    #endif
+
+    /// Call after the write is queued: the app keeps running until the
+    /// recovery queue has got through it, or iOS says the time is up.
+    static func holdUntilWritten() {
+        let system = self.system
+        var task = UIBackgroundTaskIdentifier.invalid
+        func finish() {
+            guard task != .invalid else { return }
+            let t = task
+            task = .invalid
+            system.end(t)
+        }
+        task = system.begin { finish() }
+        guard task != .invalid else { return }
+        SaveSafetyStores.queue.async {
+            DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+        }
+    }
+}
+
 /// Safety copies of one document, made before anything replaces its text.
 enum DocumentCopies {
     /// The unsaved text, in the document's encoding (UTF-8 if it can't hold
-    /// it). Synchronous: done before the question that could replace it.
+    /// it), each line of a mixed file with its own ending. Synchronous: done before the question that could replace it.
     @MainActor @discardableResult
     static func keepUnsaved(_ text: String, of doc: TextDocument) -> Bool {
-        let enc = TextCodec.encode(text, encoding: doc.encoding, lineEnding: doc.lineEnding)
+        let breaks = doc.mixedLineEndings ? doc.currentLineBreaks : nil
+        func encoded(_ e: TextEncoding) -> Data? {
+            TextCodec.encodeDocument(text, encoding: e, lineEnding: doc.lineEnding, lineBreaks: breaks)
+        }
+        let enc = encoded(doc.encoding)
         let copy = SafetyCopy(documentPath: doc.recoveryPath, displayName: doc.displayName, kind: .unsavedText,
                               encoding: enc == nil ? .utf8 : doc.encoding)
-        return (try? SaveSafetyStores.copies.keep(enc ?? Data(text.utf8), as: copy)) != nil
+        return (try? SaveSafetyStores.copies.keep(enc ?? encoded(.utf8) ?? Data(text.utf8), as: copy)) != nil
     }
 
     #if DEBUG
@@ -119,8 +164,13 @@ extension EditorViewController {
                                store: RecoveryStore = SaveSafetyStores.recovery) -> Recovery? {
         if let recovered { return .restore(recovered) }
         guard !OpenDocuments.isOpen(doc.recoveryPath) else { return nil }
-        return store.settleAtReopen(for: doc.fileURL, documentModified: doc.fileModificationDate,
-                                    loadedText: doc.text).map { .offer($0) }
+        if let r = store.settleAtReopen(for: doc.fileURL, documentModified: doc.fileModificationDate, loadedText: doc.text,
+                                        loadedFormat: .init(encoding: doc.encoding, lineEnding: doc.lineEnding, mixedLineEndings: doc.mixedLineEndings),
+                                        loadedBreaks: doc.currentLineBreaks) {
+            return .offer(r)
+        }
+        // Made for a file that was here before this one: never restored into it, but its text can be copied.
+        return store.draftOfReplacedFile(at: doc.fileURL, loadedText: doc.text).map { .offerText($0) }
     }
 }
 
@@ -254,7 +304,8 @@ extension EditorViewController {
         lastRecordSavedAt = savedAt
         return RecoveryRecord(documentPath: path, displayName: doc.displayName, bookmark: bookmark, savedAt: savedAt,
                               text: snapshot(), encoding: doc.encoding, lineEnding: doc.lineEnding,
-                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token)
+                              fileIdentity: RecoveryRecord.identity(of: doc.fileURL), writerToken: token,
+                              mixedLineEndings: doc.mixedLineEndings, lineBreaks: doc.currentLineBreaks)
     }
 
     /// The document was renamed or moved while open (opus-13): key future recovery copies
@@ -351,6 +402,16 @@ extension EditorViewController {
 @MainActor enum RecoveryOffer {
     private static var offeredAtLaunch = false
 
+    /// Shows one of these alerts.
+    static let reallyPresent: (UIAlertController, UIViewController) -> Void = { $1.present($0, animated: true) }
+    #if DEBUG
+    static var present = reallyPresent
+    /// As at launch, before anything was offered.
+    static func resetForTests() { offeredAtLaunch = false; restoring = false; waiting = nil }
+    #else
+    static let present = reallyPresent
+    #endif
+
     /// Launched to open a file, or by a test: no offer this launch (the
     /// file opened still gets its own).
     static func skipLaunchOffer() { offeredAtLaunch = true }
@@ -359,6 +420,11 @@ extension EditorViewController {
     /// asynchronously): the browser's offer waits so it doesn't pop up
     /// over the opening document.
     private(set) static var reopenInFlight = false
+
+    /// Restore was chosen and its document is being opened: nothing is offered over that.
+    private static var restoring = false
+    /// The drafts after the one being restored: offered once the browser shows again.
+    private static var waiting: ArraySlice<RecoveryRecord>?
 
     /// Held from before the first window shows (so its browser's
     /// `viewDidAppear` can't offer over the reopen); idempotent.
@@ -379,10 +445,50 @@ extension EditorViewController {
     }
 
     static func offerLeftovers(from browser: DocumentBrowserViewController) {
-        guard !offeredAtLaunch, !reopenInFlight else { return }
+        guard !reopenInFlight, !restoring else { return }
+        if offeredAtLaunch {
+            offerWaiting(from: browser)
+            return
+        }
         offeredAtLaunch = true
         let records = SaveSafetyStores.recovery.all().filter { !OpenDocuments.isOpen($0.documentPath) }
         offer(records[...], from: browser)
+    }
+
+    /// The drafts left when Restore opened an editor, those still as they were: one saved, discarded or
+    /// taken over by an editor since is not offered.
+    private static func offerWaiting(from browser: DocumentBrowserViewController) {
+        guard let left = waiting else { return }
+        waiting = nil
+        offer(left.filter {
+            SaveSafetyStores.recovery.read(documentPath: $0.documentPath)?.savedAt == $0.savedAt && !OpenDocuments.isOpen($0.documentPath)
+        }[...], from: browser)
+    }
+
+    /// The restored draft's document is open in an editor.
+    static func restoreOpened() { restoring = false }
+
+    /// Restore was chosen but no editor opened. The draft is kept. `failure`: why, to say so and offer its
+    /// text (nil: the person cancelled, or it is open in another window). Then the next draft.
+    static func restoreDidNotOpen(_ r: RecoveryRecord, failure: String?, from browser: DocumentBrowserViewController) {
+        restoring = false
+        guard let failure else { offerWaiting(from: browser); return }
+        present(couldNotOpenAlert(for: r, failure: failure) { offerWaiting(from: browser) }, browser)
+    }
+
+    /// The file is there but can't be opened now (not downloaded, no permission): it may open another time,
+    /// so the draft stays whatever the answer.
+    static func couldNotOpenAlert(for r: RecoveryRecord, failure: String, then: @escaping () -> Void) -> UIAlertController {
+        let keeps = String(localized: "The unsaved text is still kept, and Owlink offers it again the next time it starts. You can also copy it to the clipboard now.")
+        let a = UIAlertController(title: String(localized: "Couldn’t open \(r.displayName)"),
+                                  message: failure.isEmpty ? keeps : failure + "\n\n" + keeps, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in then() })
+        a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
+            UIPasteboard.general.string = r.text
+            then()
+        })
+        a.preferredAction = a.actions.last
+        return a
     }
 
     private static func offer(_ records: ArraySlice<RecoveryRecord>, from browser: DocumentBrowserViewController) {
@@ -400,7 +506,11 @@ extension EditorViewController {
         let a = alert(for: r) { restore in
             if restore {
                 if let url {
+                    // The next ones once this is dealt with (after the editor, if one opens).
+                    waiting = rest
+                    restoring = true
                     browser.presentDocument(at: url, recovered: r)
+                    return
                 } else {
                     notFound(r, from: browser) { offer(rest, from: browser) }
                     return
@@ -409,10 +519,9 @@ extension EditorViewController {
                 // Only the draft this alert showed; a newer one (another window) stays.
                 SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             }
-            // The next one once this is dealt with (after the editor, if one opened).
-            if url == nil || !restore { offer(rest, from: browser) }
+            offer(rest, from: browser)
         }
-        browser.present(a, animated: true)
+        present(a, browser)
     }
 
     /// Drafts set aside because another file now sits at their path (astra-559/650): never restored into
@@ -420,7 +529,7 @@ extension EditorViewController {
     private static func offerSetAside(_ drafts: ArraySlice<RecoveryStore.SetAsideDraft>, from browser: DocumentBrowserViewController) {
         guard let d = drafts.first else { return }
         let rest = drafts.dropFirst()
-        browser.present(setAsideAlert(for: d) { offerSetAside(rest, from: browser) }, animated: true)
+        present(setAsideAlert(for: d) { offerSetAside(rest, from: browser) }, browser)
     }
 
     /// The alert for one set-aside draft; `next` runs after any of its three answers.
@@ -479,10 +588,11 @@ extension EditorViewController {
 
     /// The document can't be found: the text can still be copied.
     private static func notFound(_ r: RecoveryRecord, from browser: UIViewController, then: @escaping () -> Void) {
-        browser.present(notFoundAlert(for: r, then: then), animated: true)
+        present(notFoundAlert(for: r, then: then), browser)
     }
 
-    static func notFoundAlert(for r: RecoveryRecord, then: @escaping () -> Void) -> UIAlertController {
+    /// `offersLater`: over the editor on that file, where the draft can also wait.
+    static func notFoundAlert(for r: RecoveryRecord, offersLater: Bool = false, then: @escaping () -> Void) -> UIAlertController {
         // A file is at the path but it is not the one the draft was made for: not a missing file.
         let elsewhere = FileManager.default.fileExists(atPath: r.documentPath)
         let a = UIAlertController(title: elsewhere ? String(localized: "Unsaved text from a file that was at this path")
@@ -495,6 +605,7 @@ extension EditorViewController {
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             then()
         })
+        if offersLater { a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in then() }) }
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
             UIPasteboard.general.string = r.text
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)

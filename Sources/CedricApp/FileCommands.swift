@@ -40,6 +40,7 @@ extension AppDelegate {
         case #selector(revertToSaved(_:)):
             guard let tab, tab.doc.fileURL != nil else { return false }
             return tab.doc.isDirty || tab.doc.changedOnDisk
+        case #selector(openOverwrittenVersionMenu(_:)): return tab?.doc.fileURL != nil
         case #selector(saveAll(_:)): return hasUnsavedTabs
         case #selector(closeWindow(_:)): return tab != nil
         default: return nil

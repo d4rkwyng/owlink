@@ -232,6 +232,19 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         return s
     }
 
+    /// One change made in a Settings window: applied to the settings as they are saved now, never to the copy the
+    /// window has shown since it opened. With two windows, saving that copy brought back what had been changed in
+    /// the other one (Cedric AI or its automatic checks, turned off there). `shown` becomes what is saved.
+    @discardableResult
+    public static func change<R>(_ shown: inout LocalAISettings, in defaults: UserDefaults,
+                                 load: (UserDefaults) -> LocalAISettings, _ edit: (inout LocalAISettings) -> R) -> R {
+        var saved = load(defaults)
+        let result = edit(&saved)
+        saved.save(to: defaults)
+        shown = saved
+        return result
+    }
+
     public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: Self.defaultsKey)
@@ -581,6 +594,17 @@ extension LocalAISettings {
         guard hasCurrentServerConsent(in: defaults) else { return false }
         return (defaults.stringArray(forKey: serverConsentDestinationsKey) ?? [])
             .contains(LocalEndpointPolicy.destinationKey(url))
+    }
+
+    /// Asked with the address an automatic request is about to POST to: the user confirmed that server, and it is
+    /// still the saved one. Consent stays with a server after the address changes (coming back needs no new
+    /// question), so on its own it let a request begun before the change go to the old server after it.
+    /// `address`: used in place of the saved one (the Mac checks' CEDRIC_AI_URL).
+    public static func mayPostAutomatically(to url: URL, in defaults: UserDefaults, address: URL? = nil) -> Bool {
+        guard hasServerConsent(for: url, in: defaults) else { return false }
+        let saved = load(from: defaults, defaultBackend: .custom)
+        guard let now = address ?? (saved.backend.usesServer ? saved.baseURL : nil) else { return false }
+        return LocalEndpointPolicy.destinationKey(now) == LocalEndpointPolicy.destinationKey(url)
     }
 
     public static func recordServerConsent(in defaults: UserDefaults, for url: URL) {

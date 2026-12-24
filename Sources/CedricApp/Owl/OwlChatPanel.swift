@@ -833,7 +833,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     /// The chip said Selection but nothing is selected any more: ask once
     /// before the whole document goes to the engine. Cancel is the default
-    /// (Return); only the other button runs `proceed`.
+    /// (Return, and Escape); only the other button runs `proceed`.
     private func confirmWidening(then proceed: @escaping @MainActor () -> Void) {
         guard panel.attachedSheet == nil else { NSSound.beep(); return }
         let alert = NSAlert()
@@ -844,6 +844,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let ask = alert.addButton(withTitle: String(localized: "Ask About Whole Document"))
         cancel.keyEquivalent = "\r"
         ask.keyEquivalent = ""
+        alert.escapePresses(cancel)
         alert.beginSheetModal(for: panel) { response in
             MainActor.assumeIsolated {
                 if response == .alertSecondButtonReturn { proceed() }
@@ -1086,7 +1087,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                     }
                 }) { _, _ in }
                 guard let result else {
-                    self.finish(ticket, nil, error: String(localized: "Cancelled; nothing was sent."))
+                    self.finish(ticket, nil, error: String(localized: "Canceled; nothing was sent."))
                     return
                 }
                 if !result.stopped, result.error == nil, plan.parts.count <= OwlChunkedReviewRunner.maxParts {
@@ -1517,7 +1518,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return false
         }
         let p = c.proposal
-        guard tab.replaceAsOneStep(range, with: p.insertion, actionName: Self.editActionName) else { return false }
+        guard tab.applyFixes([(range, p.insertion)], actionName: Self.editActionName) else { return false }
         let r = NSRange(location: range.location, length: (p.insertion as NSString).length)
         latestChange = .document
         tab.textView.setSelectedRange(r)

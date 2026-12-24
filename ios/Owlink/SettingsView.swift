@@ -266,13 +266,13 @@ struct SettingsView: View {
                     LabeledContent(String(localized: "Apple Intelligence"), value: AIStatus.appleLine)
                         .accessibilityIdentifier("settings.appleStatus")
                     Picker(String(localized: "Engine"), selection: Binding(get: { ai.backend.usesServer ? .custom : ai.backend },
-                                                                           set: { ai.selectBackend($0); save() })) {
+                                                                           set: { b in change { $0.selectBackend(b) } })) {
                         ForEach([LocalAISettings.Backend.apple, .builtIn, .custom], id: \.self) { b in
                             Text(AIStatus.backendTitle(b)).tag(b)
                         }
                     }
                     .accessibilityIdentifier("settings.engine")
-                    Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { ai.enabled = $0; save() }))
+                    Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { on in change { $0.enabled = on } }))
                         .accessibilityIdentifier("settings.aiEnabled")
                     Toggle(String(localized: "Check automatically"),
                            isOn: Binding(get: { ai.automaticChecks }, set: setAutomaticChecks))
@@ -318,10 +318,9 @@ struct SettingsView: View {
                    isPresented: $showAutomaticServerNotice) {
                 Button(String(localized: "Confirm")) {
                     LocalAISettings.recordServerConsent(in: .standard, for: ai.baseURL)
-                    ai.automaticChecks = true
-                    save()
+                    change { $0.automaticChecks = true }
                 }
-                Button(String(localized: "Cancel"), role: .cancel) {}
+                Button(String(localized: "Cancel"), role: .cancel) { reloadAI() }
             } message: {
                 Text(LocalAISettings.consentMessage(server: automaticServerName))
             }
@@ -341,6 +340,7 @@ struct SettingsView: View {
                 if styleExcept.isEmpty { styleExcept = AppSettings.styleCheckExceptions.joined(separator: ", ") }
             }
             .onReceive(NotificationCenter.default.publisher(for: AppSettings.changed)) { _ in
+                reloadAI()
                 // "Ignore this word" appends an exception while this screen is closed
                 // or open. Don't overwrite a phrase still being typed.
                 let stored = AppSettings.styleCheckExceptions
@@ -386,7 +386,7 @@ struct SettingsView: View {
             }
             // Off by default: opening a file never loads the model (0.5.3).
             Toggle(String(localized: "Load model at launch"),
-                   isOn: Binding(get: { ai.loadModelAtLaunch }, set: { ai.loadModelAtLaunch = $0; save() }))
+                   isOn: Binding(get: { ai.loadModelAtLaunch }, set: { on in change { $0.loadModelAtLaunch = on } }))
                 .disabled(!ai.enabled || BuiltInEngine().unavailableReason != nil)
                 .accessibilityIdentifier("settings.loadModelAtLaunch")
             Text(LocalAISettings.loadModelAtLaunchNote).font(.caption).foregroundStyle(.secondary)
@@ -407,7 +407,7 @@ struct SettingsView: View {
         case .installed:
             Menu(String(localized: "Installed")) {
                 // A model that no longer fits (an OS update can shrink the limit) stays, flagged; it can be deleted.
-                if !offer.isGreyed { Button(String(localized: "Use This Model")) { ai.model = m.id; ai.selectBackend(.builtIn); save() } }
+                if !offer.isGreyed { Button(String(localized: "Use This Model")) { change { $0.selectBackend(.builtIn); $0.model = m.id } } }
                 Button(String(localized: "Delete"), role: .destructive) { models.delete(m) }
             }
         case .downloading:
@@ -430,9 +430,22 @@ struct SettingsView: View {
         if except != AppSettings.styleCheckExceptions { AppSettings.styleCheckExceptions = except }
     }
 
-    private func save() {
-        ai.save()
+    /// One change by the user, made to the settings as saved now: another window's Settings may have changed them.
+    @discardableResult
+    private func change<R>(_ edit: (inout LocalAISettings) -> R) -> R {
+        let result = LocalAISettings.change(&ai, in: .standard, load: { AIStore.load(from: $0) }, edit)
         AppSettings.post()
+        return result
+    }
+
+    /// The AI settings were changed, maybe in another window: show them, but not over an address being typed.
+    /// Not while the server notice is up: Confirm is for the server it names.
+    private func reloadAI() {
+        let now = AIStore.load()
+        guard !showAutomaticServerNotice, now != ai else { return }
+        func shown(_ s: LocalAISettings) -> String { s.backend.usesServer ? s.baseURL.absoluteString : "" }
+        if address == shown(ai) { address = shown(now) }
+        ai = now
     }
 
     private var automaticServerName: String {
@@ -446,14 +459,13 @@ struct SettingsView: View {
             showAutomaticServerNotice = true
             return
         }
-        ai.automaticChecks = enabled
-        save()
+        change { $0.automaticChecks = enabled }
     }
 
     /// False when the typed address was rejected: nothing may be tested then (the old server is not the one typed).
     private func applyAddress() -> Bool {
-        switch ServerAddressDraft.commit(address, into: &ai) {
-        case .applied: save(); return true
+        switch change({ ServerAddressDraft.commit(address, into: &$0) }) {
+        case .applied: return true
         case .rejected(let why): testResult = why; return false
         case .unchanged: return true
         }
@@ -461,7 +473,11 @@ struct SettingsView: View {
 
     /// Done: the address typed in the field counts even if Return was never pressed.
     private func commitAddressAndDismiss() {
-        if case .applied = ServerAddressDraft.commitOnDone(address, into: &ai) { save() }
+        // Asked of the address this window shows, so that an old one left in the field isn't put back.
+        var shown = ai
+        if case .applied = ServerAddressDraft.commitOnDone(address, into: &shown) {
+            change { _ = ServerAddressDraft.commit(address, into: &$0) }
+        }
         dismiss()
     }
 

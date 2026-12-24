@@ -4,7 +4,7 @@
   ios-connect-retry.py classify --log LOG [--log LOG ...] [--xcresult DIR]
                                 [--repo ROOT] [--bundles "A B C"]
   ios-connect-retry.py sim-udid NAME OS        (reads `simctl list devices -j` on stdin)
-  ios-connect-retry.py passed --log LOG [--log LOG ...]
+  ios-connect-retry.py passed --log LOG [--log LOG ...] [--repo ROOT]
                              exit 0 only if Core, AI and Snapshot each have their
                              OWN pass line (fail closed; HK-47 2026-12-08). Snapshot
                              may have recovered a flake (see passed_bundles).
@@ -59,17 +59,19 @@ SNAP_PASS = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' passed")
 SNAP_END_FAILED = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' failed")
 SNAP_STARTED = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' started|\[OwlinkSnapshotTests\.")
 # Own pass lines (HK-47 2026-12-08, fail closed; the same lines land-pr2.sh checks). A bundle
-# counts as PASSED only with its own line; name attribution (completed_bundles) only
-# decides what to retry.
-PASS_LINES = {
-    "OwlinkCoreTests": re.compile(r"Test run with [0-9]{4} tests in [0-9]+ suites passed"),
-    "OwlinkAITests": re.compile(r"Test run with [0-9]{3} tests in [0-9]+ suites passed"),
-    "OwlinkSnapshotTests": re.compile(r"Executed [0-9]{3,} tests, with [0-9]+ failures? \(0 unexpected\)"),
-}
+# counts as PASSED only with its own line. Core and AI print the same kind of line, so whose
+# it is comes from the names the run printed (last_runs), never from the size of the count: AI
+# passed 1000 tests and was then taken for Core (run 51407202378). The minimum refuses a run
+# cut short, such as the few tests left after a crash and restart.
+ST_PASS_LINE = re.compile(r"Test run with ([0-9]+) tests in [0-9]+ suites passed")
+MIN_TESTS = {"OwlinkCoreTests": 1000, "OwlinkAITests": 100}
+SNAP_PASS_LINE = re.compile(r"Executed [0-9]{3,} tests, with [0-9]+ failures? \(0 unexpected\)")
 
 
-def passed_bundles(lines):
+def passed_bundles(lines, repo):
     """bundles whose own pass line is in the log.
+
+    Core and AI: the bundle's LAST run ended in a pass line with at least MIN_TESTS tests.
 
     Snapshot also needs its xctest suite line. A suite that ended 'passed' counts.
     A suite that ended 'failed' counts only as a RECOVERED flake (xcodebuild
@@ -79,7 +81,9 @@ def passed_bundles(lines):
     no test has a FINAL failure (final_failures: its last iteration failed).
     Same rule as t3-m4 ios-bundle-check.sh. Anything else stays missing.
     """
-    got = {b for b, rx in PASS_LINES.items() if any(rx.search(l) for l in lines)}
+    got = {b for b, blk in last_runs(lines, repo).items() if blk["passed"] >= MIN_TESTS[b]}
+    if any(SNAP_PASS_LINE.search(l) for l in lines):
+        got.add(SNAPSHOT)
     if SNAPSHOT in got and not any(SNAP_PASS.search(l) for l in lines):
         recovered = (any(SNAP_END_FAILED.search(l) for l in lines)
                      and any(X_FAIL.search(l) for l in lines)
@@ -90,9 +94,10 @@ def passed_bundles(lines):
 
 
 def passed(argv):
-    """passed --log LOG [--log LOG ...]: exit 0 only if all three bundles have their own pass line"""
+    """passed --log LOG [--log LOG ...] [--repo ROOT]: exit 0 only if all three bundles have their own pass line"""
     logs = [argv[i + 1] for i in range(0, len(argv) - 1, 2) if argv[i] == "--log"]
-    got = passed_bundles(read(logs)) if logs else set()
+    repos = [argv[i + 1] for i in range(0, len(argv) - 1, 2) if argv[i] == "--repo"]
+    got = passed_bundles(read(logs), repos[-1] if repos else os.getcwd()) if logs else set()
     missing = [b for b in DEFAULT_BUNDLES if b not in got]
     if missing:
         print("MISSING " + " ".join(missing))
@@ -152,32 +157,39 @@ def swift_testing_blocks(lines):
     blocks = []
     for l in lines:
         if RUN_START.search(l):
-            blocks.append({"names": set(), "end": None})
+            blocks.append({"names": set(), "end": None, "passed": 0})
         elif blocks:
             for m in NAMES.finditer(l):
                 blocks[-1]["names"].add(m.group(1) or m.group(2))
             m = RUN_END.search(l)
             if m and blocks[-1]["end"] is None:
                 blocks[-1]["end"] = m.group(1)
+                p = ST_PASS_LINE.search(l)
+                blocks[-1]["passed"] = int(p.group(1)) if p else 0
     return blocks
 
 
-def completed_bundles(lines, bundles, repo):
-    done = set()
-    # same rule as passed_bundles: a recovered flake (suite "failed", 0 unexpected, no
-    # final failure) is complete, so a hang elsewhere does not re-run Snapshot
-    if SNAPSHOT in bundles and SNAPSHOT in passed_bundles(lines):
-        done.add(SNAPSHOT)
-    decl = {b: declared_names(repo, d) for b, d in SWIFT_TESTING_DIRS.items() if b in bundles}
+def last_runs(lines, repo):
+    """{bundle: its last Swift Testing run}; a run whose names fit no single bundle is nobody's."""
+    decl = {b: declared_names(repo, d) for b, d in SWIFT_TESTING_DIRS.items()}
     last = {}
     for blk in swift_testing_blocks(lines):
         votes = {b: len(blk["names"] & n) for b, n in decl.items()}
         best = max(votes.values(), default=0)
         winners = [b for b, v in votes.items() if v == best and v > 0]
         if len(winners) == 1:
-            last[winners[0]] = blk["end"]
-    for b, end in last.items():
-        if end == "passed":
+            last[winners[0]] = blk
+    return last
+
+
+def completed_bundles(lines, bundles, repo):
+    done = set()
+    # same rule as passed_bundles: a recovered flake (suite "failed", 0 unexpected, no
+    # final failure) is complete, so a hang elsewhere does not re-run Snapshot
+    if SNAPSHOT in bundles and SNAPSHOT in passed_bundles(lines, repo):
+        done.add(SNAPSHOT)
+    for b, blk in last_runs(lines, repo).items():
+        if b in bundles and blk["end"] == "passed":
             done.add(b)
     return done
 
@@ -259,7 +271,7 @@ def classify(argv):
             return 0
         i += 2
     lines = read(logs)
-    done = completed_bundles(lines, bundles, repo) & passed_bundles(lines)
+    done = completed_bundles(lines, bundles, repo) & passed_bundles(lines, repo)
     missing = [b for b in bundles if b not in done]
     if not missing:
         print("DONE")

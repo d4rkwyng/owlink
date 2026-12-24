@@ -48,7 +48,7 @@ extension EditorWindowController {
 
     /// Before Cedric is asked about a document over the cap: a sheet that
     /// names its size and says auto-review is off; Cancel is the default
-    /// (Return). "Ask Anyway" runs `proceed` and is remembered until the
+    /// (Return, and Escape). "Ask Anyway" runs `proceed` and is remembered until the
     /// text is replaced. Under the cap, or already confirmed: `proceed`
     /// at once. `host`: the window to attach the sheet to (Ask Cedric's
     /// panel when asked from there; the tab's window otherwise).
@@ -68,6 +68,7 @@ extension EditorWindowController {
         let ask = alert.addButton(withTitle: String(localized: "Ask Anyway"))
         cancel.keyEquivalent = "\r"
         ask.keyEquivalent = ""
+        alert.escapePresses(cancel)
         Self.autoReviewAlertsShown += 1
         alert.beginSheetModal(for: w) { [weak self] response in
             MainActor.assumeIsolated {
@@ -80,6 +81,34 @@ extension EditorWindowController {
 
     /// How many times the confirmation was shown (checks).
     static var autoReviewAlertsShown = 0
+}
+
+extension NSAlert {
+    /// Escape presses `button` too. A button has one key equivalent, so a
+    /// Cancel that answers Return no longer answers Escape by itself.
+    func escapePresses(_ button: NSButton) {
+        window.contentView?.addSubview(EscapeKeyView(pressing: button))
+    }
+}
+
+/// Takes no space and draws nothing; its window offers it Escape like any
+/// other key equivalent.
+private final class EscapeKeyView: NSView {
+    private weak var button: NSButton?
+
+    init(pressing button: NSButton) {
+        self.button = button
+        super.init(frame: .zero)
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.charactersIgnoringModifiers == "\u{1b}", let button else { return super.performKeyEquivalent(with: event) }
+        button.performClick(nil)
+        return true
+    }
 }
 
 extension OwlHub {

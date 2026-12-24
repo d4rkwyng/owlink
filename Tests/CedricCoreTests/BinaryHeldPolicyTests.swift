@@ -76,6 +76,26 @@ import Testing
         try DocumentWrite.write(Data(text.utf8), to: url)
     }
 
+    /// The file was replaced by a pipe with no writer: opening it to look at
+    /// its first bytes waited forever, and the app with it.
+    @Test func lookingAtAPipeBeforeASaveDoesNotWait() throws {
+        let (dir, url) = try makeFile("notes.txt", Data("a\n".utf8))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(BinaryHeldPolicy.head(of: url) == Data("a\n".utf8))
+        try FileManager.default.removeItem(at: url)
+        try #require(mkfifo(url.path, 0o600) == 0)
+        for look in [{ @Sendable in _ = BinaryHeldPolicy.head(of: url) }, { @Sendable in _ = PlistFile.hasMagic(url) }] {
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread { look(); done.signal() }
+            guard done.wait(timeout: .now() + 3) == .timedOut else { continue }
+            Issue.record("still waiting for a writer")
+            // A writer lets the stuck thread go.
+            let writer = open(url.path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            done.wait()
+        }
+    }
+
     @Test func anUnflaggedTabSavingOverAnExistingBinaryIsRefusedAndTheBytesStay() throws {
         let binary = Data([0x7F, 0x45, 0x4C, 0x46, 0x00, 0x01, 0x02, 0x00, 0xFF, 0xFE, 0x00, 0x10])
         let (dir, url) = try makeFile("blob.dat", binary)

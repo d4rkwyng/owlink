@@ -93,6 +93,27 @@ final class AskCedricModel: ObservableObject {
     var onCapConfirmed: () -> Void = {}
     private var capConfirmed = false
     private var afterCapConfirmation: (() -> Void)?
+
+    /// A review of more passes than are made in one go: how many it takes and which lines would be left out, asked
+    /// before anything is sent (fable-08b, as on the Mac).
+    @Published private(set) var passesConfirmation: String?
+    private var passesAnswer: CheckedContinuation<Bool, Never>?
+    var maxReviewParts = OwlChunkedReviewRunner.maxParts   // tests ask for fewer
+
+    private func confirmPasses(_ check: OwlChunkedReviewRunner.Preflight, request id: Int) async -> Bool {
+        guard requestID == id, running, !Task.isCancelled, passesAnswer == nil else { return false }
+        return await withCheckedContinuation {
+            passesAnswer = $0
+            passesConfirmation = check.message
+        }
+    }
+
+    func answerPassesConfirmation(_ go: Bool) {
+        let answer = passesAnswer
+        passesAnswer = nil
+        passesConfirmation = nil
+        answer?.resume(returning: go)
+    }
     private var recheck: Task<Void, Never>?
     private var scopeRefresh: Task<Void, Never>?
     /// How many times the buffer was replaced (`documentReplaced`): an Ask that began before one drops its proposals.
@@ -613,15 +634,24 @@ final class AskCedricModel: ObservableObject {
             label = String(localized: "Whole document")
         }
         reviewScopeLabel = label
-        let result = await OwlChunkedReviewRunner.run(request, plan: plan, engine: engine, model: engine.scoreKey,
-                                                      describeError: { @Sendable error in AIStatus.describe(error) }) { [weak self] _, _ in
+        let maxParts = maxReviewParts
+        let reviewed = await OwlChunkedReviewRunner.runConfirmed(request, plan: plan, engine: engine, model: engine.scoreKey,
+                                                                 maxParts: maxParts,
+                                                                 describeError: { @Sendable error in AIStatus.describe(error) },
+                                                                 confirm: { @MainActor [weak self] check in
+            await self?.confirmPasses(check, request: id) ?? false
+        }) { [weak self] _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self, self.requestID == id, self.running, self.reviewScopeLabel != nil else { return }
                 self.reviewProgress = String(localized: "Reviewing…")
             } }
         }
         guard requestID == id else { return true }
-        if !result.stopped, result.error == nil {
+        guard let result = reviewed else {
+            finish(error: String(localized: "Canceled; nothing was sent."))
+            return true
+        }
+        if !result.stopped, result.error == nil, plan.parts.count <= maxParts {
             readScopeLabel = OwlChunkedReview.readLabel(plan)
             readScopeGeneration = request.snapshot.generation
         }
@@ -663,6 +693,7 @@ final class AskCedricModel: ObservableObject {
     func stop() {
         stopScriptCheck()
         task?.cancel()
+        answerPassesConfirmation(false)
     }
 
     private static func cards(_ proposals: [OwlEditProposal]) -> [Card] {
@@ -896,6 +927,15 @@ struct AskCedricView: View {
                 .accessibilityIdentifier("ask.capConfirm")
         } message: {
             Text(model.capConfirmation?.message ?? "")
+        }
+        .alert(String(localized: "Review a very long document?"), isPresented: Binding(
+            get: { model.passesConfirmation != nil },
+            set: { if !$0 && model.passesConfirmation != nil { model.answerPassesConfirmation(false) } })) {
+            Button(String(localized: "Cancel"), role: .cancel) { model.answerPassesConfirmation(false) }
+            Button(String(localized: "Continue")) { model.answerPassesConfirmation(true) }
+                .accessibilityIdentifier("ask.passesConfirm")
+        } message: {
+            Text(model.passesConfirmation ?? "")
         }
     }
 

@@ -499,6 +499,8 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// (the status-bar language changed) makes the verdict stale, as an
     /// edit does.
     public var checkedAs: OwlEditValidation.Target?
+    /// The request was to add lines: the check requires the edit to keep every line it covers (cedric-use-19).
+    public var insertionOnly = false
     /// A selection Ask: the selected lines' text and range when it was proposed. Apply searches for `original`
     /// only inside where that text is now (never elsewhere); nil for the other scopes.
     public var scopeText: String?

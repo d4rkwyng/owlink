@@ -717,6 +717,40 @@ import Testing
         for (k, url) in urls.enumerated() { #expect(try Data(contentsOf: url) == orig[k]) }
     }
 
+    /// FIX: the final manifest save fails (a full disk), so it doesn't say that a file was skipped. If that file
+    /// later holds exactly what the replace would have written, somebody else wrote it: undo leaves it alone,
+    /// and still puts back the ones the replace did write.
+    @Test func undoAfterAFailedManifestSaveLeavesASkippedFileAlone() throws {
+        let root = try dir()
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        func folder() -> URL? { try? FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil).first }
+        defer {
+            if let f = folder() { chmod(f.path, 0o700) }
+            try? FileManager.default.removeItem(at: root)
+        }
+        let orig = (0..<3).map { Data("owl \($0)\n".utf8) }
+        let urls = try (0..<3).map { try put(root, "f\($0).txt", orig[$0]) }
+        let plan = try FileReplace.plan(ReplaceQuery(query: "owl", template: "hoot"), root: root, candidates: candidates(root, urls))
+        let report = FileReplace.apply(plan.files, query: plan.query, root: root, store: store, betweenWriteAndRename: { url in
+            guard url.lastPathComponent == "f1.txt" else { return }
+            // Saved elsewhere just now, so it is skipped; and no manifest can be written from here on.
+            try? Data("edited elsewhere\n".utf8).write(to: url)
+            if let f = folder() { chmod(f.path, 0o500) }
+        })
+        #expect(report.written.map(\.lastPathComponent) == ["f0.txt", "f2.txt"])
+        #expect(report.skipped.map(\.reason) == [.changedSincePreview])
+        let id = try #require(report.operation)
+        #expect(store.manifest(id)?.entries.allSatisfy { !$0.written && $0.dropped != true } == true, "precondition: the last save failed")
+        // The same words, typed by hand.
+        try Data("hoot 1\n".utf8).write(to: urls[1])
+        if let f = folder() { chmod(f.path, 0o700) }
+        let u = store.undo(id)
+        #expect(u.restored.map(\.lastPathComponent) == ["f0.txt", "f2.txt"])
+        #expect(try Data(contentsOf: urls[1]) == Data("hoot 1\n".utf8), "not the replace's: kept")
+        #expect(try Data(contentsOf: urls[0]) == orig[0])
+        #expect(!u.remaining)
+    }
+
     @Test func gitIsNeverWrittenEvenWithExcludeEmpty() throws {
         let root = try dir()
         defer { try? FileManager.default.removeItem(at: root) }

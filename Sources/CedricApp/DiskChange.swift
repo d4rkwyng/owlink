@@ -126,13 +126,20 @@ extension EditorWindowController {
         a.addButton(withTitle: Self.conflictCompare)
         a.addButton(withTitle: String(localized: "Cancel"))
         a.buttons[0].hasDestructiveAction = true
-        a.beginSheetModal(for: window) { [weak self] r in
-            guard let self else { return }
-            switch r {
-            case .alertFirstButtonReturn: _ = self.write(toKeeping: url, shown: shown)
-            case .alertSecondButtonReturn: self.reloadFromDisk()
-            case .alertThirdButtonReturn: self.compareWithDisk()
-            default: break
+        a.beginSheetModal(for: window) { r in
+            // After the sheet has gone: what follows may ask again (the file
+            // changed once more, or no copy could be made), and a window
+            // still showing this sheet would only beep.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch r {
+                    case .alertFirstButtonReturn: _ = self.write(toKeeping: url, shown: shown)
+                    case .alertSecondButtonReturn: self.reloadFromDisk()
+                    case .alertThirdButtonReturn: self.compareWithDisk()
+                    default: break
+                    }
+                }
             }
         }
     }
@@ -162,7 +169,14 @@ extension EditorWindowController {
         switch doc.keepOverDiskAction(check) {
         case .askAgain: askSaveConflict(doc.fileURL ?? url); return false
         case .skip: return true
-        case .write(let expecting): return write(to: url, expecting: expecting, seen: check.seen)
+        case .write(let expecting):
+            var saved = false
+            copyBeforeOverwriting(url, saves: true, stale: { [weak self] in _ = self?.save() }) { [weak self] copy in
+                guard let self else { return }
+                saved = self.write(to: url, expecting: expecting, seen: check.seen)
+                if saved, let copy { self.showOverwrittenNotice(copy) }
+            }
+            return saved
         }
     }
 
@@ -275,13 +289,13 @@ extension EditorWindowController {
         keepTextUnsaved()
         if let stamp = DiskCheck.snapshotWithoutBigRead(url) {
             guard DiskCheck.keeps(clicked: clicked, read: stamp) else { NSSound.beep(); return }
-            keepMine(over: stamp)
+            keepMine(over: stamp, of: url)
             return
         }
         checkOffMain(url, saves: false, read: { DiskCheck.snapshot(url, maxBytes: .max, progress: $0) }, cancelled: {}, stale: { NSSound.beep() },
                      done: { [weak self] stamp in
                          guard DiskCheck.keeps(clicked: clicked, read: stamp) else { NSSound.beep(); return }
-                         self?.keepMine(over: stamp)
+                         self?.keepMine(over: stamp, of: url)
                      })
     }
 
@@ -291,6 +305,21 @@ extension EditorWindowController {
     private func keepTextUnsaved() {
         doc.markKeptMineOverDisk()
         if DiskLossGuard.afterKeepMine().schedulesSessionSave { updateTitle(); updateStatus(); onChange?(self) }
+    }
+
+    /// The next ⌘S writes over that version: it is copied first. One
+    /// written since `stamp` was taken is a change nobody has seen.
+    private func keepMine(over stamp: DiskStamp, of url: URL) {
+        copyBeforeOverwriting(url, saves: false, stale: { NSSound.beep() }) { [weak self] copy in
+            guard let self else { return }
+            guard DiskCheck.keeps(clicked: DiskStamp.of(url), read: stamp) else {
+                if let copy { OverwrittenVersions.store.remove(copy) }
+                NSSound.beep()
+                return
+            }
+            self.keepMine(over: stamp)
+            if let copy { self.showOverwrittenNotice(copy) }
+        }
     }
 
     private func keepMine(over stamp: DiskStamp?) {

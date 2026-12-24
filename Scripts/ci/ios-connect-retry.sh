@@ -31,7 +31,7 @@ mkdir -p "$bd"
 # across the first run and any retry, whatever the exit codes say.
 require_all_passed() {
     local r
-    r="$(python3 -I "$here/ios-connect-retry.py" passed "$@")" && { echo "ios-test: $r"; return 0; }
+    r="$(python3 -I "$here/ios-connect-retry.py" passed --repo "$repo" "$@")" && { echo "ios-test: $r"; return 0; }
     echo "::error::ios-test: exit status was 0 but not every bundle has its own pass line ($r); failing closed"
     return 1
 }

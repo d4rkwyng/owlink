@@ -1036,7 +1036,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
         // As every edit made in one go: in the theme's base attributes, and
         // with the bookmarks on their lines, there and back (astra-837: a fix
         // over several lines moved them all to its first one).
-        guard tab.replaceAsOneStep(edit.range, with: edit.replacement, actionName: p.hint.title) else { return false }
+        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: p.hint.title) else { return false }
         tv.breakUndoCoalescing()
         DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.nod() } }
         return true

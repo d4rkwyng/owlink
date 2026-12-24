@@ -9,6 +9,7 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Added
+- **Keep Mine (Mac):** When you keep your text over a version another app saved, Owlink keeps a copy of that version for 30 days. Open it from the notice, or later with **File › Open Overwritten Version…**. If no copy can be made, Owlink asks before replacing the file.
 - **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
 - **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
 - **Calendar files (Mac, iPhone and iPad):** The preview of an `.ics` file shows its events in month grids with a list under each month, repeating events included. The text stays as it is and can still be edited.
@@ -18,6 +19,17 @@ Merged since the last release; ships in the next update.
 - **Excel files (iPhone and iPad):** A workbook with more than one sheet now has a tab for each along the bottom. Before, only the first sheet could be seen.
 - **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
 - **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
+- **Ask Cedric (Mac):** Escape cancels the questions about a large file and about the whole document.
+- **Saving over a changed file (Mac):** If the file changed yet again while Owlink was asking, **Keep What's in This Tab** now asks about the newer version. Before, it only beeped.
+- **Saving (Mac):** Saving no longer freezes Owlink when something has replaced the file with a named pipe. It says why it can't save, and your text stays in the tab.
+- **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
+- **Recovery (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, not only the first one you restore. If a file can't be opened, or another file has replaced it, you can still copy its unsaved text.
+- **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.
+- **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
+- **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
+- **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.
+- **AI settings (iPad):** With Settings open in two windows, changing something in one no longer brings back AI settings you turned off in the other.
+- **Automatic checks:** After you change the AI server, an automatic check that had already started sends nothing more to the old one.
 
 ## [0.7.5] - 2026-12-23
 

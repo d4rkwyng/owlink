@@ -240,6 +240,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         case offer(RecoveryRecord)
         /// Restore was chosen already (at launch).
         case restore(RecoveryRecord)
+        /// Another file is at the draft's path now: only its text is offered, to copy.
+        case offerText(RecoveryRecord)
     }
     private var pendingRecovery: Recovery?
     var recoveryWriter: RecoveryWriter!
@@ -394,6 +396,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             switch r {
             case .restore(let rec): restoreRecovered(rec)
             case .offer(let rec): offerRecovered(rec)
+            case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec, offersLater: true) {}, self)
             }
         }
     }
@@ -2522,9 +2525,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let end = NSMaxRange(fix.range)
         let moved: Int = caret.location >= end ? caret.location + newLength - fix.range.length
             : (caret.location > fix.range.location ? fix.range.location + newLength : caret.location)
-        applyTextEdit(TextEdit(range: fix.range, replacement: fix.replacement,
-                               selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
-                      actionName: shown.hint.title)
+        applyFix(TextEdit(range: fix.range, replacement: fix.replacement,
+                          selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
+                 actionName: shown.hint.title)
         bubbleOpen = false
         owl.dismissCurrent()
     }
@@ -2834,8 +2837,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // Through applyTextEdit (one undo step), not UITextInput's replace, which goes through
         // shouldChangeTextIn like typing: a one-character quote replacement was auto-wrapped (astra-776).
         let placed = NSRange(location: range.location, length: (p.insertion as NSString).length)
-        guard applyTextEdit(TextEdit(range: range, replacement: p.insertion, selection: placed),
-                            actionName: String(localized: "Cedric’s Edit")) else { return .refused }
+        guard applyFix(TextEdit(range: range, replacement: p.insertion, selection: placed),
+                       actionName: String(localized: "Cedric’s Edit")) else { return .refused }
         revealRange(placed)
         return .applied
     }
