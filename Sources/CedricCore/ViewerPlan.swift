@@ -18,6 +18,8 @@ public struct ViewerPlan: Equatable, Sendable {
         case quickLook
         /// The first sheet of an `.xlsx` as a read-only grid.
         case sheetGrid
+        /// The 3D model viewer (STL, 3MF).
+        case model
     }
 
     /// What `DocumentKind.detect` says: the Mac's classification.
@@ -49,6 +51,9 @@ public struct ViewerPlan: Equatable, Sendable {
             return ViewerPlan(kind: kind, office: nil, primary: .editor, canOpenAsText: false)
         case .pdf:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: true)
+        case .model:
+            // `plan(url:)` knows whether an STL is text.
+            return ViewerPlan(kind: kind, office: nil, primary: .model, canOpenAsText: false)
         case .image, .certificate, .media:
             return ViewerPlan(kind: kind, office: nil, primary: .quickLook, canOpenAsText: false)
         case .office:
@@ -64,6 +69,9 @@ public struct ViewerPlan: Equatable, Sendable {
     /// with no telling extension, its directory); never writes.
     public static func plan(url: URL) -> ViewerPlan {
         let kind = DocumentKind.detect(url: url)
+        if kind == .model {
+            return ViewerPlan(kind: kind, office: nil, primary: .model, canOpenAsText: ModelFormat.forFile(url: url) == .stlText)
+        }
         let office = kind == .office ? OfficeFormat.detect(url: url) : nil
         var prefix: [UInt8] = []
         var dir: ObjCBool = false

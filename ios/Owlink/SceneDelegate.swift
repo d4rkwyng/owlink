@@ -753,7 +753,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         // only an unknown binary among it gets the binary notice. A linked
         // note (`expecting`), recovered text or Open Anyway is text already.
         if !viewerChecked, !binaryOK, recovered == nil, expecting == nil {
-            FileViewer.present(url, over: self) { [weak self] shown in
+            FileViewer.present(url, over: self, openText: { [weak self] in
+                self?.presentDocument(at: url, viewerChecked: true)
+            }) { [weak self] shown in
                 if shown { finishReopen(true); return }
                 self?.presentDocument(at: url, binaryOK: binaryOK, recovered: recovered, reopening: reopening,
                                       expecting: expecting, viewerChecked: true)

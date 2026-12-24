@@ -38,7 +38,9 @@ enum FileViewer {
     /// viewer over `presenter` and calls `done(true)`, or calls `done(false)`
     /// for the editor. The file's security scope is held for the viewer's
     /// life, and released here when the editor takes over.
-    static func present(_ url: URL, over presenter: UIViewController, done: @escaping (Bool) -> Void) {
+    /// `openText` runs when the user picks Open as Text for a file that is
+    /// text itself (a text STL), with the viewer gone: the editor opens it.
+    static func present(_ url: URL, over presenter: UIViewController, openText: @escaping () -> Void = {}, done: @escaping (Bool) -> Void) {
         let scope = SecurityScope(url)
         DispatchQueue.global(qos: .userInitiated).async {
             let plan = ViewerPlan.plan(url: url)
@@ -50,6 +52,7 @@ enum FileViewer {
                     return
                 }
                 let viewer = FileViewerController(url: url, plan: plan, scope: scope)
+                viewer.onOpenText = openText
                 let nav = UINavigationController(rootViewController: viewer)
                 nav.modalPresentationStyle = .fullScreen
                 presenter.present(nav, animated: true)
@@ -83,6 +86,9 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private var gridBottom: NSLayoutConstraint?
     /// Owlink's own PDFKit viewer, for a PDF (never Quick Look's full screen).
     private(set) var pdfViewer: PDFViewerController?
+    /// The 3D viewer, for an STL or 3MF.
+    private(set) var modelViewer: ModelViewController?
+    var onOpenText: () -> Void = {}
     let banner = UILabel()
     /// Why the sheet or the text couldn't be read (tests, VoiceOver).
     private(set) var failure: String?
@@ -107,6 +113,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .image: return String(localized: "Image")
         case .certificate: return String(localized: "Certificate")
         case .media: return String(localized: "Audio or video")
+        case .model: return String(localized: "3D model")
         case .text: return String(localized: "Document")
         case .office:
             switch plan.office {
@@ -133,6 +140,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         switch plan.primary {
         case .sheetGrid: showSheet()
+        case .model: showModel()
         default:
             if plan.isPDF { showPDF() } else { showQuickLook() }
         }
@@ -147,6 +155,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     func close() {
         recognition.cancel()
         pdfViewer?.cancelSearch()
+        modelViewer?.cancel()
         // iOS 26: Quick Look can still be presenting when the viewer is
         // closed (its presentation runs past the first moments on screen).
         // Dismissing the viewer then tears Quick Look down mid-transition,
@@ -196,7 +205,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 self?.pdfViewer?.unlockAgain()
             })
         }
-        if pdfViewer == nil || (pdfViewer?.problem != nil && pdfViewer?.isLocked == false) {
+        // Quick Look on iOS shows neither STL nor 3MF.
+        if plan.primary != .model, pdfViewer == nil || (pdfViewer?.problem != nil && pdfViewer?.isLocked == false) {
             items.append(UIAction(title: String(localized: "Open in Quick Look"), image: UIImage(systemName: "eye")) { [weak self] _ in
                 self?.presentQuickLook()
             })
@@ -220,6 +230,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
             right += [thumbs, search]
         }
         navigationItem.rightBarButtonItems = right
+    }
+
+    // MARK: 3D model
+
+    private func showModel() {
+        let model = ModelViewController(url: url)
+        addChild(model)
+        model.view.frame = view.bounds
+        model.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(model.view)
+        model.didMove(toParent: self)
+        modelViewer = model
     }
 
     // MARK: PDF
@@ -435,6 +457,15 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// with no text layer is read by on-device text recognition.
     func openAsText() {
         guard plan.canOpenAsText, !isExtracting else { return }
+        if plan.primary == .model {
+            // The file is text: the editor opens it, not a copy.
+            modelViewer?.cancel()
+            dismiss(animated: true) { [scope, onOpenText] in
+                scope.stop()
+                onOpenText()
+            }
+            return
+        }
         isExtracting = true
         updateMenu()
         let url = url

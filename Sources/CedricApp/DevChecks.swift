@@ -256,7 +256,7 @@ enum DevChecks {
         case "filewatchperf": fileWatchPerfCheck(app)
         case "reloadundo": reloadUndoCheck(app)
         default:
-            if !editingCheck(name, app), !pdfCheck(name, app), !imageCheck(name, app), !binaryCheck(name, app), !hexWave12Check(name, app), !readOnlyCheck(name, app), !fileNoticesCheck(name, app), !bigFileCheck(name, app), !bigOpenCheck(name, app), !sidebarClickCheck(name, app), !explorerCheck(name, app), !explorerPerfCheck(name, app) { print("check: unknown check \(name)"); exit(2) }
+            if !editingCheck(name, app), !pdfCheck(name, app), !imageCheck(name, app), !modelCheck(name, app), !binaryCheck(name, app), !hexWave12Check(name, app), !readOnlyCheck(name, app), !fileNoticesCheck(name, app), !bigFileCheck(name, app), !bigOpenCheck(name, app), !sidebarClickCheck(name, app), !explorerCheck(name, app), !explorerPerfCheck(name, app) { print("check: unknown check \(name)"); exit(2) }
         }
     }
 
