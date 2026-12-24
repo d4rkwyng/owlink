@@ -122,6 +122,33 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         }
     }
 
+    /// astra-358: what ran past the right edge of the page was not in the PDF.
+    func testNothingIsLostAtTheRightEdgeOfAPDF() async throws {
+        let code = (1...40).map { "word\($0)" }.joined(separator: " ")
+        let cells = (1...24).map { "column\($0)" }
+        let row = "| " + cells.joined(separator: " | ") + " |"
+        let rule = "|" + String(repeating: " --- |", count: cells.count)
+        let url = "https://example.com/" + String(repeating: "segment/", count: 25) + "END"
+        let markdown = "# Wide\n\n```\n\(code) CODEEND\n```\n\n\(row)\n\(rule)\n\(row)\n\nSee \(url) here.\n\n| Short | Table |\n| --- | --- |\n| one | two |\n"
+        let (pdf, _) = try await pagedPDF(await render(markdown))
+        assertFullSizePages(pdf)
+        // Every character drawn, with where it is: a line broken in the middle of a word still counts.
+        var drawn = ""
+        for i in 0..<pdf.pageCount {
+            let page = pdf.page(at: i)!, box = page.bounds(for: .mediaBox), text = (page.string ?? "") as NSString
+            for c in 0..<text.length {
+                let r = page.characterBounds(at: c)
+                if r.maxX <= box.maxX + 0.5, r.minX >= box.minX - 0.5 { drawn += text.substring(with: NSRange(location: c, length: 1)) }
+            }
+        }
+        let flat = drawn.filter { !$0.isWhitespace }
+        XCTAssertTrue(flat.contains("CODEEND"), "the end of a long code line")
+        XCTAssertTrue(flat.contains("END"), "the end of a long link")
+        XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "column24").count, 2, "the last column")
+        // GUARD: what fits is not broken up.
+        XCTAssertTrue(drawn.contains("Short"))
+    }
+
     func testPDFPagesAreCutBetweenBlocksAtFullPageSize() async throws {
         XCTAssertEqual(MarkdownExportIOS.pageHeight, (760 * 11 / 8.5).rounded())
 

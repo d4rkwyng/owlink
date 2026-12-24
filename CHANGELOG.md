@@ -98,6 +98,11 @@ Merged since the last release; ships in the next update.
 - **Closing a window (iPad):** What you asked Cedric in that window stops with it.
 - **Sharing (iPhone and iPad):** If iOS ends Owlink while the Share sheet is open, the temporary copy is removed the next time Owlink starts.
 - **Replace in Files with VoiceOver (Mac):** Each checkbox in the preview has a name that says what is replaced with what.
+- **PDF export:** Long code lines, wide tables and long links fit on the page. Before, what was past the right edge was missing.
+- **Replace in Files (Mac):** The preview is much faster for a file that is one very long line, Cancel works in the middle of a file, and a file with more than 200,000 matches is left out and listed.
+- **A model that is gone from the server:** Automatic hints pause until the server has it again, and Ask Cedric tells you to check the model. Before, text went on being sent for nothing.
+- **Ask Cedric with VoiceOver (Mac):** The answer is spoken when it is ready, and the keyboard stays where you are reading.
+- **Cedric AI settings:** The text about privacy now says that a question can send the whole document.
 
 ## [0.7.5] - 2026-12-23
 

@@ -16,7 +16,7 @@ import Testing
         let w = AIPrivacyWording(engine: .server(host: "studio.local"), autoGrammar: false)
         #expect(w.introSentence == "What you ask goes to the AI server you set up (studio.local), nowhere else.")
         #expect(!w.introSentence.contains("this Mac"))
-        #expect(w.settingsSentence == "Text is sent to the AI server you set up (studio.local) only when you ask.")
+        #expect(w.settingsSentence == "Text is sent to the AI server you set up (studio.local) only when you ask: what you ask about, which can be the whole document.")
         let auto = AIPrivacyWording(engine: .server(host: nil), autoGrammar: true)
         #expect(auto.settingsSentence.hasPrefix("Text is sent to the AI server you set up when you ask"))
         #expect(auto.settingsSentence.contains("without asking"))
@@ -35,6 +35,14 @@ import Testing
             }
         }
         #expect(Set(all).count == 8)
+    }
+
+    /// astra-711: a question can send all of the document, and the setting didn't say so.
+    @Test func everyServerWordingSaysThatAQuestionCanSendTheWholeDocument() {
+        for (checks, grammar) in [(false, false), (false, true), (true, false), (true, true)] {
+            let s = AIPrivacyWording(engine: .server(host: "h"), autoChecks: checks, autoGrammar: grammar).settingsSentence
+            #expect(s.contains("which can be the whole document"), "\(s)")
+        }
     }
 
     // Automatic CHECKS send text whether or not automatic grammar is on.
@@ -58,7 +66,7 @@ import Testing
 
     @Test func serverChecksOffKeepsOnlyWhenYouAskExactlyWhenNothingIsAutomatic() {
         #expect(AIPrivacyWording(engine: .server(host: "h"), autoChecks: false, autoGrammar: false)
-            .settingsSentence == "Text is sent to the AI server you set up (h) only when you ask.")
+            .settingsSentence == "Text is sent to the AI server you set up (h) only when you ask: what you ask about, which can be the whole document.")
         let grammarOnly = AIPrivacyWording(engine: .server(host: "h"), autoChecks: false, autoGrammar: true).settingsSentence
         #expect(!grammarOnly.contains("only when you ask") && grammarOnly.contains("automatic AI grammar"))
     }

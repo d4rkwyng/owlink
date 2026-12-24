@@ -100,6 +100,10 @@ public enum ReplaceSkip: String, Sendable, Codable, CaseIterable {
     /// The file is open in a read-only viewer tab (PDF, image, Office /
     /// iWork, certificate): never written, whatever its bytes (astra-518).
     case openInViewer
+    /// More matches than one preview can show (`FindEngine.findBarMatchCap` in a file, `replaceAllMatchCap` in all).
+    case tooManyMatches
+    /// The search took longer than a Replace All may.
+    case searchTooSlow
 
     public var summary: String {
         switch self {
@@ -123,6 +127,8 @@ public enum ReplaceSkip: String, Sendable, Codable, CaseIterable {
         case .tabOutOfDate: return String(localized: "open tab out of date with the file")
         case .backupUnreadable: return String(localized: "backup copy unreadable")
         case .openInViewer: return String(localized: "open in a viewer tab")
+        case .tooManyMatches: return String(localized: "too many matches (open it to replace there)")
+        case .searchTooSlow: return String(localized: "the search took too long")
         }
     }
 }
@@ -223,23 +229,42 @@ public enum FileReplace {
     /// Every non-empty match of `regex` in `text` and its replacement, as
     /// the find bar's Replace All makes them (`FindEngine.replacement`).
     public static func edits(in text: String, regex: NSRegularExpression, query: ReplaceQuery) -> [ReplaceEdit] {
-        let ns = text as NSString
-        let found = FindEngine.matches(regex, in: ns)
+        edits(FindEngine.matches(regex, in: text as NSString), in: text, regex: regex, query: query, isCancelled: { false }) ?? []
+    }
+
+    /// The same for a plan, which shows every edit: at most `cap` of them, within the time a Replace All gets, and
+    /// stopped by Cancel even in the middle of a file (astra-730). Throws `FindEngine.FindError`.
+    static func boundedEdits(in text: String, regex: NSRegularExpression, query: ReplaceQuery, cap: Int, timeLimit: TimeInterval? = nil,
+                             isCancelled: @Sendable () -> Bool) throws -> [ReplaceEdit] {
+        let limit = timeLimit ?? FindEngine.timeLimit(forLength: text.utf16.count, interactive: false)
+        let found = try FindEngine.boundedMatches(regex, in: text, timeLimit: limit, maxMatches: cap, isCancelled: isCancelled)
+        guard let all = edits(found, in: text, regex: regex, query: query, isCancelled: isCancelled) else { throw FindEngine.FindError.cancelled }
+        return all
+    }
+
+    /// nil: cancelled.
+    private static func edits(_ found: [NSTextCheckingResult], in text: String, regex: NSRegularExpression, query: ReplaceQuery,
+                              isCancelled: () -> Bool) -> [ReplaceEdit]? {
         guard !found.isEmpty else { return [] }
+        let ns = text as NSString
         let index = LineIndex(ns)
-        return found.map { m in
+        var out: [ReplaceEdit] = []
+        out.reserveCapacity(found.count)
+        for (i, m) in found.enumerated() {
+            if i & 1023 == 1023, isCancelled() { return nil }
             let rep = FindEngine.replacement(for: m, in: ns, template: query.template, regex: regex, options: query.findOptions)
             let line = index.line(containing: m.range.location)
             let content = index.contentRange(ofLine: line)
-            var lineText = ns.substring(with: content)
             var loc = m.range.location - content.location
             let len = min(m.range.length, max(0, content.length - loc))
-            let lineLen = (lineText as NSString).length
-            if lineLen > 400 {
-                let shift = max(0, min(loc - 100, lineLen - 400))
-                lineText = (lineText as NSString).substring(with: NSRange(location: shift, length: 400))
+            // Only the part shown is copied: a file that is one long line would be copied whole for every match.
+            var shown = content
+            if content.length > 400 {
+                let shift = max(0, min(loc - 100, content.length - 400))
+                shown = NSRange(location: content.location + shift, length: 400)
                 loc -= shift
             }
+            let lineText = ns.substring(with: shown)
             let lr = NSRange(location: loc, length: min(len, max(0, (lineText as NSString).length - loc)))
             var edit = ReplaceEdit(range: m.range, replacement: rep, line: line + 1, lineText: lineText, lineRange: lr)
             let matched = ns.substring(with: m.range)
@@ -257,8 +282,9 @@ public enum FileReplace {
                 let rest = NSRange(location: from, length: max(0, NSMaxRange(endContent) - from))
                 edit.tailText = ns.substring(with: NSRange(location: rest.location, length: min(rest.length, 200)))
             }
-            return edit
+            out.append(edit)
         }
+        return out
     }
 
     /// `text` with `edits` (sorted, non-overlapping) applied.
@@ -332,6 +358,8 @@ public enum FileReplace {
 
     // MARK: Plan
 
+    private struct EditsRefused: Error { var why: ReplaceSkip }
+
     /// One file the search found.
     public struct Candidate: Sendable {
         public var url: URL
@@ -355,10 +383,24 @@ public enum FileReplace {
     /// `openInViewer` (astra-518).
     public static func plan(_ query: ReplaceQuery, root: URL, candidates: [Candidate], buffers: [String: OpenBuffer] = [:],
                             viewerFiles: [URL] = [],
-                            maxFileSize: Int = 20 * 1024 * 1024, isCancelled: () -> Bool = { false }) throws -> ReplacePlan {
+                            maxFileSize: Int = 20 * 1024 * 1024, maxEditsPerFile: Int = FindEngine.findBarMatchCap,
+                            maxEdits: Int = FindEngine.replaceAllMatchCap, isCancelled: @Sendable () -> Bool = { false }) throws -> ReplacePlan {
         let re = try FindEngine.regex(query.query, query.findOptions)
         if query.regex, let why = FindEngine.templateError(query.template, groupCount: re.numberOfCaptureGroups) { throw FindEngine.FindError.badTemplate(why) }
         var plan = ReplacePlan(query: query, root: root, files: [], skipped: [])
+        var room = maxEdits
+        /// The file's edits, or why it is left out; nil: cancelled.
+        func editsNow(in text: String) -> Result<[ReplaceEdit], EditsRefused>? {
+            do {
+                return .success(try boundedEdits(in: text, regex: re, query: query, cap: min(room, maxEditsPerFile), isCancelled: isCancelled))
+            } catch FindEngine.FindError.cancelled {
+                return nil
+            } catch FindEngine.FindError.tooManyMatches {
+                return .failure(EditsRefused(why: .tooManyMatches))
+            } catch {
+                return .failure(EditsRefused(why: .searchTooSlow))
+            }
+        }
         for c in candidates {
             if isCancelled() { plan.cancelled = true; break }
             func skip(_ r: ReplaceSkip) { plan.skipped.append(SkippedFile(url: c.url, relativePath: c.relativePath, reason: r)) }
@@ -368,8 +410,13 @@ public enum FileReplace {
                 // The tab's text is this file's only if the tab read or saved the file there now.
                 guard let id = buffer.fileID, DiskStamp.of(c.url)?.identity == id else { skip(.tabOutOfDate); continue }
                 let text = buffer.text
-                let edits = edits(in: text, regex: re, query: query)
+                guard let made = editsNow(in: text) else { plan.cancelled = true; break }
+                guard case .success(let edits) = made else {
+                    if case .failure(let e) = made { skip(e.why) }
+                    continue
+                }
                 if !edits.isEmpty {
+                    room -= edits.count
                     plan.files.append(ReplaceFile(url: c.url, relativePath: c.relativePath, sourceText: text, edits: edits, disk: nil, fileID: id))
                 }
                 continue
@@ -390,8 +437,13 @@ public enum FileReplace {
             guard TextCodec.encode(decoded.text, encoding: decoded.encoding, lineEnding: decoded.lineEnding) == data else {
                 skip(.notRoundTrip); continue
             }
-            let edits = edits(in: decoded.text, regex: re, query: query)
+            guard let made = editsNow(in: decoded.text) else { plan.cancelled = true; break }
+            guard case .success(let edits) = made else {
+                if case .failure(let e) = made { skip(e.why) }
+                continue
+            }
             guard !edits.isEmpty else { continue }
+            room -= edits.count
             let replacements = edits.map(\.replacement).joined()
             if !TextCodec.canEncode(replacements, as: decoded.encoding) { skip(.cannotEncode); continue }
             if encodingUncertain(decoded, data: data, replacements: replacements, edits: edits) {

@@ -14,7 +14,8 @@ import CedricCore
         #expect(s.baseURL.absoluteString == "http://localhost:1234/v1")
         #expect(s.isUsable == false)
         #expect(LocalAISettings.intervalChoices.contains(90))
-        #expect(LocalAISettings.privacyNote == "Sends only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.")
+        #expect(LocalAISettings.privacyNoteOnDevice.contains("can be the whole document"))
+        #expect(LocalAISettings.privacyNote == "Hints and grammar checks send only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name. Ask Cedric sends what you ask about, which can be the whole document. All of it goes to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.")
         #expect(LocalAISettings.weakModelNote == "Small models give weaker hints.")
     }
 
@@ -249,6 +250,45 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
             #expect(line.hasSuffix(status == 200 ? "no suggestions" : "the check failed"), "\(status): \(line)")
             #expect(rig.bridge.thinking.isEmpty)
         }
+    }
+
+    /// astra-778: the server no longer had the model, and automatic checks went on sending it text.
+    @Test(.userAsked) nonisolated func automaticChecksPauseWhileTheServerDoesNotHaveTheModel() async {
+        let server = StubServer(), clock = FakeClock()
+        server.json("/v1/chat/completions", ["error": "model not found"], status: 404)
+        server.json("/v1/models", ["data": [["id": "another"]]])
+        let provider = LocalModelHintProvider(client: LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline(),
+                                              model: "test-qwen", clock: clock)
+        @Sendable func lists() -> Int { server.recorded.filter { $0.path == "/v1/models" }.count }
+        #expect(provider.allowsAutomaticRequests)
+        await #expect(throws: LocalAIError.self) { _ = try await provider.requestHints(for: context()) }
+        #expect(!provider.allowsAutomaticRequests)
+        #expect(await eventually { lists() == 1 })
+        #expect(!provider.allowsAutomaticRequests && lists() == 1, "asked again within the minute")
+        // It is back: the list says so, no text was sent to find out.
+        server.json("/v1/models", ["data": [["id": "test-qwen"]]])
+        clock.advance(ServerModelPresence.lookEvery + 1)
+        #expect(!provider.allowsAutomaticRequests)
+        #expect(await eventually { provider.allowsAutomaticRequests })
+        #expect(server.recorded.filter { $0.path == "/v1/chat/completions" }.count == 1)
+        // GUARD: another error is not a missing model.
+        server.json("/v1/chat/completions", ["error": "busy"], status: 503)
+        await #expect(throws: LocalAIError.self) { _ = try await provider.requestHints(for: context()) }
+        #expect(provider.allowsAutomaticRequests)
+    }
+
+    @Test func theStatusNamesTheMissingModel() async {
+        let server = StubServer()
+        server.json("/v1/chat/completions", ["error": "model not found"], status: 404)
+        let rig = Rig(provider: LocalModelHintProvider(client: LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline(),
+                                                       model: "test-qwen"))
+        var s = Self.fast; s.timeout = 30
+        await rig.bridge.apply(s)
+        #expect(rig.bridge.checkNow(context()))
+        #expect(await eventually { @MainActor in rig.bridge.lastCheck != nil })
+        let line = rig.bridge.statusLine() ?? ""
+        #expect(line.contains("doesn’t have this model any more") || !rig.bridge.isAutomatic, "\(line)")
+        #expect(rig.bridge.isAutomatic)
     }
 
     /// What Ask AI Now brought back is known as asked for while it is delivered (astra-629).

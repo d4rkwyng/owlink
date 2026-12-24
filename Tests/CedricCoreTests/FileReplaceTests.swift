@@ -1041,4 +1041,47 @@ import Testing
         let panel = try String(contentsOf: root.appendingPathComponent("Sources/CedricApp/FindInFilesPanel.swift"), encoding: .utf8)
         #expect(panel.contains("box.setAccessibilityLabel(node.edit?.spoken"))
     }
+
+    // astra-730: the preview made one edit for every match of every file, with no limit, and Cancel waited for the file.
+
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func next() -> Int { lock.withLock { n += 1; return n } }
+        var count: Int { lock.withLock { n } }
+    }
+
+    @Test func aFileWithTooManyMatchesIsLeftOutAndNamed() throws {
+        let root = try dir(); defer { try? FileManager.default.removeItem(at: root) }
+        let q = ReplaceQuery(query: "a", template: "b")
+        let files = [try put(root, "1.txt", Data("aaaa\n".utf8)), try put(root, "2.txt", Data("aaaaaa\n".utf8)), try put(root, "3.txt", Data("aaa\n".utf8))]
+        let one = try FileReplace.plan(q, root: root, candidates: candidates(root, files), maxEditsPerFile: 5)
+        #expect(one.files.map(\.edits.count) == [4, 3], "a file at the limit or under it is whole")
+        #expect(one.skipped.map(\.reason) == [.tooManyMatches] && one.skipped.first?.relativePath == "2.txt")
+        let all = try FileReplace.plan(q, root: root, candidates: candidates(root, files), maxEdits: 8)
+        #expect(all.files.map(\.edits.count) == [4, 3] && all.skipped.map(\.reason) == [.tooManyMatches], "4 of 8 used: 6 don't fit, 3 do")
+    }
+
+    @Test func cancelStopsInTheMiddleOfAFile() throws {
+        let root = try dir(); defer { try? FileManager.default.removeItem(at: root) }
+        let f = try put(root, "long.txt", Data(String(repeating: "owl ", count: 50_000).utf8))
+        let asked = Asked()
+        let plan = try FileReplace.plan(ReplaceQuery(query: "owl", template: "cat"), root: root, candidates: candidates(root, [f]),
+                                        isCancelled: { asked.next() > 100 })
+        #expect(plan.cancelled && plan.files.isEmpty)
+        #expect(asked.count < 1_000, "went on for \(asked.count) looks")
+    }
+
+    /// Each edit copied the whole line it is on: 180,000 matches in one 9 MB line copied 1.6 TB. (Not when that line is the whole text, hence the first line.)
+    @Test func oneLongLineIsNotCopiedForEveryMatch() throws {
+        let text = "first\n" + String(repeating: "owl" + String(repeating: "x", count: 47), count: 180_000)
+        let q = ReplaceQuery(query: "owl", template: "cat")
+        let start = ProcessInfo.processInfo.systemUptime
+        let e = FileReplace.edits(in: text, regex: try FindEngine.regex(q.query, q.findOptions), query: q)
+        #expect(ProcessInfo.processInfo.systemUptime - start < 10)
+        #expect(e.count == 180_000)
+        for i in [0, 1, 90_000, 179_999] {
+            #expect((e[i].lineText as NSString).length == 400 && (e[i].lineText as NSString).substring(with: e[i].lineRange) == "owl", "edit \(i)")
+        }
+    }
 }

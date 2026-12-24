@@ -1185,6 +1185,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
         case let stopped as OwlAskStopped: return stopped.reason
+        case LocalAIError.http(404): return String(localized: "The AI server couldn’t find the model it was asked for (404). Check the address and the model in Cedric › Cedric AI Settings…")
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
         case BuiltInError.notInstalled: return String(localized: "No model downloaded yet: download one in Settings › Cedric.")
@@ -1319,6 +1320,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     /// Characters of answer shown so far (checks: streaming arrives in steps).
     var streamedCount: Int { streamed.count }
 
+    /// The keyboard is on something in the panel other than the question and Stop.
+    private var isReadingElsewhere: Bool {
+        guard let view = panel.firstResponder as? NSView, view.window === panel, !view.isHiddenOrHasHiddenAncestor else { return false }
+        return view !== input && view !== input.currentEditor() && view !== stopButton
+    }
+
     /// Request `ticket` ended: only if it is still the panel's request.
     private func finish(_ ticket: OwlAskLifecycle.Ticket, _ outcome: OwlChatOutcome?, error: String?,
                         stopped: Bool = false, failed: Bool = false, cutOff: Bool = false) {
@@ -1349,12 +1356,14 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         tab?.contextBar?.refreshStates()
         tab?.owl?.chatCue(stopped ? .stopped : failed || outcome == nil ? .failed : .answered)
         lastOutcome = outcome
+        var said = ""
         if let id = docID {
             if let outcome {
                 // An empty answer falls back to what streamed, guarded the same way.
                 var text = OwlChatRunner.storedText(answer: outcome.answer, streamed: streamed, guard: safeClaimGuard, forced: forcedVerdict)
                 // Not applied until Apply: the app says so, not the model.
                 text = OwlProposalWording.guardClaims(text, proposals: outcome.proposals.count)
+                said = OwlChatAnnouncement.text(text, proposals: min(outcome.proposals.count, OwlTools.maxProposals))
                 OwlChatStore.shared.replaceLast(OwlChatEntry(role: .owl, text: text, proposals: outcome.proposals,
                                                              sections: outcome.sections), in: id)
                 if !outcome.proposals.isEmpty {
@@ -1365,6 +1374,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 // A script check cut short still never reads as "safe".
                 let text = AIResultCurrency.failedTurnText(streamed: streamed, error: error, keepsPartial: keepsPartial,
                                                            guard: safeClaimGuard, forced: forcedVerdict)
+                said = OwlChatAnnouncement.text(text, proposals: 0)
                 // Over the answer being written; a script check stopped
                 // during its offline scan has none yet.
                 if OwlChatStore.shared.history(id).last?.role == .owl {
@@ -1382,7 +1392,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         render()
         updateButtons()
         if let ps = outcome?.proposals, !ps.isEmpty { showProposals(ps) }
-        panel.makeFirstResponder(input)
+        // Back to the question, unless the person has moved on to the answer or a card meanwhile (astra-720).
+        if !isReadingElsewhere { panel.makeFirstResponder(input) }
+        if !said.isEmpty {
+            NSAccessibility.post(element: panel, notification: .announcementRequested,
+                                 userInfo: [.announcement: said, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         onFinish?(outcome)
     }
 

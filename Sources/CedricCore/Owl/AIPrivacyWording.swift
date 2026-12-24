@@ -54,7 +54,7 @@ public struct AIPrivacyWording: Sendable, Equatable {
             case .local:
                 return String(localized: "The engine runs on this Mac and nothing leaves it. While automatic checks are on, the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name are also checked by it \(automaticScope), without asking.")
             case .server:
-                return String(localized: "Text is sent to \(serverName) when you ask. While automatic checks are on, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to it \(automaticScope), without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
+                return String(localized: "Text is sent to \(serverName) when you ask: what you ask about, which can be the whole document. While automatic checks are on, Cedric also sends the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to it \(automaticScope), without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
             }
         }
         switch (engine, autoGrammar) {
@@ -65,9 +65,9 @@ public struct AIPrivacyWording: Sendable, Equatable {
         case (.local, true):
             return String(localized: "The engine runs on this Mac and nothing leaves it. With automatic AI grammar on, prose you write is also checked by it, without asking.")
         case (.server, false):
-            return String(localized: "Text is sent to \(serverName) only when you ask.")
+            return String(localized: "Text is sent to \(serverName) only when you ask: what you ask about, which can be the whole document.")
         case (.server, true):
-            return String(localized: "Text is sent to \(serverName) when you ask, and, with automatic AI grammar on, prose you write is also sent to it, without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
+            return String(localized: "Text is sent to \(serverName) when you ask (what you ask about, which can be the whole document), and, with automatic AI grammar on, prose you write is also sent to it, without asking. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
         }
     }
 }

@@ -268,6 +268,9 @@ public final class LocalAIOwlBridge {
             return "Automatic checks are waiting for you to allow \(settings.baseURL.host ?? settings.baseURL.absoluteString)"
         }
         if engineUnhealthy { return "\(engine) · didn’t finish loading · automatic AI is off" }
+        if settings.backend.usesServer, isAutomatic, !automaticAllowedNow {
+            return "\(engine) · the server doesn’t have this model any more · automatic hints are paused"
+        }
         if lastCheck == nil, isAutomatic, !autoReviewCapped, !automaticAllowedNow {
             return "\(engine) · automatic hints start after you ask Cedric"
         }
