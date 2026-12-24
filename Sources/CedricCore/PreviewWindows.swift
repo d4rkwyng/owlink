@@ -1,6 +1,6 @@
 import Foundation
 
-/// The iPad's detached preview ("Open Preview in New Window"): a second
+/// The detached preview (iPad and iPhone Duo: "Open Preview in New Window"): a second
 /// window (scene) showing only the Markdown preview of a document that is
 /// open in an editor window, following its text live. It is strictly a
 /// read-only view of the editor's text: it never opens the document itself
@@ -93,10 +93,10 @@ public enum PreviewWindows {
     }
 
     /// "Open Preview in New Window" is offered only where an app can have
-    /// more than one window: never on an iPhone (one scene), nor where the
-    /// system says multiple scenes aren't supported.
-    public static func detachAvailable(supportsMultipleScenes: Bool, isPhone: Bool) -> Bool {
-        supportsMultipleScenes && !isPhone
+    /// more than one window. The system says so (`supportsMultipleScenes`): an
+    /// iPad and an iPhone Duo, no other iPhone.
+    public static func detachAvailable(supportsMultipleScenes: Bool) -> Bool {
+        supportsMultipleScenes
     }
 
     /// What a preview window shows.

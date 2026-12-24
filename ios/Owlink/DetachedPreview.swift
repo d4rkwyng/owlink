@@ -1,7 +1,7 @@
 import UIKit
 import CedricCore
 
-/// The detached preview windows (iPad: "Open Preview in New Window"): which
+/// The detached preview windows (iPad and iPhone Duo: "Open Preview in New Window"): which
 /// are open, the latest text of each followed document, and the editor's
 /// side of the conversation. Read-only by construction: a preview window
 /// only ever receives the editor's text; it never opens the document, so
@@ -26,10 +26,9 @@ import CedricCore
     /// window came back after a relaunch, or opened before any text came).
     static let needsText = Notification.Name("OwlinkDetachedPreviewNeedsText")
 
-    /// Offered here (iPad), hidden on an iPhone.
+    /// Offered on an iPad and an iPhone Duo, hidden on other iPhones.
     static var available: Bool {
-        PreviewWindows.detachAvailable(supportsMultipleScenes: WindowSupport.multipleScenes,
-                                       isPhone: WindowSupport.isPhone)
+        PreviewWindows.detachAvailable(supportsMultipleScenes: WindowSupport.multipleScenes)
     }
 
     #if DEBUG
@@ -328,9 +327,27 @@ final class DetachedPreviewViewController: UIViewController {
         preview.scrollFraction = f
     }
 
-    private func closeWindow() {
+    /// Asks the system to close a window. Replaceable for tests.
+    var destroy: @MainActor (UISceneSession, @escaping @Sendable (Error) -> Void) -> Void = {
+        UIApplication.shared.requestSceneSessionDestruction($0, options: nil, errorHandler: $1)
+    }
+
+    /// An iPhone Duo opens a second window but may refuse to let the app
+    /// close it: then the person is told how.
+    func closeWindow() {
         guard let s = view.window?.windowScene?.session else { return }
-        UIApplication.shared.requestSceneSessionDestruction(s, options: nil, errorHandler: nil)
+        destroy(s) { _ in
+            DispatchQueue.main.async { [weak self] in self?.sayHowToClose() }
+        }
+    }
+
+    private func sayHowToClose() {
+        guard presentedViewController == nil else { return }
+        let a = UIAlertController(title: String(localized: "Owlink can’t close this window"),
+                                  message: String(localized: "This device doesn’t let apps close their own windows. Swipe it away in the App Switcher."),
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(a, animated: true)
     }
 
     @objc func refreshPreviewMenu() {
@@ -350,7 +367,7 @@ final class DetachedPreviewViewController: UIViewController {
     @objc func closeDocument() { closeWindow() }
 }
 
-/// What the device offers for windows: more than one (an iPad), and
+/// What the device offers for windows: more than one (an iPad, an iPhone Duo), and
 /// whether it is an iPhone. The snapshot tests set `overrideForTests` to
 /// build an iPad's menus in an iPhone simulator (MenuReachabilityTests).
 enum WindowSupport {

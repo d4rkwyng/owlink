@@ -145,6 +145,8 @@ Merged since the last release; ships in the next update.
 - **Reopen Closed Tab (Mac):** After a rename in the sidebar, it opens the renamed file.
 - **Change marks (Mac):** Reopen with Encoding reads the committed text in the new encoding too.
 - **Line numbers (iPhone and iPad):** A tap beside a wrapped line bookmarks that line, not the next one.
+- **Preview in a new window (iPhone Duo):** Open Preview in New Window is offered on the iPhone Duo too, in the menus and the preview's corner.
+- **Open Quickly (iPhone and iPad):** Closing it frees its memory.
 
 ## [0.7.5] - 2026-12-23
 

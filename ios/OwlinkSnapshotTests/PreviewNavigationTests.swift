@@ -1366,6 +1366,25 @@ final class PreviewNavigationTests: XCTestCase {
         XCTAssertTrue(preview.canGoBack)
     }
 
+    /// An iPhone Duo opens the window but refuses to let the app close it:
+    /// the close button says what to do instead of doing nothing.
+    func testAPreviewWindowThatCannotCloseSaysSo() async throws {
+        struct Refused: Error {}
+        let viewer = DetachedPreviewViewController(target: PreviewWindows.Target(documentPath: "/d/doc.md", editorWindow: "w", title: "doc.md"))
+        host(UINavigationController(rootViewController: viewer))
+        var asked = 0
+        // Closed: nothing to say.
+        viewer.destroy = { _, _ in asked += 1 }
+        viewer.closeWindow()
+        XCTAssertEqual(asked, 1)
+        XCTAssertNil(viewer.presentedViewController)
+        viewer.destroy = { _, failed in asked += 1; failed(Refused()) }
+        viewer.closeWindow()
+        XCTAssertEqual(asked, 2)
+        try await waitFor("the alert") { viewer.presentedViewController is UIAlertController }
+        XCTAssertEqual((viewer.presentedViewController as? UIAlertController)?.message?.contains("App Switcher"), true)
+    }
+
     /// A detached preview's Refresh Preview (menu and ⌥⌘R): off and doing
     /// nothing while blank, on once it has a snapshot.
     func testDetachedPreviewRefreshMenuAndBlankState() async throws {

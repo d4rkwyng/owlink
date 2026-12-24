@@ -52,10 +52,8 @@ import Testing
     }
 
     @Test func detachOnlyWhereThereAreWindows() {
-        #expect(PreviewWindows.detachAvailable(supportsMultipleScenes: true, isPhone: false))
-        #expect(!PreviewWindows.detachAvailable(supportsMultipleScenes: true, isPhone: true))
-        #expect(!PreviewWindows.detachAvailable(supportsMultipleScenes: false, isPhone: false))
-        #expect(!PreviewWindows.detachAvailable(supportsMultipleScenes: false, isPhone: true))
+        #expect(PreviewWindows.detachAvailable(supportsMultipleScenes: true))
+        #expect(!PreviewWindows.detachAvailable(supportsMultipleScenes: false))
     }
 
     @Test func liveWhileAnEditorHasItOpen() {
