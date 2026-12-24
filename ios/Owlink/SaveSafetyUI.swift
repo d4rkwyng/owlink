@@ -618,6 +618,12 @@ extension EditorViewController {
         return FileManager.default.fileExists(atPath: u.path) && r.canRestore(into: u) ? u : nil
     }
 
+    /// The document's folder isn't there either, as when its drive is unplugged: the document may come back,
+    /// so its draft is kept until Discard (astra-189).
+    static func folderIsAway(_ r: RecoveryRecord) -> Bool {
+        !FileManager.default.fileExists(atPath: (r.documentPath as NSString).deletingLastPathComponent)
+    }
+
     /// The document can't be found: the text can still be copied.
     private static func notFound(_ r: RecoveryRecord, from browser: UIViewController, then: @escaping () -> Void) {
         present(notFoundAlert(for: r, then: then), browser)
@@ -640,7 +646,7 @@ extension EditorViewController {
         if offersLater { a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in then() }) }
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
             UIPasteboard.general.string = r.text
-            SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+            if !folderIsAway(r) { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
             then()
         })
         return a

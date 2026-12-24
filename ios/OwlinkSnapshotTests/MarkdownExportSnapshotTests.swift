@@ -223,10 +223,12 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         }
         let heading = link("cedric-doc://doc/tmp/notes/b/c.md#intro")
         let plain = link("cedric-doc://doc/tmp/notes/a/x%20y.md")
+        let query = link("cedric-doc://doc/tmp/notes/a/report.html?order=17&n=a%26b#details")
         let web = link("https://example.com/p#q")
         MarkdownExportIOS.relink(page, savedIn: folder)
         XCTAssertEqual(heading.url?.absoluteString, "../b/c.md#intro")
         XCTAssertEqual(plain.url?.absoluteString, "x%20y.md")
+        XCTAssertEqual(query.url?.absoluteString, "report.html?order=17&n=a%26b#details", "astra-361")
         XCTAssertEqual(web.url?.absoluteString, "https://example.com/p#q")
     }
 

@@ -414,6 +414,27 @@ final class WikiCompletionTests: XCTestCase {
         XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(tab.action)), "completionTab")
     }
 
+    /// astra-352: with "No matching notes" up, Esc put the keyboard away and left the list.
+    func testEscapeClosesTheListWhenNoNoteMatches() async throws {
+        let d = try vault()
+        let e = try editor(d.appendingPathComponent("Links.md"), text: "Go to ")
+        e.textView.selectedRange = NSRange(location: 6, length: 0)
+        e.textView.insertText("[[")
+        await settle(e)
+        e.textView.insertText("zzqx")
+        await settle(e)
+        let c = try XCTUnwrap(e.wikiCompletion)
+        XCTAssertTrue(c.isShown)
+        XCTAssertTrue(c.shownNames.isEmpty)
+        let commands = try XCTUnwrap(e.textView.keyCommands)
+        let esc = try XCTUnwrap(commands.first { $0.input == UIKeyCommand.inputEscape })
+        XCTAssertEqual(NSStringFromSelector(try XCTUnwrap(esc.action)), "completionDismiss")
+        XCTAssertFalse(commands.contains { $0.input == "\r" }, "Return is the text's")
+        c.key(.dismiss)
+        XCTAssertFalse(c.isShown)
+        XCTAssertFalse(e.textView.keyCommands?.contains { $0.input == UIKeyCommand.inputEscape } ?? false)
+    }
+
     func testListGoesWhenTheCaretLeavesAndEscCloses() async throws {
         AppSettings.autoCloseBrackets = false
         let d = try vault()

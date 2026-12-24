@@ -44,6 +44,7 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         scroll.drawsBackground = true
         scroll.backgroundColor = NSColor(hex: palette.background)
         diffView.autoresizingMask = [.width]
+        diffView.setAccessibilityLabel(String(localized: "Comparison of \(leftName) and \(rightName)"))
         let stack = NSStackView(views: [header, scroll])
         stack.orientation = .vertical
         stack.spacing = 0
@@ -235,6 +236,34 @@ final class DiffView: NSView {
         // The divider between the two sides.
         colors.number.withAlphaComponent(0.4).setFill()
         NSRect(x: dx + half - 0.5, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+    }
+
+    // MARK: VoiceOver (astra-90)
+
+    /// The rows as text, made when something first asks for them.
+    private lazy var reading = CompareReading(left: left, right: right, rows: rows)
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityValue() -> Any? { reading.text }
+    override func accessibilityNumberOfCharacters() -> Int { reading.length }
+    override func accessibilityString(for range: NSRange) -> String? { reading.string(in: range) }
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        reading.string(in: range).map { NSAttributedString(string: $0) }
+    }
+    override func accessibilityLine(for index: Int) -> Int { reading.row(at: index) }
+    override func accessibilityRange(forLine line: Int) -> NSRange { reading.range(ofRow: line) }
+    override func accessibilityVisibleCharacterRange() -> NSRange {
+        guard !rows.isEmpty else { return NSRange(location: 0, length: 0) }
+        let last = rows.count - 1
+        let first = reading.range(ofRow: min(last, max(0, topRow)))
+        let end = reading.range(ofRow: min(last, max(0, Int(visibleRect.maxY / lineHeight))))
+        return NSUnionRange(first, end)
+    }
+    override func accessibilityFrame(for range: NSRange) -> NSRect {
+        let first = reading.row(at: range.location), last = reading.row(at: range.location + max(0, range.length - 1))
+        let r = NSRect(x: visibleRect.minX, y: CGFloat(first) * lineHeight, width: visibleRect.width, height: CGFloat(last - first + 1) * lineHeight)
+        return window?.convertToScreen(convert(r, to: nil)) ?? .zero
     }
 
     /// `a` minus its common prefix and suffix with `b` (UTF-16 range in `a`).

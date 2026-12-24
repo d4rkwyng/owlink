@@ -856,4 +856,25 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertEqual(missing.title, "Couldn’t find \(gone.lastPathComponent)")
         XCTAssertEqual(missing.message, "Copy the unsaved text to the clipboard, to paste it into another document?")
     }
+
+    /// astra-189: Copy Text deleted the draft of a file whose drive was only unplugged.
+    func testCopyTextKeepsADraftWhoseDriveIsAway() throws {
+        let store = SaveSafetyStores.recovery
+        func copy(_ url: URL) throws -> Bool {
+            let r = recordFor(url, text: "unsaved")
+            try store.write(r)
+            defer { store.clear(documentPath: r.documentPath) }
+            let alert = RecoveryOffer.notFoundAlert(for: r) {}
+            defer { withExtendedLifetime(alert) {} }
+            let copy = try XCTUnwrap(alert.actions.last)
+            XCTAssertEqual(copy.title, "Copy Text")
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            let handler = try XCTUnwrap(copy.value(forKey: "handler"))
+            unsafeBitCast(handler as AnyObject, to: Handler.self)(copy)
+            return store.read(documentPath: r.documentPath) != nil
+        }
+        let here = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        XCTAssertTrue(try copy(here.appendingPathComponent("drive-\(UUID().uuidString)/note.txt")), "it may come back")
+        XCTAssertFalse(try copy(here.appendingPathComponent("\(UUID().uuidString).txt")), "only the file is gone")
+    }
 }

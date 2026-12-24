@@ -873,7 +873,8 @@ import SwiftUI
 
 enum UIHostingSettings {
     static func make() -> UIViewController {
-        let host = UIHostingController(rootView: SettingsView())
+        // SettingsHost: ⌘, sees that Settings is already open.
+        let host = SettingsHost(rootView: SettingsView())
         host.modalPresentationStyle = .formSheet
         return host
     }
