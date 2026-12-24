@@ -57,6 +57,12 @@ final class OwlChatStore {
         h.insert(e, at: h.count - 1)
         histories[id] = h
     }
+    /// The document's whole text was replaced: what was said so far is about the old one.
+    func markReplaced(_ id: UUID) {
+        guard var h = histories[id] else { return }
+        for i in h.indices { h[i].subject = .replaced }
+        histories[id] = h
+    }
     func clear(_ id: UUID) { histories[id] = nil }
     func closed(_ id: UUID) { histories[id] = nil }
 

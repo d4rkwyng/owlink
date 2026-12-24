@@ -154,4 +154,38 @@ final class LaunchDraftsAllOfferedTests: XCTestCase {
         cleanup.append { doc.close(completionHandler: nil) }
         XCTAssertNil(EditorViewController.reopenRecovery(for: doc, recovered: nil))
     }
+
+    /// FIX (astra-624): each draft's whole file was read on the main thread before anything was offered.
+    func testTheFileIsComparedOffTheMainThread() throws {
+        try leaveDraft("first.txt", text: "first draft\n", age: 10)
+        _ = browser()
+        XCTAssertTrue(alerts.isEmpty, "the check is still to come")
+        _ = try nextAlert(titled: "first.txt")
+    }
+
+    /// One the file already holds is cleared without a word, and the next one offered.
+    func testADraftItsFileHoldsIsSkipped() throws {
+        let same = try leaveDraft("same.txt", text: "saved same.txt\n", age: 10)
+        try leaveDraft("second.txt", text: "second draft\n", age: 20)
+        _ = browser()
+        _ = try nextAlert(titled: "second.txt")
+        XCTAssertNil(draft(same))
+    }
+
+    /// A document opened while the check runs isn't covered by the question; it comes when the browser shows again.
+    func testNothingIsOfferedOverADocumentOpenedMeanwhile() throws {
+        try leaveDraft("first.txt", text: "first draft\n", age: 10)
+        let other = folder.appendingPathComponent("other.txt")
+        try Data("other\n".utf8).write(to: other)
+        let b = browser()
+        b.presentDocument(at: other, viewerChecked: true)
+        spin { (b.presentedViewController as? UINavigationController)?.viewControllers.first is EditorViewController }
+        spin(until: { !alerts.isEmpty }, seconds: 1)
+        XCTAssertTrue(alerts.isEmpty)
+        let editor = try XCTUnwrap((b.presentedViewController as? UINavigationController)?.viewControllers.first as? EditorViewController)
+        editor.document.closeWithoutSaving = true
+        editor.document.close(completionHandler: nil)
+        RecoveryOffer.offerLeftovers(from: b)
+        _ = try nextAlert(titled: "first.txt")
+    }
 }

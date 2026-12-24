@@ -32,6 +32,10 @@ import CedricCore
                                        isPhone: WindowSupport.isPhone)
     }
 
+    #if DEBUG
+    static func keepsText(forPath path: String) -> Bool { latest[OpenDocumentRegistry.key(forPath: path)] != nil }
+    #endif
+
     static func hasPreviews(forPath path: String) -> Bool { registry.hasPreviews(forPath: path) }
 
     // MARK: Editor side
@@ -135,8 +139,11 @@ import CedricCore
     }
 
     static func detach(window id: String) {
+        let path = registry.target(ofPreviewWindow: id)?.documentPath
         registry.unregister(previewWindow: id)
         viewers[id] = nil
+        // The document's text was kept for its previews; the last one is gone (astra-307).
+        if let path, !registry.hasPreviews(forPath: path) { latest[OpenDocumentRegistry.key(forPath: path)] = nil }
     }
 }
 

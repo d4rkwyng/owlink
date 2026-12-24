@@ -284,6 +284,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     var encodingNotice: EncodingNoticeBar?
     /// Keep was chosen: the guess is the user's, the notice doesn't come back.
     var encodingNoticeKept = false
+    /// Reopen with Encoding is reading the file.
+    var reopenRead: BoundedRead<Data>?
 
     /// The window (scene session) the editor is in, for `OpenDocuments`.
     let windowID: String

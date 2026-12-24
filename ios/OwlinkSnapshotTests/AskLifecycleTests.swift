@@ -302,4 +302,44 @@ final class AskLifecycleTests: XCTestCase {
         windows.append(window)
         return editor
     }
+
+    /// FIX (astra-797): after a reload the next question still sent the answers about the old text.
+    func testAReloadLeavesTheOldAnswersOutOfTheNextQuestion() async throws {
+        let text = "Some notes.\n"
+        let engine = Remembering()
+        let m = AskCedricModel(fileName: "notes.md", language: .markdown)
+        m.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, fileName: "notes.md", language: "markdown") }
+        m.settingsProvider = { LocalAISettings(enabled: true, backend: .ollama, model: "test") }
+        m.makeEngine = { _ in engine }
+        m.ask("First question?")
+        await m.task?.value
+        m.ask("Second question?")
+        await m.task?.value
+        XCTAssertTrue(engine.last.contains("First question?"), "a follow-up knows what was said")
+        m.documentReplaced()
+        m.ask("Third question?")
+        await m.task?.value
+        XCTAssertTrue(engine.last.contains("Third question?"))
+        XCTAssertFalse(engine.last.contains("First question?") || engine.last.contains("Second question?"), engine.last)
+    }
+
+    private final class Remembering: OwlChatEngine, @unchecked Sendable {
+        private let lock = NSLock()
+        private var sent = ""
+        var last: String { lock.withLock { sent } }
+        var title: String { "Fake" }
+        var scoreKey: String { "fake" }
+        var contextBudget: Int { 6_000 }
+        func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            let all = messages.map { m -> String in
+                switch m {
+                case .user(let t), .assistant(let t): return t
+                default: return ""
+                }
+            }.joined(separator: "\n")
+            lock.withLock { sent = all }
+            return .answer("An answer.")
+        }
+    }
 }

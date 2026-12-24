@@ -755,6 +755,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         presentDocument(at: url, reopening: true)
     }
 
+    /// Documents being read, before their editor is up.
+    private(set) var opening = 0
+
     func presentDocument(at url: URL, binaryOK: Bool = false, recovered: RecoveryRecord? = nil, reopening: Bool = false,
                          expecting: Beneath.FileID? = nil, viewerChecked: Bool = false) {
         // Every way a reopen ends clears the hold on the recovery offer,
@@ -852,7 +855,9 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             if recovered != nil { RecoveryOffer.restoreOpened() }
             finishReopen(true)
         }
-        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true, progress: sheet?.progress) { outcome in
+        opening += 1
+        DocumentOpening.open(url, binaryOK: binaryOK, expecting: expecting, offerBinary: true, progress: sheet?.progress) { [weak self] outcome in
+            self?.opening -= 1
             if let sheet { sheet.close { afterOpen(outcome) } } else { afterOpen(outcome) }
         }
     }

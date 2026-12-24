@@ -107,8 +107,13 @@ enum DocumentCopies {
     }
     #endif
 
-    /// The file as it is on disk now, read coordinated off the main thread.
-    @MainActor static func keepDisk(of doc: TextDocument, kind: SafetyCopy.Kind, done: @escaping (Bool) -> Void) {
+    /// How long the question about two versions waits for a file another app is still writing.
+    static let diskReadTimeout: TimeInterval = 10
+
+    /// The file as it is on disk now, read coordinated off the main thread. A read that takes longer than `timeout`
+    /// counts as no copy: the editor stays locked until Keep Mine or Use Theirs is asked (astra-599).
+    @MainActor static func keepDisk(of doc: TextDocument, kind: SafetyCopy.Kind, timeout: TimeInterval = diskReadTimeout,
+                                    done: @escaping (Bool) -> Void) {
         #if DEBUG
         // UI-gate seam: `-OwlinkForceKeepDiskFailure YES` makes the other version's copy fail without copying,
         // so the Keep Mine / Use Theirs alert can be seen saying it was not copied (astra-611).
@@ -119,17 +124,22 @@ enum DocumentCopies {
         #endif
         let url = doc.fileURL, path = doc.recoveryPath, name = doc.displayName
         let store = SaveSafetyStores.copies
-        DispatchQueue.global(qos: .userInitiated).async {
+        let coordinator = NSFileCoordinator(filePresenter: doc)
+        nonisolated(unsafe) let done = done
+        BoundedRead<Bool>(timeout: timeout, onGiveUp: { coordinator.cancel() }, work: {
             var err: NSError?
             var data: Data?
-            NSFileCoordinator(filePresenter: doc).coordinate(readingItemAt: url, options: [], error: &err) { u in
+            coordinator.coordinate(readingItemAt: url, options: [], error: &err) { u in
                 data = try? Data(contentsOf: u)
             }
             let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            let ok = data.map { (try? store.keep($0, as: SafetyCopy(documentPath: path, displayName: name, kind: kind,
+            return data.map { (try? store.keep($0, as: SafetyCopy(documentPath: path, displayName: name, kind: kind,
                                                                      sourceDate: modified))) != nil } ?? false
-            DispatchQueue.main.async { done(ok) }
-        }
+        }, completion: { outcome in
+            MainActor.assumeIsolated {
+                if case .value(true) = outcome { done(true) } else { done(false) }
+            }
+        }).start()
     }
 }
 
@@ -501,13 +511,30 @@ extension EditorViewController {
             offerSetAside(SaveSafetyStores.recovery.foreignDrafts()[...], from: browser)
             return
         }
-        let rest = records.dropFirst()
         let url = resolve(r)
-        // Saved since (here or on another device) with this very text: nothing to offer.
-        if !SaveSafetyStores.recovery.settleAtLaunch(r, at: url) {
-            offer(rest, from: browser)
-            return
-        }
+        let store = SaveSafetyStores.recovery
+        weak let shown = browser.presentedViewController
+        // Saved since (here or on another device) with this very text: nothing to offer. The whole file is read to
+        // know, so not on the main thread (astra-624); one that takes too long to read is offered.
+        BoundedRead<Bool>(timeout: settleTimeout, work: { store.settleAtLaunch(r, at: url) }) { [weak browser] outcome in
+            MainActor.assumeIsolated {
+                guard let browser else { return }
+                if case .value(false) = outcome { offer(records.dropFirst(), from: browser); return }
+                // A document was opened meanwhile: nothing goes up over it. Offered when the browser shows again.
+                guard !reopenInFlight, browser.opening == 0,
+                      browser.presentedViewController == nil || browser.presentedViewController === shown else {
+                    waiting = records
+                    return
+                }
+                ask(r, at: url, rest: records.dropFirst(), from: browser)
+            }
+        }.start()
+    }
+
+    /// How long the check of one draft against its file may take.
+    private static let settleTimeout: TimeInterval = 10
+
+    private static func ask(_ r: RecoveryRecord, at url: URL?, rest: ArraySlice<RecoveryRecord>, from browser: DocumentBrowserViewController) {
         let a = alert(for: r) { restore in
             if restore {
                 if let url {

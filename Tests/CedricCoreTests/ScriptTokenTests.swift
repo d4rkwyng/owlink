@@ -149,4 +149,38 @@ import Testing
             """, home: h)
         #expect(try fm.contentsOfDirectory(atPath: cedricDir(h)).isEmpty)
     }
+
+    /// FIX (astra-42): more than 64 MB on stdin said nothing, opened nothing and left the text in a temp file.
+    @Test func tooMuchOnStdinIsSaidAndKept() throws {
+        let h = try home(); defer { try? fm.removeItem(atPath: h) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func run(_ bytes: Int) throws -> (status: Int32, out: String, err: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = ["-c", "head -c \(bytes) /dev/zero | \"$0\" -", root.appendingPathComponent("Scripts/cedric").path]
+            p.environment = ["HOME": h, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CEDRIC_DRY_RUN": "1"]
+            let out = Pipe(), err = Pipe()
+            p.standardOutput = out
+            p.standardError = err
+            try p.run()
+            let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (p.terminationStatus, String(decoding: o, as: UTF8.self), String(decoding: e, as: UTF8.self))
+        }
+        /// The temp file the script names after `mark`; removed here, as the app does.
+        func size(after mark: String, in s: String) throws -> Int? {
+            let rest = s[try #require(s.range(of: mark), "\(s)").upperBound...].prefix { !"&;".contains($0) }
+            let path = try #require(String(rest).removingPercentEncoding)
+            #expect(path.contains("/cedric-stdin."), "\(path)")
+            defer { try? fm.removeItem(atPath: path) }
+            return (try fm.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue
+        }
+        let fits = try run(64 << 20)
+        #expect(fits.status == 0 && fits.err.isEmpty, "\(fits.err)")
+        #expect(try size(after: "cedric://open?untitled=", in: fits.out) == 64 << 20)
+        let over = try run(64 << 20 + 1)
+        #expect(over.status == 1)
+        #expect(!over.out.contains("untitled="), "\(over.out)")
+        #expect(try size(after: "It is in ", in: over.err) == 64 << 20 + 1)
+    }
 }

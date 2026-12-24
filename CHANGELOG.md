@@ -64,6 +64,10 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric (iPhone and iPad):** Tapping a line in an answer goes to that line even if edits have moved it, and says so if it has changed.
 - **Ask Cedric (iPhone and iPad):** Stop, pressed just as the answer about a long document arrives, no longer shows it as finished.
 - **Markdown tables:** Tab, Return and Format Table leave a table alone if lining it up would make it enormous. One very long cell could add gigabytes.
+- **Files another app is still writing (iPhone and iPad):** Reopen with Encoding no longer freezes the editor, and the question about two versions of a file comes after 10 seconds at most. Before, both waited until the other app was done.
+- **Recovery (iPhone and iPad):** Checking for unsaved text at launch no longer holds up the app when the file is large.
+- **Ask Cedric:** After a file is reloaded, your next question no longer sends the earlier answers about the old text.
+- **`cedric -` (Mac):** When more than 64 MB comes in, it says so and where the text is. Before, nothing opened and nothing was said.
 
 ## [0.7.5] - 2026-12-23
 
