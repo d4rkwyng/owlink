@@ -1413,6 +1413,17 @@ public enum ClosedTabs {
         Set(closed.filter(\.hasBuffer).map(\.id))
     }
 
+    /// A rename or move in the sidebar: closed tabs of those files reopen
+    /// at the new place, as the open ones follow it (not whatever takes the
+    /// old name later).
+    public static func follow(_ list: inout [SessionTab], from old: URL, to new: URL, directory: Bool) {
+        for i in list.indices {
+            guard let path = list[i].path,
+                  let moved = FolderActions.movedURL(URL(fileURLWithPath: path), from: old, to: new, directory: directory) else { continue }
+            list[i].path = moved.path
+        }
+    }
+
     /// `list` without the tabs closed more than `keepDays` before `now`
     /// (and their unsaved text, which the caller deletes). A tab with no
     /// closing date (saved by 0.2.0 or older) gets `now`, so it goes

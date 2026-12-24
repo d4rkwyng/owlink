@@ -179,6 +179,18 @@ final class EditorDocument {
         updateEdited { $0.noteFormatChange() }
     }
 
+    var formatMark: EditedState.FormatMark { edited.formatMark }
+
+    /// A picked encoding or line ending was undone or redone (EditedState.formatRestored).
+    func noteFormatRestored(to mark: EditedState.FormatMark) {
+        changeCount += 1
+        updateEdited {
+            $0.formatRestored(to: mark)
+            $0.breaksChanged(to: lineBreaks, ending: lineEnding)
+            $0.encodingChanged(to: encoding)
+        }
+    }
+
     /// The whole buffer was replaced (`setText`: disk reload, encoding
     /// reopen, Follow File reset). The edit generation moves so a `.lines`
     /// proposal cannot match the new text by its stored offset. A clean

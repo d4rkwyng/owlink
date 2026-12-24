@@ -80,6 +80,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// buffer files. `closedTexts` holds the text in memory instead when
     /// session saving is off (the checks).
     var closedTabs: [SessionTab] = []
+    /// `cedric -`: the script's temp files whose text only an open tab holds yet.
+    private var pipedFiles: [(file: CLIHandoff.Handoff, doc: EditorDocument)] = []
+
+    /// A session save went through: the temp files it made unnecessary go.
+    private func removeSavedPipedFiles() {
+        pipedFiles.removeAll { piped in
+            let open = tabs.contains { $0.doc === piped.doc }
+            guard CLIHandoff.stdinTextIsKept(bufferWritten: piped.doc.sessionChangeCount >= 0, tabOpen: open, unsaved: piped.doc.isDirty) else { return false }
+            CLIHandoff.remove(piped.file)
+            return true
+        }
+    }
+
     /// Closed tabs ⇧⌘T couldn't read this run: passed over by the next
     /// ⇧⌘T (so one that stays unreadable doesn't block every older one),
     /// kept on the list with their buffers held. Once every entry has
@@ -499,7 +512,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 a.informativeText = String(localized: "It isn’t valid in any encoding Owlink detects. The data is kept at \(h.url.path); open it with File › Open or Open as Hex.")
                 a.runModal()
             }
-            if CLIHandoff.removesStdinTempFile(tabTookText: decoded != nil) { CLIHandoff.remove(h) }
+            // Kept until the session holds the tab's text too: until then a crash would lose the only copy.
+            if CLIHandoff.removesStdinTempFile(tabTookText: decoded != nil) {
+                if let doc = tabs.last?.doc, !data.isEmpty, env["CEDRIC_NO_SESSION_SAVE"] != "1" {
+                    pipedFiles.append((h, doc))
+                    scheduleSessionSave()
+                } else {
+                    CLIHandoff.remove(h)
+                }
+            }
         }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -1312,6 +1333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if !quitting { retrySessionSaveLater() }
                 return first
             }
+            removeSavedPipedFiles()
             guard quitting else { return nil }
             // Everything that needs its text kept has it on disk now.
             let unwritten = tabs.filter { t in
@@ -1332,7 +1354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         // Coalesced: the newer snapshot's commit reports.
                         guard !r.coalesced else { return }
                         self.noteSessionSave(failure: r.failures.first)
-                        if !r.failures.isEmpty { self.retrySessionSaveLater() }
+                        if r.failures.isEmpty { self.removeSavedPipedFiles() } else { self.retrySessionSaveLater() }
                     }
                 }
             }
@@ -1857,7 +1879,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let raw = sender.representedObject as? String, let l = Language(rawValue: raw) { currentTab?.setLanguage(l) }
     }
     @objc func pickLineEndingMenu(_ sender: NSMenuItem) {
-        if let raw = sender.representedObject as? String, let le = LineEnding(rawValue: raw) { currentTab?.convertLineEndings(to: le) }
+        if let raw = sender.representedObject as? String, let le = LineEnding(rawValue: raw) { currentTab?.convertLineEndingsWithUndo(to: le) }
     }
     /// Format › Reopen with Encoding… (⌥⇧⌘R): the picker, under the status bar's encoding.
     @objc func reopenWithEncodingMenu(_ sender: Any?) {

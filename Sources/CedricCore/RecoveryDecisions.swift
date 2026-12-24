@@ -129,6 +129,12 @@ extension CLIHandoff {
     public static func removesStdinTempFile(tabTookText: Bool) -> Bool {
         tabTookText
     }
+
+    /// After a session save that worked: the text is in the session, saved
+    /// to a file, or its tab was closed.
+    public static func stdinTextIsKept(bufferWritten: Bool, tabOpen: Bool, unsaved: Bool) -> Bool {
+        bufferWritten || !tabOpen || !unsaved
+    }
 }
 
 extension BinaryHeldPolicy {

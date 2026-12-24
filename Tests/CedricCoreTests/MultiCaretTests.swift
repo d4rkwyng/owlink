@@ -119,6 +119,27 @@ import Testing
         #expect(MultiCaret.copyText([Caret(r(0, 5)), Caret(at: 7), Caret(r(11, 5))], in: text) == "alpha\ngamma")
     }
 
+    /// astra-241: a rectangle over a short row lost that row, and paste put the whole text at every caret.
+    @Test func aRectangleOverAShortRowPastesRowByRow() {
+        let text = "abcd\na\nefgh\n" as NSString
+        let middle = [Caret(r(2, 2)), Caret(at: 6), Caret(r(9, 2))]
+        let copied = MultiCaret.copyText(middle, in: text)
+        #expect(copied == "cd\n\ngh")
+        #expect(MultiCaret.paste(copied, at: carets(0, 5, 7)).map(\.replacement) == ["cd", "", "gh"])
+        // The short row is the last one.
+        let last = MultiCaret.copyText([Caret(r(2, 2)), Caret(at: 6)], in: text)
+        #expect(MultiCaret.paste(last, at: carets(0, 5)).map(\.replacement) == ["cd", ""])
+        #expect(MultiCaret.copyText(carets(0, 5), in: text) == "")
+    }
+
+    /// astra-242: with more than 64 carets the first closers were forgotten at once.
+    @Test func everyCloserOfAKeystrokeIsRemembered() {
+        let new = Array(100..<180)
+        #expect(MultiCaret.rememberClosers([1, 2], adding: new) == new)
+        #expect(MultiCaret.rememberClosers(Array(0..<64), adding: [70]) == Array(1..<64) + [70])
+        #expect(MultiCaret.rememberClosers([1], adding: []) == [1])
+    }
+
     // MARK: Moving
 
     @Test func goalColumnAcrossShortLinesAndTabs() {

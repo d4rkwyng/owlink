@@ -167,6 +167,29 @@ struct MacAppWiringTests {
         #expect(go.contains("lineIndex.offset(line: line, column: column, in: textView.string as NSString)"))
     }
 
+    /// astra-238: line endings and encoding picked in the menus had no undo step.
+    @Test func aPickedFormatIsAnUndoStep() throws {
+        let editor = "Sources/CedricApp/EditorWindowController.swift"
+        #expect(try body("@objc func pickLineEndingMenu(_ sender: NSMenuItem)", in: "Sources/CedricApp/AppDelegate.swift").contains("convertLineEndingsWithUndo(to: le)"))
+        #expect(try body("@objc func pickLineEnding(_ sender: NSMenuItem)", in: editor).contains("convertLineEndingsWithUndo(to: le)"))
+        #expect(try body("func convertEncoding(to enc: TextEncoding)", in: editor).contains("registerFormatUndo(back: old"))
+        #expect(try body("private func registerFormatUndo(", in: editor).contains("noteFormatRestored(to: mark)"))
+    }
+
+    /// astra-126: the change marks compared with HEAD's text in the old encoding.
+    @Test func reopeningWithAnEncodingReadsTheGitTextAgain() throws {
+        #expect(try body("func reopen(with enc: TextEncoding)", in: "Sources/CedricApp/EditorWindowController.swift").contains("gitState?.reopenedWithEncoding()"))
+        #expect(try body("    func refresh()", in: "Sources/CedricApp/GitIntegration.swift").contains("baseText != nil && !decodeBaseAgain ? baseBlob : nil"))
+    }
+
+    /// astra-182 and astra-870, in the app.
+    @Test func renamesAndPipedTextReachTheSession() throws {
+        #expect(try body("func folderItemRenamed(", in: "Sources/CedricApp/FolderSidebar.swift").contains("ClosedTabs.follow(&closedTabs"))
+        let url = try body("@objc func handleURL(", in: "Sources/CedricApp/AppDelegate.swift")
+        #expect(url.contains("pipedFiles.append((h, doc))"))
+        #expect(try body("func saveSession(sync: Bool", in: "Sources/CedricApp/AppDelegate.swift").components(separatedBy: "removeSavedPipedFiles()").count == 3)
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

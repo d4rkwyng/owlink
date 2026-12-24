@@ -158,8 +158,30 @@ public enum MultiCaret {
 
     /// The selected text of every caret with a selection, in document
     /// order, joined with "\n" (as AppKit copies several selected ranges).
+    /// A rectangle's row that is too short to reach it is an empty line, so
+    /// `paste` still finds one line per caret; a last one gets a line break
+    /// of its own, because `paste` ignores one at the end.
     public static func copyText(_ carets: [Caret], in text: NSString) -> String {
-        carets.map(\.range).filter { $0.length > 0 && NSMaxRange($0) <= text.length }.map { text.substring(with: $0) }.joined(separator: "\n")
+        let ranges = carets.map(\.range).filter { NSMaxRange($0) <= text.length }
+        guard ranges.contains(where: { $0.length > 0 }) else { return "" }
+        // Two carets on one line: an empty one there is no row of its own.
+        func apart(_ a: Int, _ b: Int) -> Bool {
+            b > a && text.range(of: "\n", options: .literal, range: NSRange(location: a, length: b - a)).location != NSNotFound
+        }
+        let rows = ranges.indices.filter { i in
+            let r = ranges[i]
+            if r.length > 0 { return true }
+            return (i == 0 || apart(NSMaxRange(ranges[i - 1]), r.location))
+                && (i == ranges.count - 1 || apart(r.location, ranges[i + 1].location))
+        }.map { ranges[$0] }
+        let joined = rows.map { text.substring(with: $0) }.joined(separator: "\n")
+        return rows.last?.length == 0 ? joined + "\n" : joined
+    }
+
+    /// The closers typing put in, newest last, and how many to remember: at
+    /// least every one of the last keystroke, whatever the number of carets.
+    public static func rememberClosers(_ old: [Int], adding new: [Int], limit: Int = 64) -> [Int] {
+        Array((old + new).suffix(max(limit, new.count)))
     }
 
     /// What the delete keys remove from an empty caret.

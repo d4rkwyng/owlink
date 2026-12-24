@@ -286,6 +286,7 @@ extension AppDelegate {
                 viewer.followRename(moved)
             }
         }
+        ClosedTabs.follow(&closedTabs, from: old, to: new, directory: directory)
         scheduleSessionSave()
     }
 

@@ -241,6 +241,27 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "a\nb\nc\nd\n")
     }
 
+    /// astra-282: a tap beside a wrapped line's later rows bookmarked the next line.
+    func testGutterTapBesideAWrappedLine() throws {
+        AppSettings.lineNumbers = true
+        let editor = editor("a\n" + String(repeating: "wraps around the view ", count: 30) + "\nc\nd\n" + String(repeating: "e\n", count: 200))
+        let window = try XCTUnwrap(editor.view.window)
+        let numbers = try XCTUnwrap(gutter(in: editor.view))
+        window.layoutIfNeeded()
+        editor.layoutGutter()
+        let wrapped = try XCTUnwrap(numbers.rows.first { $0.line == 2 }), next = try XCTUnwrap(numbers.rows.first { $0.line == 3 })
+        let height = numbers.font.lineHeight
+        XCTAssertGreaterThan(next.midY - wrapped.midY, height * 3, "it wraps")
+        XCTAssertEqual(numbers.line(at: CGPoint(x: 4, y: next.midY - height * 1.2)), 2)
+        XCTAssertEqual(numbers.line(at: CGPoint(x: 4, y: next.midY)), 3)
+        // Its number scrolled off the top, its last rows still there.
+        editor.textView.setContentOffset(CGPoint(x: 0, y: editor.textView.contentOffset.y + wrapped.midY + height), animated: false)
+        window.layoutIfNeeded()
+        editor.layoutGutter()
+        XCTAssertEqual(numbers.rows.first?.line, 3)
+        XCTAssertEqual(numbers.line(at: CGPoint(x: 4, y: 2)), 2)
+    }
+
     func testGutterFollowsDeleteLineOnNextTurn() throws {
         AppSettings.lineNumbers = true
         let editor = editor("a\nb\nc\nd\n")

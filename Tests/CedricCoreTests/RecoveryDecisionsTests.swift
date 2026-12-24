@@ -106,6 +106,14 @@ import Testing
         #expect(CLIHandoff.removesStdinTempFile(tabTookText: true))
     }
 
+    /// astra-870: the temp file went before the session held the text.
+    @Test func stdinTempFileStaysUntilTheTextIsKept() {
+        #expect(!CLIHandoff.stdinTextIsKept(bufferWritten: false, tabOpen: true, unsaved: true))
+        #expect(CLIHandoff.stdinTextIsKept(bufferWritten: true, tabOpen: true, unsaved: true))
+        #expect(CLIHandoff.stdinTextIsKept(bufferWritten: false, tabOpen: false, unsaved: true))
+        #expect(CLIHandoff.stdinTextIsKept(bufferWritten: false, tabOpen: true, unsaved: false))
+    }
+
     // MARK: astra-372: Reopen with Encoding in a hex tab
 
     @Test func heldTextFollowsTheReopenedEncoding() throws {

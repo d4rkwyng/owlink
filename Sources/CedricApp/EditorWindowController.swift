@@ -1279,11 +1279,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         }
         // Only an accepted conversion ends Follow: a refused one changed nothing.
         enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
+        let old = doc.format, chosen = doc.encodingChosen, mark = doc.formatMark
         doc.encoding = enc
         doc.encodingGuessed = false
         doc.encodingChosen = true
         markConverted()
-        refreshFileNotices()
+        registerFormatUndo(back: old, chosen: chosen, mark: mark, actionName: String(localized: "Encoding"))
     }
 
     func reopen(with enc: TextEncoding) {
@@ -1313,6 +1314,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             }
             setText(d.text)
             doc.markSaved()
+            gitState?.reopenedWithEncoding()
             updateTitle()
             onChange?(self)
         } catch {
@@ -1322,7 +1324,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     @objc func pickLineEnding(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let le = LineEnding(rawValue: raw) else { return }
-        convertLineEndings(to: le)
+        convertLineEndingsWithUndo(to: le)
     }
 
     /// Picked (status bar, Format › Line Endings, the mixed bar's
@@ -1341,35 +1343,41 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         markConverted()
     }
 
-    /// The owl's "Use LF" on a shell script with CRLF, and the mixed bar's
-    /// Convert: the same change as the status bar's, as one undo step.
+    /// Picked by the user, wherever: `convertLineEndings` as one undo step.
     func convertLineEndingsWithUndo(to le: LineEnding) {
-        let old = (doc.lineEnding, doc.lineBreaks)
-        guard BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave), le != old.0 || doc.mixedLineEndings else { return }
+        let old = doc.format, mark = doc.formatMark
+        let changes = BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave)
+            && (le != doc.lineEnding || doc.mixedLineEndings)
         convertLineEndings(to: le)
-        registerLineEndingUndo(back: old.0, breaks: old.1)
+        if changes { registerFormatUndo(back: old, mark: mark, actionName: String(localized: "Line Endings")) }
     }
 
     /// Undo is linear: when this runs the text is as it was at the change,
-    /// so `breaks` fits it.
-    private func registerLineEndingUndo(back le: LineEnding, breaks: LineBreaks?) {
+    /// so the format's line breaks fit it.
+    private func registerFormatUndo(back format: DocumentFormat, chosen: Bool? = nil, mark: EditedState.FormatMark, actionName: String) {
         guard let um = textView.undoManager else { return }
         um.registerUndo(withTarget: self) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let now = (self.doc.lineEnding, self.doc.lineBreaks)
-                self.doc.lineEnding = le
-                self.doc.lineBreaks = breaks
-                self.markConverted()
-                self.registerLineEndingUndo(back: now.0, breaks: now.1)
+                let now = self.doc.format, nowMark = self.doc.formatMark, nowChosen = self.doc.encodingChosen
+                self.enforceFollowRule(encoding: format.encoding, encodingChange: .encodingChanged)
+                self.doc.restore(format)
+                if let chosen { self.doc.encodingChosen = chosen }
+                self.doc.noteFormatRestored(to: mark)
+                self.formatShown()
+                self.registerFormatUndo(back: now, chosen: chosen == nil ? nil : nowChosen, mark: nowMark, actionName: actionName)
             }
         }
-        um.setActionName(String(localized: "Line Endings"))
+        um.setActionName(actionName)
     }
 
     /// Encoding and line endings apply on save: the tab becomes unsaved.
     private func markConverted() {
         doc.noteFormatChange()
+        formatShown()
+    }
+
+    private func formatShown() {
         updateTitle()
         updateStatus()
         refreshFileNotices()
