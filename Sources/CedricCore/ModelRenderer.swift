@@ -53,6 +53,11 @@ public final class ModelRenderer: @unchecked Sendable {
     /// Where the file has no color.
     static let plainColor = SIMD3<Float>(0.64, 0.71, 0.82)
 
+    /// A color as drawn. Black and white are common filaments: black is
+    /// lifted a little, or all its sides would be the same black, and white
+    /// lowered, or its top would be lost on a white background.
+    static func drawn(_ c: SIMD3<Float>) -> SIMD3<Float> { c + max(0, 0.2 - c.max()) + min(0, 0.85 - c.min()) }
+
     private let device: any MTLDevice
     private let queue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
@@ -166,7 +171,7 @@ public final class ModelRenderer: @unchecked Sendable {
         e.setDepthStencilState(depthState)
         e.setVertexBuffer(vertices, offset: 0, index: 0)
         for g in groups {
-            u.color = SIMD4(g.color ?? Self.plainColor, 1)
+            u.color = SIMD4(Self.drawn(g.color ?? Self.plainColor), 1)
             e.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             e.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             if let indices {
