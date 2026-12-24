@@ -409,7 +409,11 @@ extension EditorViewController {
     func foldAll(level: Int = 1) {
         guard let scanner = foldScanner() else { return }
         let regions = scanner.allRegions().filter { $0.depth >= level }
-        guard !regions.isEmpty else { nothingToFold(); return }
+        guard !regions.isEmpty else {
+            // Nothing that deep: what is folded above it opens, as on the Mac.
+            if hasFolds { unfoldAll() } else { nothingToFold() }
+            return
+        }
         let f = makeFolding()
         f.unfoldAll()
         f.fold(regions, index: lineIndex)

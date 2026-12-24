@@ -577,7 +577,7 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     /// on the same page.
     func reloadIfChangedOnDisk() {
         guard isLoaded, let known = fileModified,
-              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod > known else { return }
+              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod != known else { return }
         let keep = sessionState
         teardownView()
         state = keep

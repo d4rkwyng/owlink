@@ -401,7 +401,7 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// The file changed on disk (applicationDidBecomeActive): read it again, at the same zoom.
     func reloadIfChangedOnDisk() {
         guard isLoaded, !loading, let known = fileModified,
-              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod > known else { return }
+              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod != known else { return }
         state = sessionState
         stopAnimation()
         isLoaded = false

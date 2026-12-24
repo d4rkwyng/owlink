@@ -44,6 +44,9 @@ final class ViewerSidebarHost: NSStackView {
         ])
         missing.setAccessibilityLabel(missing.label.stringValue)
     }
+
+    /// The file is back (Undo Move to Trash).
+    func hideMissing() { missing.isHidden = true }
 }
 
 extension ViewerTab {
@@ -57,6 +60,7 @@ extension ViewerTab {
 
     func followRename(_ url: URL) {
         fileURL = url
+        (window?.contentView as? ViewerSidebarHost)?.hideMissing()
         window?.title = url.lastPathComponent
         window?.representedURL = url
         window?.tab.toolTip = url.path

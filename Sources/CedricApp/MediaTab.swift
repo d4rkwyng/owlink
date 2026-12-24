@@ -295,7 +295,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// Another app changed the file: read it again at the same place. Not
     /// while it plays; the next look finds it.
     func reloadIfChangedOnDisk() {
-        guard isLoaded, !isPlaying, let known = fileModified, let mod = modificationDate, mod > known else { return }
+        guard isLoaded, !isPlaying, let known = fileModified, let mod = modificationDate, mod != known else { return }
         load(at: time)
     }
 

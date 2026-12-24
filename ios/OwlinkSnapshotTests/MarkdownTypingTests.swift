@@ -339,6 +339,28 @@ final class MarkdownTypingTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, original)
     }
 
+    /// astra-280: a Tab that only moves the caret took Redo away.
+    func testTabInATableThatIsLinedUpKeepsRedo() throws {
+        let table = "| a   | b   |\n| --- | --- |\n| c   | d   |"
+        let editor = editor(text: table)
+        editor.textView.selectedRange = NSRange(location: 2, length: 1)
+        editor.handleMarkdownTab(forward: true)
+        XCTAssertEqual(editor.textView.text, table, "it was lined up already")
+        XCTAssertEqual((table as NSString).substring(with: editor.textView.selectedRange), "b")
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        XCTAssertFalse(undo.canUndo, "nothing to undo")
+        let end = (table as NSString).length
+        editor.applyTextEdit(TextEdit(range: NSRange(location: end, length: 0), replacement: "\nx", selection: NSRange(location: 2, length: 1)),
+                             actionName: "Test")
+        undo.undo()
+        XCTAssertTrue(undo.canRedo)
+        editor.textView.selectedRange = NSRange(location: 2, length: 1)
+        editor.handleMarkdownTab(forward: true)
+        XCTAssertTrue(undo.canRedo, "Redo is still there")
+        undo.redo()
+        XCTAssertEqual(editor.textView.text, table + "\nx")
+    }
+
     /// A selection inside one line is replaced, as by any key; ⇧Tab has
     /// nothing to outdent there.
     func testHardwareTabReplacesASelectionInsideOneLine() {

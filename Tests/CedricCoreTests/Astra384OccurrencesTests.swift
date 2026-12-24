@@ -67,4 +67,12 @@ import Testing
         let text = "ab\u{20000}cd" as NSString
         #expect(Occurrences.word(at: 3, in: text) == NSRange(location: 0, length: 6))
     }
+
+    /// astra-384c: half of a pair on its own counted as part of the word.
+    @Test func astra384cALoneSurrogateIsNotPartOfAWord() {
+        let before = NSString(characters: [0xD83D, 0x63, 0x61, 0x74], length: 4)
+        #expect(Occurrences.word(at: 1, in: before) == NSRange(location: 1, length: 3))
+        let after = NSString(characters: [0x63, 0x61, 0x74, 0xD83D], length: 4)
+        #expect(Occurrences.word(at: 1, in: after) == NSRange(location: 0, length: 3))
+    }
 }

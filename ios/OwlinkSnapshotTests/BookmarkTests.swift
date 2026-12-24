@@ -572,6 +572,18 @@ final class BookmarkTests: XCTestCase {
         return try XCTUnwrap(interaction.activeFindSession)
     }
 
+    /// astra-568: the heading below the paragraph was saved with LF.
+    func testReflowLeavesOtherLinesTheirLineEndings() throws {
+        let original = "one\ntwo\n# Keep\r\n"
+        let editor = try editor(bytes: original)
+        editor.textView.selectedRange = NSRange(location: 1, length: 0)
+        editor.applyTextTool(.reflowParagraph)
+        XCTAssertEqual(editor.textView.text, "one two\n# Keep\n")
+        XCTAssertEqual(try saved(editor), "one two\n# Keep\r\n")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), original)
+    }
+
     func testDeleteBookmarkedLinesLeavesOtherLinesTheirLineEndings() throws {
         let original = "a\nb\nc\r\nd\ne\n"
         let editor = try editor(bytes: original)

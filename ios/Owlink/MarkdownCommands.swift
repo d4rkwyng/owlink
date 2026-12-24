@@ -78,6 +78,14 @@ extension EditorViewController {
         // Exact UTF-16, not Swift's canonical equality: "é" and "e" + combining acute are equal strings of
         // different length, and the inverse below counts the replacement's UTF-16 length.
         let changesText = edits.contains { !original.substring(with: $0.range).utf16.elementsEqual($0.replacement.utf16) }
+        // Only the caret moves (Tab in a table that is already lined up): no undo step, and Redo stays.
+        if !changesText, indentation == nil, explicitMarks == nil, restoringBreaks == nil {
+            textView.selectedRange = selection
+            revealRange(selection)
+            contextBar?.refreshStates()
+            updateUndoItems()
+            return true
+        }
         let previousBookmarks = bookmarks
         var marks = explicitMarks
         if marks == nil, changesText, !bookmarks.isEmpty {

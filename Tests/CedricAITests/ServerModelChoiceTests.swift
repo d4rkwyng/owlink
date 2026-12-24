@@ -3,7 +3,7 @@ import Testing
 @testable import CedricAI
 
 /// astra-62: a server that works but has no small Qwen said "No AI engine is ready".
-@Suite struct ServerModelChoiceTests {
+@Suite(.timely) struct ServerModelChoiceTests {
     private func needsChoice(_ ids: [String], model: String? = nil, enabled: Bool = true, status: Int = 200) async -> Bool {
         let server = StubServer()
         server.json("/v1/models", ["data": ids.map { ["id": $0] }], status: status)
@@ -12,6 +12,8 @@ import Testing
         s.selectBackend(.custom)
         s.baseURL = server.baseURL
         s.model = model
+        // A busy CI Mac took 33 s to come back to this test; the default gives up long before.
+        s.timeout = 120
         return await OwlChatEngines.needsModelChoice(settings: s, session: server.session)
     }
 

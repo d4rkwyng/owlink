@@ -160,7 +160,7 @@ final class OfficeTabController: NSWindowController, NSWindowDelegate, NSMenuIte
 
     func reloadIfChangedOnDisk() {
         guard isLoaded, let known = fileModified, let v = preview,
-              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod > known else { return }
+              let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod != known else { return }
         fileModified = mod
         QuickLookUI.refresh(v)
     }
