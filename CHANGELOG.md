@@ -128,6 +128,16 @@ Merged since the last release; ships in the next update.
 - **Tab in a Markdown table:** When the table is already lined up, Tab only moves to the next cell, so Redo still works.
 - **Fold to Level (iPhone and iPad):** When nothing is that deep, folded text opens, as on the Mac.
 - **Open Quickly (iPad):** It is now in the File menu and in the list of keyboard shortcuts.
+- **Several carets (Mac):** Deleting a word no longer leaves part of a joined emoji, and Add Caret Below lands in the right column after an accent or emoji.
+- **Compare With (Mac):** Comparing two open tabs no longer holds up the app.
+- **`cedric -w` (Mac):** Waiting on more than 64 files no longer hangs.
+- **Go to a line and column (Mac):** A link's column never lands inside an emoji.
+- **Find in Files (Mac):** Cancel clears "Preparing preview…".
+- **Open as Text (Mac):** If a PDF was moved or deleted, Owlink says so.
+- **Keyboard Shortcuts (Mac):** Checkbox shows its Return key.
+- **Bookmark All Matches (iPhone and iPad):** With too many matches, Owlink says so and bookmarks none. Before, it bookmarked only the first 100,000.
+- **Save As Encoding (iPhone and iPad):** The encoding you pick is no longer marked "(guessed)".
+- **Find (iPhone and iPad):** Closing Find frees the copy of the text it searched.
 
 ## [0.7.5] - 2026-12-23
 

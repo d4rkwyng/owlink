@@ -67,4 +67,27 @@ private final class Reads {
         #expect(MultiCaret.visualColumns(of: [1], in: text, lines: LineIndex(text)) == [1])
         #expect(MultiCaret.visualColumns(of: [1, 2], in: trailing, lines: LineIndex(trailing)) == [1, 0])
     }
+
+    /// astra-77: an accent or a variation selector of its own counted as a column.
+    @Test func aCharacterOfSeveralUnitsIsOneColumn() {
+        let text = "e\u{301}e\u{301}xy\nabcdef\n\u{2764}\u{FE0F}ab\n\u{1F469}\u{200D}\u{1F4BB}z" as NSString
+        let lines = LineIndex(text)
+        #expect(MultiCaret.visualColumn(of: 4, in: text, lines: lines) == 2)
+        #expect(MultiCaret.visualColumn(of: 5, in: text, lines: lines) == 3)
+        // Below the caret after the x: after the c.
+        let below = MultiCaret.caretBeside([MultiCaret.Caret(anchor: 5, head: 5)], below: true, in: text, lines: lines)
+        #expect(below?.head == 7 + 3)
+        let heart = lines.starts[2], joined = lines.starts[3]
+        #expect(MultiCaret.visualColumns(of: [heart + 2, heart + 3, joined + 5, joined + 6], in: text, lines: lines) == [1, 2, 1, 2])
+    }
+
+    /// astra-116: ⌥⌫ with several carets left half of a joined emoji.
+    @Test func aWordMoveNeverStopsInsideAnEmoji() {
+        let joined = "\u{1F469}\u{200D}\u{1F4BB}"
+        let text = "a \(joined) b" as NSString
+        #expect(MultiCaret.wordLeft(7, in: text) == 2)
+        #expect(MultiCaret.wordRight(2, in: text) == 7)
+        #expect(MultiCaret.wordLeft(text.length, in: text) == 8)
+        #expect(MultiCaret.wordRight(0, in: text) == 1)
+    }
 }

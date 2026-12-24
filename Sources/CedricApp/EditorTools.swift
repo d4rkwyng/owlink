@@ -301,8 +301,10 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     func showCompare(_ left: EditorWindowController, _ right: EditorWindowController) {
-        showCompare(host: left, leftName: left.doc.displayName, leftText: left.text,
-                    rightName: right.doc.displayName, rightText: right.text)
+        // Diffed off the main thread, as with a file on disk (astra-617).
+        let text = right.text
+        compareInBackground(host: left, leftName: left.doc.displayName, leftText: left.text,
+                            rightName: right.doc.displayName, read: { FileCompare.textOnly(text) })
     }
 
     // MARK: Follow

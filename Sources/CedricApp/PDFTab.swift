@@ -817,10 +817,15 @@ final class PDFTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
             let d = PDFDocument(url: url)
             if let pw, d?.isLocked == true { _ = d?.unlock(withPassword: pw) }
             let text = PDFText.normalize(d?.string ?? "")
+            let opened = d != nil
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.extracting = false
                 self.statusBar.counts.stringValue = ""
+                guard opened else {
+                    self.showError(String(localized: "“\(self.displayName)” couldn’t be read. It may have been moved or deleted."))
+                    return
+                }
                 guard !text.isEmpty else {
                     self.showError(String(localized: "“\(self.displayName)” has no text to open (it may be scanned images)."))
                     return

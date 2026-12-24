@@ -49,4 +49,17 @@ import Testing
         let empty = LineIndex("" as NSString)
         #expect(empty.offset(line: 5, column: 5) == 0)
     }
+
+    /// astra-118: a link's column between the halves of an emoji.
+    @Test func aColumnInsideACharacterIsItsStart() {
+        let text = "ab\n\u{1F989}x\ne\u{301}" as NSString
+        let index = LineIndex(text)
+        #expect(index.offset(line: 2, column: 1, in: text) == 3)
+        #expect(index.offset(line: 2, column: 2, in: text) == 3)
+        #expect(index.offset(line: 2, column: 3, in: text) == 5)
+        #expect(index.offset(line: 2, column: 99, in: text) == 6)
+        #expect(index.offset(line: 3, column: 2, in: text) == 7)
+        #expect(index.offset(line: 3, column: 3, in: text) == 9)
+        #expect(index.offset(line: 1, column: 3, in: text) == 2)
+    }
 }

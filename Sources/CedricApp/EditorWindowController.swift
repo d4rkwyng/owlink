@@ -2240,7 +2240,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func goToLine(_ line: Int, column: Int = 1) {
         // offset(line:column:) clamps before subtracting so Int.min from a link cannot trap.
-        let loc = lineIndex.offset(line: line, column: column)
+        let loc = lineIndex.offset(line: line, column: column, in: textView.string as NSString)
         textView.setSelectedRange(NSRange(location: loc, length: 0))
         reveal(NSRange(location: loc, length: 0))
     }

@@ -31,7 +31,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     private weak var editor: EditorViewController?
     private var aggregator: UITextSearchAggregator<AnyHashable?>?
     private var request = 0
-    private var snapshot = ""
+    private(set) var snapshot = ""
     private var expression: NSRegularExpression?
     private var matches: [NSTextCheckingResult] = []
     private var options = FindOptions(regex: true)
@@ -154,7 +154,9 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     /// Every place `needle` is, the same way.
     func boundedRanges(of needle: Occurrences.Needle, completion: @escaping @MainActor (SearchOutcome) -> Void) {
         ranges(completion: completion) { text, _, isCancelled in
-            try Occurrences.findAll(needle, in: text as NSString, isCancelled: isCancelled)
+            let found = try Occurrences.findAll(needle, in: text as NSString, limit: Self.maxReplacements + 1, isCancelled: isCancelled)
+            if found.count > Self.maxReplacements { throw FindEngine.FindError.tooManyMatches }
+            return found
         }
     }
 
@@ -462,6 +464,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
         lastSearchOptions = nil
         session = nil
         matches = []
+        snapshot = ""
         expression = nil
         status = .idle
         lastAnnounced = nil

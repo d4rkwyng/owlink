@@ -19,6 +19,7 @@ enum MenuShortcuts {
         case NSLeftArrowFunctionKey?: s += "←"
         case NSRightArrowFunctionKey?: s += "→"
         case 32?: s += "␣"
+        case 13?, 3?: s += "↩"
         case NSF2FunctionKey?: s += "F2"
         default: s += i.keyEquivalent.uppercased()
         }
