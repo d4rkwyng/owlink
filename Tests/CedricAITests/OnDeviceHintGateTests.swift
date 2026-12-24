@@ -42,9 +42,11 @@ import CedricCore
         #expect(rt.requests.value.count == 2)
     }
 
+#if canImport(FoundationModels) && arch(arm64)
     @Test func appleIntelligenceAsksTheGateFirst() async {
         await #expect(throws: LocalAIError.cancelled) {
             _ = try await SendGate.$current.withValue(.init { false }) { try await AppleFoundationModelsProvider().requestHints(for: context()) }
         }
     }
+#endif
 }
