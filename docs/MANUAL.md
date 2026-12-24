@@ -1315,9 +1315,10 @@ and ⌘0, ⌘9 or a double-click go back to the start. The status bar shows
 the size, the number of triangles, the file size and the zoom. A 3MF
 says which unit it uses; an STL never does, so its size has none. If part
 of a file can't be read, the rest is shown and the status bar says how
-many triangles are missing. A 3MF's plain colors are shown; textures,
-painted colors and slicer settings aren't. When another program saves the
-file, the tab shows the new model from the same side.
+many triangles are missing. A 3MF's plain colors are shown, and so is the
+filament color each part has in Bambu Studio or OrcaSlicer; textures,
+painted colors and other slicer settings aren't. When another program
+saves the file, the tab shows the new model from the same side.
 
 Some STL files are text. **File › Open as Text** opens that file in the
 editor, beside its 3D tab. Limits: 10 million triangles on the Mac, 4

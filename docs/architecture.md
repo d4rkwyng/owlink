@@ -2989,7 +2989,11 @@ ios/Owlink/ModelViewer.swift).
   3MF goes through `ZipArchive`, `SafeXML.screen` and `XMLTags`, a tag
   walker that makes no strings (a model has millions of tags): items,
   components, transforms, parts in other files (the production extension,
-  as Bambu Studio saves), base materials and color groups. "Other" objects
+  as Bambu Studio saves), base materials and color groups. Bambu Studio and
+  OrcaSlicer keep filament colors outside the model, in
+  `Metadata/model_settings.config` and `project_settings.config`
+  (`SlicerColors`): used where the model has no color of its own, and
+  ignored when they can't be read. "Other" objects
   (modifier volumes) are left out. `ModelLimits` caps bytes, triangles
   (every copy counted), nesting and instances. An unusable triangle is
   left out and counted, never guessed.

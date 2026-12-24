@@ -279,6 +279,58 @@ import Testing
         #expect(Array(m.indices[green.start..<(green.start + 3)]) == [0, 2, 3])
     }
 
+    /// Bambu Studio and OrcaSlicer keep colors out of the model: a filament
+    /// number for each object or piece, and the filaments' colors elsewhere.
+    static func sliced(_ settings: String, filaments: String = ##"["#0ACC38", "#FFFFFF", "#102030FF"]"##, resources: String? = nil) -> Data {
+        let piece = { (id: Int) in Self.modelXML("<object id=\"\(id)\">\(Self.meshXML(Self.box(1, 1, 1)))</object>", build: "") }
+        let two = """
+        <object id="3"><components><component p:path="/3D/Objects/a.model" objectid="1"/><component p:path="/3D/Objects/b.model" objectid="2"/></components></object>\
+        <object id="4"><components><component p:path="/3D/Objects/a.model" objectid="1"/></components></object>
+        """
+        return threeMF(resources ?? two, build: "<item objectid=\"3\"/><item objectid=\"4\" transform=\"1 0 0 0 1 0 0 0 1 5 0 0\"/>",
+                       others: [("3D/Objects/a.model", piece(1)), ("3D/Objects/b.model", piece(2)),
+                                ("Metadata/model_settings.config", settings),
+                                ("Metadata/project_settings.config", "{\"layer_height\": \"0.2\", \"filament_colour\": \(filaments)}")])
+    }
+
+    static func triangles(_ m: ModelMesh) -> [V?: Int] { Dictionary(uniqueKeysWithValues: m.groups.map { ($0.color, $0.count / 3) }) }
+
+    static let settings = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <config><object id="3"><metadata key="name" value="Lid &amp; base"/><metadata key="extruder" value="2"/>\
+    <part id="1" subtype="normal_part"><metadata key="extruder" value="0"/></part>\
+    <part id="2" subtype="normal_part"><metadata key="extruder" value="3"/></part></object>\
+    <object id="4"><metadata key="name" value="No filament said"/></object></config>
+    """
+
+    @Test func aSlicersFilamentColorsAreShown() throws {
+        let m = try Self.read(Self.sliced(Self.settings))
+        let dark = V(16, 32, 48) / 255
+        // Object 3 is white but for its second piece; object 4 is in the first filament.
+        #expect(Self.triangles(m) == [V(1, 1, 1): 12, dark: 12, V(10, 204, 56) / 255: 12])
+    }
+
+    @Test func theModelsOwnColorWinsOverTheSlicers() throws {
+        let red = "<basematerials id=\"7\"><base name=\"R\" displaycolor=\"#FF0000\"/></basematerials>"
+        let mesh = Self.meshXML(Self.box(1, 1, 1))
+        let m = try Self.read(Self.sliced(Self.settings, resources: red + "<object id=\"3\" pid=\"7\" pindex=\"0\">\(mesh)</object><object id=\"4\">\(mesh)</object>"))
+        #expect(Self.triangles(m) == [V(1, 0, 0): 12, V(10, 204, 56) / 255: 12])
+    }
+
+    /// Only colors are lost, never the model.
+    @Test func badSlicerSettingsLeaveTheModelPlain() throws {
+        let one = "<config><object id=\"3\"><metadata key=\"extruder\" value=\"9\"/></object></config>"
+        let bad: [(String, String)] = [
+            (Self.settings, "[1, null, {}]"), (Self.settings, "\"#FFFFFF\""), (Self.settings, "[]"), (Self.settings, "["), (Self.settings, "[\"red\"]"),
+            (one, "[\"#FFFFFF\"]"), ("<config><object id=\"3\">", "[\"#FFFFFF\"]"), ("", "[\"#FFFFFF\"]"),
+            ("<!DOCTYPE a><config></config>", "[\"#FFFFFF\"]"), ("<config><object id=\"77\"/></config>", "[\"#FFFFFF\"]"),
+        ]
+        for (settings, filaments) in bad {
+            let m = try Self.read(Self.sliced(settings, filaments: filaments))
+            #expect(Self.triangles(m) == [nil: 36], "\(settings) \(filaments)")
+        }
+    }
+
     @Test func badTrianglesAreCountedNotDrawn() throws {
         var b = Self.box(1, 1, 1)
         b.triangles[0] = [0, 1, 8]
@@ -373,6 +425,32 @@ import Testing
         c = ModelCamera()
         c.pan(dx: 0, dy: 30, height: 300, aspect: 1)
         #expect(onScreen(V(0, 0, 0), c).y < 0)
+    }
+
+    /// A black part still shows its shape: its top and sides differ. A
+    /// white one stands out from a white page.
+    @Test(arguments: ["#000000", "#FFFFFF"]) func blackAndWhiteModelsCanBeSeen(hex: String) throws {
+        let color = "<basematerials id=\"7\"><base name=\"B\" displaycolor=\"\(hex)\"/></basematerials>"
+        let m = try Self.read(Self.threeMF(color + "<object id=\"1\" pid=\"7\" pindex=\"0\">\(Self.meshXML(Self.box(1, 1, 1)))</object>", build: "<item objectid=\"1\"/>"))
+        let r: ModelRenderer
+        do { r = try ModelRenderer(mesh: m) } catch ModelRenderer.Failure.noMetal { return } // a machine with no GPU
+        let page: V = hex == "#000000" ? V(0, 0, 0) : V(1, 1, 1)
+        let image = try #require(r.image(width: 200, height: 200, camera: ModelCamera(), background: page))
+        let d = try #require(image.dataProvider?.data as Data?)
+        var shades: [UInt8: Int] = [:]
+        for y in 0..<200 {
+            for x in 0..<200 {
+                let o = y * image.bytesPerRow + x * 4
+                shades[d[o + 2], default: 0] += 1
+            }
+        }
+        let sides = shades.filter { $0.value > 500 }.keys
+        // The page, the top and the sides, each well apart.
+        var steps: [UInt8] = []
+        for shade in sides.sorted() where steps.last.map({ shade - $0 > 4 }) ?? true { steps.append(shade) }
+        #expect(steps.count == 3, "\(shades)")
+        let gaps = steps.indices.dropFirst().map { Int(steps[$0]) - Int(steps[$0 - 1]) }
+        #expect(gaps.allSatisfy { $0 >= (hex == "#000000" ? 12 : 30) }, "\(steps)")
     }
 
     @Test func aModelIsDrawnInItsColor() throws {
