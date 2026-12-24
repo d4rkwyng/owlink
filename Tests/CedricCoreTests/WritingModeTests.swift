@@ -3,6 +3,19 @@ import Testing
 @testable import CedricCore
 
 @Suite struct TypewriterTests {
+    /// astra-336: with long lines not wrapped, a word past the side stayed out of view.
+    @Test func aWordPastTheSideIsScrolledTo() {
+        func x(_ a: Double, _ b: Double, at now: Double) -> Double? {
+            Typewriter.horizontalTarget(minX: a, maxX: b, currentX: now, visibleWidth: 600)
+        }
+        #expect(x(1000, 1050, at: 0) == 470)
+        #expect(x(100, 150, at: 500) == 80)
+        #expect(x(5, 10, at: 500) == 0)
+        // GUARD: in view already, or wider than the view: no scroll.
+        #expect(x(100, 150, at: 0) == nil)
+        #expect(x(0, 900, at: 300) == nil)
+    }
+
     @Test func writingSwitchesAreIndependentAndOffByDefault() {
         var state = WritingModeState()
         #expect(state.isOff)

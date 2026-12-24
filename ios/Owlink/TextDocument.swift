@@ -89,6 +89,15 @@ final class TextDocument: UIDocument {
     /// Called on the main queue when a save failed (the error as UIDocument
     /// handed it over; the text stays, unsaved).
     var onSaveError: ((Error) -> Void)?
+    /// The version a save replaced could not be kept for Restore Previous
+    /// Version. Told once, until one is kept again.
+    var onVersionNotKept: (() -> Void)?
+    private var versionNotKept = false
+
+    private func noteVersionKept(_ kept: Bool) {
+        defer { versionNotKept = !kept }
+        if !kept, !versionNotKept { onVersionNotKept?() }
+    }
     /// Called on the main queue when UIDocument disables or enables editing.
     var onEditingAllowed: ((Bool) -> Void)?
     /// The last save failed for a reason only an edit can change (a
@@ -618,6 +627,9 @@ final class TextDocument: UIDocument {
         let throttled = isAutosave && !fresh
         let path = recoveryPath, name = displayName, modified = fileModificationDate
         let history = readHistory
+        let result: @Sendable (Bool) -> Void = { [weak self] kept in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.noteVersionKept(kept) } }
+        }
         SaveSafetyStores.queue.async {
             let store = SaveSafetyStores.copies
             let snapshot = store.all()
@@ -630,6 +642,7 @@ final class TextDocument: UIDocument {
                     history.hasCopy = true
                 } catch {
                     NSLog("Owlink couldn't pin a pre-save copy: %@", error.localizedDescription)
+                    result(false)
                 }
                 return
             }
@@ -647,8 +660,10 @@ final class TextDocument: UIDocument {
                 }
                 let remaining = store.pruneSaveHistory(forDocumentPath: path, in: updated)
                 store.pruneSaveHistoryBudget(in: remaining)
+                result(true)
             } catch {
                 NSLog("Owlink couldn't keep a pre-save copy: %@", error.localizedDescription)
+                result(false)
             }
         }
     }

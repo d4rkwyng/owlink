@@ -165,6 +165,14 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(full, 0, "no length filled the page")
     }
 
+    /// astra-37: the text of a folded callout was not in the PDF.
+    func testAFoldedCalloutIsOpenInThePDF() async throws {
+        let (pdf, _) = try await pagedPDF(await render("Before\n\n> [!note]- Folded title\n> hiddenbody\n\nAfter\n"))
+        let text = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined()
+        XCTAssertTrue(text.contains("Folded title"))
+        XCTAssertTrue(text.contains("hiddenbody"), text)
+    }
+
     func testPDFPagesAreCutBetweenBlocksAtFullPageSize() async throws {
         XCTAssertEqual(MarkdownExportIOS.pageHeight, (760 * 11 / 8.5).rounded())
 

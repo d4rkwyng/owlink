@@ -170,6 +170,12 @@ Merged since the last release; ships in the next update.
 - **Find in Files (Mac):** Opening an old result selects the match only if it is still there. The search also says how many files couldn't be read.
 - **Split Editor (Mac):** The second pane's selection comes back when Owlink reopens your tabs.
 - **Excel files (Mac):** If a sheet is too large to open as text, the message says so.
+- **Changed somewhere else (iPhone and iPad):** Tapping Save just as Owlink finds that another app changed the file no longer asks the same question twice.
+- **Restore Previous Version (iPhone and iPad):** If the version before a save can't be kept, Owlink says so.
+- **PDF export (Mac, iPhone and iPad):** Folded callouts are opened, so their text is in the PDF.
+- **Typewriter Scrolling (Mac):** With Wrap Lines off, a caret or a misspelled word past the side of the window is scrolled into view.
+- **Deleted binary files (Mac):** The tab no longer says its text is still there, and quitting no longer warns about it.
+- **Cedric's hints (Mac):** Fix it says so when the text can't be changed.
 
 ## [0.7.5] - 2026-12-23
 

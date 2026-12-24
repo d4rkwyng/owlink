@@ -101,6 +101,8 @@ public enum PreviewFolder {
 public enum PDFFit {
     public static let script = """
     {
+      // A folded callout can't be opened in a PDF: its text would be missing.
+      for (const e of document.querySelectorAll('details.callout')) { e.open = true; }
       const body = document.body, style = getComputedStyle(body);
       const edge = body.getBoundingClientRect().right - parseFloat(style.paddingRight) + 1;
       const wide = e => e.getBoundingClientRect().right > edge || e.scrollWidth > e.clientWidth + 1;

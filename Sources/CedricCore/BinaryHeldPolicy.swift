@@ -14,6 +14,14 @@ public enum BinaryHeldPolicy {
         !binaryBlocksSave
     }
 
+    /// The bar over a tab whose file is gone. A held binary file's bytes
+    /// were never in the tab, so nothing there can bring it back.
+    public static func missingMessage(name: String, binaryBlocksSave: Bool) -> String {
+        binaryBlocksSave
+            ? String(localized: "“\(name)” was deleted or moved. It is a binary file, so this tab can’t save it again.")
+            : String(localized: "“\(name)” was deleted or moved. Its text is still here, unsaved.")
+    }
+
     /// Thrown by `guardSave` for a tab that holds a binary file.
     public struct SaveRefused: LocalizedError, Equatable {
         public init() {}

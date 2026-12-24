@@ -1033,6 +1033,12 @@ final class OwlController: NSObject, NSPopoverDelegate {
             OwlHub.shared.activity(in: tab)
             return false
         }
+        guard tv.isEditable else {
+            NSSound.beep()
+            keepOpen = true
+            showNotice(id: Self.staleTipID, title: String(localized: "The text can’t be changed right now, so nothing was fixed."), detail: "")
+            return false
+        }
         let edit = OwlEdit.minimal(in: ns, range: range, replacement: rep)
         // As every edit made in one go: in the theme's base attributes, and
         // with the bookmarks on their lines, there and back (astra-837: a fix

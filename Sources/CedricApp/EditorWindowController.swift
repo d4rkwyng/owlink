@@ -232,6 +232,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             // Its text isn't the file's: no save, no line-ending change (BinaryHeldPolicy).
             doc.saveBlockedAsBinary = binaryBlocksSave
             statusBar.lineEndingButton.isEnabled = BinaryHeldPolicy.allowsLineEndingConversion(binaryBlocksSave: binaryBlocksSave)
+            if oldValue != nil, binary == .editable, doc.missingOnDisk { showMissingBar() }
         }
     }
     /// Its bar, built only for such a file.

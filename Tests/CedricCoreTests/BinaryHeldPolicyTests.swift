@@ -6,6 +6,13 @@ import Testing
 /// its empty text as a buffer, and restore opened an empty editable tab whose
 /// ⌘S wrote 0 bytes over the binary. One test per layer.
 @Suite struct BinaryHeldPolicyTests {
+    /// astra-580: a binary file's tab said its text was still there, unsaved.
+    @Test func aMissingBinaryFileIsNotPromisedBack() {
+        let held = BinaryHeldPolicy.missingMessage(name: "a.bin", binaryBlocksSave: true)
+        #expect(held.contains("a.bin") && held.contains("can’t save it again") && !held.contains("still here"))
+        #expect(BinaryHeldPolicy.missingMessage(name: "a.txt", binaryBlocksSave: false).contains("Its text is still here, unsaved."))
+    }
+
     /// Layer 1: the decision `convertLineEndings(to:)` and the menu, status bar
     /// and mixed bar all go through.
     @Test func lineEndingConversionIsRefusedOnATabHoldingABinaryFile() {

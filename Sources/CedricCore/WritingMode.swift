@@ -39,6 +39,18 @@ public enum Typewriter {
         let target = min(maxY, max(0, (caretMidY - visibleHeight / 2).rounded()))
         return abs(target - currentY) < 0.5 ? nil : target
     }
+
+    /// Long lines not wrapped: the scroll offset (the visible rect's left)
+    /// that shows `minX...maxX`, with `margin` beside it. Nil when it is in
+    /// view already, or wider than the view.
+    public static func horizontalTarget(minX: Double, maxX: Double, currentX: Double, visibleWidth: Double,
+                                        margin: Double = 20) -> Double? {
+        guard maxX - minX <= visibleWidth else { return nil }
+        if minX >= currentX, maxX <= currentX + visibleWidth { return nil }
+        let room = min(margin, (visibleWidth - (maxX - minX)) / 2)
+        let target = minX < currentX ? minX - room : maxX + room - visibleWidth
+        return max(0, target.rounded())
+    }
 }
 
 public enum FocusRange {

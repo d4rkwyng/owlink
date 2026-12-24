@@ -774,6 +774,9 @@ extension EditorViewController {
     /// and both sides to the safety copies, then Keep Mine / Use Theirs.
     func externalChange() {
         guard !closing, document.externalChangePending else { return }
+        // From here on: a Save while the other version is still being copied
+        // must not ask as well (two alerts, one after the other).
+        externalChoiceUp = true
         setEditLock(.externalChange, true)
         recoveryWriter.writeNow()
         // A text over the copy cap is refused: then Use Theirs would discard
@@ -798,7 +801,11 @@ extension EditorViewController {
     }
 
     func askExternalChange(unsavedKept: Bool, diskKept: Bool) {
-        guard !closing else { return }
+        guard !closing else {
+            // Not asked: if the close stops, the next Save may ask.
+            externalChoiceUp = false
+            return
+        }
         externalChoiceUp = true
         let message = Self.externalChangeMessage(unsavedKept: unsavedKept, diskKept: diskKept)
         let a = UIAlertController(title: String(localized: "\(document.displayName) was changed somewhere else"),
