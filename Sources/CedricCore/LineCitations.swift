@@ -53,6 +53,36 @@ public enum LineCitations {
         return out
     }
 
+    /// The text of each line `markdown` cites, from the text the answer is about: what `now` looks for later.
+    public static func cited(in markdown: String, text: NSString, lines index: LineIndex) -> [Int: String] {
+        var out: [Int: String] = [:]
+        for n in lines(in: markdown) where n <= index.lineCount && out[n] == nil { out[n] = head(n, text, index) }
+        return out
+    }
+
+    /// Where line `n`, which read `was` when it was cited, is in the text now: the same number while it still reads
+    /// that way, else the nearest line that does; nil when none does (astra-815). A blank line doesn't move.
+    public static func now(_ n: Int, was: String, text: NSString, lines index: LineIndex) -> Int? {
+        func same(_ k: Int) -> Bool { k >= 1 && k <= index.lineCount && head(k, text, index) == was }
+        if same(n) { return n }
+        guard was.contains(where: { !$0.isWhitespace }) else { return nil }
+        var d = 1
+        while n - d >= 1 || n + d <= index.lineCount {
+            if same(n - d) { return n - d }
+            if same(n + d) { return n + d }
+            d += 1
+        }
+        return nil
+    }
+
+    /// The start of line `n` (1-based), without its line break: enough to know it by.
+    private static func head(_ n: Int, _ text: NSString, _ index: LineIndex) -> String {
+        let start = index.starts[n - 1]
+        var length = min(index.lineLength(n - 1), text.length - start)
+        if length > 0, text.character(at: start + length - 1) == 0x0A { length -= 1 }
+        return text.substring(with: NSRange(location: start, length: min(length, 400)))
+    }
+
     private struct Hit {
         var range: NSRange
         var line: Int

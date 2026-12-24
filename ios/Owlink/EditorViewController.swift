@@ -529,6 +529,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         hintBar.onNext = { [weak self] in self?.owl.showNext() }
         hintBar.onFix = { [weak self] in self?.applyFix() }
+        owl.isComposing = { [weak self] in self?.textView.markedTextRange != nil }
         hintBar.onIgnore = { [weak self] in self?.ignoreStylePhrase() }
         setUpOwlSprite()
         setUpDivider()
@@ -2544,6 +2545,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return
         }
         guard editableOrSay() else { return }
+        // Replacing text under a composition would break or drop it.
+        guard textView.markedTextRange == nil else {
+            toast(String(localized: "Finish the word you’re typing first."))
+            return
+        }
         guard let fix = owl.fix(in: textView.textStorage.string as NSString),
               fix.range.location >= 0, NSMaxRange(fix.range) <= textView.textStorage.length else {
             toast(String(localized: "The text changed since Cedric looked. Try again in a moment."))
@@ -2566,9 +2572,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     /// Selects the phrase Style Check pointed at (a cliché has no fix).
     private func showHintRange(_ shown: EditorOwl.Shown) {
-        guard let r = shown.hint.range else { return }
-        let abs = NSRange(location: r.location + shown.offset, length: r.length)
-        guard NSMaxRange(abs) <= (textView.text as NSString).length else { return }
+        guard let abs = EditorOwl.range(of: shown, in: textView.textStorage.string as NSString) else {
+            toast(String(localized: "The text changed since Cedric looked. Try again in a moment."))
+            owl.dismissCurrent()
+            return
+        }
         textView.selectedRange = abs
         jumpShowsLineNumbers = true
         layoutGutter()
@@ -2718,6 +2726,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func askRoot(_ model: AskCedricModel) -> AskCedricView {
         var root = AskCedricView(model: model)
         root.onJumpToLine = { [weak self] line in self?.revealLine(line) }
+        root.onLineChanged = { [weak self] line in
+            guard let self else { return }
+            if let sheet = self.askSheet?.sheetPresentationController, sheet.selectedDetentIdentifier == .large {
+                sheet.animateChanges { sheet.selectedDetentIdentifier = .medium }
+            }
+            self.toast(String(localized: "Line \(line) has changed since Cedric read it."))
+        }
         return root
     }
 
@@ -2866,6 +2881,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// `.stale`: the text no longer matches. `.refused`: it matches, but this
     /// text view could not turn the range into a position.
     private func apply(_ p: OwlEditProposal) -> AskCedricModel.ApplyResult {
+        guard textView.markedTextRange == nil else { return .refused }
         let now = currentDocument()
         guard case .ready(let range) = p.state(text: now.text, generation: now.generation, readOnly: now.readOnly) else { return .stale }
         // Through applyTextEdit (one undo step), not UITextInput's replace, which goes through

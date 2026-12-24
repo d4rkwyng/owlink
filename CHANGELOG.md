@@ -58,6 +58,12 @@ Merged since the last release; ships in the next update.
 - **AI settings (iPad):** With Settings open in two windows, changing something in one no longer brings back AI settings you turned off in the other.
 - **Very long lines (iPhone and iPad):** With Wrap Lines off, a file with one extremely long line opens up to three times faster.
 - **Automatic checks:** After you change the AI server, an automatic check that had already started sends nothing more to the old one.
+- **Cedric's fixes that add text:** A fix that only adds something, such as a last line break, is no longer put in at the old place after you typed there. Cedric looks again instead.
+- **Cedric's hints (iPhone and iPad):** Fix it and Show Me check that the text around the hint is still the same, as on the Mac. Before, formatting JSON could format only the start of a file, and Show Me could select other words.
+- **Typing Japanese, Chinese or Korean (iPhone and iPad):** Cedric waits until the word you're composing is done before looking at the text, and doesn't change text under it.
+- **Ask Cedric (iPhone and iPad):** Tapping a line in an answer goes to that line even if edits have moved it, and says so if it has changed.
+- **Ask Cedric (iPhone and iPad):** Stop, pressed just as the answer about a long document arrives, no longer shows it as finished.
+- **Markdown tables:** Tab, Return and Format Table leave a table alone if lining it up would make it enormous. One very long cell could add gigabytes.
 
 ## [0.7.5] - 2026-12-23
 
