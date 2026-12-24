@@ -430,6 +430,23 @@ import Testing
         #expect(DiskState.needsWrite(disk, onDisk: nil))
     }
 
+    /// astra-473: the same text in a file with mixed endings, the CRLF on another line.
+    @Test func movedLineBreaksNeedWriting() {
+        let f = FormatChange.Format(encoding: .utf8, lineEnding: .lf, mixedLineEndings: true)
+        func state(_ bytes: String) -> DiskState {
+            let d = TextCodec.decode(Data(bytes.utf8))!
+            return DiskState(text: d.text, format: f, hasBOM: false, lineBreaks: d.lineBreaks)
+        }
+        let disk = state("a\r\nb\nc\n"), moved = state("a\nb\r\nc\n")
+        #expect(disk.text == moved.text)
+        #expect(DiskState.needsWrite(moved, onDisk: disk))
+        #expect(!DiskState.needsWrite(state("a\r\nb\nc\n"), onDisk: disk))
+        for (now, same) in [(moved, false), (disk, true)] {
+            #expect(DiskState.matchesDisk(textUTF16Length: 6, text: { now.text }, format: f, hasBOM: false,
+                                          lineBreaks: now.lineBreaks, onDisk: disk, onDiskUTF16Length: 6) == same)
+        }
+    }
+
     @Test func editsMatchDiskOnlyWithTheSameTextAndFormat() {
         let format = FormatChange.Format(encoding: .utf8, lineEnding: .lf, mixedLineEndings: true)
         let disk = DiskState(text: "a😀", format: format, hasBOM: false)

@@ -183,7 +183,23 @@ final class TextDocument: UIDocument {
     var currentState: DiskState {
         DiskState(text: currentText?() ?? text,
                   format: .init(encoding: encoding, lineEnding: lineEnding, mixedLineEndings: mixedLineEndings),
-                  hasBOM: DiskState.includeBOM(encoding: encoding, onDisk: onDisk))
+                  hasBOM: DiskState.includeBOM(encoding: encoding, onDisk: onDisk),
+                  lineBreaks: lineBreaksToCompare)
+    }
+
+    /// The breaks a check for changes compares with the file's. Undo of
+    /// typing that took out a break doesn't say how it was written, so
+    /// while the text is the file's again its breaks are too; a version
+    /// put in place of the text (`adoptLineBreaks`) has its own (astra-473).
+    var lineBreaksToCompare: LineBreaks? {
+        !mixedLineEndings ? nil : lineBreaksChosen ? lineBreaks : onDisk?.lineBreaks
+    }
+    /// The breaks came with a version put in place of the text.
+    private var lineBreaksChosen = false
+
+    /// The text and format are the file's again: so are its breaks.
+    func textMatchesDisk() {
+        if mixedLineEndings, !lineBreaksChosen { lineBreaks = onDisk?.lineBreaks }
     }
 
     /// The bytes a save writes for `text`: in the document's encoding,
@@ -219,6 +235,7 @@ final class TextDocument: UIDocument {
 
     func adoptLineBreaks(_ breaks: LineBreaks?) {
         lineBreaks = breaks
+        lineBreaksChosen = breaks != onDisk?.lineBreaks
     }
 
     /// Keep mixed endings lined up with an edit (`LineBreaks.replace`).
@@ -259,7 +276,8 @@ final class TextDocument: UIDocument {
         // Backstop: text never replaces a binary property list on disk (nothing is written).
         try PlistFile.guardSave(to: fileURL, tabIsBinaryPlist: false)
         if let t = currentText?() { text = t }
-        let state = currentState
+        var state = currentState
+        state.lineBreaks = mixedLineEndings ? lineBreaks : nil
         let data = try serialized(text)
         writing = (state, mixedLineEndings ? lineBreaks : nil,
                    data.count <= SafetyCopyStore.maxBytes ? data : nil)
@@ -304,7 +322,9 @@ final class TextDocument: UIDocument {
         lineBreaks = decoded.lineBreaks
         onDisk = DiskState(text: decoded.text, format: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                              mixedLineEndings: decoded.mixedLineEndings),
-                           hasBOM: !decoded.encoding.bom.isEmpty)
+                           hasBOM: !decoded.encoding.bom.isEmpty,
+                           lineBreaks: decoded.mixedLineEndings ? decoded.lineBreaks : nil)
+        lineBreaksChosen = false
         diskStateStale = false
         if !language.isManual { language = .forFile(named: fileURL.lastPathComponent, content: decoded.text) }
         firstUnsavedEdit = nil
@@ -482,6 +502,7 @@ final class TextDocument: UIDocument {
                 if !self.hasUnsavedChanges { self.firstUnsavedEdit = nil }
                 if let w = self.writing, url == self.fileURL {
                     self.onDisk = w.state
+                    if self.lineBreaks == w.state.lineBreaks { self.lineBreaksChosen = false }
                     self.bytesOnDisk = w.bytes
                     self.diskStateStale = false
                     // Not `w.breaks` back over `lineBreaks`: that copy is the map for the text as it was

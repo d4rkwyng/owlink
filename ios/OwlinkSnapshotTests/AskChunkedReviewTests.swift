@@ -51,6 +51,10 @@ final class AskChunkedReviewTests: XCTestCase {
         XCTAssertFalse(answer.isEmpty)
         XCTAssertFalse(answer.localizedCaseInsensitiveContains("part 1 of"))
         XCTAssertFalse(answer.contains("Part 1 (lines"))
+        // astra-165: the parts' own notes are kept with it, to open under the answer.
+        let sections = try XCTUnwrap(model.entries.last?.sections)
+        XCTAssertEqual(sections.count, plan.parts.count)
+        XCTAssertEqual(sections.first?.first, 1)
     }
 
     func testStopBeforeFirstPartShowsStoppedNote() async throws {

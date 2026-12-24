@@ -735,6 +735,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // A pipe, device or socket: refused before a byte is read (a FIFO
         // would block forever, /dev/zero never ends).
         if let kind = SpecialFile.kind(atPath: std.path) {
+            // First: `cedric -w` waits no longer (astra-28), whatever happens to the alert.
+            failed?()
             refuseSpecialFile(std, kind)
             return nil
         }

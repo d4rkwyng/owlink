@@ -624,6 +624,17 @@ extension DevChecks {
                 // The sidebar opens after the first frame (passed by now).
                 expect(FolderSidebar.shared?.rootURL.standardizedFileURL.path == folder.standardizedFileURL.path,
                        "the folder opens in the folder sidebar", FolderSidebar.shared?.rootURL.path ?? "none")
+                // `cedric -w` on a device or a pipe: refused, and the script goes on (astra-28).
+                let pipe = dir.appendingPathComponent("cli-pipe").path
+                mkfifo(pipe, 0o600)
+                for special in ["/dev/null", pipe] {
+                    let m4 = marker + "d"
+                    FileManager.default.createFile(atPath: m4, contents: nil)
+                    openURL(app, "cedric://open?path=\(enc(special))&wait=\(enc(m4))")
+                    expect(!FileManager.default.fileExists(atPath: m4), "cedric -w on \((special as NSString).lastPathComponent) returns at once")
+                    try? FileManager.default.removeItem(atPath: m4)
+                }
+                expect(app.tabs.count == before, "and opens no tab for it", "\(app.tabs.count - before)")
                 // A marker that isn't the script's is still never deleted.
                 openURL(app, "cedric://open?path=\(enc(folder.path))&wait=\(enc(outside))")
                 expect(FileManager.default.fileExists(atPath: outside), "a folder URL never deletes a file that isn't a cedric-wait marker")

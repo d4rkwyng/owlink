@@ -81,9 +81,8 @@ final class SaveSafetyEditorTests: XCTestCase {
 
     /// The same through the ordinary path: Backspace over the minority
     /// CRLF (the system's own edit), then the text view's undo and redo.
+    /// Undo makes the text the file's again, so its breaks are too.
     func testBackspaceOverAMinorityCRLFThenSystemUndoAndRedoKeepItByteForByte() throws {
-        // A tracked known failure: strict, so it turns red once it passes.
-        XCTExpectFailure("Bug 2 (minority CRLF through system undo / marked text) is reverted pending the spec-first redesign in ~/Orchestrator/scratch/ios-060/bug2-spec.md", strict: true)
         let original = "a\nb\r\nc\nd\ne\n"
         let editor = try editor(bytes: original, language: .plain)
         let undo = try XCTUnwrap(editor.textView.undoManager)
@@ -105,6 +104,23 @@ final class SaveSafetyEditorTests: XCTestCase {
         nextTurn()
         undo.undo()
         XCTAssertEqual(try saved(editor), original)
+    }
+
+    /// With another edit still in the text, Undo doesn't know the break was a CRLF.
+    func testSystemUndoOfABackspaceOverAMinorityCRLFAfterAnotherEdit() throws {
+        // A tracked known failure: strict, so it turns red once it passes.
+        XCTExpectFailure("Bug 2 (minority CRLF through system undo / marked text) is reverted pending the spec-first redesign in ~/Orchestrator/scratch/ios-060/bug2-spec.md", strict: true)
+        let editor = try editor(bytes: "a\nb\r\nc\nd\ne\n", language: .plain)
+        nextTurn()
+        XCTAssertTrue(editor.applyTextEdit(TextEdit(range: NSRange(location: 10, length: 0), replacement: "Z",
+                                                    selection: NSRange(location: 11, length: 0)), actionName: "Test"))
+        nextTurn()
+        editor.textView.selectedRange = NSRange(location: 4, length: 0)
+        editor.textView.deleteBackward()
+        nextTurn()
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, "a\nb\nc\nd\ne\nZ")
+        XCTAssertEqual(try saved(editor), "a\nb\r\nc\nd\ne\nZ")
     }
 
     /// Each accepted edit is noted once: a system edit (plain typing), one
