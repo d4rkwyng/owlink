@@ -79,6 +79,9 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         table.rowHeight = rowHeight
         table.separatorStyle = .none
         table.showsHorizontalScrollIndicator = false
+        // The cells sit under the header's titles. Left on, the table moves
+        // them in by however much of it is beside the camera, the header not.
+        table.insetsContentViewsToSafeArea = false
         table.accessibilityIdentifier = "preview.csv.table"
         content.addSubview(table)
         note.font = .preferredFont(forTextStyle: .footnote)
@@ -95,8 +98,9 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         note.accessibilityIdentifier = "preview.csv.note"
         view.addSubview(note)
         NSLayoutConstraint.activate([
-            horizontal.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            horizontal.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // Clear of the camera on a phone in landscape.
+            horizontal.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            horizontal.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             horizontal.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             horizontal.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             note.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
