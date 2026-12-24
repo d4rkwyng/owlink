@@ -1265,8 +1265,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let matches = document.cleanCheckAllowed && DiskState.matchesDisk(textUTF16Length: storage.length, text: { storage.string },
                                             format: currentFormat,
                                             hasBOM: DiskState.includeBOM(encoding: document.encoding, onDisk: document.onDisk),
+                                            lineBreaks: document.lineBreaksToCompare,
                                             onDisk: document.onDisk, onDiskUTF16Length: document.onDiskUTF16Length)
         if matches {
+            document.textMatchesDisk()
             if document.hasUnsavedChanges { document.updateChangeCount(.cleared) }
         } else {
             document.updateChangeCount(.done)
@@ -1779,6 +1781,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         updateContextBar()
         scheduleOwl()
+        // An edit card was checked as the old language.
+        askModel?.documentEdited()
     }
 
     /// Asks first (it rewrites the whole file when saved); Undo puts it back.
@@ -2846,7 +2850,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let readOnly = OwlEditAccess.readOnly(editable: editGate.isEditable, following: false,
                                               largeDocument: large, extrasPaused: false)
         return AskCedricModel.DocumentNow(text: textView.text as NSString, generation: generation,
-                                          readOnly: readOnly, large: large, lines: lineIndex)
+                                          readOnly: readOnly, large: large, lines: lineIndex,
+                                          language: document.language.language.rawValue,
+                                          fileName: document.fileURL.lastPathComponent)
     }
 
     /// Frozen for one question, including the facts check_document reads.

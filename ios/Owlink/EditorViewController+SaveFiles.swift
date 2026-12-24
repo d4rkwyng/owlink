@@ -457,18 +457,6 @@ extension EditorViewController {
         commitDailyWords()
     }
 
-    /// Replaces the whole text as one undoable edit (Undo brings it back).
-    func replaceAllText(with text: String) {
-        guard let all = textView.textRange(from: textView.beginningOfDocument, to: textView.endOfDocument) else { return }
-        let g = generation
-        textView.replace(all, withText: text)
-        if generation == g { textViewDidChange(textView) }
-        // A whole-text replacement is the one edit that can leave large mode (as on the Mac).
-        reevaluateWritingLarge()
-        textView.selectedRange = NSRange(location: 0, length: 0)
-        textView.scrollRangeToVisible(textView.selectedRange)
-    }
-
     func revertAction() -> UIAction {
         let a = UIAction(title: String(localized: "Revert to Opened Version…"), image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
             self?.confirmRevert()
@@ -529,8 +517,11 @@ extension EditorViewController {
     /// Replaces through textStorage rather than UITextView.replace so Undo
     /// and Redo never pass through shouldChangeTextIn and wipe out the
     /// restored LineBreaks (astra-111, astra-112).
-    private func replaceDocumentVersion(text: String, format: FormatChange, lineBreaks: LineBreaks?,
-                                        actionName: String, restoringSelection: NSRange? = nil) {
+    /// `encodingGuess`: Reopen with Encoding, which also settles the guess.
+    func replaceDocumentVersion(text: String, format: FormatChange, lineBreaks: LineBreaks?,
+                                actionName: String, restoringSelection: NSRange? = nil,
+                                encodingGuess: (guessed: Bool, kept: Bool)? = nil) {
+        let previousGuess = encodingGuess.map { _ in (guessed: document.encodingGuessed, kept: encodingNoticeKept) }
         let previousText = textView.text ?? ""
         let previousSelection = textView.selectedRange
         let previousBreaks = document.currentLineBreaks
@@ -555,6 +546,10 @@ extension EditorViewController {
         document.lineEnding = format.to.lineEnding
         document.mixedLineEndings = format.to.mixedLineEndings
         document.adoptLineBreaks(lineBreaks)
+        if let encodingGuess {
+            document.encodingGuessed = encodingGuess.guessed
+            encodingNoticeKept = encodingGuess.kept
+        }
         let newLength = textView.textStorage.length
         if let sel = restoringSelection {
             let loc = min(sel.location, newLength)
@@ -566,7 +561,8 @@ extension EditorViewController {
         undo?.enableUndoRegistration()
         undo?.registerUndo(withTarget: self) { target in
             target.replaceDocumentVersion(text: previousText, format: format.undo, lineBreaks: previousBreaks,
-                                          actionName: actionName, restoringSelection: previousSelection)
+                                          actionName: actionName, restoringSelection: previousSelection,
+                                          encodingGuess: previousGuess)
         }
         if grouping, let undo, undo.groupingLevel > 0 {
             undo.setActionName(actionName)
@@ -575,6 +571,7 @@ extension EditorViewController {
         textViewDidChange(textView)
         reevaluateWritingLarge()
         textView.scrollRangeToVisible(textView.selectedRange)
+        if encodingGuess != nil { refreshEncodingNotice() }
         updateStatus()
         updateUndoItems()
     }

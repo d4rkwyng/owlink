@@ -97,6 +97,25 @@ final class EncodingNoticeTests: XCTestCase {
         XCTAssertFalse(e.textView.undoManager?.canUndo ?? true, "one step")
     }
 
+    /// Straight quotes and double hyphens in the file stay as they are: the system's
+    /// replace made them curly.
+    func testReopenKeepsStraightQuotesAndDashes() throws {
+        let bytes = Data([0x22, 0x63, 0x61, 0x66, 0xE9, 0x22]) + Data(" it's -- \"x\"\n".utf8)
+        let e = try editor(bytes: bytes)
+        let other: TextEncoding = e.document.encoding == .macRoman ? .latin1 : .macRoman
+        let before = e.textView.text ?? ""
+        XCTAssertTrue(e.reopen(with: other))
+        XCTAssertEqual(e.textView.text, TextCodec.decode(bytes, as: other)?.text)
+        XCTAssertNotEqual(e.textView.text, before)
+        XCTAssertEqual(try e.document.serialized(e.textView.text), bytes)
+        e.textView.undoManager?.undo()
+        XCTAssertEqual(e.textView.text, before)
+        e.textView.undoManager?.redo()
+        XCTAssertEqual(e.textView.text, TextCodec.decode(bytes, as: other)?.text)
+        XCTAssertEqual(e.document.encoding, other)
+        XCTAssertFalse(e.document.encodingGuessed)
+    }
+
     /// Reopen again with the same encoding changes nothing, and adds no
     /// Undo step: one Undo still brings the guess back (Sol round 2,
     /// should-fix 8).

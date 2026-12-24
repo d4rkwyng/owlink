@@ -109,6 +109,27 @@ import Testing
         else { Issue.record("an identical replacement was accepted") }
     }
 
+    /// astra-477: a find that ends in a line break with a replacement that doesn't joined the next line on,
+    /// and the card's diff showed no sign of it.
+    @Test func aBreakTheReplacementLeftOutStays() throws {
+        let text = "First draft\nKeep this line.\n"
+        let p = try anchored(text, find: "First draft\n", replace: "Final draft").get()
+        #expect((text as NSString).replacingCharacters(in: p.range, with: p.insertion) == "Final draft\nKeep this line.\n")
+        // Deleting the whole line still takes its break.
+        let gone = try anchored(text, find: "First draft\n", replace: "").get()
+        #expect((text as NSString).replacingCharacters(in: gone.range, with: gone.insertion) == "Keep this line.\n")
+        // Joining two lines, both in the find, still works.
+        let joined = try anchored(text, find: "First draft\nKeep", replace: "First draft, keep").get()
+        #expect(joined.insertion == "First draft, keep")
+        // Only the break left out: nothing the card could show.
+        if case .failure(let why) = anchored(text, find: "First draft\n", replace: "First draft") { #expect(why == .noChange) }
+        else { Issue.record("a join the card can't show was accepted") }
+        // A selection with its final break, answered without one.
+        let s = snap(text)
+        let whole = try #require(OwlEditProposal.replacing(NSRange(location: 0, length: 12), with: "Final draft", in: s))
+        #expect((text as NSString).replacingCharacters(in: whole.range, with: whole.insertion) == "Final draft\nKeep this line.\n")
+    }
+
     @Test func aCRLFTrailingBreakIsTreatedLikeAnLFOne() throws {
         // "\r\n" is one Character: it was never seen as a trailing newline, so it slipped through as a line break.
         let changed = try anchored("# Notes\nSeeds\n", find: "# Notes", replace: "# Garden\r\n").get()

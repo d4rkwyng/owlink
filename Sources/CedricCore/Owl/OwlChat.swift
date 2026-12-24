@@ -547,6 +547,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         var replacement = text
         // Models often end with a newline the range doesn't have.
         if replacement.hasSuffix("\n"), !original.hasSuffix("\n") { replacement.removeLast() }
+        replacement = keepingFinalBreak(replacement, of: original)
         guard replacement != original else { return nil }
         return OwlEditProposal(range: r, original: original, replacement: replacement, reason: reason,
                                firstLine: first, lastLine: min(last, s.lineCount), generation: s.generation)
@@ -563,6 +564,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         let original = s.substring(r)
         var replacement = text
         if replacement.hasSuffix("\n"), !original.hasSuffix("\n") { replacement.removeLast() }
+        replacement = keepingFinalBreak(replacement, of: original)
         guard replacement != original else { return nil }
         var p = OwlEditProposal(range: r, original: original, replacement: replacement, reason: reason,
                                 firstLine: span.first, lastLine: span.last, generation: s.generation)
@@ -678,6 +680,7 @@ public struct OwlEditProposal: Sendable, Equatable {
                 let stripped = String(replacement.dropLast())
                 if lineFeeds(stripped) != t.find { replacement = stripped }
             }
+            replacement = keepingFinalBreak(replacement, of: t.find)
             guard lineFeeds(replacement) != t.find else { return .failure(.noChange) }
             let first = s.lineNumber(at: r.location)
             let last = s.lineNumber(at: max(r.location, NSMaxRange(r) - 1))
@@ -689,6 +692,14 @@ public struct OwlEditProposal: Sendable, Equatable {
             return .success(p)
         }
         return .failure(ambiguous ? .notUnique : .notFound)
+    }
+
+    /// The old text ends in a line break and the new text doesn't: the
+    /// break stays, or the next line was joined on without the card's diff
+    /// showing it (astra-477). Empty new text deletes the line, break and all.
+    static func keepingFinalBreak(_ replacement: String, of original: String) -> String {
+        guard original.hasSuffix("\n"), !replacement.isEmpty, !lineFeeds(replacement).hasSuffix("\n") else { return replacement }
+        return replacement + "\n"
     }
 
     /// `text` with every CRLF and lone CR read as LF.

@@ -122,6 +122,45 @@ final class MedWave6SaveFilesTests: XCTestCase {
         XCTAssertEqual(try saved(editor), restored, "Redo after mixed-to-mixed Restore must restore the copy's CRLF positions")
     }
 
+    // MARK: astra-473
+
+    /// A version that differs from the file only in which line ends in CRLF is written by Save.
+    func testRestoringAVersionWithOnlyOtherLineBreaksIsSaved() throws {
+        let original = "a\r\nb\nc\n", restored = "a\nb\r\nc\n"
+        AppSettings.saveAutomatically = false
+        let (editor, doc, url) = try openedEditor(file: "breaks-only.txt", bytes: original)
+        func save() throws -> String {
+            var ok: Bool?
+            doc.save(to: url, for: .forOverwriting) { ok = $0 }
+            spin { ok != nil }
+            XCTAssertEqual(ok, true)
+            return String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        }
+        let copy = try SaveSafetyStores.copies.keep(Data(restored.utf8), as: SafetyCopy(
+            documentPath: doc.recoveryPath, displayName: "breaks-only.txt", kind: .original))
+        editor.restore(copy)
+        XCTAssertTrue(doc.hasUnsavedChanges)
+        XCTAssertEqual(try save(), restored)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        editor.textView.undoManager?.undo()
+        XCTAssertTrue(doc.hasUnsavedChanges)
+        XCTAssertEqual(try save(), original)
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        // A CRLF deleted by typing and put back by Undo is no change, and it is a CRLF again.
+        let tv = editor.textView, all = NSRange(location: 0, length: 3)
+        XCTAssertTrue(editor.textView(tv, shouldChangeTextIn: all, replacementText: ""))
+        tv.selectedRange = all
+        tv.deleteBackward()
+        spin(until: { false }, seconds: 0.3)
+        XCTAssertEqual(tv.text, "\nc\n")
+        XCTAssertTrue(doc.hasUnsavedChanges)
+        tv.undoManager?.undo()
+        spin(until: { false }, seconds: 0.3)
+        XCTAssertEqual(tv.text, "a\nb\nc\n")
+        XCTAssertFalse(doc.hasUnsavedChanges)
+        XCTAssertEqual(try saved(editor), original)
+    }
+
     // MARK: astra-112
 
     /// Revert to Opened Version adopts the opened version's mixed CRLF/LF line breaks,

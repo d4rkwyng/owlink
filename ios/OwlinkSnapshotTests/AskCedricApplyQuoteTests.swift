@@ -60,6 +60,56 @@ final class AskCedricApplyQuoteTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, text, "one Undo restores it", file: file, line: line)
     }
 
+    /// astra-479: a card checked when it was made is checked again against
+    /// the text and the language as they are now, as on the Mac.
+    func testApplyChecksTheEditAgainstTheTextAsItIsNow() throws {
+        let editor = editor("{\"limit\": 10}\n")
+        editor.setLanguage(.json)
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        func card(_ find: String, _ replace: String) throws -> UUID {
+            let s = OwlDocumentSnapshot(text: editor.textView.text, generation: editor.generation, fileName: "main.swift",
+                                        language: editor.document.language.language.rawValue)
+            var p = try OwlEditProposal.anchored(find: find, replace: replace, in: s).get()
+            p.validate(in: s, script: nil)
+            let entry = AskCedricModel.Entry(role: .owl, text: "", cards: [
+                .init(id: 0, proposal: p, needsShowAll: false, firstLine: 1, lastLine: 1)])
+            model.entries = [entry]
+            model.refreshCards()
+            return entry.id
+        }
+        func state() -> OwlEditProposal.ApplyState? { model.entries.first?.cards.first?.state }
+        func ready() -> Bool { if case .ready = state() { true } else { false } }
+
+        func setText(_ t: String) {
+            XCTAssertTrue(editor.applyTextEdits([(NSRange(location: 0, length: editor.textView.textStorage.length), t)],
+                                                selection: NSRange(location: 0, length: 0), actionName: "Test"))
+        }
+
+        var id = try card("10", "\"unlimited\"")
+        XCTAssertTrue(ready(), "\(String(describing: state()))")
+        // The user quotes the number: the same edit would now break the JSON.
+        setText("{\"limit\": \"10\"}\n")
+        model.applyCard(entry: id, card: 0)
+        XCTAssertEqual(editor.textView.text, "{\"limit\": \"10\"}\n")
+        XCTAssertFalse(ready())
+        model.refreshCards()
+        XCTAssertFalse(ready())
+
+        // Made in Plain Text, then the language is JSON.
+        setText("{\"limit\": 10}\n")
+        editor.setLanguage(.plain)
+        id = try card("10", "10,")
+        XCTAssertTrue(ready())
+        editor.setLanguage(.json)
+        model.applyCard(entry: id, card: 0)
+        XCTAssertEqual(editor.textView.text, "{\"limit\": 10}\n")
+        // Still fine: applied.
+        id = try card("10", "20")
+        model.applyCard(entry: id, card: 0)
+        XCTAssertEqual(editor.textView.text, "{\"limit\": 20}\n")
+    }
+
     func testApplyingOneCurlyQuoteReplacesItAndUndoesInOneStep() {
         check("let s = \u{201C}hello\n", original: "\u{201C}", replacement: "\"", expected: "let s = \"hello\n")
     }

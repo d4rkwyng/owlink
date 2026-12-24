@@ -506,11 +506,15 @@ public struct DiskState: Equatable, Sendable {
     public var text: String
     public var format: FormatChange.Format
     public var hasBOM: Bool
+    /// Which line has which ending, in a file with mixed ones; else nil.
+    /// The text and format alone don't say (astra-473).
+    public var lineBreaks: LineBreaks?
 
-    public init(text: String, format: FormatChange.Format, hasBOM: Bool) {
+    public init(text: String, format: FormatChange.Format, hasBOM: Bool, lineBreaks: LineBreaks? = nil) {
         self.text = text
         self.format = format
         self.hasBOM = hasBOM
+        self.lineBreaks = lineBreaks
     }
 
     /// Whether a save has anything to write. No state on disk known (never
@@ -518,16 +522,17 @@ public struct DiskState: Equatable, Sendable {
     public static func needsWrite(_ current: DiskState, onDisk: DiskState?) -> Bool {
         guard let onDisk else { return true }
         return current.format != onDisk.format || current.hasBOM != onDisk.hasBOM
-            || !(current.text as NSString).isEqual(to: onDisk.text)
+            || current.lineBreaks != onDisk.lineBreaks || !(current.text as NSString).isEqual(to: onDisk.text)
     }
 
     /// Compare an edit with disk without reading its text unless the length
     /// and format match. The disk length is cached when the state is set.
     public static func matchesDisk(textUTF16Length: Int, text: () -> String, format: FormatChange.Format,
-                                   hasBOM: Bool, onDisk: DiskState?, onDiskUTF16Length: Int?) -> Bool {
+                                   hasBOM: Bool, lineBreaks: LineBreaks? = nil, onDisk: DiskState?, onDiskUTF16Length: Int?) -> Bool {
         guard textUTF16Length <= cleanCheckMaxUTF16Length, let onDisk, let onDiskUTF16Length,
               textUTF16Length == onDiskUTF16Length,
-              format == onDisk.format, hasBOM == onDisk.hasBOM else { return false }
+              format == onDisk.format, hasBOM == onDisk.hasBOM,
+              lineBreaks == onDisk.lineBreaks else { return false }
         return (text() as NSString).isEqual(to: onDisk.text)
     }
 

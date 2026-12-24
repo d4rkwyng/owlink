@@ -46,6 +46,12 @@ Merged since the last release; ships in the next update.
 - **iCloud conflicts (iPhone and iPad):** If Keep Both fails partway and you try again, it no longer saves the same version twice.
 - **Replace All with bookmarks (iPhone and iPad):** It no longer freezes for a long time on a file with one very long line.
 - **Printing with line numbers (Mac):** The print window opens faster for long files.
+- **Restore Previous Version (iPhone and iPad):** A version that differs only in its line endings is now saved. Before, Save skipped it.
+- **Reopen with Encoding (iPhone and iPad):** Straight quotes in the file stay straight. Before, they could turn into curly quotes.
+- **Cedric's edits:** An edit no longer joins the next line onto the one it changes when the model leaves out the line break.
+- **Cedric's edits (iPhone and iPad):** Apply checks an edit again if the text or the language changed since Cedric proposed it, as on the Mac.
+- **Long documents in Ask Cedric (iPhone and iPad):** The notes for each part are under the answer, in Section notes, as on the Mac.
+- **`cedric -w` (Mac):** It returns at once for a device or a pipe, such as `/dev/null`. Before, it waited forever.
 - **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
 - **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
 - **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.

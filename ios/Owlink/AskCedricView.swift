@@ -25,6 +25,8 @@ final class AskCedricModel: ObservableObject {
         var role: OwlChatEntry.Role
         var text: String
         var cards: [Card] = []
+        /// A review in parts: each part's notes, under the combined answer.
+        var sections: [OwlChatSection] = []
         /// Where this question or answer was sent (`OwlChatDestination`); the history sent with a later request has
         /// only the entries asked at that request's destination.
         var destination: String?
@@ -40,6 +42,16 @@ final class AskCedricModel: ObservableObject {
         var readOnly: Bool
         var large: Bool
         var lines: LineIndex
+        /// What an edit is checked as; nil: as it was when it was proposed.
+        var language: String?
+        var fileName: String?
+
+        /// `p` checked against this text and language (OwlEditProposal.revalidated), as on the Mac.
+        func checked(_ p: OwlEditProposal) -> OwlEditProposal {
+            guard let language, !readOnly, !large else { return p }
+            return p.revalidated(text: text, generation: generation, language: language, fileName: fileName,
+                                 script: JSCSyntaxChecker())
+        }
     }
 
     @Published var question = ""
@@ -582,12 +594,14 @@ final class AskCedricModel: ObservableObject {
     /// The answer and its cards, into the request's own entry. While there
     /// are proposals, claims of a finished edit are worded as proposals and
     /// a note says nothing is applied yet (OwlProposalWording, 0.5.3).
-    private func publish(answer raw: String, proposals all: [OwlEditProposal], into answerID: UUID) {
+    private func publish(answer raw: String, proposals all: [OwlEditProposal], sections: [OwlChatSection] = [],
+                         into answerID: UUID) {
         guard let i = entries.firstIndex(where: { $0.id == answerID }), entries[i].role == .owl else { return }
         let proposals = Array(all.prefix(OwlTools.maxProposals))
         let answer = OwlChatRunner.stripThinking(raw)
         entries[i].text = OwlProposalWording.guardClaims(answer, proposals: proposals.count)
         entries[i].cards = Self.cards(proposals)
+        entries[i].sections = sections
         if !proposals.isEmpty {
             entries.insert(Entry(role: .note, text: OwlProposalWording.header(count: proposals.count)), at: i + 1)
         }
@@ -665,7 +679,8 @@ final class AskCedricModel: ObservableObject {
             finish(error: why)   // the server moved during the last part (astra F2)
             return true
         }
-        if let answerID { publish(answer: answer, proposals: result.outcome.proposals, into: answerID) }
+        if let answerID { publish(answer: answer, proposals: result.outcome.proposals,
+                                      sections: result.outcome.sections, into: answerID) }
         return true
     }
 
@@ -744,7 +759,7 @@ final class AskCedricModel: ObservableObject {
         var changed = false
         for i in list.indices {
             guard !list[i].cards.isEmpty else { continue }
-            let proposals = list[i].cards.map(\.proposal)
+            let proposals = list[i].cards.map { now.checked($0.proposal) }
             let states = OwlEditProposal.refresh(proposals, text: now.text, generation: now.generation,
                                                  readOnly: now.readOnly || now.large).states
             for j in list[i].cards.indices {
@@ -820,11 +835,13 @@ final class AskCedricModel: ObservableObject {
               let j = entries[i].cards.firstIndex(where: { $0.id == card }) else { return }
         let card = entries[i].cards[j]
         let now = documentNow()
-        let state = card.proposal.state(text: now.text, generation: now.generation, readOnly: now.readOnly || now.large)
+        // Checked again: the text or the language may have changed since the card was made (astra-479).
+        let proposal = now.checked(card.proposal)
+        let state = proposal.state(text: now.text, generation: now.generation, readOnly: now.readOnly || now.large)
         entries[i].cards[j].state = state
         let ready = if case .ready = state { true } else { false }
         guard OwlEditReview.applyEnabled(ready: ready, needsShowAll: card.needsShowAll, hasShownAll: card.shownAll) else { return }
-        switch apply(card.proposal) {
+        switch apply(proposal) {
         case .applied:
             removeCard(entry: entry, card: card.id, note: String(localized: "Applied. Undo puts it back."))
         case .stale:
@@ -839,6 +856,38 @@ final class AskCedricModel: ObservableObject {
         guard let i = entries.firstIndex(where: { $0.id == entry }) else { return }
         entries[i].cards.removeAll { $0.id == card }
         entries.append(Entry(role: .note, text: note))
+    }
+}
+
+/// "Section notes (6)" under the answer to a long document, closed at
+/// first, as on the Mac: what Cedric noted for each part.
+struct AskSectionNotes: View {
+    let sections: [OwlChatSection]
+    let colors: AskColors
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(sections.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(sections[i].title).font(.footnote.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(.init(LineCitations.linked(OwlCitations.displayText(sections[i].text)))).font(.footnote)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(OwlChatSection.disclosureTitle(count: sections.count)).font(.footnote.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .foregroundStyle(colors.secondary)
+        .tint(colors.accent)
+        .accessibilityIdentifier("ask.sections")
     }
 }
 
@@ -1087,6 +1136,7 @@ struct AskCedricView: View {
                         .tint(c.accent)
                         .accessibilityIdentifier("ask.answer")
                 }
+                if !e.sections.isEmpty { AskSectionNotes(sections: e.sections, colors: c) }
                 ForEach(e.cards) { card in
                     AskEditCard(entry: e.id, card: card, count: e.cards.count, colors: c,
                                 apply: { model.applyCard(entry: e.id, card: card.id) },
