@@ -166,6 +166,42 @@ final class FileViewerTests: XCTestCase {
         XCTAssertTrue(viewer.navigationController?.topViewController === viewer)
     }
 
+    private static let textSTL = "solid p\n" + [["0 0 0", "20 0 0", "0 30 0"], ["0 0 0", "20 0 0", "10 15 25"], ["20 0 0", "0 30 0", "10 15 25"]].map {
+        "facet normal 0 0 0\nouter loop\n" + $0.map { "vertex \($0)\n" }.joined() + "endloop\nendfacet\n"
+    }.joined() + "endsolid p\n"
+
+    func testAnSTLIsShownIn3DAndNeverWritten() async throws {
+        let url = try writeOld("part.stl", Data(Self.textSTL.utf8))
+        let before = try stamp(url)
+        let viewer = show(url)
+        XCTAssertEqual(viewer.plan.primary, .model)
+        let model = try XCTUnwrap(viewer.modelViewer)
+        for _ in 0..<100 where model.modelView.renderer == nil && model.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.facts.text, "20 × 30 × 25 · 3 triangles")
+        for _ in 0..<40 where model.modelView.frames == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThan(model.modelView.frames, 0, "it is drawn")
+        // Turned: drawn again. At rest: not.
+        let drawn = model.modelView.frames
+        model.modelView.camera.orbit(dx: 30, dy: 5)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertGreaterThan(model.modelView.frames, drawn)
+        let rest = model.modelView.frames
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.modelView.frames, rest)
+        let after = try stamp(url)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
+    }
+
+    func testADamagedModelSaysSo() async throws {
+        let viewer = show(try write("bad.3mf", Data("not a model".utf8)))
+        let model = try XCTUnwrap(viewer.modelViewer)
+        for _ in 0..<100 where model.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(model.messageLabel.text?.contains("damaged") == true, model.messageLabel.text ?? "-")
+        XCTAssertFalse(viewer.plan.canOpenAsText)
+    }
+
     func testWorkbookShowsItsFirstSheetInTheGridWithAReadOnlyNote() async throws {
         let url = try xlsx()
         let viewer = show(url)

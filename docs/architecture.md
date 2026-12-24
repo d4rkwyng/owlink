@@ -2948,7 +2948,9 @@ the app asks "which windows are ours", "is a viewer in front" (then
   raw DEFLATE, entries over 512 MB refused) and `XLSXSheet` (XMLParser:
   workbook → first sheet's relationship → sheet XML; shared, inline and
   formula strings, booleans, errors, numbers as stored, formulas' cached
-  values; gaps kept; rows padded to the widest). The CSV opens as an
+  values; gaps kept; rows padded to the widest). The iOS viewer shows every
+  sheet instead: `XLSXWorkbook` lists them (hidden ones left out) and reads
+  one at a time for `SheetTabBar`. The CSV opens as an
   untitled tab detected as CSV.
 - **Open in <app>** (File menu, all three viewer kinds): the file's
   default app other than Cedric (`NSWorkspace.urlForApplication`), named
@@ -2958,6 +2960,40 @@ the app asks "which windows are ours", "is a viewer in front" (then
   a text tab while a 12000×12000 PNG decodes (a background thread asks the
   main queue for a key every 20 ms and records each wait, with App Nap
   held off), then relaunches to check the session.
+
+## 3D model tabs (STL, 3MF)
+
+A `ViewerTab` like the image and Office tabs (`modelTabs`,
+`SessionTab.model`, deferred loading, Reopen Closed Tab). iOS shows the
+same thing in `FileViewerController` (`ViewerPlan.Primary.model`,
+ios/Owlink/ModelViewer.swift).
+
+- **Which files:** `ModelFormat.forFile`, before the other kinds, only for
+  a `.stl` or `.3mf` name: every other file costs one string comparison. A
+  binary STL is told by its size (84 + 50 × its triangle count), since many
+  start with "solid"; a text one by `solid` … `facet`. Other files named
+  .stl (certificate trust lists, subtitles) open as before.
+- **Reading:** `STLReader` and `ThreeMFReader` (CedricCore) make a
+  `ModelMesh` off the main thread. Our own code, not Model I/O: it has no
+  3MF importer (checked on macOS 27.2), and these files are untrusted. The
+  file is read, not mapped, so a slicer saving over it can't crash the app.
+  3MF goes through `ZipArchive`, `SafeXML.screen` and `XMLTags`, a tag
+  walker that makes no strings (a model has millions of tags): items,
+  components, transforms, parts in other files (the production extension,
+  as Bambu Studio saves), base materials and color groups. "Other" objects
+  (modifier volumes) are left out. `ModelLimits` caps bytes, triangles
+  (every copy counted), nesting and instances. An unusable triangle is
+  left out and counted, never guessed.
+- **Drawing:** `ModelRenderer`, Metal, shared by both platforms. SceneKit
+  is in maintenance mode; RealityKit is far more than this needs. AppKit
+  and UIKit load Metal anyway, so linking it adds nothing to launch; the
+  shaders compile from source with the first model (no `metal` compiler
+  under the Command Line Tools). Flat shading comes from screen-space
+  derivatives, so normals in the file are never needed. A frame is drawn
+  only when the camera, size or colors change.
+- **Text STL:** Open as Text passes the file itself to `open(asText:)`,
+  the one case where a file has a viewer tab and a text tab at once.
+- **Checks:** `ModelViewTests`; `Scripts/model-check.sh`.
 
 ## Certificates
 

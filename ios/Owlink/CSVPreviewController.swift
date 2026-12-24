@@ -170,6 +170,25 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         }
     }
 
+    /// Empties the grid before another table goes in: no rows, no sort,
+    /// scrolled to the top left. A render or sort still running is dropped.
+    func clear() {
+        loadViewIfNeeded()
+        renderRevision += 1
+        sortRevision += 1
+        pending = nil
+        data = CSV.Table()
+        source = ""
+        order = []
+        sortColumn = nil
+        ascending = true
+        announceSort = false
+        pendingFraction = 0
+        apply()
+        horizontal.contentOffset = .zero
+        table.contentOffset = .zero
+    }
+
     func sort(column: Int) {
         let columnCount = pending?.table.columnCount ?? data.columnCount
         guard column >= 0, column < min(columnCount, Self.maxColumns) else { return }

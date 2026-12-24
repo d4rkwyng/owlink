@@ -24,7 +24,7 @@ extension Language {
         case .python, .yaml, .shell, .ruby, .sql: return .indentation
         case .ini: return .sections
         case .markdown: return .headings
-        case .plain, .csv, .diff, .batch, .registry, .html, .xml: return .none
+        case .plain, .csv, .diff, .batch, .registry, .html, .xml, .calendar, .contact: return .none
         }
     }
 }
