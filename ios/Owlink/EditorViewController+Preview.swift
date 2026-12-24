@@ -132,8 +132,8 @@ extension EditorViewController {
         DetachedPreviews.Snapshot(url: document.fileURL, markdown: textView.text, palette: palette)
     }
 
-    private func detachedPreviewActivity() -> NSUserActivity {
-        DetachedPreviews.activity(for: detachedTarget, snapshot: detachedSnapshot)
+    func detachedPreviewActivity() -> NSUserActivity {
+        DetachedPreviews.dragActivity(for: detachedTarget, snapshot: detachedSnapshot)
     }
 
     /// A window with the preview alone, following this text live. It never

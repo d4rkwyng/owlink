@@ -129,4 +129,14 @@ import Testing
         #expect(f.next(-3) == 0)
         #expect(f.next(.nan) == nil)
     }
+
+    /// astra-500: what a drag out of the preview carries names no document, and alone it opens no preview.
+    @Test func aDraggedPreviewSaysNothingAboutTheDocument() {
+        let info = PreviewWindows.dragInfo(token: "t1")
+        #expect(PreviewWindows.dragToken(userInfo: info) == "t1")
+        #expect(PreviewWindows.target(userInfo: info) == nil)
+        #expect(PreviewWindows.dragToken(userInfo: PreviewWindows.userInfo(for: target)) == nil)
+        #expect(PreviewWindows.dragToken(userInfo: ["owlink.drag": "t1"]) == nil)
+        #expect(PreviewWindows.route(activities: [(PreviewWindows.activityType, info)], sessionUserInfo: nil) == .editor)
+    }
 }

@@ -152,6 +152,21 @@ final class LargeDocumentOwlPauseTests: XCTestCase {
         e.owl.cancel()
     }
 
+    /// astra-810: Restore Previous Version (and Undo of it) puts the text in through `replaceDocumentVersion`, which
+    /// schedules the owl while the old reason still pauses it.
+    func testRestoringAVersionThatIsNotLargeTurnsTheAutomaticOwlBackOn() async throws {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        automaticAI(in: d)
+        let counter = Counter()
+        let e = try editor(longLine: 30_000, writingMode: false, defaults: d, counter: counter)
+        XCTAssertEqual(e.writingLargeReason, .longLine)
+        let same = FormatChange(from: e.currentFormat, to: e.currentFormat)
+        e.replaceDocumentVersion(text: text(longLine: 5_000), format: same, lineBreaks: nil, actionName: "Restore")
+        XCTAssertNil(e.writingLargeReason, "the restored text is not large")
+        await wait("the owl is scheduled again after the restore", { counter.count == 1 })
+        e.owl.cancel()
+    }
+
     /// An automatic request already under way when the document turns large must not post, even when the
     /// engine does not honour cancellation: its send gate reads the live large-mode state.
     func testAutomaticRequestHeldPastItsStartDoesNotPostOnceTheDocumentTurnsLarge() async throws {

@@ -8,11 +8,14 @@ import CedricCore
 @Suite struct QuietGateTests {
     private final class Now: @unchecked Sendable { var date = Date(timeIntervalSince1970: 1_000_000) }
 
+    /// Quiet is saved: never in the test process's own defaults.
+    private let suite = TestDefaults.make("cedric-tests-")
+
     @MainActor private func rig() -> (LocalAIOwlBridge, FakeProvider, OwlCoordinator, Now) {
         let registry = OwlProviderRegistry()
         let provider = FakeProvider()
         let now = Now()
-        let coordinator = OwlCoordinator(registry: registry, clock: { now.date })
+        let coordinator = OwlCoordinator(registry: registry, defaults: suite.defaults, clock: { now.date })
         let bridge = LocalAIOwlBridge(registry: registry, automaticSend: AutomaticSend(), engine: { _ in AppleIntelligenceEngine(status: .available) },
                                       makeProvider: { _ in provider })
         bridge.isQuiet = { coordinator.isQuiet }

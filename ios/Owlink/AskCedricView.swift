@@ -81,6 +81,17 @@ final class AskCedricModel: ObservableObject {
     @Published var entries: [Entry] = []
     @Published var running = false
     @Published var engineTitle: String?
+    /// Where the engine runs: "this device", or the server's address (astra-835).
+    @Published private(set) var enginePlace: String?
+    /// "On 192.168.1.5 · Qwen", as the Mac's panel says it.
+    var engineLine: String? {
+        guard let engineTitle else { return nil }
+        return enginePlace.map { String(localized: "On \($0) · \(engineTitle)") } ?? engineTitle
+    }
+    private static func place(server: Bool, host: String?) -> String {
+        guard server else { return String(localized: "this device") }
+        return host.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "a server")
+    }
     @Published var unavailable: String?
     @Published private(set) var reviewProgress: String?
     @Published private(set) var reviewScopeLabel: String?
@@ -295,6 +306,7 @@ final class AskCedricModel: ObservableObject {
 
     private func rememberEngine(_ engine: any OwlChatEngine) {
         engineTitle = engine.title
+        enginePlace = Self.place(server: engine.usesServer, host: engine.serverBaseURL?.host ?? settingsProvider()?.baseURL.host)
         contextBudget = engine.contextBudget
         Self.lastContextBudget = engine.contextBudget
         previewTools = gate.allowsTools(engine.scoreKey)
@@ -309,6 +321,7 @@ final class AskCedricModel: ObservableObject {
             return
         }
         engineTitle = OwlChatEngines.displayTitle(settings: s)
+        enginePlace = Self.place(server: s.backend.usesServer, host: s.baseURL.host)
         previewServer = s.backend.usesServer
         previewTools = OwlChatEngines.configuredScoreKey(settings: s).map { gate.allowsTools($0) } ?? false
         refreshScope()
@@ -1026,8 +1039,9 @@ struct AskCedricView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(String(localized: "Ask Cedric")).font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                if let t = model.engineTitle {
+                if let t = model.engineLine {
                     Text(t).font(.caption).foregroundStyle(c.secondary).lineLimit(1)
+                        .accessibilityIdentifier("ask.engine")
                 }
             }
             Spacer(minLength: 8)
@@ -1072,7 +1086,8 @@ struct AskCedricView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(localized: "Ask about this document.")).font(.headline)
                     if let t = model.engineTitle {
-                        Text(String(localized: "Answered by \(t).")).font(.footnote).foregroundStyle(c.secondary)
+                        Text(model.enginePlace.map { String(localized: "Answered by \(t), on \($0).") }
+                            ?? String(localized: "Answered by \(t).")).font(.footnote).foregroundStyle(c.secondary)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

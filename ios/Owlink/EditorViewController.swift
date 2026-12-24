@@ -2184,7 +2184,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     // MARK: Owl
 
-    private func scheduleOwl() {
+    func scheduleOwl() {
         // A large document (the toast says the owl is paused for speed): no automatic rules or AI, as on the Mac
         // (OwlHub.owlIdleForSpeed). Check with Cedric still works.
         if writingLargeReason != nil { owl.pauseForLargeDocument(); return }

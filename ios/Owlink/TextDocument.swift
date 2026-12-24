@@ -156,6 +156,9 @@ final class TextDocument: UIDocument {
 
     private func readOnce(from url: URL) throws {
         guard let expected = expectedFile else {
+            // Before the whole file is read and decoded: a huge database or disk image took its size several times
+            // over in memory only to be refused (astra-725). `load` still checks what was read.
+            try refuseBinary(head: BinaryHeldPolicy.head(of: url))
             if let progress = loadProgress {
                 let (data, _) = try TextCodec.snapshotStamped(of: url, progress: progress)
                 try progress.check()
@@ -170,6 +173,9 @@ final class TextDocument: UIDocument {
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, Beneath.FileID(fd: fd) == expected else {
             throw LinkedNoteError.changed
         }
+        var head = Data(count: TextCodec.binarySample)
+        let got = head.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
+        try refuseBinary(head: head.prefix(max(got, 0)))
         let data = try handle.readToEnd() ?? Data()
         expectedFile = nil
         try load(fromContents: data, ofType: fileType)
@@ -282,6 +288,14 @@ final class TextDocument: UIDocument {
         writing = (state, mixedLineEndings ? lineBreaks : nil,
                    data.count <= SafetyCopyStore.maxBytes ? data : nil)
         return data
+    }
+
+    /// What `load` refuses, told from the file's first bytes.
+    private func refuseBinary(head: Data) throws {
+        // (UTF-32 is told by the file's length too: `load` says that.)
+        guard !openBinaryAnyway, !TextCodec.hasUTF32BOM(head) else { return }
+        refusedAsBinaryPlist = PlistFile.isBinaryPlist(head.prefix(PlistFile.magic.count))
+        if refusedAsBinaryPlist || TextCodec.looksBinary(head) { throw OpenError.binary }
     }
 
     override func load(fromContents contents: Any, ofType typeName: String?) throws {
