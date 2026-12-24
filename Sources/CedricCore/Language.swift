@@ -4,6 +4,8 @@ import Foundation
 public enum Language: String, CaseIterable, Codable, Sendable {
     case plain, swift, python, javascript, typescript, json, yaml, markdown, html, css, shell, c, ruby, xml, sql, diff, ini, csv
     case powershell, batch, registry
+    /// iCalendar (.ics) and vCard (.vcf): text with a calendar or contact card preview (CardPreview).
+    case calendar, contact
 
     public var displayName: String {
         switch self {
@@ -28,6 +30,8 @@ public enum Language: String, CaseIterable, Codable, Sendable {
         case .powershell: return "PowerShell"
         case .batch: return String(localized: "Batch (.bat / .cmd)")
         case .registry: return String(localized: "Registry (.reg)")
+        case .calendar: return String(localized: "Calendar (.ics)")
+        case .contact: return String(localized: "Contact Card (.vcf)")
         }
     }
 
@@ -36,7 +40,10 @@ public enum Language: String, CaseIterable, Codable, Sendable {
     public var hasOutline: Bool { self == .markdown || self == .powershell }
 
     /// Whether the side-by-side preview applies.
-    public var hasPreview: Bool { self == .markdown || self == .html || self == .csv }
+    public var hasPreview: Bool { self == .markdown || self == .html || self == .csv || hasCardPreview }
+
+    /// Whether that preview is CardPreview's: a calendar, or contact cards.
+    public var hasCardPreview: Bool { self == .calendar || self == .contact }
 }
 
 /// Picks a language from a file name, a shebang line, or the content.
@@ -64,6 +71,8 @@ public enum LanguageDetector {
         "ps1": .powershell, "psm1": .powershell, "psd1": .powershell,
         "bat": .batch, "cmd": .batch,
         "reg": .registry,
+        "ics": .calendar, "ical": .calendar, "ifb": .calendar,
+        "vcf": .contact, "vcard": .contact,
     ]
     static let byName: [String: Language] = [
         "Gemfile": .ruby, "Rakefile": .ruby, "Podfile": .ruby, "Brewfile": .ruby,
@@ -116,6 +125,8 @@ public enum LanguageDetector {
         let lower = trimmed.prefix(200).lowercased()
         if lower.hasPrefix("<!doctype html") || lower.hasPrefix("<html") { return .html }
         if lower.hasPrefix("windows registry editor version") || lower.hasPrefix("regedit4") { return .registry }
+        if lower.hasPrefix("begin:vcalendar") { return .calendar }
+        if lower.hasPrefix("begin:vcard") { return .contact }
         if lower.hasPrefix("@echo off") { return .batch }
         if lower.hasPrefix("<?xml") { return lower.contains("<html") || lower.contains("<!doctype html") ? .html : .xml }
         // A unified diff: "diff --git …", or "--- a" followed by "+++ b".
@@ -228,7 +239,7 @@ struct MarkdownSignals {
 public enum Languages {
     public static func tokenizer(for language: Language) -> Tokenizer {
         switch language {
-        case .plain, .csv: return PlainTokenizer()
+        case .plain, .csv, .calendar, .contact: return PlainTokenizer()
         case .json: return JSONTokenizer()
         case .yaml: return YAMLTokenizer()
         case .markdown: return MarkdownTokenizer()

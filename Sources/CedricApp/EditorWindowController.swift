@@ -1158,13 +1158,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         statusMenuBuilds &+= 1
     }
 
-    /// The status bar's Preview eye (CSV / TSV only): shown for this
+    /// The status bar's Preview eye (CSV / TSV, calendars and contacts): shown for this
     /// language, on while the preview is docked or detached. Run by
     /// `updateStatus()` and wherever the preview opens, closes, detaches
     /// or attaches (`refreshPreviewToggles()`).
     func updatePreviewStatusItem() {
         let eye = statusBar.previewButton
-        let shown = doc.language == .csv
+        let shown = doc.language == .csv || doc.language.hasCardPreview
         if eye.isHidden == shown { eye.isHidden = !shown }
         guard shown else { return }
         if eye.toolTip == nil || eye.toolTip?.isEmpty == true {
@@ -2877,7 +2877,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     private func syncPreviewScroll() {
-        guard let pane = previewPane, previewVisible, previewSyncsScroll, Date() >= followingPreviewUntil else { return }
+        guard let pane = previewPane, previewVisible, previewSyncsScroll, Date() >= followingPreviewUntil,
+              !doc.language.hasCardPreview else { return }
         let top = topLine
         let fraction = lineIndex.lineCount > 1 ? Double(top) / Double(lineIndex.lineCount - 1) : 0
         pane.renderer.sync(line: top, fraction: fraction, language: doc.language)

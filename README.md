@@ -41,6 +41,8 @@ Needs macOS 14 or later, on Apple silicon or Intel.
   PowerShell, C and more.
 - **Live preview** for Markdown and HTML, side by side or in its own window.
 - **CSV and TSV as a spreadsheet**: a sortable grid next to the text.
+- **Calendar and contact files**: `.ics` events by month and `.vcf` contacts as
+  cards, next to the text.
 - **PDFs, images, Office files, 3D models (STL, 3MF), audio and video** open in tabs too.
 - **Find and replace** with regular expressions, in a file or across a
   folder: Replace in Files previews every change and can undo it.
