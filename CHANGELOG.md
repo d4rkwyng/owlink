@@ -32,7 +32,7 @@ Merged since the last release; ships in the next update.
 
 ### Fixed
 - **Files another app changes:** If a file is written while Owlink reloads it, Owlink reads the new version from the start, so the text can't come out garbled. If it changes again while Owlink is asking what to keep, Owlink asks about the newer version.
-- **Undo (Mac):** ⌘Z works right after you apply Cedric's edit. Undo also takes back a line ending or encoding you picked. If a reload turned the file into a binary property list, the text Undo gives back can be saved.
+- **Undo (Mac):** ⌘Z works right after you apply Cedric's edit. Undo also takes back a line ending or encoding you picked.
 - **Unsaved text (Mac):** One damaged tab no longer keeps your other tabs from coming back, and text piped into `cedric -` is kept if Owlink quits right after.
 - **Unsaved text (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, with the encoding and line endings you chose, and the recovery copy is finished when you leave the app.
 - **Opening files (Mac):** A file that is already open shows its tab when you open it through a link or with other capitals in its name. Before, a second tab opened, and each could save over the other.

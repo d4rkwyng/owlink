@@ -153,8 +153,7 @@ final class EditorDocument {
     /// line endings. Reload's undo record keeps one for each side
     /// (EditorWindowController.registerFormatSnapshotUndo).
     var format: DocumentFormat {
-        DocumentFormat(encoding: encoding, encodingGuessed: encodingGuessed, lineEnding: lineEnding, lineBreaks: lineBreaks,
-                       isBinaryPlist: isBinaryPlist)
+        DocumentFormat(encoding: encoding, encodingGuessed: encodingGuessed, lineEnding: lineEnding, lineBreaks: lineBreaks)
     }
 
     /// Sets the whole format back (a reload's ⌘Z or redo). The caller then
@@ -164,7 +163,6 @@ final class EditorDocument {
         encodingGuessed = f.encodingGuessed
         lineEnding = f.lineEnding
         lineBreaks = f.lineBreaks
-        isBinaryPlist = f.isBinaryPlist
     }
 
     /// Follow File appended `odd` (its breaks of another kind) at
