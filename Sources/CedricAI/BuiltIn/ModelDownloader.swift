@@ -261,15 +261,20 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
     }
 
+    /// The partial file, created owner-only if it isn't there. A symbolic link in its place is removed, never
+    /// followed: the download would have been written over the file it leads to (astra-754).
+    static func openPartial(_ url: URL) throws -> FileHandle {
+        func attempt() -> Int32 { open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600) }
+        var fd = attempt()
+        if fd < 0, errno == ELOOP, unlink(url.path) == 0 { fd = attempt() }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     func begin() {
         queue.addOperation { [self] in
             do {
-                let fm = FileManager.default
-                if !fm.fileExists(atPath: partial.path) {
-                    // createFile's default mode follows the umask (0644). Owner-only from the start.
-                    fm.createFile(atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600])
-                }
-                let h = try FileHandle(forUpdating: partial)
+                let h = try Self.openPartial(partial)
                 // Re-hash what is already there, so the checksum covers the whole file.
                 var offset: Int64 = 0
                 while true {

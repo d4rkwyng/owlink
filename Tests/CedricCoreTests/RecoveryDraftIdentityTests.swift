@@ -77,6 +77,15 @@ import Testing
         #expect(s.read(documentPath: r.documentPath) != nil, "the draft is kept")
     }
 
+    /// astra-881: a file that can't be looked at was called the same by its bookmark, while `canRestore` said no.
+    @Test func aFileThatCannotBeLookedAtIsNotKnownToBeTheSame() throws {
+        let a = dir.appendingPathComponent("notes.txt")
+        try Data("A text".utf8).write(to: a)
+        let r = try record(for: a, text: "A draft", savedAt: Date(timeIntervalSinceNow: 60))
+        #expect(r.fileMatch(for: a) == .same)
+        #expect(r.fileMatch(for: a, identity: { _ in nil }) == .unknown)
+    }
+
     /// GUARD: the same file (still at its path) gets its draft.
     @Test func draftIsOfferedForTheSameFile() throws {
         let a = dir.appendingPathComponent("notes.txt")

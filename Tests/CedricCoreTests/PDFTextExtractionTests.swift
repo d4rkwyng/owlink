@@ -77,6 +77,12 @@ import Vision
         #expect(PDFDocument(url: url)?.isLocked == true, "fixture must really be encrypted")
         #expect(PDFTextExtraction.extract(url: url) == .locked)
         #expect(await PDFTextExtraction.extractRecognising(url: url) == .locked)
+        // opus-30: with the password that unlocked it in the viewer, its text.
+        #expect(await PDFTextExtraction.extractRecognising(url: url, password: "wrong") == .locked)
+        guard case .text(let s) = await PDFTextExtraction.extractRecognising(url: url, password: "owl") else {
+            Issue.record("expected text"); return
+        }
+        #expect(s.contains("Secret owl PDF"))
     }
 
     private func write(_ data: Data, _ name: String) throws -> URL {

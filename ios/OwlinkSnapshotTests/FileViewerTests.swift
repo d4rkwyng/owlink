@@ -690,6 +690,13 @@ final class FileViewerTests: XCTestCase {
         pdf.attemptUnlock("owl")
         XCTAssertEqual(pdf.document?.pageCount, 2)
         XCTAssertNil(pdf.problem)
+        // opus-30: Open as Text said the file on screen was password protected. (Its text is checked in
+        // PDFTextExtractionTests: nothing is pushed here while the password alert above is still coming up.)
+        viewer.openAsText()
+        XCTAssertTrue(viewer.isExtracting)
+        for _ in 0..<200 where viewer.isExtracting { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(viewer.isExtracting)
+        XCTAssertNil(viewer.failure)
     }
 
     func testUnreadablePDFSaysSoWithoutCrashing() async throws {
