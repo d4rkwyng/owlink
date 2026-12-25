@@ -74,15 +74,46 @@ final class SyntaxColorizer {
         let r = tv.bounds
         // No size yet: nothing to measure a long line for.
         if r.isEmpty, r.origin == .zero, tv.textStorage.length >= longLine { return NSRange(location: 0, length: 0) }
-        if let first = longLineCharacters(at: CGPoint(x: r.minX, y: r.minY), in: tv),
-           let last = longLineCharacters(at: CGPoint(x: r.maxX, y: r.maxY), in: tv) {
+        let end = laidOutEnd(above: r.maxY, in: tv)
+        let last = longLineCharacters(at: CGPoint(x: r.maxX, y: end?.y ?? r.maxY), in: tv)
+        if let last, let first = longLineCharacters(at: CGPoint(x: r.minX, y: r.minY), in: tv) {
             let start = min(first.location, last.location)
             return NSRange(location: start, length: max(NSMaxRange(first), NSMaxRange(last)) - start)
         }
-        guard let a = tv.closestPosition(to: CGPoint(x: r.minX, y: r.minY)),
-              let b = tv.closestPosition(to: CGPoint(x: r.maxX, y: r.maxY)) else { return nil }
-        let s = tv.offset(from: tv.beginningOfDocument, to: a), e = tv.offset(from: tv.beginningOfDocument, to: b)
+        guard let a = tv.closestPosition(to: CGPoint(x: r.minX, y: r.minY)) else { return nil }
+        let s = tv.offset(from: tv.beginningOfDocument, to: a), e: Int
+        if let end {
+            e = last.map { NSMaxRange($0) } ?? end.offset
+        } else {
+            guard let b = tv.closestPosition(to: CGPoint(x: r.maxX, y: r.maxY)) else { return nil }
+            e = tv.offset(from: tv.beginningOfDocument, to: b)
+        }
         return NSRange(location: min(s, e), length: abs(e - s))
+    }
+
+    /// Where the text laid out so far ends, when that is above `bottom` (a y in its last line, and its end's offset);
+    /// nil when it goes on below. Found down from the top of the view, never by asking what is at `bottom`: below the
+    /// text's end, after edits with no layout between them, TextKit looked for that forever and Owlink hung. Never
+    /// asks for layout either: that can disturb a layout pass under way (on the Mac the text's height collapsed). Lines
+    /// not laid out yet come with the next pass.
+    private static func laidOutEnd(above bottom: CGFloat, in tv: UITextView) -> (y: CGFloat, offset: Int)? {
+        guard let layout = tv.textLayoutManager, let manager = layout.textContentManager else { return nil }
+        let inset = tv.textContainerInset.top
+        let top = CGPoint(x: 0, y: max(0, tv.bounds.minY - inset))
+        guard let first = layout.textLayoutFragment(for: top) else { return nil }
+        var last = first, goesOn = false
+        layout.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: []) {
+            guard $0.state == .layoutAvailable else { return false }
+            last = $0
+            goesOn = $0.layoutFragmentFrame.maxY + inset > bottom
+            return !goesOn
+        }
+        guard !goesOn else { return nil }
+        var end = manager.offset(from: layout.documentRange.location, to: last.rangeInElement.endLocation)
+        if let shown = layout.textViewportLayoutController.viewportRange {
+            end = max(end, manager.offset(from: layout.documentRange.location, to: shown.endLocation))
+        }
+        return (last.layoutFragmentFrame.maxY + inset - 1, min(end, tv.textStorage.length))
     }
 
     /// From this length on, a line is asked for the character at a point
