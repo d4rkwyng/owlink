@@ -99,6 +99,26 @@ extension DevChecks {
                 expect(panel.queryField.stringValue == "owl", "typed query reached the field", panel.queryField.stringValue)
                 // Typing (not only Return or a search) re-validates the buttons.
                 expect(panel.previewButton.isEnabled, "typing a query in a fresh panel enables Preview Replace…")
+                /// What Tab (or ⇧Tab) in the field being edited goes to.
+                @MainActor func afterTab(_ command: Selector) -> NSView? {
+                    let w = tab.window
+                    (w?.firstResponder as? NSTextView)?.doCommand(by: command)
+                    return ((w?.firstResponder as? NSTextView)?.delegate as? NSView) ?? w?.firstResponder as? NSView
+                }
+                let next = afterTab(#selector(NSResponder.insertTab(_:)))
+                expect(next === panel.replaceField, "Tab goes from Find to Replace", next.map { $0.className } ?? "nothing")
+                tab.window?.makeFirstResponder(panel.replaceField)
+                let back = afterTab(#selector(NSResponder.insertBacktab(_:)))
+                expect(back === panel.queryField, "⇧Tab goes back to Find", back.map { $0.className } ?? "nothing")
+                // Without the Replace row, Tab goes past it; with it back, to it again.
+                panel.replaceBox.performClick(nil)
+                tab.window?.makeFirstResponder(panel.queryField)
+                let past = afterTab(#selector(NSResponder.insertTab(_:)))
+                expect(past.map { $0 !== panel.replaceField && $0.isDescendant(of: panel) } == true, "Tab stays in the panel with Replace off",
+                       past.map { $0.className } ?? "nothing")
+                panel.replaceBox.performClick(nil)
+                tab.window?.makeFirstResponder(panel.queryField)
+                expect(afterTab(#selector(NSResponder.insertTab(_:))) === panel.replaceField, "Tab goes to Replace once it is turned on again")
                 tab.window?.makeFirstResponder(panel.replaceField)
                 type("hoot")
                 expect(panel.replaceField.stringValue == "hoot", "typed replacement reached the field", panel.replaceField.stringValue)

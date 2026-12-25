@@ -8,14 +8,16 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+## [0.7.7] - 2026-12-25
+
 ### Fixed
-- **Built-in models:** After a download fails, for example because the disk is full, Settings can delete the part that was already downloaded.
-- **Open Quickly (Mac):** Headings are listed when the detached preview’s window is in front.
-- **Preview (Mac):** The detached preview’s window can no longer get so narrow that the Back button is cut off.
-- **Saving (Mac):** Saving a large file copies its text one time less.
-- **Ask Cedric (Mac):** The first line of the panel says that looking up other lines depends on the model.
+- **Editing (Mac):** Fixed a rare hang in short documents when several edits and undos happen at the same moment, on macOS 15 and later.
 - **Undo Reload (Mac):** If another app turned a file into a binary property list, the plain text that Undo brings back can be saved in another file with Save As.
-- **Editing (Mac):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink’s own tests, on macOS 15 and later.
+- **Saving (Mac):** Saving a large file makes one copy fewer of its text in memory.
+- **Find in Files (Mac):** Tab goes from the search field to the Replace field and back again.
+- **AI server settings:** Improved how the server address is stored.
+- **Built-in models:** After a download fails, for example because the disk is full, Settings can delete the part that was already downloaded.
+- **Preview (Mac):** The detached preview's window can no longer get so narrow that the Back button is cut off, and Open Quickly lists headings while that window is in front.
 
 ## [0.7.6] - 2026-12-25
 

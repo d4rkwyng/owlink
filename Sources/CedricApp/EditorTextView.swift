@@ -334,8 +334,10 @@ final class EditorTextView: NSTextView {
         // them, TextKit (macOS 15, 26 and 27) looked for that forever and Owlink hung.
         if let first = tlm.textLayoutFragment(for: top) {
             var last = first
-            tlm.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: [.ensuresLayout]) {
-                if $0.layoutFragmentFrame.minY > bottom { return false }
+            // Only what is laid out already: laying out here made the view as short as one screen, and it no longer
+            // scrolled to the text's end. After the next layout the callers ask again.
+            tlm.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: []) {
+                guard $0.state == .layoutAvailable, $0.layoutFragmentFrame.minY <= bottom else { return false }
                 last = $0
                 return true
             }
