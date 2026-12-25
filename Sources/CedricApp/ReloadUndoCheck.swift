@@ -138,6 +138,58 @@ extension DevChecks {
         run(steps)
     }
 
+    /// Another program turns a tab's file into a binary property list, the tab reloads, and ⌘Z brings the old text back:
+    /// XML is saved over the file as a binary list, as in 0.7.6; text that is no property list is refused there and
+    /// saved in another file (astra-215).
+    static func reloadPlistCheck(_ app: AppDelegate) {
+        func plist(_ who: String, _ format: PropertyListSerialization.PropertyListFormat) -> Data {
+            (try? PropertyListSerialization.data(fromPropertyList: ["who": who], format: format, options: 0)) ?? Data()
+        }
+        func bytes(_ u: URL) -> Data? { try? Data(contentsOf: u) }
+        let xml = String(decoding: plist("alpha", .xml), as: UTF8.self), notes = "plain notes\n"
+        let beta = write("rp/beta.bin", ""), xmlURL = write("rp/xml.plist", xml), notesURL = write("rp/notes.plist", notes)
+        try? plist("beta", .binary).write(to: beta)
+        var steps: [(@escaping () -> Void) -> Void] = []
+        var tab: EditorWindowController!
+        for (name, url, old) in [("XML", xmlURL, xml), ("notes", notesURL, notes)] {
+            steps.append(sync {
+                tab = app.open(url)
+                sized(tab)
+                focus(tab)
+                expect(tab.text == old && !tab.doc.isBinaryPlist, "\(name): open as text")
+            })
+            steps.append(waitFor("\(name): its watch is armed") { tab.fileWatch?.isArmed == true })
+            steps.append(sync { otherProcess("cat \"${1%/*}/beta.bin\" > \"$1\"", url.path) })
+            steps.append(waitFor("\(name): reloads as a binary property list", 4) { tab.doc.isBinaryPlist && tab.text.contains("beta") })
+            steps.append(sync { tab.textView.undoManager?.undo() })
+            steps.append(sync {
+                expect(tab.text == old, "\(name): ⌘Z brings the old text back", String(tab.text.prefix(60)))
+                expect(tab.doc.isDirty, "\(name): unsaved after ⌘Z")
+            })
+        }
+        steps.append(sync {
+            guard let xmlTab = app.open(xmlURL) else { expect(false, "XML: open again"); return }
+            expect(xmlTab.save(), "XML: ⌘S saves it")
+            let now = bytes(xmlURL) ?? Data()
+            let read = (try? PropertyListSerialization.propertyList(from: now, format: nil)) as? [String: String]
+            expect(PlistFile.isBinaryPlist(now.prefix(PlistFile.magic.count)) && read == ["who": "alpha"], "XML: the file is a binary list with the old value")
+            expect(!xmlTab.doc.isDirty, "XML: saved")
+
+            var why = ""
+            // The write ⌘S makes, without its sheet.
+            do { try tab.doc.write(tab.text, to: notesURL) } catch { why = error.localizedDescription }
+            expect(why.contains("Save As"), "notes: refused over the binary list, and it says what to do", why)
+            expect(bytes(notesURL) == plist("beta", .binary) && tab.doc.isDirty, "notes: the file is unchanged, the tab unsaved")
+            let other = notesURL.deletingLastPathComponent().appendingPathComponent("saved.txt")
+            expect(tab.write(to: other, confirmedReplace: true), "notes: Save As in another file")
+            expect(bytes(other) == Data(notes.utf8) && !tab.doc.isDirty && !tab.doc.isBinaryPlist, "notes: written as text, and the tab is a text file")
+            expect(bytes(notesURL) == plist("beta", .binary), "notes: the binary list is still unchanged")
+            tab.textView.insertText("more ", replacementRange: NSRange(location: 0, length: 0))
+            expect(tab.save() && bytes(other) == Data(("more " + notes).utf8), "notes: ⌘S goes on saving text")
+        })
+        run(steps)
+    }
+
     /// The document is saved, and its window says so.
     private static func showsSaved(_ tab: EditorWindowController, _ when: String) {
         expect(!tab.doc.isDirty && tab.window?.isDocumentEdited == false && tab.window?.title.hasSuffix(EditedIndicator.mark) == false,
