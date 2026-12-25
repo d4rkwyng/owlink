@@ -239,6 +239,7 @@ enum DevChecks {
         case "wikilinks": wikiLinksCheck(app)
         case "tags": tagsCheck(app)
         case "contextbar": contextBarCheck(app)
+        case "layouthang": layoutHangCheck(app)
         case "terminalhere": terminalHereCheck(app)
         case "writing": writingCheck(app)
         case "readable": readableWidthCheck(app)

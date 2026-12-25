@@ -329,11 +329,18 @@ final class EditorTextView: NSTextView {
         var result = viewportCharacterRange
         if tlm.textContentManager?.hasEditingTransaction == true { return result }
         let top = CGPoint(x: 0, y: max(0, visibleRect.minY - textContainerOrigin.y))
-        let bottom = CGPoint(x: 0, y: max(0, visibleRect.maxY - textContainerOrigin.y))
-        if let a = tlm.textLayoutFragment(for: top), let b = tlm.textLayoutFragment(for: bottom) ?? tlm.textLayoutFragment(for: top) {
-            let start = offset(of: a.rangeInElement.location)
-            let end = offset(of: b.rangeInElement.endLocation)
-            let r = NSRange(location: start, length: max(0, end - start))
+        let bottom = visibleRect.maxY - textContainerOrigin.y
+        // Down from the top, never "what is at the bottom": below the text's end, after edits with no layout between
+        // them, TextKit (macOS 15, 26 and 27) looked for that forever and Owlink hung.
+        if let first = tlm.textLayoutFragment(for: top) {
+            var last = first
+            tlm.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: [.ensuresLayout]) {
+                if $0.layoutFragmentFrame.minY > bottom { return false }
+                last = $0
+                return true
+            }
+            let start = offset(of: first.rangeInElement.location)
+            let r = NSRange(location: start, length: max(0, offset(of: last.rangeInElement.endLocation) - start))
             result = result.map { NSUnionRange($0, r) } ?? r
         }
         return result
