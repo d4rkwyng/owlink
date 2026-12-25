@@ -65,8 +65,7 @@ SNAP_STARTED = re.compile(r"Test Suite 'OwlinkSnapshotTests\.xctest' started|\[O
 # cut short, such as the few tests left after a crash and restart.
 ST_PASS_LINE = re.compile(r"Test run with ([0-9]+) tests in [0-9]+ suites passed")
 MIN_TESTS = {"OwlinkCoreTests": 1000, "OwlinkAITests": 100}
-# Up to 9 skipped tests: the Keychain test skips itself where a test bundle has no entitlements (run 51824778562).
-SNAP_PASS_LINE = re.compile(r"Executed [0-9]{3,} tests, with (?:[0-9] tests? skipped and )?[0-9]+ failures? \(0 unexpected\)")
+SNAP_PASS_LINE = re.compile(r"Executed [0-9]{3,} tests, with [0-9]+ failures? \(0 unexpected\)")
 
 
 def passed_bundles(lines, repo):
