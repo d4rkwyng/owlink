@@ -278,7 +278,7 @@ struct SettingsView: View {
                     Picker(String(localized: "Engine"), selection: Binding(get: { ai.backend.usesServer ? .custom : ai.backend },
                                                                            set: { b in
                         change { $0.selectBackend(b) }
-                        if ai.backend.usesServer { address = ai.baseURL.absoluteString }
+                        if ai.backend.usesServer { address = ai.shownAddress }
                     })) {
                         ForEach([LocalAISettings.Backend.apple, .builtIn, .custom], id: \.self) { b in
                             Text(AIStatus.backendTitle(b)).tag(b)
@@ -357,7 +357,7 @@ struct SettingsView: View {
                 Text(String(localized: "The bundled license text is missing. No download was started."))
             }
             .onAppear {
-                address = ai.backend.usesServer ? ai.baseURL.absoluteString : ""
+                address = ai.backend.usesServer ? ai.shownAddress : ""
                 if styleExtra.isEmpty { styleExtra = AppSettings.styleCheckExtra.joined(separator: ", ") }
                 if styleExcept.isEmpty { styleExcept = AppSettings.styleCheckExceptions.joined(separator: ", ") }
             }
@@ -474,7 +474,7 @@ struct SettingsView: View {
     private func reloadAI() {
         let now = AIStore.load()
         guard !showAutomaticServerNotice, now != ai else { return }
-        func shown(_ s: LocalAISettings) -> String { s.backend.usesServer ? s.baseURL.absoluteString : "" }
+        func shown(_ s: LocalAISettings) -> String { s.backend.usesServer ? s.shownAddress : "" }
         if address == shown(ai) { address = shown(now) }
         ai = now
     }
@@ -502,7 +502,10 @@ struct SettingsView: View {
     /// False when the typed address was rejected: nothing may be tested then (the old server is not the one typed).
     private func applyAddress() -> Bool {
         switch change({ ServerAddressDraft.commit(address, into: &$0) }) {
-        case .applied: return true
+        case .applied:
+            // A typed password goes from the field once it is taken.
+            if ServerLogin(LocalAISettings.parseEndpoint(address))?.password != nil { address = ai.shownAddress }
+            return true
         case .rejected(let why): testResult = why; return false
         case .unchanged: return true
         }

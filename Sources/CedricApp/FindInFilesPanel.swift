@@ -284,6 +284,18 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         updateReplaceControls()
     }
 
+    // MARK: Tab
+
+    /// What was shown when Tab's order was last worked out: hidden rows and buttons are out of the view tree.
+    private var tabOrderFor: [Bool] = []
+
+    /// A window works out Tab's order when it opens, before the panel is in it: without this Tab skipped the
+    /// Replace field.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.recalculateKeyViewLoop()
+    }
+
     // MARK: Replace mode
 
     var replaceMode: Bool {
@@ -320,6 +332,8 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         for f in [queryField, replaceField, folderField, includeField, excludeField] { f.isEnabled = editable }
         for b in [regexBox, caseBox, gitIgnoreBox, findButton, chooser] { b?.isEnabled = editable }
         replaceBox.isEnabled = !replacing
+        let shown = [replaceRow, replaceButtons, previewButton, replaceAllButton, cancelPreviewButton, undoButton].map { $0?.isHidden == false }
+        if shown != tabOrderFor { tabOrderFor = shown; window?.recalculateKeyViewLoop() }
         // Cancel goes when the preview does: the keyboard returns to the replacement text.
         if cancelHadKeyboard, cancelPreviewButton.isHidden, on, editable { window?.makeFirstResponder(replaceField) }
     }
