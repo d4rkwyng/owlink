@@ -414,6 +414,8 @@ struct MacAppWiringTests {
         let range = try body("var visibleCharacterRange", in: "Sources/CedricApp/EditorTextView.swift")
         #expect(range.contains("textLayoutFragment(for: top)") && !range.contains("textLayoutFragment(for: bottom)"))
         #expect(range.contains("enumerateTextLayoutFragments(from: first.rangeInElement.location"))
+        // Nor lays anything out: a long document then no longer scrolled to its end.
+        #expect(range.contains("options: []") && range.contains("state == .layoutAvailable") && !range.contains(".ensuresLayout"))
     }
 
     /// astra-278, in the app: both Fix Typos panels say whether the text
