@@ -356,11 +356,25 @@ struct MacAppWiringTests {
         #expect(update.contains("window?.makeFirstResponder(replaceField)"))
     }
 
-    /// astra-215: Undo Reload gave the text back but left the tab a binary property list, which it could not be saved as.
-    @Test func undoOfAReloadBringsBackWhetherItIsABinaryPlist() throws {
+    /// An XML property list that another app rewrote as a binary one: ⌘Z brings the XML back, and ⌘S must save it. The
+    /// tab therefore stays a binary property list through the undo. When the undo took that back too, the guards that
+    /// keep text off a binary property list refused every save (found in a VM before 0.7.6 shipped).
+    @Test func textFromBeforeAReloadIntoABinaryPlistCanBeSaved() throws {
         let doc = "Sources/CedricApp/EditorDocument.swift"
-        #expect(try body("func restore(_ f: DocumentFormat)", in: doc).contains("isBinaryPlist = f.isBinaryPlist"))
-        #expect(try body("var format: DocumentFormat", in: doc).contains("isBinaryPlist: isBinaryPlist"))
+        let undoTakesItBack = try body("func restore(_ f: DocumentFormat)", in: doc).contains("isBinaryPlist")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("undo-plist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("a.plist")
+        let before = String(decoding: try PropertyListSerialization.data(fromPropertyList: ["who": "alpha"], format: .xml, options: 0), as: UTF8.self)
+        try PropertyListSerialization.data(fromPropertyList: ["who": "beta"], format: .binary, options: 0).write(to: url)
+        let read = try #require(PlistFile.load(url))
+        let tabIsBinaryPlist = !undoTakesItBack
+        try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: url, binaryBlocksSave: false, confirmedReplace: false,
+                                              editingAllowed: false, tabIsBinaryPlist: tabIsBinaryPlist)
+        try PlistFile.guardSave(to: url, tabIsBinaryPlist: tabIsBinaryPlist)
+        let saved = try PlistFile.binaryData(fromXMLText: before, original: (read.data, read.text))
+        #expect(try PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: String] == ["who": "alpha"])
     }
 
     /// The spell checker gets a piece of the document, and Check Document Now looks at all of it (`SpellScan`).
