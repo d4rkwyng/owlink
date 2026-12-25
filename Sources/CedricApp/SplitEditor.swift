@@ -27,6 +27,9 @@ final class EditorPane {
     /// there when the window is resized.
     var anchorLine = 0
     var restoringAnchor = false
+    /// Home or End is scrolling there (HomeEnd.swift), and the wait for that scroll to come to rest.
+    var headingTo: EditorTextView.DocumentEnd?
+    var headingRest: DispatchWorkItem?
     /// Its scroll and frame observers (removed with the pane).
     var observers: [NSObjectProtocol] = []
 
