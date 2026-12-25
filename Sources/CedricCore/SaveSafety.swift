@@ -157,9 +157,16 @@ public struct RecoveryRecord: Codable, Equatable, Sendable {
     }
 
     /// Matches by the bookmark (file identity), not only by the path.
-    public func fileMatch(for url: URL) -> FileMatch {
-        // Device and inode as recorded with the draft: another file at the same path has others.
-        if let fileIdentity, let now = RecoveryRecord.identity(of: url) { return fileIdentity == now ? .same : .different }
+    public func fileMatch(for url: URL) -> FileMatch { fileMatch(for: url, identity: RecoveryRecord.identity) }
+
+    /// `identity`: tests only.
+    func fileMatch(for url: URL, identity: (URL) -> String?) -> FileMatch {
+        // Device and inode as recorded with the draft: another file at the same path has others. A file that can't
+        // be looked at now is not known to be the same, whatever the bookmark says (as in canRestore, astra-881).
+        if let fileIdentity {
+            guard let now = identity(url) else { return .unknown }
+            return fileIdentity == now ? .same : .different
+        }
         guard let bookmark else { return .unknown }
         var stale = false
         guard let target = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil,

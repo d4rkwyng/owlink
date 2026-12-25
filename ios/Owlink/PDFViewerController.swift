@@ -216,7 +216,7 @@ final class PDFViewerController: UIViewController, PDFDocumentDelegate, UISearch
     /// Tries `password` on the locked document: shows it, or asks again.
     func attemptUnlock(_ password: String) {
         guard let doc = lockedDoc else { return }
-        if doc.unlock(withPassword: password) { show(doc) } else { promptForPassword(doc, wrong: true) }
+        if doc.unlock(withPassword: password) { self.password = password; show(doc) } else { promptForPassword(doc, wrong: true) }
     }
 
     /// Lets the owner re-ask for a password after a cancel (the message offers it).
@@ -225,6 +225,8 @@ final class PDFViewerController: UIViewController, PDFDocumentDelegate, UISearch
         promptForPassword(doc, wrong: false)
     }
     private var lockedDoc: PDFDocument?
+    /// What unlocked this file, for Open as Text, which reads its own copy. In memory only, gone with the viewer.
+    private(set) var password: String?
     var isLocked: Bool { lockedDoc?.isLocked ?? false }
 
     // MARK: Thumbnails and find

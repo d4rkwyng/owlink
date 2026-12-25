@@ -209,6 +209,9 @@ Merged since the last release; ships in the next update.
 - **Property lists:** Owlink saves a binary property list that has an integer written as +8 or 008, or a CDATA string that holds a property list. Before, it refused.
 - **Built-in models (iPhone and iPad):** A paused download can be deleted, not only resumed.
 - **Check with Cedric (iPhone and iPad):** Without an AI engine, it says so at once, without "Cedric is looking…" first.
+- **PDF (iPhone and iPad):** Open as Text works on a password-protected PDF after you unlock it. Before, it said the PDF was password protected.
+- **Replace in Files:** While a preview is prepared, the keyboard goes to Cancel, and VoiceOver says that the preview is being prepared.
+- **Built-in models:** A download never follows a symbolic link in place of its unfinished file.
 
 ## [0.7.5] - 2026-12-23
 

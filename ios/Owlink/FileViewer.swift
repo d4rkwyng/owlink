@@ -567,8 +567,9 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private let recognitionLabel = UILabel()
 
     private func openPDFAsText(url: URL) {
+        let password = pdfViewer?.password
         let task = Task.detached(priority: .userInitiated) { [weak self] in
-            let outcome = await PDFTextExtraction.extractRecognising(url: url) { done, total in
+            let outcome = await PDFTextExtraction.extractRecognising(url: url, password: password) { done, total in
                 DispatchQueue.main.async { self?.showRecognitionProgress(done: done, total: total) }
             }
             await MainActor.run { self?.finishPDF(outcome, url: url) }

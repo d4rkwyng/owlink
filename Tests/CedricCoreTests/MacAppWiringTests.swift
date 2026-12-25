@@ -347,6 +347,15 @@ struct MacAppWiringTests {
         #expect(made.contains("calendar: Calendar = .autoupdatingCurrent"))
     }
 
+    /// astra-723: Preview Replace locked the field that had the keyboard, and nothing had it after that.
+    @Test func preparingAPreviewMovesTheKeyboardToCancelAndSaysSo() throws {
+        let preview = try body("func previewReplace()", in: "Sources/CedricApp/FindInFilesPanel.swift")
+        #expect(preview.contains("makeFirstResponder(cancelPreviewButton)"))
+        #expect(preview.contains("announcementRequested"))
+        let update = try body("func updateReplaceControls()", in: "Sources/CedricApp/FindInFilesPanel.swift")
+        #expect(update.contains("window?.makeFirstResponder(replaceField)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

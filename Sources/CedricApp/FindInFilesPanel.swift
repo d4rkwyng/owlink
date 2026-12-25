@@ -306,6 +306,7 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         previewButton.isHidden = previewing
         previewButton.isEnabled = idle && !queryField.stringValue.isEmpty && !replacing && templateRefusal() == nil
         replaceAllButton.isHidden = !previewing
+        let cancelHadKeyboard = window?.firstResponder === cancelPreviewButton
         // Also while the preview is being prepared: the fields are locked then, and this is the way out.
         cancelPreviewButton.isHidden = !previewing && planning == nil
         replaceAllButton.isEnabled = previewing && !capped && checkedCount > 0 && !replacing && templateRefusal() == nil
@@ -319,6 +320,8 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         for f in [queryField, replaceField, folderField, includeField, excludeField] { f.isEnabled = editable }
         for b in [regexBox, caseBox, gitIgnoreBox, findButton, chooser] { b?.isEnabled = editable }
         replaceBox.isEnabled = !replacing
+        // Cancel goes when the preview does: the keyboard returns to the replacement text.
+        if cancelHadKeyboard, cancelPreviewButton.isHidden, on, editable { window?.makeFirstResponder(replaceField) }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -398,6 +401,12 @@ final class FindInFilesPanel: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         planning = job
         status.stringValue = String(localized: "Preparing preview…")
         updateReplaceControls()
+        // The field that had the keyboard is locked now: Cancel gets it, and VoiceOver hears why (astra-723).
+        if let w = window {
+            w.makeFirstResponder(cancelPreviewButton)
+            NSAccessibility.post(element: w, notification: .announcementRequested,
+                                 userInfo: [.announcement: status.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         let me = WeakRef(self)
         let input = MainBox(value: (candidates, bufs))
         let planDelay = ReplaceInFiles.planDelayForChecks

@@ -93,12 +93,14 @@ public enum PDFTextExtraction {
     /// pages are finished of `total` to read, the cap applied). Cancelling
     /// the task stops between pages and returns `.cancelled`. Recognition
     /// blocks its thread, so call this from a background task.
+    /// `password`: what the person unlocked the file with in the viewer, if it asked for one.
     public static func extractRecognising(
         url: URL,
+        password: String? = nil,
         maxPages: Int = maxRecognisedPages,
         progress: @Sendable (Int, Int) -> Void = { _, _ in }
     ) async -> PDFTextOutcome {
-        await extractRecognising(url: url, maxPages: maxPages, perform: performVision, onCPUFallback: logCPUFallback, progress: progress)
+        await extractRecognising(url: url, password: password, maxPages: maxPages, perform: performVision, onCPUFallback: logCPUFallback, progress: progress)
     }
 
     static let log = Logger(subsystem: "CedricCore", category: "PDFTextExtraction")
@@ -122,6 +124,7 @@ public enum PDFTextExtraction {
     /// `perform` is the Vision seam; `onCPUFallback(pages)` is called once, after the scan, if any page needed the CPU.
     static func extractRecognising(
         url: URL,
+        password: String? = nil,
         maxPages: Int,
         perform: @escaping VisionPerform,
         onCPUFallback: (Int) -> Void,
@@ -129,7 +132,7 @@ public enum PDFTextExtraction {
         progress: @Sendable (Int, Int) -> Void
     ) async -> PDFTextOutcome {
         let count = FallbackCount()
-        let outcome = await extractRecognising(url: url, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.fellBack, readText: readText) }, progress: { done, total in
+        let outcome = await extractRecognising(url: url, password: password, maxPages: maxPages, recogniser: { try recognise($0, perform: perform, onFallback: count.fellBack, readText: readText) }, progress: { done, total in
             // Called before each page; pages run one at a time.
             count.nextPage()
             progress(done, total)
@@ -144,6 +147,7 @@ public enum PDFTextExtraction {
 
     static func extractRecognising(
         url: URL,
+        password: String? = nil,
         maxPages: Int,
         recogniser: @escaping PageRecogniser,
         progress: @Sendable (Int, Int) -> Void
@@ -155,6 +159,7 @@ public enum PDFTextExtraction {
         }
         if coordError != nil { data = try? Data(contentsOf: url, options: .mappedIfSafe) }
         let doc = data.flatMap { PDFDocument(data: $0) }
+        if let password, doc?.isLocked == true { _ = doc?.unlock(withPassword: password) }
         let first = classify(loaded: doc != nil, isLocked: doc?.isLocked ?? false, pageCount: doc?.pageCount ?? 0, string: doc?.string)
         guard first == .noTextLayer, let doc else { return first }
         return await recognise(doc, maxPages: maxPages, recogniser: recogniser, progress: progress)

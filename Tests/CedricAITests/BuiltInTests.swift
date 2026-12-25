@@ -348,6 +348,25 @@ func randomBlob(_ n: Int) -> Data {
         #expect(await dl.state(of: model) == .notDownloaded)
     }
 
+    /// astra-754: a symbolic link where the partial file goes was followed, and the file it leads to written over.
+    @Test(.offPool) func aLinkInPlaceOfThePartialIsNotFollowed() async throws {
+        let body = randomBlob(50_000)
+        let model = testModel(body: body)
+        BlobProtocol.serve(model.url.path, .init(data: body))
+        let dir = tempDir(), store = ModelStore(directory: dir)
+        try store.prepare()
+        let other = dir.appendingPathComponent("other.txt")
+        try Data("mine".utf8).write(to: other)
+        try FileManager.default.createSymbolicLink(at: store.partialURL(for: model), withDestinationURL: other)
+        let dl = downloader(dir)
+        try await dl.start(model)
+        #expect(await dl.waitUntilSettled(model) == .installed)
+        #expect(try Data(contentsOf: other) == Data("mine".utf8))
+        let mode = try FileManager.default.attributesOfItem(atPath: store.fileURL(for: model).path)
+        #expect(mode[.type] as? FileAttributeType == .typeRegular)
+        #expect((mode[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+
     @Test func checksumMismatchDeletesAndFails() async throws {
         let body = randomBlob(50_000)
         let model = testModel(body: body, sha: String(repeating: "0", count: 64))
