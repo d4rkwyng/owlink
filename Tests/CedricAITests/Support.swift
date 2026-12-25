@@ -157,7 +157,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     ///   is cancelled while the stub waits). So the client has decided at
     ///   that instant before the last chunk can race its decision.
     /// Any of those that doesn't come in time (30 s for the deadline loop,
-    /// 10 s for a touch or text; all far above a runner's stalls) fails the
+    /// 10 s for a touch or text; time the process stands still isn't counted) fails the
     /// load at once with `URLError(.resourceUnavailable)`. The stub never
     /// plays on out of step, so virtual time can't jump past a deadline
     /// the client hasn't seen, and a reader that doesn't start its deadline
@@ -332,12 +332,18 @@ final class StreamClock: @unchecked Sendable {
     /// is in (`StubServer.Response.heard`).
     func hear(_ text: String) { lock.withLock { _heard += text } }
 
-    /// Polls (real, monotonic time) until `cond` holds, the task is
-    /// cancelled, or `atMost` seconds pass; whether `cond` held.
+    /// Polls until `cond` holds, the task is cancelled, or `atMost` seconds
+    /// pass; whether `cond` held. A poll counts for 0.1 s at most: when the
+    /// whole process stands still, the client had no more time than this.
     func wait(atMost: TimeInterval, _ cond: (StreamClock) -> Bool) async -> Bool {
-        let end = ContinuousClock.now.advanced(by: .milliseconds(Int64(atMost * 1000)))
+        let limit = Duration.milliseconds(Int64(atMost * 1000)), most = Duration.milliseconds(100)
+        var waited = Duration.zero
+        var last = ContinuousClock.now
         while !cond(self) {
-            if Task.isCancelled || ContinuousClock.now > end { return false }
+            let now = ContinuousClock.now
+            waited += min(now - last, most)
+            last = now
+            if Task.isCancelled || waited > limit { return false }
             try? await Task.sleep(nanoseconds: 2_000_000)
         }
         return true

@@ -407,6 +407,20 @@ import CedricCore
             + [Data("data: [DONE]\n".utf8)]
     }
 
+    /// A runner that stands still (27 s in run 51728519257) stops the client and the stub alike: the stub's wait
+    /// for the client doesn't count it. Without a stall the wait still ends.
+    @Test func theStubsWaitDoesNotCountAStall() async {
+        let clock = StreamClock()
+        var polls = 0
+        let held = await clock.wait(atMost: 0.4) { _ in
+            polls += 1
+            if polls == 2 { usleep(900_000) }
+            return polls == 5
+        }
+        #expect(held)
+        #expect(await !clock.wait(atMost: 0.2) { _ in false })
+    }
+
     /// A slow model: the whole answer takes far longer than `timeout`, but
     /// a chunk keeps coming well inside the idle limit, so it all arrives.
     ///
