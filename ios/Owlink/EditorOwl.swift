@@ -43,6 +43,8 @@ final class EditorOwl {
     private var lastAICheck = Date.distantPast
     var onChange: (() -> Void)?
     /// For the "Check with Cedric" result when nothing was found.
+    /// A check the person asked for has an engine and is on its way.
+    var onLooking: (() -> Void)?
     var onNote: ((String) -> Void)?
     /// An automatic check on a server that was on under the old notice would
     /// send now: the editor shows the one-time re-consent prompt (once).
@@ -123,8 +125,8 @@ final class EditorOwl {
         if !hints.isEmpty { hints = []; current = 0; onChange?() }
     }
 
-    /// "Check with Cedric": the AI engine now, whatever the interval.
-    func askAI(_ snap: @escaping () -> Snapshot, quiet: Bool = false) {
+    /// "Check with Cedric": the AI engine now, whatever the interval. `snap`: nil once the editor has gone.
+    func askAI(_ snap: @escaping () -> Snapshot?, quiet: Bool = false) {
         aiTask?.cancel()
         aiTaskIsAutomatic = quiet
         // An automatic request carries its gate: asked again before its POST and before a retry.
@@ -137,8 +139,7 @@ final class EditorOwl {
         // the editor's gate above reads the SAVED server, which may no longer be the one this request's engine talks to.
         let consent: SendGate.Consent? = quiet ? SendGate.Consent { LocalAISettings.mayPostAutomatically(to: $0, in: defaults) } : nil
         aiTask = SendGate.$consent.withValue(consent) { SendGate.$current.withValue(gate) { BuiltInLoad.$intent.withValue(quiet ? .automatic : .userAsked) { Task { [weak self] in
-            guard !Task.isCancelled, let self else { return }
-            let s = snap()
+            guard !Task.isCancelled, let self, let s = snap() else { return }
             if quiet && s.autoReviewCapped { return }
             let window = Self.window(s, documentID: self.documentID, sent: true)
             guard HintPrompt.hasEnoughText(window.context.text) else {
@@ -171,6 +172,7 @@ final class EditorOwl {
                 provider = p
             }
             if quiet && AIStore.load(from: self.defaults) != settings { return }
+            if !quiet { self.onLooking?() }
             let found: [OwlHint]
             do { found = try await provider.checkedHints(for: window.context) } catch {
                 // Not "nothing to point out": nobody looked (astra-819). An automatic check stays silent.
@@ -185,7 +187,8 @@ final class EditorOwl {
             }
             // The answer is about the text the owl was sent. If the document was edited while it was away, a range in it
             // may now hold other text, so Fix it would edit the wrong place: drop it (astra-765; the Mac's acceptAI rule).
-            if snap().generation != s.generation {
+            guard let now = snap() else { return }
+            if now.generation != s.generation {
                 // Asked for: say why nothing showed. An automatic check stays silent.
                 if !quiet { self.onNote?(String(localized: "The text changed while Cedric was looking. Check again.")) }
                 return

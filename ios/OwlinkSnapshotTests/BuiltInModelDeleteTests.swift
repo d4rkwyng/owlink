@@ -30,6 +30,20 @@ final class BuiltInModelDeleteTests: XCTestCase {
         XCTFail(what)
     }
 
+    /// astra-755: a paused download could only be resumed; the part already here stayed.
+    func testAPausedDownloadCanBeDeleted() async throws {
+        let m = try XCTUnwrap(ModelCatalog.bundled()?.models.first)
+        let store = ModelStore(directory: folder)
+        let part = store.partialURL(for: m)
+        try FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 4096).write(to: part)
+        let models = ModelsModel(store: store, host: BuiltInModelHost(runtime: Runtime()))
+        await wait("paused") { if case .paused = models.states[m.id] { return true }; return false }
+        models.discard(m)
+        await wait("not downloaded") { models.states[m.id] == .notDownloaded }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: part.path))
+    }
+
     func testDeleteTakesTheModelOutOfMemoryAndSaysWhenItFailed() async throws {
         let m = try XCTUnwrap(ModelCatalog.bundled()?.models.first)
         let store = ModelStore(directory: folder)

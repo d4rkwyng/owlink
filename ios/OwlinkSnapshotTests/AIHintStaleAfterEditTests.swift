@@ -203,6 +203,37 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         func checkedHints(for context: OwlContext) async throws -> [OwlHint] { throw LocalAIError.http(500) }
     }
 
+    /// astra-680: with no engine, "Cedric is looking…" showed and then a note that there is none.
+    func testCedricIsOnlyLookingWithAnEngine() async {
+        for ready in [true, false] {
+            let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+            let text = Text(base())
+            let owl = owl(d)
+            let log = NoteLog(); owl.onNote = { _ in log.add("note") }; owl.onLooking = { log.add("looking") }
+            if ready { owl.providerOverride = { _ in FailingProvider() } } else {
+                LocalAISettings(enabled: true, backend: .builtIn, model: "no-such-model").save(to: d)
+            }
+            owl.askAI({ self.snapshot(text) })
+            await wait("a note", { log.all.contains("note") })
+            XCTAssertEqual(log.all, ready ? ["looking", "note"] : ["note"])
+            owl.cancel()
+        }
+    }
+
+    /// An answer that comes back when the editor has gone.
+    func testAnAnswerForAnEditorThatHasGoneIsDropped() async {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        let owl = owl(d), gate = Gate(), text = Text(base())
+        var here = true
+        owl.providerOverride = { _ in LateProvider(gate: gate, range: NSRange(location: 0, length: 3)) }
+        owl.askAI({ here ? self.snapshot(text) : nil })
+        await wait("the request started", { gate.started })
+        here = false
+        gate.open()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(owl.hints.isEmpty)
+    }
+
     /// FIX (astra-819): a server that failed was reported as "Cedric found nothing to point out."
     func testAFailedCheckSaysSo() async {
         for quiet in [false, true] {

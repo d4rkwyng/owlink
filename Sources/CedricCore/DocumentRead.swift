@@ -101,8 +101,10 @@ public enum DocumentRead {
     /// tab, and the next save wrote it). A guess among the 8-bit
     /// encodings stays the tab's own while the file is still 8-bit.
     /// `wasBinary`: the tab shows a file that looked binary.
+    /// `tries`: how often a file written between two reads is read again. `betweenReads`: tests only.
     public static func reread(_ url: URL, encoding: TextEncoding?, chosen: Bool, wasBinary: Bool = false,
-                              shareBytes: Bool = false) throws -> Reread {
+                              shareBytes: Bool = false, tries: Int = 3,
+                              betweenReads: (() -> Void)? = nil) throws -> Reread {
         guard let encoding else {
             let (d, stamp) = try read(url, encoding: nil, shareBytes: shareBytes)
             return Reread(decoded: d, stamp: stamp, formatChanged: false)
@@ -111,6 +113,19 @@ public enum DocumentRead {
         // how the text is read, not whether the file is still the kind of
         // file the tab shows.
         let (detected, stamp) = try read(url, encoding: nil, shareBytes: shareBytes)
+        /// The file in the tab's own encoding, if it is still the one looked at above. Nil: written meanwhile, and
+        /// nothing is known about the bytes it holds now (astra-735: they were shown in the old encoding).
+        func readAsTab(_ encoding: TextEncoding) throws -> DecodedText? {
+            betweenReads?()
+            let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
+            return s == stamp ? d : nil
+        }
+        /// Looks at the file anew; one that is still being written is left to the person (the disk-changed bar).
+        func again() throws -> Reread {
+            guard tries > 1 else { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
+            return try reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary, shareBytes: shareBytes,
+                              tries: tries - 1, betweenReads: betweenReads)
+        }
         let sameFamily = family(of: detected.encoding) == family(of: encoding)
         let kindChanged = detected.looksBinary != wasBinary
         if chosen {
@@ -124,14 +139,14 @@ public enum DocumentRead {
                 && !detected.encoding.bom.isEmpty && detected.encoding.base != encoding.base
             let changed = kindChanged || otherByteOrder || !(sameFamily || pickedOverUTF8)
             if changed { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
-            let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
-            return Reread(decoded: d, stamp: s, formatChanged: false)
+            guard let d = try readAsTab(encoding) else { return try again() }
+            return Reread(decoded: d, stamp: stamp, formatChanged: false)
         }
         let changed = !sameFamily || kindChanged
         if sameFamily, family(of: encoding) == .eightBit {
             // Still 8-bit: keep the tab's guess (the file's own text may
             // have changed what a guess would pick).
-            let (d, stamp) = try read(url, encoding: encoding, shareBytes: shareBytes)
+            guard let d = try readAsTab(encoding) else { return try again() }
             return Reread(decoded: d, stamp: stamp, formatChanged: kindChanged)
         }
         return Reread(decoded: detected, stamp: stamp, formatChanged: changed)

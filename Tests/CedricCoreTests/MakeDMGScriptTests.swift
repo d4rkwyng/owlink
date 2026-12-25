@@ -35,6 +35,9 @@ import Testing
         #expect(text.contains("Applications -> /Applications"), "\(text)")
         // astra-452: a failed rebuild deleted the good image first.
         #expect(text.contains("a failed rebuild leaves the image that was there"))
+        // hdiutil busy once on a loaded Mac failed the whole build, without its own words.
+        #expect(text.contains("a busy hdiutil is tried again"))
+        #expect(text.contains("hdiutil's error is shown"))
         let left = try FileManager.default.contentsOfDirectory(atPath: tmp.path)
         #expect(left.isEmpty, "temp folders left behind: \(left)")
     }

@@ -243,8 +243,9 @@ enum PlistExact {
                 guard let d = f.date(from: trimmed), f.string(from: d) == trimmed else { return nil }
                 return .date(d.timeIntervalSinceReferenceDate.bitPattern)
             case "integer":
-                if let v = Int64(trimmed), String(v) == trimmed { return .integer(trimmed) }
-                if let v = UInt64(trimmed), String(v) == trimmed { return .integer(trimmed) }
+                // `+8` and `008` are 8, as Foundation reads them: a binary file keeps the value, not its spelling.
+                if let v = Int64(trimmed) { return .integer(String(v)) }
+                if let v = UInt64(trimmed) { return .integer(String(v)) }
                 return nil
             case "real":
                 guard let v = Double(trimmed) else { return nil }

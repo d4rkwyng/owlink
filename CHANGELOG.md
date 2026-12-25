@@ -205,6 +205,10 @@ Merged since the last release; ships in the next update.
 - **Cedric's hints (iPhone and iPad):** A hint from an automatic check no longer opens over Ask Cedric. It waits behind the owl's badge.
 - **Text tools (iPhone and iPad):** The results of Explain Regex and Decode Selection follow your text size.
 - **Ask Cedric:** Emoji and line endings in a built-in model's answer show while it is still being written.
+- **Reload:** If another app writes the file while Owlink is reading it again, Owlink reads the new version from the start. Before, a file that changed encoding at that moment could show wrong characters.
+- **Property lists:** Owlink saves a binary property list that has an integer written as +8 or 008, or a CDATA string that holds a property list. Before, it refused.
+- **Built-in models (iPhone and iPad):** A paused download can be deleted, not only resumed.
+- **Check with Cedric (iPhone and iPad):** Without an AI engine, it says so at once, without "Cedric is looking…" first.
 
 ## [0.7.5] - 2026-12-23
 
