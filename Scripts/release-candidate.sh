@@ -90,7 +90,8 @@ cmd_source() {
     local src; src=$(sed -n 's/^ *public static let source = "\([^"]*\)".*/\1/p' Sources/CedricCore/Version.swift | head -1)
     [ "$src" = "$base" ] || fail "version $version needs Version.swift source \"$base\", but it is \"$src\" at $sha"
     local pbx=ios/Owlink.xcodeproj/project.pbxproj mv
-    mv=$(sed -n 's/^[[:space:]]*MARKETING_VERSION = "\{0,1\}\([^";]*\)"\{0,1\};.*/\1/p' "$pbx" | sort -u)
+    # Also a key for one SDK: "MARKETING_VERSION[sdk=iphoneos*]" = 1.2.3; (astra-640).
+    mv=$(sed -n 's/^[[:space:]]*"\{0,1\}MARKETING_VERSION\(\[[^]]*\]\)*"\{0,1\} = "\{0,1\}\([^";]*\)"\{0,1\};.*/\2/p' "$pbx" | sort -u)
     [ "$mv" = "$base" ] || fail "version $version needs every MARKETING_VERSION in $pbx to be \"$base\"; found: $(tr '\n' ' ' <<<"$mv")"
     "$HERE/Scripts/changelog-section.sh" "$base" "$ROOT/CHANGELOG.md" >/dev/null 2>&1 || fail "CHANGELOG.md has no '## [$base]' section with notes at $sha (rename [Unreleased] in the version-bump commit first)"
     git rev-parse -q --verify refs/remotes/origin/main >/dev/null || fail "no origin/main in this checkout (fetch full history)"

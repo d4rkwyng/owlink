@@ -109,7 +109,9 @@ for d in $DEVICES; do
     [ -n "$(device_type "$d")" ] || { echo "not a gate device: $d" >&2; exit 2; }
 done
 
-VERSION=$(sed -n 's/.*MARKETING_VERSION = "\{0,1\}\([0-9.]*\)"\{0,1\};/\1/p' "$PROJECT/project.pbxproj" | head -1)
+# Every MARKETING_VERSION, a key for one SDK too ("MARKETING_VERSION[sdk=iphoneos*]"): one version, or the label would lie.
+VERSION=$(sed -n 's/^[[:space:]]*"\{0,1\}MARKETING_VERSION\(\[[^]]*\]\)*"\{0,1\} = "\{0,1\}\([^";]*\)"\{0,1\};.*/\2/p' "$PROJECT/project.pbxproj" | sort -u)
+case "$VERSION" in ''|*$'\n'*) echo "GATE FAIL: the project needs one MARKETING_VERSION; found: $(tr '\n' ' ' <<<"$VERSION")" >&2; exit 2 ;; esac
 BUILD=$(sed -n 's/.*CURRENT_PROJECT_VERSION = \([0-9]*\);/\1/p' "$PROJECT/project.pbxproj" | head -1)
 SHA=$(git -C "$REPO" rev-parse --short HEAD)
 LABEL=$VERSION-$BUILD-$SHA

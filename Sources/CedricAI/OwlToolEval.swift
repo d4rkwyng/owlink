@@ -203,7 +203,12 @@ public enum OwlToolEval {
         }
         var pass = false
         if let name = OwlToolName(rawValue: call.name), c.expect.contains(name) {
-            let r = OwlTools.run(call, on: snap)
+            var r = OwlTools.run(call, on: snap)
+            // The check an Ask puts an edit through (OwlToolbox): one that breaks the file does not count (astra-481).
+            if r.proposal != nil {
+                var gate = OwlEditGate(script: JSCSyntaxChecker())
+                r = gate.screen(r, in: snap)
+            }
             // describe_image needs the app's renderer: choosing it is the test.
             // propose_edit must be usable as asked: find occurs once, at the line asked about.
             pass = r.ok || name == .describeImage

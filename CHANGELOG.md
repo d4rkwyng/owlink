@@ -223,6 +223,7 @@ Merged since the last release; ships in the next update.
 - **GitHub links:** Copy GitHub Link and Open on GitHub use the branch’s name on GitHub, not its local name.
 - **Spelling (Mac):** Fix Typos and Cedric’s typo check are much faster in long documents.
 - **Spelling (Mac):** Check Document Now finds the next misspelling anywhere in a long document, not only in the first 500,000 characters.
+- **Safety copies (iPhone and iPad):** Owlink’s cleanup at launch no longer removes a safety copy that is being written at that moment.
 
 ## [0.7.5] - 2026-12-23
 

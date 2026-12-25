@@ -63,7 +63,10 @@ import Testing
         try fm.removeItem(at: store.recordURL(id: c.id))
         try Data("orphan record".utf8).write(to: store.recordURL(id: "orphan"))
         #expect(store.all().isEmpty)
+        // opus-29: just written, so its record may be on the way (the launch prune runs beside a first save).
         store.prune()
+        #expect(fm.fileExists(atPath: store.dataURL(id: c.id).path))
+        store.prune(now: Date().addingTimeInterval(2 * 3600))
         #expect(!fm.fileExists(atPath: store.dataURL(id: c.id).path))
         #expect(!fm.fileExists(atPath: store.recordURL(id: "orphan").path))
     }
