@@ -356,6 +356,13 @@ struct MacAppWiringTests {
         #expect(update.contains("window?.makeFirstResponder(replaceField)"))
     }
 
+    /// astra-215: Undo Reload gave the text back but left the tab a binary property list, which it could not be saved as.
+    @Test func undoOfAReloadBringsBackWhetherItIsABinaryPlist() throws {
+        let doc = "Sources/CedricApp/EditorDocument.swift"
+        #expect(try body("func restore(_ f: DocumentFormat)", in: doc).contains("isBinaryPlist = f.isBinaryPlist"))
+        #expect(try body("var format: DocumentFormat", in: doc).contains("isBinaryPlist: isBinaryPlist"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

@@ -96,6 +96,19 @@ import Testing
         #expect(defaults.object(forKey: DailyWordDefaults.targetKey) == nil)
     }
 
+    /// astra-333: a clock or time zone set back to a day already written in overwrote that day's words.
+    @Test func goingBackToAnEarlierDayFindsItsWords() {
+        var log = DailyWordLog(ledger: DailyWordLedger(words: DailyWords(day: "2026-11-21", words: 50), counts: ["a": 100]))
+        let same = log.roll(to: "2026-11-21", stored: { _ in 7 })
+        #expect(!same, "the same day keeps its count")
+        #expect(log.wordsToday == 50)
+        let back = log.roll(to: "2026-11-20", stored: { $0 == "2026-11-20" ? 400 : 0 })
+        #expect(back)
+        let noted = log.note(key: "a", words: 103, on: "2026-11-20")
+        #expect(noted)
+        #expect(log.wordsToday == 403)
+    }
+
     @Test func netDeltaNeverGoesBelowZero() {
         var ledger = DailyWordLedger(words: DailyWords(day: "2026-11-21", words: 0))
         // Opening a file records its words and adds nothing.

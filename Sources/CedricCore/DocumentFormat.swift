@@ -15,12 +15,17 @@ public struct DocumentFormat: Sendable, Equatable {
     public var lineEnding: LineEnding
     /// A mixed file's own breaks (nil: every break is `lineEnding`).
     public var lineBreaks: LineBreaks?
+    /// The text is the XML of a binary property list. Undo of a reload brings back text that was not one, which could
+    /// then be saved nowhere (astra-215).
+    public var isBinaryPlist: Bool
 
-    public init(encoding: TextEncoding, encodingGuessed: Bool = false, lineEnding: LineEnding, lineBreaks: LineBreaks? = nil) {
+    public init(encoding: TextEncoding, encodingGuessed: Bool = false, lineEnding: LineEnding, lineBreaks: LineBreaks? = nil,
+                isBinaryPlist: Bool = false) {
         self.encoding = encoding
         self.encodingGuessed = encodingGuessed
         self.lineEnding = lineEnding
         self.lineBreaks = lineBreaks
+        self.isBinaryPlist = isBinaryPlist
     }
 
     /// The bytes a save writes for `text` (LF-only, as a tab holds it):

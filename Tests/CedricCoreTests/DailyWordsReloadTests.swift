@@ -38,7 +38,7 @@ import CedricCore
         #expect(!noted)
         #expect(log.wordsToday == 10)
 
-        let rolled = log.roll(to: tomorrow)
+        let rolled = log.roll(to: tomorrow, stored: { _ in 0 })
         #expect(rolled)
         #expect(log.wordsToday == 0)
         let credited = log.rebaseOriginal(key: "a", original: 5000, on: tomorrow)
