@@ -56,6 +56,8 @@ final class SaveErrorBanner: UIView {
 
     var message: String? { label.text }
 
+    /// Label `action:` at the call. Swift 5 mode gives an unlabeled trailing closure to `secondAction`,
+    /// whose button is hidden: Save as UTF-8 did nothing from 0.7.0 on.
     func show(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil,
               secondActionTitle: String? = nil, secondAction: (() -> Void)? = nil) {
         label.text = text

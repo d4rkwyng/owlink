@@ -185,6 +185,10 @@ Merged since the last release; ships in the next update.
 - **Folder sidebar (Mac):** When you change only the case of a file's name in Finder and then rename it in the sidebar, its open tab follows. Saving no longer makes a second file with the old name.
 - **Fix Typos (iPhone and iPad):** Ignore All now lasts as long as the document is open, not only until the card closes.
 - **Log (Mac):** A problem with restoring unsaved text is no longer logged with the file's name and path. The window still shows them.
+- **Save as UTF-8 (iPhone and iPad):** The button works again when some characters can't be saved in the file's encoding. Before, it did nothing.
+- **A save that failed (iPhone and iPad):** The strip and the "isn’t saved" question now have **Try Again**.
+- **Opening a file (Mac):** A file that is already open shows its tab when you open it through a link to it, or with other capitals in its name. Before, it opened a second tab, and each could save over the other.
+- **Folders you allowed (iPhone and iPad):** A folder that wasn't available when Owlink started, as on a drive, is used again once it is back. Before, that took a restart.
 
 ## [0.7.5] - 2026-12-23
 

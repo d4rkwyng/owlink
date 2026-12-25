@@ -251,16 +251,39 @@ final class PreviewFolderGrants {
         (defaults.array(forKey: Self.key) as? [Data]) ?? []
     }
 
+    /// Bookmarks that led nowhere when last tried (a drive or a Files provider away), and when that was:
+    /// tried again after `retryAfter`, not only at the next launch (astra-224).
+    private var unresolved: [Data] = []
+    private var lastTry: TimeInterval = 0
+    /// Resolving can be slow for a folder that is away, so not at every question.
+    static let retryAfter: TimeInterval = 10
+    /// Seconds that only go forward (tests: their own).
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
     private func loadIfNeeded() {
-        guard !loaded else { return }
-        loaded = true
-        let saved = savedBookmarks
+        if !loaded {
+            loaded = true
+            load(only: nil)
+        } else if !unresolved.isEmpty, uptime() - lastTry >= Self.retryAfter {
+            load(only: Set(unresolved))
+        }
+    }
+
+    /// Opens the kept bookmarks, or only those in `only`; the others stay as they are.
+    private func load(only: Set<Data>?) {
+        lastTry = uptime()
+        unresolved = []
         var kept: [Data] = []
         var changed = false
-        for data in saved {
+        for data in savedBookmarks {
+            if let only, !only.contains(data) {
+                kept.append(data)
+                continue
+            }
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else {
                 kept.append(data)
+                unresolved.append(data)
                 continue
             }
             let count = grants.stored.count

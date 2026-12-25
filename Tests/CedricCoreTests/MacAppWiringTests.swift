@@ -309,6 +309,14 @@ struct MacAppWiringTests {
         #expect(note.contains("recoveryProblems.append(text)"), "GUARD: the window still says it")
     }
 
+    /// astra-191, in the app: opening looks for the same file by another name before it makes a tab.
+    @Test func openingLooksForTheSameFileByAnotherName() throws {
+        let open = try body("func open(_ url: URL, asText: Bool = false, background: Bool = false,", in: "Sources/CedricApp/AppDelegate.swift")
+        let same = try #require(open.range(of: "SameFile.index(of: std"))
+        let read = try #require(open.range(of: "if let pending = backgroundOpens[std]"))
+        #expect(same.lowerBound < read.lowerBound)
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

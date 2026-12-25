@@ -155,6 +155,39 @@ final class PreviewRichTests: XCTestCase {
         XCTAssertNotNil(reloaded.root(for: folders[PreviewFolderGrants.maxKept]))
     }
 
+    /// astra-224: a granted folder that was away when Owlink started (a drive, a Files provider) stayed
+    /// without its grant until the next launch.
+    func testAGrantThatWasAwayIsTriedAgain() throws {
+        let fm = FileManager.default
+        let suite = "cedric-tests-grants-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let away = fm.temporaryDirectory.appendingPathComponent("grant-away-\(UUID().uuidString)", isDirectory: true)
+        let here = fm.temporaryDirectory.appendingPathComponent("grant-here-\(UUID().uuidString)", isDirectory: true)
+        for f in [away, here] {
+            try fm.createDirectory(at: f, withIntermediateDirectories: true)
+            temps.append(f)
+        }
+        let first = PreviewFolderGrants(defaults: defaults)
+        XCTAssertTrue(first.add(away))
+        XCTAssertTrue(first.add(here))
+        try fm.removeItem(at: away)
+
+        let grants = PreviewFolderGrants(defaults: defaults)
+        var now: TimeInterval = 1000
+        grants.uptime = { now }
+        XCTAssertNotNil(grants.root(for: here))
+        XCTAssertNil(grants.root(for: away), "it is away")
+        try fm.createDirectory(at: away, withIntermediateDirectories: true)
+        now += PreviewFolderGrants.retryAfter - 1
+        XCTAssertNil(grants.root(for: away), "not tried at every question")
+        now += 1
+        XCTAssertNotNil(grants.root(for: away), "tried again once it is back")
+        XCTAssertNotNil(grants.root(for: here))
+        XCTAssertEqual(grants.keptForTests.open.count, 2)
+        XCTAssertEqual((defaults.array(forKey: "previewFolderGrants") as? [Data])?.count, 2, "no bookmark lost or doubled")
+    }
+
     /// Sol round 4, should-fix 2: a grant whose alias now leads elsewhere
     /// than when it was granted is let go from the kept URLs and from the
     /// recorded grants together, whichever of its two paths is forgotten.
