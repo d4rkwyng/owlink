@@ -166,7 +166,7 @@ public struct PreviewWindowRegistry: Sendable {
     }
 
     /// The preview windows `event` affects and what each should do. A
-    /// window gone only blanks previews of documents no other editor
+    /// window gone only blanks previews of documents no editor
     /// window still has open (`documents`, after the window's removal).
     public func actions(for event: EditorEvent, documents: OpenDocumentRegistry) -> [String: Action] {
         switch event {
@@ -174,9 +174,11 @@ public struct PreviewWindowRegistry: Sendable {
             // Still open in an editor (reopened elsewhere meanwhile): keep.
             guard !documents.contains(path: path) else { return [:] }
             return Dictionary(uniqueKeysWithValues: previewWindows(forPath: path).map { ($0, .close) })
-        case .editorWindowGone(let window):
+        case .editorWindowGone:
             var out: [String: Action] = [:]
-            for (id, t) in targets where t.editorWindow == window && !documents.contains(path: t.documentPath) {
+            // Not only the previews opened from `window`: another editor window may have had the document since
+            // (astra-148).
+            for (id, t) in targets where !documents.contains(path: t.documentPath) {
                 out[id] = .blank
             }
             return out

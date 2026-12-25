@@ -24,7 +24,9 @@ final class ToolResultViewController: UIViewController {
         text.translatesAutoresizingMaskIntoConstraints = false
         text.isEditable = false
         text.isSelectable = true
-        text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        text.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        text.adjustsFontForContentSizeCategory = true
+        text.accessibilityIdentifier = "tools.result.text"
         text.text = body
         view.addSubview(text)
         NSLayoutConstraint.activate([

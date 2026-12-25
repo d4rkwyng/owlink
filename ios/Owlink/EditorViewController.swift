@@ -2276,7 +2276,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // A check you asked for opens his bubble, once per hint.
         if let v = owl.visible, v.hint.source != "rules", v.hint.id != autoOpenedHint {
             autoOpenedHint = v.hint.id
-            bubbleOpen = true
+            // Nobody asked for an automatic check's: over an open Ask Cedric it waits behind his badge, as on
+            // the Mac (astra-767).
+            if !(owl.aiTaskIsAutomatic && askIsOpen) { bubbleOpen = true }
         }
         updateOwlBadge()
         guard bubbleOpen, let shown = owl.visible, AppSettings.owlHints || shown.hint.source != "rules" else {
@@ -3662,6 +3664,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // Find field or Ask Cedric's field taking the typing they'd change
         // the document behind it: off until the text has the keyboard again.
         if Self.documentMutationActions.contains(action) && otherTextInputHasFocus { return false }
+        // The preview alone is on screen (Focus Preview, or a phone's preview): they would change text nobody
+        // can see (astra-133).
+        if Self.documentMutationActions.contains(action) && textView.isHidden { return false }
         if Self.markdownActions.contains(action) { return markdownEditable }
         if action == #selector(commentSelection(_:)) { return lineEditable && document.language.language.commentSyntax != nil }
         if Self.lineActions.contains(action) { return lineEditable }

@@ -38,7 +38,8 @@ final class EditorOwl {
     private var dismissed = Set<String>()
     private var task: Task<Void, Never>?
     private var aiTask: Task<Void, Never>?
-    private var aiTaskIsAutomatic = false
+    /// The AI check under way, or the last one, was an automatic one.
+    private(set) var aiTaskIsAutomatic = false
     private var lastAICheck = Date.distantPast
     var onChange: (() -> Void)?
     /// For the "Check with Cedric" result when nothing was found.
