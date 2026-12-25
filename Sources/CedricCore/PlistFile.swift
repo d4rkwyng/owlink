@@ -74,6 +74,9 @@ public enum PlistFile {
         // edit from é (U+00E9) to e + U+0301 would count as no change and
         // the file would keep the old bytes.
         if let original, original.text.utf8.elementsEqual(text.utf8) { return original.data }
+        if isNoPlist(text) {
+            throw Failure(message: String(localized: "The file is a binary property list, and this text isn’t a property list, so nothing was written and the file is unchanged. To keep the text, save it in another file with Save As."))
+        }
         // Foundation's parser stops at </plist> and ignores whatever follows,
         // so typed-in junk would be dropped on save without a word.
         guard text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("</plist>") else {
@@ -205,6 +208,20 @@ public enum PlistFile {
     public static func guardSave(to url: URL, tabIsBinaryPlist: Bool) throws {
         guard !tabIsBinaryPlist, hasMagic(url) else { return }
         throw Failure(message: String(localized: "“\(url.lastPathComponent)” is a binary property list; Owlink won’t overwrite it as text. Nothing was written."))
+    }
+
+    /// Whether a save of `text` to `url` writes a binary plist: a binary-plist tab does, but for text that is no
+    /// property list at all, saved to another file than the tab's own. Undo of a reload brings such text back when
+    /// another app turned the file into a binary plist, and it could then be saved nowhere (astra-215). Over the
+    /// tab's own file it stays refused, and `guardSave` keeps it off any other binary plist.
+    public static func savesAsBinary(tabIsBinaryPlist: Bool, text: String, to url: URL, tabFile: URL?) -> Bool {
+        guard tabIsBinaryPlist else { return false }
+        guard let tabFile, isNoPlist(text) else { return true }
+        return url.resolvingSymlinksInPath().path == tabFile.resolvingSymlinksInPath().path
+    }
+
+    private static func isNoPlist(_ text: String) -> Bool {
+        (text as NSString).range(of: "<plist", options: .literal).location == NSNotFound
     }
 
     /// Whether a restored tab saves as a binary plist. The format comes from

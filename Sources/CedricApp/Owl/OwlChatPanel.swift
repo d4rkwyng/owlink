@@ -706,7 +706,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let all = NSMutableAttributedString()
         let h = OwlChatStore.shared.history(id)
         if h.isEmpty {
-            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric starts with what the chip above says, and can look up other lines, listed below as ‘Looked at lines…’. Nothing leaves this Mac or your network.") + "\n",
+            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric starts with what the chip above says. If the model can use tools, Cedric can also look up other lines, listed below as ‘Looked at lines…’. Nothing leaves this Mac or your network.") + "\n",
                                           attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         for (index, entry) in h.enumerated() {

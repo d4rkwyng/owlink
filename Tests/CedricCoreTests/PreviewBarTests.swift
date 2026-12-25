@@ -38,6 +38,13 @@ import Testing
         #expect(PreviewZoom.canStep(PreviewZoom.max, in: false))
     }
 
+    /// astra-327: every button of the Markdown bar fits in the narrowest window, with the bar's 4 points at the edge.
+    @Test func theNarrowestWindowHoldsEveryButton() {
+        let bar = Double(PreviewBarItem.items(for: .markdown, certificate: false).count) * 22 + 10 * 2
+        #expect(PreviewBarItem.leastWindowWidth(button: 22, gap: 2) >= bar + 4)
+        #expect(PreviewBarItem.leastWindowWidth(button: 22, gap: 2) < 300)
+    }
+
     @Test func zoomPercentLabel() {
         #expect(PreviewZoom.percent(1) == "100%")
         #expect(PreviewZoom.percent(1.25) == "125%")

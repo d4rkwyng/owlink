@@ -442,6 +442,11 @@ struct SettingsView: View {
                 // The part already here can be gigabytes (astra-755).
                 Button(String(localized: "Delete Download"), role: .destructive) { models.discard(m) }
             }
+        case .failed where models.leftAPart(m):
+            Menu(String(localized: "Failed")) {
+                if download != .none { Button(String(localized: "Try Again")) { models.requestDownload(m) }.disabled(download == .disabled) }
+                Button(String(localized: "Delete Download"), role: .destructive) { models.discard(m) }
+            }
         case .notDownloaded, .failed:
             // No Download button for a model that can never load here.
             if download != .none { Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(download == .disabled) }
@@ -634,7 +639,9 @@ final class ModelsModel: ObservableObject {
 
     func pause(_ m: BuiltInModel) { Task { await downloader.pause(m) } }
 
-    /// Gives up a paused download: the part already here goes.
+    func leftAPart(_ m: BuiltInModel) -> Bool { store.failedWithPart(states[m.id] ?? .notDownloaded, m) }
+
+    /// Gives up a paused or failed download: the part already here goes.
     func discard(_ m: BuiltInModel) { Task { await downloader.cancel(m) } }
 
     func delete(_ m: BuiltInModel) {

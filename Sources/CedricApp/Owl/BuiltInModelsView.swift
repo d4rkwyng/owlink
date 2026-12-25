@@ -237,6 +237,10 @@ final class BuiltInModelsView: NSStackView {
             status.textColor = .systemGreen
         case .failed(let e):
             showTitle(action, String(localized: "Download"), String(localized: "Download \(modelName)"))
+            if downloads.store.failedWithPart(state, model) {
+                showTitle(secondary, String(localized: "Delete Partial Download"), String(localized: "Delete the partial download of \(modelName)"))
+                secondary.isHidden = false
+            }
             line = e.message
             status.textColor = .systemRed
         }

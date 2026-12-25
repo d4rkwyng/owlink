@@ -45,6 +45,18 @@ import Testing
         #expect(c.language == .python)
     }
 
+    /// astra-731: every save copied the whole text, though the extension decided.
+    @Test func aSaveReadsTheTextOnlyWithoutAnExtension() {
+        var reads = 0
+        func text() -> String { reads += 1; return "#!/usr/bin/env python3\nprint(1)" }
+        var c = LanguageChoice()
+        c.saved(fileName: "notes.md", content: text())
+        #expect(reads == 0 && c.language == .markdown)
+        var auto = LanguageChoice()
+        auto.saved(fileName: "script", content: text())
+        #expect(reads == 1 && auto.language == .python)
+    }
+
     @Test func savedWithoutExtensionKeepsTheGuess() {
         var c = LanguageChoice()
         c.textChanged("#!/usr/bin/env python3\nprint(1)", isUntitled: true)

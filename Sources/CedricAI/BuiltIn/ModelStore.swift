@@ -112,6 +112,13 @@ public struct ModelStore: Sendable {
         return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
+    /// A download that failed and left the part already here, which can be gigabytes: Settings offers to delete it, as
+    /// for a paused one (astra-232).
+    public func failedWithPart(_ state: ModelDownloadState, _ model: BuiltInModel) -> Bool {
+        guard case .failed = state else { return false }
+        return partialBytes(model) > 0
+    }
+
     public func installed(in catalog: ModelCatalog) -> [BuiltInModel] { catalog.models.filter(isInstalled) }
 
     /// Removes the model, its verification marker, its load-check stamp, and any partial download.

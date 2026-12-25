@@ -351,7 +351,7 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             Self.openFile(url)
             return
         case .heading(let h):
-            let tab = window?.windowController as? EditorWindowController
+            let tab = Self.tab(of: window)
             close()
             tab?.jump(to: h)
             return
@@ -428,9 +428,14 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         }
     }
 
+    /// The document `window` shows: its tab, or for a detached preview the tab it belongs to (astra-429).
+    private static func tab(of window: NSWindow?) -> EditorWindowController? {
+        window?.windowController as? EditorWindowController ?? (window?.windowController as? PreviewWindowController)?.tab
+    }
+
     private func headingRows(_ q: String) -> [Row] {
         if headings == nil {
-            let tab = parent?.windowController as? EditorWindowController
+            let tab = Self.tab(of: parent)
             headings = tab.map { $0.doc.language == .markdown ? MarkdownOutline.headings(in: $0.textView.string, limit: 5_000) : [] } ?? []
         }
         let hs = headings ?? []

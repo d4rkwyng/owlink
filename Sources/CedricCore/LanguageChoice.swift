@@ -65,15 +65,16 @@ public struct LanguageChoice: Equatable, Sendable {
     }
 
     /// Saved to (or renamed as) `fileName`. A manual choice stands; else the
-    /// extension decides, and the content once if it has none.
+    /// extension decides, and the content once if it has none: only then is
+    /// `content` asked for (a copy of the whole text at every save, astra-731).
     @discardableResult
-    public mutating func saved(fileName: String, content: String) -> Bool {
+    public mutating func saved(fileName: String, content: @autoclosure () -> String) -> Bool {
         guard source != .manual else { return false }
         let old = language
         if let l = LanguageDetector.language(forFileName: fileName) {
             language = l
         } else if source == .auto {
-            language = LanguageDetector.sniff(content)
+            language = LanguageDetector.sniff(content())
         }
         source = .file
         return language != old

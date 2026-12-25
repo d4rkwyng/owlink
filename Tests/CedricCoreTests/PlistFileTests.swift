@@ -279,6 +279,44 @@ import Testing
         #expect(PlistFile.regenerated(fromSaved: Data([1, 2, 3]), shown: text) == nil)
     }
 
+    /// astra-215: ⌘Z after a reload into a binary plist can bring back text that is no plist. It is refused over that
+    /// file, byte for byte unchanged, and saved as text in another one, but never over another binary plist.
+    @Test func textThatIsNoPlistIsSavedInAnotherFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("noplist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let own = dir.appendingPathComponent("a.plist"), link = dir.appendingPathComponent("link.plist")
+        let other = dir.appendingPathComponent("b.txt"), third = dir.appendingPathComponent("c.plist")
+        let bytes = try PropertyListSerialization.data(fromPropertyList: ["who": "beta"], format: .binary, options: 0)
+        try bytes.write(to: own)
+        try bytes.write(to: third)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: own)
+        let read = try #require(PlistFile.load(own))
+        let notes = "plain notes\n"
+        /// As EditorDocument.write does it; whether the tab is a binary plist after it.
+        func save(_ text: String, to url: URL) throws -> Bool {
+            let asPlist = PlistFile.savesAsBinary(tabIsBinaryPlist: true, text: text, to: url, tabFile: own)
+            try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: own, binaryBlocksSave: false, confirmedReplace: url != own,
+                                                  editingAllowed: false, tabIsBinaryPlist: asPlist)
+            try PlistFile.guardSave(to: url, tabIsBinaryPlist: asPlist)
+            let data = asPlist ? try PlistFile.binaryData(fromXMLText: text, original: (read.data, read.text)) : Data(text.utf8)
+            try DocumentWrite.write(data, to: url)
+            return asPlist
+        }
+        for url in [own, link] {
+            let e = #expect(throws: PlistFile.Failure.self) { _ = try save(notes, to: url) }
+            #expect(e?.message.contains("Save As") == true)
+        }
+        #expect(throws: PlistFile.Failure.self) { _ = try save(notes, to: third) }
+        #expect(try Data(contentsOf: own) == bytes && Data(contentsOf: third) == bytes)
+        #expect(try !save(notes, to: other), "the tab is a text file now")
+        #expect(try Data(contentsOf: other) == Data(notes.utf8))
+        // XML, whole or being edited, is still a binary plist's.
+        #expect(throws: PlistFile.Failure.self) { _ = try save("<plist><dict>", to: dir.appendingPathComponent("d.plist")) }
+        #expect(try save(read.text, to: dir.appendingPathComponent("e.plist")))
+        #expect(!PlistFile.savesAsBinary(tabIsBinaryPlist: false, text: notes, to: own, tabFile: own))
+    }
+
     @Test func sessionRemembersTheFormat() throws {
         var tab = SessionTab()
         tab.binaryPlist = true
