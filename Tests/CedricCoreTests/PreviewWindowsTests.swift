@@ -112,7 +112,19 @@ import Testing
         previews.register(previewWindow: "p2", target: other)
         _ = docs.register(path: other.documentPath, window: "editor-2")
         #expect(previews.actions(for: .editorWindowGone(window: "editor-1"), documents: docs) == ["p1": .blank])
-        #expect(previews.actions(for: .editorWindowGone(window: "editor-3"), documents: docs) == [:])
+        // p1's document isn't open anywhere, whichever window went; p2's still is.
+        #expect(previews.actions(for: .editorWindowGone(window: "editor-3"), documents: docs) == ["p1": .blank])
+    }
+
+    /// astra-148: the document was opened again in another window, and that one went away: its preview kept the text.
+    @Test func aPreviewGoesBlankWhenTheLastWindowWithItsDocumentGoes() {
+        var docs = OpenDocumentRegistry()
+        var previews = PreviewWindowRegistry()
+        previews.register(previewWindow: "p1", target: target)
+        _ = docs.register(path: target.documentPath, window: "editor-9")
+        #expect(previews.actions(for: .editorWindowGone(window: "editor-1"), documents: docs) == [:])
+        docs.removeAll(window: "editor-9")
+        #expect(previews.actions(for: .editorWindowGone(window: "editor-9"), documents: docs) == ["p1": .blank])
     }
 
     @Test func scrollFollowSkipsTinyMoves() {

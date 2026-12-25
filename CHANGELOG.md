@@ -200,6 +200,11 @@ Merged since the last release; ships in the next update.
 - **Unsaved text (iPhone and iPad):** When Owlink opens with unsaved text whose file is gone, you can now choose Later. **Copy Text** keeps Owlink's copy if the clipboard didn't take the text.
 - **Cedric's checks (iPhone and iPad):** An automatic check stops when you leave Owlink or the document grows past the limit for automatic checks, and an answer that arrives after you changed the AI settings is dropped.
 - **Built-in models (iPhone and iPad):** Delete also takes the model out of memory at once, and Settings says so if the file couldn't be deleted.
+- **Preview (iPhone and iPad):** Keyboard commands that change the text, such as Delete Line, are off while only the preview shows.
+- **Preview windows (iPad):** A preview window goes blank when the last window with its document closes. Before, it could keep showing the text if the document had been opened again in another window.
+- **Cedric's hints (iPhone and iPad):** A hint from an automatic check no longer opens over Ask Cedric. It waits behind the owl's badge.
+- **Text tools (iPhone and iPad):** The results of Explain Regex and Decode Selection follow your text size.
+- **Ask Cedric:** Emoji and line endings in a built-in model's answer show while it is still being written.
 
 ## [0.7.5] - 2026-12-23
 

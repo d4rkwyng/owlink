@@ -1030,7 +1030,9 @@ final class SettingsAndCloseTests: XCTestCase {
         }
 
         // The preview (a web view) doesn't count: edits, preview, Go to
-        // Line and zoom all stay on with it shown and focused.
+        // Line and zoom all stay on with it shown beside the text and
+        // focused. (Alone, it hides the text, and edits are off:
+        // HiddenTextCommandTests.)
         let preserved = [#selector(EditorViewController.togglePreview), #selector(EditorViewController.toggleFocusPreview),
                          #selector(EditorViewController.goToLine), #selector(EditorViewController.biggerFont),
                          #selector(EditorViewController.smallerFont), #selector(EditorViewController.actualSizeFont)]
@@ -1040,7 +1042,11 @@ final class SettingsAndCloseTests: XCTestCase {
             }
         }
         checkPreserved("with the text focused")
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.updateTraitsIfNeeded()
         editor.togglePreview()
+        window.layoutIfNeeded()
+        XCTAssertTrue(editor.sideBySide, "the text isn't beside the preview")
         let web = try XCTUnwrap(editor.preview?.web, "the preview has no web view")
         XCTAssertNotNil(web.window, "the preview's web view isn't in the window")
         // The web view hands first responder to a subview (its content

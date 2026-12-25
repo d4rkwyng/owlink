@@ -136,9 +136,12 @@ public struct EnvelopeStreamParser: Sendable {
     public mutating func add(_ piece: String) -> String {
         raw += piece
         let answer = Self.partialAnswer(raw)
-        guard answer.count > emitted else { return "" }
-        let new = String(answer.dropFirst(emitted))
-        emitted = answer.count
+        // Counted in scalars: a piece may only add to the last character (a line feed after a carriage return,
+        // the rest of a joined emoji), which leaves the number of characters as it was.
+        let scalars = answer.unicodeScalars
+        guard scalars.count > emitted else { return "" }
+        let new = String(scalars.dropFirst(emitted))
+        emitted = scalars.count
         return new
     }
 
@@ -160,12 +163,29 @@ public struct EnvelopeStreamParser: Sendable {
                 case "f": out.append("\u{0C}")
                 case "n": out.append("\n")
                 case "t": out.append("\t")
-                case "r": break
+                case "r": out.unicodeScalars.append("\r")
                 case "u":
                     var hex = ""
                     for _ in 0..<4 { if let h = it.next() { hex.append(h) } }
                     guard hex.count == 4 else { return out }
-                    if let v = UInt32(hex, radix: 16), let s = Unicode.Scalar(v) { out.unicodeScalars.append(s) }
+                    guard let v = UInt32(hex, radix: 16) else { continue }
+                    guard (0xD800...0xDBFF).contains(v) else {
+                        if let s = Unicode.Scalar(v) { out.unicodeScalars.append(s) }
+                        continue
+                    }
+                    // An emoji is two escapes: the second half may still be on its way.
+                    var next = it
+                    guard let slash = next.next() else { return out }
+                    guard slash == "\\" else { continue }
+                    guard let u = next.next() else { return out }
+                    guard u == "u" else { continue }
+                    var low = ""
+                    for _ in 0..<4 { if let h = next.next() { low.append(h) } }
+                    guard low.count == 4 else { return out }
+                    guard let l = UInt32(low, radix: 16), (0xDC00...0xDFFF).contains(l) else { continue }
+                    it = next
+                    let high = (v - 0xD800) << 10
+                    if let s = Unicode.Scalar(0x10000 + high + (l - 0xDC00)) { out.unicodeScalars.append(s) }
                 default: out.append(e)
                 }
                 continue

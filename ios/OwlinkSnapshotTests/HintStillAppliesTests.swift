@@ -117,6 +117,36 @@ final class HintStillAppliesTests: XCTestCase {
         XCTAssertTrue(wait { !owl.hints.isEmpty }, "checked once the word is done")
     }
 
+    private struct OneHint: OwlHintProvider {
+        var name: String { "local:test" }
+        func hints(for context: OwlContext) async -> [OwlHint] {
+            [OwlHint(id: "ai-one", kind: .fix, title: "Say it plainly", range: NSRange(location: 0, length: 3), replacement: "One", source: "local:test")]
+        }
+    }
+
+    /// FIX (astra-767): an automatic check's hint opened its bubble over an open Ask Cedric. One asked for still does.
+    func testAnAutomaticHintWaitsBehindTheBadgeWhileAskCedricIsOpen() throws {
+        for (quiet, asking) in [(true, true), (false, true), (true, false)] {
+            let name = "cedric-tests-owl-ask-\(UUID().uuidString)"
+            let d = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { d.removePersistentDomain(forName: name) }
+            LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: true).save(to: d)
+            LocalAISettings.recordServerConsent(in: d)
+            let text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 8)
+            let editor = editor(text, fileName: "note.txt")
+            editor.owl.defaults = d
+            editor.owl.providerOverride = { _ in OneHint() }
+            if asking {
+                editor.askCedric()
+                XCTAssertTrue(wait { editor.askIsOpen })
+            }
+            editor.owl.askAI({ self.snapshot(text, "note.txt", .plain) }, quiet: quiet)
+            XCTAssertTrue(wait { editor.owl.visible?.hint.id == "ai-one" }, "the hint is there")
+            XCTAssertEqual(editor.bubbleOpen, !(quiet && asking), "quiet \(quiet), asking \(asking)")
+            editor.owl.cancel()
+        }
+    }
+
     /// FIX (astra-728, astra-763): an edit under a composition.
     func testNoEditGoesInUnderACompositionAndTheEditorSaysItIsComposing() throws {
         let text = "let s = \u{201C}hello\n"

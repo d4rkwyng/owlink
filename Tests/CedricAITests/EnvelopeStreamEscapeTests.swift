@@ -24,11 +24,28 @@ import Testing
     }
 
     /// Newline, tab, quote, backslash, slash, and A stay on the old path.
-    /// Backslash-r is still dropped.
     @Test func envelopeStreamOtherEscapesUnchanged_GUARD() {
         let raw = #"{"answer":"A\n\t\"\\\/\r\A"}"#
-        let expected = "A" + "\n" + "\t" + "\"" + "\\" + "/" + "A"
+        let expected = "A" + "\n" + "\t" + "\"" + "\\" + "/" + "\r" + "A"
         #expect(EnvelopeStreamParser.partialAnswer(raw) == expected)
+    }
+
+    /// grok18-01: a carriage return, and an emoji written as two escapes, were missing until the answer ended. Every
+    /// split of the reply gives the finished parse's text, piece by piece.
+    @Test(arguments: [#"{"answer":"one\r\ntwo\rthree"}"#, #"{"answer":"a \ud83d\ude00 b"}"#, #"{"answer":"\ud83d\udc68\u200d\ud83d\udc69 end"}"#])
+    func everySplitStreamsTheFinishedAnswer(_ raw: String) {
+        guard case .answer(let parsed)? = EnvelopeStreamParser.parse(raw) else { Issue.record("expected an answer"); return }
+        for cut in 0...raw.count {
+            var parser = EnvelopeStreamParser()
+            var streamed = parser.add(String(raw.prefix(cut)))
+            streamed += parser.add(String(raw.dropFirst(cut)))
+            #expect(Array(streamed.unicodeScalars) == Array(parsed.unicodeScalars), "cut at \(cut)")
+        }
+        // One character at a time.
+        var parser = EnvelopeStreamParser()
+        var all = ""
+        for c in raw { all += parser.add(String(c)) }
+        #expect(Array(all.unicodeScalars) == Array(parsed.unicodeScalars))
     }
 
     /// The finished parse and the stream's final partial answer agree.
