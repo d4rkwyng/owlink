@@ -464,6 +464,8 @@ extension EditorViewController {
 
     /// iOS may end a suspended app: today's count is kept before that.
     @objc func resignedActive() {
+        // Nothing the person didn't ask for runs on while Owlink isn't in front, as on the Mac (astra-769).
+        owl.cancelAutomatic()
         commitDailyWords()
     }
 

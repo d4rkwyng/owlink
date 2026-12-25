@@ -556,9 +556,15 @@ final class ModelsModel: ObservableObject {
     let budget: DeviceMemoryBudget
     private let catalog: ModelCatalog?
     let recommendedID: String?
-    private let downloader = ModelDownloader()
+    private let store: ModelStore
+    private let downloader: ModelDownloader
+    private let host: BuiltInModelHost
 
-    init() {
+    /// `store`, `host`: tests pass their own.
+    init(store: ModelStore = ModelStore(), host: BuiltInModelHost = .shared) {
+        self.store = store
+        self.host = host
+        downloader = ModelDownloader(store: store)
         let catalog = ModelCatalog.bundled()
         self.catalog = catalog
         budget = DeviceMemoryBudget.coldLaunch
@@ -626,8 +632,14 @@ final class ModelsModel: ObservableObject {
 
     func delete(_ m: BuiltInModel) {
         Task {
-            try? await downloader.delete(m)
-            states[m.id] = .notDownloaded
+            // In memory: it goes too, as on the Mac, or its space and memory stay taken for minutes (astra-752).
+            if await host.loadedPath == store.fileURL(for: m) { await host.unload() }
+            do {
+                try await downloader.delete(m)
+                states[m.id] = .notDownloaded
+            } catch {
+                states[m.id] = .failed(.io(error.localizedDescription))
+            }
         }
     }
 }

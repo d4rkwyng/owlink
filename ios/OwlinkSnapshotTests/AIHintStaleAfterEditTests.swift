@@ -105,6 +105,84 @@ final class AIHintStaleAfterEditTests: XCTestCase {
         owl.cancel()
     }
 
+    /// astra-766: an answer from a model that is no longer the chosen one was shown.
+    func testAnAnswerAfterTheModelChangedIsDropped() async {
+        for quiet in [false, true] {
+            let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+            let text = Text(base())
+            let owl = owl(d)
+            let notes = NoteLog(); owl.onNote = { notes.add($0) }
+            let gate = Gate()
+            owl.providerOverride = { _ in LateProvider(gate: gate, range: NSRange(location: 0, length: (self.phrase as NSString).length)) }
+            owl.askAI({ self.snapshot(text) }, quiet: quiet)
+            await wait("the request started", { gate.started })
+            LocalAISettings(enabled: true, backend: .ollama, model: "other", automaticChecks: true).save(to: d)
+            gate.open()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertTrue(owl.hints.isEmpty, "quiet \(quiet)")
+            XCTAssertEqual(notes.all, quiet ? [] : ["Your AI settings changed while Cedric was looking. Check again."])
+            owl.cancel()
+        }
+    }
+
+    /// Says whether the task it ran in was cancelled.
+    private struct CancelWatch: OwlHintProvider {
+        let gate: Gate, cancelled: NoteLog
+        var name: String { "local:test" }
+        func hints(for context: OwlContext) async -> [OwlHint] {
+            gate.start()
+            while !gate.isOpen, !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+            if Task.isCancelled { cancelled.add("cancelled") }
+            return []
+        }
+    }
+
+    /// astra-769: an automatic request went on after the document grew past the auto-review cap.
+    func testAnAutomaticRequestStopsWhenTheDocumentGrowsPastTheCap() async {
+        for quiet in [true, false] {
+            let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+            let text = Text(base())
+            let owl = owl(d)
+            let gate = Gate(), log = NoteLog()
+            owl.providerOverride = { _ in CancelWatch(gate: gate, cancelled: log) }
+            owl.askAI({ self.snapshot(text) }, quiet: quiet)
+            await wait("the request started", { gate.started })
+            owl.schedule { var s = self.snapshot(text); s.autoReviewCapped = true; return s }
+            try? await Task.sleep(nanoseconds: 1_300_000_000)
+            XCTAssertEqual(log.all, quiet ? ["cancelled"] : [], "one the user asked for goes on")
+            gate.open()
+            owl.cancel()
+        }
+    }
+
+    /// astra-769: and after Owlink stopped being the app in front.
+    func testAnAutomaticRequestStopsWhenOwlinkIsNoLongerInFront() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("owl-front-\(UUID().uuidString).txt")
+        try Data(base().utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for quiet in [true, false] {
+            let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+            let doc = TextDocument(fileURL: url)
+            let opened = await doc.open()
+            XCTAssertTrue(opened)
+            let editor = EditorViewController(document: doc, readModeOnOpen: false)
+            editor.loadViewIfNeeded()
+            LocalAISettings(enabled: true, backend: .ollama, model: "m", automaticChecks: true).save(to: d)
+            LocalAISettings.recordServerConsent(in: d)
+            editor.owl.defaults = d
+            let text = Text(base()), gate = Gate(), log = NoteLog()
+            editor.owl.providerOverride = { _ in CancelWatch(gate: gate, cancelled: log) }
+            editor.owl.askAI({ self.snapshot(text) }, quiet: quiet)
+            await wait("the request started", { gate.started })
+            editor.resignedActive()
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            XCTAssertEqual(log.all, quiet ? ["cancelled"] : [], "one the user asked for goes on")
+            gate.open()
+            editor.owl.cancel()
+            _ = await doc.close()
+        }
+    }
+
     func testGuardAnAnswerForTheSameTextIsShown() async {
         let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
         let text = Text(base())

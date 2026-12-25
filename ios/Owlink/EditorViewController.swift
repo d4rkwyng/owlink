@@ -415,7 +415,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             switch r {
             case .restore(let rec): restoreRecovered(rec)
             case .offer(let rec): offerRecovered(rec)
-            case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec, offersLater: true) {}, self)
+            case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec) {}, self)
             }
         }
     }

@@ -582,8 +582,8 @@ extension EditorViewController {
         })
         a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in next() })
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
-            UIPasteboard.general.string = d.record.text
-            store.discard(d)
+            // Kept, and offered at the next launch, if the clipboard didn't take it.
+            if copyText(d.record.text) { store.discard(d) }
             next()
         })
         a.preferredAction = a.actions.last
@@ -629,8 +629,19 @@ extension EditorViewController {
         present(notFoundAlert(for: r, then: then), browser)
     }
 
-    /// `offersLater`: over the editor on that file, where the draft can also wait.
-    static func notFoundAlert(for r: RecoveryRecord, offersLater: Bool = false, then: @escaping () -> Void) -> UIAlertController {
+    /// Puts `text` on the clipboard; whether the clipboard took it. Asked by its change count, not by
+    /// reading the text back: iOS may refuse an app that reads the clipboard, or ask the person.
+    private static func copyText(_ text: String) -> Bool {
+        let before = UIPasteboard.general.changeCount
+        writeClipboard(text)
+        return text.isEmpty || (UIPasteboard.general.changeCount != before && UIPasteboard.general.hasStrings)
+    }
+
+    /// Tests: a clipboard that takes nothing.
+    static var writeClipboard: (String) -> Void = { UIPasteboard.general.string = $0 }
+
+    /// Later keeps the draft: it is offered again the next time.
+    static func notFoundAlert(for r: RecoveryRecord, then: @escaping () -> Void) -> UIAlertController {
         // A file is at the path but it is not the one the draft was made for: not a missing file.
         let elsewhere = FileManager.default.fileExists(atPath: r.documentPath)
         let a = UIAlertController(title: elsewhere ? String(localized: "Unsaved text from a file that was at this path")
@@ -643,10 +654,10 @@ extension EditorViewController {
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
             then()
         })
-        if offersLater { a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in then() }) }
+        a.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { _ in then() })
         a.addAction(UIAlertAction(title: String(localized: "Copy Text"), style: .default) { _ in
-            UIPasteboard.general.string = r.text
-            if !folderIsAway(r) { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
+            // The draft may be the only copy: it goes only once the clipboard has the text (astra-831).
+            if copyText(r.text), !folderIsAway(r) { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
             then()
         })
         return a

@@ -97,6 +97,8 @@ final class EditorOwl {
             } while self?.isComposing() == true
             guard let self else { return }
             let s = snap()
+            // Grown past the auto-review cap: a check already under way stops too (astra-769).
+            if s.autoReviewCapped { self.cancelAutomatic() }
             let window = Self.window(s, documentID: self.documentID)
             let found = self.rules.check(window.context, facts: s.facts)
             self.merge(found, window: window, generation: s.generation, source: "rules")
@@ -116,7 +118,7 @@ final class EditorOwl {
         largeMode.isOn = true
         task?.cancel()
         task = nil
-        if aiTaskIsAutomatic { aiTask?.cancel(); aiTask = nil; aiTaskIsAutomatic = false }
+        cancelAutomatic()
         if !hints.isEmpty { hints = []; current = 0; onChange?() }
     }
 
@@ -143,7 +145,8 @@ final class EditorOwl {
                 return
             }
             self.lastAICheck = Date()
-            var settings = AIStore.load(from: self.defaults)
+            let saved = AIStore.load(from: self.defaults)
+            var settings = saved
             if quiet && (!settings.isUsable || !settings.automaticChecks) { return }
             if !settings.isUsable {
                 // Asked for: use whatever is ready, as Ask Cedric does.
@@ -174,6 +177,11 @@ final class EditorOwl {
                 return
             }
             guard !Task.isCancelled else { return }
+            // Another engine, model or server was chosen while it was away: this answer isn't from it (astra-766).
+            if AIStore.load(from: self.defaults) != saved {
+                if !quiet { self.onNote?(String(localized: "Your AI settings changed while Cedric was looking. Check again.")) }
+                return
+            }
             // The answer is about the text the owl was sent. If the document was edited while it was away, a range in it
             // may now hold other text, so Fix it would edit the wrong place: drop it (astra-765; the Mac's acceptAI rule).
             if snap().generation != s.generation {
@@ -245,7 +253,12 @@ final class EditorOwl {
     /// Automatic checks were turned off (or the owl's hints were): an automatic AI request already
     /// under way is cancelled (a request the user asked for is not).
     func cancelAutomaticIfNotAllowed() {
-        guard aiTaskIsAutomatic, !Self.automaticAllowed(defaults: defaults) else { return }
+        if !Self.automaticAllowed(defaults: defaults) { cancelAutomatic() }
+    }
+
+    /// Stops an automatic AI request under way; one the user asked for goes on.
+    func cancelAutomatic() {
+        guard aiTaskIsAutomatic else { return }
         aiTask?.cancel()
         aiTask = nil
         aiTaskIsAutomatic = false
