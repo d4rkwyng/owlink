@@ -2,8 +2,9 @@ import Foundation
 
 /// The shapes in a 3MF file: meshes, repeated and nested parts with their
 /// placement, parts kept in other files of the package (as Bambu Studio and
-/// OrcaSlicer save them) and plain colors. Not read: textures, slices,
-/// lattices and slicers' own settings.
+/// OrcaSlicer save them), plain colors, and the filament color those two
+/// slicers give each part. Not read: textures, painted colors, slices,
+/// lattices and slicers' other settings.
 enum ThreeMFReader {
     static func read(_ data: Data, limits: ModelLimits, isCancelled: () -> Bool = { false }) throws -> ModelMesh {
         var z = OfficeLimits.standard
@@ -79,6 +80,9 @@ enum ThreeMFReader {
         var colors: [UInt32] = []
         var missing = 0
         var instances = 0
+        /// The root model's name, and the slicer's colors for its objects.
+        var main = ""
+        var slicer = SlicerColors()
 
         init(zip: ZipArchive, limits: ModelLimits, isCancelled: @escaping () -> Bool) {
             self.zip = zip
@@ -118,27 +122,37 @@ enum ThreeMFReader {
             return p
         }
 
+        /// A slicer's settings file; nil when there is none to use. Only
+        /// colors come from it, so a bad one never stops the model.
+        func setting(_ name: String) -> Data? {
+            guard let e = names[name], e.size <= SlicerColors.maxBytes else { return nil }
+            return try? zip.contents(of: e)
+        }
+
         func mesh() throws -> ModelMesh {
             let root = try rootName()
-            guard let main = try part(root) else { throw ModelError.damaged }
+            guard let model = try part(root) else { throw ModelError.damaged }
+            main = root
+            slicer = SlicerColors(objects: setting("metadata/model_settings.config"), project: setting("metadata/project_settings.config"))
             // No build section: every object that isn't a piece of another.
-            var items = main.items
+            var items = model.items
             if items.isEmpty {
-                let pieces = Set(main.objects.values.flatMap { $0.components.filter { $0.path == nil }.map(\.object) })
-                items = main.objects.keys.filter { !pieces.contains($0) }.sorted().map { Component(object: $0, path: nil, transform: Transform()) }
+                let pieces = Set(model.objects.values.flatMap { $0.components.filter { $0.path == nil }.map(\.object) })
+                items = model.objects.keys.filter { !pieces.contains($0) }.sorted().map { Component(object: $0, path: nil, transform: Transform()) }
             }
             for others in [false, true] where indices.isEmpty {
                 // Slicers keep modifier volumes as "other": shown only if there is nothing else.
                 instances = 0
                 missing = 0
-                for i in items { try add(i, in: root, under: Transform(), others: others, depth: 0) }
+                for i in items { try add(i, in: root, under: Transform(), filament: 0, others: others, depth: 0) }
             }
             let units = ["micron": "µm", "millimeter": "mm", "centimeter": "cm", "inch": "in", "foot": "ft", "meter": "m"]
             let groups = group()
-            return try ModelMesh(positions: positions, indices: indices, groups: groups, unit: units[main.unit] ?? "mm", missingTriangles: missing)
+            return try ModelMesh(positions: positions, indices: indices, groups: groups, unit: units[model.unit] ?? "mm", missingTriangles: missing)
         }
 
-        func add(_ c: Component, in part: String, under outer: Transform, others: Bool, depth: Int) throws {
+        /// `filament`: the slicer's color for the part this is in; 0: none.
+        func add(_ c: Component, in part: String, under outer: Transform, filament: UInt32, others: Bool, depth: Int) throws {
             instances += 1
             // Parts that contain each other, or doubling at every level.
             guard depth <= limits.maxComponentDepth, instances <= limits.maxInstances else { throw ModelError.tooLarge }
@@ -147,7 +161,12 @@ enum ThreeMFReader {
             guard let object = try self.part(name)?.objects[c.object] else { missing += 1; return }
             guard others || !object.isOther else { return }
             let m = c.transform.then(outer)
-            for inner in object.components { try add(inner, in: name, under: m, others: others, depth: depth + 1) }
+            // The slicer's settings number the build's objects, and the pieces of each.
+            let filament = depth == 0 && name == main ? slicer.color(of: c.object) : filament
+            for inner in object.components {
+                let own = depth == 0 && name == main ? slicer.color(of: inner.object, in: c.object) : nil
+                try add(inner, in: name, under: m, filament: own ?? filament, others: others, depth: depth + 1)
+            }
             missing += object.missing
             guard !object.indices.isEmpty else { return }
             guard (indices.count + object.indices.count) / 3 <= limits.maxTriangles else {
@@ -163,10 +182,11 @@ enum ThreeMFReader {
             }
             guard fits else { positions.removeLast(object.positions.count); missing += object.indices.count / 3; return }
             indices.append(contentsOf: object.indices.lazy.map { $0 + base })
+            let plain = object.color == 0 ? filament : object.color // the file's own color first
             if object.colors.isEmpty {
-                colors.append(contentsOf: repeatElement(object.color, count: object.indices.count / 3))
+                colors.append(contentsOf: repeatElement(plain, count: object.indices.count / 3))
             } else {
-                colors.append(contentsOf: object.colors.lazy.map { $0 == 0 ? object.color : $0 })
+                colors.append(contentsOf: object.colors.lazy.map { $0 == 0 ? plain : $0 })
             }
         }
 
@@ -198,6 +218,54 @@ enum ThreeMFReader {
                 return ModelMesh.Group(color: i == 0 ? nil : rgb, start: starts[i], count: sizes[i])
             }
         }
+    }
+
+    /// Which filament Bambu Studio and OrcaSlicer print each object, or each
+    /// piece of one, in (`model_settings.config`), and the filaments' colors
+    /// (`project_settings.config`). They keep both out of the 3MF model.
+    struct SlicerColors {
+        static let maxBytes = 4 << 20
+        private struct Piece: Hashable { var object: Int, part: Int? }
+        /// From 1; an object with none of its own uses the first.
+        private var filaments: [Piece: Int] = [:]
+        private var colors: [UInt32] = []
+
+        init() {}
+
+        init(objects: Data?, project: Data?) {
+            guard let objects, let project,
+                  let settings = try? JSONSerialization.jsonObject(with: project) as? [String: Any],
+                  let names = settings["filament_colour"] as? [Any], (try? SafeXML.screen(objects)) != nil else { return }
+            var found: [Piece: Int] = [:]
+            var object: Int?, part: Int?
+            let whole: Void? = try? XMLTags.each(objects) { tag in
+                if tag.isNamed("object") || tag.isNamed("part") {
+                    let isPart = tag.isNamed("part")
+                    var id: Int?
+                    if !tag.isEnd, !tag.isEmpty { tag.attributes { n, v in if tag.matches(n, "id") { id = tag.integer(v) } } }
+                    part = isPart ? id : nil
+                    if !isPart {
+                        object = id
+                        if let id { found[Piece(object: id, part: nil)] = 1 }
+                    }
+                } else if !tag.isEnd, tag.isNamed("metadata"), let object {
+                    var key = "", value: Int?
+                    tag.attributes { n, v in
+                        if tag.matches(n, "key") { key = tag.string(v) } else if tag.matches(n, "value") { value = tag.integer(v) }
+                    }
+                    // 0: as the object has it.
+                    if key == "extruder", let value, value > 0 { found[Piece(object: object, part: part)] = value }
+                }
+            }
+            guard whole != nil else { return }
+            filaments = found
+            colors = names.map { ($0 as? String).map(ThreeMFReader.color) ?? 0 }
+        }
+
+        /// 0: not known. With `object`, `id` is a piece of it: nil unless it has its own.
+        func color(of id: Int) -> UInt32 { filaments[Piece(object: id, part: nil)].map(color(filament:)) ?? 0 }
+        func color(of id: Int, in object: Int) -> UInt32? { filaments[Piece(object: object, part: id)].map(color(filament:)) }
+        private func color(filament n: Int) -> UInt32 { n <= colors.count ? colors[n - 1] : 0 }
     }
 
     /// One `.model` part.
