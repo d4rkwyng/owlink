@@ -12,6 +12,7 @@ Merged since the last release; ships in the next update.
 - **Editing (iPhone and iPad):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink's own tests.
 - **Scrolling (Mac):** Home and End no longer stop partway through a long file, as they sometimes did on macOS 27.
 - **Calendar preview (iPhone and iPad):** A calendar opens at this month when its page loads slowly too. It could open at the top.
+- **AI server:** More of the server’s address is kept in the Keychain, and Settings hides it.
 
 ## [0.7.7] - 2026-12-25
 

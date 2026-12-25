@@ -503,8 +503,8 @@ struct SettingsView: View {
     private func applyAddress() -> Bool {
         switch change({ ServerAddressDraft.commit(address, into: &$0) }) {
         case .applied:
-            // A typed password goes from the field once it is taken.
-            if ServerLogin(LocalAISettings.parseEndpoint(address))?.password != nil { address = ai.shownAddress }
+            // A typed password or token goes from the field once it is taken.
+            if ServerLogin(LocalAISettings.parseEndpoint(address))?.hasSecret == true { address = ai.shownAddress }
             return true
         case .rejected(let why): testResult = why; return false
         case .unchanged: return true

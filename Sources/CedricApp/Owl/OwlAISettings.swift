@@ -541,8 +541,8 @@ final class AISettingsSection: NSObject {
     private func adopt(_ next: LocalAISettings) {
         if next.backend != settings.backend || next.baseURL != settings.baseURL { report = nil }
         // Custom's own address is back: `refresh` leaves the field alone while it can be edited.
-        // A typed password goes from the field once it is taken.
-        if next.backend != settings.backend || ServerLogin(LocalAISettings.parseEndpoint(urlField.stringValue))?.password != nil {
+        // A typed password or token goes from the field once it is taken.
+        if next.backend != settings.backend || ServerLogin(LocalAISettings.parseEndpoint(urlField.stringValue))?.hasSecret == true {
             urlField.stringValue = next.shownAddress
         }
         settings = next

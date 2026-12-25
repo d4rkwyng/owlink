@@ -281,9 +281,17 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     private static func movingLogin(in defaults: UserDefaults, logins: any ServerLoginStore) -> LocalAISettings? {
         savingLock.withLock {
             // Read again: another thread may have saved since.
-            guard let s = stored(in: defaults) else { return nil }
-            if let url = s.serverAddress, let login = ServerLogin(url),
-               !logins.save(login, for: LocalEndpointPolicy.destinationKey(url)) { return s }
+            guard var s = stored(in: defaults) else { return nil }
+            if let url = s.serverAddress, var login = ServerLogin(url) {
+                let server = LocalEndpointPolicy.destinationKey(url)
+                // 0.7.7 stored the user and password, and left a query in the settings.
+                if login.user == nil, defaults.string(forKey: loginServerKey) == server {
+                    guard let kept = logins.login(for: server) else { s.loginUnread = true; return s }
+                    login = ServerLogin(user: kept.user, password: kept.password, query: login.query)
+                    s.serverAddress = login.added(to: url)
+                }
+                if !logins.save(login, for: server) { return s }
+            }
             s.save(to: defaults, logins: logins)
             return s
         }
@@ -308,7 +316,12 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
             let server = serverAddress.map(LocalEndpointPolicy.destinationKey)
             let before = defaults.string(forKey: Self.loginServerKey)
             var now: String?
-            if let server, let login = ServerLogin(serverAddress) {
+            if let server, var login = ServerLogin(serverAddress) {
+                // The user and password there couldn't be read before: they stay.
+                if loginUnread, server == before, login.user == nil, let kept = logins.login(for: server) {
+                    login.user = kept.user
+                    login.password = kept.password
+                }
                 if logins.login(for: server) != login { logins.save(login, for: server) }
                 now = server
             } else if loginUnread, server == before {
@@ -322,19 +335,19 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
 
     // MARK: The address in Settings
 
-    /// The address as Settings shows it: never with the password.
+    /// The address as Settings shows it: never with the password or a value in the query.
     public var shownAddress: String {
-        guard let login = ServerLogin(baseURL), login.password != nil else { return baseURL.absoluteString }
-        return ServerLogin(user: login.user, password: nil).added(to: baseURL).absoluteString
+        guard let login = ServerLogin(baseURL), login.hasSecret else { return baseURL.absoluteString }
+        return login.shown.added(to: baseURL).absoluteString
     }
 
     /// The address typed in Settings (`parseEndpoint`). The field doesn't show the password, so an address for the
-    /// same user on the same server, typed without one, keeps the one it has.
+    /// same user on the same server, typed without one, keeps the one it has. So does a query value left as "***".
     public func typedAddress(_ raw: String) -> URL? {
         guard let url = Self.parseEndpoint(raw) else { return nil }
-        guard let typed = ServerLogin(url), typed.password == nil, let has = ServerLogin(baseURL), has.user == typed.user,
-              LocalEndpointPolicy.destinationKey(url) == LocalEndpointPolicy.destinationKey(baseURL) else { return url }
-        return has.added(to: url)
+        guard let typed = ServerLogin(url), let has = ServerLogin(baseURL) else { return url }
+        let same = LocalEndpointPolicy.destinationKey(url) == LocalEndpointPolicy.destinationKey(baseURL)
+        return has.completing(typed, sameServer: same).added(to: url)
     }
 }
 

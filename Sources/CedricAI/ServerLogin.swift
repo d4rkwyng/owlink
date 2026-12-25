@@ -2,38 +2,74 @@ import Foundation
 import Security
 import CedricCore
 
-/// The sign-in part of a server address ("user:password@"), percent-encoded as the URL has it.
+/// The sign-in part of a server address ("user:password@", and a query such as "?token=…"), percent-encoded as the URL
+/// has it.
 public struct ServerLogin: Codable, Sendable, Equatable {
-    public var user: String
+    public var user: String?
     public var password: String?
+    /// The whole query: which of its values are secret can't be told.
+    public var query: String?
 
-    public init(user: String, password: String?) {
+    public init(user: String?, password: String?, query: String? = nil) {
         self.user = user
         self.password = password
+        self.query = query
     }
 
     /// The sign-in in `url`; nil when it has none.
     public init?(_ url: URL?) {
-        guard let url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              c.percentEncodedUser != nil || c.percentEncodedPassword != nil else { return nil }
-        user = c.percentEncodedUser ?? ""
+        guard let url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         password = c.percentEncodedPassword
+        user = c.percentEncodedUser ?? password.map { _ in "" }
+        query = c.percentEncodedQuery.flatMap { $0.isEmpty ? nil : $0 }
+        if user == nil, query == nil { return nil }
     }
+
+    /// Whether it has a part that Settings doesn't show.
+    public var hasSecret: Bool { password != nil || query != nil }
 
     /// `url` with this sign-in.
-    public func added(to url: URL) -> URL { Self.set(user, password, in: url) }
-
-    /// `url` without any sign-in.
-    public static func removed(from url: URL) -> URL {
-        ServerLogin(url) == nil ? url : set(nil, nil, in: url)
-    }
-
-    private static func set(_ user: String?, _ password: String?, in url: URL) -> URL {
+    public func added(to url: URL) -> URL {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         c.percentEncodedPassword = nil
         c.percentEncodedUser = user
         if let password { c.percentEncodedPassword = password }
+        c.percentEncodedQuery = query
         return c.url ?? url
+    }
+
+    /// `url` without any sign-in.
+    public static func removed(from url: URL) -> URL {
+        ServerLogin(url) == nil ? url : ServerLogin(user: nil, password: nil).added(to: url)
+    }
+
+    // MARK: As Settings shows it
+
+    private static let mask = "***"
+
+    private static func masked(_ part: Substring) -> String {
+        guard let eq = part.firstIndex(of: "=") else { return mask }
+        return part[...eq] + mask
+    }
+
+    /// Without the password, and with "***" for each value in the query.
+    public var shown: ServerLogin {
+        ServerLogin(user: user, password: nil,
+                    query: query.map { $0.split(separator: "&", omittingEmptySubsequences: false).map(Self.masked).joined(separator: "&") })
+    }
+
+    /// A sign-in typed over the shown one: what still reads as shown is this one's, and nothing is taken from it for
+    /// another server (`sameServer`).
+    public func completing(_ typed: ServerLogin, sameServer: Bool) -> ServerLogin {
+        var out = typed
+        if sameServer, typed.password == nil, typed.user != nil, typed.user == user { out.password = password }
+        var mine = sameServer ? (query ?? "").split(separator: "&", omittingEmptySubsequences: false) : []
+        let parts = typed.query?.split(separator: "&", omittingEmptySubsequences: false).compactMap { part -> Substring? in
+            guard Self.masked(part) == part else { return part }
+            return mine.firstIndex { Self.masked($0) == part }.map { mine.remove(at: $0) }
+        }
+        out.query = parts.flatMap { $0.isEmpty ? nil : $0.joined(separator: "&") }
+        return out
     }
 }
 
