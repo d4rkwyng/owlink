@@ -24,12 +24,16 @@ struct QuickOpenView: View {
     var body: some View {
         NavigationStack {
             List {
-                switch QuickOpen.parse(query, filesMode: looking || root != nil) {
+                switch QuickOpen.parseWithoutMenu(query, canListFiles: looking || root != nil) {
                 case .commands:
                     Text(String(localized: "Menu commands are on the Mac. Type # to search this document’s headings."))
                         .foregroundStyle(.secondary)
                 case .headings(let q):
                     headingRows(q)
+                    if root == nil && !looking {
+                        Text(String(localized: "Only this document’s headings are listed: Owlink can’t list a folder for this file. Open the folder from the preview to find files."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 case .files(let q):
                     fileRows(q)
                 }
@@ -74,10 +78,7 @@ struct QuickOpenView: View {
     }
 
     @ViewBuilder private func fileRows(_ q: String) -> some View {
-        if root == nil && !looking {
-            Text(String(localized: "Owlink can’t list a folder for this file. Open the folder from the preview, or type # to search headings."))
-                .foregroundStyle(.secondary)
-        } else if (looking || indexing) && match == nil {
+        if (looking || indexing) && match == nil {
             HStack {
                 ProgressView()
                 Text(String(localized: "Reading the folder…"))

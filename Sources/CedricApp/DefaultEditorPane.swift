@@ -110,6 +110,7 @@ final class DefaultEditorPane: NSObject {
             switch await model.setOwlink(on, for: type) {
             case .done: return on ? String(localized: "Owlink now opens \(type.name) files.") : String(localized: "\(type.name) files open in their earlier app again.")
             case .noPreviousApp: return String(localized: "Owlink doesn't know which app opened \(type.name) files before. Choose one in Finder: Get Info › Open with › Change All.")
+            case .partlyRestored(let why): return String(localized: "Some \(type.name) files still open in Owlink, because macOS didn't change them: \(why) To try again, tick the box and untick it.")
             case .failed(let why): return String(localized: "macOS didn't change it: \(why)")
             }
         }

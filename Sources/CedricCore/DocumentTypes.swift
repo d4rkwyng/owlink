@@ -209,6 +209,9 @@ public final class DefaultEditorModel {
         /// Unticked, but there is no earlier app to give the type back to.
         case noPreviousApp
         case failed(String)
+        /// Unticked, but macOS kept Owlink for some of the type's files. Their earlier apps are still
+        /// remembered, so ticking and unticking the box asks again (astra-156).
+        case partlyRestored(String)
     }
 
     /// The user ticked (`on`) or unticked a type's box. Ticking makes Owlink
@@ -239,14 +242,20 @@ public final class DefaultEditorModel {
             return .failed(error.localizedDescription)
         }
         var prev = previous
+        var refused: String?
         for c in type.settingsTypes {
             if c != type.primaryType, let p = prev[c], FileManager.default.fileExists(atPath: p) {
-                try? await service.setDefaultApp(URL(fileURLWithPath: p), forContentType: c)
+                do {
+                    try await service.setDefaultApp(URL(fileURLWithPath: p), forContentType: c)
+                } catch {
+                    refused = refused ?? error.localizedDescription
+                    continue
+                }
             }
             prev[c] = nil
         }
         previous = prev
-        return .done
+        return refused.map { .partlyRestored($0) } ?? .done
     }
 
     /// "Use Owlink for all text files": every listed type, including the

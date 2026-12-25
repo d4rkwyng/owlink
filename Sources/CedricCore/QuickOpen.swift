@@ -49,6 +49,14 @@ public enum QuickOpen {
         return filesMode ? .files(raw) : .commands(raw)
     }
 
+    /// As `parse`, where there are no menu commands to list (iPhone and iPad): with no folder to list files
+    /// from, plain text searches the document's headings, the only list there is (astra-430).
+    public static func parseWithoutMenu(_ raw: String, canListFiles: Bool) -> Query {
+        let q = parse(raw, filesMode: canListFiles)
+        guard !canListFiles, case .commands = q, raw.first(where: { !$0.isWhitespace }) != ">" else { return q }
+        return .headings(String(raw.drop { $0.isWhitespace }))
+    }
+
     /// The headings to show for `query`, as indices into `headings`: all
     /// of them in document order for an empty query, else the fuzzy
     /// matches, best first (document order on a tie).

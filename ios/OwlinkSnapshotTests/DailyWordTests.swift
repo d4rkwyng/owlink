@@ -227,6 +227,26 @@ final class DailyWordTests: XCTestCase {
         XCTAssertEqual(counter.wordsToday, 10)
     }
 
+    /// astra-334: "today" stayed in the time zone Owlink was started in.
+    func testTodayFollowsAChangeOfTimeZone() throws {
+        let was = NSTimeZone.default
+        defer { NSTimeZone.default = was }
+        let suite = "daily-tests-\(UUID().uuidString)"
+        suites.append(suite)
+        // Noon UTC: 14 hours ahead it is already the next day, 11 behind it is not.
+        clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z"))
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "Pacific/Pago_Pago"))
+        let counter = DailyWordCounter(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)), now: { self.clock })
+        counter.rebaseline(key: "a", words: 0)
+        counter.note(key: "a", words: 5)
+        XCTAssertEqual(counter.wordsToday, 5)
+        counter.roll()
+        XCTAssertEqual(counter.wordsToday, 5, "the same day")
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "Pacific/Kiritimati"))
+        counter.roll()
+        XCTAssertEqual(counter.wordsToday, 0, "a new day there")
+    }
+
     func testExplicitRollAtLocalMidnightAndGetterIsPure() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
