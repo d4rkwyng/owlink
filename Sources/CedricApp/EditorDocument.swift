@@ -344,8 +344,8 @@ final class EditorDocument {
 
     /// The bytes a save writes for `text`: its encoding and line ending, or
     /// a binary plist (an invalid one throws, so nothing is written).
-    func dataToSave(_ text: String) throws -> Data {
-        if isBinaryPlist { return try PlistFile.binaryData(fromXMLText: text, original: plistOriginal) }
+    func dataToSave(_ text: String, asBinaryPlist: Bool) throws -> Data {
+        if asBinaryPlist { return try PlistFile.binaryData(fromXMLText: text, original: plistOriginal) }
         guard let data = encoded(text) else {
             throw NSError(domain: "Cedric", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 String(localized: "Some characters can’t be saved as \(encoding.displayName). Choose UTF-8 from the encoding menu in the status bar and save again.")])
@@ -361,18 +361,19 @@ final class EditorDocument {
     /// `expecting`: the stamp ⌘S checked the file against, and `seen` the
     /// file exactly as that check saw it (DocumentWrite).
     func write(_ text: String, to url: URL, expecting: DiskStamp? = nil, seen: DiskStamp.Exact? = nil, confirmedReplace: Bool = false) throws {
+        let asPlist = PlistFile.savesAsBinary(tabIsBinaryPlist: isBinaryPlist, text: text, to: url, tabFile: fileURL)
         // Backstop for every save path: the text of a tab holding a binary file is not its content,
         // whether the tab knows it (`saveBlockedAsBinary`) or the file on disk shows it.
         do {
             try BinaryHeldPolicy.checkBeforeWrite(to: url, tabFile: fileURL, binaryBlocksSave: saveBlockedAsBinary,
                                                   confirmedReplace: confirmedReplace, editingAllowed: binaryEditingAllowed,
-                                                  tabIsBinaryPlist: isBinaryPlist)
+                                                  tabIsBinaryPlist: asPlist)
         } catch {
             FileHandle.standardError.write(Data("save: refused to write the text of a binary file over \(url.lastPathComponent)\n".utf8))
             throw error
         }
-        try PlistFile.guardSave(to: url, tabIsBinaryPlist: isBinaryPlist)
-        let data = try dataToSave(text)
+        try PlistFile.guardSave(to: url, tabIsBinaryPlist: asPlist)
+        let data = try dataToSave(text, asBinaryPlist: asPlist)
         // Through a symbolic link: replace its target (keeping the link and
         // the target's permissions), not the link itself; never a read-only
         // file (FileWriteAccess: permissions, locked, read-only volume).
@@ -384,7 +385,8 @@ final class EditorDocument {
             stamp = try DocumentWrite.write(data, to: url, expecting: expecting, seen: seen)
         }
         fileURL = url
-        if isBinaryPlist { plistOriginal = (data, text) }
+        isBinaryPlist = asPlist
+        plistOriginal = asPlist ? (data, text) : nil
         noteDisk(stamp)
         lastSavedStamp = stamp
         failedSaveStamp = nil

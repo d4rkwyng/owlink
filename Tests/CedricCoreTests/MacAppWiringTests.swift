@@ -400,6 +400,15 @@ struct MacAppWiringTests {
         #expect(try source("ios/Owlink/SettingsView.swift").contains("case .failed where models.leftAPart(m):"))
     }
 
+    /// astra-215: both ways to save elsewhere ask `PlistFile.savesAsBinary`, and the tab then is what was written.
+    @Test func savingElsewhereDecidesWhetherItIsABinaryPlist() throws {
+        let write = try body("func write(_ text: String, to url: URL", in: "Sources/CedricApp/EditorDocument.swift")
+        #expect(write.contains("let asPlist = PlistFile.savesAsBinary(") && write.contains("tabIsBinaryPlist: asPlist)")
+                && write.contains("isBinaryPlist = asPlist"))
+        let copy = try body("func saveCopy()", in: "Sources/CedricApp/EditorWindowController.swift")
+        #expect(copy.contains("let asPlist = PlistFile.savesAsBinary(") && copy.contains("asBinaryPlist: asPlist)"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

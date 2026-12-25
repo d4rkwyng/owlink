@@ -1995,8 +1995,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         panel.directoryURL = doc.fileURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try PlistFile.guardSave(to: url, tabIsBinaryPlist: doc.isBinaryPlist)
-            let data = try doc.dataToSave(textView.string)
+            let text = textView.string
+            let asPlist = PlistFile.savesAsBinary(tabIsBinaryPlist: doc.isBinaryPlist, text: text, to: url, tabFile: doc.fileURL)
+            try PlistFile.guardSave(to: url, tabIsBinaryPlist: asPlist)
+            let data = try doc.dataToSave(text, asBinaryPlist: asPlist)
             try DocumentWrite.write(data, to: url)
         } catch {
             showSaveError(error, saving: url, offer: .saveCopy)

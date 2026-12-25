@@ -14,6 +14,7 @@ Merged since the last release; ships in the next update.
 - **Preview (Mac):** The detached preview’s window can no longer get so narrow that the Back button is cut off.
 - **Saving (Mac):** Saving a large file copies its text one time less.
 - **Ask Cedric (Mac):** The first line of the panel says that looking up other lines depends on the model.
+- **Undo Reload (Mac):** If another app turned a file into a binary property list, the plain text that Undo brings back can be saved in another file with Save As.
 
 ## [0.7.6] - 2026-12-25
 
