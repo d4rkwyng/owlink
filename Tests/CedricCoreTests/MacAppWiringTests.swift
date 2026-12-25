@@ -363,6 +363,14 @@ struct MacAppWiringTests {
         #expect(try body("var format: DocumentFormat", in: doc).contains("isBinaryPlist: isBinaryPlist"))
     }
 
+    /// The spell checker gets a piece of the document, and Check Document Now looks at all of it (`SpellScan`).
+    @Test func theSpellCheckerIsAskedAboutAPieceOfTheText() throws {
+        let file = "Sources/CedricApp/Spelling.swift"
+        #expect(try body("static func misspellings(in ns: NSString", in: file).contains("SpellScan.misspellings(in: ns, scope: s)"))
+        let next = try body("func selectNext()", in: file)
+        #expect(next.contains("SpellScan.next(in: ns") && !next.contains("500_000"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

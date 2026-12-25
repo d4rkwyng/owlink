@@ -187,6 +187,22 @@ import Testing
         #expect(s.advance()?.word == "wrod")
     }
 
+    /// astra-412: every word found looked through all the words found before it.
+    @Test func manyTyposAreAddedQuickly() {
+        let n = 60_000
+        var s = SpellStepper(anchor: 0, chunks: [])
+        let items = (0..<n).map { SpellStepItem(range: NSRange(location: $0 * 5, length: 4), word: "tpyo") }
+        let start = ContinuousClock.now
+        s.add(items)
+        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(s.pending == items)
+        // Found again, and out of order: once each, in order.
+        s.add([items[n - 1], items[0], items[7]])
+        #expect(s.pending.count == n)
+        s.add([SpellStepItem(range: NSRange(location: 11, length: 2), word: "xx")])
+        #expect(s.pending[3].word == "xx")
+    }
+
     @Test func emptyAndNoTypos() {
         var s = SpellStepper(text: "" as NSString, caret: 0)
         #expect(s.isFinished)

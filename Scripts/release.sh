@@ -179,7 +179,8 @@ if [ $APPCAST = 1 ]; then
     if [ -n "${CEDRIC_SPARKLE_BIN:-}" ]; then
         SPARKLE_SIGN_UPDATE="$CEDRIC_SPARKLE_BIN/sign_update"
     else
-        SPARKLE_SIGN_UPDATE=$(find .build/artifacts -maxdepth 5 -type f -path '*Sparkle*/bin/sign_update' 2>/dev/null | head -1)
+        # Nothing built yet: no such folder, which is said below.
+        SPARKLE_SIGN_UPDATE=$(find .build/artifacts -maxdepth 5 -type f -path '*Sparkle*/bin/sign_update' 2>/dev/null | head -1 || true)
     fi
     [ -n "$SPARKLE_SIGN_UPDATE" ] && [ -x "$SPARKLE_SIGN_UPDATE" ] \
         || fail "--appcast: no Sparkle sign_update (set CEDRIC_SPARKLE_BIN to the bin folder of Sparkle 2.10.1)"

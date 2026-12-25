@@ -221,6 +221,8 @@ Merged since the last release; ships in the next update.
 - **Undo Reload (Mac):** If a reload turned the file into a binary property list, Undo gives back text that you can save again.
 - **Daily words:** If your clock or time zone goes back to a day you already wrote in, that day keeps its words.
 - **GitHub links:** Copy GitHub Link and Open on GitHub use the branch’s name on GitHub, not its local name.
+- **Spelling (Mac):** Fix Typos and Cedric’s typo check are much faster in long documents.
+- **Spelling (Mac):** Check Document Now finds the next misspelling anywhere in a long document, not only in the first 500,000 characters.
 
 ## [0.7.5] - 2026-12-23
 
