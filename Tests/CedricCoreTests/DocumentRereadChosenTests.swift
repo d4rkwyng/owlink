@@ -25,6 +25,40 @@ import Testing
         #expect(r.formatChanged, "picked encoding, file now binary: the bar, not a silent reload")
     }
 
+    /// FIX (astra-735): the file is looked at, then read in the tab's encoding. Written in between, its new bytes were
+    /// shown in the old encoding as a clean tab, which the next save would have written.
+    @Test(arguments: [true, false]) func aFileWrittenBetweenTheTwoReadsIsLookedAtAgain(_ chosen: Bool) throws {
+        let old = Array("caf".utf8) + [0xE9, 0x0A]
+        let url = try temp(old)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = "caf\u{E9} \u{65E5}\u{672C}\n"
+        var writes = 0
+        let r = try DocumentRead.reread(url, encoding: .latin1, chosen: chosen, betweenReads: {
+            writes += 1
+            if writes == 1 { try? Data(utf16LE(now)).write(to: url) }
+        })
+        #expect(r.decoded.text == now)
+        #expect(r.formatChanged, "another kind of file: the person is asked")
+        // Still 8-bit: the new text, in the tab's encoding, with the stamp of the file it came from.
+        try Data(old).write(to: url)
+        writes = 0
+        let same = try DocumentRead.reread(url, encoding: .latin1, chosen: chosen, betweenReads: {
+            writes += 1
+            if writes == 1 { try? Data([0xE8, 0x0A]).write(to: url) }
+        })
+        #expect(same.decoded.text == "\u{E8}\n")
+        #expect(!same.formatChanged)
+        #expect(same.stamp == (try DocumentRead.read(url).1))
+        // Never still: the person is asked, and it ends.
+        writes = 0
+        let busy = try DocumentRead.reread(url, encoding: .latin1, chosen: chosen, betweenReads: {
+            writes += 1
+            try? Data([0xE8, UInt8(0x30 + writes), 0x0A]).write(to: url)
+        })
+        #expect(busy.formatChanged)
+        #expect(writes == 3)
+    }
+
     /// FIX: the reverse. A binary file the user let through is now plain text.
     @Test func chosenBinaryTabAsksWhenFileBecomesText() throws {
         let url = try temp(Array("plain text\n".utf8))

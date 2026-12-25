@@ -40,6 +40,19 @@ fail() { echo "make-dmg.sh: $*" >&2; exit 1; }
 warn() { echo "make-dmg.sh: WARNING: $*" >&2; }
 with_alarm() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 
+# hdiutil, up to three times: on a loaded Mac a step fails now and then
+# with "Resource busy". What it says is shown when it fails (not with
+# -quiet, which hides its errors too).
+hdi() {
+    local n said
+    for n in 1 2 3; do
+        said=$(hdiutil "$@" 2>&1) && return 0
+        warn "hdiutil $1 failed (try $n of 3): $said"
+        [ $n = 3 ] || sleep 2
+    done
+    return 1
+}
+
 VOLNAME=Owlink
 LAYOUT=1
 MODE=make
@@ -88,7 +101,7 @@ check() {
     # volume ("Permission denied").
     mnt=$(mktemp -d /tmp/owlink-dmg-mnt.XXXXXX)
     TMPS+=("$mnt")
-    hdiutil attach -quiet -readonly -nobrowse -noautoopen -noverify -mountpoint "$mnt" "$dmg" 2>/dev/null \
+    hdi attach -readonly -nobrowse -noautoopen -noverify -mountpoint "$mnt" "$dmg" \
         || fail "$dmg does not mount"
     MOUNTS+=("$mnt")
     entries=$(cd "$mnt" && ls -A)
@@ -160,13 +173,13 @@ make_dmg() { # APP OUT
     ditto "$app" "$stage/root/$name"
     ln -s /Applications "$stage/root/Applications"
     rw="$stage/rw.dmg"
-    hdiutil create -quiet -volname "$VOLNAME" -srcfolder "$stage/root" -fs HFS+ -format UDRW -ov "$rw"
+    hdi create -volname "$VOLNAME" -srcfolder "$stage/root" -fs HFS+ -format UDRW -ov "$rw"
     if [ $LAYOUT = 1 ]; then
         if [ -e "/Volumes/$VOLNAME" ]; then
             warn "/Volumes/$VOLNAME is already mounted: window layout skipped"
         else
             mnt="/Volumes/$VOLNAME"
-            hdiutil attach -quiet -readwrite -noverify -noautoopen "$rw" || fail "can't mount $rw read-write"
+            hdi attach -readwrite -noverify -noautoopen "$rw" || fail "can't mount $rw read-write"
             MOUNTS+=("$mnt")
             if layout "$mnt" "$name"; then
                 sync
@@ -180,7 +193,7 @@ make_dmg() { # APP OUT
         fi
     fi
     rm -f "$out"
-    hdiutil convert -quiet "$rw" -format UDZO -imagekey zlib-level=9 -o "$out"
+    hdi convert "$rw" -format UDZO -imagekey zlib-level=9 -ov -o "$out"
     echo "made $out ($(stat -f '%z' "$out") bytes)"
 }
 
@@ -236,6 +249,21 @@ selftest() {
     "$0" --volname "$VOLNAME" --no-layout "$other" "$dmg" >/dev/null || fail "self-test: a rebuild over an image failed"
     check "$dmg" "$other"
     [ "$(ls -A "$t/out")" = "$(basename "$dmg")" ] || fail "self-test: files left beside the image: $(ls -A "$t/out")"
+    # hdiutil says "Resource busy" now and then on a loaded Mac: each step is tried again.
+    mkdir "$t/busy"
+    printf '#!/bin/bash\nif [ "$1" != detach ] && [ ! -e "%s/busy/$1" ]; then touch "%s/busy/$1"; echo "hdiutil: $1 failed - Resource busy" >&2; exit 1; fi\nexec /usr/bin/hdiutil "$@"\n' "$t" "$t" > "$t/bin/hdiutil"
+    PATH="$t/bin:$PATH" "$0" --volname "$VOLNAME" --no-layout "$app" "$dmg" >/dev/null 2>"$t/busy/said" \
+        || fail "self-test: a step that was busy once was not tried again: $(cat "$t/busy/said")"
+    [ "$(cd "$t/busy" && echo attach convert create)" = "$(cd "$t/busy" && ls | grep -v said | tr '\n' ' ' | sed 's/ $//')" ] \
+        || fail "self-test: not every step was busy once"
+    grep -q "Resource busy" "$t/busy/said" || fail "self-test: hdiutil's own words were not shown"
+    check "$dmg" "$app"
+    echo "self-test: a busy hdiutil is tried again"
+    # The real one's words, too.
+    echo "not an image" > "$t/bad.dmg"
+    if "$0" --check "$t/bad.dmg" "$app" >/dev/null 2>"$t/busy/said"; then fail "self-test: --check accepted a file that is no image"; fi
+    grep -q "hdiutil: attach failed" "$t/busy/said" || fail "self-test: hdiutil's error was not shown: $(cat "$t/busy/said")"
+    echo "self-test: hdiutil's error is shown"
     echo "make-dmg.sh self-test: OK"
 }
 

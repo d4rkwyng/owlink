@@ -354,6 +354,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         owl.onChange = { [weak self] in self?.showHint() }
         owl.onNote = { [weak self] note in self?.toast(note) }
+        // Said once there is an engine to ask: with none, the note says that instead (astra-680).
+        owl.onLooking = { [weak self] in self?.toast(String(localized: "Cedric is looking…")) }
         owl.onReconsentNeeded = { [weak self] in self?.presentReconsent() }
         lastLineNumbersSetting = AppSettings.lineNumbers
         applySettings()
@@ -2638,8 +2640,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             present(alert, animated: true)
             return
         }
-        owl.askAI { [weak self] in self!.owlSnapshot() }
-        toast(String(localized: "Cedric is looking…"))
+        owl.askAI { [weak self] in self?.owlSnapshot() }
     }
 
     // MARK: Ask Cedric

@@ -126,9 +126,9 @@ public enum PlistFile {
     }
 
     /// Whether anything but white space or comments follows the first
-    /// `</plist>` (comments are cut first: one may mention the tag).
+    /// `</plist>` (comments and CDATA are cut first: either may hold the tag as text).
     static func hasContentAfterFirstPlist(_ text: String) -> Bool {
-        let bare = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        let bare = text.replacingOccurrences(of: "<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>", with: "", options: .regularExpression)
         guard let end = bare.range(of: "</plist>") else { return false }
         return !bare[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

@@ -437,7 +437,11 @@ struct SettingsView: View {
         case .verifying:
             ProgressView()
         case .paused:
-            if download != .none { Button(String(localized: "Download")) { models.resume(m) }.disabled(download == .disabled) }
+            Menu(String(localized: "Paused")) {
+                if download != .none { Button(String(localized: "Resume")) { models.resume(m) }.disabled(download == .disabled) }
+                // The part already here can be gigabytes (astra-755).
+                Button(String(localized: "Delete Download"), role: .destructive) { models.discard(m) }
+            }
         case .notDownloaded, .failed:
             // No Download button for a model that can never load here.
             if download != .none { Button(String(localized: "Download")) { models.requestDownload(m) }.disabled(download == .disabled) }
@@ -629,6 +633,9 @@ final class ModelsModel: ObservableObject {
     }
 
     func pause(_ m: BuiltInModel) { Task { await downloader.pause(m) } }
+
+    /// Gives up a paused download: the part already here goes.
+    func discard(_ m: BuiltInModel) { Task { await downloader.cancel(m) } }
 
     func delete(_ m: BuiltInModel) {
         Task {

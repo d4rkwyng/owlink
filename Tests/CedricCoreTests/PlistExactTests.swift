@@ -63,6 +63,28 @@ import Testing
 
     // MARK: GUARD
 
+    /// astra-564: refused although Foundation reads exactly what it says.
+    @Test func anotherSpellingOfAnIntegerIsSaved() throws {
+        for (typed, value) in [("+8", 8), ("008", 8), ("-08", -8), ("0", 0)] {
+            let data = try PlistFile.binaryData(fromXMLText: Self.wrap("<integer>\(typed)</integer>"))
+            #expect(try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? Int == value, "\(typed)")
+        }
+        for bad in ["0x10", "8.0", "1 2", "", "99999999999999999999999"] {
+            #expect(throws: (any Error).self, "\(bad)") { try PlistFile.binaryData(fromXMLText: Self.wrap("<integer>\(bad)</integer>")) }
+        }
+    }
+
+    /// astra-565: text that holds a property list was taken for a second one.
+    @Test func aPlistInsideCDATAIsSaved() throws {
+        let inner = "<plist version=\"1.0\"><string>x</string></plist> after"
+        let data = try PlistFile.binaryData(fromXMLText: Self.wrap("<string><![CDATA[\(inner)]]></string>"))
+        #expect(try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? String == inner)
+        // A second one after the first is still refused, whatever comes before it.
+        #expect(throws: (any Error).self) {
+            try PlistFile.binaryData(fromXMLText: Self.wrap("<string><![CDATA[\(inner)]]></string>") + "\n" + Self.wrap("<string>y</string>"))
+        }
+    }
+
     /// Foundation keeps an integer above Int64.max exactly (an unsigned 64-bit number).
     @Test func guardIntegerAboveInt64MaxSavesExactly() throws {
         let (_, data, shown) = try Self.opened(["k": "v"])
