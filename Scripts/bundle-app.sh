@@ -88,11 +88,10 @@ case "$SPARKLE_FEED$SPARKLE_KEY" in
     *[\<\>\&\"\'[:space:]]*) echo "bundle-app.sh: CEDRIC_SPARKLE_FEED_URL / CEDRIC_SPARKLE_PUBLIC_KEY may not hold spaces or < > & quotes" >&2; exit 1 ;;
 esac
 LOOPBACK_FEED='^http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[^@]*)?$'
-case "$SPARKLE_FEED" in
-    https://?*) ;;
-    *) [[ $SPARKLE_FEED =~ $LOOPBACK_FEED ]] \
-           || { echo "bundle-app.sh: CEDRIC_SPARKLE_FEED_URL must be an https:// URL (or a loopback http:// one for a local test)" >&2; exit 1; } ;;
-esac
+# With a host and no user name, as the app wants it (UpdateConfig): it turns updates off for anything else (astra-97).
+FEED_WITH_HOST='^https://[^][:space:]/?#@:][^][:space:]/?#@]*([/?#].*)?$'
+[[ $SPARKLE_FEED =~ $FEED_WITH_HOST || $SPARKLE_FEED =~ $LOOPBACK_FEED ]] \
+    || { echo "bundle-app.sh: CEDRIC_SPARKLE_FEED_URL must be an https:// URL with a host and no user name (or a loopback http:// one for a local test)" >&2; exit 1; }
 
 # The dev switches: compiled in for a check build only (see the top).
 SWIFTC_FLAGS=()

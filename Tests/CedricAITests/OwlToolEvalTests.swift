@@ -197,6 +197,28 @@ import CedricCore
         }
     }
 
+    /// astra-481: an edit the app would refuse (it breaks the JSON) scored as a pass.
+    @Test func anEditThatBreaksTheFileDoesNotPass() async throws {
+        func passes(_ newText: String) async throws -> Bool {
+            let (_, results) = await OwlToolEval.runAll(engine: EditsLineThree(newText: newText))
+            return try #require(results.first { $0.question.hasPrefix("Propose an edit that changes line 3") }).pass
+        }
+        #expect(try await passes("  \"version\": \"0.2.0\","))
+        #expect(try await !passes("  \"version\": \"0.2.0\" ]"))
+    }
+
+    struct EditsLineThree: OwlChatEngine {
+        let newText: String
+        var title: String { "edits" }
+        var scoreKey: String { "edits" }
+        var contextBudget: Int { 6000 }
+        func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            .toolCalls([OwlToolCall(id: "e", name: "propose_edit", arguments: .object([
+                "find": .string("  \"version\": \"0.1.0\","), "replace": .string(newText)]))])
+        }
+    }
+
     struct AlwaysAnswers: OwlChatEngine {
         var title: String { "x" }
         var scoreKey: String { "x" }

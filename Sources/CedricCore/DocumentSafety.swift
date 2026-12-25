@@ -193,7 +193,8 @@ public struct SafetyCopyStore: Sendable {
     }
 
     /// Removes copies older than `days`, and bytes or records left without
-    /// their other half (a crash between the two writes).
+    /// their other half (a crash between the two writes) for an hour: a
+    /// younger half may be a copy that is being written right now (opus-29).
     public func prune(now: Date = Date(), days: Int = SafetyCopyStore.keepDays) {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         for c in all() where c.savedAt < cutoff { remove(c) }
@@ -203,6 +204,9 @@ public struct SafetyCopyStore: Sendable {
             let hasData = FileManager.default.fileExists(atPath: dataURL(id: id).path)
             let hasRecord = FileManager.default.fileExists(atPath: recordURL(id: id).path)
             if hasData != hasRecord {
+                let half = hasData ? dataURL(id: id) : recordURL(id: id)
+                let written = (try? FileManager.default.attributesOfItem(atPath: half.path))?[.modificationDate] as? Date
+                guard let written, written < now.addingTimeInterval(-3600) else { continue }
                 try? FileManager.default.removeItem(at: dataURL(id: id))
                 try? FileManager.default.removeItem(at: recordURL(id: id))
             }

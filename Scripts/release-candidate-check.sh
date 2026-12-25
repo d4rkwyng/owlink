@@ -149,6 +149,10 @@ realstamp "$R" skipped
 expect_fail "a stamp with ios_ai not ran" "ios_ai!=ran" src "$R" "$("$RC" stamp-line "$T/stampfile")"
 R3=$T/repo-mv; mkrepo "$R3" $V 9.9.8 $V; realstamp "$R3"
 expect_fail "a MARKETING_VERSION that is not the version" "MARKETING_VERSION" src "$R3" "$("$RC" stamp-line "$T/stampfile")"
+R6=$T/repo-sdk; mkrepo "$R6" $V $V $V
+printf '\t\t\t\t"MARKETING_VERSION[sdk=iphoneos*]" = 9.9.8;\n' >> "$R6/ios/Owlink.xcodeproj/project.pbxproj"
+git -C "$R6" -c user.name=t -c user.email=t@t commit -q -a -m sdk; git -C "$R6" update-ref refs/remotes/origin/main HEAD; realstamp "$R6"
+expect_fail "a MARKETING_VERSION for one SDK that is not the version" "MARKETING_VERSION" src "$R6" "$("$RC" stamp-line "$T/stampfile")"
 R4=$T/repo-cl; mkrepo "$R4" $V $V 9.9.8; realstamp "$R4"
 expect_fail "a CHANGELOG with no section for the version" "CHANGELOG.md has no" src "$R4" "$("$RC" stamp-line "$T/stampfile")"
 R5=$T/repo-vs; mkrepo "$R5" 9.9.8 $V $V; realstamp "$R5"

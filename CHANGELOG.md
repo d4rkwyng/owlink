@@ -8,221 +8,37 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+## [0.7.6] - 2026-12-25
+
 ### Added
-- **Keep Mine (Mac):** When you keep your text over a version another app saved, Owlink keeps a copy of that version for 30 days. Open it from the notice, or later with **File › Open Overwritten Version…**. If no copy can be made, Owlink asks before replacing the file.
-- **Audio and video:** MP3, M4A, WAV, AIFF, FLAC, MP4, MOV and other files Apple's player supports open in a player instead of as binary data. On the Mac they get their own tab, which opens paused, keeps playing while you type in another tab, and comes back where you left it.
-- **Transcribe to Text:** Turn the speech in an audio or video file into text. It runs on your device and the recording isn't sent anywhere. Needs macOS 26 on Apple silicon, or an iPhone or iPad. The first time, your language's speech model may have to come from Apple; Owlink asks first.
-- **3D models:** STL and 3MF files open in 3D on Mac, iPhone and iPad. Turn, move and zoom the model, and see its size and triangle count. Parts from Bambu Studio or OrcaSlicer show in their filament colors. An STL that is a text file can still be edited with Open as Text. Viewing never changes the file.
-- **Zip files:** Opening a zip lists the files in it, and you can extract one, several or all of them to a folder you choose. Existing files are never replaced without asking. On Mac, iPhone and iPad.
-- **Calendar files (Mac, iPhone and iPad):** The preview of an `.ics` file shows its events in month grids with a list under each month, repeating events included. The text stays as it is and can still be edited.
-- **Contact cards (Mac, iPhone and iPad):** The preview of a `.vcf` file shows each contact as a readable card. Linked photos are never downloaded; only photos inside the file are shown.
+- **3D models:** STL and 3MF files open in 3D on Mac, iPhone and iPad. Turn, move and zoom the model, and see its size and triangle count. Parts from Bambu Studio or OrcaSlicer show in their filament colors.
+- **Zip files:** Opening a zip lists what's in it, and you choose what to extract and where. On the Mac, a file already there is never replaced: the new one gets another name.
+- **Audio and video:** MP3, M4A, WAV, FLAC, MP4, MOV and other files Apple's player supports open in a player.
+- **Transcribe to Text:** Turn the speech in an audio or video file into text, on your device. On the Mac it needs macOS 26 and Apple silicon. The first time, Owlink may ask to get your language's speech model from Apple.
+- **Calendar and contact files:** The preview shows the events in an `.ics` file by month, and the contacts in a `.vcf` file as cards.
+- **Keep Mine (Mac):** When you keep your text over a version another app saved, Owlink keeps a copy of that version for up to 30 days. Open it from the notice or with **File › Open Overwritten Version…**.
+
+### Changed
+- **Large files:** Fix Typos and typo checks on the Mac are much faster in long documents. Jumping far down a very large source file, Replace in Files on very long lines, and bookmarking many matches no longer freeze the editor.
+- **Find Next (Mac):** ⌘G and ⇧⌘G work with the find bar closed, so ⌘E and then ⌘G works as in other apps.
+- **Ask Cedric (iPad):** The shortcut is now ⌥⌘/, as on the Mac. ⇧⌘K is Delete Line.
 
 ### Fixed
-- **Excel files (iPhone and iPad):** A workbook with more than one sheet now has a tab for each along the bottom. Before, only the first sheet could be seen.
-- **CSV and Excel (iPhone):** With the phone sideways, column titles sit over their columns again and clear of the camera.
-- **CSV and Excel (iPhone and iPad):** Titles and cells no longer lose their last letters or digits when the column has room for them.
-- **iPhone with iOS 26: the Edit button stays in the top bar.** A file opens read-only on an iPhone, and on iOS 26 Edit was only at the end of the ••• menu.
-- **Ask Cedric (Mac):** After Apply, ⌘Z undoes Cedric's edit right away. Before, it did nothing until you clicked in the document.
-- **Ask Cedric (Mac):** Escape cancels the questions about a large file and about the whole document.
-- **Saving over a changed file (Mac):** If the file changed yet again while Owlink was asking, **Keep What's in This Tab** now asks about the newer version. Before, it only beeped.
-- **Saving (Mac):** Saving no longer freezes Owlink when something has replaced the file with a named pipe. It says why it can't save, and your text stays in the tab.
-- **Unsaved text (iPhone and iPad):** The recovery copy is finished when you leave the app, stays until the other version of a changed file has loaded, and always holds everything you typed before closing a very large document.
-- **Recovery (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, not only the first one you restore. If a file can't be opened, or another file has replaced it, you can still copy its unsaved text.
-- **Encodings and line endings (iPhone and iPad):** An encoding or line ending you chose but hadn't saved comes back with the recovered text. Files that mix line endings keep each line's own when you restore unsaved text or an earlier copy. Reopen with Encoding no longer adds a byte-order mark.
-- **Tab (iPad with a keyboard):** Tab on several selected lines indents them. Before, it replaced them with one tab. ⇧Tab moves lines back a step in every kind of file, not only Markdown.
-- **Dashes and quotes (iPhone and iPad):** A long dash or curly quote you type stays as you typed it. Before, it turned into a hyphen or a straight quote.
-- **Opening from the Files app (iPhone and iPad):** Opening a file while another is on screen now closes that one, saving it first, and shows the new one. Before, nothing happened.
-- **Ask Cedric shortcut (iPad):** Ask Cedric is now ⌥⌘/, as on the Mac. It shared ⇧⌘K with Delete Line, which keeps it.
-- **Replace in Files (Mac):** The preview now also finds text that is only in an unsaved tab when no saved file has it. Before, it said "Nothing to replace."
-- **Fix Typos (iPhone and iPad):** The suggestion you pick stays picked while the typos are still being counted. Before, Return could use the first one instead.
-- **Fix Typos (Mac):** In a read-only file, Change no longer moves on as if it had changed the word.
-- **Don't Save (iPhone and iPad):** Text you chose not to save is no longer offered again at the next launch when a later recovery copy couldn't be written.
-- **Keep Mine (iPhone and iPad):** "Kept your version." appears once your version is saved, not before.
-- **Back button (iPhone and iPad):** It no longer opens a file you had tried to open earlier.
-- **Two windows (iPad):** The last open file is reopened at launch even when two windows had tried to open it.
-- **Words today (Mac):** Lines added to a file you follow no longer count as words you wrote.
-- **Export from the preview (Mac):** After you follow a link in the preview, its Export button exports the page you see. Before, it exported the file open in the editor.
-- **"Fix typos in the selection":** Asked that, Cedric's Fix Typos stays in the selected text. Before, Change All could also change words outside it.
-- **iCloud conflicts (iPhone and iPad):** If Keep Both fails partway and you try again, it no longer saves the same version twice.
-- **Replace All with bookmarks (iPhone and iPad):** It no longer freezes for a long time on a file with one very long line.
-- **Printing with line numbers (Mac):** The print window opens faster for long files.
-- **Restore Previous Version (iPhone and iPad):** A version that differs only in its line endings is now saved. Before, Save skipped it.
-- **Reopen with Encoding (iPhone and iPad):** Straight quotes in the file stay straight. Before, they could turn into curly quotes.
-- **Cedric's edits:** An edit no longer joins the next line onto the one it changes when the model leaves out the line break.
-- **Cedric's edits (iPhone and iPad):** Apply checks an edit again if the text or the language changed since Cedric proposed it, as on the Mac.
-- **Long documents in Ask Cedric (iPhone and iPad):** The notes for each part are under the answer, in Section notes, as on the Mac.
-- **`cedric -w` (Mac):** It returns at once for a device or a pipe, such as `/dev/null`. Before, it waited forever.
-- **Replace in Files (Mac):** Undo never changes a file the replace had skipped, even if the disk was full. Files that look like Japanese text in Shift-JIS but were read as Western are skipped when a replace could damage a character.
-- **Mixed line endings:** Cedric's fixes, and Replace in Files in an open tab, keep the line endings between the places they change.
-- **Long reviews (iPhone and iPad):** Cedric asks before a review of more than 100 passes and says which lines it won't cover, as on the Mac.
-- **AI settings (iPad):** With Settings open in two windows, changing something in one no longer brings back AI settings you turned off in the other.
-- **Very long lines (iPhone and iPad):** With Wrap Lines off, a file with one extremely long line opens up to three times faster.
-- **Automatic checks:** After you change the AI server, an automatic check that had already started sends nothing more to the old one.
-- **Cedric's fixes that add text:** A fix that only adds something, such as a last line break, is no longer put in at the old place after you typed there. Cedric looks again instead.
-- **Cedric's hints (iPhone and iPad):** Fix it and Show Me check that the text around the hint is still the same, as on the Mac. Before, formatting JSON could format only the start of a file, and Show Me could select other words.
-- **Typing Japanese, Chinese or Korean (iPhone and iPad):** Cedric waits until the word you're composing is done before looking at the text, and doesn't change text under it.
-- **Ask Cedric (iPhone and iPad):** Tapping a line in an answer goes to that line even if edits have moved it, and says so if it has changed.
-- **Ask Cedric (iPhone and iPad):** Stop, pressed just as the answer about a long document arrives, no longer shows it as finished.
-- **Markdown tables:** Tab, Return and Format Table leave a table alone if lining it up would make it enormous. One very long cell could add gigabytes.
-- **Files another app is still writing (iPhone and iPad):** Reopen with Encoding no longer freezes the editor, and the question about two versions of a file comes after 10 seconds at most. Before, both waited until the other app was done.
-- **Recovery (iPhone and iPad):** Checking for unsaved text at launch no longer holds up the app when the file is large.
-- **Ask Cedric:** After a file is reloaded, your next question no longer sends the earlier answers about the old text.
-- **`cedric -` (Mac):** When more than 64 MB comes in, it says so and where the text is. Before, nothing opened and nothing was said.
-- **Hints from an AI:** When the AI doesn’t answer or its server reports an error, Cedric says the check failed. Before, it said there were no suggestions.
-- **Hints in Chinese and Japanese files:** The 8 KB sent for a hint is the text around what you’re looking at. Before, a file of a few thousand characters was sent from its top.
-- **Ask AI Now (Mac):** The answer is shown during Quiet for 1 Hour too.
-- **Your own AI server:** Its address comes back when you choose another engine and then the server again. Before, it was replaced by localhost.
-- **Ask Cedric:** A private key with no END line is still masked, but no longer takes the rest of the document and your question with it.
-- **Quiet for 1 Hour (Mac):** It lasts its hour even when Owlink is quit or updated in between, or the Mac's clock is set forward. Before, either could end it early.
-- **Automatic checks (Mac):** When you turn them back on, text you deleted while they were off is not sent. The next check uses the text as it is.
-- **Ask Cedric (iPhone and iPad):** It says where the AI runs: on this device, or the address of your server.
-- **Large binary files (iPhone and iPad):** A database or disk image is recognized from its first bytes. Before, all of it was read into memory first.
-- **Preview in a new window (iPad):** Dragging the preview onto another app no longer gives that app the document's path and name.
-- **Cedric (iPhone and iPad):** After restoring a version without very long lines, the owl's automatic hints come back right away.
-- **Passwords and tokens:** Before text goes to an AI server, Cedric now also hides values that are secret by their name, such as `password = …`, `API_KEY=…`, a Bearer token or an account key. This still only catches common formats.
-- **Hints in very long lines:** What is sent for a hint is the text around the caret. Before, it was the start of the line.
-- **Reviewing a long document:** Code blocks between ``` lines are no longer split between two parts of the review, unless one is too long for a part by itself.
-- **Bookmark All Matches:** Bookmarking a word in a huge file no longer freezes the editor.
-- **Ask Again (iPhone and iPad):** On an older answer it asks that answer's question again, and the edits offered by your other answers stay. Before, it asked your latest question and removed them all.
-- **Open Quickly (iPhone and iPad):** The sheet opens at once, even when the folder is slow to answer.
-- **Folded code (Mac):** A file that another app changed while Owlink was closed opens unfolded. Before, other parts of it could come back folded.
-- **Files on a network drive (Mac):** A drive that stops answering no longer freezes Owlink when a file in a background tab changes.
-- **Quiet for 1 Hour and Not in This File:** They now also stop a check by the built-in model or Apple Intelligence that was just about to start.
-- **Copying an image (Mac):** What you paste is the picture you copied, even if the file has been replaced since.
-- **Asking about a large file:** When the question is about the whole document, the message before it says that the whole file is sent. Before, it said "what the check needs".
-- **The owl with the built-in model (Mac):** After the model has left memory, the owl says that automatic hints start again when you ask Cedric.
-- **Sharing a workbook (iPhone and iPad):** If another app changed the file after you opened it, Share shows you the new version first.
-- **Canceling a linked note (iPhone and iPad):** Cancel stops opening a large linked note right away.
-- **A server without a small Qwen model:** Ask Cedric now says that you need to choose a model. Before, it said that no AI engine was ready. On iPhone and iPad, Settings › Cedric AI lets you choose one after Test Connection.
-- **Check Grammar with Cedric (Mac):** Closing the tab or turning off Ask Cedric stops a check that hasn't been sent yet.
-- **Closing a window (iPad):** What you asked Cedric in that window stops with it.
-- **Sharing (iPhone and iPad):** If iOS ends Owlink while the Share sheet is open, the temporary copy is removed the next time Owlink starts.
-- **Replace in Files with VoiceOver (Mac):** Each checkbox in the preview has a name that says what is replaced with what.
-- **PDF export:** Long code lines, wide tables and long links fit on the page. Before, what was past the right edge was missing.
-- **Replace in Files (Mac):** The preview is much faster for a file that is one very long line, Cancel works in the middle of a file, and a file with more than 200,000 matches is left out and listed.
-- **A model that is gone from the server:** Automatic hints pause until the server has it again, and Ask Cedric tells you to check the model. Before, text went on being sent for nothing.
-- **Ask Cedric with VoiceOver (Mac):** The answer is spoken when it is ready, and the keyboard stays where you are reading.
-- **Cedric AI settings:** The text about privacy now says that a question can send the whole document.
-- **Replace All in a locked file (Mac):** The find bar says that nothing was replaced. Before, it said "Replaced" with a count, though the text hadn't changed.
-- **Open Folder (Mac):** It works when the only tab is a PDF, a picture or an Office document. Before, nothing happened.
-- **Print (Mac):** Print is off for a file shown as hex. Before, it printed empty pages.
-- **Locked PDFs (Mac):** If the file is replaced while the password sheet is open, the password opens the new file. Before, the old pages came back.
-- **`cedric +2026-notes.md` (Mac):** A file whose name starts with + and a digit opens. Before, it was taken for a line number.
-- **Undo back to the saved text (iPhone and iPad):** The undone edit is no longer offered as unsaved work after a crash.
-- **Reopening your tabs (Mac):** One damaged tab, or a setting saved by a newer version, no longer keeps all the other tabs from coming back. If the damaged tab had unsaved text, the text opens in an untitled tab.
-- **Folder sidebar (Mac):** With two files whose accented names look the same, clicking one no longer selects the other, so Move to Trash takes the one you clicked.
-- **Change All in Fix Typos:** It stops when the text becomes read-only. Before, it went on changing words in a long document.
-- **Find in a PDF (Mac):** When the file changes on disk, the matches are counted again. Before, the old count stayed.
-- **Tab in very long lines (iPhone and iPad):** It types the right number of spaces past column 4,096.
-- **Find bar (Mac):** The number of matches follows your edits and Undo. Before, it stayed as it was until you searched again.
-- **Replace in Files (Mac):** A PDF open as text is skipped, as it is when closed. Replacing in it could damage the file.
-- **Copy from the hex view (Mac):** If the file has become shorter, the clipboard keeps what it had and Owlink says why. Before, it could be emptied.
-- **Reflow Paragraph:** The lines of an HTML `<pre>` block are left as they are.
-- **Reopen files from last session (iPhone and iPad):** A file on a drive that isn't connected at one launch is opened again at a later one.
-- **Replace All (iPhone and iPad):** If the text changes during the search, even only in how an accent is stored, it searches again. Before, it could change the wrong characters.
-- **Reflow Paragraph:** In a file with mixed line endings, the lines it doesn't change keep theirs.
-- **PDFs, images, certificates, media and Office files (Mac):** An open file that is replaced by an older copy, such as one from a backup, is shown again.
-- **Folder sidebar (Mac):** After Undo Move to Trash, a PDF or image tab no longer says the file was deleted.
-- **Compare With (Mac):** Files open in the hex view are no longer listed. They compared as empty.
-- **Text tools (Mac):** They are off in the menu when the text is read-only.
-- **Tab in a Markdown table:** When the table is already lined up, Tab only moves to the next cell, so Redo still works.
-- **Fold to Level (iPhone and iPad):** When nothing is that deep, folded text opens, as on the Mac.
-- **Open Quickly (iPad):** It is now in the File menu and in the list of keyboard shortcuts.
-- **Several carets (Mac):** Deleting a word no longer leaves part of a joined emoji, and Add Caret Below lands in the right column after an accent or emoji.
-- **Compare With (Mac):** Comparing two open tabs no longer holds up the app.
-- **`cedric -w` (Mac):** Waiting on more than 64 files no longer hangs.
-- **Go to a line and column (Mac):** A link's column never lands inside an emoji.
-- **Find in Files (Mac):** Cancel clears "Preparing preview…".
-- **Open as Text (Mac):** If a PDF was moved or deleted, Owlink says so.
-- **Keyboard Shortcuts (Mac):** Checkbox shows its Return key.
-- **Bookmark All Matches (iPhone and iPad):** With too many matches, Owlink says so and bookmarks none. Before, it bookmarked only the first 100,000.
-- **Save As Encoding (iPhone and iPad):** The encoding you pick is no longer marked "(guessed)".
-- **Find (iPhone and iPad):** Closing Find frees the copy of the text it searched.
-- **Line endings and encoding (Mac):** Undo now takes back a line ending or encoding you picked. The tab is no longer marked edited when everything is back as saved.
-- **Column selection (Mac):** Copying a rectangle over a short line and pasting it at as many carets puts one row at each.
-- **Auto-close (Mac):** Typing paired quotes at more than 64 carets no longer leaves an extra quote.
-- **`cedric -` (Mac):** Piped text is kept on disk until Owlink's session has it, so a crash right after opening can't lose it.
-- **Reopen Closed Tab (Mac):** After a rename in the sidebar, it opens the renamed file.
-- **Change marks (Mac):** Reopen with Encoding reads the committed text in the new encoding too.
-- **Line numbers (iPhone and iPad):** A tap beside a wrapped line bookmarks that line, not the next one.
-- **Preview in a new window (iPhone Duo):** Open Preview in New Window is offered on the iPhone Duo too, in the menus and the preview's corner.
-- **Open Quickly (iPhone and iPad):** Closing it frees its memory.
-- **Compare (Mac):** VoiceOver reads a comparison line by line, saying what was added, removed or changed.
-- **Windows (Mac):** Reopened windows come back in the order they were in, with the front one in front.
-- **Close Window (Mac):** With a detached preview in front, it closes the preview, not the tabs it came from.
-- **Export as PDF:** A link to a local file keeps the part after `?`.
-- **Unsaved text (iPhone and iPad):** Copy Text keeps the draft while the file's drive isn't connected.
-- **Focus Preview (iPhone and iPad):** It no longer stops an answer in the Ask Cedric sheet.
-- **`[[` list (iPhone and iPad):** Esc closes it when no note matches.
-- **Settings (iPhone and iPad):** ⌘, no longer opens Settings a second time over the file browser.
-- **Compare (Mac):** Cancelling a long comparison stops its work at once.
-- **Find in a PDF (Mac):** A new search starts at the page you're on, also after scanned pages with no text.
-- **Open Quickly (Mac, iPhone and iPad):** After a `.gitignore` is deleted, the files it hid are listed (Mac). Files moved away no longer push out others that match (iPhone and iPad).
-- **Keyboard Shortcuts (Mac):** The list is up to date each time you open it.
-- **Quotes (iPhone and iPad):** After Redo brings back a pair of quotes, typing the closing one steps over it.
-- **Large source files (Mac, iPhone and iPad):** Jumping far down a very large file no longer freezes Owlink while it works out the colors. They appear a moment later.
-- **Ask AI Now (Mac):** If the check finds nothing, takes too long or gets no answer, Cedric says so. Before, nothing happened. It also waits longer, so a model that is still loading has time to answer.
-- **Ask Cedric (Mac):** Escape stops an answer or closes the panel wherever the keyboard is in it. After you use Apply or Skip from the keyboard, you are back in the question field.
-- **AI server (Mac):** Typing a new server address no longer keeps the model you had picked on the old one.
-- **Fix Typos (Mac, iPhone and iPad):** If you correct the word yourself in the document, your next letter goes where you are typing. Before, it could replace the next typo further down.
-- **Spelling in Markdown headings (Mac, iPhone and iPad):** Code between backticks in a heading is no longer checked as words.
-- **PDF export (Mac, iPhone and iPad):** A document that just fills its last page no longer gets a blank page after it.
-- **Find in Files (Mac):** Opening an old result selects the match only if it is still there. The search also says how many files couldn't be read.
-- **Split Editor (Mac):** The second pane's selection comes back when Owlink reopens your tabs.
-- **Excel files (Mac):** If a sheet is too large to open as text, the message says so.
-- **Changed somewhere else (iPhone and iPad):** Tapping Save just as Owlink finds that another app changed the file no longer asks the same question twice.
-- **Restore Previous Version (iPhone and iPad):** If the version before a save can't be kept, Owlink says so.
-- **PDF export (Mac, iPhone and iPad):** Folded callouts are opened, so their text is in the PDF.
-- **Typewriter Scrolling (Mac):** With Wrap Lines off, a caret or a misspelled word past the side of the window is scrolled into view.
-- **Deleted binary files (Mac):** The tab no longer says its text is still there, and quitting no longer warns about it.
-- **Cedric's hints (Mac):** Fix it says so when the text can't be changed.
-- **Ask Cedric (Mac):** The check results sent to a model no longer suggest another file's name for a broken link. You still see the suggestion.
-- **Ask Cedric about a picture (Mac):** Cedric looks only at the SVG itself. A picture file it links to is left out.
-- **Links into Owlink (Mac):** When you decline a link, its path is no longer written to the log.
-- **Ask Cedric:** When you ask for a change to a long document, the panel's label says which lines are sent, not "Whole document". The answer says it too, also for Rewrite and Add Comments.
-- **Ask Cedric with an AI server:** A JSON file that the model repeats in its answer is no longer taken for a request to look something up.
-- **Binary files:** A file of small numbers that only looked like UTF-16 text no longer opens as text, so text can't be saved over it. The same goes for a UTF-32 file that was cut off.
-- **Folder sidebar (Mac):** When you change only the case of a file's name in Finder and then rename it in the sidebar, its open tab follows. Saving no longer makes a second file with the old name.
-- **Fix Typos (iPhone and iPad):** Ignore All now lasts as long as the document is open, not only until the card closes.
-- **Log (Mac):** A problem with restoring unsaved text is no longer logged with the file's name and path. The window still shows them.
-- **Save as UTF-8 (iPhone and iPad):** The button works again when some characters can't be saved in the file's encoding. Before, it did nothing.
-- **A save that failed (iPhone and iPad):** The strip and the "isn’t saved" question now have **Try Again**.
-- **Opening a file (Mac):** A file that is already open shows its tab when you open it through a link to it, or with other capitals in its name. Before, it opened a second tab, and each could save over the other.
-- **Folders you allowed (iPhone and iPad):** A folder that wasn't available when Owlink started, as on a drive, is used again once it is back. Before, that took a restart.
-- **Find Next (Mac):** ⌘G and ⇧⌘G go to the next or previous match with the find bar closed, so ⌘E and then ⌘G works as in other apps. Before, they only opened the bar.
-- **Binary property lists (Mac):** Unsaved text whose file was deleted while Owlink was closed is saved as a binary property list again. Before, it was saved as XML.
-- **iCloud conflicts (iPhone and iPad):** If Owlink couldn't copy every version, the text can be edited again once the conflict is settled on another device. Before, you had to close the document.
-- **Changed on disk (Mac):** The bar now says that your unsaved edits are still here when you start typing after it appears.
-- **Open Quickly (iPhone and iPad):** With no folder to list, what you type searches the document's headings. Before, it only said that menu commands are on the Mac.
-- **Words today:** The day follows your time zone when you travel. Before, it stayed in the one Owlink was started in.
-- **Cedric's hints (iPhone and iPad):** An open hint follows a change of text size.
-- **Default editor (Mac):** If you say no when macOS asks about giving some of a type's files back to their earlier app, Settings says so, and you can try again. Before, it said they were back and forgot the app.
-- **Unsaved text (iPhone and iPad):** When Owlink opens with unsaved text whose file is gone, you can now choose Later. **Copy Text** keeps Owlink's copy if the clipboard didn't take the text.
-- **Cedric's checks (iPhone and iPad):** An automatic check stops when you leave Owlink or the document grows past the limit for automatic checks, and an answer that arrives after you changed the AI settings is dropped.
-- **Built-in models (iPhone and iPad):** Delete also takes the model out of memory at once, and Settings says so if the file couldn't be deleted.
-- **Preview (iPhone and iPad):** Keyboard commands that change the text, such as Delete Line, are off while only the preview shows.
-- **Preview windows (iPad):** A preview window goes blank when the last window with its document closes. Before, it could keep showing the text if the document had been opened again in another window.
-- **Cedric's hints (iPhone and iPad):** A hint from an automatic check no longer opens over Ask Cedric. It waits behind the owl's badge.
-- **Text tools (iPhone and iPad):** The results of Explain Regex and Decode Selection follow your text size.
-- **Ask Cedric:** Emoji and line endings in a built-in model's answer show while it is still being written.
-- **Reload:** If another app writes the file while Owlink is reading it again, Owlink reads the new version from the start. Before, a file that changed encoding at that moment could show wrong characters.
-- **Property lists:** Owlink saves a binary property list that has an integer written as +8 or 008, or a CDATA string that holds a property list. Before, it refused.
-- **Built-in models (iPhone and iPad):** A paused download can be deleted, not only resumed.
-- **Check with Cedric (iPhone and iPad):** Without an AI engine, it says so at once, without "Cedric is looking…" first.
-- **PDF (iPhone and iPad):** Open as Text works on a password-protected PDF after you unlock it. Before, it said the PDF was password protected.
-- **Replace in Files:** While a preview is prepared, the keyboard goes to Cancel, and VoiceOver says that the preview is being prepared.
-- **Built-in models:** A download never follows a symbolic link in place of its unfinished file.
-- **Reflow Paragraph:** A Markdown table without pipes at the start of its lines stays as written. Before, its rows were filled as one paragraph.
-- **Toggle Comment:** Every selected line gets a comment mark when the lines end in a line or paragraph separator, or in an old Mac line break. Before, only the first did.
-- **Find in Files:** In the include and exclude fields, `**` works anywhere in a path, such as `build/**/*.o` or `build/**`.
-- **Compare:** A tab that replaced spaces, or the reverse, is marked in the line.
-- **Cedric:** One `() =>` in a file no longer hides every hint about a name that is not defined.
-- **Encoding (iPhone and iPad):** A file that changes in iCloud or in another app keeps the encoding you picked for it. Before, Owlink guessed the encoding again.
-- **Undo Reload (Mac):** If a reload turned the file into a binary property list, Undo gives back text that you can save again.
-- **Daily words:** If your clock or time zone goes back to a day you already wrote in, that day keeps its words.
-- **GitHub links:** Copy GitHub Link and Open on GitHub use the branch’s name on GitHub, not its local name.
-- **Spelling (Mac):** Fix Typos and Cedric’s typo check are much faster in long documents.
-- **Spelling (Mac):** Check Document Now finds the next misspelling anywhere in a long document, not only in the first 500,000 characters.
+- **Files another app changes:** If a file is written while Owlink reloads it, Owlink reads the new version from the start, so the text can't come out garbled. If it changes again while Owlink is asking what to keep, Owlink asks about the newer version.
+- **Undo (Mac):** ⌘Z works right after you apply Cedric's edit. Undo also takes back a line ending or encoding you picked.
+- **Unsaved text (Mac):** One damaged tab no longer keeps your other tabs from coming back, and text piped into `cedric -` is kept if Owlink quits right after.
+- **Unsaved text (iPhone and iPad):** After a crash, Owlink offers every unsaved text it kept, with the encoding and line endings you chose, and the recovery copy is finished when you leave the app.
+- **Opening files (Mac):** A file that is already open shows its tab when you open it through a link or with other capitals in its name. Before, a second tab opened, and each could save over the other.
+- **Replace in Files (Mac):** It finds text that is only in an unsaved tab, skips PDFs open as text, and Undo leaves files it had skipped alone.
+- **Binary files:** Some binary files that looked like text no longer open as text, so text can't be saved over them.
+- **Slow or missing drives:** A network drive that stops answering no longer freezes the Mac app when a file in a background tab changes.
+- **Privacy:** Before text goes to an AI server, Cedric also hides values that are secret by their name, such as `password = …` or `API_KEY=…`. This only catches common formats. Changing the AI server or turning checks off also stops checks that were about to start.
+- **Ask Cedric:** When you ask for a change to a long document, Cedric says which lines are sent. A failed check says it failed, and on the Mac VoiceOver reads the answer when it is ready.
+- **Markdown:** Reflow Paragraph leaves tables without outer pipes and `<pre>` blocks as they are, and Tab in a table no longer makes it enormous when one cell is very long.
+- **PDF export:** Long code lines, wide tables and long links fit on the page, folded callouts are included, and there is no blank page at the end.
+- **Compare (Mac):** A tab that replaced spaces is marked, VoiceOver reads the comparison line by line, and Cancel stops at once.
+- **iPhone and iPad:** Workbooks show a tab for each sheet, Edit stays in the top bar on iOS 26, Tab indents all selected lines, and curly quotes and long dashes stay as you typed them. Opening a file from the Files app works while another is open, and Save as UTF-8 works again.
+- **Many smaller fixes** to folding, bookmarks, several carets, spelling, the folder sidebar, Open Quickly and VoiceOver.
 
 ## [0.7.5] - 2026-12-23
 

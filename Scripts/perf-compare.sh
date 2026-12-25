@@ -53,7 +53,9 @@ quiet() { # exits 2 when the machine is busy
 }
 quiet
 if [ $BUILD = 1 ]; then
-    (cd "$BASE_TREE" && Scripts/bundle-app.sh) && Scripts/bundle-app.sh
+    # Two commands, not `a && b`: set -e does not see a failed a there (astra-643).
+    (cd "$BASE_TREE" && Scripts/bundle-app.sh)
+    Scripts/bundle-app.sh
     quiet
 fi
 for app in "$A" "$B"; do

@@ -63,6 +63,10 @@ final class PreviewRichTests: XCTestCase {
         try await waitFor("loaded") { loaded(p) }
         let page = try XCTUnwrap(p.servedPageHTML)
         XCTAssertTrue(page.contains("script-src 'none'"))
+        // r1213-02: a policy of its own with scripts and network off, for Markdown and HTML files.
+        XCTAssertTrue(page.contains("connect-src 'none'"))
+        XCTAssertTrue(page.contains(PreviewController.csp))
+        XCTAssertTrue(PreviewController.htmlPage("<p>x</p>").contains(PreviewController.csp))
         XCTAssertFalse(page.contains(PreviewRich.scheme))
         XCTAssertFalse(page.contains("math math-"), "no math markup without the switch")
         XCTAssertEqual(p.pageNeeds, [])

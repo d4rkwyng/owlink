@@ -138,7 +138,9 @@ CEDRIC_SPARKLE_PUBLIC_KEY=${CEDRIC_SPARKLE_PUBLIC_KEY:-$OWLINK_SPARKLE_PUBLIC_KE
 export CEDRIC_SPARKLE_FEED_URL CEDRIC_SPARKLE_PUBLIC_KEY
 feed=$CEDRIC_SPARKLE_FEED_URL
 pub=$CEDRIC_SPARKLE_PUBLIC_KEY
-case "$feed" in https://?*) ;; *) fail "CEDRIC_SPARKLE_FEED_URL must be an https:// URL" ;; esac
+# With a host and no user name, as the app wants it (UpdateConfig): it turns updates off for anything else (astra-97).
+FEED_WITH_HOST='^https://[^][:space:]/?#@:][^][:space:]/?#@]*([/?#].*)?$'
+[[ $feed =~ $FEED_WITH_HOST ]] || fail "CEDRIC_SPARKLE_FEED_URL must be an https:// URL with a host and no user name"
 publen=$(printf '%s' "$pub" | base64 -D 2>/dev/null | wc -c | tr -d ' ')
 [ "$publen" = 32 ] || fail "CEDRIC_SPARKLE_PUBLIC_KEY is not a base64 EdDSA public key (32 bytes)"
 if [ "$feed$pub" != "$OWLINK_SPARKLE_FEED_URL$OWLINK_SPARKLE_PUBLIC_KEY" ]; then

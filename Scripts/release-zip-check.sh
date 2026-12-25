@@ -31,9 +31,11 @@ feed() { # file version
 </channel></rss>
 XML
 }
-run() { # name want-rc : release.sh --dry-run --skip-notarize with an ad-hoc identity, in the temp copy
-    local out rc
-    out="$(cd "$tmp" && CEDRIC_SIGN_ID=- CEDRIC_VERSION="$V" Scripts/release.sh --dry-run --skip-notarize --skip-launch-check 2>&1)"; rc=$?
+run() { # name want-rc : release.sh --dry-run --skip-notarize with an ad-hoc identity, in the temp copy (REAL=1: no --dry-run)
+    local out rc dry=--dry-run
+    [ "${REAL:-0}" = 0 ] || dry=
+    # shellcheck disable=SC2086  # $dry is one word or none
+    out="$(cd "$tmp" && CEDRIC_SIGN_ID=- CEDRIC_VERSION="$V" Scripts/release.sh $dry --skip-notarize --skip-launch-check 2>&1)"; rc=$?
     echo "$out" | awk '/release.sh:|Version:/ { print "       | " $0 }' | head -3
     LAST_OUT="$out"
     [ "$rc" != 0 ] && rc=1
@@ -46,6 +48,23 @@ reset; echo "signed bytes" > "$zip"; feed "$tmp/dist/appcast.xml" "$V"
 run "AJ-02 prepared appcast for $V + its ZIP present -> refused" 1
 grep -q "prepared appcast" <<<"$LAST_OUT" || { echo "FAIL the refusal does not say why"; fails=$((fails+1)); }
 [ "$(cat "$zip")" = "signed bytes" ] || { echo "FAIL the ZIP was touched"; fails=$((fails+1)); }
+
+# astra-644: the same without --dry-run, so a guard that works in dry runs only is seen. It is refused before
+# anything is built; past the guard, a build in this copy (Scripts and Version.swift only) fails.
+reset; echo "signed bytes" > "$zip"; feed "$tmp/dist/appcast.xml" "$V"
+REAL=1 run "AJ-02 the same in a real run -> refused" 1
+grep -q "prepared appcast" <<<"$LAST_OUT" || { echo "FAIL the real run's refusal does not say why"; fails=$((fails+1)); }
+[ "$(cat "$zip")" = "signed bytes" ] || { echo "FAIL the real run touched the ZIP"; fails=$((fails+1)); }
+
+# astra-97: a feed the app would turn updates off for.
+reset
+for bad in "https:///appcast.xml" "https://user@owlink.app/appcast.xml" "https://:443/a.xml"; do
+    CEDRIC_SPARKLE_FEED_URL=$bad run "astra-97 feed $bad -> refused" 1
+    grep -q "with a host" <<<"$LAST_OUT" || { echo "FAIL release.sh does not say what is wrong with $bad"; fails=$((fails+1)); }
+    (cd "$tmp" && CEDRIC_SPARKLE_FEED_URL=$bad Scripts/bundle-app.sh 2>&1) | grep -q "with a host" \
+        || { echo "FAIL bundle-app.sh takes the feed $bad"; fails=$((fails+1)); }
+done
+CEDRIC_SPARKLE_FEED_URL="https://updates.example.com:8443/a@b.xml" run "happy: a feed with a port and a path -> goes on" 0
 
 reset; echo "signed bytes" > "$zip"; echo "<not xml" > "$tmp/dist/appcast.xml"
 run "AJ-02 appcast present but unreadable + ZIP present -> refused (fail closed)" 1

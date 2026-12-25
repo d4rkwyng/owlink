@@ -60,5 +60,18 @@ STUB_PERF_KIND_A=missing run "astra-510: baseline metric missing -> INVALID" 1 "
 STUB_PERF_KIND_A=over STUB_PERF_KIND_B=over run "astra-510: candidate over an absolute limit -> INVALID" 1 "perf-check round 1 side B exited 1"
 STUB_PERF_KIND_B=nometric run "astra-510: candidate measured no metrics -> INVALID" 1 "perf-check round 1 side B exited 1"
 STUB_LAUNCH_RC_A=2 run "astra-510: baseline launch-speed-check exited 2 (it runs with no limits) -> INVALID" 1 "launch-speed-check round 1 side A exited 2"
+# astra-643: --build with a baseline that does not build must stop, not compare the apps of an earlier build.
+base="$tmp/home/GitHub/cedric-wt/baseline"; mkdir -p "$base/Scripts" || exit 1
+printf '#!/bin/bash\nexit "${STUB_BUILD_RC_A:-0}"\n' > "$base/Scripts/bundle-app.sh"
+printf '#!/bin/bash\nexit "${STUB_BUILD_RC_B:-0}"\n' > "$tmp/t/Scripts/bundle-app.sh"
+chmod +x "$base/Scripts/bundle-app.sh" "$tmp/t/Scripts/bundle-app.sh"
+build() { # name want-rc
+    local rc
+    (cd "$tmp/t" && HOME="$tmp/home" PERF_COMPARE_MAX_LOAD=100000 bash Scripts/perf-compare.sh --build --rounds 2 "$tmp/A/Owlink.app" "$tmp/B/Owlink.app" >/dev/null 2>&1); rc=$?
+    want "$1" "$2" "$rc"
+}
+build "happy: --build, both build -> pass" 0
+STUB_BUILD_RC_A=7 build "astra-643: --build, the baseline does not build -> stops" 7
+STUB_BUILD_RC_B=8 build "astra-643: --build, the candidate does not build -> stops" 8
 [ "$fails" = 0 ] && echo "perf-compare-check: all ok" || echo "perf-compare-check: $fails FAILED"
 exit "$fails"
