@@ -17,6 +17,7 @@ Merged since the last release; ships in the next update.
 - **Undo Reload (Mac):** If another app turned a file into a binary property list, the plain text that Undo brings back can be saved in another file with Save As.
 - **Editing (Mac):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink’s own tests, on macOS 15 and later.
 - **Find in Files (Mac):** Tab goes from the search field to the Replace field and back again.
+- **AI server settings:** Improved how the server address is stored.
 
 ## [0.7.6] - 2026-12-25
 

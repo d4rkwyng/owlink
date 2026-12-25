@@ -285,7 +285,7 @@ final class AISettingsSection: NSObject {
     private func load() {
         enabledBox.state = settings.enabled ? .on : .off
         presetPopup.selectItem(at: LocalAISettings.Backend.allCases.firstIndex(of: settings.backend) ?? 0)
-        urlField.stringValue = settings.baseURL.absoluteString
+        urlField.stringValue = settings.shownAddress
         intervalPopup.selectItem(at: intervals.firstIndex(of: settings.minInterval) ?? 0)
         automaticBox.state = settings.automaticChecks ? .on : .off
         launchBox.state = settings.loadModelAtLaunch ? .on : .off
@@ -347,7 +347,7 @@ final class AISettingsSection: NSObject {
         urlField.isEditable = custom
         urlField.isSelectable = true
         urlField.textColor = custom ? .labelColor : .secondaryLabelColor
-        if !custom { urlField.stringValue = settings.baseURL.absoluteString }
+        if !custom { urlField.stringValue = settings.shownAddress }
 
         let builtIn = settings.backend == .builtIn
         let apple = settings.backend == .apple
@@ -541,7 +541,10 @@ final class AISettingsSection: NSObject {
     private func adopt(_ next: LocalAISettings) {
         if next.backend != settings.backend || next.baseURL != settings.baseURL { report = nil }
         // Custom's own address is back: `refresh` leaves the field alone while it can be edited.
-        if next.backend != settings.backend { urlField.stringValue = next.baseURL.absoluteString }
+        // A typed password goes from the field once it is taken.
+        if next.backend != settings.backend || ServerLogin(LocalAISettings.parseEndpoint(urlField.stringValue))?.password != nil {
+            urlField.stringValue = next.shownAddress
+        }
         settings = next
     }
 

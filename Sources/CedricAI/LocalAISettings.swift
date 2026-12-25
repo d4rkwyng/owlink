@@ -31,6 +31,8 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public var baseURL: URL
     /// The address typed for Custom, kept while another engine is chosen (nil: none was).
     public private(set) var customURL: URL?
+    /// Custom's sign-in is stored but couldn't be read (the Keychain is locked): saving these settings keeps it.
+    private var loginUnread = false
     /// The model id as `/v1/models` lists it; nil = auto-pick a small Qwen.
     public var model: String?
     /// Minimum seconds between two requests for the same document.
@@ -197,6 +199,22 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         case enabled, backend, baseURL, model, minInterval, pauseDelay, timeout, minIdle, automaticChecks, loadModelAtLaunch, customURL
     }
 
+    /// An address is written without its sign-in, which `save(to:)` stores apart.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(backend, forKey: .backend)
+        try c.encode(ServerLogin.removed(from: baseURL), forKey: .baseURL)
+        try c.encodeIfPresent(customURL.map(ServerLogin.removed(from:)), forKey: .customURL)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encode(minInterval, forKey: .minInterval)
+        try c.encode(pauseDelay, forKey: .pauseDelay)
+        try c.encode(timeout, forKey: .timeout)
+        try c.encode(minIdle, forKey: .minIdle)
+        try c.encode(automaticChecks, forKey: .automaticChecks)
+        try c.encode(loadModelAtLaunch, forKey: .loadModelAtLaunch)
+    }
+
     /// Settings saved before `minIdle` or `automaticChecks` existed still
     /// load (with this Mac's defaults).
     public init(from decoder: Decoder) throws {
@@ -227,12 +245,48 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     /// The saved settings; with nothing saved, the defaults with the best
     /// engine this Mac has (`AIEngines.defaultBackend`). Still off.
     public static func load(from defaults: UserDefaults = .standard,
-                            defaultBackend: @autoclosure () -> Backend = AIEngines.defaultBackend()) -> LocalAISettings {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let s = try? JSONDecoder().decode(LocalAISettings.self, from: data) else {
-            return LocalAISettings(backend: defaultBackend())
+                            defaultBackend: @autoclosure () -> Backend = AIEngines.defaultBackend(),
+                            logins: any ServerLoginStore = ServerLogins.current) -> LocalAISettings {
+        guard var s = stored(in: defaults) else { return LocalAISettings(backend: defaultBackend()) }
+        if ServerLogin(s.baseURL) != nil || ServerLogin(s.customURL) != nil {
+            s = movingLogin(in: defaults, logins: logins) ?? s
+        } else if let server = defaults.string(forKey: loginServerKey), let url = s.serverAddress,
+                  server == LocalEndpointPolicy.destinationKey(url) {
+            if let login = logins.login(for: server) { s.serverAddress = login.added(to: url) } else { s.loginUnread = true }
         }
         return s
+    }
+
+    /// The server (`LocalEndpointPolicy.destinationKey`) whose sign-in is in the login store. Absent for an address
+    /// without one, and then the store is never asked.
+    static let loginServerKey = "CedricLocalAILoginServer"
+
+    private static let savingLock = NSRecursiveLock()
+
+    private static func stored(in defaults: UserDefaults) -> LocalAISettings? {
+        defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(LocalAISettings.self, from: $0) }
+    }
+
+    /// Custom's address, in use or kept while another engine is chosen: the only one that can have a sign-in.
+    private var serverAddress: URL? {
+        get { backend == .custom ? baseURL : customURL }
+        set {
+            guard let newValue else { return }
+            if backend == .custom { baseURL = newValue } else { customURL = newValue }
+        }
+    }
+
+    /// Settings saved by an earlier version, saved again as this one does. If the sign-in can't be stored they stay
+    /// as they are, and the next read tries again.
+    private static func movingLogin(in defaults: UserDefaults, logins: any ServerLoginStore) -> LocalAISettings? {
+        savingLock.withLock {
+            // Read again: another thread may have saved since.
+            guard let s = stored(in: defaults) else { return nil }
+            if let url = s.serverAddress, let login = ServerLogin(url),
+               !logins.save(login, for: LocalEndpointPolicy.destinationKey(url)) { return s }
+            s.save(to: defaults, logins: logins)
+            return s
+        }
     }
 
     /// One change made in a Settings window: applied to the settings as they are saved now, never to the copy the
@@ -248,10 +302,39 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         return result
     }
 
-    public func save(to defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(self) {
+    public func save(to defaults: UserDefaults = .standard, logins: any ServerLoginStore = ServerLogins.current) {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        Self.savingLock.withLock {
+            let server = serverAddress.map(LocalEndpointPolicy.destinationKey)
+            let before = defaults.string(forKey: Self.loginServerKey)
+            var now: String?
+            if let server, let login = ServerLogin(serverAddress) {
+                if logins.login(for: server) != login { logins.save(login, for: server) }
+                now = server
+            } else if loginUnread, server == before {
+                now = before
+            }
+            if now != before { defaults.set(now, forKey: Self.loginServerKey) }
             defaults.set(data, forKey: Self.defaultsKey)
+            if let before, before != now { logins.delete(for: before) }
         }
+    }
+
+    // MARK: The address in Settings
+
+    /// The address as Settings shows it: never with the password.
+    public var shownAddress: String {
+        guard let login = ServerLogin(baseURL), login.password != nil else { return baseURL.absoluteString }
+        return ServerLogin(user: login.user, password: nil).added(to: baseURL).absoluteString
+    }
+
+    /// The address typed in Settings (`parseEndpoint`). The field doesn't show the password, so an address for the
+    /// same user on the same server, typed without one, keeps the one it has.
+    public func typedAddress(_ raw: String) -> URL? {
+        guard let url = Self.parseEndpoint(raw) else { return nil }
+        guard let typed = ServerLogin(url), typed.password == nil, let has = ServerLogin(baseURL), has.user == typed.user,
+              LocalEndpointPolicy.destinationKey(url) == LocalEndpointPolicy.destinationKey(baseURL) else { return url }
+        return has.added(to: url)
     }
 }
 
@@ -553,8 +636,8 @@ extension LocalAISettings {
         next.enabled = draft.enabled
         if draft.backend != next.backend { next.selectBackend(draft.backend) }
         // While another engine was chosen the field showed that engine's address: left as it was, it isn't Custom's.
-        let untouched = backend != .custom && draft.addressText == baseURL.absoluteString
-        if draft.backend == .custom, !untouched, let url = Self.parseEndpoint(draft.addressText), url != next.baseURL {
+        let untouched = backend != .custom && draft.addressText == shownAddress
+        if draft.backend == .custom, !untouched, let url = next.typedAddress(draft.addressText), url != next.baseURL {
             next.baseURL = url
         }
         // The model still shown was picked on the server before this one: back to automatic.

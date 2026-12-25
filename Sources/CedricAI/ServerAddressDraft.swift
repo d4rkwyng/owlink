@@ -15,7 +15,7 @@ public enum ServerAddressDraft {
 
     /// Parses `typed` and, if it is a local address, makes it the server.
     public static func commit(_ typed: String, into settings: inout LocalAISettings) -> Outcome {
-        guard let url = LocalAISettings.parseEndpoint(typed) else {
+        guard let url = settings.typedAddress(typed) else {
             return .rejected(String(localized: "That isn’t an address Owlink can use."))
         }
         guard LocalEndpointPolicy.isAllowed(url) else {
@@ -34,7 +34,7 @@ public enum ServerAddressDraft {
     public static func commitOnDone(_ typed: String, into settings: inout LocalAISettings) -> Outcome {
         guard settings.backend.usesServer else { return .unchanged }
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text != settings.baseURL.absoluteString else { return .unchanged }
+        guard !text.isEmpty, text != settings.shownAddress else { return .unchanged }
         return commit(text, into: &settings)
     }
 }
