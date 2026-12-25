@@ -189,6 +189,10 @@ Merged since the last release; ships in the next update.
 - **A save that failed (iPhone and iPad):** The strip and the "isn’t saved" question now have **Try Again**.
 - **Opening a file (Mac):** A file that is already open shows its tab when you open it through a link to it, or with other capitals in its name. Before, it opened a second tab, and each could save over the other.
 - **Folders you allowed (iPhone and iPad):** A folder that wasn't available when Owlink started, as on a drive, is used again once it is back. Before, that took a restart.
+- **Find Next (Mac):** ⌘G and ⇧⌘G go to the next or previous match with the find bar closed, so ⌘E and then ⌘G works as in other apps. Before, they only opened the bar.
+- **Binary property lists (Mac):** Unsaved text whose file was deleted while Owlink was closed is saved as a binary property list again. Before, it was saved as XML.
+- **iCloud conflicts (iPhone and iPad):** If Owlink couldn't copy every version, the text can be edited again once the conflict is settled on another device. Before, you had to close the document.
+- **Changed on disk (Mac):** The bar now says that your unsaved edits are still here when you start typing after it appears.
 
 ## [0.7.5] - 2026-12-23
 

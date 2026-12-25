@@ -69,6 +69,34 @@ final class IOSDraftsTests: XCTestCase {
         guard case .success? = result else { return XCTFail("expected success, got \(String(describing: result))") }
     }
 
+    // MARK: astra-58: no copy could be made, then the conflict was settled elsewhere
+
+    /// FIX: the text stayed read-only until the document was closed.
+    func testTheTextIsEditableAgainOnceAConflictThatCouldNotBeCopiedIsSettled() throws {
+        let (doc, _) = try openDocument("mine\n")
+        let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        window.rootViewController = UINavigationController(rootViewController: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        windows.append(window)
+        XCTAssertTrue(editor.editGate.isEditable)
+
+        editor.conflictResolver = ConflictResolver(document: doc)
+        editor.setEditLock(.conflict, true)
+        // GUARD: while the versions are being copied or the choice is up, a state change unlocks nothing.
+        editor.documentStateChanged()
+        XCTAssertFalse(editor.editGate.isEditable)
+        XCTAssertNotNil(editor.conflictResolver)
+
+        editor.conflictNotBackedUp(.noCopy("too large"))
+        XCTAssertFalse(editor.editGate.isEditable, "still in conflict: read-only")
+        // The document is no longer in conflict (it never was here).
+        editor.documentStateChanged()
+        XCTAssertTrue(editor.editGate.isEditable, "settled elsewhere: editable again")
+        XCTAssertNil(editor.conflictResolver, "the next conflict is asked about")
+    }
+
     // MARK: astra-692: check + removeOtherVersions inside one coordinated write
 
     /// FIX: a version arriving via a concurrent coordinated writer before removeOtherVersions

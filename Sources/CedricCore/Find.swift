@@ -45,6 +45,13 @@ public enum FindEngine {
         }
     }
 
+    /// Whether Find Next or Previous has to show the find bar instead of stepping: there is nothing to
+    /// find, or the bar is hidden and its pattern can't be used (the bar says why).
+    public static func stepNeedsBar(hidden: Bool, query: String, options: FindOptions) -> Bool {
+        if query.isEmpty { return true }
+        return hidden && (try? regex(query, options)) == nil
+    }
+
     /// Matching options for a search inside part of the text: `^` and `$`
     /// are decided by the whole text, not by the edges of the searched range
     /// (a search from the caret otherwise took the caret as a line start).

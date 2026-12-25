@@ -647,7 +647,13 @@ extension EditorViewController {
         let state = document.documentState
         setEditLock(.documentLocked, state.contains(.editingDisabled))
         if state.contains(.savingError), saveErrorBanner.isHidden { saveFailed(nil) }
-        if state.contains(.inConflict), conflictResolver == nil, !closing { beginConflict() }
+        if state.contains(.inConflict) {
+            if conflictResolver == nil, !closing { beginConflict() }
+        } else if conflictBackUpFailed {
+            // Settled elsewhere (another device) after no copy could be made here: nothing is left to ask,
+            // and the text may be edited again (astra-58).
+            endConflict()
+        }
     }
 
     // MARK: Failed saves
@@ -722,13 +728,18 @@ extension EditorViewController {
         resolver.backUp(v, unsavedText: document.hasUnsavedChanges ? textView.text : nil) { [weak self] failure in
             guard let self else { return }
             if let failure {
-                // Nothing resolved and nothing removed: the conflict stays
-                // (iCloud keeps every version), and so does the lock.
-                self.showAlert(String(localized: "This file has a conflict"), failure.localizedDescription)
+                self.conflictNotBackedUp(failure)
                 return
             }
             self.askConflict(resolver, v)
         }
+    }
+
+    /// Nothing resolved and nothing removed: the conflict stays (iCloud keeps every version), and so does
+    /// the lock, until the conflict is settled elsewhere (`documentStateChanged`).
+    func conflictNotBackedUp(_ failure: ConflictResolver.Failure) {
+        conflictBackUpFailed = true
+        showAlert(String(localized: "This file has a conflict"), failure.localizedDescription)
     }
 
     private func askConflict(_ resolver: ConflictResolver, _ v: ConflictResolver.Versions, note: String? = nil) {
@@ -923,6 +934,7 @@ extension EditorViewController {
 
     private func endConflict() {
         conflictResolver = nil
+        conflictBackUpFailed = false
         setEditLock(.conflict, false)
         // Another conflict may have come in meanwhile.
         if document.documentState.contains(.inConflict),

@@ -414,7 +414,8 @@ follows the editor's theme, and in right-to-left languages it mirrors.
 
 **Find and replace** in the current document, with regular expressions
 (ICU syntax), match case and whole word; ⌘F, ⌥⌘F,
-⌘G / ⇧⌘G, ⌘E. Replace All is one undo step.
+⌘G / ⇧⌘G, ⌘E. ⌘G and ⇧⌘G also work with the find bar closed, so ⌘E and
+then ⌘G finds the selected text again. Replace All is one undo step.
 
 **The Replace template** (with Regex on; the same in Replace in Files
 and on iPhone and iPad). With Regex off the Replace text is inserted as
