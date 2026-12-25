@@ -138,13 +138,17 @@ final class EditorSpelling {
     /// Misspellings in scope within `range` (the visible lines by default).
     func misspellings(in range: NSRange? = nil) -> [NSRange] {
         guard checksThisDocument, let tv = tab?.primaryTextView else { return [] }
+        // astra-821: the document's or the user's spelling language, not nil.
+        return misspellings(in: range, language: spellingLanguage(for: tv.string))
+    }
+
+    private func misspellings(in range: NSRange?, language: String?) -> [NSRange] {
+        guard checksThisDocument, let tv = tab?.primaryTextView else { return [] }
         let ns = tv.string as NSString
         guard ns.length > 0 else { return [] }
         let r = range ?? tv.visibleCharacterRange ?? NSRange(location: 0, length: min(ns.length, 20_000))
         var found: [NSRange] = []
         let dictionary = EditorTextView.spellDictionary
-        // astra-821: the document's or the user's spelling language, not nil.
-        let language = spellingLanguage(for: tv.string)
         for s in scope(for: r) where s.length > 0 {
             let ranges: [NSRange]
             if let language {
@@ -175,17 +179,10 @@ final class EditorSpelling {
 
     /// Misspellings inside `scope`, checked in `language` by name.
     static func misspellings(in ns: NSString, scope s: NSRange, language: String, tag: Int) -> [NSRange] {
-        var out: [NSRange] = []
-        var at = s.location
-        let end = min(NSMaxRange(s), ns.length)
-        while at < end {
-            let m = NSSpellChecker.shared.checkSpelling(of: ns as String, startingAt: at, language: language, wrap: false,
-                                                        inSpellDocumentWithTag: tag, wordCount: nil)
-            guard m.location != NSNotFound, m.length > 0, m.location < end else { break }
-            if m.location >= s.location, NSMaxRange(m) <= end { out.append(m) }
-            at = max(NSMaxRange(m), at + 1)
+        SpellScan.misspellings(in: ns, scope: s) { part, at in
+            NSSpellChecker.shared.checkSpelling(of: part, startingAt: at, language: language, wrap: false,
+                                                inSpellDocumentWithTag: tag, wordCount: nil)
         }
-        return out
     }
 
     /// The owl's "Fix N typos?": the fixable misspellings with a first
@@ -225,9 +222,9 @@ final class EditorSpelling {
     func selectNext() {
         guard let tv = tab?.textView else { return }
         let ns = tv.string as NSString
-        let all = misspellings(in: NSRange(location: 0, length: min(ns.length, 500_000)))
-        let after = NSMaxRange(tv.selectedRange())
-        guard let next = all.first(where: { $0.location >= after }) ?? all.first else { NSSound.beep(); return }
+        let language = spellingLanguage(for: tv.string)
+        guard let next = SpellScan.next(in: ns, after: NSMaxRange(tv.selectedRange()),
+                                        find: { misspellings(in: $0, language: language) }) else { NSSound.beep(); return }
         tv.setSelectedRange(next)
         tv.scrollRangeToVisible(next)
         NSSpellChecker.shared.updateSpellingPanel(withMisspelledWord: ns.substring(with: next))

@@ -127,9 +127,17 @@ public struct SpellStepper: Sendable {
         var auto: [SpellStepItem] = []
         for item in found where !ignored.contains(item.word) {
             if canChange, changeAll[item.word] != nil { auto.append(item); continue }
-            guard !pending.contains(where: { $0.range == item.range }), current?.range != item.range else { continue }
+            // `pending` is in key order: a search by halves (astra-412: a look through all of it for each word took
+            // billions of steps in a 1 MB file with many typos).
             let k = key(item.range.location)
-            let i = pending.firstIndex { key($0.range.location) > k } ?? pending.count
+            var i = 0, high = pending.count
+            while i < high {
+                let mid = (i + high) / 2
+                if key(pending[mid].range.location) > k { high = mid } else { i = mid + 1 }
+            }
+            let known = pending[..<i].reversed().prefix { $0.range.location == item.range.location }
+                .contains { $0.range == item.range }
+            guard !known, current?.range != item.range else { continue }
             pending.insert(item, at: i)
         }
         return replace(auto)
