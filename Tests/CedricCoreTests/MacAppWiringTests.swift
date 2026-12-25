@@ -409,6 +409,13 @@ struct MacAppWiringTests {
         #expect(copy.contains("let asPlist = PlistFile.savesAsBinary(") && copy.contains("asBinaryPlist: asPlist)"))
     }
 
+    /// TextKit can loop forever when asked what is at a point below the text's end (the layouthang check).
+    @Test func theVisibleRangeNeverAsksBelowTheText() throws {
+        let range = try body("var visibleCharacterRange", in: "Sources/CedricApp/EditorTextView.swift")
+        #expect(range.contains("textLayoutFragment(for: top)") && !range.contains("textLayoutFragment(for: bottom)"))
+        #expect(range.contains("enumerateTextLayoutFragments(from: first.rangeInElement.location"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {
