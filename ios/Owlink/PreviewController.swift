@@ -776,23 +776,26 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     /// (just below the navigation bar while it shows), through the scroll view as `applyPendingFraction` does. The scroll
     /// view's content size lags the page's layout a little after a load:
     /// until it matches the document's (by the width's scale), and while
-    /// a new page's commit moves it back, it tries again shortly (a few
-    /// times at most).
-    private func scroll(toAnchor fragment: String, attempt: Int = 0) {
+    /// a new page's commit moves it back, it tries again shortly, for up
+    /// to `anchorPatience` (a slow device took over a second), and stops
+    /// once the reader scrolls the page.
+    private func scroll(toAnchor fragment: String, since start: Date = Date()) {
         let ids = PreviewAnchor.candidates(for: fragment)
         guard !ids.isEmpty else { return }
         let gen = generation
         web.callAsyncJavaScript(Self.anchorScript, arguments: ["ids": ids], in: nil, in: .defaultClient) { [weak self] result in
             guard let self, gen == self.generation else { return }
             let s = self.web.scrollView
+            let waits = Date().timeIntervalSince(start) < Self.anchorPatience
+            if s.isTracking || s.isDragging || s.isDecelerating { self.finishAnchor(fragment, found: true); return }
             if case .success(let value) = result, let d = value as? [String: Any],
                let y = (d["y"] as? NSNumber)?.doubleValue, let h = (d["h"] as? NSNumber)?.doubleValue, h > 0 {
                 let w = (d["w"] as? NSNumber)?.doubleValue ?? 0
                 let expected = w > 0 ? s.contentSize.width / CGFloat(w) * CGFloat(h) : s.contentSize.height
-                if attempt < 20, s.contentSize.width == 0 || abs(s.contentSize.height - expected) > max(2, expected * 0.01) {
+                if waits, s.contentSize.width == 0 || abs(s.contentSize.height - expected) > max(2, expected * 0.01) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                         guard let self, gen == self.generation else { return }
-                        self.scroll(toAnchor: fragment, attempt: attempt + 1)
+                        self.scroll(toAnchor: fragment, since: start)
                     }
                     return
                 }
@@ -808,8 +811,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                     guard let self, gen == self.generation else { return }
                     let held = abs(s.contentOffset.y - target) <= 1 || s.isTracking || s.isDragging || s.isDecelerating
-                    if !held, attempt < 20 {
-                        self.scroll(toAnchor: fragment, attempt: attempt + 1)
+                    if !held, waits {
+                        self.scroll(toAnchor: fragment, since: start)
                     } else {
                         self.finishAnchor(fragment, found: true)
                     }
@@ -819,6 +822,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self.finishAnchor(fragment, found: false) // nothing matched: the place stays
         }
     }
+
+    static let anchorPatience = 10.0
 
     /// How far below the top of the visible page a heading lands: clear
     /// of the Back/Forward/This Document bar (and a small gap) while it

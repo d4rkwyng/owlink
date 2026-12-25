@@ -99,6 +99,31 @@ final class CardPreviewIOSTests: XCTestCase {
         return s + "END:VCALENDAR\r\n"
     }
 
+    /// The scroll view's content size can lag the page by more than a second on a slow device: the calendar opened at
+    /// the top instead. Here the size is held back for four seconds.
+    func testCalendarOpensAtThisMonthWhenThePageSettlesLate() async throws {
+        let e = editor(calendar, .calendar, ext: "ics", size: CGSize(width: 402, height: 874))
+        e.togglePreview()
+        let p = try XCTUnwrap(e.preview)
+        let s = p.web.scrollView
+        let opened = Date()
+        var loaded: Date?
+        var size = CGSize.zero
+        while Date().timeIntervalSince(opened) < 60 {
+            if loaded == nil, !p.web.isLoading, p.expectedPageURL == nil, p.servedPageHTML?.contains("Meeting 28") == true { loaded = Date() }
+            if let loaded, size.height > 0, Date().timeIntervalSince(loaded) > 4 { break }
+            if s.contentSize.height > 1 { size = s.contentSize }
+            s.contentSize = CGSize(width: size.width, height: 1)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertGreaterThan(size.height, 2_000)
+        XCTAssertEqual(p.anchorScrolls, 0, "still waiting for the page")
+        s.contentSize = size
+        for _ in 0..<200 where p.anchorScrolls == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        let top = try await number(p, "document.getElementById('cal-upcoming').getBoundingClientRect().top")
+        XCTAssertLessThan(abs(top), 80, "opens at this month")
+    }
+
     func testCalendarOpensAtThisMonthAndLeavesTheTextAlone() async throws {
         for (size, name) in [(CGSize(width: 402, height: 874), "phone"), (CGSize(width: 1024, height: 768), "pad")] {
             let text = calendar
@@ -112,7 +137,7 @@ final class CardPreviewIOSTests: XCTestCase {
             XCTAssertTrue(page.contains("script-src 'none'") && page.contains("connect-src 'none'"))
             // Scrolled past the old months to the one with something to come.
             var top = -1.0
-            for _ in 0..<60 {
+            for _ in 0..<240 {
                 top = try await number(p, "document.getElementById('cal-upcoming').getBoundingClientRect().top")
                 if abs(top) < 80 { break }
                 try await Task.sleep(for: .milliseconds(50))
