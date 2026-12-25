@@ -60,6 +60,10 @@ for b in "$@"; do
         # grown: the bundle's real pass output with a 4-digit count (CI run 51407202378: AI reached
         # 1006 tests, and a pass line told apart by its number of digits was no longer AI's)
         grown) sed -E 's/Test run with [0-9]+ tests/Test run with 1006 tests/' "$FAKE_DATA/$f" ;;
+        # skipped: the bundle's pass output with one skipped test (CI run 51824778562: xctest then says
+        # "with 1 test skipped and 0 failures"); mostly-skipped: nearly nothing ran
+        skipped) sed -E 's/tests, with 0 failures/tests, with 1 test skipped and 0 failures/' "$FAKE_DATA/$f" ;;
+        mostly-skipped) sed -E 's/tests, with 0 failures/tests, with 640 tests skipped and 0 failures/' "$FAKE_DATA/$f" ;;
         fail) cat "$FAKE_DATA/fail-excerpt.txt"; fail=1 ;;
     esac
 done
@@ -195,6 +199,16 @@ check "14b AI has 1006 tests, Core has no pass line of its own -> non-zero, fail
 run_case 'OwlinkCoreTests=hang OwlinkAITests=grown\n\n'
 { [ "$rc" = 0 ] && [ "$ncalls" = 2 ] && [ "$call2" = OwlinkCoreTests ] && has "$warn"; } && r=ok || r="rc=$rc calls=$ncalls [$call2]"
 check "14c Core hangs, AI has 1006 tests -> only Core retried" "$r"
+
+# 15 (CI run 51824778562): a test that skips itself doesn't take the bundle's pass line away
+run_case 'OwlinkSnapshotTests=skipped\n'
+{ [ "$rc" = 0 ] && [ "$ncalls" = 1 ] && ! has "INFRA RETRY" && ! has "failing closed"; } && r=ok || r="rc=$rc calls=$ncalls verdict=[$(printf '%s' "$out" | grep -E 'MISSING|ALL PASSED')]"
+check "15 all pass, Snapshot skipped 1 test -> exit 0, no retry" "$r"
+
+# 15b: a run that skipped 10 or more is no pass
+run_case 'OwlinkSnapshotTests=mostly-skipped\n'
+{ [ "$rc" != 0 ] && has "failing closed" && has "MISSING OwlinkSnapshotTests"; } && r=ok || r="rc=$rc calls=$ncalls verdict=[$(printf '%s' "$out" | grep -E 'MISSING|ALL PASSED')]"
+check "15b Snapshot skipped 640 tests -> non-zero, fails closed" "$r"
 
 # 7: the classifier alone, on the unedited real logs
 cls() { python3 -I "$here/ios-connect-retry.py" classify --repo "$repo" "$@"; }

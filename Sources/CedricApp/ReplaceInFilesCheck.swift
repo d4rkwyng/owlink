@@ -100,7 +100,7 @@ extension DevChecks {
                 // Typing (not only Return or a search) re-validates the buttons.
                 expect(panel.previewButton.isEnabled, "typing a query in a fresh panel enables Preview Replace…")
                 /// What Tab (or ⇧Tab) in the field being edited goes to.
-                func afterTab(_ command: Selector) -> NSView? {
+                @MainActor func afterTab(_ command: Selector) -> NSView? {
                     let w = tab.window
                     (w?.firstResponder as? NSTextView)?.doCommand(by: command)
                     return ((w?.firstResponder as? NSTextView)?.delegate as? NSView) ?? w?.firstResponder as? NSView
