@@ -81,6 +81,8 @@ public struct GitFileStatus: Equatable, Sendable {
     public var branch: String?
     /// The branch's upstream (`origin/main`), if it has one.
     public var upstream: String?
+    /// The remote `upstream` is on, when that is a name in the config (`refs/heads/main`) rather than `origin/main`.
+    public var upstreamRemote: String?
     /// The file differs from HEAD (staged or not), or is untracked.
     public var changed = false
     /// The file isn't in git at all (`??`).
@@ -90,6 +92,16 @@ public struct GitFileStatus: Equatable, Sendable {
 
     public init(headSHA: String? = nil, branch: String? = nil, upstream: String? = nil) {
         self.headSHA = headSHA; self.branch = branch; self.upstream = upstream
+    }
+
+    /// The ref a link to `remote` uses: the upstream branch's name there, which may differ from the local branch's
+    /// (astra-127); HEAD's commit when the branch has no upstream on that remote.
+    public func linkRef(remote: String = "origin") -> String? {
+        guard let headSHA else { return nil }
+        guard branch != nil, let upstream else { return headSHA }
+        let heads = "refs/heads/", prefix = remote + "/"
+        if upstream.hasPrefix(heads) { return upstreamRemote == remote ? String(upstream.dropFirst(heads.count)) : headSHA }
+        return upstream.hasPrefix(prefix) ? String(upstream.dropFirst(prefix.count)) : headSHA
     }
 
     /// The status bar's label: the branch, or the short SHA when detached.
@@ -514,6 +526,7 @@ public struct GitProbe: Sendable {
         if case .branch(let b) = head {
             p.status.branch = b
             p.status.upstream = GitConfigSafety.value(entries, "branch.\(b).merge")
+            p.status.upstreamRemote = GitConfigSafety.value(entries, "branch.\(b).remote")
         }
         if let h = GitRunner.run(["rev-parse", "-q", "--verify", "HEAD^{commit}"], cwd: dir), h.status == 0 {
             p.status.headSHA = h.text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -347,13 +347,9 @@ final class GitTabState {
 
     var remote: GitHubRemote? { repo?.remote }
 
-    /// The ref a GitHub link uses: the branch when it has an upstream (so
-    /// it is likely pushed), else HEAD's commit.
-    var linkRef: String? {
-        guard let status, let sha = status.headSHA else { return nil }
-        if let b = status.branch, status.upstream != nil { return b }
-        return sha
-    }
+    /// The ref a GitHub link uses: the branch's name on origin when it has an upstream there (so it is likely
+    /// pushed), else HEAD's commit.
+    var linkRef: String? { status?.linkRef() }
 
     func gitHubLink(lines: ClosedRange<Int>?) -> String? {
         guard let remote, let ref = linkRef, let path = relativePath, baseText != nil else { return nil }

@@ -217,6 +217,10 @@ Merged since the last release; ships in the next update.
 - **Find in Files:** In the include and exclude fields, `**` works anywhere in a path, such as `build/**/*.o` or `build/**`.
 - **Compare:** A tab that replaced spaces, or the reverse, is marked in the line.
 - **Cedric:** One `() =>` in a file no longer hides every hint about a name that is not defined.
+- **Encoding (iPhone and iPad):** A file that changes in iCloud or in another app keeps the encoding you picked for it. Before, Owlink guessed the encoding again.
+- **Undo Reload (Mac):** If a reload turned the file into a binary property list, Undo gives back text that you can save again.
+- **Daily words:** If your clock or time zone goes back to a day you already wrote in, that day keeps its words.
+- **GitHub links:** Copy GitHub Link and Open on GitHub use the branch’s name on GitHub, not its local name.
 
 ## [0.7.5] - 2026-12-23
 

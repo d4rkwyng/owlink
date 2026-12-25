@@ -24,6 +24,22 @@ final class DailyWordTests: XCTestCase {
         return DailyWordCounter(defaults: defaults, calendar: calendar, now: { self.clock })
     }
 
+    /// astra-333: flying west past midnight took the first day's words away.
+    func testADayThatComesBackKeepsItsWords() {
+        let c = counter()
+        c.rebaseline(key: "a", words: 100)
+        c.note(key: "a", words: 150)
+        clock += 86_400
+        c.note(key: "a", words: 160)
+        XCTAssertEqual(c.wordsToday, 10)
+        clock -= 86_400
+        c.note(key: "a", words: 161)
+        XCTAssertEqual(c.wordsToday, 51)
+        clock += 86_400
+        c.roll()
+        XCTAssertEqual(c.wordsToday, 10)
+    }
+
     private func editor(_ text: String, counter: DailyWordCounter) -> EditorViewController {
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
         doc.text = text

@@ -182,11 +182,12 @@ public struct DailyWordLog: Equatable, Sendable {
         return true
     }
 
-    /// True when `day` is a new day and the in-memory total was zeroed.
-    public mutating func roll(to day: String) -> Bool {
-        let next = ledger.words.rolled(to: day)
-        guard next != ledger.words else { return false }
-        ledger.words = next
+    /// True when `day` is another day than the total's. `stored`: the count kept for that day, zero for a new one. A
+    /// clock or time zone that goes back to a day already written in finds its words again (astra-333: they were
+    /// replaced by a count from zero).
+    public mutating func roll(to day: String, stored: (String) -> Int) -> Bool {
+        guard day != ledger.words.day else { return false }
+        ledger.words = DailyWords(day: day, words: stored(day))
         return true
     }
 }

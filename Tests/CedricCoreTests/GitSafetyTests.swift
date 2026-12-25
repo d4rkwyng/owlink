@@ -150,10 +150,12 @@ import Testing
         #expect(GitRunner.run(["add", "s:d/HEAD:a:b.txt", ".gitignore"], cwd: repo)?.status == 0)
         #expect(GitRunner.run(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], cwd: repo)?.status == 0)
         #expect(GitRunner.run(["config", "branch.main.merge", "refs/heads/main"], cwd: repo)?.status == 0)
+        #expect(GitRunner.run(["config", "branch.main.remote", "origin"], cwd: repo)?.status == 0)
         #expect(GitRunner.run(["config", "remote.origin.url", "git@github.com:o/r.git"], cwd: repo)?.status == 0)
         let loc = GitLocation.find(for: colon)!
         var p = try #require(GitProbe.probe(file: colon, location: loc))
         #expect(!p.refused && p.status.branch == "main" && p.status.upstream == "refs/heads/main" && p.status.headSHA?.count == 40)
+        #expect(p.status.linkRef() == "main")
         #expect(p.relativePath == "s:d/HEAD:a:b.txt", "a name with colons")
         #expect(p.base == Data("one\n".utf8) && !p.status.changed && !p.status.untracked)
         #expect(p.remoteURL == "git@github.com:o/r.git")

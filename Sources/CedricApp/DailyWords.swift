@@ -38,7 +38,8 @@ final class DailyWordCounter {
 
     func note(key: String, words: Int, now: Date = Date()) {
         let day = DailyWords.dayString(for: now, calendar: calendar)
-        guard log.note(key: key, words: words, on: day) else { return }
+        let rolled = roll(to: day)
+        guard log.note(key: key, words: words, on: day) || rolled else { return }
         store()
         onChange?()
     }
@@ -60,7 +61,8 @@ final class DailyWordCounter {
     /// after a note. Applies the words typed in between, once.
     func rebaseOriginal(key: String, original: Int, now: Date = Date()) {
         let day = DailyWords.dayString(for: now, calendar: calendar)
-        guard log.rebaseOriginal(key: key, original: original, on: day) else { return }
+        let rolled = roll(to: day)
+        guard log.rebaseOriginal(key: key, original: original, on: day) || rolled else { return }
         store()
         onChange?()
     }
@@ -75,8 +77,12 @@ final class DailyWordCounter {
     /// the next note. Baselines stay.
     func rollToNow(now: Date = Date()) {
         let day = DailyWords.dayString(for: now, calendar: calendar)
-        guard log.roll(to: day) else { return }
+        guard roll(to: day) else { return }
         onChange?()
+    }
+
+    private func roll(to day: String) -> Bool {
+        log.roll(to: day, stored: { persists ? DailyWordDefaults.words(on: $0, defaults: defaults) : 0 })
     }
 
     private func store() {

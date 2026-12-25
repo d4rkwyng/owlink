@@ -36,6 +36,9 @@ final class TextDocument: UIDocument {
     /// Not valid UTF-8: read as the 8-bit encoding TextCodec guessed. The
     /// editor says so (Reopen with Encoding… / Keep), as the Mac's bar.
     var encodingGuessed = false
+    /// The encoding the person picked for this file (Reopen with Encoding, Keep). A reload reads the file in it again
+    /// while the document still has it (opus-21: iCloud's update was read in the guessed one).
+    var pickedEncoding: TextEncoding?
     var lineEnding: LineEnding = .lf
     var mixedLineEndings = false
     /// The line endings as read, while the file mixes them (0.6.0 LineBreaks).
@@ -325,7 +328,7 @@ final class TextDocument: UIDocument {
         }
         // UTF-32 is refused, never read as UTF-16 (TextCodec.hasUTF32BOM): say so, and nothing is written.
         if TextCodec.hasUTF32BOM(data) { throw OpenError.utf32 }
-        guard let decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
+        guard var decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
         // A binary property list (`bplist00`) is never text on iOS: this open path does not decode
         // it to XML (the Mac does, in DocumentRead), so a plist whose first 8 KB happens to hold no
         // NUL or control byte (one long string) must not pass as text and be saved back over the file.
@@ -334,6 +337,14 @@ final class TextDocument: UIDocument {
         if (decoded.looksBinary || isBinaryPlist) && !openBinaryAnyway {
             refusedAsBinaryPlist = isBinaryPlist
             throw OpenError.binary
+        }
+        if let picked = pickedEncoding {
+            if picked.base == encoding.base, let again = DocumentRead.inPicked(picked, data, detected: decoded) {
+                decoded = again
+                decoded.encodingGuessed = false
+            } else {
+                pickedEncoding = nil
+            }
         }
         // The bytes as first opened (not on a reload after a change elsewhere).
         if openedCopy == nil { openedCopy = SaveSafetyStores.revert.keep(data, id: openedCopyID) }

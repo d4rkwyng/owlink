@@ -29,7 +29,8 @@ final class DailyWordCounter {
     func note(key: String, words: Int?) {
         guard let words else { log.drop(key); return }
         let day = DailyWords.dayString(for: now(), calendar: calendar)
-        if log.note(key: key, words: words, on: day) {
+        let rolled = roll(to: day)
+        if log.note(key: key, words: words, on: day) || rolled {
             DailyWordDefaults.setWords(log.wordsToday, on: log.day, defaults: defaults)
             NotificationCenter.default.post(name: Self.changed, object: self)
         }
@@ -37,7 +38,8 @@ final class DailyWordCounter {
 
     func rebaseOriginal(key: String, original: Int) {
         let day = DailyWords.dayString(for: now(), calendar: calendar)
-        if log.rebaseOriginal(key: key, original: original, on: day) {
+        let rolled = roll(to: day)
+        if log.rebaseOriginal(key: key, original: original, on: day) || rolled {
             DailyWordDefaults.setWords(log.wordsToday, on: log.day, defaults: defaults)
             NotificationCenter.default.post(name: Self.changed, object: self)
         }
@@ -52,8 +54,12 @@ final class DailyWordCounter {
     }
 
     func roll() {
-        if log.roll(to: DailyWords.dayString(for: now(), calendar: calendar)) {
+        if roll(to: DailyWords.dayString(for: now(), calendar: calendar)) {
             NotificationCenter.default.post(name: Self.changed, object: self)
         }
+    }
+
+    private func roll(to day: String) -> Bool {
+        log.roll(to: day, stored: { DailyWordDefaults.words(on: $0, defaults: defaults) })
     }
 }

@@ -46,6 +46,24 @@ import Testing
         #expect(GitHead.parse("garbage") == nil)
     }
 
+    /// astra-127: Copy GitHub Link used the local branch's name, which the remote may not have.
+    @Test func aLinkUsesTheBranchNameOnTheRemote() {
+        let sha = "0123456789abcdef0123456789abcdef01234567"
+        #expect(GitFileStatus(headSHA: sha, branch: "work", upstream: "origin/feature/x").linkRef() == "feature/x")
+        var s = GitFileStatus(headSHA: sha, branch: "work", upstream: "refs/heads/feature/x")
+        s.upstreamRemote = "origin"
+        #expect(s.linkRef() == "feature/x")
+        // On another remote, or a local branch: origin may not have it.
+        s.upstreamRemote = "fork"
+        #expect(s.linkRef() == sha)
+        s.upstreamRemote = "."
+        #expect(s.linkRef() == sha)
+        #expect(GitFileStatus(headSHA: sha, branch: "work", upstream: "fork/x").linkRef() == sha)
+        #expect(GitFileStatus(headSHA: sha, branch: "work").linkRef() == sha)
+        #expect(GitFileStatus(headSHA: sha).linkRef() == sha)
+        #expect(GitFileStatus(branch: "work", upstream: "origin/x").linkRef() == nil, "no commit yet")
+    }
+
     @Test func porcelainV2() {
         let sha = "0123456789abcdef0123456789abcdef01234567"
         var s = GitFileStatus.parse(porcelainV2: "# branch.oid \(sha)\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +0 -0\0")

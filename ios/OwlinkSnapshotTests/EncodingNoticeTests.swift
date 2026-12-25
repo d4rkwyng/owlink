@@ -32,6 +32,39 @@ final class EncodingNoticeTests: XCTestCase {
     /// "café “quoted”" in Windows-1252: not UTF-8.
     private let eightBit = Data([0x63, 0x61, 0x66, 0xE9, 0x20, 0x93, 0x71, 0x94, 0x0A])
 
+    /// opus-21: a change that came from iCloud was read in the guessed encoding again, not the picked one.
+    func testAReloadKeepsThePickedEncoding() throws {
+        // Neither is UTF-8, and both look like Windows-1252.
+        let first = eightBit, second = eightBit + eightBit
+        let e = try editor(bytes: first), doc = e.document
+        XCTAssertNotEqual(doc.encoding.base, .macRoman)
+        XCTAssertTrue(e.reopen(with: .macRoman, data: first))
+        XCTAssertEqual(e.textView.text, TextCodec.decode(first, as: .macRoman)?.text)
+        try doc.load(fromContents: second, ofType: nil)
+        XCTAssertEqual(doc.text, TextCodec.decode(second, as: .macRoman)?.text)
+        XCTAssertEqual(doc.encoding, .macRoman)
+        XCTAssertFalse(doc.encodingGuessed)
+        XCTAssertEqual(try doc.serialized(doc.text), second)
+        // Another kind of file: what it is now, and the pick is over.
+        let utf16 = Data([0xFF, 0xFE]) + Data("new\n".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        try doc.load(fromContents: utf16, ofType: nil)
+        XCTAssertEqual(doc.text, "new\n")
+        XCTAssertNil(doc.pickedEncoding)
+    }
+
+    /// Undo of Reopen: the pick is undone with it.
+    func testAReloadAfterUndoOfThePickDetectsAgain() throws {
+        let bytes = eightBit
+        let e = try editor(bytes: bytes), doc = e.document, before = doc.encoding
+        XCTAssertTrue(e.reopen(with: .macRoman, data: bytes))
+        e.textView.undoManager?.undo()
+        XCTAssertEqual(doc.encoding, before)
+        XCTAssertNotEqual(before, .macRoman)
+        try doc.load(fromContents: bytes, ofType: nil)
+        XCTAssertEqual(doc.encoding, before)
+        XCTAssertTrue(doc.encodingGuessed)
+    }
+
     func testUTF8FileShowsNoNotice() throws {
         let e = try editor(bytes: Data("café\n".utf8))
         XCTAssertFalse(e.document.encodingGuessed)

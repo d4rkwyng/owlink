@@ -109,6 +109,7 @@ extension EditorViewController {
     /// Keep: the guessed encoding is the user's now (no longer "guessed").
     func keepGuessedEncoding() {
         document.encodingGuessed = false
+        document.pickedEncoding = document.encoding
         encodingNoticeKept = true
         refreshEncodingNotice()
         updateStatus()
@@ -230,6 +231,8 @@ extension EditorViewController {
                                               mixedLineEndings: document.mixedLineEndings),
                                   to: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                             mixedLineEndings: decoded.mixedLineEndings))
+        // Undo leaves it: it counts only while the document has that encoding.
+        document.pickedEncoding = decoded.encoding
         // Already this text, format and (no) guess: nothing to undo.
         if !textChanges, change.to == change.from, !document.encodingGuessed, encodingNoticeKept {
             updateStatus()
