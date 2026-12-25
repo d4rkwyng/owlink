@@ -67,6 +67,33 @@ final class AutomaticAICancelTests: XCTestCase {
 
     private let longText = String(repeating: "This is a sentence the user wrote for the owl to read. ", count: 6)
 
+    /// astra-727: as on the Mac. A check the user asks for always runs.
+    func testNoAutomaticCheckInLowPowerModeOrOnALowBattery() async {
+        let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
+        settings(automatic: true, in: d)
+        let snap = snapshot(longText)
+        for (power, runs) in [(PowerState(onBattery: true, batteryPercent: 90, lowPowerMode: true), false),
+                              (PowerState(onBattery: true, batteryPercent: 19, lowPowerMode: false), false),
+                              (PowerState(onBattery: true, batteryPercent: 20, lowPowerMode: false), true),
+                              (PowerState(onBattery: false, batteryPercent: 5, lowPowerMode: false), true)] {
+            let owl = EditorOwl(); owl.defaults = d
+            let probe = Probe()
+            owl.providerOverride = { _ in GateProvider(probe: probe) }
+            var asked = false
+            owl.power = { asked = true; return power }
+            owl.schedule { snap }
+            await wait("the check is due") { asked }
+            if runs {
+                await wait("\(power): it runs") { probe.started }
+            } else {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                XCTAssertFalse(probe.started, "\(power)")
+                owl.askAI({ snap })
+                await wait("\(power): one that was asked for runs") { probe.started }
+            }
+        }
+    }
+
     func testTurningAutomaticOffCancelsTheRequestUnderWay() async {
         let (d, name) = suite(); defer { d.removePersistentDomain(forName: name) }
         settings(automatic: true, in: d)

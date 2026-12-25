@@ -13,6 +13,7 @@ Merged since the last release; ships in the next update.
 - **Scrolling (Mac):** Home and End no longer stop partway through a long file, as they sometimes did on macOS 27.
 - **Calendar preview (iPhone and iPad):** A calendar opens at this month when its page loads slowly too. It could open at the top.
 - **AI server:** More of the server’s address is kept in the Keychain, and Settings hides it.
+- **Battery (iPhone and iPad):** Cedric doesn't check automatically in Low Power Mode or under 20% battery, as on the Mac. Checks you ask for still run.
 
 ## [0.7.7] - 2026-12-25
 
