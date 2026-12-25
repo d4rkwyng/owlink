@@ -31,6 +31,21 @@ public struct CompareReading: Sendable {
         }
     }
 
+    /// A line as the comparison draws it: four spaces for a tab.
+    public static func shown(_ line: String) -> String { line.replacingOccurrences(of: "\t", with: "    ") }
+
+    /// The part of `shown(a)` that differs from `b`: `a` minus what both lines begin and end with, compared as
+    /// written, so a tab against four spaces is a difference (astra-391).
+    public static func differingSpan(_ a: String, _ b: String) -> NSRange {
+        let x = Array(a.utf16), y = Array(b.utf16)
+        var p = 0
+        while p < x.count, p < y.count, x[p] == y[p] { p += 1 }
+        var s = 0
+        while s < x.count - p, s < y.count - p, x[x.count - 1 - s] == y[y.count - 1 - s] { s += 1 }
+        func width(_ units: ArraySlice<UInt16>) -> Int { units.reduce(0) { $0 + ($1 == 9 ? 4 : 1) } }
+        return NSRange(location: width(x[..<p]), length: width(x[p..<(x.count - s)]))
+    }
+
     public var length: Int { text.utf16.count }
 
     /// The row a character is in (the nearest one for a place outside the text).

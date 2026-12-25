@@ -212,6 +212,11 @@ Merged since the last release; ships in the next update.
 - **PDF (iPhone and iPad):** Open as Text works on a password-protected PDF after you unlock it. Before, it said the PDF was password protected.
 - **Replace in Files:** While a preview is prepared, the keyboard goes to Cancel, and VoiceOver says that the preview is being prepared.
 - **Built-in models:** A download never follows a symbolic link in place of its unfinished file.
+- **Reflow Paragraph:** A Markdown table without pipes at the start of its lines stays as written. Before, its rows were filled as one paragraph.
+- **Toggle Comment:** Every selected line gets a comment mark when the lines end in a line or paragraph separator, or in an old Mac line break. Before, only the first did.
+- **Find in Files:** In the include and exclude fields, `**` works anywhere in a path, such as `build/**/*.o` or `build/**`.
+- **Compare:** A tab that replaced spaces, or the reverse, is marked in the line.
+- **Cedric:** One `() =>` in a file no longer hides every hint about a name that is not defined.
 
 ## [0.7.5] - 2026-12-23
 

@@ -50,8 +50,9 @@ import CedricCore
                      "class db {}", "for (const db of dbs) {}", "db = connect()"] {
             #expect(HintVerifier.isDeclared("db", in: decl), "\(decl)")
         }
+        // `() =>` has no parameter (astra-66).
         for use in ["const user = await db.find(id);", "let x = db;", "var rows = query(db, sql);",
-                    "const total = items.length + db.count;", "import { other } from './db';"] {
+                    "const total = items.length + db.count;", "run(() => db.close());", "import { other } from './db';"] {
             #expect(!HintVerifier.isDeclared("db", in: use), "\(use)")
         }
     }

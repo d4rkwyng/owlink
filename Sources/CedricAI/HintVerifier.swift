@@ -408,7 +408,7 @@ public enum HintVerifier {
             "\\bimport\\s+[^'\"\\n]*?\(w)",
             "(?m)^\\s*\(n)\\s*=[^=]",                      // Python/Ruby/shell assignment
             "\\b(func|def|function|fn)\\b[^\\n(]*\\([^)\\n]*\(w)",   // a parameter
-            "\\(([^()\\n]*\(w)[^()\\n]*)?\\)\\s*=>|\(w)\\s*=>",   // an arrow function's parameter
+            "\\([^()\\n]*\(w)[^()\\n]*\\)\\s*=>|\(w)\\s*=>",   // an arrow function's parameter
             "\\bfor\\s+\\(?\\s*(let|var|const)?\\s*\(n)\\b",   // a loop variable
         ]
         return patterns.contains { p in
