@@ -483,7 +483,17 @@ func randomBlob(_ n: Int) -> Data {
             try await dl.start(model)
         }
         #expect(BlobProtocol.ranges(model.url.path).isEmpty)
-        if case .failed(.notEnoughSpace) = await dl.state(of: model) {} else { Issue.record("state not failed") }
+        let failed = await dl.state(of: model)
+        if case .failed(.notEnoughSpace) = failed {} else { Issue.record("state not failed") }
+        // astra-232: what an earlier try left can be deleted to make room.
+        let store = ModelStore(directory: dir)
+        #expect(!store.failedWithPart(failed, model), "nothing here yet")
+        try Data(count: 500).write(to: store.partialURL(for: model))
+        #expect(store.failedWithPart(failed, model))
+        #expect(!store.failedWithPart(.paused(received: 500, total: 1000), model))
+        await dl.cancel(model)
+        #expect(await dl.state(of: model) == .notDownloaded)
+        #expect(!store.failedWithPart(failed, model))
     }
 
     @Test func refusesNonHuggingFaceURLs() async throws {

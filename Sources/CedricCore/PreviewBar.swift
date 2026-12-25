@@ -24,6 +24,13 @@ public enum PreviewBarItem: String, CaseIterable, Sendable {
         }
     }
 
+    /// The least width of the detached preview's window: the longest bar's buttons, `button` wide and `gap` apart, fit
+    /// (at 240 points the first one, Back, was cut off, astra-327).
+    public static func leastWindowWidth(button: Double, gap: Double) -> Double {
+        let most = Language.allCases.map { items(for: $0, certificate: false).count }.max() ?? 0
+        return Double(most) * (button + gap) + 12
+    }
+
     /// The CSV grid's data rows ("12,345 rows"; "50,000+ rows" when the
     /// grid stopped reading before the end).
     public static func rowCountText(rows: Int, capped: Bool) -> String {

@@ -327,7 +327,7 @@ final class PreviewWindow: NSWindow {
 /// preview; View › Attach Preview docks it again.
 @MainActor
 final class PreviewWindowController: NSWindowController, NSWindowDelegate {
-    private weak var tab: EditorWindowController?
+    private(set) weak var tab: EditorWindowController?
     let pane: PreviewPane
     /// Closed by the app (attach, tab closing), not by the user.
     private var closingQuietly = false
@@ -339,7 +339,7 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate {
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         w.tabbingMode = .disallowed
         w.isRestorable = false
-        w.minSize = NSSize(width: 240, height: 160)
+        w.minSize = NSSize(width: PreviewBarItem.leastWindowWidth(button: PreviewBar.buttonSize.width, gap: PreviewBar.gap), height: 160)
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.delegate = self

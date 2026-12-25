@@ -371,6 +371,21 @@ struct MacAppWiringTests {
         #expect(next.contains("SpellScan.next(in: ns") && !next.contains("500_000"))
     }
 
+    /// astra-429: Open Quickly found no headings while a detached preview's window was in front.
+    @Test func openQuicklyKnowsTheDocumentOfADetachedPreview() throws {
+        let file = "Sources/CedricApp/CommandPalette.swift"
+        #expect(try body("private static func tab(of window: NSWindow?)", in: file).contains("PreviewWindowController)?.tab"))
+        #expect(try body("private func headingRows(", in: file).contains("Self.tab(of: parent)"))
+    }
+
+    /// astra-232: a failed download's partial file could be deleted nowhere in Settings.
+    @Test func settingsOfferToDeleteWhatAFailedDownloadLeft() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String { try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+        #expect(try source("Sources/CedricApp/Owl/BuiltInModelsView.swift").contains("if downloads.store.failedWithPart(state, model)"))
+        #expect(try source("ios/Owlink/SettingsView.swift").contains("case .failed where models.leftAPart(m):"))
+    }
+
     /// astra-278, in the app: both Fix Typos panels say whether the text
     /// can be changed when they add what a scan found.
     @Test func fixTyposAsksBeforeEachLaterChange() throws {

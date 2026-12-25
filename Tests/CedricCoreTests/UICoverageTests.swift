@@ -120,7 +120,7 @@ import Testing
     @Test func askPanelPromiseAdmitsLineLookups() throws {
         let chat = try Self.source("Sources/CedricApp/Owl/OwlChatPanel.swift")
         #expect(!chat.contains("Cedric sees only what the chip above says"))
-        #expect(chat.contains("Cedric starts with what the chip above says, and can look up other lines, listed below as"))
+        #expect(chat.contains("Cedric starts with what the chip above says. If the model can use tools, Cedric can also look up other lines, listed below as"))
         #expect(chat.contains("Looked at lines…"))
         #expect(chat.contains("Nothing leaves this Mac or your network."))
     }
