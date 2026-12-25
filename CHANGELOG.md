@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **Editing (iPhone and iPad):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink's own tests.
+
 ## [0.7.7] - 2026-12-25
 
 ### Fixed
