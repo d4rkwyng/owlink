@@ -197,6 +197,9 @@ Merged since the last release; ships in the next update.
 - **Words today:** The day follows your time zone when you travel. Before, it stayed in the one Owlink was started in.
 - **Cedric's hints (iPhone and iPad):** An open hint follows a change of text size.
 - **Default editor (Mac):** If you say no when macOS asks about giving some of a type's files back to their earlier app, Settings says so, and you can try again. Before, it said they were back and forgot the app.
+- **Unsaved text (iPhone and iPad):** When Owlink opens with unsaved text whose file is gone, you can now choose Later. **Copy Text** keeps Owlink's copy if the clipboard didn't take the text.
+- **Cedric's checks (iPhone and iPad):** An automatic check stops when you leave Owlink or the document grows past the limit for automatic checks, and an answer that arrives after you changed the AI settings is dropped.
+- **Built-in models (iPhone and iPad):** Delete also takes the model out of memory at once, and Settings says so if the file couldn't be deleted.
 
 ## [0.7.5] - 2026-12-23
 

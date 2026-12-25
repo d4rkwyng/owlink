@@ -876,13 +876,34 @@ final class IOSDraftsTests: XCTestCase {
         XCTAssertTrue(present(rewritten), "the alert is presented")
         XCTAssertEqual(rewritten.title, "Unsaved text from a file that was at this path")
         XCTAssertTrue(try XCTUnwrap(rewritten.message).hasPrefix("A different file (or a rewritten copy of \(there.lastPathComponent)) is at that path now"))
-        XCTAssertEqual(rewritten.actions.map(\.title), ["Discard", "Copy Text"])
+        XCTAssertEqual(rewritten.actions.map(\.title), ["Discard", "Later", "Copy Text"])
 
         let gone = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         let missing = RecoveryOffer.notFoundAlert(for: recordFor(gone, text: "x")) {}
         XCTAssertTrue(present(missing), "the alert is presented")
         XCTAssertEqual(missing.title, "Couldn’t find \(gone.lastPathComponent)")
         XCTAssertEqual(missing.message, "Copy the unsaved text to the clipboard, to paste it into another document?")
+    }
+
+    /// astra-831: Copy Text deleted the draft without looking whether the clipboard had the text.
+    func testCopyTextKeepsTheDraftWhenTheClipboardDidNotTakeIt() throws {
+        let store = SaveSafetyStores.recovery
+        let was = RecoveryOffer.writeClipboard
+        defer { RecoveryOffer.writeClipboard = was }
+        let text = "unsaved \(UUID().uuidString)"
+        let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("\(UUID().uuidString).txt")
+        let r = recordFor(url, text: text)
+        defer { store.clear(documentPath: r.documentPath) }
+        for takes in [false, true] {
+            try store.write(r)
+            RecoveryOffer.writeClipboard = takes ? was : { _ in }
+            let alert = RecoveryOffer.notFoundAlert(for: r) {}
+            defer { withExtendedLifetime(alert) {} }
+            let copy = try XCTUnwrap(alert.actions.last)
+            typealias Handler = @convention(block) (UIAlertAction) -> Void
+            unsafeBitCast(try XCTUnwrap(copy.value(forKey: "handler")) as AnyObject, to: Handler.self)(copy)
+            XCTAssertEqual(store.read(documentPath: r.documentPath)?.text, takes ? nil : text, "takes \(takes)")
+        }
     }
 
     /// astra-189: Copy Text deleted the draft of a file whose drive was only unplugged.

@@ -97,7 +97,7 @@ final class LaunchLeftoverTests: XCTestCase {
             XCTAssertEqual(alert.title, "Unsaved text from a file that was at this path")
             XCTAssertTrue(try XCTUnwrap(alert.message).hasPrefix("A different file (or a rewritten copy of \(p.lastPathComponent)) is at that path now"),
                           "\(how): \(alert.message ?? "nil")")
-            XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Copy Text"])
+            XCTAssertEqual(alert.actions.map(\.title), ["Discard", "Later", "Copy Text"])
             window.isHidden = true
         }
     }
