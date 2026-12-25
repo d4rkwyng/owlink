@@ -44,6 +44,24 @@ import Testing
         #expect(FileSearch.glob("**/src/*.md", "x/src/d/n.md") == false)
     }
 
+    /// astra-892: a `**` further in was a plain `*`.
+    @Test func aDoubleStarInTheMiddleOrAtTheEndCrossesFolders() {
+        for path in ["build/a.o", "build/x/a.o", "build/x/y/a.o"] {
+            #expect(FileSearch.glob("build/**/*.o", path), "\(path)")
+            #expect(FileSearch.glob("build/**", path), "\(path)")
+            #expect(FileSearch.glob("**/build/**/*.o", "lib/" + path), "\(path)")
+        }
+        for path in ["build", "src/a.o", "build/x/a.c", "x/build/a.o", "build.o"] {
+            #expect(!FileSearch.glob("build/**/*.o", path), "\(path)")
+        }
+        #expect(!FileSearch.glob("build/**", "build"))
+        #expect(FileSearch.glob("a/**/b/**/c", "a/x/b/y/z/c"))
+        #expect(!FileSearch.glob("a/**/b/**/c", "a/x/y/c"))
+        // Many of them take no longer than one.
+        let deep = Array(repeating: "a", count: 200).joined(separator: "/")
+        #expect(!FileSearch.glob(Array(repeating: "**/a", count: 30).joined(separator: "/") + "/x/**/b", deep))
+    }
+
     @Test func globPathQuestionAndClassMatchOneCharacter() {
         #expect(FileSearch.glob("file?.[ch]", "file1.h"))
     }

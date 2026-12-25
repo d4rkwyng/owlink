@@ -37,4 +37,14 @@ import Testing
         #expect(r.string(in: NSRange(location: 1, length: Int.max)) == nil)
         #expect(r.string(in: NSRange(location: NSNotFound, length: 0)) == nil)
     }
+
+    /// astra-391: a tab against four spaces showed as a changed line with nothing marked in it.
+    @Test func aTabAgainstSpacesIsMarked() {
+        #expect(CompareReading.shown("a\tb") == "a    b")
+        #expect(CompareReading.differingSpan("\tx = 1", "    x = 1") == NSRange(location: 0, length: 4))
+        #expect(CompareReading.differingSpan("    x = 1", "\tx = 1") == NSRange(location: 0, length: 4))
+        // Places are in the line as drawn.
+        #expect(CompareReading.differingSpan("\tx = 1", "\tx = 2") == NSRange(location: 8, length: 1))
+        #expect(CompareReading.differingSpan("\tsame", "\tsame").length == 0)
+    }
 }

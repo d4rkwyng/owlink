@@ -183,4 +183,17 @@ private let astra24LineBreaks = ["\u{2028}", "\u{2029}", "\u{0085}", "\r"]
             #expect(edit.selection == r(0, (line as NSString).length))
         }
     }
+
+    /// astra-24b: a selection over such lines got one marker, on the first.
+    @Test(arguments: ["\u{2028}", "\u{2029}", "\u{85}", "\r"])
+    func everySelectedLineIsCommentedAndBack(_ sep: String) throws {
+        let t = "aaa\(sep)  bbb\(sep)\(sep)ccc\nddd\r\neee"
+        let syntax = CommentSyntax(line: "//")
+        let all = r(0, (t as NSString).length)
+        let on = try #require(LineOperations.toggleComment(all, in: t as NSString, syntax: syntax))
+        let commented = apply(on, t)
+        #expect(commented == "// aaa\(sep)//   bbb\(sep)\(sep)// ccc\n// ddd\r\n// eee")
+        let off = try #require(LineOperations.toggleComment(r(0, (commented as NSString).length), in: commented as NSString, syntax: syntax))
+        #expect(apply(off, commented) == t)
+    }
 }

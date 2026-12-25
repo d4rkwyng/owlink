@@ -153,7 +153,9 @@ public enum HardWrap {
             out += lines[0...end]
             start = end + 1
         }
-        for raw in lines[start...] {
+        /// In a table: its quote depth. Every line up to the next blank one or block is a row.
+        var table: Int?
+        for (n, raw) in lines.enumerated().dropFirst(start) {
             if inHTML {
                 out.append(raw)
                 if rawHTMLCloses(raw) { inHTML = false }
@@ -177,6 +179,24 @@ public enum HardWrap {
                 continue
             }
             let parsed = parse(raw)
+            if let depth = table {
+                if !parsed.isVerbatim, parsed.marker == nil, parsed.quoteDepth == depth {
+                    out.append(raw)
+                    continue
+                }
+                table = nil
+            }
+            // A table's header needs no pipe at its start: the delimiter row below says what it is (astra-161).
+            if !parsed.isVerbatim, parsed.content.contains("|"), n + 1 < lines.count {
+                let next = parse(lines[n + 1])
+                if next.marker == nil, next.quoteDepth == parsed.quoteDepth, MarkdownTable.isRow(parsed.content),
+                   MarkdownTable.isDelimiter(next.content) {
+                    flush()
+                    table = parsed.quoteDepth
+                    out.append(raw)
+                    continue
+                }
+            }
             if parsed.isVerbatim {
                 flush()
                 out.append(raw)

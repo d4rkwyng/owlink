@@ -187,8 +187,28 @@ public enum LineOperations {
         let content = text.substring(with: NSRange(location: block.location, length: block.length - (hasNewline ? 1 : 0)))
         // CRLF is one Swift Character. Split at the LF scalar so each CR stays
         // on its line and joining with LF preserves mixed line endings.
-        let lines = content.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { Substring($0) }
+        // The other line breaks `lineBlock` counts end a line too, and stay as they are (astra-24b).
+        var lines: [Substring] = [], breaks: [String] = []
+        let scalars = content.unicodeScalars
+        var lineStart = scalars.startIndex, at = lineStart
+        while at < scalars.endIndex {
+            let next = scalars.index(after: at)
+            let c = scalars[at]
+            let ends = c == "\n" || c == "\u{2028}" || c == "\u{2029}" || c == "\u{85}"
+                || (c == "\r" && next < scalars.endIndex && scalars[next] != "\n")
+            if ends {
+                lines.append(Substring(scalars[lineStart..<at]))
+                breaks.append(String(c))
+                lineStart = next
+            }
+            at = next
+        }
+        lines.append(Substring(scalars[lineStart...]))
+        func joined(_ parts: [String]) -> String {
+            var out = parts[0]
+            for (part, b) in zip(parts.dropFirst(), breaks) { out += b; out += part }
+            return out
+        }
         let newContent: String
         // The caret's offset change, on its own line.
         var caretShift = 0
@@ -200,13 +220,13 @@ public enum LineOperations {
                 newContent = prefix + content
                 caretShift = prefix.utf16.count
             } else if filled.allSatisfy({ isLineComment($0, prefix: prefix) }) {
-                newContent = lines.map { line -> String in
+                newContent = joined(lines.map { line -> String in
                     guard isLineComment(line, prefix: prefix) else { return String(line) }
                     let indent = line.prefix { $0 == " " || $0 == "\t" }
                     var rest = line.dropFirst(indent.count).dropFirst(prefix.count)
                     if rest.first == " " { rest = rest.dropFirst() }
                     return String(indent) + rest
-                }.joined(separator: "\n")
+                })
                 let first = lines[0]
                 // Shift only when this line is actually stripped.
                 if isLineComment(first, prefix: prefix) {
@@ -215,13 +235,13 @@ public enum LineOperations {
                 }
             } else {
                 let col = filled.map(indentWidth).min() ?? 0
-                newContent = lines.map { line -> String in
+                newContent = joined(lines.map { line -> String in
                     if isBlank(line) { return String(line) }
                     let u = Array(line.utf16)
                     let head = String(decoding: u[0..<col], as: UTF16.self)
                     let tail = String(decoding: u[col...], as: UTF16.self)
                     return head + prefix + " " + tail
-                }.joined(separator: "\n")
+                })
                 if !isBlank(lines[0]) { caretShift = (prefix as NSString).length + 1 }
             }
         } else if let pair = syntax.block {

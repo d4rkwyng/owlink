@@ -343,7 +343,38 @@ public final class FileSearch: @unchecked Sendable {
             }
             return false
         }
+        let folders = pattern.utf8.split(separator: 0x2f, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        if folders.count > 1, folders.contains("**") { return glob(folders: folders, FolderTree.components(s)) }
         // FNM_PATHNAME: `*`, `?`, and `[...]` never match a "/".
         return fnmatch(pattern, s, FNM_PATHNAME) == 0
+    }
+
+    /// A path glob with a `**` of its own further in, as in .gitignore: `a/**/b` is `b` at any depth in `a`, also
+    /// right in it, and `a/**` is everything in `a` (astra-892). `reach[k]`: the names so far can be the pattern's
+    /// first k parts.
+    private static func glob(folders pattern: [String], _ names: [String]) -> Bool {
+        func skipping(_ r: [Bool]) -> [Bool] {
+            var r = r
+            // Any number of folders can be none, except at the end.
+            for k in pattern.indices.dropLast() where pattern[k] == "**" && r[k] { r[k + 1] = true }
+            return r
+        }
+        var reach = [Bool](repeating: false, count: pattern.count + 1)
+        reach[0] = true
+        reach = skipping(reach)
+        for name in names {
+            var next = [Bool](repeating: false, count: pattern.count + 1)
+            for k in pattern.indices where reach[k] {
+                if pattern[k] == "**" {
+                    next[k] = true
+                    next[k + 1] = true
+                } else if fnmatch(pattern[k], name, FNM_PATHNAME) == 0 {
+                    next[k + 1] = true
+                }
+            }
+            reach = skipping(next)
+        }
+        return reach[pattern.count]
     }
 }

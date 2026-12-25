@@ -138,7 +138,7 @@ final class DiffView: NSView {
         var widest: CGFloat = 0
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
         for line in left + right {
-            widest = max(widest, (line.replacingOccurrences(of: "\t", with: "    ") as NSString).size(withAttributes: attrs).width)
+            widest = max(widest, (CompareReading.shown(line) as NSString).size(withAttributes: attrs).width)
         }
         widestSide = ceil(widest) + 8
         super.init(frame: .zero)
@@ -216,11 +216,10 @@ final class DiffView: NSView {
                 let clip = NSRect(x: x0 + numberWidth, y: y, width: half - numberWidth - 4, height: lineHeight)
                 NSGraphicsContext.saveGraphicsState()
                 clip.clip()
-                let shown = text.replacingOccurrences(of: "\t", with: "    ")
+                let shown = CompareReading.shown(text)
                 if row.kind == .changed, let l = row.left, let r = row.right {
                     // The part of a changed line that differs, stronger.
-                    let other = (side == 0 ? right[r] : left[l]).replacingOccurrences(of: "\t", with: "    ")
-                    let span = Self.differingSpan(shown, other)
+                    let span = CompareReading.differingSpan(text, side == 0 ? right[r] : left[l])
                     if span.length > 0 {
                         let ns = shown as NSString
                         let x1 = textX + ns.substring(to: span.location).size(withAttributes: textAttrs).width
@@ -264,15 +263,5 @@ final class DiffView: NSView {
         let first = reading.row(at: range.location), last = reading.row(at: range.location + max(0, range.length - 1))
         let r = NSRect(x: visibleRect.minX, y: CGFloat(first) * lineHeight, width: visibleRect.width, height: CGFloat(last - first + 1) * lineHeight)
         return window?.convertToScreen(convert(r, to: nil)) ?? .zero
-    }
-
-    /// `a` minus its common prefix and suffix with `b` (UTF-16 range in `a`).
-    static func differingSpan(_ a: String, _ b: String) -> NSRange {
-        let x = Array(a.utf16), y = Array(b.utf16)
-        var p = 0
-        while p < x.count, p < y.count, x[p] == y[p] { p += 1 }
-        var s = 0
-        while s < x.count - p, s < y.count - p, x[x.count - 1 - s] == y[y.count - 1 - s] { s += 1 }
-        return NSRange(location: p, length: x.count - p - s)
     }
 }
