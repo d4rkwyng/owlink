@@ -648,6 +648,8 @@ final class AISettingsSection: NSObject {
         switch e {
         case .endpointNotLocal: return String(localized: "not a local address")
         case .http(let c): return "HTTP \(c)"
+        case .redirectRefused(true): return String(localized: "it redirects from https to http, which Owlink doesn’t follow")
+        case .redirectRefused(false): return String(localized: "it redirects to another address, which Owlink doesn’t follow")
         case .timedOut: return String(localized: "timed out")
         case .transport(let s): return s
         case .badResponse: return String(localized: "unexpected answer")

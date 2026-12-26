@@ -21,6 +21,9 @@ public enum OwlBufferReplacement {
     /// What the panel says when an answer's proposals are dropped because the buffer was replaced meanwhile.
     public static let droppedNote = String(localized: "The text was replaced while Cedric was answering; ask again.")
 
+    /// What the panel says when changes already on screen go because the text was replaced.
+    public static let cardsDroppedNote = String(localized: "The text was replaced, so the changes proposed for the old text were dropped; ask again.")
+
     /// Pending proposals after the replacement: none are kept.
     public static func kept(_ proposals: [OwlEditProposal]) -> [OwlEditProposal] {
         proposals.filter { _ in false }

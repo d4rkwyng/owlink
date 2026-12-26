@@ -1192,6 +1192,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
         case let stopped as OwlAskStopped: return stopped.reason
         case LocalAIError.http(404): return String(localized: "The AI server couldn’t find the model it was asked for (404). Check the address and the model in Cedric › Cedric AI Settings…")
+        case LocalAIError.redirectRefused(true): return String(localized: "The AI server redirects from https to http, so Owlink didn’t send your text on. Check the server’s address.")
+        case LocalAIError.redirectRefused(false): return String(localized: "The AI server redirects to another address, so Owlink didn’t send your text on. Check the server’s address.")
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
         case BuiltInError.notInstalled: return String(localized: "No model downloaded yet: download one in Settings › Cedric.")
@@ -1462,13 +1464,17 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         layoutCards()
     }
 
-    /// The tab's buffer was replaced (`setText`). Every card goes, with no
-    /// "Skipped" note: the proposals were for the previous text. A `.text`
+    /// The tab's buffer was replaced (`setText`). Every card goes, and
+    /// a note says why: the proposals were for the previous text. A `.text`
     /// card whose find is still unique would otherwise stay Apply-ready.
     func documentBufferReplaced() {
         let kept = OwlBufferReplacement.kept(cards.map(\.proposal))
         guard kept.count != cards.count else { return }
         removeCards()
+        if let id = docID {
+            OwlChatStore.shared.append(OwlChatEntry(role: .note, text: OwlBufferReplacement.cardsDroppedNote), to: id)
+            render()
+        }
     }
 
     /// Read-only: Apply never applies (a read-only tab, a followed file,

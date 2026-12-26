@@ -1277,7 +1277,7 @@ extension DevChecks {
         let tab = app.open(write("long.json", full))!
         let broken = app.open(write("broken.json", String(full.dropLast(3)) + "\n"))!
         sized(tab)
-        var said: String?
+        var said: String?, left: String?
         var steps: [Step] = []
         let steps1: [Step] = [
             sync {
@@ -1286,7 +1286,7 @@ extension DevChecks {
                 let hint = RulesHintProvider().check(w.context, facts: tab.owlFacts(wholeDocument: w.isWholeDocument))
                     .first { $0.id == RulesHintProvider.jsonID }
                 expect(hint != nil && hint?.replacement == nil, "he offers to format it (the whole file, on Fix it)")
-                tab.formatWholeJSON { said = $0 }
+                tab.formatWholeJSON { said = $0 } notDone: { left = $0 }
             },
             sync {
                 let expectPretty = try? RulesHintProvider.formatWholeJSON(full).get()
@@ -1296,11 +1296,24 @@ extension DevChecks {
             },
             sync {
                 expect(tab.text == full, "one undo puts the one-line file back")
-                broken.formatWholeJSON { said = $0 }
+                broken.formatWholeJSON { said = $0 } notDone: { left = $0 }
             },
             sync {
                 expect(broken.text == String(full.dropLast(3)) + "\n", "a file that isn't valid JSON as a whole is left alone")
                 expect(said != nil, "and the reason is given", said ?? "-")
+                expect(left == nil, "neither was given up on", left ?? "-")
+                // astra-838: the text changes while the file is being read.
+                tab.formatWholeJSON { said = $0 } notDone: { left = $0 }
+                tab.textView.insertText(" ", replacementRange: NSRange(location: 0, length: 0))
+            },
+            sync {
+                expect(tab.text == " " + full, "text changed meanwhile: the file is left as it is")
+                expect(left != nil, "and it says so", left ?? "-")
+                left = nil
+                tab.textView.isEditable = false
+                tab.formatWholeJSON { said = $0 } notDone: { left = $0 }
+                tab.textView.isEditable = true
+                expect(left != nil, "text that can't be changed: it says so", left ?? "-")
             },
         ]
         steps += steps1

@@ -172,7 +172,8 @@ public enum OwlAbsence {
 
     // Short words that name no key ("use", "get"): never anchors.
     private static let shortStop: Set<String> = ["use", "get", "set", "got", "has", "can", "why", "the", "and", "for", "you", "any", "not",
-                                                 "its", "let", "new", "old", "way", "run", "day", "who", "was", "are", "our", "but", "all"]
+                                                 "its", "let", "new", "old", "way", "run", "day", "who", "was", "are", "our", "but", "all",
+                                                 "js", "os", "ui", "ok"]
 
     /// Short names the question uses for a key or block ("db" in "Which image does the db service use?", cedric-use-07):
     /// two or three alphanumerics, not a stop word, at most two. Content words are too long-filtered (4+) to ever
@@ -347,6 +348,21 @@ public enum OwlAbsence {
             + "which you may not have been shown:\n\(result)\n"
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
+    }
+
+    /// `answer` without the retry prompt's own words, which a small model sometimes repeats (cedric-use-18): the
+    /// prompt's opening line, and each sentence after the lines it quotes.
+    public static func withoutEcho(_ answer: String, of prompt: String) -> String {
+        let lines = prompt.components(separatedBy: "\n")
+        guard lines.count > 1, let opening = lines.first, let closing = lines.last else { return answer }
+        let sentences = closing.replacingOccurrences(of: ". ", with: ".\n").components(separatedBy: "\n")
+        var out = answer
+        for words in [opening] + sentences where words.count > 12 {
+            for spelling in [words, words.replacingOccurrences(of: "'", with: "’")] {
+                out = out.replacingOccurrences(of: spelling, with: "", options: [.caseInsensitive])
+            }
+        }
+        return out == answer ? answer : out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Same as `retryPrompt`, and it says the lines under a hit are included when the hit opens a block.

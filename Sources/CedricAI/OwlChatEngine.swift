@@ -979,7 +979,9 @@ public enum OwlChatRunner {
         retry.append(.user(user))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
-        guard let again = try await retryTurn(req, engine: engine, messages: retry) else { return nil }
+        guard let reply = try await retryTurn(req, engine: engine, messages: retry) else { return nil }
+        let again = OwlAbsence.withoutEcho(reply, of: user)
+        guard !stripThinking(again).isEmpty else { return nil }
         if !linesToNote.isEmpty { toolbox.noteShown(linesToNote) }
         return again
     }
@@ -1296,7 +1298,7 @@ extension LocalModelClient {
             let guardian = RedirectGuard()
             let (bytes, response) = try await session.bytes(for: request, delegate: guardian)
             guard let http = response as? HTTPURLResponse else { bytes.task.cancel(); throw LocalAIError.badResponse }
-            guard (200..<300).contains(http.statusCode) else { bytes.task.cancel(); throw LocalAIError.http(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else { bytes.task.cancel(); throw guardian.failure(status: http.statusCode) }
             if response.expectedContentLength > Int64(Self.maxResponseBytes) {
                 bytes.task.cancel()
                 throw LocalAIError.transport("response too large")
