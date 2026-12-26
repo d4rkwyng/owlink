@@ -155,7 +155,9 @@ printf 'sha=%s\nclean=1\ntree=%s\nios_tests=ran\nios_core=not-run\nios_ai=not-ru
 tagpush; check $? 1 "pre-push: tag push with ios_core=not-run is refused"
 ( cd "$t3" && printf 'refs/tags/v1 %s refs/tags/v1 %s\n' "$sha" "$zeros" | bash "$hook" origin x 2>&1 ) | grep -q 'VERIFY_TAG=1'; check $? 0 "pre-push: tag refusal says to re-run verify with VERIFY_TAG=1"
 branchpush; check $? 0 "pre-push: branch push with ios_core=not-run is accepted"
-printf 'sha=%s\nclean=1\ntree=%s\nios_tests=ran\nios_core=ran\nios_ai=ran\n' "$sha" "$tree" > "$t3/.git/verify-stamps/$sha"
-tagpush; check $? 0 "pre-push: tag push with all three ran is accepted"
+printf 'sha=%s\nclean=1\ntree=%s\nios_build=ran\nios_tests=ran\nios_core=ran\nios_ai=ran\nverify_kind=dev\n' "$sha" "$tree" > "$t3/.git/verify-stamps/$sha"
+tagpush; check $? 1 "pre-push: tag push with all three ran but no VERIFY_TAG=1 is refused, as release-candidate.sh does"
+printf 'sha=%s\nclean=1\ntree=%s\nios_build=ran\nios_tests=ran\nios_core=ran\nios_ai=ran\nverify_kind=tag\n' "$sha" "$tree" > "$t3/.git/verify-stamps/$sha"
+tagpush; check $? 0 "pre-push: tag push with a VERIFY_TAG=1 stamp and all three ran is accepted"
 
 [ "$fails" = 0 ] && echo "verify-ios-count-check: all ok" || { echo "verify-ios-count-check: $fails FAILED"; exit 1; }

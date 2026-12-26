@@ -79,7 +79,7 @@ env CEDRIC_DUMP_SHORTCUTS=1 "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null 
 grep -q "no conflicts" "$OUT/shortcuts.txt" || fail=1
 # New Cedric crash reports during the run fail it (CedricApp is the
 # unbundled binary, Cedric the app).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -E '^Cedric(App)?-.*\.ips$' | sort; }
+crash_reports() { { ls ~/Library/Logs/DiagnosticReports 2>/dev/null || true; } | { grep -E '^Cedric(App)?-.*\.ips$' || true; } | sort; }
 crash_reports > "$W/crashes-before.txt"
 DEFAULT="texttool findinfiles compare follow large highlight lineops bookmarks closedtab editedtitle closedraw jsonwhole colours autoedit counts indent print macbasics filterlines encodings cli dropfile spellopen grammar detachpreview csvpreview csvrownumber cardpreview git mdlists mdformat mdtable mdpaste langindent mdpreview previewanchor mdsite previewbar outline mdexport mermaidmath cert zip media binary readonly filenotices diskconflict help closenotice menus replaceinfiles folder multicaret statuszoom folding split splittyping defaulteditor settings palette quickopen wikilinks tags contextbar terminalhere perfsafe appearancedefer appearancecolour filewatch reloadundo reloadplist layouthang homeend"
 for c in $DEFAULT; do
