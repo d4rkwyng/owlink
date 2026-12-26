@@ -1701,6 +1701,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // in another encoding since the session was saved. A clean tab
             // has no earlier text to protect, so no bar.
             let (d, mod) = (r.decoded, r.stamp)
+            // From before this kind of file had a viewer: left as text, it
+            // would also keep opening the file from showing the viewer.
+            if let moved = st.movedToViewer(looksBinary: d.looksBinary, kind: { DocumentKind.detect(url: url) }) {
+                return moved.pdf != nil ? restorePDFTab(moved, into: place) : restoreViewerTab(moved, into: place)
+            }
             doc.apply(d)
             doc.noteDisk(mod)
             text = d.text

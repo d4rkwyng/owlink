@@ -75,6 +75,7 @@ public enum DocumentKind: String, Codable, Sendable {
            OfficeFormat.fromZipEntries(names) != nil {
             return .office
         }
+        if kind == .archive, ModelFormat.isThreeMF(url: url) { return .model }
         return kind
     }
 }

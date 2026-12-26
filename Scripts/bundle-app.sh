@@ -405,6 +405,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
                 <string>public.mpeg</string>
             </array>
         </dict>
+        <dict>
+            <!-- 3MF models open in a read-only 3D tab. By extension, as the slicers do: macOS has no 3MF
+                 type, each slicer declares its own, and the public.data claim below doesn't make Finder
+                 offer Owlink for a type like that. Not STL: on macOS 15 a claim took it from Preview. -->
+            <key>CFBundleTypeName</key>
+            <string>3MF Model</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>3mf</string>
+            </array>
+        </dict>
 $TEXT_TYPES    </array>
     <key>UTImportedTypeDeclarations</key>
     <array>

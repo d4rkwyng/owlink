@@ -149,7 +149,7 @@ final class ModelViewController: UIViewController {
         let url = url
         job = Task.detached(priority: .userInitiated) { [weak self] in
             let result = Result { () -> (ModelRenderer, [String]) in
-                guard let format = ModelFormat.forFile(url: url) else { throw ModelError.damaged }
+                guard let format = ModelFormat.forModel(url: url) else { throw ModelError.damaged }
                 let mesh = try ModelMesh.load(url: url, format: format, isCancelled: { Task.isCancelled })
                 return (try ModelRenderer(mesh: mesh),
                         [ModelText.size(mesh), ModelText.triangles(mesh.triangleCount), ModelText.missing(mesh)].compactMap { $0 })

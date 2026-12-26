@@ -157,6 +157,20 @@ import Testing
         try Self.with(bytes, named: "part.zip") { #expect(ViewerPlan.plan(url: $0).primary == .archive) }
     }
 
+    /// iOS names a second copy of a type it doesn't know "a.3mf 2".
+    @Test func a3MFUnderAnotherNameIsToldByWhatIsInIt() throws {
+        for name in ["stand.3mf 2", "stand"] {
+            try Self.with(Self.threeMF("", build: ""), named: name) { url in
+                #expect(DocumentKind.detect(url: url) == .model, "\(name)")
+                #expect(ViewerPlan.plan(url: url).primary == .model, "\(name)")
+                #expect(ModelFormat.forModel(url: url) == .threeMF, "\(name)")
+            }
+        }
+        try Self.with(Self.zip([("notes.txt", "hello")]), named: "notes.3mf 2") { url in
+            #expect(DocumentKind.detect(url: url) == .archive)
+        }
+    }
+
     @Test func aModelTabIsAViewerAndSurvivesTheSession() throws {
         let tab = SessionTab(path: "/a.stl", model: OfficeTabState())
         #expect(tab.isViewer)

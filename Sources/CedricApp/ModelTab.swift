@@ -41,7 +41,9 @@ final class ModelView: NSView {
         needsDisplay = true
     }
 
-    override func updateLayer() {
+    /// AppKit never calls `updateLayer` for a Metal layer: it asks only the
+    /// layer's delegate, which is this view.
+    @objc(displayLayer:) func display(_ layer: CALayer) {
         let size = convertToBacking(bounds).size
         metalLayer.contentsScale = window?.backingScaleFactor ?? 2
         if metalLayer.drawableSize != size { metalLayer.drawableSize = size }
@@ -111,7 +113,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     init(fileURL: URL, id: UUID = UUID()) {
         self.id = id
         self.fileURL = fileURL
-        self.format = ModelFormat.forFile(url: fileURL)
+        self.format = ModelFormat.forModel(url: fileURL)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         window.tabbingMode = .preferred
@@ -182,7 +184,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             show(problem: String(localized: "“\(displayName)” couldn’t be opened: the file has gone."))
             return
         }
-        guard let format = ModelFormat.forFile(url: url) else {
+        guard let format = ModelFormat.forModel(url: url) else {
             show(problem: ModelText.failure(ModelError.damaged, fileName: displayName))
             return
         }

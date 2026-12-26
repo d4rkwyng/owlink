@@ -92,6 +92,12 @@ extension DevChecks {
                 let f = t?.modelView.frames ?? 0
                 t?.window?.displayIfNeeded()
                 expect(t?.modelView.frames == f, "at rest, nothing is drawn")
+                // The window's own way to draw, not only the renderer's: a
+                // blank 3D tab passed every other step here (0.7.6, 0.7.7).
+                t?.modelView.camera.orbit(dx: 5, dy: 0)
+                t?.modelView.layer?.displayIfNeeded()
+                expect((t?.modelView.frames ?? 0) > f, "a turn draws a new picture in the window")
+                t?.modelView.camera = ModelCamera()
                 let before = t?.modelView.camera
                 t?.modelView.camera.orbit(dx: 40, dy: 10)
                 t?.zoomIn(nil)
@@ -182,6 +188,15 @@ extension DevChecks {
             until("it is shown") { front?.modelView.renderer != nil },
             sync { other?.window?.makeKeyAndOrderFront(nil); other?.ensureLoaded() },
             until("and the other once it is in front") { other?.modelView.renderer != nil },
+            sync {
+                // As 0.7.5 saved it: a 3MF left open in a text tab.
+                let old = imageDir.appendingPathComponent("old.3mf")
+                try? FileManager.default.removeItem(at: old)
+                try? FileManager.default.copyItem(at: imageDir.appendingPathComponent("two.3mf"), to: old)
+                let tab = app.restoreTab(SessionTab(path: old.path), into: nil)
+                expect(tab is ModelTabController, "a 3MF saved as a text tab comes back in 3D")
+                expect(app.modelTab(for: old) != nil && !app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "old.3mf" }, "and only there")
+            },
         ])
     }
 }

@@ -26,6 +26,18 @@ public enum ModelFormat: String, Sendable, Equatable {
         return stl(prefix: Array(head), fileSize: Int(clamping: size))
     }
 
+    /// A 3MF under another name, by what is in the zip: iOS calls a second
+    /// copy "stand.3mf 2". One renamed to `.zip` stays a zip.
+    static func isThreeMF(url: URL) -> Bool {
+        guard url.pathExtension.lowercased() != "zip", let zip = try? ZipArchive(url: url) else { return false }
+        return zip.entries.contains { $0.name.lowercased() == "3d/3dmodel.model" }
+    }
+
+    /// The format of a file that `DocumentKind.detect` called a model.
+    public static func forModel(url: URL) -> ModelFormat? {
+        forFile(url: url) ?? (isThreeMF(url: url) ? .threeMF : nil)
+    }
+
     /// Which kind of STL a file is, from its first bytes and its size. The
     /// size decides first: many binary files start with "solid" as well.
     static func stl(prefix: [UInt8], fileSize: Int) -> ModelFormat? {

@@ -2981,7 +2981,9 @@ ios/Owlink/ModelViewer.swift).
   a `.stl` or `.3mf` name: every other file costs one string comparison. A
   binary STL is told by its size (84 + 50 × its triangle count), since many
   start with "solid"; a text one by `solid` … `facet`. Other files named
-  .stl (certificate trust lists, subtitles) open as before.
+  .stl (certificate trust lists, subtitles) open as before. A zip with a
+  `3D/3dmodel.model` inside is a 3MF under any name but `.zip`: iOS calls a
+  second copy "stand.3mf 2".
 - **Reading:** `STLReader` and `ThreeMFReader` (CedricCore) make a
   `ModelMesh` off the main thread. Our own code, not Model I/O: it has no
   3MF importer (checked on macOS 27.2), and these files are untrusted. The
