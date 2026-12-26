@@ -84,4 +84,26 @@ import CedricCore
             _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: "x")], maxTokens: 8)
         }
     }
+
+    /// astra-630: a redirect Owlink follows sends the text a second time, so it asks the gate again.
+    @Test(arguments: [false, true]) func aRedirectAsksTheGateAgain(quietBegan: Bool) async {
+        let server = StubServer(), seen = Seen(), quiet = Locked(false)
+        server.route("/v1/chat/completions") { request, body in
+            seen.add(request.url?.path ?? "", String(decoding: body ?? Data(), as: UTF8.self))
+            quiet.mutate { $0 = quietBegan }
+            return StubServer.Response(status: 307, body: Data(), location: URL(string: "https://localhost:\(server.port)/v1/other")!)
+        }
+        server.route("/v1/other") { request, body in
+            seen.add(request.url?.path ?? "", String(decoding: body ?? Data(), as: UTF8.self))
+            return StubServer.Response(status: 200, body: Data(Self.okJSON.utf8))
+        }
+        var failed: (any Error)?
+        do {
+            _ = try await SendGate.$current.withValue(SendGate.Check { quiet.mutate { !$0 } }) {
+                try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: Self.marker)], maxTokens: 8)
+            }
+        } catch { failed = error }
+        #expect(seen.all.map(\.scheme) == (quietBegan ? ["/v1/chat/completions"] : ["/v1/chat/completions", "/v1/other"]))
+        #expect(failed as? LocalAIError == (quietBegan ? .cancelled : nil))
+    }
 }

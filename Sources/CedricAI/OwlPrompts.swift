@@ -94,12 +94,17 @@ public enum OwlPrompts {
         persona(server: server) + "\n\n" + task.instructions + "\n\n" + untrustedDocument
     }
 
+    /// A file's name as one line: a name can hold line breaks, and text after one would read as part of the prompt.
+    static func oneLine(_ name: String) -> String {
+        name.components(separatedBy: CharacterSet.newlines.union(.controlCharacters)).joined(separator: " ")
+    }
+
     /// The user turn for a code task: language, file name, the (capped)
     /// visible text. Qwen3 thinks by default; a hint costs too much with a
     /// scratchpad, so it gets `/no_think`.
     public static func user(for context: OwlContext, text: String, model: String) -> String {
         var user = "Language: \(context.language)\n"
-        if let name = context.fileName { user += "File: \(name)\n" }
+        if let name = context.fileName { user += "File: \(oneLine(name))\n" }
         user += "Code:\n```\n\(numbered(text))\n```"
         if model.lowercased().contains("qwen3") { user += "\n/no_think" }
         return user
@@ -263,7 +268,7 @@ public enum OwlPrompts {
         out += chatHistoryMessages(history, destination: destination)
         var user = "Language: \(language)\n"
         if let fileName {
-            user += "File: \(fileName)\n"
+            user += "File: \(oneLine(fileName))\n"
             if let kind = fileKind(fileName, canDescribeImage: canDescribeImage) { user += kind + "\n" }
         }
         user += "Shown: \(context.scope.rawValue), lines \(context.firstLine)-\(context.lastLine)"

@@ -274,6 +274,8 @@ public struct LocalModelClient: Sendable {
         /// The connections' peer addresses, once URLSession has reported them.
         private let peers = Locked<[String]?>(nil)
         private let refused = Locked<LocalAIError?>(nil)
+        /// The request's own gates: the session asks this delegate outside the request's task.
+        private let gate = SendGate.current, sameQuiet = SendGate.sameQuiet
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
@@ -285,11 +287,18 @@ public struct LocalModelClient: Sendable {
                 refused.mutate { $0 = .redirectRefused(insecure: insecure) }
                 return nil
             }
+            // Followed, a 307 or 308 sends the text once more: Quiet, or Cedric turned off, since the first time counts.
+            guard gate?.ask() ?? true, sameQuiet?.ask() ?? true else {
+                refused.mutate { $0 = .cancelled }
+                return nil
+            }
             return request
         }
 
+        /// The redirect that was not followed, if any.
+        var refusal: LocalAIError? { refused.mutate { $0 } }
         /// The error for an answer outside 200–299: the redirect that was refused, or the status.
-        func failure(status: Int) -> LocalAIError { refused.mutate { $0 } ?? .http(status) }
+        func failure(status: Int) -> LocalAIError { refusal ?? .http(status) }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
             record(metrics.transactionMetrics.compactMap(\.remoteAddress))
@@ -334,9 +343,7 @@ public struct LocalModelClient: Sendable {
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             bytes.task.cancel()
-            if case .redirectRefused(let insecure) = guardian.failure(status: http.statusCode) {
-                throw LocalAIError.redirectRefused(insecure: insecure)
-            }
+            if let refusal = guardian.refusal { throw refusal }
             return (Data(), response)
         }
         var data = Data()

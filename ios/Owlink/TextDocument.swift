@@ -393,7 +393,8 @@ final class TextDocument: UIDocument {
                               saveInFlight: savesInFlight > 0) != .holdForConflict,
               SavePolicy.shouldAutosave(saveAutomatically: saveAutomatically(), hasUnsavedChanges: hasUnsavedChanges,
                                         blockedUntilEdited: saveBlockedUntilEdited) else {
-            completionHandler?(true)
+            // Held for the choice: nothing was written, and the caller hears so.
+            completionHandler?(!(externalChangePending && hasUnsavedChanges))
             return
         }
         autosaveInProgress = true

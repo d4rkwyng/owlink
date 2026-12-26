@@ -48,7 +48,7 @@ final class ConflictAutosaveTests: XCTestCase {
         doc.autosave { autosaved = $0 }
         spin { autosaved != nil }
         XCTAssertEqual(try disk(url), "theirs\n", "autosave left their version")
-        // A held autosave may report true only while the document stays dirty and nothing says Saved.
+        XCTAssertEqual(autosaved, false, "an autosave that wrote nothing says so")
         XCTAssertTrue(doc.hasUnsavedChanges, "my text is still unsaved")
         XCTAssertEqual(saved, 0, "no saved indicator")
         XCTAssertTrue(doc.externalChangePending, "still pending")
@@ -77,5 +77,13 @@ final class ConflictAutosaveTests: XCTestCase {
         XCTAssertTrue(doc.externalChangePending, "the choice is still pending")
         XCTAssertTrue(doc.hasUnsavedChanges, "my text is still unsaved")
         close(doc)
+    }
+
+    /// Closing with the choice pending still closes, and leaves their version alone.
+    func testClosingDuringAPendingChoiceStillCloses() throws {
+        let (doc, url) = try pendingConflict()
+        close(doc)
+        XCTAssertTrue(doc.documentState.contains(.closed))
+        XCTAssertEqual(try disk(url), "theirs\n")
     }
 }
