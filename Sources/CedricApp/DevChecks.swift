@@ -248,6 +248,7 @@ enum DevChecks {
         case "writingrestore": writingRestoreCheck(app)
         case "settings": settingsCheck(app)
         case "splittyping": splitTypingCheck(app)
+        case "bigselection": bigSelectionCheck(app)
         case "perfsafe": perfSafeCheck(app)
         case "spell": spellTypesCheck(app)
         case "spellopen": spellOpenCheck(app)

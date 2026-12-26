@@ -476,7 +476,7 @@ final class EditorTextView: NSTextView {
         guard pairing, isEditable, !hasMarkedText(), replacementRange.location == NSNotFound,
               let s = (string as? String) ?? (string as? NSAttributedString)?.string, s.utf16.count == 1,
               let c = s.utf16.first else {
-            super.insertText(string, replacementRange: replacementRange)
+            typeText(string, replacementRange: replacementRange)
             return
         }
         let sel = selectedRange()
@@ -492,10 +492,40 @@ final class EditorTextView: NSTextView {
             setSelectedRange(NSRange(location: sel.location + 1, length: 0))
         case .wrap(let open, let close)?:
             let inner = (self.string as NSString).substring(with: sel)
-            super.insertText(open + inner + close, replacementRange: sel)
+            typeText(open + inner + close, replacementRange: sel)
             setSelectedRange(NSRange(location: sel.location + 1, length: sel.length))
         case nil:
+            typeText(string, replacementRange: replacementRange)
+        }
+    }
+
+    /// The longest selection, or text, NSTextView's own typing gets.
+    static let longTyping = 16_384
+
+    /// NSTextView's own typing, kept away from long text: on macOS 15 its
+    /// typing statistics take the replaced and the typed text apart one
+    /// character at a time (a 5 MB log, Select All and one key: the app
+    /// froze for over half a minute). A long selection is deleted first, in
+    /// the same undo step; long text goes in as an edit of its own.
+    private func typeText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let longText = text.utf16.count > Self.longTyping
+        guard longText || range.length > Self.longTyping, selectedRanges.count == 1, isEditable, !hasMarkedText(), let storage = textStorage else {
             super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        let now = longText ? text : ""
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: now) else { return }
+        storage.replaceCharacters(in: range, with: NSAttributedString(string: now, attributes: typingAttributes))
+        setSelectedRange(NSRange(location: range.location + (now as NSString).length, length: 0))
+        didChangeText()
+        if longText {
+            undoManager?.setActionName(String(localized: "Typing"))
+            breakUndoCoalescing()
+        } else {
+            super.insertText(string, replacementRange: NSRange(location: NSNotFound, length: 0))
         }
     }
 

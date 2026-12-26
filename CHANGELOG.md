@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
+
 ## [0.7.8] - 2026-12-26
 
 ### Fixed
