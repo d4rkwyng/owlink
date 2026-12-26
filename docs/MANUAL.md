@@ -1194,6 +1194,11 @@ the file: the grid ends that field at its line and an orange note says
 "Unclosed quote on line N" (the text is untouched). It detaches like
 the other previews.
 
+A `.vcf` file can hold contact cards or genetic variants (Variant Call
+Format). Owlink looks at how it starts: variants show in this grid, with
+the `#CHROM` line as the header and without the `##` lines above it, and
+contacts show as cards.
+
 ## PDFs, images, Office files, zips, 3D models, audio, video and certificates
 
 ### PDFs open in a viewer tab

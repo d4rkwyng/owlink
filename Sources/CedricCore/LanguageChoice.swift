@@ -72,7 +72,8 @@ public struct LanguageChoice: Equatable, Sendable {
         guard source != .manual else { return false }
         let old = language
         if let l = LanguageDetector.language(forFileName: fileName) {
-            language = l
+            // A table saved as .vcf is genetic variants, not contacts.
+            if l != .contact || language != .csv { language = l }
         } else if source == .auto {
             language = LanguageDetector.sniff(content())
         }

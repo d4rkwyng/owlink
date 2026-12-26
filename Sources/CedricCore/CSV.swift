@@ -25,14 +25,19 @@ public enum CSV {
         public var edgeDelimiters: Bool
         /// The first line is Excel's `sep=;` hint: it isn't a record.
         public var skipFirstLine: Bool
+        /// Genetic variants (`.vcf`, Variant Call Format): the `##` lines
+        /// at the top describe the file and aren't records, and a quote is
+        /// a character like any other.
+        public var variantCalls: Bool
 
         public init(delimiter: UInt16 = 44, skipInitialSpace: Bool = false, trimTrailingSpace: Bool = false,
-                    edgeDelimiters: Bool = false, skipFirstLine: Bool = false) {
+                    edgeDelimiters: Bool = false, skipFirstLine: Bool = false, variantCalls: Bool = false) {
             self.delimiter = delimiter
             self.skipInitialSpace = skipInitialSpace
             self.trimTrailingSpace = trimTrailingSpace
             self.edgeDelimiters = edgeDelimiters
             self.skipFirstLine = skipFirstLine
+            self.variantCalls = variantCalls
         }
     }
 
@@ -64,7 +69,18 @@ public enum CSV {
         dialect(for: text, fileName: fileName).delimiter
     }
 
-    /// How the file is written. The delimiter: an Excel `sep=X` first
+    /// Whether the text is genetic variants (Variant Call Format), not the
+    /// contact cards that share its `.vcf` name: it starts with the format's
+    /// `##fileformat=VCF` line, or with the header row when that was
+    /// stripped. Reads only the start.
+    public static func isVariantCalls(_ text: some StringProtocol) -> Bool {
+        let start = text.unicodeScalars.prefix(256).drop { $0 == "\u{FEFF}" || $0 == " " || $0 == "\t" || $0 == "\r" || $0 == "\n" }
+        let head = String(String.UnicodeScalarView(start.prefix(16))).lowercased()
+        return head.hasPrefix("##fileformat=vcf") || head.hasPrefix("#chrom\tpos")
+    }
+
+    /// How the file is written. Genetic variants are recognized by their
+    /// first line (tabs, no quoting). The delimiter: an Excel `sep=X` first
     /// line, else tab for .tsv and .tab, pipe for .psv, else whichever of
     /// comma, tab, semicolon and pipe splits the first lines (quotes
     /// respected, blank lines ignored) into the same number of fields
@@ -75,6 +91,7 @@ public enum CSV {
     /// tables. Reads at most the first 64 K characters (50 lines).
     public static func dialect(for text: NSString, fileName: String? = nil) -> Dialect {
         let total = text.length
+        if isVariantCalls(text.substring(to: min(total, 256))) { return Dialect(delimiter: 9, variantCalls: true) }
         let n = min(total, 65_536)
         var i = 0
         if n > 0, text.character(at: 0) == 0xFEFF { i = 1 }
@@ -245,6 +262,19 @@ public enum CSV {
             if i < n, u[i] == 10 { i += 1 }
             line = 1
         }
+        if dialect.variantCalls {
+            // Up to the header row, however long the description is.
+            while i < n {
+                let blank = u[i] == 10 || u[i] == 13 || u[i] == 32 || u[i] == 9
+                guard blank || (u[i] == 35 && i + 1 < n && u[i + 1] == 35) else { break }
+                while i < n, u[i] != 10, u[i] != 13 { i += 1 }
+                guard i < n else { break }
+                if u[i] == 13, i + 1 < n, u[i + 1] == 10 { i += 1 }
+                i += 1
+                line += 1
+            }
+        }
+        let quotes = !dialect.variantCalls
         var field: [UInt16] = []
         field.reserveCapacity(64)
         var row: [String] = []
@@ -258,7 +288,7 @@ public enum CSV {
                 field.removeAll(keepingCapacity: true)
                 if skipSpace { while i < n, u[i] == 32 { i += 1 } }
                 var kept = 0 // characters of a quoted field, never trimmed
-                if i < n, u[i] == 34 {
+                if quotes, i < n, u[i] == 34 {
                     // Quoted: up to the closing quote; "" is a quote.
                     sawQuote = true
                     i += 1
@@ -360,7 +390,7 @@ public enum CSV {
         var atStart = true // only padding since fieldStart
         while i < n {
             let c = text.character(at: i)
-            if c == 34 && (inQuotes || atStart && (i == fieldStart || skipSpace)) {
+            if c == 34 && !dialect.variantCalls && (inQuotes || atStart && (i == fieldStart || skipSpace)) {
                 if inQuotes, i + 1 < n, text.character(at: i + 1) == 34 { i += 2; continue }
                 inQuotes.toggle()
                 atStart = false
@@ -380,7 +410,7 @@ public enum CSV {
         guard col == target else { return i }
         var p = fieldStart
         if skipSpace { while p < n, text.character(at: p) == 32 { p += 1 } }
-        if p < n, text.character(at: p) == 34 { return p + 1 }
+        if !dialect.variantCalls, p < n, text.character(at: p) == 34 { return p + 1 }
         return p
     }
 

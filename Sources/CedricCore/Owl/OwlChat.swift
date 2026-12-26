@@ -1472,8 +1472,13 @@ public enum OwlTools {
             return ("top-level keys: " + obj.keys.sorted().prefix(60).joined(separator: ", "), IndexSet())
         }
         if s.language == "csv" || s.language == "tsv" {
-            let rows = (1..<max(1, s.lineCount)).filter { s.lines.contentRange(ofLine: $0).length > 0 }.count
-            return ("\(rows) data rows; header: " + s.substring(s.lines.contentRange(ofLine: 0)), IndexSet())
+            // Genetic variants: the header row comes after the ## lines.
+            var head = 0
+            if CSV.isVariantCalls(s.text) {
+                while head < s.lineCount - 1, s.substring(s.lines.contentRange(ofLine: head)).hasPrefix("##") { head += 1 }
+            }
+            let rows = (head + 1..<max(head + 1, s.lineCount)).filter { s.lines.contentRange(ofLine: $0).length > 0 }.count
+            return ("\(rows) data rows; header: " + s.substring(s.lines.contentRange(ofLine: head)), IndexSet())
         }
         let decl = try! NSRegularExpression(pattern: #"^(?:export\s+|public\s+|private\s+|static\s+|async\s+)*(?:func|function|def|class|struct|enum|protocol|extension|interface|type|fn|impl|module|sub|procedure|const|let|var)\b"#)
         var out: [String] = []

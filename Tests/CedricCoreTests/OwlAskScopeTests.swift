@@ -69,6 +69,11 @@ import Testing
     @Test func csvOutlineCountsDataRows() {
         let s = OwlDocumentSnapshot(text: "name,system\nMario,NES\nSonic,Genesis\n\n", generation: 1, fileName: "g.csv", language: "csv")
         #expect(OwlTools.run(OwlToolCall(name: "get_outline"), on: s).text == "2 data rows; header: name,system")
+        // Genetic variants: the lines that describe the file aren't rows.
+        let v = OwlDocumentSnapshot(text: VariantCallTests.variants, generation: 1, fileName: "g.vcf", language: "csv")
+        #expect(OwlTools.run(OwlToolCall(name: "get_outline"), on: v).text.hasPrefix("2 data rows; header: #CHROM\tPOS"))
+        let none = OwlDocumentSnapshot(text: "##fileformat=VCFv4.2", generation: 1, fileName: "g.vcf", language: "csv")
+        #expect(OwlTools.run(OwlToolCall(name: "get_outline"), on: none).text.hasPrefix("0 data rows"))
     }
 
     @Test func getLinesReportsTheLinesItShowed() {

@@ -15,6 +15,10 @@ final class CSVPreviewTests: XCTestCase {
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext))
         doc.language.choose(.csv)
         doc.text = text
+        return show(doc, readOnly: readOnly)
+    }
+
+    private func show(_ doc: TextDocument, readOnly: Bool = false) -> EditorViewController {
         let editor = EditorViewController(document: doc, readModeOnOpen: readOnly)
         let nav = UINavigationController(rootViewController: editor)
         nav.traitOverrides.horizontalSizeClass = .regular
@@ -109,6 +113,27 @@ final class CSVPreviewTests: XCTestCase {
         grid.selectField(row: 1, column: 1)
         XCTAssertFalse(editor.focusOn)
         XCTAssertEqual(editor.textView.selectedRange.location, (text as NSString).range(of: "7").location)
+    }
+
+    /// `.vcf` is contact cards or genetic variants: a file of variants opens as a table.
+    func testAFileOfGeneticVariantsShowsAsATable() async throws {
+        let text = "##fileformat=VCFv4.2\n##source=owls\n#CHROM\tPOS\tREF\nchr1\t8810\tA\nchr1\t73082\tN\n"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".vcf")
+        try Data(text.utf8).write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let doc = TextDocument(fileURL: url)
+        let opened = await doc.open()
+        XCTAssertTrue(opened)
+        XCTAssertEqual(doc.language.language, .csv)
+        let editor = show(doc)
+        editor.togglePreview()
+        let grid = try XCTUnwrap(editor.preview?.csv)
+        try await waitForRender(grid)
+        XCTAssertEqual(grid.data.rows, [["#CHROM", "POS", "REF"], ["chr1", "8810", "A"], ["chr1", "73082", "N"]])
+        grid.selectField(row: 2, column: 1)
+        XCTAssertEqual(editor.textView.selectedRange.location, (text as NSString).range(of: "73082").location)
+        XCTAssertEqual(editor.textView.text, text)
+        await doc.close()
     }
 
     func testSwitchingBetweenPreviewLanguagesKeepsPreviewOpen() async throws {
