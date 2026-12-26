@@ -341,7 +341,7 @@ final class EditorGrammar {
                 ProseMask.masked(text as NSString, language: language, openFence: lead.fence, blankPrefix: lead.frontMatter)
             }.value
             var results: [GrammarResult] = []
-            if let engine = await OwlChatStore.shared.engine() {
+            if let engine = await OwlChatStore.shared.engine()?.fitted(to: text) {
                 // Asked again here, right before the request goes out.
                 // An automatic pass also asks the consent record for the server it will POST to (never a flag, never the
                 // address saved when the pass began); a pass the user asked for is not held.
