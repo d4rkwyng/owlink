@@ -80,6 +80,15 @@ import CedricCore
         #expect(OwlChatRequest(question: "Rewrite line 2.", context: ctx, snapshot: s, useTools: false, prose: true).tools.isEmpty)
     }
 
+    /// A score is for one model exactly: the 4-bit Qwen4 scored below the mark.
+    @Test func qwen4GetsToolsOnlyAsThe8BitModelThatPassed() {
+        let gate = OwlToolGate.bundled()
+        #expect(gate.threshold == 0.8)
+        #expect(gate.allowsTools("custom:ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit"))
+        #expect(!gate.allowsTools("custom:mlx-community/Qwen4-35B-A3B-4bit-text"))
+        #expect(!gate.allowsTools("custom:ddalcu/Qwen4-35B-A3B-MLX-Serve-4bit"))
+    }
+
     @Test func promptsTeachFindReplaceOnlyWhenItIsOffered() {
         let s = Self.snap()
         let ctx = OwlChatContext.build(s, scope: .wholeDocument, budget: 6000)!

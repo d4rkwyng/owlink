@@ -15,6 +15,11 @@
       "date" : "2026-11-21",
       "score" : 0.879
     },
+    "custom:ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit" : {
+      "cases" : 58,
+      "date" : "2026-12-26",
+      "score" : 0.879
+    },
     "lmStudio:qwen2.5-coder-1.5b-instruct-mlx" : {
       "cases" : 40,
       "date" : "2026-11-18",
