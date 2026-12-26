@@ -10,6 +10,9 @@ Merged since the last release; ships in the next update.
 
 ### Fixed
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
+- **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.
+- **Read-only files (Mac):** On macOS 15 and 26, Undo after Reload or Revert to Saved brings your unsaved edits back in a file you can't write to. Before, it did nothing.
+- **Context Bar (Mac):** While it's shown, the Format menu and the Command Palette keep the shortcuts of Heading 1 to 3.
 
 ## [0.7.8] - 2026-12-26
 

@@ -538,6 +538,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                 MainActor.assumeIsolated {
                     guard let self, let um = self.textView.undoManager, source == ObjectIdentifier(um) else { return }
                     self.undoOrRedoEnded()
+                    self.readOnlyAfterUndo()
+                }
+            })
+        }
+        // Before one: a read-only file's text takes it (ReadOnlyFile.swift).
+        for name in [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: nil) { [weak self] n in
+                let source = (n.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let um = self.textView.undoManager, source == ObjectIdentifier(um) else { return }
+                    self.undoWillStart()
                 }
             })
         }

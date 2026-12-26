@@ -144,8 +144,10 @@ final class ContextBarView: NSView {
         p.menu?.addItem(head)
         for c in item.choices {
             let source = Self.menuItem(c.command)
-            let i = NSMenuItem(title: source?.title ?? c.title, action: #selector(chose(_:)), keyEquivalent: source?.keyEquivalent ?? "")
-            i.keyEquivalentModifierMask = source?.keyEquivalentModifierMask ?? []
+            // Without its shortcut: AppKit lets one item have it, and took
+            // ⌘1–⌘3 off the Format menu and the Command Palette.
+            let i = NSMenuItem(title: source?.title ?? c.title, action: #selector(chose(_:)), keyEquivalent: "")
+            i.toolTip = Self.tooltip(source)
             i.target = self
             i.representedObject = c.command
             p.menu?.addItem(i)

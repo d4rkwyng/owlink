@@ -54,6 +54,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var homeJavaScript = false
     private var homeNetwork = false
     private static var blockRules: WKContentRuleList?
+    /// Checks only: as if WebKit had not loaded the rule list.
+    static var checkWithoutRules = false
     private static var compiling = false
     private static var waiting: [() -> Void] = []
     private static let queue = DispatchQueue(label: "cedric.md-preview", qos: .userInitiated)
@@ -352,11 +354,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         waiting.append(then)
         guard !compiling else { return }
         compiling = true
-        // WebKit's rule regexes have no alternation: one rule per scheme.
-        let json = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},"#
-            + #"{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},"#
-            + #"{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "cedric-block-network-v2", encodedContentRuleList: json) { list, error in
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: PreviewNetworkBlock.identifier,
+                                                                encodedContentRuleList: PreviewNetworkBlock.rules) { list, error in
             if let error { FileHandle.standardError.write(Data("preview: rule list: \(error)\n".utf8)) }
             MainActor.assumeIsolated {
                 blockRules = list
@@ -639,7 +638,17 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self, self.generation == gen else { return }
             let ucc = self.webView.configuration.userContentController
             ucc.removeAllContentRuleLists()
-            if !self.allowNetwork, let rules = Self.blockRules { ucc.add(rules) }
+            var html = html, key = key
+            if !self.allowNetwork {
+                if let rules = Self.blockRules, !(DevEnvironment.checksEnabled && Self.checkWithoutRules) {
+                    ucc.add(rules)
+                } else {
+                    // Not the page without its protection. No shell key: the next render tries again.
+                    html = "<!doctype html><meta charset=\"utf-8\"><body style=\"font:13px -apple-system;color:#888;margin:24px\">"
+                        + PreviewNetworkBlock.failureText
+                    key = nil
+                }
+            }
             self.webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = self.allowJavaScript
             self.folderFiles.scriptOn = self.allowJavaScript
             self.assets.scriptOn = self.allowJavaScript
