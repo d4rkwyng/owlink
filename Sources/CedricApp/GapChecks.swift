@@ -544,6 +544,15 @@ extension DevChecks {
                        "the status bar says Mac Roman", tab.statusBar.encodingButton.title)
                 choose(#selector(AppDelegate.pickEncodingMenu(_:)), TextEncoding.windows1252.rawValue)
                 expect(tab.doc.encoding == .windows1252 && tab.doc.isDirty, "Format › Encoding › Windows-1252 converts (on save)")
+                // Text the encoding can't hold is refused by the document's own
+                // write, and the file keeps its bytes.
+                if let u = tab.doc.fileURL {
+                    let before = try? Data(contentsOf: u)
+                    var refused = ""
+                    do { try tab.doc.write("caf\u{e9} \u{1F600}\n", to: u) } catch { refused = error.localizedDescription }
+                    expect(refused.contains("can’t be saved as") && before != nil && (try? Data(contentsOf: u)) == before,
+                           "an emoji in Windows-1252 is refused and nothing is written", refused)
+                }
                 key("s", [.command])
                 let bytes = (try? Data(contentsOf: url)).map { [UInt8]($0) } ?? []
                 expect(bytes == [0x63, 0x61, 0x66, 0xE9, 0x2C, 0x20, 0x64, 0x6F, 0x6E, 0x92, 0x74, 0x0A], "saved as Windows-1252 bytes",
