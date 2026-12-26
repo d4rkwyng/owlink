@@ -139,6 +139,65 @@ import Testing
         }
     }
 
+    // MARK: A query (astra-904)
+
+    private let tokenAddress = "http://studio.local:1234/v1?token=s3cr%2Bt&v=2"
+
+    @Test func aTokenIsNotWrittenToTheSettingsEither() throws {
+        try with { d, store in
+            custom(tokenAddress).save(to: d, logins: store)
+            #expect(isClean(d) && !written(d).contains("token"), "\(written(d))")
+            #expect(LocalAISettings.load(from: d, logins: store) == custom(tokenAddress), "requests go out as before")
+            // As an earlier version wrote it.
+            let (e, suite) = TestDefaults.make("cedric-tests-")
+            defer { TestDefaults.remove(suite) }
+            e.set(try JSONSerialization.data(withJSONObject: ["enabled": true, "backend": "custom", "minInterval": 90, "pauseDelay": 5,
+                                                              "timeout": 20, "baseURL": tokenAddress]), forKey: LocalAISettings.defaultsKey)
+            let fresh = Store()
+            #expect(LocalAISettings.load(from: e, logins: fresh).baseURL.absoluteString == tokenAddress)
+            #expect(isClean(e) && LocalAISettings.load(from: e, logins: fresh).baseURL.absoluteString == tokenAddress)
+        }
+    }
+
+    /// 0.7.7 moved the user and password, and left the query behind.
+    @Test func aTokenJoinsTheSignInThatWasMovedBefore() throws {
+        try with { d, store in
+            _ = store.save(ServerLogin(user: "ann", password: "s3cr%40t"), for: server)
+            d.set(server, forKey: "CedricLocalAILoginServer")
+            d.set(try JSONSerialization.data(withJSONObject: ["enabled": true, "backend": "custom", "minInterval": 90, "pauseDelay": 5,
+                                                              "timeout": 20, "baseURL": tokenAddress]), forKey: LocalAISettings.defaultsKey)
+            let both = "http://ann:s3cr%40t@studio.local:1234/v1?token=s3cr%2Bt&v=2"
+            store.locked = true
+            #expect(LocalAISettings.load(from: d, logins: store).baseURL.absoluteString == tokenAddress)
+            #expect(store.logins[server]?.password == "s3cr%40t")
+            store.locked = false
+            for _ in 0..<2 { #expect(LocalAISettings.load(from: d, logins: store).baseURL.absoluteString == both) }
+            #expect(isClean(d), "\(written(d))")
+        }
+    }
+
+    @Test func theSettingsFieldMasksTheQuery() {
+        with { d, store in
+            var s = custom(tokenAddress)
+            #expect(s.shownAddress == "http://studio.local:1234/v1?token=***&v=***")
+            #expect(custom("http://studio.local:1234/v1?s3cr").shownAddress == "http://studio.local:1234/v1?***")
+            #expect(ServerAddressDraft.commitOnDone(s.shownAddress, into: &s) == .unchanged)
+            _ = ServerAddressDraft.commit(s.shownAddress, into: &s)
+            #expect(s.baseURL.absoluteString == tokenAddress && s.model == "m")
+            func typed(_ t: String) -> String? { s.typedAddress(t)?.absoluteString }
+            #expect(typed("http://studio.local:1234/v1?token=***&v=3") == "http://studio.local:1234/v1?token=s3cr%2Bt&v=3")
+            #expect(typed("http://studio.local:1234/v2?v=***&token=***") == "http://studio.local:1234/v2?v=2&token=s3cr%2Bt")
+            #expect(typed("http://studio.local:1234/v1?token=new") == "http://studio.local:1234/v1?token=new")
+            #expect(typed("http://studio.local:1234/v1") == "http://studio.local:1234/v1", "deleted")
+            // Another server gets neither the values nor the mask.
+            #expect(typed("http://other.local:1234/v1?token=***&v=***") == "http://other.local:1234/v1")
+            s.save(to: d, logins: store)
+            _ = ServerAddressDraft.commit("http://studio.local:1234/v1", into: &s)
+            s.save(to: d, logins: store)
+            #expect(store.logins.isEmpty)
+        }
+    }
+
     /// Without a sign-in the store (the Keychain) is never asked.
     @Test func anAddressWithoutOneNeverAsksTheStore() {
         with { d, store in

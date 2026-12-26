@@ -1,6 +1,7 @@
 import Foundation
 import CedricCore
 import CedricAI
+import UIKit
 
 /// Cedric's hints for one document: the offline rules after every pause in
 /// typing (on by default), and the optional AI engine (Apple Intelligence,
@@ -53,7 +54,17 @@ final class EditorOwl {
     var defaults: UserDefaults = .standard
     /// A test supplies the provider instead of the engine registry.
     var providerOverride: (@MainActor (LocalAISettings) async -> (any OwlHintProvider)?)?
+    /// No automatic AI check in Low Power Mode or under 20% battery, as on the Mac. The next edit asks again.
+    var power: () -> PowerState = EditorOwl.devicePower
     private var reconsentAsked = false
+
+    static func devicePower() -> PowerState {
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true
+        return PowerState(onBattery: device.batteryState == .unplugged,
+                          batteryPercent: device.batteryLevel < 0 ? nil : Int((device.batteryLevel * 100).rounded()),
+                          lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
 
     /// Asks the editor for the re-consent prompt if it is due, and says
     /// whether it did. Nothing is sent meanwhile: `AIStore.load` holds the
@@ -107,7 +118,7 @@ final class EditorOwl {
             self.merge(found, window: window, generation: s.generation, source: "rules")
             let ai = AIStore.load(from: self.defaults)
             if ai.isUsable, ai.automaticChecks, !s.autoReviewCapped, Date().timeIntervalSince(self.lastAICheck) >= ai.minInterval {
-                self.askAI(snap, quiet: true)
+                if self.power().allowsChecks() { self.askAI(snap, quiet: true) }
             } else if ai.isUsable, !ai.automaticChecks {
                 self.askReconsentIfNeeded(capped: s.autoReviewCapped)
             }

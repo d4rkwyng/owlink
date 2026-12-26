@@ -2802,6 +2802,7 @@ public enum HTMLScrub {
         var s = noScript(html)
         s = replaceTags(links, starts: linkStarts, in: s, with: "")
         s = replace(remoteAttr, in: s, with: "")
+        s = noRemoteReferences(s, keepingLinks: false)
         s = removeRemoteCSS(s, with: "none")
         return neutralizeEscapedCSSURLs(s)
     }
@@ -2836,7 +2837,72 @@ public enum HTMLScrub {
             last = NSMaxRange(m.range)
         }
         out += ns.substring(from: last)
-        return scrubPreviewCSS(noFetchingRel(out))
+        return scrubPreviewCSS(noFetchingRel(noRemoteReferences(out, keepingLinks: true)))
+    }
+
+    private static let loadingAttributes: Set<String> = ["src", "href", "srcset", "background", "poster", "data", "xlink:href"]
+
+    /// What `remoteAttr` can't see in the text as written: a remote URL with
+    /// character references or a tab or newline in it, or as a later
+    /// candidate of a `srcset`. The whole attribute goes. `keepingLinks`: an
+    /// `<a>`'s or `<area>`'s own `href` stays, by the rule above.
+    static func noRemoteReferences(_ html: String, keepingLinks: Bool) -> String {
+        let u = Array(html.utf16)
+        var out: [UInt16] = [], last = 0
+        for (range, tag) in startTags(in: html) {
+            var opened: Int? // the first `<` inside the tag
+            var looked = range.location + 1
+            _ = scanAttributes(u, from: range.location + 1 + tag.utf16.count) { span in
+                guard span.valueEnd > span.valueStart else { return }
+                let name = asciiLowercased(String(decoding: u[span.nameStart..<span.nameEnd], as: UTF16.self))
+                guard loadingAttributes.contains(name) else { return }
+                let value = decodeCharacterReferences(String(decoding: u[span.valueStart..<span.valueEnd], as: UTF16.self))
+                guard name == "srcset" ? srcsetURLs(value).contains(where: isRemoteURL) : isRemoteURL(value) else { return }
+                if keepingLinks, name == "href", tag == "a" || tag == "area" {
+                    if opened == nil { opened = u[looked..<span.nameStart].firstIndex(of: 0x3C); looked = span.nameStart }
+                    if opened == nil { return }
+                }
+                out += u[last..<span.nameStart]
+                last = span.end
+            }
+        }
+        guard last > 0 else { return html }
+        out += u[last...]
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// Whether a (decoded) attribute value is a URL on the network, read as
+    /// the URL parser does: spaces and controls before it, and every tab and
+    /// newline in it, don't count, and a `\` is a `/`.
+    static func isRemoteURL(_ value: String) -> Bool {
+        var start = ""
+        for c in value.unicodeScalars {
+            if c == "\t" || c == "\n" || c == "\r" || (start.isEmpty && c.value <= 0x20) { continue }
+            start.unicodeScalars.append(c == "\\" ? "/" : c)
+            if start.utf8.count >= 6 { break }
+        }
+        start = asciiLowercased(start)
+        return ["//", "http:", "https:", "ftp:"].contains { start.hasPrefix($0) }
+    }
+
+    /// The URLs of a (decoded) `srcset`, split as the HTML standard does.
+    static func srcsetURLs(_ value: String) -> [String] {
+        let u = Array(value.utf16)
+        var out: [String] = [], i = 0
+        while true {
+            while i < u.count, isHTMLSpace(u[i]) || u[i] == 0x2C { i += 1 }
+            guard i < u.count else { return out }
+            let from = i
+            while i < u.count, !isHTMLSpace(u[i]) { i += 1 }
+            out.append(String(decoding: u[from..<i], as: UTF16.self))
+            // A comma right after the URL ends the candidate; else its descriptors run to the next one.
+            if u[i - 1] == 0x2C { continue }
+            var inParens = false
+            while i < u.count, inParens || u[i] != 0x2C {
+                if u[i] == 0x28 { inParens = true } else if u[i] == 0x29 { inParens = false }
+                i += 1
+            }
+        }
     }
 
     private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
