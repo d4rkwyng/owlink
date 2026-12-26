@@ -19,6 +19,7 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric:** When the text is replaced under a proposed change, for example by a reload from disk, Ask Cedric says why the change is gone. His own search instructions no longer show up in an answer.
 - **Replace:** A slow search pattern can't hold up the window when you press Replace.
 - **Quiet for 1 Hour:** If Quiet begins while an AI server is redirecting an automatic check, the text isn’t sent on.
+- **Very large files (iPhone and iPad):** A file too large for the free memory is refused with a message. Before, iOS could close Owlink while it opened.
 
 ## [0.7.7] - 2026-12-25
 

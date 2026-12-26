@@ -1,4 +1,5 @@
 import UIKit
+import os
 import UniformTypeIdentifiers
 import CedricCore
 
@@ -18,13 +19,14 @@ final class TextDocument: UIDocument {
     }
 
     enum OpenError: LocalizedError {
-        case binary, undecodable, utf32, directory, unencodable(TextEncoding)
+        case binary, undecodable, utf32, directory, tooLarge, unencodable(TextEncoding)
         var errorDescription: String? {
             switch self {
             case .binary: return String(localized: "This file looks like a binary file, not text.")
             case .undecodable: return String(localized: "Owlink couldn’t read this file as text.")
             case .utf32: return String(localized: "This file isn’t text Owlink can edit (UTF-32). It was left unchanged.")
             case .directory: return String(localized: "This item is a folder or package, not a text file. It was left unchanged.")
+            case .tooLarge: return String(localized: "This file is too large to open with the memory that’s free right now. It was left unchanged.")
             case .unencodable(let e): return String(localized: "Some characters can’t be saved as \(e.displayName). Choose UTF-8 in the document menu.")
             }
         }
@@ -171,6 +173,8 @@ final class TextDocument: UIDocument {
             // Before the whole file is read and decoded: a huge database or disk image took its size several times
             // over in memory only to be refused (astra-725). `load` still checks what was read.
             try refuseBinary(head: BinaryHeldPolicy.head(of: url))
+            var st = stat()
+            if stat(url.path, &st) == 0 { try refuseTooLarge(bytes: Int64(st.st_size)) }
             if let progress = loadProgress {
                 let (data, _) = try TextCodec.snapshotStamped(of: url, progress: progress)
                 try progress.check()
@@ -188,6 +192,7 @@ final class TextDocument: UIDocument {
         var head = Data(count: TextCodec.binarySample)
         let got = head.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
         try refuseBinary(head: head.prefix(max(got, 0)))
+        try refuseTooLarge(bytes: Int64(st.st_size))
         // Cancel stops this read too, not only an ordinary open's (astra-541).
         let data = try TextCodec.contents(of: handle.fileDescriptor, at: url, progress: loadProgress)
         try loadProgress?.check()
@@ -302,6 +307,20 @@ final class TextDocument: UIDocument {
         writing = (state, mixedLineEndings ? lineBreaks : nil,
                    data.count <= SafetyCopyStore.maxBytes ? data : nil)
         return data
+    }
+
+    /// The bytes iOS still lets the app use (0: not known, as in the Simulator).
+    nonisolated(unsafe) static var availableMemory: () -> Int64 = { Int64(os_proc_available_memory()) }
+    /// Opening holds the file's bytes, the text decoded and with its line endings made LF, and the editor's UTF-16
+    /// copy: five times the file for plain ASCII.
+    static let openMemoryFactor: Int64 = 5
+
+    /// A first open that can't fit is refused before anything is read: iOS would end the app, and with it
+    /// whatever else is open (sonnet-13). A reload of an open document is never refused here.
+    private func refuseTooLarge(bytes: Int64) throws {
+        guard onDisk == nil else { return }
+        let free = Self.availableMemory()
+        if free > 0, bytes > free / Self.openMemoryFactor { throw OpenError.tooLarge }
     }
 
     /// What `load` refuses, told from the file's first bytes.

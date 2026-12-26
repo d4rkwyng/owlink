@@ -940,6 +940,8 @@ enum DocumentOpening {
                 done(.refused(TextDocument.OpenError.utf32.localizedDescription))
             case TextDocument.OpenError.directory?:
                 done(.refused(TextDocument.OpenError.directory.localizedDescription))
+            case TextDocument.OpenError.tooLarge?:
+                done(.refused(TextDocument.OpenError.tooLarge.localizedDescription))
             case TextDocument.OpenError.binary? where offerBinary && !binaryOK:
                 done(.binary(plist: doc.refusedAsBinaryPlist))
             default:
