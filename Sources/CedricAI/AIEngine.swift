@@ -55,6 +55,7 @@ public enum AIEngines {
         switch settings.backend {
         case .builtIn: return BuiltInEngine()
         case .apple: return AppleIntelligenceEngine()
+        case .online: return OnlineEngine(client: OnlineClient(settings: settings, defaults: OnlineAccess.defaults, session: session))
         case .lmStudio, .ollama, .custom:
             var client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
             configureClient(&client)

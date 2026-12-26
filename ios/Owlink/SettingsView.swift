@@ -7,9 +7,12 @@ enum AIStatus {
     static let noEngineMessage = String(localized: "No AI engine is ready. Turn on Apple Intelligence, download a built-in model (on a device) or set up a server on your network in Settings › Cedric AI.")
     static let chooseModelMessage = String(localized: "Your server has no model that Cedric picks on his own. In Settings › Cedric AI, tap Test Connection, then choose a model.")
 
+    static let chooseOnlineModelMessage = String(localized: "No model is chosen for the online service. In Settings › Cedric AI, tap Test Connection, then choose a model.")
+
     /// What to say when no engine could be made with `settings`.
     static func noEngine(for settings: LocalAISettings?) async -> String {
         guard let settings, await OwlChatEngines.needsModelChoice(settings: settings) else { return noEngineMessage }
+        if settings.backend == .online { return chooseOnlineModelMessage }
         return chooseModelMessage
     }
 
@@ -35,6 +38,8 @@ enum AIStatus {
 
     static func describe(_ e: Error) -> String {
         switch e {
+        case let stopped as OwlAskStopped: return stopped.reason
+        case let online as OnlineAIError: return online.message
         case LocalAIError.timedOut: return String(localized: "The model took too long to answer.")
         case LocalAIError.cutOff: return String(localized: "The answer was cut off before it finished.")
         case LocalAIError.cutAtLimit: return String(localized: "The answer was cut off at the model’s length limit.")
@@ -58,6 +63,7 @@ enum AIStatus {
         case .apple: return "Apple Intelligence"
         case .builtIn: return String(localized: "Built-in Model")
         case .custom, .lmStudio, .ollama: return String(localized: "Server on Network")
+        case .online: return String(localized: "Online Service")
         }
     }
 }
@@ -86,6 +92,7 @@ struct SettingsView: View {
     /// the Mac's `SessionReopenPolicy.shouldReopen(in:)`): unset is on, and
     /// a `-reopenFilesFromLastSession NO` launch argument (a string, which
     /// an `@AppStorage` Bool read as unset, so on) shows off.
+    @State private var settingUpOnline = false
     @State private var reopenFilesFromLastSession = AppSettings.reopenFilesFromLastSession
     @AppStorage(AppSettings.Key.styleCheck) private var styleCheck = false
     @AppStorage(AppSettings.Key.readableWidthDefault) private var readableWidthDefault = false
@@ -277,33 +284,40 @@ struct SettingsView: View {
                 Section {
                     LabeledContent(String(localized: "Apple Intelligence"), value: AIStatus.appleLine)
                         .accessibilityIdentifier("settings.appleStatus")
-                    Picker(String(localized: "Engine"), selection: Binding(get: { ai.backend.usesServer ? .custom : ai.backend },
+                    Picker(String(localized: "Engine"), selection: Binding(get: { ai.backend.usesLocalServer ? .custom : ai.backend },
                                                                            set: { b in
+                        // Turned on only in its setup, under the warning.
+                        if b == .online { settingUpOnline = true; return }
                         change { $0.selectBackend(b) }
-                        if ai.backend.usesServer { address = ai.shownAddress }
+                        if ai.backend.usesLocalServer { address = ai.shownAddress }
                     })) {
-                        ForEach([LocalAISettings.Backend.apple, .builtIn, .custom], id: \.self) { b in
+                        ForEach([LocalAISettings.Backend.apple, .builtIn, .custom, .online], id: \.self) { b in
                             Text(AIStatus.backendTitle(b)).tag(b)
                         }
                     }
                     .accessibilityIdentifier("settings.engine")
-                    Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { on in change { $0.enabled = on } }))
+                    Toggle(String(localized: "Use Cedric AI"), isOn: Binding(get: { ai.enabled }, set: { on in
+                        if on, ai.backend == .online, !OnlineAccess.isReady(ai, defaults: .standard) { settingUpOnline = true; return }
+                        change { $0.enabled = on }
+                    }))
                         .accessibilityIdentifier("settings.aiEnabled")
                     Toggle(String(localized: "Check automatically"),
                            isOn: Binding(get: { ai.automaticChecks }, set: setAutomaticChecks))
-                        .disabled(!ai.enabled)
+                        .disabled(!ai.enabled || ai.backend == .online)
                         .accessibilityHint(String(localized: "While on, also when a file opens."))
                         .accessibilityIdentifier("settings.automaticChecks")
                 } header: {
                     Text(String(localized: "Cedric AI"))
                 } footer: {
-                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to a public address."))
-                    if ai.backend.usesServer {
+                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to the internet unless you set up an online service."))
+                    if ai.backend.usesLocalServer {
                         Text(String(localized: "Automatic checks are off by default for servers on your network. Review the notice before turning them on."))
                     }
                 }
 
-                if ai.backend.usesServer {
+                if ai.backend == .online { onlineSection }
+
+                if ai.backend.usesLocalServer {
                     Section {
                         TextField("http://192.168.1.20:1234/v1", text: $address)
                             .accessibilityLabel(String(localized: "Server address"))
@@ -331,7 +345,7 @@ struct SettingsView: View {
 
                 Section(String(localized: "About")) {
                     LabeledContent(String(localized: "Version"), value: Self.version)
-                    Text(String(localized: "Owlink doesn’t collect anything. It uses the network to download a model you ask for, and to reach a server on your network you set up; automatic checks send text to that server only after you confirm."))
+                    Text(String(localized: "Owlink doesn’t collect anything. It uses the network to download a model you ask for, and to reach a server on your network or an online service you set up. Automatic checks send text to your own server only after you confirm, and never to an online service."))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -348,6 +362,13 @@ struct SettingsView: View {
             } message: {
                 Text(LocalAISettings.consentMessage(server: automaticServerName))
             }
+            .sheet(isPresented: $settingUpOnline) {
+                OnlineSetupView(settings: ai) { service, address, key in
+                    let problem = change { OnlineAccess.setUp(service, address: address, key: key, in: &$0, defaults: .standard) }
+                    if problem == nil { test() }
+                    return problem
+                }
+            }
             .sheet(item: $models.confirm) { request in
                 ModelLicenceSheet(confirmation: request.confirmation) {
                     models.startIfUnchanged(request.model)
@@ -359,7 +380,7 @@ struct SettingsView: View {
                 Text(String(localized: "The bundled license text is missing. No download was started."))
             }
             .onAppear {
-                address = ai.backend.usesServer ? ai.shownAddress : ""
+                address = ai.backend.usesLocalServer ? ai.shownAddress : ""
                 if styleExtra.isEmpty { styleExtra = AppSettings.styleCheckExtra.joined(separator: ", ") }
                 if styleExcept.isEmpty { styleExcept = AppSettings.styleCheckExceptions.joined(separator: ", ") }
             }
@@ -379,6 +400,37 @@ struct SettingsView: View {
             .sorted()
             .compactMap { family in AppSettings.regularFontName(forFamily: family).map { (family, $0) } }
     }()
+
+    @ViewBuilder private var onlineSection: some View {
+        Section {
+            LabeledContent(String(localized: "Service"), value: ai.online == .other ? ai.online.company(at: ai.baseURL) : ai.online.title)
+            Button(String(localized: "Test Connection")) { test() }
+            if let testResult { Text(testResult).font(.footnote).foregroundStyle(.secondary) }
+            if !modelChoices.isEmpty {
+                Picker(String(localized: "Model"), selection: Binding(get: { ai.model ?? "" }, set: { id in
+                    change { $0.model = id.isEmpty ? nil : id }
+                })) {
+                    Text(String(localized: "Choose a model")).tag("")
+                    ForEach(modelChoices, id: \.self) { Text($0).tag($0) }
+                }
+                .accessibilityIdentifier("settings.onlineModel")
+            }
+            Button(String(localized: "Change Service or Key…")) { settingUpOnline = true }
+                .accessibilityIdentifier("settings.onlineSetUp")
+            if OnlineAccess.key(for: ai.baseURL) != nil {
+                Button(String(localized: "Remove Key"), role: .destructive) {
+                    change { OnlineAccess.remove(from: &$0, defaults: .standard) }
+                    testResult = nil
+                    serverModels = []
+                }
+                .accessibilityIdentifier("settings.onlineRemoveKey")
+            }
+        } header: {
+            Text(String(localized: "Online Service"))
+        } footer: {
+            Text(ai.privacyNoteOnline)
+        }
+    }
 
     @ViewBuilder private var builtInSection: some View {
         Section {
@@ -476,7 +528,7 @@ struct SettingsView: View {
     private func reloadAI() {
         let now = AIStore.load()
         guard !showAutomaticServerNotice, now != ai else { return }
-        func shown(_ s: LocalAISettings) -> String { s.backend.usesServer ? s.shownAddress : "" }
+        func shown(_ s: LocalAISettings) -> String { s.backend.usesLocalServer ? s.shownAddress : "" }
         if address == shown(ai) { address = shown(now) }
         ai = now
     }
@@ -537,12 +589,16 @@ struct SettingsView: View {
                 testResult = String(localized: "Your AI settings changed. Test Connection again.")
                 return
             }
-            if let e = r.error {
+            if case .serverError(let why)? = r.error, started.backend == .online {
+                testResult = why
+            } else if let e = r.error {
                 testResult = AIStatus.describe(e)
             } else {
                 serverModels = r.models.filter { !$0.isEmbedding }.map(\.id)
                 testResult = String(localized: "Connected: \(r.models.count) models, \(Int(r.latency * 1000)) ms.")
-                if let pick = r.suggested {
+                if started.backend == .online {
+                    if ai.model == nil { testResult? += " " + String(localized: "Choose a model below.") }
+                } else if let pick = r.suggested {
                     testResult? += " " + String(localized: "Suggested: \(pick.id).")
                 } else if !serverModels.isEmpty, ai.model == nil {
                     testResult? += " " + String(localized: "Cedric picks none of these on his own. Choose a model below.")

@@ -4,8 +4,8 @@ import Foundation
 ///
 /// Privacy defaults: `enabled` is **false**. When enabled, requests go only
 /// to `baseURL`, which must be a loopback, `.local`, or private-network
-/// (RFC 1918 / CGNAT / link-local) host — see `LocalEndpointPolicy`. There is
-/// no cloud backend and no API-key field.
+/// (RFC 1918 / CGNAT / link-local) host — see `LocalEndpointPolicy`. The one
+/// exception is `Backend.online`, which only Ask Cedric uses (`OnlineAsk`).
 public struct LocalAISettings: Codable, Sendable, Equatable {
     /// Where the AI runs ("engine"), in Settings › Cedric's order.
     /// `custom` is another Mac on the network (raw value kept for saved
@@ -13,16 +13,23 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     /// downloaded in the app); `apple` is Apple Intelligence's on-device model.
     public enum Backend: String, Codable, Sendable, CaseIterable {
         case builtIn, lmStudio, ollama, custom, apple
+        /// A service on the internet (`OnlineService`), with the person's own key. Never used by anything automatic.
+        case online
 
         public var defaultBaseURL: URL {
             switch self {
             case .ollama: return URL(string: "http://localhost:11434/v1")!
+            case .online: return OnlineService.claude.address!
             default: return URL(string: "http://localhost:1234/v1")!
             }
         }
 
         /// Talks to an OpenAI-compatible server at `baseURL`.
-        public var usesServer: Bool { self == .lmStudio || self == .ollama || self == .custom }
+        /// (`usesLocalServer`), or to an online service.
+        public var usesServer: Bool { usesLocalServer || self == .online }
+
+        /// Its server is on this Mac or the local network.
+        public var usesLocalServer: Bool { self == .lmStudio || self == .ollama || self == .custom }
     }
 
     public var enabled: Bool
@@ -31,6 +38,10 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public var baseURL: URL
     /// The address typed for Custom, kept while another engine is chosen (nil: none was).
     public private(set) var customURL: URL?
+    /// Which online service was chosen last (nil: none was).
+    public private(set) var onlineService: OnlineService?
+    /// The address typed for `OnlineService.other`, kept while something else is chosen.
+    public private(set) var onlineURL: URL?
     /// Custom's sign-in is stored but couldn't be read (the Keychain is locked): saving these settings keeps it.
     private var loginUnread = false
     /// The model id as `/v1/models` lists it; nil = auto-pick a small Qwen.
@@ -145,7 +156,8 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         case .lmStudio: return String(localized: "LM Studio at \(host)")
         case .ollama: return String(localized: "Ollama at \(host)")
         case .custom: return String(localized: "the server at \(host)")
-        case .builtIn, .apple: return nil
+        // Nothing automatic goes there, so there is nothing to allow.
+        case .builtIn, .apple, .online: return nil
         }
     }
 
@@ -191,12 +203,13 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         self.pauseDelay = pauseDelay
         self.timeout = timeout
         self.minIdle = minIdle
-        self.automaticChecks = automaticChecks ?? Self.defaultAutomaticChecks(for: backend)
+        self.automaticChecks = backend != .online && (automaticChecks ?? Self.defaultAutomaticChecks(for: backend))
         self.loadModelAtLaunch = loadModelAtLaunch
     }
 
     enum CodingKeys: String, CodingKey {
-        case enabled, backend, baseURL, model, minInterval, pauseDelay, timeout, minIdle, automaticChecks, loadModelAtLaunch, customURL
+        case enabled, backend, baseURL, model, minInterval, pauseDelay, timeout, minIdle, automaticChecks, loadModelAtLaunch, customURL,
+             onlineService, onlineURL
     }
 
     /// An address is written without its sign-in, which `save(to:)` stores apart.
@@ -206,6 +219,8 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         try c.encode(backend, forKey: .backend)
         try c.encode(ServerLogin.removed(from: baseURL), forKey: .baseURL)
         try c.encodeIfPresent(customURL.map(ServerLogin.removed(from:)), forKey: .customURL)
+        try c.encodeIfPresent(onlineService, forKey: .onlineService)
+        try c.encodeIfPresent(onlineURL, forKey: .onlineURL)
         try c.encodeIfPresent(model, forKey: .model)
         try c.encode(minInterval, forKey: .minInterval)
         try c.encode(pauseDelay, forKey: .pauseDelay)
@@ -223,12 +238,15 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
         backend = try c.decode(Backend.self, forKey: .backend)
         baseURL = try c.decode(URL.self, forKey: .baseURL)
         customURL = try? c.decodeIfPresent(URL.self, forKey: .customURL)
+        onlineService = try? c.decodeIfPresent(OnlineService.self, forKey: .onlineService)
+        onlineURL = try? c.decodeIfPresent(URL.self, forKey: .onlineURL)
         model = try c.decodeIfPresent(String.self, forKey: .model)
         minInterval = try c.decode(TimeInterval.self, forKey: .minInterval)
         pauseDelay = try c.decode(TimeInterval.self, forKey: .pauseDelay)
         timeout = try c.decode(TimeInterval.self, forKey: .timeout)
         minIdle = try c.decodeIfPresent(TimeInterval.self, forKey: .minIdle) ?? 10
         automaticChecks = try c.decodeIfPresent(Bool.self, forKey: .automaticChecks) ?? Self.defaultAutomaticChecks(for: backend)
+        if backend == .online { automaticChecks = false }
         loadModelAtLaunch = try c.decodeIfPresent(Bool.self, forKey: .loadModelAtLaunch) ?? false
     }
 
@@ -546,6 +564,7 @@ extension LocalAISettings.Backend {
         case .ollama: return "Ollama on this Mac"
         case .custom: return "Another Mac on your network (URL)"
         case .apple: return "Apple Intelligence (on this Mac, private)"
+        case .online: return "Online service (your own API key)"
         }
     }
 }
@@ -555,6 +574,11 @@ extension LocalAISettings {
     public static let privacyNote = "Hints and grammar checks send only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name. Ask Cedric sends what you ask about, which can be the whole document. All of it goes to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
     /// The same promise for engines without an address.
     public static let privacyNoteOnDevice = "Hints and grammar checks use only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name. Ask Cedric uses what you ask about, which can be the whole document. All of it stays on this Mac, never the cloud."
+    /// The same for an online service.
+    public var privacyNoteOnline: String {
+        let who = online.company(at: baseURL)
+        return String(localized: "Only Ask Cedric uses \(who), and only when you ask. Your question, what it is about (which can be the whole document), the file's name and your last questions and answers go to \(who). Before that, Cedric looks for private info on this device and asks you about what he finds. Hints and grammar checks never use an online service. The key is kept in your Keychain.")
+    }
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."
     /// The interval menu, in seconds (default 90).
@@ -567,9 +591,35 @@ extension LocalAISettings {
         guard b != backend else { return }
         if backend == .custom { customURL = baseURL }
         backend = b
-        if b != .custom { baseURL = b.defaultBaseURL } else if let customURL { baseURL = customURL }
+        switch b {
+        case .online: onlineService = onlineService ?? .claude; baseURL = onlineAddress(online) ?? b.defaultBaseURL
+        case .custom:
+            // Never an online service's address: this engine is for the local network.
+            if let customURL { baseURL = customURL } else if !LocalEndpointPolicy.isAllowed(baseURL) { baseURL = b.defaultBaseURL }
+        default: baseURL = b.defaultBaseURL
+        }
         model = nil
         if b.usesServer { automaticChecks = false }
+    }
+
+    /// The online service in use, or the one offered first.
+    public var online: OnlineService { onlineService ?? .claude }
+
+    /// Where `service` is: its own address, or the one typed for `.other` (nil: none yet).
+    public func onlineAddress(_ service: OnlineService) -> URL? { service.address ?? onlineURL }
+
+    /// Chooses an online service. False, with nothing changed, for `.other` without an address that can be used.
+    @discardableResult
+    public mutating func selectOnline(_ service: OnlineService, address: URL? = nil) -> Bool {
+        guard let url = service.address ?? address ?? onlineURL, OnlinePolicy.isAllowed(url) else { return false }
+        let before = (backend, baseURL)
+        selectBackend(.online)
+        onlineService = service
+        if service == .other { onlineURL = url }
+        baseURL = url
+        automaticChecks = false
+        if before != (.online, url) { model = nil }
+        return true
     }
 
     /// Parses what the user typed in the Custom URL field: adds `http://`
@@ -592,7 +642,10 @@ extension LocalAISettings {
     }
 
     /// Ready to register: on, with a local/LAN endpoint.
-    public var isUsable: Bool { enabled && (!backend.usesServer || LocalEndpointPolicy.isAllowed(baseURL)) }
+    public var isUsable: Bool { enabled && (!backend.usesServer || isAddressAllowed) }
+
+    /// The server's address is one this engine may send to.
+    public var isAddressAllowed: Bool { backend == .online ? OnlinePolicy.isAllowed(baseURL) : LocalEndpointPolicy.isAllowed(baseURL) }
 
     /// The Cedric settings controls, as they stand when one of them changes.
     public struct ControlDraft: Sendable, Equatable {
@@ -657,7 +710,7 @@ extension LocalAISettings {
         let otherServer = next.backend == .custom && next.baseURL != baseURL
         next.model = otherServer && draft.model == model ? nil : draft.model
         next.minInterval = draft.minInterval
-        next.automaticChecks = switchedToServer ? false : draft.automaticChecks
+        next.automaticChecks = switchedToServer || next.backend == .online ? false : draft.automaticChecks
         if let v = draft.loadModelAtLaunch { next.loadModelAtLaunch = v }
         return .apply(next)
     }
@@ -695,7 +748,8 @@ extension LocalAISettings {
     /// The user confirmed the notice for this server (and the notice's current version).
     public static func hasServerConsent(for url: URL, in defaults: UserDefaults) -> Bool {
         migrateServerConsent(in: defaults)
-        guard hasCurrentServerConsent(in: defaults) else { return false }
+        // Nothing automatic is ever sent to the internet, whatever was recorded.
+        guard hasCurrentServerConsent(in: defaults), LocalEndpointPolicy.isAllowed(url) else { return false }
         return (defaults.stringArray(forKey: serverConsentDestinationsKey) ?? [])
             .contains(LocalEndpointPolicy.destinationKey(url))
     }
