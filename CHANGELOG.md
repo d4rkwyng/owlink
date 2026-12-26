@@ -19,6 +19,8 @@ Merged since the last release; ships in the next update.
 - **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.
 - **Read-only files (Mac):** On macOS 15 and 26, Undo after Reload or Revert to Saved brings your unsaved edits back in a file you can't write to. Before, it did nothing.
 - **Context Bar (Mac):** While it's shown, the Format menu and the Command Palette keep the shortcuts of Heading 1 to 3.
+- **Backlinks, tags and preview images:** Notes and images in a folder whose name starts with a combining accent are no longer left out.
+- **Cedric:** Questions about logs and tables full of numbers, or long texts in Japanese or Korean, fit the built-in model. Before, he could answer only "Too much text for this model".
 
 ## [0.7.8] - 2026-12-26
 

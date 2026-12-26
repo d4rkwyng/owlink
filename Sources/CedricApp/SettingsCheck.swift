@@ -51,10 +51,10 @@ extension DevChecks {
         return item.title.hasPrefix("Hide ") || (!item.title.hasPrefix("Show ") && item.state == .on)
     }
 
-    /// The Cedric tab's window height on Built-in, at most: 60% of the
-    /// 826 pt the five-row download list took (0.6.0, before the compact
-    /// Model chooser).
-    static let cedricTabMaxHeight: CGFloat = 495
+    /// The Cedric tab's window height on Built-in, at most: 495 pt (60% of
+    /// the 826 pt the five-row download list took in 0.6.0), and since the
+    /// privacy note got its four lines, those.
+    static let cedricTabMaxHeight: CGFloat = 560
 
     static func settingsCheck(_ app: AppDelegate) {
         // Before Settings (and so BuiltInDownloads) exists: the AI settings and
@@ -168,7 +168,10 @@ extension DevChecks {
                 expect(titlesShown.contains("Test Connection") && titlesShown.contains("Check automatically") && titlesShown.contains("Load model at launch"),
                        "Cedric: Test Connection and the checkboxes stay", "\(titlesShown)")
                 expect(!ai.intervalPopup.isHiddenOrHasHiddenAncestor, "Cedric: Check at most every stays")
-                for l in [ai.privacyLabel, ai.launchNote, v.status, v.source] {
+                // The privacy note says what each feature uses, up to four lines.
+                expect(!ai.privacyLabel.isHiddenOrHasHiddenAncestor && lines(ai.privacyLabel) <= 4, "Cedric: the privacy note takes at most four lines",
+                       "\(ai.privacyLabel.frame.height) pt")
+                for l in [ai.launchNote, v.status, v.source] {
                     expect(!l.isHiddenOrHasHiddenAncestor && oneLine(l), "Cedric: one line: \(l.stringValue.prefix(40))…", "\(l.frame.height) pt")
                 }
                 // The Intel notes, where this Mac shows them (an Intel layout is checked below):
@@ -341,6 +344,10 @@ extension DevChecks {
 
     /// The Cedric tab's width before the Intel layout.
     static var intelBaseWidth: CGFloat = 0
+
+    static func lines(_ l: NSTextField) -> Int {
+        Int((l.frame.height / NSLayoutManager().defaultLineHeight(for: l.font ?? .systemFont(ofSize: NSFont.smallSystemFontSize))).rounded())
+    }
 
     /// One line of its font (a wrapping label that wrapped is taller).
     static func oneLine(_ l: NSTextField) -> Bool {

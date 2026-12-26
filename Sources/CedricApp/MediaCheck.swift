@@ -1,4 +1,5 @@
 import AppKit
+import CedricAI
 import CedricCore
 
 /// `CEDRIC_CHECK=media` (tools-check): a sound (a WAV written here), a
@@ -31,6 +32,11 @@ extension DevChecks {
         let originals = [wav, noExt, bad].map { ($0, try? Data(contentsOf: $0)) }
         var sound: MediaTabController?
         var movie: MediaTabController?
+        // Before macOS 26 the bar with the button is hidden.
+        func pressTranscribe() {
+            guard let b = sound?.transcribeButton else { return }
+            if MediaTranscriber.isSupportedOS { press(b) } else { b.performClick(nil) }
+        }
         run([
             sync {
                 expect(!AVKitRuntime.isInProcess, "AVKit isn't loaded before a player tab opens")
@@ -90,13 +96,13 @@ extension DevChecks {
             sync {
                 let x = sound!.transcribeButton.convert(sound!.transcribeButton.bounds, to: nil).minX
                 expect(x < 40, "Cancel stays where Transcribe was, at the left", "x \(x)")
-                press(sound!.transcribeButton)
+                pressTranscribe()
             },
             until("Cancel stops it") { sound?.transcription == nil && sound?.transcribeButton.title == "Transcribe" },
             sync {
                 expect(!app.tabs.contains { $0.text == "never" } && sound?.transcriptionProblem == nil, "a cancelled run opens nothing and says nothing")
                 MediaTabController.transcriberForChecks = { _, _ in "To be, or not to be.\n" }
-                press(sound!.transcribeButton)
+                pressTranscribe()
             },
             until("the transcript opens in a new tab") { app.tabs.contains { $0.text == "To be, or not to be.\n" } },
             sync {
@@ -105,7 +111,7 @@ extension DevChecks {
                        t?.doc.displayName ?? "-")
                 MediaTabController.transcriberForChecks = { _, _ in "" }
                 sound?.window?.makeKeyAndOrderFront(nil)
-                press(sound!.transcribeButton)
+                pressTranscribe()
             },
             until("no speech says so") { sound?.transcriptionProblem == "No speech was found in “silence.wav”." },
             sync {

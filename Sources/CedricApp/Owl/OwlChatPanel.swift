@@ -566,7 +566,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let server = AskCedricEngine.fakeDelay == nil && (AskCedricEngine.settings()?.backend.usesServer ?? false)
         let picture = OwlPicture.isPicture(fileName: s.fileName)
             ? SVGPictureSource(text: s.text) : nil
-        let budget = OwlInlineAssist.documentBudget(engineBudget: OwlChatStore.shared.contextBudget, instructionWrapper: "",
+        let engineBudget = ContextWindow.budget(OwlChatStore.shared.contextBudget, for: s.text, server: server)
+        let budget = OwlInlineAssist.documentBudget(engineBudget: engineBudget, instructionWrapper: "",
                                                     systemPrompt: OwlPrompts.chatSystem(toolsOn: tools, server: server),
                                                     history: history)
         scopes = OwlChatContext.scopes(for: s, budget: budget)
@@ -579,7 +580,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             // when it doesn't fit: the chip never says "trimmed to fit" for it.
             let label = (chunkedReviewRunning && sc == .wholeDocument ? reviewScopeLabel : nil)
                 ?? (sc == .wholeDocument && s.generation == readScopeGeneration ? readScopeLabel : nil)
-                ?? OwlChatRequest.documentContext(s, scope: sc, engineBudget: OwlChatStore.shared.contextBudget,
+                ?? OwlChatRequest.documentContext(s, scope: sc, engineBudget: engineBudget,
                                                        history: history, question: "", action: nil, tools: tools,
                                                        server: server, prose: isProse, imageSource: picture,
                                                        preview: true)
@@ -986,7 +987,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             guard let self, self.lifecycle.isCurrent(ticket) else { return }
             let made = await OwlAskTurnGate.makeEngine(settings: { AskCedricEngine.settings() },
                                                        make: { await OwlChatStore.shared.engine() })
-            guard let engine = made.engine else {
+            guard let engine = made.engine?.fitted(to: snap.text) else {
                 if let s = AskCedricEngine.settings(), await OwlChatEngines.needsModelChoice(settings: s) {
                     self.finish(ticket, nil, error: String(localized: "Your server has no model that Cedric picks on his own. Choose one in Cedric › Cedric AI Settings…"))
                     return

@@ -166,6 +166,8 @@ private final class ImageInsertTasks: NSObject, @unchecked Sendable {
         lock.unlock()
     }
 
+    var isEmpty: Bool { lock.withLock { tasks.isEmpty } }
+
     func cancelAll() {
         lock.lock()
         let all = Array(tasks.values)
@@ -178,6 +180,11 @@ private final class ImageInsertTasks: NSObject, @unchecked Sendable {
 }
 
 extension EditorWindowController {
+    /// Images are still being copied in (the checks wait for them).
+    var isInsertingImages: Bool {
+        (objc_getAssociatedObject(self, &ImageInsertTasks.key) as? ImageInsertTasks)?.isEmpty == false
+    }
+
     func insertImages(_ files: [URL], bitmap: Data?, at range: NSRange) {
         guard textView.isEditable else { NSSound.beep(); return }
         guard !files.isEmpty || bitmap != nil else { return }
