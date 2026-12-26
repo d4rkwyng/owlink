@@ -1753,6 +1753,10 @@ models that score at least 80% on a fixed 58-prompt set
 actions without tools. Measured 2026-11-21 on the 58-prompt set (eight
 of them on proposing edits, or not), with each prompt offered only its
 own few tools: the built-in Qwen3 4B Instruct 87.9%, so it gets tools.
+Measured 2026-12-26 on the same set: Qwen4 35B 8-bit on mlx-serve
+(`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`, set up as a custom server)
+87.9%, the lowest of three runs, so it gets tools too. The 4-bit Qwen4
+scored under 80% and stays without.
 Measured 2026-11-20 on the 50-prompt set: Apple Intelligence 52% stays without
 (it scores differently from run to run; it was 72.5% on the older
 40-prompt set). Measured 2026-11-18/19 on the 40-prompt set and not
