@@ -18,6 +18,7 @@ Merged since the last release; ships in the next update.
 - **Long JSON files:** If the text changes while Cedric's Fix it is formatting the file, he says it was left as it is.
 - **Ask Cedric:** When the text is replaced under a proposed change, for example by a reload from disk, Ask Cedric says why the change is gone. His own search instructions no longer show up in an answer.
 - **Replace:** A slow search pattern can't hold up the window when you press Replace.
+- **Quiet for 1 Hour:** If Quiet begins while an AI server is redirecting an automatic check, the text isn’t sent on.
 
 ## [0.7.7] - 2026-12-25
 
