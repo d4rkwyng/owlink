@@ -46,6 +46,8 @@ public enum PrivateInfo {
         public var lastLine: Int
         /// The whole text was looked at.
         public var whole: Bool
+        /// Names were wanted, but the system's name finder finds none on this device: its language data isn't there.
+        public var namesMissing = false
 
         /// Above the list. Never "nothing private here": only that nothing was found.
         public var summary: String {
@@ -55,7 +57,10 @@ public enum PrivateInfo {
             case 1: found = String(localized: "Cedric found 1 thing. He can miss others.")
             default: found = String(localized: "Cedric found \(findings.count) things. He can miss others.")
             }
-            return whole ? found : found + " " + String(localized: "Only lines 1–\(lastLine) were checked: the file is too long.")
+            var out = found
+            if namesMissing { out += " " + String(localized: "He couldn’t look for names on this device.") }
+            if !whole { out += " " + String(localized: "Only lines 1–\(lastLine) were checked: the file is too long.") }
+            return out
         }
     }
 
@@ -77,7 +82,7 @@ public enum PrivateInfo {
 
     /// The findings of `text`, or nil when `cancelled` said so on the way.
     public static func check(_ text: String, language: Language, limit: Int = maxLength,
-                             cancelled: () -> Bool = { false }) -> Report? {
+                             namesWork: () -> Bool = { findsNames }, cancelled: () -> Bool = { false }) -> Report? {
         let all = text as NSString
         var ns = all
         if all.length > limit {
@@ -86,7 +91,8 @@ public enum PrivateInfo {
             let end = newline.location != NSNotFound ? NSMaxRange(newline) : all.rangeOfComposedCharacterSequence(at: limit).location
             ns = all.substring(to: end) as NSString
         }
-        guard let items = find(in: ns as String, names: looksForNames(in: language), cancelled: cancelled) else { return nil }
+        let wanted = looksForNames(in: language), names = wanted && namesWork()
+        guard let items = find(in: ns as String, names: names, cancelled: cancelled) else { return nil }
         var line = 1, at = 0
         func advance(to end: Int) {
             while at < end {
@@ -102,7 +108,21 @@ public enum PrivateInfo {
                                      expected: ns.substring(with: item.range), replacement: item.kind.placeholder, id: item.kind.id)
         }
         advance(to: max(at, ns.length - 1))
-        return Report(findings: findings, lastLine: line, whole: ns.length == all.length)
+        return Report(findings: findings, lastLine: line, whole: ns.length == all.length, namesMissing: wanted && !names)
+    }
+
+    /// Whether the system's name finder works here. It says it can where its data is missing and then finds nothing, so
+    /// it is asked about a sentence with a name in it.
+    public static var findsNames: Bool {
+        let sentence = "My friend John Smith met Mary Johnson in London yesterday.", tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = sentence
+        var found = false
+        tagger.enumerateTags(in: sentence.startIndex..<sentence.endIndex, unit: .word, scheme: .nameType,
+                             options: [.omitPunctuation, .omitWhitespace]) { tag, _ in
+            found = tag == .personalName
+            return !found
+        }
+        return found
     }
 
     /// Everything found in `text`, in order. nil: cancelled.

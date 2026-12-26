@@ -73,12 +73,23 @@ import Testing
 
     @Test func namesAreOnlyPossibleAndNotHiddenWithTheRest() {
         let text = "Patient John Okafor was seen on Monday. DOB unknown. Mail john@example.com."
+        #expect(!PrivateInfo.check(text, language: .swift)!.findings.contains { $0.id == "private.name" })
         let r = PrivateInfo.check(text, language: .plain)!
+        // The iOS test process has no app around it, and the system's name finder finds nothing there.
+        guard PrivateInfo.findsNames else { #expect(r.namesMissing); return }
+        #expect(!r.namesMissing)
         let name = r.findings.first { $0.id == "private.name" }
         #expect(name?.expected == "John Okafor")
         #expect(name?.canFix == true && name?.safeForAll == false)
         #expect(!r.findings.contains { $0.expected == "DOB" })
-        #expect(!PrivateInfo.check(text, language: .swift)!.findings.contains { $0.id == "private.name" })
+    }
+
+    /// A list without names because the device can't find any says so.
+    @Test func missingNamesAreSaid() {
+        let r = PrivateInfo.check("Patient John Okafor, john@example.com", language: .plain, namesWork: { false })!
+        #expect(r.findings.map(\.id) == ["private.email"] && r.namesMissing)
+        #expect(r.summary.contains("couldn’t look for names"))
+        #expect(!PrivateInfo.check("let a = 1", language: .swift, namesWork: { false })!.namesMissing)
     }
 
     @Test func hidingChangesNothingElse() {

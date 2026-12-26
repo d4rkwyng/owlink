@@ -177,6 +177,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     private func updateSummary() {
         if kind == .privateInfo {
             summary.stringValue = checking != nil ? String(localized: "Checking…") : privateReport?.summary ?? ""
+            summary.toolTip = summary.stringValue
             return
         }
         guard let report else { return }
