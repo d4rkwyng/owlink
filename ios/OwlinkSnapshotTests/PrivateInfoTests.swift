@@ -38,14 +38,17 @@ final class PrivateInfoIOSTests: XCTestCase {
         let text = "Patient John Okafor was seen on Monday.\nMail a@example.com or b@example.com.\nCard 4111 1111 1111 1111\n"
         let editor = editor(text)
         let list = await list(editor)
-        let all = try XCTUnwrap(list.report).findings
-        XCTAssertEqual(all.map(\.id), ["private.name", "private.email", "private.email", "private.card"])
-        XCTAssertEqual(list.tableView(list.tableView, numberOfRowsInSection: 0), 4)
+        let report = try XCTUnwrap(list.report), all = report.findings
+        // Some simulators don't have the data of the system's name finder: the list says so instead.
+        let names = report.namesMissing ? [] : ["private.name"]
+        XCTAssertEqual(report.namesMissing, !PrivateInfo.findsNames)
+        XCTAssertEqual(all.map(\.id), names + ["private.email", "private.email", "private.card"])
+        XCTAssertEqual(list.tableView(list.tableView, numberOfRowsInSection: 0), names.count + 3)
 
         list.hide(all.filter(\.safeForAll))
         XCTAssertEqual(editor.textView.text, "Patient John Okafor was seen on Monday.\nMail [email] or [email].\nCard [card number]\n")
         await list.checking?.value
-        XCTAssertEqual(list.report?.findings.map(\.id), ["private.name"])
+        XCTAssertEqual(list.report?.findings.map(\.id), names)
         editor.textView.undoManager?.undo()
         XCTAssertEqual(editor.textView.text, text)
     }
