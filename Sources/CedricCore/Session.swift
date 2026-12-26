@@ -111,6 +111,26 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// A read-only viewer tab (PDF, image, Office, certificate, zip, audio or video, 3D model): no text, no buffer.
     public var isViewer: Bool { pdf != nil || image != nil || office != nil || certificate != nil || archive != nil || media != nil || model != nil }
 
+    /// A tab saved as text by a version that had no viewer for its file: the
+    /// same tab as that viewer's; nil when it stays text. Only a clean tab
+    /// whose file reads as binary (`looksBinary`): text that a viewer also
+    /// shows (Open as Text on an STL) stays as it was left.
+    public func movedToViewer(looksBinary: Bool, kind: () -> DocumentKind) -> SessionTab? {
+        guard looksBinary, !hasBuffer, explicitText != true, !isViewer, path != nil else { return nil }
+        var t = self
+        switch kind() {
+        case .text: return nil
+        case .pdf: t.pdf = PDFTabState()
+        case .image: t.image = ImageTabState()
+        case .office: t.office = OfficeTabState()
+        case .certificate: t.certificate = OfficeTabState()
+        case .archive: t.archive = OfficeTabState()
+        case .media: t.media = MediaTabState()
+        case .model: t.model = OfficeTabState()
+        }
+        return t
+    }
+
     public init(id: UUID = UUID(), path: String? = nil, untitledName: String? = nil, hasBuffer: Bool = false,
                 encoding: TextEncoding = .utf8, lineEnding: LineEnding = .lf, language: Language? = nil,
                 selectionLocation: Int = 0, selectionLength: Int = 0, topLine: Int = 0, fileModified: Date? = nil,

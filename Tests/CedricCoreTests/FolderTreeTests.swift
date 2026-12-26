@@ -312,6 +312,22 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(try JSONDecoder().decode(SessionTab.self, from: old).explicitText == nil)
     }
 
+    /// Before 0.7.6 a .3mf opened as a binary in a text tab. Restored as
+    /// that, the tab kept its file out of the 3D viewer for good.
+    @Test func binaryTabsFromBeforeAViewerMoveToIt() throws {
+        let old = SessionTab(path: "/p/stand.3mf")
+        let moved = try #require(old.movedToViewer(looksBinary: true, kind: { .model }))
+        #expect(moved.model != nil && moved.isViewer && moved.id == old.id && moved.path == old.path)
+        #expect(old.movedToViewer(looksBinary: true, kind: { .archive })?.archive != nil)
+        #expect(old.movedToViewer(looksBinary: true, kind: { .media })?.media != nil)
+        // Left alone: a binary with no viewer, a text STL opened as text,
+        // unsaved text, and a tab that is text on purpose.
+        #expect(old.movedToViewer(looksBinary: true, kind: { .text }) == nil)
+        #expect(old.movedToViewer(looksBinary: false, kind: { .model }) == nil)
+        #expect(SessionTab(path: "/p/stand.3mf", hasBuffer: true).movedToViewer(looksBinary: true, kind: { .model }) == nil)
+        #expect(SessionTab(path: "/p/stand.3mf", explicitText: true).movedToViewer(looksBinary: true, kind: { .model }) == nil)
+    }
+
     @Test func foldersFirstThenFinderOrder() {
         let sorted = FolderTree.sorted([e("b.txt"), e("file10.txt"), e("Zed", dir: true), e("file2.txt"), e("alpha", dir: true), e("A.txt")])
         #expect(sorted.map(\.name) == ["alpha", "Zed", "A.txt", "b.txt", "file2.txt", "file10.txt"])

@@ -182,6 +182,15 @@ extension DevChecks {
             until("it is shown") { front?.modelView.renderer != nil },
             sync { other?.window?.makeKeyAndOrderFront(nil); other?.ensureLoaded() },
             until("and the other once it is in front") { other?.modelView.renderer != nil },
+            sync {
+                // As 0.7.5 saved it: a 3MF left open in a text tab.
+                let old = imageDir.appendingPathComponent("old.3mf")
+                try? FileManager.default.removeItem(at: old)
+                try? FileManager.default.copyItem(at: imageDir.appendingPathComponent("two.3mf"), to: old)
+                let tab = app.restoreTab(SessionTab(path: old.path), into: nil)
+                expect(tab is ModelTabController, "a 3MF saved as a text tab comes back in 3D")
+                expect(app.modelTab(for: old) != nil && !app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "old.3mf" }, "and only there")
+            },
         ])
     }
 }

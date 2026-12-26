@@ -1314,7 +1314,9 @@ is in the viewer's ••• menu, and the text opens read-only.
 
 ### 3D models open in a 3D tab
 
-**STL and 3MF files open in 3D** (read-only). Drag to turn the model;
+**STL and 3MF files open in 3D** (read-only). On a Mac with no other app
+for 3MF, a double-click in Finder opens the file in Owlink; otherwise use
+**Open With**. Drag to turn the model;
 pinch or use a mouse wheel to zoom; move it with two fingers on the
 trackpad, a right-drag or ⌥-drag. The arrow keys turn it, ⌘+ / ⌘− zoom,
 and ⌘0, ⌘9 or a double-click go back to the start. The status bar shows

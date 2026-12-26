@@ -80,7 +80,10 @@ for label, icon, name, utis, decl, rank in rows:
     check(rank in ('None', 'Alternate') and d.get('LSHandlerRank') == rank, f"{label}: LSHandlerRank {rank}")
 text_names = {r[2] for r in rows}
 others = [d for d in docs if d.get('CFBundleTypeName') not in text_names]
-check(len(others) == 4 and all(d.get('LSHandlerRank') == 'Alternate' for d in others), "PDF, Image, Office and Audio or Video types are Alternate")
+check(len(others) == 5 and all(d.get('LSHandlerRank') == 'Alternate' for d in others), "PDF, Image, Office, Audio or Video and 3D Model types are Alternate")
+model = by_name.get('3D Model', {})
+check(model.get('CFBundleTypeExtensions') == ['3mf', 'stl'] and 'LSItemContentTypes' not in model and model.get('CFBundleTypeRole') == 'Viewer',
+      "3D Model: 3mf and stl by extension (3MF has no content type of its own), role Viewer")
 check(not any(d.get('LSHandlerRank') in ('Owner', 'Default') or 'LSHandlerRank' not in d for d in docs), "no Owner/Default rank anywhere")
 check(not any('CFBundleTypeIconSystemGenerated' in d for d in docs), "no CFBundleTypeIconSystemGenerated")
 claims = [u for label, icon, name, utis, decl, rank in rows if label != '*' for u in utis]
