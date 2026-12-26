@@ -105,6 +105,18 @@ import Testing
         }
     }
 
+    @Test func tickingOffATaskIsAnEdit() {
+        for q in ["Tick off the press note task", "Can you tick the second box?", "Untick line 4", "Uncheck the milk item",
+                  "Check off the press note", "Please check the first item off", "Cross out the milk line", "Cross the milk off",
+                  "Mark the press note as done", "Mark line 4 complete"] {
+            #expect(OwlTools.asksForChange(q), "\(q)")
+        }
+        for q in ["Check the spelling of line 3", "Check for off-by-one errors", "Check this file", "Mark Twain wrote which line?",
+                  "Which tasks are ticked off?", "Is the press note marked as done?", "Cross-reference the two lists"] {
+            #expect(!OwlTools.asksForChange(q), "\(q)")
+        }
+    }
+
     @Test func moreEditRequestsAreOffered() {
         for q in ["Translate this paragraph to French", "Format this as a table",
                   "Can you clean up the second paragraph?", "Wrap the lines at 80 columns",

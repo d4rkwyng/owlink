@@ -454,29 +454,45 @@ public struct LocalModelClient: Sendable {
                      clock: any OwlClock = SystemClock()) async throws -> ChatResult {
         // Text the secret rule flags goes out as a placeholder, the same one in both bodies; what comes back has them put back.
         let secrets = SecretMask.Session()
-        let withSchema = try chatRequest(model: model, messages: messages, maxTokens: maxTokens,
-                                         temperature: temperature, jsonSchema: jsonSchema, secrets: secrets)
-        let plain = jsonSchema == nil ? nil
-            : try chatRequest(model: model, messages: messages, maxTokens: maxTokens, temperature: temperature, jsonSchema: nil, secrets: secrets)
+        // What to send, and what to send after a 400: without the thinking switch, then without the schema.
+        let off = Self.thinkingOff(model)
+        var tries: [(extra: [String: Any], schema: [String: Any]?)] = [(off, jsonSchema)]
+        if !off.isEmpty { tries.append(([:], jsonSchema)) }
+        if jsonSchema != nil { tries.append(([:], nil)) }
+        let requests = try tries.map {
+            try chatRequest(model: model, messages: messages, maxTokens: maxTokens, temperature: temperature,
+                            jsonSchema: $0.schema, extra: $0.extra, secrets: secrets)
+        }
         var result = try await withDeadline {
             let pin = try await checkLocal()
             // The name lookup is a wait: asked again right before the POST, as before a retry: the gate says yes now and
             // no Quiet began since the request started (one that began and ended meanwhile may have had text deleted).
             guard SendGate.mayPost(to: baseURL) else { throw LocalAIError.cancelled }
             let start = clock.now
-            do {
-                return try await chatOnce(pin.apply(withSchema), start: start, clock: clock)
-            } catch LocalAIError.http(400) where plain != nil && SendGate.mayPost(to: baseURL) {
-                // Asked again: Quiet, Never or automatic-off may have begun since the first POST, and Quiet may have begun and ended.
-                return try await chatOnce(pin.apply(plain!), start: start, clock: clock)
+            for request in requests.dropLast() {
+                do {
+                    return try await chatOnce(pin.apply(request), start: start, clock: clock)
+                } catch LocalAIError.http(400) where SendGate.mayPost(to: baseURL) {
+                    // Asked again: Quiet, Never or automatic-off may have begun since the last POST, and Quiet may have begun and ended.
+                }
             }
+            return try await chatOnce(pin.apply(requests.last!), start: start, clock: clock)
         }
         result.content = secrets.restore(result.content)
         return result
     }
 
+    /// Asks a Qwen model from 3 on not to think first: thinking counts against the answer's few hundred tokens, and could
+    /// leave none for the answer. `/no_think` in the prompt only works on Qwen3. mlx-serve, vLLM and llama.cpp read
+    /// `chat_template_kwargs`; Ollama reads `reasoning_effort`. A server that knows neither ignores them or answers 400.
+    static func thinkingOff(_ model: String) -> [String: Any] {
+        guard model.range(of: #"qwen-?([3-9]|[1-9][0-9])"#, options: [.regularExpression, .caseInsensitive]) != nil else { return [:] }
+        return ["chat_template_kwargs": ["enable_thinking": false], "reasoning_effort": "none"]
+    }
+
     private func chatRequest(model: String, messages: [ChatMessage], maxTokens: Int,
-                             temperature: Double, jsonSchema: [String: Any]?, secrets: SecretMask.Session) throws -> URLRequest {
+                             temperature: Double, jsonSchema: [String: Any]?, extra: [String: Any] = [:],
+                             secrets: SecretMask.Session) throws -> URLRequest {
         var body: [String: Any] = [
             "model": model,
             "messages": messages.map { ["role": $0.role, "content": secrets.mask($0.content)] },
@@ -484,6 +500,7 @@ public struct LocalModelClient: Sendable {
             "temperature": temperature,
             "stream": false,
         ]
+        body.merge(extra) { mine, _ in mine }
         if let jsonSchema {
             body["response_format"] = [
                 "type": "json_schema",
