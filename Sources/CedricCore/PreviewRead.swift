@@ -20,8 +20,16 @@ public enum PreviewRead {
     static func components(of file: URL, below root: URL) -> [String]? {
         func rel(_ f: String, _ r: String) -> [String]? {
             let base = r.hasSuffix("/") ? r : r + "/"
-            guard f.hasPrefix(base) else { return nil }
-            let parts = f.dropFirst(base.count).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            // By bytes first: a "/" and a combining mark after it are one
+            // Swift character, which a text test and split miss.
+            let below: String
+            if f.utf8.starts(with: base.utf8) {
+                below = String(decoding: f.utf8.dropFirst(base.utf8.count), as: UTF8.self)
+            } else {
+                guard f.hasPrefix(base) else { return nil }
+                below = String(f.dropFirst(base.count))
+            }
+            let parts = FolderTree.components(below)
             return parts.isEmpty || !parts.allSatisfy(Beneath.isName) ? nil : parts
         }
         return rel(file.standardizedFileURL.path, root.standardizedFileURL.path)
@@ -71,7 +79,8 @@ public enum PreviewRead {
             // still an image, font or CSS file outside dot folders.
             guard let r = path(of: rootFD), let f = path(of: fd) else { return nil }
             let base = r.hasSuffix("/") ? r : r + "/"
-            guard f.hasPrefix(base), scriptSafe(f.dropFirst(base.count).split(separator: "/").map(String.init)) else { return nil }
+            guard f.utf8.starts(with: base.utf8),
+                  scriptSafe(FolderTree.components(String(decoding: f.utf8.dropFirst(base.utf8.count), as: UTF8.self))) else { return nil }
         }
         _ = fcntl(fd, F_SETFL, 0)
         var out = Data()

@@ -139,9 +139,9 @@ import Testing
         let lateRegistered = Box<Bool?>(nil)
         q.async {
             loading.wait()   // the load under way
-            let ok = reg.register(late)
+            // What LlamaRuntime.load calls.
+            let ok = (try? reg.admit(late) { $0.freed.mutate { $0 += 1 } }) != nil
             lateRegistered.mutate { $0 = ok }
-            if !ok { late.freed.mutate { $0 += 1 } }   // as LlamaRuntime.load does
         }
         let gaveUp = Box(false)
         let done = DispatchSemaphore(value: 0)

@@ -294,13 +294,14 @@ final class AskCedricModel: ObservableObject {
 
     private func refreshScope(_ snap: OwlDocumentSnapshot) {
         let history = self.history
-        let budget = OwlInlineAssist.documentBudget(engineBudget: contextBudget, instructionWrapper: "",
+        let engineBudget = ContextWindow.budget(contextBudget, for: snap.text, server: previewServer)
+        let budget = OwlInlineAssist.documentBudget(engineBudget: engineBudget, instructionWrapper: "",
                                                     systemPrompt: OwlPrompts.chatSystem(toolsOn: previewTools, server: previewServer),
                                                     history: history)
         let offered = OwlChatContext.scopes(for: snap, budget: budget)
         if let pickedScope, !offered.contains(pickedScope) { self.pickedScope = nil }
         let selected = pickedScope ?? OwlChatContext.defaultScope(for: snap, budget: budget)
-        let label = OwlChatRequest.documentContext(snap, scope: selected, engineBudget: contextBudget,
+        let label = OwlChatRequest.documentContext(snap, scope: selected, engineBudget: engineBudget,
                                                    history: history, question: "", action: nil,
                                                    tools: previewTools, server: previewServer, prose: prose,
                                                    preview: true)
@@ -567,13 +568,14 @@ final class AskCedricModel: ObservableObject {
             if made == nil, let s = startedWith { made = await self.makeEngine(s) }
             // Abandoned for a newer question while the engine was made.
             guard self.requestID == id else { return }
-            guard let engine = made else {
+            guard let whole = made else {
                 let why = await AIStatus.noEngine(for: startedWith)
                 guard self.requestID == id else { return }
                 self.finish(error: why)
                 return
             }
-            self.rememberEngine(engine)
+            self.rememberEngine(whole)
+            let engine = whole.fitted(to: snap.text)
             self.retagPending(engine.destination)
             let tools = self.gate.allowsTools(engine.scoreKey)
             if inlineSelection != nil, action == .rewrite, !tools {

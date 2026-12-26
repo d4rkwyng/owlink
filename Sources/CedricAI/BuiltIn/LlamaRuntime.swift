@@ -49,7 +49,7 @@ public struct LlamaRuntime: BuiltInRuntime {
     /// fallback). Never called by the app.
     static func loadForTesting(path: String) throws -> LlamaModel {
         let model = try LlamaModel(path: path, api: api.get(), contextTokens: uncatalogedContextTokens)
-        guard LlamaModel.registerForExit(model) else { model.freeNow(); throw BuiltInError.cancelled }
+        try LlamaModel.registerForExit(model)
         return model
     }
 
@@ -88,7 +88,7 @@ public struct LlamaRuntime: BuiltInRuntime {
                     do {
                         let model = try LlamaModel(path: url.path, api: Self.api.get(), contextTokens: contextTokens, stop: stop)
                         // The app is quitting: freed here, never handed out.
-                        guard LlamaModel.registerForExit(model) else { model.freeNow(); throw BuiltInError.cancelled }
+                        try LlamaModel.registerForExit(model)
                         do {
                             // The first decode, inside the watchdog's time.
                             try model.warmUp()
@@ -259,17 +259,16 @@ final class LlamaModel: LoadedModel, @unchecked Sendable {
     private static let hookLock = NSLock()
     nonisolated(unsafe) private static var exitHookInstalled = false
 
-    /// Records `model` for freeing at exit. False once exit has begun: the
-    /// caller (on `queue`) frees it and doesn't hand it out.
-    @discardableResult
-    static func registerForExit(_ model: LlamaModel) -> Bool {
+    /// Records `model` for freeing at exit. Once exit has begun it is freed
+    /// here (on `queue`) instead, and this throws: never handed out.
+    static func registerForExit(_ model: LlamaModel) throws {
         hookLock.withLock {
             if !exitHookInstalled {
                 exitHookInstalled = true
                 atexit { LlamaModel.freeAllNow() }
             }
         }
-        return exitRegistry.register(model)
+        try exitRegistry.admit(model) { $0.freeNow() }
     }
 
     /// How long exit waits for llama.cpp's queue to free the models. A
@@ -530,6 +529,11 @@ final class ExitRegistry<Model: AnyObject & Sendable>: @unchecked Sendable {
             live[ObjectIdentifier(model)] = model
             return true
         }
+    }
+
+    /// Registers `model`, or, once exit has begun, frees it and throws.
+    func admit(_ model: Model, free: (Model) -> Void) throws {
+        guard register(model) else { free(model); throw BuiltInError.cancelled }
     }
 
     func remove(_ model: Model) { lock.withLock { live[ObjectIdentifier(model)] = nil } }
