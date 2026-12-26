@@ -12,7 +12,7 @@ public struct ContentHasher: Sendable {
     public static func digest(of data: Data) -> Data { Data(SHA256.hash(data: data)) }
 
     /// `data`'s digest and what `work` makes of the same bytes.
-    static func digest<T>(of data: Data, while work: @Sendable () -> T) -> (digest: Data, made: T) {
+    public static func digest<T>(of data: Data, while work: @Sendable () -> T) -> (digest: Data, made: T) {
         sideBySide(data.count, { digest(of: data) }, work)
     }
 
@@ -74,6 +74,21 @@ public struct DiskCheck: Sendable {
     public static func run(known: DiskStamp?, at url: URL, for purpose: Purpose, progress: LoadProgress? = nil, trustsChangeTime: Bool? = nil) -> DiskCheck {
         // Nil only for a limit.
         check(known, at: url, for: purpose, readingBelow: nil, progress, trustsChangeTime) ?? DiskCheck(status: .changed, stamp: known)
+    }
+
+    /// Whether a save of `data` may take the place of the file at `url`, last read or written as `known` (nil: nothing
+    /// is known, or the person chose to replace it). Unlike `run`, a file put there anew with the same bytes, as a sync
+    /// service does, is no change; nor is one that already holds `data`. For a document that only asks when text could
+    /// be lost (iOS). It may read the whole file: not for the main thread.
+    public static func mayReplace(_ known: DiskStamp?, at url: URL, with data: Data) -> Bool {
+        guard run(known: known, at: url, for: .save).status == .changed else { return true }
+        let fd = open(SafePaths.writeTarget(for: url).path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, known?.size == Int(st.st_size) || data.count == Int(st.st_size),
+              let found = DiskContent.digest(fd, expecting: st) else { return false }
+        return found == known?.digest || found == ContentHasher.digest(of: data)
     }
 
     /// `run` for the main thread: nil when it would take reading the bytes

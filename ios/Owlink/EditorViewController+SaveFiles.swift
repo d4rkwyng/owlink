@@ -126,7 +126,10 @@ extension EditorViewController {
         if saveFirst {
             document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
                 guard let self else { return }
-                if ok { self.finishClose(saveFirst: false) } else {
+                if ok { self.finishClose(saveFirst: false) } else if self.document.externalChangePending {
+                    // Another program changed the file: closing stops, and Keep Mine or Use Theirs is asked.
+                    self.afterClose = nil
+                } else {
                     self.saveFailed(nil)
                     // Closing stopped: the person is told, not left looking at a strip they may not read.
                     if self.document.hasUnsavedChanges { self.presentNotSavedPrompt() }
