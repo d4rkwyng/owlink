@@ -284,6 +284,21 @@ import CedricCore
         #expect(kept.modelAnswer == "The document doesn't mention copper tape.")
     }
 
+    /// cedric-use-17: words about the question itself ("quote the sentence") are in no line, and "dog" is on a line as "dogs".
+    @Test func questionWordsAndPluralsDoNotHideTheLine() async throws {
+        let filler = (1...30).map { "Rule \($0) is reviewed every spring.\n" }.joined()
+        let handbook = filler + "Laptops are refunded at most once every 36 months; the refund cap is 350 euros.\n"
+            + "Pets stay at home, but guide dogs are welcome.\n"
+        for (question, line) in [("Quote the sentence about the laptop refund limit.", 31), ("Which section covers the laptop refund limit?", 31),
+                                 ("Can I bring my dog to the office?", 32)] {
+            let e = Scripted(first: "The document doesn't mention that.", second: "It does (line \(line)).")
+            _ = try await OwlChatRunner.run(Self.request(question, doc: handbook), engine: e) { _ in }
+            guard e.turns.count == 2, case .user(let prompt)? = e.turns[1].last else { Issue.record("no retry: \(question)"); continue }
+            #expect(prompt.contains("\(line)| "), "\(question)")
+        }
+        #expect(OwlAbsence.anchorTerms(question: "Can I bring my dog to the office?") == ["dog"])
+    }
+
     @Test func anAnswerWithoutAnEchoIsUntouched() {
         let prompt = OwlAbsence.retryPrompt(terms: ["tape"], result: "33| Copper tape helped.")
         for a in ["  Yes: line 33.\n", "They keep your answer sheets.", ""] { #expect(OwlAbsence.withoutEcho(a, of: prompt) == a) }

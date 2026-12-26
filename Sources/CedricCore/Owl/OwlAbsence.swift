@@ -58,6 +58,8 @@ public enum OwlAbsence {
         "happen", "happens", "happened", "happening", "occur", "occurs", "occurred", "occurring", "exactly", "actually",
         "really", "currently", "specifically", "value", "values", "whose", "during", "after", "before", "doing", "done", "make",
         "made", "know", "want", "need", "told", "ever", "still", "being", "whether",
+        // Words about where the answer is, not what it says (cedric-use-17).
+        "quote", "quotes", "sentence", "sentences", "paragraph", "paragraphs", "sections", "cover", "covers", "covered",
         // Words about the task of changing code, not names in the file (cedric-use-21).
         "propose", "proposing", "proposed", "proposal", "edit", "edits", "fix", "fixing", "fixed",
     ]
@@ -173,7 +175,8 @@ public enum OwlAbsence {
     // Short words that name no key ("use", "get"): never anchors.
     private static let shortStop: Set<String> = ["use", "get", "set", "got", "has", "can", "why", "the", "and", "for", "you", "any", "not",
                                                  "its", "let", "new", "old", "way", "run", "day", "who", "was", "are", "our", "but", "all",
-                                                 "js", "os", "ui", "ok"]
+                                                 "js", "os", "ui", "ok", "my", "me", "we", "he", "she", "his", "her", "if", "so", "as",
+                                                 "am", "too", "yet"]
 
     /// Short names the question uses for a key or block ("db" in "Which image does the db service use?", cedric-use-07):
     /// two or three alphanumerics, not a stop word, at most two. Content words are too long-filtered (4+) to ever
@@ -234,7 +237,8 @@ public enum OwlAbsence {
         return OwlToolResult(text: body, proposal: nil, summary: summary, ok: true, rows: IndexSet(rows))
     }
 
-    /// `word` as a whole word of `text` (letters, digits and `_` do not border it), any case.
+    /// `word` as a whole word of `text` (letters, digits and `_` do not border it), any case; also with a plural "s"
+    /// after three letters or more ("dog" on a line about "guide dogs", cedric-use-17).
     private static func hasWholeWord(_ word: String, in text: NSString) -> Bool {
         var from = 0
         while from < text.length {
@@ -244,7 +248,9 @@ public enum OwlAbsence {
                 guard i >= 0, i < text.length, let u = Unicode.Scalar(text.character(at: i)) else { return false }
                 return CharacterSet.alphanumerics.contains(u) || u == "_"
             }
-            if !isWordChar(r.location - 1), !isWordChar(NSMaxRange(r)) { return true }
+            var end = NSMaxRange(r)
+            if r.length >= 3, end < text.length, text.character(at: end) | 0x20 == 0x73 { end += 1 }
+            if !isWordChar(r.location - 1), !isWordChar(end) { return true }
             from = r.location + 1
         }
         return false
