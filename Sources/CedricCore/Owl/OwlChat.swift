@@ -976,8 +976,20 @@ public enum OwlTools {
                 .filter { !$0.isEmpty }
             guard let verb = words.first(where: { !changeFillers.contains($0) }) else { continue }
             if editVerbs.contains(verb), (verb != "translate" && verb != "format") || pointsAtOpenText(words) { return true }
+            if ticksOff(verb, words) { return true }
         }
         return false
+    }
+
+    /// "check off the first task", "cross out line 3", "mark it as done": edits only with the words that make them one
+    /// ("check the spelling" and "check for off-by-one errors" are questions).
+    private static func ticksOff(_ verb: String, _ words: [String]) -> Bool {
+        switch verb {
+        case "check": return zip(words, words.dropFirst() + [""]).contains { $0 == "off" && $1 != "by" }
+        case "cross": return words.contains("off") || words.contains("out")
+        case "mark": return !words.allSatisfy { !["done", "complete", "completed", "finished", "undone", "incomplete", "unfinished"].contains($0) }
+        default: return false
+        }
     }
 
     /// "translate" and "format" edit the open text when the clause points at
@@ -1003,7 +1015,7 @@ public enum OwlTools {
                                          "rephrase", "simplify", "improve", "reformat", "capitalize", "capitalise", "swap", "sort",
                                          "tidy", "polish", "proofread", "tighten", "trim", "condense", "expand",
                                          "turn", "set", "move", "put", "uncomment", "indent", "spell", "punctuate",
-                                         "translate", "format", "wrap", "merge", "split", "bold", "clean"]
+                                         "translate", "format", "wrap", "merge", "split", "bold", "clean", "tick", "untick", "uncheck"]
 
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String {

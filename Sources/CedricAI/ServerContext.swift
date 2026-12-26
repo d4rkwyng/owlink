@@ -9,7 +9,7 @@ public struct ServerContextReport: Sendable, Equatable {
         /// The model is loaded with this context (LM Studio
         /// `loaded_context_length`, Ollama `/api/ps` `context_length`).
         case loaded
-        /// Ollama: the model's `num_ctx` parameter (its Modelfile).
+        /// What the server is set to give the model: Ollama's `num_ctx` (its Modelfile), or the context in `/v1/models`.
         case configured
         /// Not loaded: what the server loads it with by default (4096),
         /// never more than the model's own maximum.
@@ -54,6 +54,15 @@ public struct ServerContextReport: Sendable, Equatable {
         }
         let maximum = plausible(int(entry["max_context_length"]))
         return ServerContextReport(tokens: min(defaultLoadTokens, maximum ?? .max), source: .serverDefault)
+    }
+
+    /// `GET /v1/models` of a server that lists each model's context there: mlx-serve (`context_length`), vLLM
+    /// (`max_model_len`); the smaller when both. nil when the model isn't listed or has neither (Ollama, OpenAI).
+    public static func openAIList(_ data: Data, model: String) -> ServerContextReport? {
+        guard let list = object(data)?["data"] as? [[String: Any]],
+              let entry = list.first(where: { ($0["id"] as? String) == model }),
+              let n = ["context_length", "max_model_len"].compactMap({ plausible(int(entry[$0])) }).min() else { return nil }
+        return ServerContextReport(tokens: n, source: .configured)
     }
 
     /// Ollama `GET /api/ps`: the loaded context of `model`, if it is loaded.
@@ -115,7 +124,8 @@ enum ServerContextProbeResult: Sendable, Equatable {
 extension LocalModelClient {
     /// Asks the server for `model`'s context window: LM Studio's native
     /// list, Ollama's `/api/ps` and `/api/show` (which one by `kind`; a
-    /// custom server is tried as LM Studio, then Ollama). The same rules
+    /// custom server is tried as LM Studio, then by its `/v1/models`, then
+    /// as Ollama: mlx-serve answers `/api/show` too, without its context). The same rules
     /// as every request (`checkLocal`, the redirect guard, the size cap),
     /// all under this client's one deadline. nil for anything else: a
     /// server that doesn't say, an error, a timeout. Never throws.
@@ -173,6 +183,10 @@ extension LocalModelClient {
                     return .report(r)
                 }
                 if kind == .lmStudio { return fallback }
+                let models = pin.apply(URLRequest(url: baseURL.appendingPathComponent("models")))
+                if let data = await body(models, readable: hasList("data")), let r = ServerContextReport.openAIList(data, model: model) {
+                    return .report(r)
+                }
             }
             let ps = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/ps")))
             if let data = await body(ps, readable: hasList("models")), let loaded = ServerContextReport.ollamaLoaded(data, model: model) {
