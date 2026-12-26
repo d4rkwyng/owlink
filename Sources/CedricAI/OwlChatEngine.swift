@@ -661,9 +661,9 @@ public struct OwlChatOutcome: Sendable, Equatable {
     /// A token or key was replaced with a placeholder, in what was sent to a server or in what is shown.
     public var secretsHidden = false
 
-    /// Ends a Rewrite Selection that came back without an edit.
+    /// Ends a Rewrite or Add Comments answer that came back without an edit.
     public static var noEditNote: String {
-        String(localized: "There’s no edit to apply: Cedric didn’t suggest one for the selected text. Try again, or select less text.")
+        String(localized: "There’s no edit to apply: Cedric didn’t suggest one that fits. Try again, or select less text.")
     }
 
     /// The line an answer ends with when `secretsHidden`.
@@ -879,8 +879,8 @@ public enum OwlChatRunner {
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
-        // Rewrite Selection promises an edit card: when none came, say so (astra-884).
-        if req.inlineSelection != nil, req.action?.proposesEdit == true, proposals.isEmpty {
+        // Rewrite and Add Comments promise an edit card: when none came, say so (astra-884, astra-809).
+        if req.action?.proposesEdit == true, req.reviewPartHeader == nil, proposals.isEmpty {
             shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.noEditNote
         }
         if let n = regexNote, !shown.isEmpty { shown += "\n\n" + n }

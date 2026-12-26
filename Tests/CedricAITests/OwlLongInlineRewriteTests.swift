@@ -120,4 +120,21 @@ import CedricCore
         let kept = try await OwlChatRunner.run(button, engine: Writer("```\nlog in with \(token)\n```")) { _ in }
         #expect(kept.proposals.count == 1)
     }
+
+    /// astra-809: the Rewrite and Add Comments buttons end without a card too, as when the new text holds a block of its own.
+    @Test func theButtonsSayWhenThereIsNoEdit() async throws {
+        let s = OwlDocumentSnapshot(text: "Intro\n\n```\nls\n```\n\nOutro\n", generation: 1, language: "markdown")
+        let context = try #require(OwlChatContext.build(s, scope: .wholeDocument, budget: 5_000))
+        for action in [OwlQuickAction.rewrite, .addComments] {
+            let request = OwlChatRequest(question: "", action: action, context: context, snapshot: s, useTools: true, prose: true)
+            let nested = "```\nIntro\n\n```\nls -l\n```\n\nOutro\n```"
+            for said in [nested, "It already reads well."] {
+                let outcome = try await OwlChatRunner.run(request, engine: Writer(said)) { _ in }
+                #expect(outcome.proposals.isEmpty)
+                #expect(outcome.answer.hasSuffix(OwlChatOutcome.noEditNote))
+            }
+        }
+        let explain = OwlChatRequest(question: "", action: .explain, context: context, snapshot: s, useTools: true, prose: true)
+        #expect(try await OwlChatRunner.run(explain, engine: Writer("A listing.")) { _ in }.answer == "A listing.")
+    }
 }
