@@ -27,6 +27,22 @@ import Testing
     /// Both lookups: the kernel's beneath lookup (where enforced) and the walk.
     var modes: [Bool] { Beneath.kernelEnforced ? [false, true] : [true] }
 
+    /// A slash and a combining mark after it are one Swift character.
+    @Test func readsFilesInAFolderStartingWithACombiningMark() throws {
+        let t = try folder()
+        defer { try? fm.removeItem(at: t) }
+        let doc = t.appendingPathComponent("doc")
+        for rel in ["\u{301}m/a.png", "sub/\u{301}n/a.png"] {
+            let img = try put(doc, rel, "PNG")
+            for scriptOn in [false, true] {
+                for walk in modes {
+                    #expect(PreviewRead.data(img, beneath: doc, scriptOn: scriptOn, walk: walk) == Data("PNG".utf8),
+                            "\(rel.debugDescription) script \(scriptOn) walk \(walk)")
+                }
+            }
+        }
+    }
+
     @Test func readsTheApprovedFile() throws {
         let t = try folder()
         defer { try? fm.removeItem(at: t) }

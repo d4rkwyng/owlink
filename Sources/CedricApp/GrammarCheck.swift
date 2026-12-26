@@ -18,6 +18,8 @@ extension DevChecks {
         let restore = keepDefaults([OwlCoordinator.neverKey, "checkGrammarInProse", "owlPlacement"])
         Settings.shared.checkGrammar = true
         OwlHub.shared.coordinator.resetNeverShown()
+        // His own “we was” hint would come before the grammar one.
+        OwlHub.shared.coordinator.neverShowAgain("rules.prose.subject-verb")
         Settings.shared.owlOverride = true
         NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil)
         OwlController.assumeVisible = true

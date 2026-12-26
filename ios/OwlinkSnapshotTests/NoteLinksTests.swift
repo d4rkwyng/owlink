@@ -567,6 +567,16 @@ final class NoteLinksTests: XCTestCase {
         }
     }
 
+    /// A note in a folder whose name starts with a combining mark opens
+    /// (a slash and the mark are one Swift character).
+    func testANoteUnderACombiningMarkFolderIsChecked() throws {
+        let d = try vault()
+        let note = d.appendingPathComponent("sub/\u{301}n/Marked.md")
+        try FileManager.default.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("[[Beta]]\n".utf8).write(to: note)
+        XCTAssertNotNil(NoteLinksModel.checkedNote(note, under: d))
+    }
+
     /// The control: the same, not swapped, reads the granted folder.
     func testFirstScanReadsTheGrant() async throws {
         let d = try vault()

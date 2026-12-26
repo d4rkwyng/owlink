@@ -545,7 +545,8 @@ public struct BacklinkScan: Sendable {
     /// link, or reached through one that leads out, is skipped: what was
     /// checked is what is read.
     public static func readBeneath(_ rel: String, root: Int32, maxBytes: Int = maxFileBytes) -> NoteRead {
-        let parts = rel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        // At each "/" byte: a text split missed one before a combining mark.
+        let parts = FolderTree.components(rel)
         let fd = Beneath.open(parts, beneath: root, flags: O_RDONLY | O_NONBLOCK)
         guard fd >= 0 else { return errno == ENOENT ? .gone : .skipped }
         defer { close(fd) }

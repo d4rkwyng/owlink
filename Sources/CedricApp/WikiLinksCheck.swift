@@ -355,7 +355,7 @@ extension DevChecks {
                 expect(l.map(\.source) == ["Beta.md", "notes.txt", "sub/Gamma.md"],
                        "Backlinks: the notes linking here, not code or fences", "\(l.map(\.source))")
                 expect(l.first?.snippet == "Back to [[Alpha]]." && l.first?.line == 2, "with the line's snippet", "\(l.first.map { "\($0)" } ?? "-")")
-                expect(side?.partial == false, "not partial")
+                expect(side?.partial == false, "not partial", "skipped \(notes?.scan.skipped ?? -1) truncated \(notes?.truncated ?? false)")
                 if let a = alphaTab, let s = side {
                     expect(s.frame.minX >= 0 && s.frame.width > 100 && a.editorContainer.scrollView.frame.minX >= s.frame.maxX,
                            "the pane sits left of the text", "\(s.frame) \(a.editorContainer.scrollView.frame)")

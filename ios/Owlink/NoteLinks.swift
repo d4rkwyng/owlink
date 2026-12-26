@@ -189,7 +189,7 @@ final class NoteLinksModel: ObservableObject {
         let dir = openRoot(root, expected: rootID, anchor: anchor)
         guard dir >= 0 else { return nil }
         defer { close(dir) }
-        let parts = rel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let parts = FolderTree.components(rel)
         let fd = Beneath.open(parts, beneath: dir, flags: O_RDONLY | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }

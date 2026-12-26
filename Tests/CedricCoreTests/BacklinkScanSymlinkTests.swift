@@ -57,6 +57,18 @@ import Testing
         #expect(s.isPartial)
     }
 
+    /// A folder whose name starts with a combining mark: Swift sees the
+    /// slash and the mark as one character, so a text split missed the
+    /// folder and its notes were left out (and the pane said "Partial").
+    @Test func notesInAFolderStartingWithACombiningMarkAreRead() throws {
+        let paths = ["Alpha.md", "\u{301}m/One.md", "sub/\u{301}n/Two.md"]
+        let root = try tree([paths[0]: "a\n", paths[1]: "[[Alpha]]\n", paths[2]: "[[Alpha]]\n"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let s = scan(root, paths)
+        #expect(s.files.count == 3)
+        #expect(!s.isPartial)
+    }
+
     @Test func regularNotesAreStillReadAndNotPartial() throws {
         let root = try tree(["Alpha.md": "a\n", "Sub/Beta.md": "see [[Alpha]]\n"])
         defer { try? FileManager.default.removeItem(at: root) }

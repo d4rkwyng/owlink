@@ -219,8 +219,9 @@ public struct FileIndex: Sendable {
     /// `rel`'s parent path and its own name. Nil for the root.
     private static func parentAndName(_ rel: String) -> (parent: String, name: String)? {
         guard !rel.isEmpty else { return nil }
-        guard let slash = rel.lastIndex(of: "/") else { return ("", rel) }
-        return (String(rel[..<slash]), String(rel[rel.index(after: slash)...]))
+        let u = rel.utf8
+        guard let slash = u.lastIndex(of: 0x2f) else { return ("", rel) }
+        return (String(decoding: u[..<slash], as: UTF8.self), String(decoding: u[u.index(after: slash)...], as: UTF8.self))
     }
 
     /// Gaps in one stored listing: a cut file list, and each subfolder not stored yet.

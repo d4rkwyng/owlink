@@ -544,6 +544,15 @@ extension DevChecks {
                        "the status bar says Mac Roman", tab.statusBar.encodingButton.title)
                 choose(#selector(AppDelegate.pickEncodingMenu(_:)), TextEncoding.windows1252.rawValue)
                 expect(tab.doc.encoding == .windows1252 && tab.doc.isDirty, "Format › Encoding › Windows-1252 converts (on save)")
+                // Text the encoding can't hold is refused by the document's own
+                // write, and the file keeps its bytes.
+                if let u = tab.doc.fileURL {
+                    let before = try? Data(contentsOf: u)
+                    var refused = ""
+                    do { try tab.doc.write("caf\u{e9} \u{1F600}\n", to: u) } catch { refused = error.localizedDescription }
+                    expect(refused.contains("can’t be saved as") && before != nil && (try? Data(contentsOf: u)) == before,
+                           "an emoji in Windows-1252 is refused and nothing is written", refused)
+                }
                 key("s", [.command])
                 let bytes = (try? Data(contentsOf: url)).map { [UInt8]($0) } ?? []
                 expect(bytes == [0x63, 0x61, 0x66, 0xE9, 0x2C, 0x20, 0x64, 0x6F, 0x6E, 0x92, 0x74, 0x0A], "saved as Windows-1252 bytes",
@@ -698,11 +707,11 @@ extension DevChecks {
                 AppDelegate.linkAnswerForChecks = nil
                 expect(!app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "victim.txt" }, "a tokenless path= link opens nothing unless allowed")
                 // The real hand-off, as `cedric -` makes it: read, then deleted.
-                let tmp = NSTemporaryDirectory() + "cedric-stdin.ok\(getpid())"
+                let tmp = NSTemporaryDirectory() + "cedric-stdin.stdin\(getpid())" // six letters or more, whatever the pid
                 try? "piped in\n".write(toFile: tmp, atomically: false, encoding: .utf8)
                 openURL(app, "cedric://open?untitled=" + enc(tmp))
                 expect(app.tabs.last?.text == "piped in\n" && app.tabs.last?.doc.fileURL == nil, "cedric - still opens stdin in an untitled tab",
-                       app.tabs.last?.text ?? "-")
+                       "\(app.tabs.last?.text ?? "-") refused: \(AppDelegate.lastURLRefusal ?? "-")")
                 expect(!FileManager.default.fileExists(atPath: tmp), "and deletes its temp file")
             },
         ]
