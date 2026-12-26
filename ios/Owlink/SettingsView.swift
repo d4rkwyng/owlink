@@ -43,6 +43,8 @@ enum AIStatus {
         case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on the local network.")
         case LocalAIError.http(404): return String(localized: "The AI server couldn’t find the model it was asked for (404). Check the address and the model in Settings › Cedric AI.")
+        case LocalAIError.redirectRefused(true): return String(localized: "The AI server redirects from https to http, so Owlink didn’t send your text on. Check the server’s address.")
+        case LocalAIError.redirectRefused(false): return String(localized: "The AI server redirects to another address, so Owlink didn’t send your text on. Check the server’s address.")
         case LocalAIError.http(let c): return String(localized: "The AI server answered with an error (\(c)).")
         case BuiltInError.promptTooLong: return String(localized: "Too much text for this model: select less and ask again.")
         case BuiltInError.notInstalled: return String(localized: "No model downloaded yet: download one in Settings › Cedric AI.")

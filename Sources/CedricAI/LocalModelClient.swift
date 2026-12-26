@@ -42,6 +42,8 @@ public struct LocalModelInfo: Sendable, Equatable {
 public enum LocalAIError: Error, Sendable, Equatable {
     case endpointNotLocal(String)
     case http(Int)
+    /// The server redirected to an address the text isn't sent on to; `insecure`: the same server, from https to http.
+    case redirectRefused(insecure: Bool)
     case badResponse
     case timedOut
     case cancelled
@@ -271,13 +273,23 @@ public struct LocalModelClient: Sendable {
     final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         /// The connections' peer addresses, once URLSession has reported them.
         private let peers = Locked<[String]?>(nil)
+        private let refused = Locked<LocalAIError?>(nil)
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             guard let from = task.originalRequest?.url, let to = request.url,
-                  LocalEndpointPolicy.allowsRedirect(from: from, to: to) else { return nil }
+                  LocalEndpointPolicy.allowsRedirect(from: from, to: to) else {
+                let from = task.originalRequest?.url, to = request.url
+                let insecure = from?.scheme?.lowercased() == "https" && to?.scheme?.lowercased() == "http"
+                    && from?.host?.lowercased() == to?.host?.lowercased()
+                refused.mutate { $0 = .redirectRefused(insecure: insecure) }
+                return nil
+            }
             return request
         }
+
+        /// The error for an answer outside 200–299: the redirect that was refused, or the status.
+        func failure(status: Int) -> LocalAIError { refused.mutate { $0 } ?? .http(status) }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
             record(metrics.transactionMetrics.compactMap(\.remoteAddress))
@@ -322,6 +334,9 @@ public struct LocalModelClient: Sendable {
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             bytes.task.cancel()
+            if case .redirectRefused(let insecure) = guardian.failure(status: http.statusCode) {
+                throw LocalAIError.redirectRefused(insecure: insecure)
+            }
             return (Data(), response)
         }
         var data = Data()

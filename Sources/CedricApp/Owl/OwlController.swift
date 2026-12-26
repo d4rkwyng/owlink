@@ -890,6 +890,9 @@ final class OwlController: NSObject, NSPopoverDelegate {
                                     title: String(localized: "The whole file isn’t valid JSON, so it wasn’t formatted."),
                                     detail: problem, source: "rules")
                     self.present(h, context: tab.owlContextWindow().context)
+                } notDone: { [weak self] why in
+                    NSSound.beep()
+                    self?.showNotice(id: Self.staleTipID, title: why, detail: "")
                 }
             })
         } else if hint.id == Self.typoFixID {
@@ -1374,16 +1377,25 @@ extension EditorWindowController {
     /// The owl's Fix it for a long one-line JSON file: validates and
     /// pretty-prints the whole text off the main thread, then replaces it
     /// as one undo step, if the text hasn't changed meanwhile. `invalid`
-    /// gets the parser's message when the whole file isn't valid JSON.
-    func formatWholeJSON(invalid: @escaping @MainActor (String) -> Void) {
+    /// gets the parser's message when the whole file isn't valid JSON,
+    /// `notDone` why it was left as it is otherwise.
+    func formatWholeJSON(invalid: @escaping @MainActor (String) -> Void, notDone: @escaping @MainActor (String) -> Void) {
         let text = textView.string
-        guard (text as NSString).length <= LargeDocument.sizeThreshold, textView.isEditable else { NSSound.beep(); return }
+        let locked = String(localized: "The text can’t be changed right now, so nothing was fixed.")
+        guard textView.isEditable else { return notDone(locked) }
+        guard (text as NSString).length <= LargeDocument.sizeThreshold else {
+            return notDone(String(localized: "The file is too large for Cedric to format."))
+        }
         let count = doc.changeCount
         DispatchQueue.global(qos: .userInitiated).async {
             let result = RulesHintProvider.formatWholeJSON(text)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { [weak self] in
-                    guard let self, self.window != nil, self.doc.changeCount == count else { return }
+                    guard let self, self.window != nil else { return }
+                    guard self.doc.changeCount == count else {
+                        return notDone(String(localized: "The text changed while Cedric was formatting it, so it was left as it is."))
+                    }
+                    guard self.textView.isEditable else { return notDone(locked) }
                     switch result {
                     case .success(let pretty):
                         let all = NSRange(location: 0, length: (self.textView.string as NSString).length)

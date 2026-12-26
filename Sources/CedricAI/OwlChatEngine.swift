@@ -1296,7 +1296,7 @@ extension LocalModelClient {
             let guardian = RedirectGuard()
             let (bytes, response) = try await session.bytes(for: request, delegate: guardian)
             guard let http = response as? HTTPURLResponse else { bytes.task.cancel(); throw LocalAIError.badResponse }
-            guard (200..<300).contains(http.statusCode) else { bytes.task.cancel(); throw LocalAIError.http(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else { bytes.task.cancel(); throw guardian.failure(status: http.statusCode) }
             if response.expectedContentLength > Int64(Self.maxResponseBytes) {
                 bytes.task.cancel()
                 throw LocalAIError.transport("response too large")

@@ -49,20 +49,39 @@ import CedricCore
     @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
     func chatIsNotResentOverHttp(code: Int) async {
         let (server, seen) = arm(code: code)
-        var failed = false
-        do { _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: Self.marker)], maxTokens: 8) } catch { failed = true }
-        #expect(failed, "the refused redirect fails the request (\(code))")
+        var failed: (any Error)?
+        do { _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: Self.marker)], maxTokens: 8) } catch { failed = error }
+        #expect(failed as? LocalAIError == .redirectRefused(insecure: true), "the refused redirect fails the request, and says why (\(code))")
         check(seen, code: code)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
     func chatStreamIsNotResentOverHttp(code: Int) async {
         let (server, seen) = arm(code: code)
-        var failed = false
+        var failed: (any Error)?
         do {
             _ = try await client(server).chatStream(model: "m", messages: [["role": "user", "content": Self.marker]], tools: nil, maxTokens: 8) { _ in }
-        } catch { failed = true }
-        #expect(failed, "the refused redirect fails the stream (\(code))")
+        } catch { failed = error }
+        #expect(failed as? LocalAIError == .redirectRefused(insecure: true), "the refused redirect fails the stream, and says why (\(code))")
         check(seen, code: code)
+    }
+
+    @Test func anotherAddressIsNamedAsSuch() async {
+        let server = StubServer()
+        server.route("/v1/chat/completions") { _, _ in
+            StubServer.Response(status: 307, body: Data(), location: URL(string: "https://elsewhere.example/v1/chat/completions")!)
+        }
+        await #expect(throws: LocalAIError.redirectRefused(insecure: false)) {
+            _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: "x")], maxTokens: 8)
+        }
+    }
+
+    /// GUARD: an ordinary error keeps its number.
+    @Test func anErrorIsStillAnError() async {
+        let server = StubServer()
+        server.route("/v1/chat/completions") { _, _ in StubServer.Response(status: 503, body: Data()) }
+        await #expect(throws: LocalAIError.http(503)) {
+            _ = try await client(server).chat(model: "m", messages: [ChatMessage(role: "user", content: "x")], maxTokens: 8)
+        }
     }
 }
