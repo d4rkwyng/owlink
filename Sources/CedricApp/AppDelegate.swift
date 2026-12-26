@@ -1224,6 +1224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                               wordGoal: d.fileURL == nil ? t.editing.wordGoal : nil,
                                               explicitText: d.fileURL.map { DocumentKind.hasPDFExtension($0.path) } == true ? true : nil))
                 d.noteFormat(in: &sessionTabs[sessionTabs.count - 1])
+                if t.grammar.hintsOffHere { sessionTabs[sessionTabs.count - 1].hintsOff = true }
                 if t.window === NSApp.keyWindow || t.window?.tabGroup?.selectedWindow === t.window { selected = sessionTabs.count - 1 }
             }
             if !sessionTabs.isEmpty {
@@ -1727,6 +1728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             doc.languageChoice = .untitled(content: body)
         }
         let tab = makeTab(doc, text: binary ? "" : body, in: place?.host, newWindow: place == nil, show: false, tabIndex: place?.index)
+        if st.hintsOff == true { tab.grammar.hintsOffHere = true }
         if binary { tab.holdBinary(body) }
         if st.hasBuffer, !held { doc.markDirtyFromSession(); doc.sessionChangeCount = doc.changeCount }
         tab.updateTitle()

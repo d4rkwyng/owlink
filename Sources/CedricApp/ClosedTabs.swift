@@ -84,6 +84,7 @@ extension AppDelegate {
                                indentation: d.indentation, folds: t.sessionFolds, split: t.sessionSplit,
                                writing: t.sessionWriting, wordGoal: d.fileURL == nil ? t.editing.wordGoal : nil)
         d.noteFormat(in: &entry)
+        entry.hintsOff = t.grammar.hintsOffHere ? true : nil
         let r = ClosedTabs.push(entry, onto: closedTabs, keeping: store.heldReopened)
         closedTabs = r.list
         for gone in r.dropped {
@@ -193,6 +194,7 @@ extension AppDelegate {
         let unsaved = ClosedTabRestore.isUnsavedWhenShown(hasBuffer: st.hasBuffer, pathGone: url == nil && st.path != nil)
         if unsaved { doc.markDirtyFromSession() }
         let tab = makeTab(doc, text: body)
+        if st.hintsOff == true { tab.grammar.hintsOffHere = true }
         // Open again: journaled before anything else is written for it, so
         // a crash before the next commit can't leave it on the closed list
         // under its old closing date (SessionStore.noteReopened).

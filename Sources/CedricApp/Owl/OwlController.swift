@@ -853,6 +853,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
             })
             out.append(.init(title: String(localized: "Not in This File"), isDefault: false) { [weak self, weak tab] in
                 tab?.grammar.hintsOffHere = true; self?.hideBubble()
+                (NSApp.delegate as? AppDelegate)?.scheduleSessionSave()
             })
             out.append(.init(title: String(localized: "Don’t show again"), isDefault: false) { [weak self] in
                 hub.coordinator.neverShowAgain(GrammarMap.globalID); NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil); self?.hideBubble()

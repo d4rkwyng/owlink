@@ -156,6 +156,16 @@ public enum DocumentWrite {
         try write(data, to: url, fileManager: fm, afterCheck: nil, expecting: expecting, seen: seen)
     }
 
+    /// Writes an export that took a while to make. `before` is the file at
+    /// `url` when the user chose it (nil: none was there): one put there or
+    /// changed since is newer than what they agreed to replace, so it stays
+    /// and this throws (EBUSY) (astra-103).
+    @discardableResult
+    public static func writeExport(_ data: Data, to url: URL, before: DiskStamp?) throws -> DiskStamp {
+        if before == nil, DiskStamp.of(url) != nil { throw writeError(EBUSY, url) }
+        return try write(data, to: url, expecting: before)
+    }
+
     /// Failures the tests (and the app's check builds) inject into the
     /// in-place save (`overwrite`).
     public struct Faults: Sendable {

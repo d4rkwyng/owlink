@@ -15,6 +15,8 @@ Merged since the last release; ships in the next update.
 - **Context Bar (Mac):** While it's shown, the Format menu and the Command Palette keep the shortcuts of Heading 1 to 3.
 - **Backlinks, tags and preview images:** Notes and images in a folder whose name starts with a combining accent are no longer left out.
 - **Cedric:** Questions about logs and tables full of numbers, or long texts in Japanese or Korean, fit the built-in model. Before, he could answer only "Too much text for this model".
+- **Not in This File (Mac):** Automatic checks stay off for the file after you quit and reopen Owlink, or bring its tab back with Reopen Closed Tab. Before, they started again.
+- **Export as PDF (Mac):** If another app writes a file with the same name while the PDF is being made, Owlink keeps that file and says so instead of replacing it.
 
 ## [0.7.8] - 2026-12-26
 

@@ -46,6 +46,18 @@ import Testing
         #expect(tab?.encodingChosen == nil)
     }
 
+    /// "Not in This File" is kept with the tab. A damaged value still means off: guessing "on" would send text again.
+    @Test func notInThisFileIsKeptAndADamagedValueStaysOff() throws {
+        var a = SessionTab(path: "/tmp/a.txt")
+        a.hintsOff = true
+        let session = Session(windows: [SessionWindow(tabs: [a, SessionTab(path: "/tmp/b.txt")])])
+        let kept = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session))
+        #expect(kept.allTabs.map(\.hintsOff) == [true, nil])
+        let data = try damaged(session) { o in changeTab(&o, 0) { $0["hintsOff"] = "yes?" } }
+        let tabs = try #require(try? JSONDecoder().decode(Session.self, from: data)).allTabs
+        #expect(tabs.map(\.hintsOff) == [true, nil])
+    }
+
     /// `min(len, Int.min)` was the caret, and `len - Int.min` trapped at
     /// every launch.
     @Test func aCaretBeforeTheTextIsTheStart() throws {
@@ -131,6 +143,7 @@ import Testing
         tab.explicitText = true
         tab.encodingGuessed = true
         tab.encodingChosen = true
+        tab.hintsOff = true
         tab.mixedLineEndings = true
         tab.binaryPlist = true
         tab.closed = Date(timeIntervalSinceReferenceDate: 10)
