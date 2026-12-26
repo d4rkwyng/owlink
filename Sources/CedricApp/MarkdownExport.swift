@@ -210,11 +210,14 @@ final class MarkdownPDFExport: NSObject {
     private let preview = PreviewController()
     private let window: NSWindow
     private let url: URL
+    /// The file already at `url` when the export began.
+    private let before: DiskStamp?
     private let done: (Error?) -> Void
     private var finished = false
 
     private init(url: URL, done: @escaping (Error?) -> Void) {
         self.url = url
+        before = DiskStamp.of(url)
         self.done = done
         window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: Self.pageWidth, height: Self.pageHeight), styleMask: [.borderless],
                           backing: .buffered, defer: false)
@@ -311,7 +314,8 @@ final class MarkdownPDFExport: NSObject {
         var k = 0
         @MainActor func next() {
             guard k + 1 < cuts.count else {
-                if doc.write(to: url) { finish(nil) } else { finish(CocoaError(.fileWriteUnknown)) }
+                guard let data = doc.dataRepresentation() else { finish(CocoaError(.fileWriteUnknown)); return }
+                do { try DocumentWrite.writeExport(data, to: url, before: before); finish(nil) } catch { finish(error) }
                 return
             }
             let y0 = cuts[k], y1 = cuts[k + 1]

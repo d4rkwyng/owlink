@@ -346,7 +346,10 @@ extension DevChecks {
                 expect(disk == essayStart, "the file on disk is untouched (the goal is never written into it)", disk ?? "-")
             },
             { next in snapshot("writing-stats-popover.png", window: essay.editing.statsPopover?.goalField.window)(next) },
-            sync { essay.editing.statsPopover?.popover.close() },
+            sync {
+                essay.editing.statsPopover?.popover.close()
+                essay.grammar.hintsOffHere = true   // Not in This File
+            },
         ]
         steps += steps4
         run(steps, quit: true)
@@ -366,6 +369,8 @@ extension DevChecks {
                        "\(essay.editing.wordGoal.map(String.init) ?? "nil")")
                 expect(essay.editing.writing == WritingModeState(typewriter: true, focus: false), "and so is the tab's Writing Mode",
                        "\(essay.editing.writing)")
+                expect(essay.grammar.hintsOffHere && !OwlHub.shared.coordinator.automaticSend.allowed(for: essay.doc.id),
+                       "Not in This File still holds after a quit and relaunch")
                 expect(essay.textView.onScrollRangeToVisible != nil && essay.scrollView.contentInsets.bottom > 0, "typewriter scrolling is wired again")
                 let disk = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
                 expect(disk == essayStart, "the file still holds no goal", disk ?? "-")
