@@ -979,7 +979,9 @@ public enum OwlChatRunner {
         retry.append(.user(user))
         // The first answer already streamed and stays on screen: show the owl working again during this turn.
         onEvent(.phase(.thinking))
-        guard let again = try await retryTurn(req, engine: engine, messages: retry) else { return nil }
+        guard let reply = try await retryTurn(req, engine: engine, messages: retry) else { return nil }
+        let again = OwlAbsence.withoutEcho(reply, of: user)
+        guard !stripThinking(again).isEmpty else { return nil }
         if !linesToNote.isEmpty { toolbox.noteShown(linesToNote) }
         return again
     }

@@ -254,6 +254,12 @@ final class AskLifecycleTests: XCTestCase {
                                apply: {}, skip: {}, showAll: {}, askAgain: {}, noteWidth: { _ in })
         XCTAssertEqual(view.reason, "Proposed fix: the typo")
         XCTAssertTrue(view.label.hasPrefix(view.title + ", " + OwlProposalWording.badge + ": Proposed fix: the typo"), view.label)
+        // The text is replaced under the card: it goes, and a note says why (astra-793).
+        m.documentReplaced()
+        XCTAssertTrue(m.entries.allSatisfy(\.cards.isEmpty))
+        XCTAssertEqual(m.entries.filter { $0.role == .note && $0.text == OwlBufferReplacement.cardsDroppedNote }.count, 1)
+        m.documentReplaced()
+        XCTAssertEqual(m.entries.filter { $0.text == OwlBufferReplacement.cardsDroppedNote }.count, 1, "once")
     }
 
     /// An Ask in flight while the buffer is replaced (a reload) must not put its proposals up afterwards:

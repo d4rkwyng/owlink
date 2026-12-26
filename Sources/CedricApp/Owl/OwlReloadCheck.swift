@@ -59,6 +59,7 @@ enum OwlReloadCheck {
             let reloaded = tab.reloadFromDisk()
             check(reloaded && tab.text == changed, "the reload brought in the new text")
             check(chat.cards.isEmpty, "no card is left after the reload (\(chat.cards.count))")
+            check(chat.transcriptText.contains(OwlBufferReplacement.cardsDroppedNote), "and the panel says why (astra-793)")
             check(!tab.doc.isDirty, "the tab is clean after the reload")
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(tab.textView)

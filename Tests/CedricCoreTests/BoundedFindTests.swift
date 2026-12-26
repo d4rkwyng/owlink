@@ -37,6 +37,16 @@ import Testing
         }
     }
 
+    /// astra-733: Replace checks the selection on the main thread, so a slow pattern gives up there too.
+    @Test func replaceGivesUpOnASlowPattern() throws {
+        let slow = try FindEngine.regex("(a+)+$", FindOptions(regex: true))
+        let text = String(repeating: "a", count: 40) + "!"
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        #expect(FindEngine.match(slow, in: text as NSString, exactly: NSRange(location: 0, length: 41), timeLimit: 0.05) == nil)
+        #expect(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9 < 5)
+        #expect(FindEngine.match(slow, in: "aaa", exactly: NSRange(location: 0, length: 3))?.range.length == 3)
+    }
+
     @Test func replaceAllStyleSearchHasNoMatchCapAndLongerLimit() throws {
         let regex = try FindEngine.regex("a", FindOptions(regex: true))
         let text = String(repeating: "a", count: 20_000)

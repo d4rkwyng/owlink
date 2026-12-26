@@ -804,6 +804,9 @@ final class AskCedricModel: ObservableObject {
         var list = entries
         // What was said so far is about the old text: it goes with no later question (astra-797).
         var changed = !list.isEmpty
+        if list.contains(where: { !$0.cards.isEmpty }) {
+            list.append(Entry(role: .note, text: OwlBufferReplacement.cardsDroppedNote))
+        }
         for i in list.indices { list[i].subject = .replaced }
         for i in list.indices where !list[i].cards.isEmpty {
             list[i].cards = OwlBufferReplacement.kept(list[i].cards.map(\.proposal)).enumerated().map { j, p in

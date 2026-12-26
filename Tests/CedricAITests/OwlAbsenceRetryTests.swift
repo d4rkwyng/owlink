@@ -272,6 +272,23 @@ import CedricCore
         #expect(out.toolCalls == 0)
     }
 
+    /// cedric-use-18: a small model repeats the retry's instructions after its answer.
+    @Test func theRetrysOwnWordsAreNotPartOfTheAnswer() async throws {
+        let echo = "If they answer the question, answer it again using them and cite the line numbers. If they don’t, keep your answer. Don't mention this search."
+        let engine = Scripted(first: "The document doesn't mention copper tape.", second: "Yes: line 33 says copper tape helped.\n\n" + echo)
+        let out = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: engine) { _ in }
+        #expect(out.modelAnswer == "Yes: line 33 says copper tape helped.")
+        // Nothing but the echo: the first answer stands.
+        let only = Scripted(first: "The document doesn't mention copper tape.", second: echo)
+        let kept = try await OwlChatRunner.run(Self.request("Do these notes mention copper tape?"), engine: only) { _ in }
+        #expect(kept.modelAnswer == "The document doesn't mention copper tape.")
+    }
+
+    @Test func anAnswerWithoutAnEchoIsUntouched() {
+        let prompt = OwlAbsence.retryPrompt(terms: ["tape"], result: "33| Copper tape helped.")
+        for a in ["  Yes: line 33.\n", "They keep your answer sheets.", ""] { #expect(OwlAbsence.withoutEcho(a, of: prompt) == a) }
+    }
+
     /// The first answer already streamed; the owl must not look idle for the whole second turn (review95-04).
     @Test func theRetryAnnouncesThatTheOwlIsThinkingAgain() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")

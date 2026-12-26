@@ -61,11 +61,17 @@ public enum FindEngine {
     /// the selected text is still a match of the pattern, in its place in
     /// the whole text (a `^` match must be at a line start there, and a
     /// lookahead or lookbehind sees the text around the selection, as Find did).
-    public static func match(_ regex: NSRegularExpression, in text: NSString, exactly selection: NSRange) -> NSTextCheckingResult? {
-        guard selection.length > 0, NSMaxRange(selection) <= text.length,
-              let m = regex.firstMatch(in: text as String, options: rangeOptions.union([.anchored, .withTransparentBounds]), range: selection),
-              m.range == selection else { return nil }
-        return m
+    /// Runs on the main thread: a pattern that takes longer than `timeLimit` counts as no match.
+    public static func match(_ regex: NSRegularExpression, in text: NSString, exactly selection: NSRange,
+                             timeLimit: TimeInterval = 0.5) -> NSTextCheckingResult? {
+        guard selection.length > 0, NSMaxRange(selection) <= text.length else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeLimit
+        var found: NSTextCheckingResult?
+        regex.enumerateMatches(in: text as String, options: rangeOptions.union([.anchored, .withTransparentBounds, .reportProgress]),
+                               range: selection) { m, _, stop in
+            if let m { found = m; stop.pointee = true } else if ProcessInfo.processInfo.systemUptime >= deadline { stop.pointee = true }
+        }
+        return found?.range == selection ? found : nil
     }
 
     /// The next match after `from` (or before it, searching backwards),

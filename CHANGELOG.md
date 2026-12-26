@@ -16,6 +16,8 @@ Merged since the last release; ships in the next update.
 - **Battery (iPhone and iPad):** Cedric doesn't check automatically in Low Power Mode or under 20% battery, as on the Mac. Checks you ask for still run.
 - **AI server:** When a server redirects from https to http, or to another address, Cedric says that Owlink didn’t send your text on, instead of showing an error number.
 - **Long JSON files:** If the text changes while Cedric's Fix it is formatting the file, he says it was left as it is.
+- **Ask Cedric:** When the text is replaced under a proposed change, for example by a reload from disk, Ask Cedric says why the change is gone. His own search instructions no longer show up in an answer.
+- **Replace:** A slow search pattern can't hold up the window when you press Replace.
 
 ## [0.7.7] - 2026-12-25
 
