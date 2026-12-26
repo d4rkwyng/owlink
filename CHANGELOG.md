@@ -8,23 +8,26 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+## [0.7.8] - 2026-12-26
+
 ### Fixed
-- **Genetic variant files:** A `.vcf` file of genetic variants (Variant Call Format) opens as a table, on Mac, iPhone and iPad. Owlink took every `.vcf` for contacts, so its preview was empty.
-- **3D models (Mac):** The model shows in its tab. In 0.7.6 and 0.7.7 the tab was empty, with only the size and triangle count in the status bar.
-- **3D models in Finder (Mac):** Finder offers Owlink for 3MF files, in Open With and with a double-click when no other app opens them. A 3MF, zip, sound or movie left open in a version before 0.7.6 comes back in its viewer, not as a binary file.
-- **3MF files (iPhone and iPad):** A 3MF sent to Owlink a second time opens in 3D too. iOS named the copy “name.3mf 2”, and Owlink listed what is in it as a zip.
-- **Editing (iPhone and iPad):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink's own tests.
-- **Scrolling (Mac):** Home and End no longer stop partway through a long file, as they sometimes did on macOS 27.
-- **Calendar preview (iPhone and iPad):** A calendar opens at this month when its page loads slowly too. It could open at the top.
-- **AI server:** More of the server’s address is kept in the Keychain, and Settings hides it.
-- **Battery (iPhone and iPad):** Cedric doesn't check automatically in Low Power Mode or under 20% battery, as on the Mac. Checks you ask for still run.
-- **AI server:** When a server redirects from https to http, or to another address, Cedric says that Owlink didn’t send your text on, instead of showing an error number.
-- **Long JSON files:** If the text changes while Cedric's Fix it is formatting the file, he says it was left as it is.
-- **Ask Cedric:** When the text is replaced under a proposed change, for example by a reload from disk, Ask Cedric says why the change is gone. His own search instructions no longer show up in an answer.
-- **Replace:** A slow search pattern can't hold up the window when you press Replace.
-- **Quiet for 1 Hour:** If Quiet begins while an AI server is redirecting an automatic check, the text isn’t sent on.
-- **Very large files (iPhone and iPad):** A file too large for the free memory is refused with a message. Before, iOS could close Owlink while it opened.
-- **Files another app changes (iPhone and iPad):** Owlink looks at the file again just before it saves. If another app changed it without telling iOS, Owlink asks which version to keep instead of saving over it.
+- **3D models (Mac):** STL and 3MF files show the model again. In 0.7.6 and 0.7.7 the tab stayed empty.
+- **3MF files in Finder (Mac):** Finder offers Owlink for 3MF files in Open With, and a double-click opens them when no other app does. A 3MF, zip, sound or movie left open in a version before 0.7.6 comes back in its viewer.
+- **Genetic variant files:** A `.vcf` file of genetic variants (Variant Call Format) opens as a table, on Mac, iPhone and iPad. Before, its preview was empty. Contact cards open as before.
+- **Home and End (Mac):** They no longer stop partway through a long file, as they sometimes did on macOS 27.
+- **Replace (Mac):** A slow search pattern can't hold up the window when you press Replace.
+- **AI server:** More of the server's address is kept in the Keychain, and Settings hides it. If a server redirects to an address Owlink doesn't send your text to, Cedric says so instead of showing an error number.
+- **Quiet for 1 Hour:** If Quiet begins while an AI server is redirecting an automatic check, the text isn't sent on.
+- **Preview:** With remote content off, the preview is stricter about what it leaves out.
+- **Cedric:** He says why when a proposed change is gone or a JSON file wasn't formatted, and his own search instructions no longer show up in an answer.
+
+### Fixed on iPhone and iPad
+- **Files another app changes:** Owlink looks at the file again just before it saves. If another app changed it, Owlink asks which version to keep instead of saving over it.
+- **Very large files:** A file too large for the free memory is refused with a message. Before, iOS could close Owlink while it opened.
+- **Editing:** Fixed a possible hang in short documents when several edits and undos happen at the same moment.
+- **3MF files:** A 3MF sent to Owlink a second time opens in 3D too.
+- **Calendar preview:** A calendar opens at this month when its page loads slowly too.
+- **Battery:** Cedric doesn't check automatically in Low Power Mode or under 20% battery. Checks you ask for still run.
 
 ## [0.7.7] - 2026-12-25
 
