@@ -41,9 +41,9 @@ final class OnlineServiceTests: XCTestCase {
     }
 
     private func settings() throws -> LocalAISettings {
-        let suite = "owlink-online-\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        // Where the app itself looks for the yes; only this address's is added, and removed again.
+        let d = OnlineAccess.defaults()
+        addTeardownBlock { OnlineAccess.forget(URL(string: "https://127.0.0.1:9/v1")!, in: OnlineAccess.defaults()) }
         var s = LocalAISettings()
         XCTAssertNotNil(OnlineAccess.setUp(.claude, address: "", key: "", in: &s, defaults: d), "a key is needed")
         XCTAssertNotEqual(s.backend, .online)
