@@ -698,11 +698,11 @@ extension DevChecks {
                 AppDelegate.linkAnswerForChecks = nil
                 expect(!app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "victim.txt" }, "a tokenless path= link opens nothing unless allowed")
                 // The real hand-off, as `cedric -` makes it: read, then deleted.
-                let tmp = NSTemporaryDirectory() + "cedric-stdin.ok\(getpid())"
+                let tmp = NSTemporaryDirectory() + "cedric-stdin.stdin\(getpid())" // six letters or more, whatever the pid
                 try? "piped in\n".write(toFile: tmp, atomically: false, encoding: .utf8)
                 openURL(app, "cedric://open?untitled=" + enc(tmp))
                 expect(app.tabs.last?.text == "piped in\n" && app.tabs.last?.doc.fileURL == nil, "cedric - still opens stdin in an untitled tab",
-                       app.tabs.last?.text ?? "-")
+                       "\(app.tabs.last?.text ?? "-") refused: \(AppDelegate.lastURLRefusal ?? "-")")
                 expect(!FileManager.default.fileExists(atPath: tmp), "and deletes its temp file")
             },
         ]

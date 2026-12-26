@@ -68,9 +68,9 @@ extension DevChecks {
                 let info = Bundle.main.infoDictionary ?? [:]
                 let feed = "https://owlink.app/appcast.xml", key = "hrWeLLjfQFt7O50s1x4JepXV7dXLmpEztAuhe1XcsQs="
                 expect(info["SUFeedURL"] as? String == feed && info["SUPublicEDKey"] as? String == key
-                       && info["SURequireSignedFeed"] as? Bool == true && info["SUEnableAutomaticChecks"] as? Bool == true
+                       && info["SURequireSignedFeed"] as? Bool == true && info["SUEnableAutomaticChecks"] == nil
                        && info["SUAutomaticallyUpdate"] as? Bool == false,
-                       "Info.plist: Owlink's feed and public key, signed feed required, automatic checks on, never installs without asking",
+                       "Info.plist: Owlink's feed and public key, signed feed required, automatic checks asked about on first launch, never installs without asking",
                        "\(info["SUFeedURL"] ?? "nil") \(info["SUPublicEDKey"] ?? "nil") \(info["SUEnableAutomaticChecks"] ?? "nil")")
                 expect(UpdateConfig.from(info: info, checksEnabled: false) == .enabled(feed: URL(string: feed)!, publicKey: key),
                        "the same Info.plist in a release build turns the updater on, with that feed and key")
