@@ -145,6 +145,26 @@ import Testing
         #expect(await client.contextReport(model: "m", kind: .custom) == ServerContextReport(tokens: 32_768, source: .loaded))
     }
 
+    /// mlx-serve and vLLM say it in `/v1/models`; mlx-serve also answers Ollama's `/api/show`, without a context.
+    @Test func customServerThatListsItsContextIsBelieved() async {
+        for (entry, tokens) in [(["id": "m", "context_length": 673_792, "max_model_len": 673_792] as [String: Any], 673_792),
+                                (["id": "m", "max_model_len": 16_384], 16_384),
+                                (["id": "m", "context_length": 40_960, "max_model_len": 8_192], 8_192)] {
+            let server = StubServer()
+            server.json("/v1/models", ["data": [["id": "other", "context_length": 2_048], entry]])
+            server.json("/api/ps", ["models": []])
+            server.json("/api/show", ["details": ["format": "safetensors"]])
+            let client = LocalModelClient(baseURL: server.baseURL, timeout: 5, session: server.session).withoutRealDeadline()
+            #expect(await client.contextReport(model: "m", kind: .custom) == ServerContextReport(tokens: tokens, source: .configured))
+        }
+        // A list without a context (Ollama's) says nothing: Ollama's own answers count.
+        let server = StubServer()
+        server.json("/v1/models", ["data": [["id": "m"]]])
+        server.json("/api/ps", ["models": [["model": "m:latest", "context_length": 32_768]]])
+        let client = LocalModelClient(baseURL: server.baseURL, timeout: 5, session: server.session).withoutRealDeadline()
+        #expect(await client.contextReport(model: "m", kind: .custom) == ServerContextReport(tokens: 32_768, source: .loaded))
+    }
+
     @Test func aServerThatSaysNothingOrFailsGivesNil() async {
         let server = StubServer()   // every path 404
         let client = LocalModelClient(baseURL: server.baseURL, timeout: 5, session: server.session).withoutRealDeadline()
@@ -188,7 +208,7 @@ import Testing
         server.json("/api/ps", ["models": [["model": "m", "context_length": 8_192]]])
         let result = await client.contextProbe(model: "m", kind: .custom)
         #expect(result == .report(ServerContextReport(tokens: 8_192, source: .loaded)))
-        #expect(server.recorded.map { $0.path } == ["/api/v0/models", "/api/ps", "/api/show", "/api/v0/models", "/api/ps"])
+        #expect(server.recorded.map { $0.path } == ["/api/v0/models", "/v1/models", "/api/ps", "/api/show", "/api/v0/models", "/v1/models", "/api/ps"])
     }
 
     /// A 2xx answer that is not the endpoint's document (a captive portal's
@@ -301,7 +321,7 @@ import Testing
         let cases: [(LocalAISettings.Backend, [String])] = [
             (.lmStudio, ["/api/v0/models"]),
             (.ollama, ["/api/ps", "/api/show"]),
-            (.custom, ["/api/v0/models", "/api/ps", "/api/show"]),
+            (.custom, ["/api/v0/models", "/v1/models", "/api/ps", "/api/show"]),
         ]
         for (kind, paths) in cases {
             let server = StubServer()

@@ -1248,11 +1248,26 @@ extension LocalModelClient {
     /// (`RedirectGuard`), and the streamed total is capped at
     /// `maxResponseBytes`.
     /// Text the secret rule flags is replaced with a placeholder from `secrets` before the body is built.
+    /// A model that thinks is asked not to (`thinkingOff`); a server that refuses that is asked again without it.
     public func chatStream(model: String, messages: [Any], tools: [Any]?, maxTokens: Int, temperature: Double = 0,
                            secrets: SecretMask.Session = SecretMask.Session(),
                            onText: @escaping @Sendable (String) -> Void) async throws -> OpenAIStreamAccumulator {
+        let off = Self.thinkingOff(model)
+        do {
+            return try await chatStream(model: model, messages: messages, tools: tools, maxTokens: maxTokens, temperature: temperature,
+                                        extra: off, secrets: secrets, onText: onText)
+        } catch LocalAIError.http(400) where !off.isEmpty {
+            return try await chatStream(model: model, messages: messages, tools: tools, maxTokens: maxTokens, temperature: temperature,
+                                        extra: [:], secrets: secrets, onText: onText)
+        }
+    }
+
+    private func chatStream(model: String, messages: [Any], tools: [Any]?, maxTokens: Int, temperature: Double,
+                            extra: [String: Any], secrets: SecretMask.Session,
+                            onText: @escaping @Sendable (String) -> Void) async throws -> OpenAIStreamAccumulator {
         var body: [String: Any] = ["model": model, "messages": secrets.maskJSON(messages), "max_tokens": maxTokens,
                                    "temperature": temperature, "stream": true]
+        body.merge(extra) { mine, _ in mine }
         if let tools { body["tools"] = tools }
         var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"

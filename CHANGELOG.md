@@ -12,6 +12,9 @@ Merged since the last release; ships in the next update.
 - **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
 
 ### Fixed
+- **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
+- **Cedric with mlx-serve or vLLM:** Cedric uses the context size the server gives, so he reads much more of a long document at a time. Before, he assumed the smallest.
+- **Ask Cedric:** "Tick off the first task", "Uncheck line 4" and "Mark it as done" are understood as asking for a change.
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
 - **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.
 - **Read-only files (Mac):** On macOS 15 and 26, Undo after Reload or Revert to Saved brings your unsaved edits back in a file you can't write to. Before, it did nothing.
