@@ -20,6 +20,7 @@ Merged since the last release; ships in the next update.
 - **Replace:** A slow search pattern can't hold up the window when you press Replace.
 - **Quiet for 1 Hour:** If Quiet begins while an AI server is redirecting an automatic check, the text isn’t sent on.
 - **Very large files (iPhone and iPad):** A file too large for the free memory is refused with a message. Before, iOS could close Owlink while it opened.
+- **Files another app changes (iPhone and iPad):** Owlink looks at the file again just before it saves. If another app changed it without telling iOS, Owlink asks which version to keep instead of saving over it.
 
 ## [0.7.7] - 2026-12-25
 

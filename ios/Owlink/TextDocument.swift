@@ -19,7 +19,7 @@ final class TextDocument: UIDocument {
     }
 
     enum OpenError: LocalizedError {
-        case binary, undecodable, utf32, directory, tooLarge, unencodable(TextEncoding)
+        case binary, undecodable, utf32, directory, tooLarge, changedOnDisk, unencodable(TextEncoding)
         var errorDescription: String? {
             switch self {
             case .binary: return String(localized: "This file looks like a binary file, not text.")
@@ -27,6 +27,7 @@ final class TextDocument: UIDocument {
             case .utf32: return String(localized: "This file isn’t text Owlink can edit (UTF-32). It was left unchanged.")
             case .directory: return String(localized: "This item is a folder or package, not a text file. It was left unchanged.")
             case .tooLarge: return String(localized: "This file is too large to open with the memory that’s free right now. It was left unchanged.")
+            case .changedOnDisk: return String(localized: "The file was changed somewhere else. Nothing was saved over it.")
             case .unencodable(let e): return String(localized: "Some characters can’t be saved as \(e.displayName). Choose UTF-8 in the document menu.")
             }
         }
@@ -64,6 +65,23 @@ final class TextDocument: UIDocument {
     private var bytesOnDisk: Data?
     /// Keep Mine was chosen and the next write must first confirm a copy of what is on disk.
     private var keepMineNeedsCopy = false
+    /// The file as this document last read or wrote it, compared just before each save replaces it: UIDocument hears of
+    /// another program's change only when that program tells iOS (file coordination).
+    private final class DiskWatch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stamp: DiskStamp?
+        private var changed = false
+        var known: DiskStamp? {
+            get { lock.withLock { stamp } }
+            set { lock.withLock { stamp = newValue } }
+        }
+        func refuse() { lock.withLock { changed = true } }
+        /// Whether a save was refused because the file had changed, once.
+        func takeRefusal() -> Bool { lock.withLock { defer { changed = false }; return changed } }
+    }
+    private nonisolated let diskWatch = DiskWatch()
+    /// The file as it was just before the read now running (UIDocument's read queue).
+    private var stampBeforeRead: DiskStamp?
     private var readHistory = ReadHistory()
     private var autosaveInProgress = false
     var language = LanguageChoice()
@@ -174,7 +192,11 @@ final class TextDocument: UIDocument {
             // over in memory only to be refused (astra-725). `load` still checks what was read.
             try refuseBinary(head: BinaryHeldPolicy.head(of: url))
             var st = stat()
-            if stat(url.path, &st) == 0 { try refuseTooLarge(bytes: Int64(st.st_size)) }
+            stampBeforeRead = nil
+            if stat(url.path, &st) == 0 {
+                try refuseTooLarge(bytes: Int64(st.st_size))
+                stampBeforeRead = DiskStamp(st)
+            }
             if let progress = loadProgress {
                 let (data, _) = try TextCodec.snapshotStamped(of: url, progress: progress)
                 try progress.check()
@@ -197,6 +219,7 @@ final class TextDocument: UIDocument {
         let data = try TextCodec.contents(of: handle.fileDescriptor, at: url, progress: loadProgress)
         try loadProgress?.check()
         expectedFile = nil
+        stampBeforeRead = DiskStamp(st)
         try load(fromContents: data, ofType: fileType)
     }
 
@@ -347,7 +370,13 @@ final class TextDocument: UIDocument {
         }
         // UTF-32 is refused, never read as UTF-16 (TextCodec.hasUTF32BOM): say so, and nothing is written.
         if TextCodec.hasUTF32BOM(data) { throw OpenError.utf32 }
-        guard var decoded = TextCodec.decode(data) else { throw OpenError.undecodable }
+        var stamp = stampBeforeRead
+        stampBeforeRead = nil
+        let (digest, read) = ContentHasher.digest(of: data) { TextCodec.decode(data) }
+        guard var decoded = read else { throw OpenError.undecodable }
+        // What was read, should the file have been written since the look at it.
+        stamp?.digest = digest
+        stamp?.size = data.count
         // A binary property list (`bplist00`) is never text on iOS: this open path does not decode
         // it to XML (the Mac does, in DocumentRead), so a plist whose first 8 KB happens to hold no
         // NUL or control byte (one long string) must not pass as text and be saved back over the file.
@@ -368,6 +397,7 @@ final class TextDocument: UIDocument {
         // The bytes as first opened (not on a reload after a change elsewhere).
         if openedCopy == nil { openedCopy = SaveSafetyStores.revert.keep(data, id: openedCopyID) }
         bytesOnDisk = data.count <= SafetyCopyStore.maxBytes ? data : nil
+        diskWatch.known = stamp
         readHistory = ReadHistory()
         text = decoded.text
         encoding = decoded.encoding
@@ -551,6 +581,9 @@ final class TextDocument: UIDocument {
         savesInFlight += 1
         super.save(to: url, for: saveOperation) { ok in
             self.savesInFlight = max(0, self.savesInFlight - 1)
+            // The file had been changed by another program: nothing was written, and the person is asked.
+            let changedElsewhere = self.diskWatch.takeRefusal() && !ok
+            if changedElsewhere { self.externalChangePending = true }
             if self.overlappedSaves || !ok {
                 if self.savesInFlight == 0 { self.overlappedSaves = false }
                 if url == self.fileURL { self.markDiskStateStale() }
@@ -573,6 +606,7 @@ final class TextDocument: UIDocument {
             if !ok, !self.hasUnsavedChanges { super.updateChangeCount(.done) }
             completionHandler?(ok)
             if ok { self.onSaved?() }
+            if changedElsewhere, let ask = self.onExternalChange { DispatchQueue.main.async(execute: ask) }
             self.notifyEdited()
             self.runWaitingSaves()
         }
@@ -614,13 +648,25 @@ final class TextDocument: UIDocument {
     /// as a full disk does, after `contents(forType:)` ran.
     nonisolated(unsafe) var testFailWrite: (@Sendable (Int) -> Bool)?
     nonisolated(unsafe) private var testWriteCalls = 0
+    #endif
+
     override func writeContents(_ contents: Any, andAttributes additionalFileAttributes: [AnyHashable: Any]?,
                                 safelyTo url: URL, for saveOperation: UIDocument.SaveOperation) throws {
+        #if DEBUG
         testWriteCalls += 1
         if testFailWrite?(testWriteCalls) == true { throw CocoaError(.fileWriteOutOfSpace) }
+        #endif
+        // On the writing queue, inside the coordinated write: no program that coordinates can come between.
+        if saveOperation == .forOverwriting, let data = contents as? Data,
+           !DiskCheck.mayReplace(diskWatch.known, at: url, with: data) {
+            diskWatch.refuse()
+            throw OpenError.changedOnDisk
+        }
         try super.writeContents(contents, andAttributes: additionalFileAttributes, safelyTo: url, for: saveOperation)
+        var stamp = DiskStamp.of(url)
+        stamp?.digest = (contents as? Data).map(ContentHasher.digest(of:))
+        diskWatch.known = stamp
     }
-    #endif
 
     /// The file's bytes as they are now, if they fit the safety-copy cap (a larger file is not read here).
     private func currentDiskBytesIfCopyable() -> Data? {
@@ -703,6 +749,8 @@ final class TextDocument: UIDocument {
     /// editor shows them; nothing is presented modally.
     override func handleError(_ error: Error, userInteractionPermitted: Bool) {
         saveErrorReported = true
+        // Not a failure to report: the save's completion asks Keep Mine or Use Theirs.
+        if case OpenError.changedOnDisk = error { return finishedHandlingError(error, recovered: false) }
         if case OpenError.unencodable = error { saveBlockedUntilEdited = true }
         let report = onSaveError
         DispatchQueue.main.async { report?(error) }
@@ -772,6 +820,7 @@ final class TextDocument: UIDocument {
     func keepMineAfterExternalChange(copyDeclined: Bool = false, saved: ((Bool) -> Void)? = nil) {
         keepMineNeedsCopy = !copyDeclined
         externalChangePending = false
+        diskWatch.known = nil
         markDiskStateStale()
         updateChangeCount(.done)
         // The held text is written now, not at UIKit's next timer.
