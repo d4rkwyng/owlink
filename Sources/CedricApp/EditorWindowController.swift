@@ -563,6 +563,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             self?.bookmarksWillChange(ranges, strings)
         }
         scrollView.contentView.postsBoundsChangedNotifications = true
+        textView.onHeading = { [weak self, weak pane] end in
+            guard let self, let pane else { return }
+            if let end { self.headTo(end, in: pane) } else { self.stopHeading(pane) }
+        }
+        // The wheel, the trackpad or the scroll bar takes over from Home and End.
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            pane.observers.append(nc.addObserver(forName: name, object: scrollView, queue: .main) { [weak self, weak pane] _ in
+                MainActor.assumeIsolated { if let pane { self?.stopHeading(pane) } }
+            })
+        }
         pane.observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self, weak pane] _ in
             MainActor.assumeIsolated { if let pane { self?.scrolled(pane) } }
         })
@@ -872,7 +882,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// is kept there when the window is resized (re-wrapping would
     /// otherwise drift the view).
     private func keepAnchor(_ pane: EditorPane) {
-        guard !pane.restoringAnchor, pane.anchorLine > 0, topLine(in: pane) != pane.anchorLine else { return }
+        guard !pane.restoringAnchor, pane.headingTo == nil, pane.anchorLine > 0, topLine(in: pane) != pane.anchorLine else { return }
         pane.restoringAnchor = true
         scrollToLine(pane.anchorLine, in: pane)
         pane.restoringAnchor = false
@@ -880,6 +890,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     private func scrolled(_ pane: EditorPane) {
         if !pane.restoringAnchor { pane.anchorLine = topLine(in: pane) }
+        waitForRest(pane)
         colorizer.scheduleViewport()
         // Once more after TextKit has laid out the new viewport.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak pane] in
@@ -2218,6 +2229,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         folding?.reveal(range)
         let pane = pane ?? activePane
         let textView = pane.textView, scrollView = pane.scrollView, gutter = pane.gutter
+        stopHeading(pane)
         guard let tlm = textView.textLayoutManager, let r = textView.textRange(for: range) else {
             textView.scrollRangeToVisible(range)
             return

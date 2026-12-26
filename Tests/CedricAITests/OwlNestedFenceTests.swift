@@ -94,8 +94,8 @@ extension OwlRewriteFenceTests {
         #expect(OwlChatRunner.fencedBlockInfo("```markdown\nIntro\n````swift\nlet x = 1\n```\nTail\n````") == nil)
     }
 
-    /// Thread CPU time, min of 3, for N unclosed tagged lines inside one outer block. Input grows 5x, so linear
-    /// code reads about 5x and a quadratic scan about 25x; 12x sits above linear noise and well below quadratic.
+    /// Thread CPU time, min of 3, for N unclosed tagged lines inside one outer block. Input grows 20x: linear
+    /// code read 19 to 26x and a quadratic scan 277 to 309x, so 80x leaves a busy Mac room and still catches a scan.
     @Test func unclosedTaggedLinesScaleLinearly() throws {
         func cpu(_ n: Int) throws -> Double {
             let body = String(repeating: "````swift\nx\n", count: n)
@@ -109,8 +109,8 @@ extension OwlRewriteFenceTests {
             }
             return best
         }
-        let small = try cpu(400), large = try cpu(2000)
+        let small = try cpu(400), large = try cpu(8000)
         let ratio = large / max(small, 0.001)
-        #expect(ratio < 12, "2000 vs 400 lines: \(large) s vs \(small) s, ratio \(ratio)")
+        #expect(ratio < 80, "8000 vs 400 lines: \(large) s vs \(small) s, ratio \(ratio)")
     }
 }

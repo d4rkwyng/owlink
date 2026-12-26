@@ -161,6 +161,8 @@ final class EditorTextView: NSTextView {
     var onScrollRangeToVisible: ((NSRange) -> Bool)?
 
     override func scrollRangeToVisible(_ range: NSRange) {
+        // Typing, undo and find show the caret or a match. AppKit's own Home and End come through here too.
+        if !startsHeading { onHeading?(nil) }
         if let hook = onScrollRangeToVisible, range == selectedRange(), hook(range) { return }
         super.scrollRangeToVisible(range)
     }
@@ -691,7 +693,27 @@ final class EditorTextView: NSTextView {
     /// Takes keys first while a list shows over the text (the `[[` notes list).
     var commandInterceptor: ((Selector) -> Bool)?
 
+    /// Home or End (nil: another key command, a click, or a place being shown), before it runs.
+    var onHeading: ((DocumentEnd?) -> Void)?
+    private var startsHeading = false
+
+    private func head(_ end: DocumentEnd, _ scroll: () -> Void) {
+        onHeading?(end)
+        startsHeading = true
+        defer { startsHeading = false }
+        scroll()
+    }
+
+    override func scrollToBeginningOfDocument(_ sender: Any?) {
+        head(.top) { super.scrollToBeginningOfDocument(sender) }
+    }
+
+    override func scrollToEndOfDocument(_ sender: Any?) {
+        head(.bottom) { super.scrollToEndOfDocument(sender) }
+    }
+
     override func doCommand(by selector: Selector) {
+        onHeading?(nil)
         if let commandInterceptor, commandInterceptor(selector) { return }
         if multiCarets != nil, multiCommand(selector) { return }
         // Escape closes the owl's hint bubble (astra-718), after the [[
@@ -711,6 +733,7 @@ final class EditorTextView: NSTextView {
 
     /// ⌥-drag: a column of carets or selections; ⌘-click: add or remove a caret.
     override func mouseDown(with event: NSEvent) {
+        onHeading?(nil)
         // A click focuses this pane (split view: commands follow it), also
         // when the event reached the view without the window's own routing.
         if onFocus != nil, let w = window, w.firstResponder !== self { w.makeFirstResponder(self) }
