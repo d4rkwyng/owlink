@@ -92,6 +92,12 @@ extension DevChecks {
                 let f = t?.modelView.frames ?? 0
                 t?.window?.displayIfNeeded()
                 expect(t?.modelView.frames == f, "at rest, nothing is drawn")
+                // The window's own way to draw, not only the renderer's: a
+                // blank 3D tab passed every other step here (0.7.6, 0.7.7).
+                t?.modelView.camera.orbit(dx: 5, dy: 0)
+                t?.modelView.layer?.displayIfNeeded()
+                expect((t?.modelView.frames ?? 0) > f, "a turn draws a new picture in the window")
+                t?.modelView.camera = ModelCamera()
                 let before = t?.modelView.camera
                 t?.modelView.camera.orbit(dx: 40, dy: 10)
                 t?.zoomIn(nil)

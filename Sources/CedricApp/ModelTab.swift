@@ -41,7 +41,9 @@ final class ModelView: NSView {
         needsDisplay = true
     }
 
-    override func updateLayer() {
+    /// AppKit never calls `updateLayer` for a Metal layer: it asks only the
+    /// layer's delegate, which is this view.
+    @objc(displayLayer:) func display(_ layer: CALayer) {
         let size = convertToBacking(bounds).size
         metalLayer.contentsScale = window?.backingScaleFactor ?? 2
         if metalLayer.drawableSize != size { metalLayer.drawableSize = size }

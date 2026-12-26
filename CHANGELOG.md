@@ -11,6 +11,8 @@ Merged since the last release; ships in the next update.
 ### Fixed
 - **Genetic variant files:** A `.vcf` file of genetic variants (Variant Call Format) opens as a table, on Mac, iPhone and iPad. Owlink took every `.vcf` for contacts, so its preview was empty.
 - **3D models (Mac):** Finder offers Owlink for 3MF and STL files, in Open With and with a double-click when no other app opens them. A 3MF, zip, sound or movie left open in a version before 0.7.6 comes back in its viewer, not as a binary file.
+- **3D models (Mac):** The model shows in its tab. In 0.7.6 and 0.7.7 the tab was empty, with only the size and triangle count in the status bar.
+- **3D models in Finder (Mac):** Finder offers Owlink for 3MF files, in Open With and with a double-click when no other app opens them. A 3MF, zip, sound or movie left open in a version before 0.7.6 comes back in its viewer, not as a binary file.
 - **Editing (iPhone and iPad):** Fixed a possible hang in short documents when several edits and undos are handled at the same moment. It was found in Owlink's own tests.
 - **Scrolling (Mac):** Home and End no longer stop partway through a long file, as they sometimes did on macOS 27.
 - **Calendar preview (iPhone and iPad):** A calendar opens at this month when its page loads slowly too. It could open at the top.
