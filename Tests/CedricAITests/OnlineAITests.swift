@@ -163,6 +163,18 @@ import CedricCore
         #expect(most.mutate { $0 } == 1)
     }
 
+    /// What the list showed never goes out after Hide and Send, whatever stands next to it.
+    @Test func whatIsHiddenIsHiddenNextToAnyCharacter() async throws {
+        for text in ["連絡先はpat.lee@example.orgです", "メールpat.lee@example.orgまで", "电话(415) 555-0132请打", "é4111 1111 1111 1111号", "_pat.lee@example.org_",
+                     "x\u{0301}pat.lee@example.org\u{200B}", "カード4111111111111111。", "番号078-05-1120です", "SSN:078-05-1120番",
+                     "pat.lee@example.org and pat.lee@example.organic, xpat.lee@example.org"] {
+            let r = Reviewer(.hide)
+            let out = try await r.make().outgoing([text], to: "x", company: "X")
+            for item in r.reviews.flatMap(\.items) { #expect(!out[0].contains(item.text), "\(text) → \(out[0])") }
+            if r.reviews.isEmpty { Issue.record("nothing found in \(text)") }
+        }
+    }
+
     @Test func hiddenWordsAreWholeAndTheLongestWins() {
         let m = PrivateMask()
         m.hide("Al", as: .name); m.hide("Al Smith", as: .name)

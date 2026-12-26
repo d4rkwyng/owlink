@@ -174,6 +174,8 @@ final class PrivateMask: @unchecked Sendable {
     private var originals: [String: String] = [:]
     private var counts: [PrivateInfo.Kind: Int] = [:]
     private var regex: NSRegularExpression?
+    /// The names among `placeholders` written in letters with spaces between words.
+    private var wholeWords = Set<String>()
     private static let placeholder = try! NSRegularExpression(pattern: "\\[(?:card|account|ssn|email|phone|address|name)-[0-9]{1,6}\\]")
 
     private static func word(_ kind: PrivateInfo.Kind) -> String {
@@ -196,6 +198,9 @@ final class PrivateMask: @unchecked Sendable {
             let p = "[\(Self.word(kind))-\(counts[kind]!)]"
             placeholders[text] = p
             originals[p] = text
+            if kind == .name, text.range(of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Hangul}\\p{Thai}]", options: .regularExpression) == nil {
+                wholeWords.insert(text)
+            }
             regex = nil
         }
     }
@@ -204,9 +209,13 @@ final class PrivateMask: @unchecked Sendable {
         lock.withLock {
             guard !placeholders.isEmpty else { return text }
             if regex == nil {
-                // Longest first ("John Smith" before "John"), and whole words only ("Al" is not in "Also").
-                let all = placeholders.keys.sorted { $0.utf16.count > $1.utf16.count }.map(NSRegularExpression.escapedPattern(for:))
-                regex = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])(?:" + all.joined(separator: "|") + ")(?![\\p{L}\\p{N}])")
+                // Longest first ("John Smith" before "John"). A name is a whole word ("Al" is not in "Also"); anything else
+                // is hidden wherever it stands, as in Japanese, where the next word follows an address with no space.
+                let all = placeholders.keys.sorted { $0.utf16.count > $1.utf16.count }.map {
+                    let p = NSRegularExpression.escapedPattern(for: $0)
+                    return wholeWords.contains($0) ? "(?<![\\p{L}\\p{N}])\(p)(?![\\p{L}\\p{N}])" : p
+                }
+                regex = try? NSRegularExpression(pattern: all.joined(separator: "|"))
             }
             return replacing(text, regex) { placeholders[$0] }
         }
