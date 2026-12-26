@@ -81,6 +81,7 @@ func cedricMenu() -> NSMenuItem {
     submenu(String(localized: "Cedric"), [
         item(String(localized: "Ask Cedric…"), #selector(AppDelegate.askCedricMenu(_:)), "/", [.command, .option]),
         item(String(localized: "Check Document…"), #selector(AppDelegate.checkDocumentMenu(_:))),
+        item(String(localized: "Check for Private Info…"), #selector(AppDelegate.privateInfoMenu(_:))),
         item(String(localized: "Explain Selection"), #selector(AppDelegate.explainSelectionMenu(_:)), "e", [.command, .option]),
         item(String(localized: "Rewrite Selection"), #selector(AppDelegate.rewriteSelectionMenu(_:)), "e", [.command, .option, .shift]),
         item(String(localized: "Check Grammar with Cedric"), #selector(AppDelegate.checkGrammarWithAIMenu(_:))),

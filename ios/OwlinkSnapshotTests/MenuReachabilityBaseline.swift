@@ -32,9 +32,9 @@ extension MenuReachabilityTests {
     /// Added since b60886f (not part of the dump above), reachable from
     /// then on in every size class, document and layout: Help (iOS parity
     /// #117), by touch in More › Help ›, with a keyboard in the menu bar's
-    /// Help.
+    /// Help. And Check for Private Info….
     static let addedSinceBaseline: (expanded: [String], collapsed: [String], keys: [String]) = (
-        expanded: ["Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
-        collapsed: ["Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
-        keys: ["Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"])
+        expanded: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
+        collapsed: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
+        keys: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"])
 }

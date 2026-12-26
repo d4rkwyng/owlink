@@ -98,7 +98,12 @@ extension EditorViewController {
             UIMenu(options: .displayInline, children: [exportHTML, exportPDF]),
         ])
         let preview = previewSubmenu()
-        var tools: [UIMenuElement] = [fixTyposAction(), check]
+        let privateInfo = UIAction(title: String(localized: "Check for Private Info…"), image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+            self?.checkPrivateInfo()
+        }
+        privateInfo.accessibilityIdentifier = "editor.menu.privateInfo"
+        if textView.textStorage.length == 0 { privateInfo.attributes = .disabled }
+        var tools: [UIMenuElement] = [fixTyposAction(), check, privateInfo]
         if let checkScript = checkScriptAction() { tools.append(checkScript) }
         var fileGroup: [UIMenuElement] = [revert, previousVersionsMenu()]
         if WindowSupport.multipleScenes { fileGroup.append(Self.newWindowAction()) }

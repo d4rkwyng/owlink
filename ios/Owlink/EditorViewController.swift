@@ -1709,6 +1709,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
     }
 
+    @objc func checkPrivateInfo() {
+        guard textView.textStorage.length > 0 else { return }
+        presentTool(PrivateInfoViewController(editor: self))
+    }
+
     @objc func showStatistics() {
         commitDailyWords()
         let vc = StatisticsViewController(text: textView.textStorage.string, selection: textView.selectedRange,
@@ -1763,6 +1768,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                     if let previous = presented as? UINavigationController,
                        previous.viewControllers.first is ToolResultViewController ||
                        previous.viewControllers.first is TodoListViewController ||
+                       previous.viewControllers.first is PrivateInfoViewController ||
                        previous.viewControllers.first is StatisticsViewController {
                         await withCheckedContinuation { continuation in
                             presented.dismiss(animated: true) { continuation.resume() }
@@ -3676,6 +3682,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if action == #selector(explainRegex) { return textToolStates(selection: textView.selectedRange).explain }
         if action == #selector(decodeSelection) { return textToolStates(selection: textView.selectedRange).decode }
         if action == #selector(findTodos) { return canFindTodos }
+        if action == #selector(checkPrivateInfo) { return textView.textStorage.length > 0 }
         if action == #selector(markAll) { return textView.window != nil }
         if action == #selector(clearMarks) { return hasMarks }
         if action == #selector(toggleBookmarkMenu(_:)) || action == #selector(bookmarkAllMatchesMenu(_:)) { return true }
