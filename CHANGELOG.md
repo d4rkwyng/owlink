@@ -17,6 +17,7 @@ Merged since the last release; ships in the next update.
 - **Cedric:** Questions about logs and tables full of numbers, or long texts in Japanese or Korean, fit the built-in model. Before, he could answer only "Too much text for this model".
 - **Not in This File (Mac):** Automatic checks stay off for the file after you quit and reopen Owlink, or bring its tab back with Reopen Closed Tab. Before, they started again.
 - **Export as PDF (Mac):** If another app writes a file with the same name while the PDF is being made, Owlink keeps that file and says so instead of replacing it.
+- **Cedric:** Before he says something isn't in the document, he now also finds lines that use the plural ("dog", "dogs"), and he no longer looks for words such as "sentence" or "quote" from your question.
 
 ## [0.7.8] - 2026-12-26
 
