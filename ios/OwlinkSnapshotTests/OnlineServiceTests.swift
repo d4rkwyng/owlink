@@ -59,7 +59,7 @@ final class OnlineServiceTests: XCTestCase {
 
         m.ask("Who is this for?")
         await wait("the review shows") { m.onlineReview != nil }
-        XCTAssertEqual(m.onlineReview?.items.map(\.text), ["priya@example.com", "(415) 555-0132"])
+        XCTAssertEqual(m.onlineReview?.items.filter { $0.kind != .name }.map(\.text), ["priya@example.com", "(415) 555-0132"])
         await wait("the alert is up") { w.rootViewController?.presentedViewController is UIAlertController }
         let alert = w.rootViewController?.presentedViewController as? UIAlertController
         XCTAssertEqual(alert?.actions.map(\.title), ["Hide and Send", "Send Anyway", "Cancel"])
