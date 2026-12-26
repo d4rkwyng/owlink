@@ -32,10 +32,16 @@ public struct SplitEditorState: Codable, Equatable, Sendable {
     /// Neither pane smaller than this (points), when the room allows.
     public static let minPane: Double = 60
 
-    /// A ratio from a saved or dragged value: finite, within 0.05…0.95.
+    /// Clamps to 0.05…0.95, returning 0.5 for non-finite values.
+    /// Divider geometry does not use this clamp. Its limit is `minPane` in points.
     public static func clampRatio(_ r: Double) -> Double {
         guard r.isFinite else { return 0.5 }
         return min(0.95, max(0.05, r))
+    }
+
+    private static func unitRatio(_ r: Double) -> Double {
+        guard r.isFinite else { return 0.5 }
+        return min(1, max(0, r))
     }
 
     /// Where the divider goes (the first pane's length) in `total` points
@@ -43,16 +49,16 @@ public struct SplitEditorState: Codable, Equatable, Sendable {
     /// `minPane` long when there is room for that.
     public static func dividerPosition(ratio: Double, total: Double, thickness: Double) -> Double {
         let room = max(0, total - thickness)
-        let want = (room * clampRatio(ratio)).rounded()
+        let want = (room * unitRatio(ratio)).rounded()
         guard room >= 2 * minPane else { return (room / 2).rounded() }
         return min(room - minPane, max(minPane, want))
     }
 
-    /// The ratio a divider at `position` gives (the inverse of dividerPosition).
+    /// The first pane's share of the available room, clamped to 0…1, or 0.5 if there is no room.
     public static func ratio(position: Double, total: Double, thickness: Double) -> Double {
         let room = total - thickness
         guard room > 0 else { return 0.5 }
-        return clampRatio(position / room)
+        return unitRatio(position / room)
     }
 }
 
