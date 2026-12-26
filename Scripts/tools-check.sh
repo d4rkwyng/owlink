@@ -81,7 +81,7 @@ grep -q "no conflicts" "$OUT/shortcuts.txt" || fail=1
 # unbundled binary, Cedric the app).
 crash_reports() { { ls ~/Library/Logs/DiagnosticReports 2>/dev/null || true; } | { grep -E '^Cedric(App)?-.*\.ips$' || true; } | sort; }
 crash_reports > "$W/crashes-before.txt"
-DEFAULT="texttool findinfiles compare follow large highlight lineops bookmarks closedtab editedtitle closedraw jsonwhole colours autoedit counts indent print macbasics filterlines encodings cli dropfile spellopen grammar detachpreview csvpreview csvrownumber cardpreview git mdlists mdformat mdtable mdpaste langindent mdpreview previewanchor mdsite previewbar outline mdexport mermaidmath previewblock cert zip media binary readonly filenotices diskconflict help closenotice menus replaceinfiles folder multicaret statuszoom folding split splittyping bigselection defaulteditor settings palette quickopen wikilinks tags contextbar barshortcuts terminalhere perfsafe appearancedefer appearancecolour filewatch reloadundo reloadplist layouthang homeend privateinfo"
+DEFAULT="texttool findinfiles compare follow large highlight lineops bookmarks closedtab editedtitle closedraw jsonwhole colours autoedit counts indent print macbasics filterlines encodings cli dropfile spellopen grammar detachpreview csvpreview csvrownumber cardpreview git mdlists mdformat mdtable mdpaste langindent mdpreview previewanchor mdsite previewbar outline mdexport mermaidmath previewblock cert zip media binary readonly filenotices diskconflict help closenotice menus replaceinfiles folder multicaret statuszoom folding split splittyping bigselection defaulteditor settings palette quickopen wikilinks tags contextbar barshortcuts terminalhere perfsafe appearancedefer appearancecolour filewatch reloadundo reloadplist layouthang homeend privateinfo onlineai"
 for c in $DEFAULT; do
     if [ $c = spellopen ] && [ $WITH_SPELLSTEP = 1 ]; then CHECKS="$CHECKS spellstep"; fi
     case "$SKIP" in *",$c,"*) echo "== $c (skipped: --skip)"; continue ;; esac
@@ -99,6 +99,8 @@ for c in $CHECKS; do
         extra=(-u CEDRIC_AI_MODEL -u CEDRIC_AI_URL CEDRIC_AI_BACKEND=builtIn "CEDRIC_MODELS_DIR=$W/models"
                "CEDRIC_AI_DEFAULTS=$SETTINGS_SUITE" CEDRIC_BUILTIN_SPY=1)
     fi
+    # onlineai: an AI defaults suite of its own too (it turns a service on there).
+    if [ $c = onlineai ]; then extra=(-u CEDRIC_AI_MODEL -u CEDRIC_AI_URL -u CEDRIC_AI "CEDRIC_AI_DEFAULTS=$SETTINGS_SUITE"); fi
     if ! env ${extra[@]+"${extra[@]}"} CEDRIC_CHECK=$c CEDRIC_THEME=${CEDRIC_THEME:-dark} perl -e 'alarm 90; exec @ARGV' "$BIN" -ApplePersistenceIgnoreState YES 2>/dev/null \
         | grep -E "^check:" | tee "$OUT/$c.txt"; then fail=1; fi
     grep -q "check: done .* 0 failed" "$OUT/$c.txt" || { echo "tools-check: $c FAILED" >&2; fail=1; }

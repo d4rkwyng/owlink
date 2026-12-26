@@ -277,6 +277,7 @@ enum DevChecks {
         case "layouthang": layoutHangCheck(app)
         case "homeend": homeEndCheck(app)
         case "privateinfo": privateInfoCheck(app)
+        case "onlineai": onlineAICheck(app)
         case "terminalhere": terminalHereCheck(app)
         case "writing": writingCheck(app)
         case "readable": readableWidthCheck(app)
