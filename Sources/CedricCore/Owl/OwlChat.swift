@@ -572,6 +572,14 @@ public struct OwlEditProposal: Sendable, Equatable {
         return p
     }
 
+    /// `replacement` holds a token, a key or a [secret-N] placeholder that `original` doesn't have: an edit may keep one
+    /// where it is, never add one, and never put a placeholder in a token's place.
+    public static func addsSecret(_ replacement: String, over original: String, in s: OwlDocumentSnapshot) -> Bool {
+        SecretMask.matches(in: replacement).contains { !original.contains((replacement as NSString).substring(with: $0.range)) }
+            || (SecretMask.containsPlaceholder(replacement) && !SecretMask.containsPlaceholder(original)
+                && !SecretMask.containsPlaceholder(s.text))
+    }
+
     /// The least a fenced block must be of the lines it would replace (by
     /// length, blank space aside) when it is not the same kind of text.
     public static let minimumFenceShare = 0.5
@@ -1349,8 +1357,7 @@ public enum OwlTools {
             }
             // A span the secret rule flags (or a placeholder for one) stays as it is: the edit may keep it where it is
             // in `find`, never add one where find has none.
-            if SecretMask.matches(in: replace).contains(where: { !find.contains((replace as NSString).substring(with: $0.range)) })
-                || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
+            if OwlEditProposal.addsSecret(replace, over: find, in: s) {
                 return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
             }
             // Rewrite Selection must echo the entire selection. Only that exact find gets more room.

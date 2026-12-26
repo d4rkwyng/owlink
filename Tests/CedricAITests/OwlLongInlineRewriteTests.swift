@@ -58,4 +58,66 @@ import CedricCore
         let box = OwlToolbox(snapshot: snapshot(boundary), allowed: [.proposeEdit], inlineSelection: boundary)
         #expect(box.run(edit(boundary, String(repeating: "b", count: 2_000))).ok)
     }
+
+    /// Answers in words, never with a tool call.
+    private final class Writer: OwlChatEngine, @unchecked Sendable {
+        var title: String { "writer" }; var scoreKey: String { "writer" }; var contextBudget: Int { 5_000 }
+        var usesServer: Bool { true }
+        let said: String
+        init(_ said: String) { self.said = said }
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            if !said.isEmpty { onText(said) }
+            return .answer(said)
+        }
+    }
+
+    private func rewrite(_ selected: String, saying said: String, clipped: Bool = false) async throws -> (OwlChatOutcome, OwlDocumentSnapshot) {
+        let s = snapshot(selected)
+        let context = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let request = OwlChatRequest(question: "Rewrite Selection", action: .rewrite, context: context, snapshot: s, useTools: true,
+                                     prose: true, inlineSelection: selected, inlineSelectionNote: clipped ? "The selection was truncated" : nil)
+        return (try await OwlChatRunner.run(request, engine: Writer(said)) { _ in }, s)
+    }
+
+    /// astra-884, cedric-use-11: the model wrote the rewrite as a block instead of calling the tool.
+    @Test func aRewriteWrittenAsABlockGetsACardForExactlyTheSelection() async throws {
+        let (outcome, s) = try await rewrite("the words that were selected", saying: "Shorter:\n\n```\nthe selected words\n```\n")
+        let p = try #require(outcome.proposal)
+        #expect(p.range == s.selection && p.original == "the words that were selected" && p.replacement == "the selected words")
+        #expect(p.state(text: s.text as NSString, generation: s.generation) == .ready(s.selection))
+        #expect(!outcome.answer.contains(OwlChatOutcome.noEditNote))
+    }
+
+    /// Part of the selection was sent: its block is no rewrite of all of it.
+    @Test func aClippedSelectionGetsNoCardFromABlock() async throws {
+        let (outcome, _) = try await rewrite("the words that were selected", saying: "```\nthe selected words\n```", clipped: true)
+        #expect(outcome.proposals.isEmpty)
+        #expect(outcome.answer.hasSuffix(OwlChatOutcome.noEditNote))
+    }
+
+    @Test func aRewriteWithoutAnEditSaysSo() async throws {
+        for said in ["It already reads well.", "", "<think>hm</think>"] {
+            let (outcome, _) = try await rewrite("the words that were selected", saying: said)
+            #expect(outcome.proposals.isEmpty)
+            #expect(outcome.answer.hasSuffix(OwlChatOutcome.noEditNote), "\(said) -> \(outcome.answer)")
+        }
+    }
+
+    /// A server gets a placeholder in a token's place. A block that repeats it would write "[secret-1]" over the
+    /// token, so it gets no card, from Rewrite Selection or from the Rewrite button; propose_edit refuses it too.
+    @Test func aBlockNeverPutsAPlaceholderOverAToken() async throws {
+        let token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        let selected = "use the token " + token + " to log in"
+        let block = "```\nlog in with [secret-1]\n```"
+        let (inline, s) = try await rewrite(selected, saying: block)
+        #expect(inline.proposals.isEmpty)
+        #expect(inline.answer.contains(OwlChatOutcome.noEditNote))
+        let context = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let button = OwlChatRequest(question: "Rewrite", action: .rewrite, context: context, snapshot: s, useTools: true, prose: true)
+        #expect(try await OwlChatRunner.run(button, engine: Writer(block)) { _ in }.proposals.isEmpty)
+        // One that keeps the token is fine.
+        let kept = try await OwlChatRunner.run(button, engine: Writer("```\nlog in with \(token)\n```")) { _ in }
+        #expect(kept.proposals.count == 1)
+    }
 }
