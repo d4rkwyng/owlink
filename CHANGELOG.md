@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Added
+- **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
+
 ### Fixed
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
 - **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.

@@ -4,9 +4,15 @@ import CedricCore
 /// Cedric › Check Document… (astra-794, astra-657): every offline finding
 /// OwlChecks has for this document, sorted by line, with Show Me, Fix it
 /// and Fix All Safe. No AI, and nothing is sent anywhere. Works with
-/// Cedric's AI off.
+/// Cedric's AI off. Cedric › Check for Private Info… is the same panel
+/// with what `PrivateInfo` finds, and Hide for Fix it.
 @MainActor
 final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    enum Kind { case problems, privateInfo }
+    let kind: Kind
+    /// The private info check under way; nil when the list is up to date.
+    private(set) var checking: Task<Void, Never>?
+    private var privateReport: PrivateInfo.Report?
     private weak var tab: EditorWindowController?
     let panel: CheckDocumentPanel
     private let summary = NSTextField(labelWithString: "")
@@ -20,8 +26,9 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     private(set) var doneButton: NSButton!
     var onClose: (() -> Void)?
 
-    init(tab: EditorWindowController) {
+    init(tab: EditorWindowController, kind: Kind = .problems) {
         self.tab = tab
+        self.kind = kind
         panel = CheckDocumentPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
                                    styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         super.init()
@@ -29,13 +36,14 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func buildPanel() {
-        panel.title = String(localized: "Check Document")
+        panel.title = kind == .problems ? String(localized: "Check Document") : String(localized: "Check for Private Info")
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 460, height: 260)
         panel.onKey = { [weak self] e in self?.handleKey(e) ?? false }
         panel.onClose = { [weak self] in
+            self?.checking?.cancel()
             let c = self?.onClose
             self?.onClose = nil
             c?()
@@ -74,8 +82,8 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
             return b
         }
         showButton = button(String(localized: "Show Me"), #selector(showMe(_:)))
-        fixButton = button(String(localized: "Fix it"), #selector(fixIt(_:)))
-        fixAllButton = button(String(localized: "Fix All Safe"), #selector(fixAllSafe(_:)))
+        fixButton = button(kind == .problems ? String(localized: "Fix it") : String(localized: "Hide"), #selector(fixIt(_:)))
+        fixAllButton = button(kind == .problems ? String(localized: "Fix All Safe") : String(localized: "Hide All"), #selector(fixAllSafe(_:)))
         againButton = button(String(localized: "Check Again"), #selector(checkAgain(_:)))
         doneButton = button(String(localized: "Done"), #selector(done(_:)))
         doneButton.keyEquivalent = "\u{1b}"
@@ -84,7 +92,9 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
         buttons.spacing = 8
         buttons.translatesAutoresizingMaskIntoConstraints = false
 
-        let hint = NSTextField(labelWithString: String(localized: "Return: Show Me    Command-Return: Fix it    Esc: Done"))
+        let hint = NSTextField(labelWithString: kind == .problems
+            ? String(localized: "Return: Show Me    Command-Return: Fix it    Esc: Done")
+            : String(localized: "Return: Show Me    Command-Return: Hide    Esc: Done"))
         hint.font = .systemFont(ofSize: 10)
         hint.textColor = .tertiaryLabelColor
 
@@ -124,6 +134,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
 
     func refresh() {
         guard let tab else { return }
+        if kind == .privateInfo { refreshPrivateInfo(tab); return }
         let tv = tab.textView
         let snap = OwlDocumentSnapshot(text: tv.string, generation: tab.doc.changeCount, selection: tv.selectedRange(),
                                        visible: tv.visibleCharacterRange, fileName: tab.doc.fileURL?.lastPathComponent,
@@ -131,7 +142,29 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
                                        facts: tab.owlFacts(wholeDocument: true), grammar: tab.grammar.issues)
         let r = OwlChecks.run(snap)
         report = r
-        findings = r.findings
+        show(r.findings)
+    }
+
+    /// Off the main thread: the whole document is looked at, which takes a moment in a long one.
+    private func refreshPrivateInfo(_ tab: EditorWindowController) {
+        checking?.cancel()
+        let text = tab.textView.string, language = tab.doc.language
+        checking = Task { [weak self] in
+            let work = Task.detached(priority: .userInitiated) {
+                PrivateInfo.check(text, language: language, cancelled: { Task.isCancelled })
+            }
+            let r = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard let self, let r, !Task.isCancelled else { return }
+            self.checking = nil
+            self.privateReport = r
+            self.show(r.findings)
+        }
+        updateSummary()
+        updateButtons()
+    }
+
+    private func show(_ list: [OwlChecks.Finding]) {
+        findings = list
         table.reloadData()
         if !findings.isEmpty {
             let row = min(max(table.selectedRow, 0), findings.count - 1)
@@ -142,6 +175,11 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func updateSummary() {
+        if kind == .privateInfo {
+            summary.stringValue = checking != nil ? String(localized: "Checking…") : privateReport?.summary ?? ""
+            summary.toolTip = summary.stringValue
+            return
+        }
         guard let report else { return }
         let n = findings.count
         var text: String
@@ -167,12 +205,12 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     private func updateButtons() {
-        let editable = tab?.textView.isEditable == true
+        let editable = tab?.textView.isEditable == true && checking == nil
         showButton.isEnabled = selected?.range != nil
         fixButton.isEnabled = editable && (selected?.canFix == true)
         let safe = findings.filter(\.safeForAll).count
         fixAllButton.isEnabled = editable && safe > 0
-        fixAllButton.title = safe > 0 ? String(localized: "Fix All Safe (\(safe))") : String(localized: "Fix All Safe")
+        fixAllButton.title = kind == .privateInfo ? (safe > 0 ? String(localized: "Hide All (\(safe))") : String(localized: "Hide All")) : safe > 0 ? String(localized: "Fix All Safe (\(safe))") : String(localized: "Fix All Safe")
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) { updateButtons() }
@@ -202,7 +240,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
         guard let f = selected, let range = f.range, let tab else { NSSound.beep(); return }
         let tv = tab.textView
         let ns = tv.string as NSString
-        guard NSMaxRange(range) <= ns.length else { NSSound.beep(); refresh(); return }
+        guard NSMaxRange(range) <= ns.length, kind == .problems || OwlChecks.stillMatches(f, in: ns) else { NSSound.beep(); refresh(); return }
         tv.setSelectedRange(range)
         tv.scrollRangeToVisible(range)
         tv.window?.makeKeyAndOrderFront(nil)
@@ -210,7 +248,7 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     @objc func fixIt(_ sender: Any?) {
-        guard let f = selected, let tab, tab.textView.isEditable else { NSSound.beep(); return }
+        guard let f = selected, let tab, tab.textView.isEditable, checking == nil else { NSSound.beep(); return }
         if f.removesBOM {
             guard tab.doc.encoding == .utf8BOM else { refresh(); return }
             tab.convertEncoding(to: .utf8)
@@ -221,20 +259,20 @@ final class CheckDocumentController: NSObject, NSTableViewDataSource, NSTableVie
         let ns = tab.textView.string as NSString
         guard OwlChecks.stillMatches(f, in: ns) else { NSSound.beep(); refresh(); return }
         let edit = OwlEdit.minimal(in: ns, range: range, replacement: replacement)
-        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: String(localized: "Fix it")) else { return }
+        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: kind == .problems ? String(localized: "Fix it") : String(localized: "Hide Private Info")) else { return }
         tab.textView.breakUndoCoalescing()
         refresh()
         panel.makeKeyAndOrderFront(nil)
     }
 
     @objc func fixAllSafe(_ sender: Any?) {
-        guard let tab, tab.textView.isEditable else { NSSound.beep(); return }
+        guard let tab, tab.textView.isEditable, checking == nil else { NSSound.beep(); return }
         let ns = tab.textView.string as NSString
         let fixes = OwlChecks.planSafeFixes(findings, in: ns)
         let removeBOM = findings.contains(where: { $0.removesBOM }) && tab.doc.encoding == .utf8BOM
         guard !fixes.isEmpty || removeBOM else { NSSound.beep(); return }
         if !fixes.isEmpty {
-            guard tab.applyFixes(fixes.map { ($0.range, $0.replacement) }, actionName: String(localized: "Fix All Safe")) else { return }
+            guard tab.applyFixes(fixes.map { ($0.range, $0.replacement) }, actionName: kind == .problems ? String(localized: "Fix All Safe") : String(localized: "Hide Private Info")) else { return }
             tab.textView.breakUndoCoalescing()
         }
         if removeBOM { tab.convertEncoding(to: .utf8) }
@@ -278,6 +316,21 @@ extension EditorWindowController {
         checkDocumentPanel = c
         c.onClose = { [weak self, weak c] in
             if let self, self.checkDocumentPanel === c { self.checkDocumentPanel = nil }
+        }
+        c.start()
+    }
+
+    /// Cedric › Check for Private Info…: the same way.
+    func showPrivateInfo() {
+        if let existing = privateInfoPanel, existing.panel.isVisible {
+            existing.refresh()
+            existing.panel.makeKeyAndOrderFront(nil)
+            return
+        }
+        let c = CheckDocumentController(tab: self, kind: .privateInfo)
+        privateInfoPanel = c
+        c.onClose = { [weak self, weak c] in
+            if let self, self.privateInfoPanel === c { self.privateInfoPanel = nil }
         }
         c.start()
     }

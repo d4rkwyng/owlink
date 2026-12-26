@@ -1390,7 +1390,7 @@ changes" off, git never runs.
 
 Everything Cedric does is in the **Cedric** menu (between Format and
 Window): Ask Cedric… (⌥⌘/), Check Grammar with Cedric, Check Script for
-Risks…, Check Document…, Explain Selection (⌥⌘E), Rewrite Selection (⌥⇧⌘E),
+Risks…, Check Document…, Check for Private Info…, Explain Selection (⌥⌘E), Rewrite Selection (⌥⇧⌘E),
 Show Cedric / Hide Cedric, Cedric’s Hints (Rules, or Rules + AI), the hint
 commands below and Cedric AI Settings…. "Cedric" is always the assistant; "Owlink" is
 the app.
@@ -1459,6 +1459,22 @@ AI off or on (in a very long file, only the part around what's on screen).
 **Show Me** jumps to a finding, **Fix it** fixes one, and **Fix All Safe**
 makes the safe text fixes as one undo step. Removing a byte-order mark isn't
 part of that undo.
+
+**Cedric › Check for Private Info…** lists personal details and secrets, by
+line: email addresses, phone numbers, street addresses, card numbers, bank
+account numbers (IBAN), Social Security numbers, and the passwords, tokens
+and keys described under *Secrets* below. It looks at the whole document (the first
+two million characters of a longer one, and it says so), offline and with no
+AI. **Show Me** jumps to a finding. **Hide** puts a placeholder such as
+`[email]` in its place, and **Hide All** does that for everything except
+possible names, as one undo step. The file on disk changes when you save.
+On iPhone and iPad it is in ••• › More; tap a finding to see it.
+
+Cedric can miss things, so an empty list doesn't mean a file has nothing
+private in it. Names are the hardest: he looks for them only in writing and
+tables, not in code, misses some (many in a table), and takes other words for
+names, so they are listed as "Possible name". He doesn't know that a diagnosis or a salary is
+private.
 
 Optional AI hints (Settings › Cedric, also Cedric › Cedric AI
 Settings…; off by default) use a local model only. Each choice there
