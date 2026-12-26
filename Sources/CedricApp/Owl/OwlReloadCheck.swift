@@ -65,10 +65,13 @@ enum OwlReloadCheck {
             window.makeFirstResponder(tab.textView)
             tab.textView.undoManager?.undo()
             check(tab.text == original, "one undo gives back the old text")
-            check(tab.doc.isDirty, "and the tab is unsaved after that undo")
-            check(!(tab.textView.undoManager?.canUndo ?? true), "the reload was a single undo step")
-            chat.discardProposal(nil)
-            inFlight(tab, chat, out: out)
+            // macOS 27 reports an undo's change a run-loop turn later.
+            after(0.1) {
+                check(tab.doc.isDirty, "and the tab is unsaved after that undo")
+                check(!(tab.textView.undoManager?.canUndo ?? true), "the reload was a single undo step")
+                chat.discardProposal(nil)
+                inFlight(tab, chat, out: out)
+            }
         }
     }
 
