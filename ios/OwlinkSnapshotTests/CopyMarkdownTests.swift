@@ -7,6 +7,7 @@ import CedricCore
 private final class TestCopyPasteboard: CopyPasteboard {
     private(set) var changeCount = 0
     private(set) var item: [String: Any] = [:]
+    func clear() { item = [:] }
     func write(_ item: [String: Any]) {
         self.item = item
         changeCount += 1
@@ -57,6 +58,18 @@ final class CopyMarkdownTests: XCTestCase {
         XCTAssertTrue(attributed.string.hasPrefix("Before bold after") || attributed.string.contains("\nBefore bold after"))
         XCTAssertTrue(rendered.contains("<strong>bold</strong>"))
         XCTAssertEqual(pasteboard.item[UTType.utf8PlainText.identifier] as? String, attributed.string)
+
+        // The menu bar's own actions, each on the selection (astra-265).
+        for (action, rich) in [(#selector(EditorViewController.copyAsHTML), false), (#selector(EditorViewController.copyAsRichText), true)] {
+            pasteboard.clear()
+            editor.textView.selectedRange = range
+            _ = editor.perform(action)
+            for _ in 0..<200 where pasteboard.item.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+            let text = try XCTUnwrap(pasteboard.item[UTType.utf8PlainText.identifier] as? String)
+            XCTAssertEqual(text.contains("<strong>bold</strong>"), !rich, "\(action)")
+            XCTAssertEqual(pasteboard.item[UTType.html.identifier] != nil, rich, "\(action)")
+            XCTAssertFalse(text.contains("Before"), "\(action) copies the selection only")
+        }
     }
 
     func testStaleCopyDoesNotOverwriteNewPasteboardContents() async {

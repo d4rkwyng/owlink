@@ -204,12 +204,13 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertFalse(writer.isWaiting)
 
         text = "two"
-        clock += 1
+        clock += 2.8
         writer.textChanged()
         XCTAssertEqual(written.count, 1, "the second edit waits")
         XCTAssertTrue(writer.isWaiting)
-        // Its timer fires (going to the background writes the same way).
-        writer.writeNow()
+        // Its own timer writes it, with no other call (astra-109).
+        let deadline = Date().addingTimeInterval(10)
+        while written.count < 2, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         XCTAssertEqual(written.map(\.text), ["one", "two"])
         XCTAssertFalse(writer.isWaiting)
     }

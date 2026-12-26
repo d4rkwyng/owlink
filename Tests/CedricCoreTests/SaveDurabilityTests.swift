@@ -66,4 +66,25 @@ import Testing
         #expect(try String(contentsOf: doc, encoding: .utf8) == "new\n")
         #expect(try names(dir) == ["doc.txt"])
     }
+
+    /// Filled on the test's own thread: the save is synchronous.
+    private final class Seen: @unchecked Sendable { var lines: [String] = [] }
+
+    /// astra-245: the flushes themselves, not only what a failed one does: the new file before the rename, the
+    /// folder after it.
+    @Test func aSaveFlushesTheNewFileThenTheFolder() throws {
+        let dir = try folder()
+        defer { try? fm.removeItem(at: dir) }
+        let doc = dir.appendingPathComponent("doc.txt")
+        try Data("old\n".utf8).write(to: doc)
+        let seen = Seen()
+        let probe = PrivateDirectory.FlushProbe { fd in
+            var st = stat()
+            let folder = fstat(fd, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR
+            let now = (try? String(contentsOf: doc, encoding: .utf8)) ?? "none"
+            seen.lines.append("\(folder ? "folder" : "file \(st.st_size)") while doc is \(now)")
+        }
+        try PrivateDirectory.$flushed.withValue(probe) { try DocumentWrite.write(Data("newer\n".utf8), to: doc) }
+        #expect(seen.lines == ["file 6 while doc is old\n", "folder while doc is newer\n"])
+    }
 }

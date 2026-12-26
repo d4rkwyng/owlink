@@ -126,6 +126,10 @@ enum OwlRulesCheck {
                         check(false, "the doubled word is still there"); OwlCheck.finish(out); return
                     }
                     tab.owl?.present(fresh, context: ctx2)
+                    // An event through the app's loop closes the typing's undo group, as a user's next key or click
+                    // does; without it one ⌘Z took back the typed lines too.
+                    if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                  context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(e, atStart: false) }
                     OwlCheck.after(0.4) {
                         guard let b3 = tab.owl?.bubble, let fix = button(b3, String(localized: "Fix it")) else { check(false, "Fix it (control)"); OwlCheck.finish(out); return }
                         click(fix)
@@ -145,15 +149,17 @@ enum OwlRulesCheck {
         waitFor(RulesHintProvider.conflictID, in: tab) { bubble in
             guard let bubble, let show = button(bubble, String(localized: "Show Me")) else { OwlCheck.finish(out); return }
             check(button(bubble, String(localized: "Fix it")) == nil, "a warning offers Show Me, no fix")
-            // A small window: the bubble stays off the line it is about.
+            // A small window, with just enough room: the bubble stays off the line it is about.
             let size = window.frame.size
-            window.setContentSize(NSSize(width: 360, height: 285))
+            window.setContentSize(NSSize(width: 360, height: 325))
             tab.textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
             window.contentView?.layoutSubtreeIfNeeded()
-            tab.owl?.layoutViews()
+            // The hinted line is found once the text is laid out at the new size, a moment after the resize. (At 285 pt
+            // high there was no room on either side of the line, and the bubble rightly stayed.)
+            OwlCheck.after(0.3) {
             let hinted = tab.owl?.hintedRect()
             check(hinted != nil && tab.owl?.bubble.map { !$0.frame.intersects(hinted!) } == true,
-                  "in a 360×285 window the bubble doesn’t cover the hinted line (bubble \(String(describing: tab.owl?.bubble?.frame)), line \(String(describing: hinted)))")
+                  "in a 360×325 window the bubble doesn’t cover the hinted line (bubble \(String(describing: tab.owl?.bubble?.frame)), line \(String(describing: hinted)))")
             OwlCheck.snapshot(window, "\(out)/rules-3-small.png") {
             window.setContentSize(size)
             window.contentView?.layoutSubtreeIfNeeded()
@@ -164,6 +170,7 @@ enum OwlRulesCheck {
                 check((tab.text as NSString).substring(with: sel) == "<<<<<<< ours", "Show Me selected the <<<<<<< line")
                 check(tab.owl?.bubble == nil, "bubble closed")
                 OwlCheck.finish(out)
+            }
             }
             }
         }

@@ -583,9 +583,15 @@ final class EditorSnapshotTests: XCTestCase {
         editor.openHint()
         XCTAssertFalse(editor.hintBar.isHidden)
         try snapshot(w, "test-owl-hint")
+        // Only the spaces at the line ends go, and one undo brings back the exact text (astra-244).
+        let before = try XCTUnwrap(editor.textView.text)
+        let expected = before.replacingOccurrences(of: "[ \\t]+(?=\n|$)", with: "", options: .regularExpression)
+        XCTAssertNotEqual(before, expected)
         editor.applyFix()
-        XCTAssertFalse(editor.textView.text.contains("struct Owl {   "))
+        XCTAssertEqual(editor.textView.text, expected)
         XCTAssertTrue(editor.textView.undoManager?.canUndo ?? false, "the fix should be undoable")
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, before)
         await withCheckedContinuation { c in doc.close { _ in c.resume() } }
     }
 

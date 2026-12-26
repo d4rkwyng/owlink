@@ -196,9 +196,14 @@ public enum PrivateDirectory {
         if code != 0 { throw failure(code) }
     }
 
+    /// Tests: told of each flush as it starts.
+    struct FlushProbe: Sendable { let note: @Sendable (Int32) -> Void }
+    @TaskLocal static var flushed: FlushProbe?
+
     /// F_FULLFSYNC (through the drive's own cache), else fsync on file
     /// systems that don't support it; 0 or the error.
     static func flush(_ fd: Int32) -> Int32 {
+        flushed?.note(fd)
         while true {
             if fcntl(fd, F_FULLFSYNC) == 0 { return 0 }
             let e = errno
