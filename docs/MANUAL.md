@@ -840,7 +840,9 @@ Grammar…** (step through them in a small panel: Change, Skip, Done, "2
 of 5"), **Not in This File** and **Don't show again**; never while you
 type (he waits for his usual 3-second pause), and at most one grammar
 bubble every 10 minutes unless you click the owl and choose **Grammar
-Hint**. Never in large mode or in files over 1 MB. Meeting notes with
+Hint**. **Not in This File** lasts as long as the tab, also after you quit
+and reopen Owlink or bring the tab back with Reopen Closed Tab. To get
+hints for the file again, close its tab and open the file afresh. Never in large mode or in files over 1 MB. Meeting notes with
 "Date:" and "Status:" lines stay Plain Text instead of being taken for
 YAML. The checker
 catches only what macOS's catches ("a elephant", doubled words, some

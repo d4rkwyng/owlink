@@ -173,7 +173,13 @@ extension DevChecks {
             // The same sentence in code and data: no underline, no hint.
             sync {
                 EditorGrammar.policy = GrammarPopupPolicy(minInterval: 0, typingPause: 0)
+                let id = tab.doc.id, path = tab.doc.fileURL?.path
                 tab.window?.close()
+                app.reopenClosedTab(nil)
+                let back = app.tabs.first { $0.doc.fileURL?.path == path }
+                expect(back?.doc.id == id && back?.grammar.hintsOffHere == true
+                       && !OwlHub.shared.coordinator.automaticSend.allowed(for: id), "Reopen Closed Tab keeps Not in This File")
+                back?.window?.close()
                 let lines = (0..<6).map { "2026-11-18 10:42:0\($0) INFO worker \($0): \(sentence)" }.joined(separator: "\n")
                 negatives = [
                     app.open(write("Note.swift", "// \(sentence)\nlet x = 1 // \(sentence)\n"))!,

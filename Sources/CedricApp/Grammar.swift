@@ -114,7 +114,8 @@ final class EditorGrammar {
     private(set) var lastSawProse: Bool?
     /// Passes run (checks).
     private(set) var passes = 0
-    /// Not in This File: no grammar bubbles for this tab (the underlines stay).
+    /// Not in This File: no grammar bubbles for this tab (the underlines stay). Kept in the session
+    /// (`SessionTab.hintsOff`), so also after a relaunch or Reopen Closed Tab.
     var hintsOffHere = false {
         didSet { if let id = tab?.doc.id { OwlHub.shared.coordinator.automaticSend.setHintsOff(id, hintsOffHere) } }
     }

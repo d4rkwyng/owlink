@@ -104,6 +104,8 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// The stats popover's word goal for an untitled tab (a file's goal is
     /// in `Session.wordGoals`, by path). Never written into the text.
     public var wordGoal: Int?
+    /// "Not in This File" on a grammar hint: no automatic sends for this tab. Only `true` is stored.
+    public var hintsOff: Bool?
 
     /// When it was closed (closed tabs only; nil in 0.2.0 sessions).
     public var closed: Date?
@@ -224,6 +226,8 @@ extension SessionTab {
         binaryPlist = optional(.binaryPlist)
         writing = optional(.writing)
         wordGoal = optional(.wordGoal)
+        // There but unreadable: still off, never a send the user had stopped.
+        hintsOff = viewer(.hintsOff, true)
         closed = optional(.closed)
         pdf = viewer(.pdf, PDFTabState())
         image = viewer(.image, ImageTabState())
