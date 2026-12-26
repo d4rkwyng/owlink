@@ -12,12 +12,14 @@ extension DevChecks {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMM"
         let month = f.string(from: Date())
+        // The camp lasts to the month's end, so there is something to open at on any day.
+        let nextMonth = f.string(from: Calendar.current.dateInterval(of: .month, for: Date())!.end)
         var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Field Trips\r\n"
         for m in 1...12 {
             ics += "BEGIN:VEVENT\r\nUID:old\(m)\r\nDTSTART:2024\(m < 10 ? "0" : "")\(m)05T090000\r\nSUMMARY:Old trip \(m)\r\nEND:VEVENT\r\n"
         }
         ics += "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:\(month)03T093000\r\nDURATION:PT45M\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Owl count\r\nLOCATION:North barn\r\nDESCRIPTION:Bring a lamp.\\nMap: https://example.com/barn\r\nEND:VEVENT\r\n"
-        ics += "BEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:\(month)10\r\nDTEND;VALUE=DATE:\(month)13\r\nSUMMARY:Camp <b>bold</b>\r\nEND:VEVENT\r\n"
+        ics += "BEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:\(month)10\r\nDTEND;VALUE=DATE:\(nextMonth)01\r\nSUMMARY:Camp <b>bold</b>\r\nEND:VEVENT\r\n"
         ics += "END:VCALENDAR\r\n"
         let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Barn;Olive;;;\r\nFN:Olive Barn\r\nORG:Night Watch\r\nTITLE:Lead counter\r\nTEL;TYPE=CELL:+1 555 0100\r\nEMAIL:olive@example.com\r\nADR;TYPE=HOME:;;1 Oak Lane;Denver;CO;80202;USA\r\nBDAY:1990-04-02\r\nNOTE:Works nights.\r\nPHOTO;VALUE=URI:https://example.com/olive.png\r\nEND:VCARD\r\n"
             + "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Sam Field\r\nTEL:+1 555 0101\r\nEND:VCARD\r\n"
