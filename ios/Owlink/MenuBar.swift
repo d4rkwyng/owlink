@@ -504,6 +504,8 @@ enum MenuBar {
                                  input: "h", modifierFlags: [.command, .alternate])
         let checkScript = UICommand(title: String(localized: "Check Script for Risks…"),
                                     action: #selector(EditorViewController.checkScriptForRisks))
+        let privateInfo = UICommand(title: String(localized: "Check for Private Info…"),
+                                    action: #selector(EditorViewController.checkPrivateInfo))
         let explain = UIKeyCommand(title: String(localized: "Explain Selection"), action: #selector(EditorViewController.explainSelection),
                                    input: "e", modifierFlags: [.command, .alternate])
         let rewrite = UIKeyCommand(title: String(localized: "Rewrite Selection"), action: #selector(EditorViewController.rewriteSelection),
@@ -519,11 +521,11 @@ enum MenuBar {
         // the Cedric menu. Settings… is in the menu bar once either way.
         settings.wantsPriorityOverSystemBehavior = true
         if hasAppSettings {
-            out.append(Insertion(menu: UIMenu(title: "Cedric", children: [ask, explain, rewrite, check, checkScript]), place: .after(.view)))
+            out.append(Insertion(menu: UIMenu(title: "Cedric", children: [ask, explain, rewrite, check, checkScript, privateInfo]), place: .after(.view)))
             out.append(Insertion(menu: UIMenu(title: "", identifier: settingsMenuIdentifier, options: .displayInline, children: [settings]),
                                  place: .replacing(.preferences)))
         } else {
-            out.append(Insertion(menu: UIMenu(title: "Cedric", children: [ask, explain, rewrite, check, checkScript, settings]), place: .after(.view)))
+            out.append(Insertion(menu: UIMenu(title: "Cedric", children: [ask, explain, rewrite, check, checkScript, privateInfo, settings]), place: .after(.view)))
         }
 
         // Help, as the Mac's: Owlink Help (⌘?), Keyboard Shortcuts | Owlink

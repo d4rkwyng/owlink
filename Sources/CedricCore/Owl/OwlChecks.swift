@@ -55,6 +55,8 @@ public enum OwlChecks {
         public var safeForAll: Bool {
             guard canFix else { return false }
             if rule == "grammar" { return false }
+            // A possible name is often a wrong guess.
+            if id == PrivateInfo.Kind.name.id { return false }
             if id == RulesHintProvider.jsonID || id == RulesHintProvider.todoListID { return false }
             return true
         }
@@ -201,7 +203,9 @@ public enum OwlChecks {
             guard let range = f.range, let replacement = f.replacement, let expected = f.expected else { continue }
             guard range.location >= 0, NSMaxRange(range) <= text.length else { continue }
             guard text.substring(with: range) == expected else { continue }
-            if chosen.contains(where: { overlaps($0.range, range) }) { continue }
+            // In order and apart, so only the last can reach this one (two at one place, when one of them is empty).
+            // Asking all of them took most of a minute for 40,000.
+            if chosen.suffix(2).contains(where: { overlaps($0.range, range) }) { continue }
             chosen.append(PlannedFix(range: range, replacement: replacement))
         }
         return chosen

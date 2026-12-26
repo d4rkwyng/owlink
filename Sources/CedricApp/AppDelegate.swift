@@ -1881,6 +1881,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let tab = currentTab else { NSSound.beep(); return }
         tab.showCheckDocument()
     }
+    @objc func privateInfoMenu(_ sender: Any?) {
+        guard let tab = currentTab else { NSSound.beep(); return }
+        tab.showPrivateInfo()
+    }
     @objc func resetDismissedHints(_ sender: Any?) {
         OwlHub.shared.coordinator.resetNeverShown()
         NotificationCenter.default.post(name: .cedricOwlSettingsChanged, object: nil)
@@ -1955,7 +1959,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let effective = ai ? s.owlHintSource : .rules
             item.state = (item.representedObject as? String) == effective.rawValue ? .on : .off
             return s.showOwl && (item.representedObject as? String == OwlHintSource.rules.rawValue || ai)
-        case #selector(checkDocumentMenu(_:)): return tab != nil
+        case #selector(checkDocumentMenu(_:)), #selector(privateInfoMenu(_:)): return tab != nil
         case #selector(resetDismissedHints(_:)):
             return !OwlHub.shared.coordinator.never.isEmpty
         case #selector(toggleOutlineMenu(_:)):

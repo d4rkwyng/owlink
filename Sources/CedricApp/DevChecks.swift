@@ -276,6 +276,7 @@ enum DevChecks {
         case "contextbar": contextBarCheck(app)
         case "layouthang": layoutHangCheck(app)
         case "homeend": homeEndCheck(app)
+        case "privateinfo": privateInfoCheck(app)
         case "terminalhere": terminalHereCheck(app)
         case "writing": writingCheck(app)
         case "readable": readableWidthCheck(app)
