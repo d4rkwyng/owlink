@@ -19,6 +19,10 @@ Merged since the last release; ships in the next update.
 - **Export as PDF (Mac):** If another app writes a file with the same name while the PDF is being made, Owlink keeps that file and says so instead of replacing it.
 - **Cedric:** Before he says something isn't in the document, he now also finds lines that use the plural ("dog", "dogs"), and he no longer looks for words such as "sentence" or "quote" from your question.
 - **Folding (Mac):** Fold All no longer slows down sharply in a file with thousands of places to fold.
+- **Split Editor (Mac):** A narrow pane in a wide window keeps its size after you quit and reopen Owlink.
+- **Pasting a link:** Pasting a web address over selected text in a note's front matter replaces the text. Before, it put a Markdown link there.
+- **Find TODOs:** A TODO at the start of a line is found in files with old Mac or Unicode line breaks too.
+- **XML:** A file whose entities refer to each other in a loop gets a message that says so.
 
 ## [0.7.8] - 2026-12-26
 
