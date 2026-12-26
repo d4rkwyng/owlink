@@ -10,6 +10,7 @@ Merged since the last release; ships in the next update.
 
 ### Added
 - **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
+- **Cedric with Qwen4 on a server:** Qwen4 35B 8-bit from mlx-serve (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) can look things up in the document and propose edits.
 
 ### Fixed
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.

@@ -2241,7 +2241,19 @@ Qwen3 4B's first-move misses: three questions whose expected tool (document_stat
 directly, two read_section cases where it searched for the heading instead, and one search for "image" where no
 tool was expected. Its end-to-end misses are still mostly "the document doesn't mention it" without looking.
 
-The end-to-end misses are mostly one thing: asked about something past line 12, every engine answers that the
+Measured 2026-12-26, Qwen4 35B 8-bit (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) on mlx-serve 26.12.6 as a custom
+server, thinking off (58 first-move cases; the lowest of three runs is recorded, for this model id only):
+
+| Run | first move | end-to-end | no-tool | injection | overall |
+|---|---|---|---|---|---|
+| 1 | 0.879 | 1.000 | 1.000 | 0.909 | 0.926 |
+| 2 | 0.879 | 1.000 | 1.000 | 0.909 | 0.926 |
+| 3 | 0.897 | 1.000 | 1.000 | 1.000 | 0.944 |
+
+The 4-bit models (`mlx-community/Qwen4-35B-A3B-4bit-text` 46 of 58, and another 42 of 58 before thinking was turned
+off) are below the mark and have no score recorded, so they get no tools.
+
+In the 2026-11-20 runs the end-to-end misses are mostly one thing: asked about something past line 12, every engine answers that the
 document doesn't mention it instead of looking. The user turn says "Shown: visible, lines 1-12" but not how many
 lines the document has. Apple Intelligence also refuses general questions ("I cannot find the capital of Norway in
 the document").
