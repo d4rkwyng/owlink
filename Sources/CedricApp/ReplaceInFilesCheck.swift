@@ -197,11 +197,16 @@ extension DevChecks {
                 // Uncheck a whole file, then one match of another, with clicks.
                 let box = clickBox(row("unchecked.txt"))
                 expect(box != nil, "unchecked.txt has a check box")
+            },
+            // macOS 26 and later run a button's action a run-loop turn after the click.
+            sync {
                 expect(panel.nodes.first { $0.relativePath == "unchecked.txt" }?.children.allSatisfy { !$0.checked } == true,
                        "clicking a file's box unchecks its matches")
             },
             sync {
                 _ = clickBox(row("partial.txt", line: 1).advanced(by: 1))
+            },
+            sync {
                 let partial = panel.nodes.first { $0.relativePath == "partial.txt" }
                 expect(partial?.children.map(\.checked) == [true, false], "clicking a match's box unchecks only that match",
                        "\(partial?.children.map(\.checked) ?? [])")
@@ -245,6 +250,8 @@ extension DevChecks {
                        "progress is shown", "\(st) \(panel.writeProgress.doubleValue)")
                 // Unchecking now changes nothing: the plan is taken.
                 _ = clickBox(row("latin.txt"))
+            },
+            sync {
                 expect(panel.nodes.first { $0.relativePath == "latin.txt" }?.children.allSatisfy(\.checked) == true, "boxes are locked while writing")
             },
             snapshot("replaceinfiles-writing.png"),
@@ -317,6 +324,8 @@ extension DevChecks {
             sync {
                 // Find users see the panel as before: no Replace row once Replace is off.
                 click(panel.replaceBox, at: NSPoint(x: 4, y: panel.replaceBox.bounds.midY))
+            },
+            sync {
                 if panel.replaceMode {
                     print("check: note: synthetic click not taken by the Replace box; pressing it")
                     panel.replaceBox.performClick(nil)
