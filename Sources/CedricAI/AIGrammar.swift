@@ -60,8 +60,7 @@ public enum AIGrammar {
     /// words are in; detail range relative to it).
     public static func parse(_ raw: String, text: NSString) -> [GrammarResult] {
         let trimmed = OwlChatRunner.stripThinking(raw)
-        guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end,
-              case .array(let list)? = OwlJSON.parse(String(trimmed[start...end]))?["issues"] else { return [] }
+        guard let list = issueList(trimmed) else { return [] }
         var out: [GrammarResult] = []
         var used: [NSRange] = []
         let byFind = Dictionary(grouping: list) { $0["find"]?.string ?? "" }
@@ -95,6 +94,15 @@ public enum AIGrammar {
                 corrections: [rep])]))
         }
         return out
+    }
+
+    /// `{"issues": [ … ]}`, or the list alone (Qwen4 with thinking off), with anything around it (a code fence).
+    private static func issueList(_ s: String) -> [OwlJSON]? {
+        guard let start = s.firstIndex(where: { $0 == "{" || $0 == "[" }),
+              let end = s.lastIndex(of: s[start] == "{" ? "}" : "]"), start < end,
+              let json = OwlJSON.parse(String(s[start...end])) else { return nil }
+        if case .array(let list)? = s[start] == "{" ? json["issues"] : json { return list }
+        return nil
     }
 
     /// A small, real change: one line, a few words, not just case or spacing.

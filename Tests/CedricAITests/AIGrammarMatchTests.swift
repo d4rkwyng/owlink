@@ -46,4 +46,21 @@ import CedricCore
         let issues = GrammarMap.issues(AIGrammar.parse(raw, text: text), text: text)
         #expect(issues.map(\.range.location) == [13, 21])
     }
+
+    /// Qwen4 with thinking off leaves out the {"issues": …} around the list, and fences it.
+    @Test func aBareListOfIssuesIsRead() {
+        let text = "Last week the builders finished they're part of the the roof. The gutter is longer then the old one." as NSString
+        let list = """
+        [
+          {"find":"they're part","replacement":"their part","why":"The possessive 'their' is needed."},
+          {"find":"the the roof","replacement":"the roof","why":"'the' is doubled."},
+          {"find":"longer then","replacement":"longer than","why":"'Than' is for comparisons."}
+        ]
+        """
+        for raw in [list, "```json\n\(list)\n```", "{\"issues\":\(list)}"] {
+            #expect(AIGrammar.parse(raw, text: text).flatMap(\.details).flatMap { $0.corrections } == ["their part", "the roof", "longer than"], "\(raw)")
+        }
+        #expect(AIGrammar.parse("[]", text: text).isEmpty)
+        #expect(AIGrammar.parse("I found [nothing] to fix.", text: text).isEmpty)
+    }
 }
