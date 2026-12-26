@@ -1299,6 +1299,18 @@ extension DevChecks {
                     next()
                 }
             },
+            // A file another program puts there while the pages are made is not replaced; the next export replaces it.
+            { next in
+                let u = dir.appendingPathComponent("raced.pdf"), newer = Data("newer".utf8)
+                MarkdownPDFExport.run(markdown: "# Raced\n", folder: dir, title: "raced", to: u) { error in
+                    expect(error != nil && (try? Data(contentsOf: u)) == newer, "a PDF written during the export is kept", "\(error.map { "\($0)" } ?? "no error")")
+                    MarkdownPDFExport.run(markdown: "# Raced\n", folder: dir, title: "raced", to: u) { again in
+                        expect(again == nil && PDFDocument(url: u)?.string?.contains("Raced") == true, "and exporting over it on purpose works", "\(again.map { "\($0)" } ?? "")")
+                        next()
+                    }
+                }
+                try? newer.write(to: u)
+            },
         ]
         steps += steps1
         let steps2: [Step] = [
