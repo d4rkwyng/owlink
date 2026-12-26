@@ -19,6 +19,10 @@ final class OnlineServiceTests: XCTestCase {
 
     private func show(_ view: some View, _ size: CGSize = CGSize(width: 402, height: 874)) -> UIWindow {
         let w = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // SwiftUI draws, and an alert is presented, only in a window of the app's scene.
+        w.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        XCTAssertNotNil(w.windowScene)
+        w.frame = CGRect(origin: .zero, size: size)
         w.rootViewController = UIHostingController(rootView: view)
         w.makeKeyAndVisible()
         w.layoutIfNeeded()
@@ -32,6 +36,7 @@ final class OnlineServiceTests: XCTestCase {
         a.name = name
         a.lifetime = .keepAlways
         add(a)
+        XCTAssertGreaterThan(image.pngData()?.count ?? 0, 30_000, "\(name) is blank")
     }
 
     private func wait(_ what: String, _ done: () -> Bool) async {
