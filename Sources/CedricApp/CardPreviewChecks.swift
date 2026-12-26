@@ -12,18 +12,22 @@ extension DevChecks {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMM"
         let month = f.string(from: Date())
+        // The camp lasts to the month's end, so there is something to open at on any day.
+        let nextMonth = f.string(from: Calendar.current.dateInterval(of: .month, for: Date())!.end)
         var ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Field Trips\r\n"
         for m in 1...12 {
             ics += "BEGIN:VEVENT\r\nUID:old\(m)\r\nDTSTART:2024\(m < 10 ? "0" : "")\(m)05T090000\r\nSUMMARY:Old trip \(m)\r\nEND:VEVENT\r\n"
         }
         ics += "BEGIN:VEVENT\r\nUID:a\r\nDTSTART:\(month)03T093000\r\nDURATION:PT45M\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Owl count\r\nLOCATION:North barn\r\nDESCRIPTION:Bring a lamp.\\nMap: https://example.com/barn\r\nEND:VEVENT\r\n"
-        ics += "BEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:\(month)10\r\nDTEND;VALUE=DATE:\(month)13\r\nSUMMARY:Camp <b>bold</b>\r\nEND:VEVENT\r\n"
+        ics += "BEGIN:VEVENT\r\nUID:b\r\nDTSTART;VALUE=DATE:\(month)10\r\nDTEND;VALUE=DATE:\(nextMonth)01\r\nSUMMARY:Camp <b>bold</b>\r\nEND:VEVENT\r\n"
         ics += "END:VCALENDAR\r\n"
         let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Barn;Olive;;;\r\nFN:Olive Barn\r\nORG:Night Watch\r\nTITLE:Lead counter\r\nTEL;TYPE=CELL:+1 555 0100\r\nEMAIL:olive@example.com\r\nADR;TYPE=HOME:;;1 Oak Lane;Denver;CO;80202;USA\r\nBDAY:1990-04-02\r\nNOTE:Works nights.\r\nPHOTO;VALUE=URI:https://example.com/olive.png\r\nEND:VCARD\r\n"
             + "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Sam Field\r\nTEL:+1 555 0101\r\nEND:VCARD\r\n"
         let cal = app.open(write("trips.ics", ics))!
         let cards = app.open(write("people.vcf", vcf))!
-        for t in [cal, cards] { sized(t) }
+        // The other .vcf: genetic variants, a table and not contacts.
+        let calls = app.open(write("calls.vcf", "##fileformat=VCFv4.2\n##source=owls\n#CHROM\tPOS\tREF\tALT\tINFO\nchr1\t8810\tA\tC\tDP=188\nchr1\t73082\tN\t.\t.\n"))!
+        for t in [cal, cards, calls] { sized(t) }
         /// The page's scroll position, and where the opening month is in the view.
         let where_ = "[Math.round(scrollY), Math.round(document.getElementById('cal-upcoming').getBoundingClientRect().top)].join()"
         run([
@@ -108,6 +112,22 @@ extension DevChecks {
             snapshot("contacts-dark.png", window: cards.window),
             sync {
                 expect(!cards.doc.isDirty, "the contact text is untouched")
+                focus(calls)
+                expect(calls.doc.language == .csv, "a .vcf file of genetic variants opens as a table", calls.doc.language.rawValue)
+                key("p", [.command, .option])
+            },
+            waitForGrid(calls, after: { 0 }, "the variants render in the grid"),
+            sync {
+                let g = calls.previewPane?.renderer as? CSVPreview
+                expect(g?.table.tableColumns.map(\.title) == ["#CHROM", "POS", "REF", "ALT", "INFO"], "its header row is the grid's", "\(g?.table.tableColumns.map(\.title) ?? [])")
+                expect(g?.table.numberOfRows == 2, "the ## lines aren't rows", "\(g?.table.numberOfRows ?? -1)")
+                g?.selectField(row: 1, column: 1)
+                let at = calls.textView.selectedRange().location
+                expect((calls.text as NSString).substring(from: at).hasPrefix("73082"), "a cell leads to its place in the text", "\(at)")
+            },
+            snapshot("variants-dark.png", window: calls.window),
+            sync {
+                expect(!calls.doc.isDirty, "the variants' text is untouched")
                 finish()
             },
         ])

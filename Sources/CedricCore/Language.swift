@@ -108,8 +108,11 @@ public enum LanguageDetector {
     }
 
     /// The best guess for a file: its name, then its shebang, then its content.
+    /// Two formats share `.vcf`: contact cards, and genetic variants, which are a table.
     public static func detect(fileName: String?, content: String) -> Language {
-        if let fileName, let l = language(forFileName: fileName) { return l }
+        if let fileName, let l = language(forFileName: fileName) {
+            return l == .contact && CSV.isVariantCalls(content) ? .csv : l
+        }
         return sniff(content)
     }
 
@@ -127,6 +130,7 @@ public enum LanguageDetector {
         if lower.hasPrefix("windows registry editor version") || lower.hasPrefix("regedit4") { return .registry }
         if lower.hasPrefix("begin:vcalendar") { return .calendar }
         if lower.hasPrefix("begin:vcard") { return .contact }
+        if CSV.isVariantCalls(head) { return .csv }
         if lower.hasPrefix("@echo off") { return .batch }
         if lower.hasPrefix("<?xml") { return lower.contains("<html") || lower.contains("<!doctype html") ? .html : .xml }
         // A unified diff: "diff --git …", or "--- a" followed by "+++ b".
