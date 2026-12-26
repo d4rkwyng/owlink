@@ -25,7 +25,7 @@ extension DevChecks {
             guard let b = button(id) else { expect(false, "the bar has a \(id) button"); return }
             // Laid out first: a click lands where the button is drawn.
             tab.window?.layoutIfNeeded()
-            click(b, at: NSPoint(x: b.bounds.midX, y: b.bounds.midY))
+            press(b)
         }
         func menuItem(_ action: Selector) -> NSMenuItem? { ContextBarView.menuItem(NSStringFromSelector(action)) }
         func toggleBar() {
@@ -146,7 +146,8 @@ extension DevChecks {
                 guard let p = button("heading") as? NSPopUpButton, let menu = p.menu else { expect(false, "the heading pull-down"); return }
                 expect(menu.items.dropFirst().map(\.title) == ["Body", "Heading 1", "Heading 2", "Heading 3"], "the pull-down lists Body and H1–H3",
                        "\(menu.items.map(\.title))")
-                expect(menu.items.dropFirst().map { MenuShortcuts.name($0) }.suffix(3) == ["⌘1", "⌘2", "⌘3"], "with their shortcuts")
+                expect(menu.items.compactMap(\.toolTip).suffix(3) == ["Heading 1 (⌘1)", "Heading 2 (⌘2)", "Heading 3 (⌘3)"], "with their shortcuts in the tooltips",
+                       "\(menu.items.map { $0.toolTip ?? "-" })")
                 guard let end = endOf("Title", in: tab) else { return }
                 tab.textView.setSelectedRange(NSRange(location: end, length: 0))
                 menu.performActionForItem(at: 2)
@@ -178,9 +179,9 @@ extension DevChecks {
                 let hit = w.contentView?.superview?.hitTest(b.convert(mid, to: nil))
                 expect(hit === b, "the click lands on Bold, not the web view", hit?.identifier?.rawValue ?? "-")
                 let before = tab.text
-                click(b, at: mid)
+                press(b)
                 expect(tab.text != before, "a click on Bold while the preview is focused changes the text", tab.text.debugDescription)
-                if tab.text != before { undo() }
+                if tab.text != before { undo(); wait { tab.text == start } }
                 expect(tab.text == start, "the preview-focused Bold click is one undo step", tab.text.debugDescription)
             },
         ]
@@ -189,6 +190,7 @@ extension DevChecks {
             snapshot("contextbar-preview.png"),
             sync {
                 key("p", [.command, .option])
+                wait { !tab.previewVisible }
                 expect(!tab.previewVisible && button("preview")?.state == .off, "⌥⌘P hides it, and the button follows")
             },
             sync {
@@ -202,6 +204,7 @@ extension DevChecks {
                 // VoiceOver's press runs the command too.
                 selectText("world", in: tab)
                 _ = button("italic")?.accessibilityPerformPress()
+                sendQueuedEvents()
                 expect(tab.text == "hello *world*\nTitle line\na\nb\nc\n", "VoiceOver's press on Italic", tab.text.debugDescription)
                 undo()
                 // Keyboard focus (Full Keyboard Access): the buttons are in the window's key-view loop.
@@ -219,6 +222,7 @@ extension DevChecks {
                 selectText("world", in: tab)
                 if let w = tab.window, w.isKeyWindow, w.makeFirstResponder(bold) {
                     key(" ")
+                    sendQueuedEvents()
                     expect(tab.text == "hello **world**\nTitle line\na\nb\nc\n", "Space on the focused Bold button", tab.text.debugDescription)
                     undo()
                     focus(tab)
@@ -307,7 +311,7 @@ extension DevChecks {
                 let b = fresh.contextBar?.buttons["bold"]
                 expect(b?.isEnabled == true, "Bold is enabled on a Markdown tab whose bar was built before the window was shown")
                 selectText("world", in: fresh)
-                if let b { click(b, at: NSPoint(x: b.bounds.midX, y: b.bounds.midY)) }
+                if let b { press(b) }
                 expect(fresh.text.contains("**world**"), "a click on Bold works on that tab", fresh.text.debugDescription)
             },
         ]

@@ -5,7 +5,7 @@ import Network
 import CedricCore
 
 /// r1213-01: runtime proof that the iOS preview's Network-off content rule
-/// list ("owlink-block-network-v1") stops remote loads, against a counting
+/// list (PreviewNetworkBlock) stops remote loads, against a counting
 /// HTTP server on 127.0.0.1 inside the test process.
 ///
 /// Real path: PreviewController itself (show(markdown:), allowNetwork) with a
@@ -224,5 +224,135 @@ final class PreviewNetworkBlockRuntimeTests: XCTestCase {
         XCTAssertGreaterThan(server.hits("/y"), 0, "control: normal style url fetched")
         print("R1213 E /q hits=\(server.hits("/q"))")
         XCTAssertEqual(server.hits("/q"), 0, "/q must not load")
+    }
+
+    /// The ways to ask for a remote file that a pattern search over the page can miss (escapes, references, comments,
+    /// split SVG styles, unfinished strings) and the kinds of request that aren't images. `URL` is the case's address and
+    /// `ID` its element.
+    private static let hardCases: [(name: String, html: String)] = {
+        let box = "width:50px;height:50px;"
+        var cases: [(String, String)] = [
+            ("css escape", #"<p style="\#(box)background:u\72l(URL)">x</p>"#),
+            ("reference to a backslash", #"<p style="\#(box)background:u&#92;72l(URL)">x</p>"#),
+            ("named references", #"<p style="\#(box)background:url&lpar;URL&rpar;">x</p>"#),
+            ("reference without a semicolon", #"<p style="\#(box)background:url&#40URL)">x</p>"#),
+            ("escaped scheme", #"<p style="\#(box)background:url(\68URLREST)">x</p>"#),
+            ("image-set", #"<p style="\#(box)background:image-set('URL' 1x)">x</p>"#),
+            ("webkit image-set", #"<p style="\#(box)background:-webkit-image-set(url(URL) 1x)">x</p>"#),
+            ("cross-fade", #"<p style="\#(box)background:-webkit-cross-fade(url(URL),url(URL),50%)">x</p>"#),
+            ("unfinished attribute", #"<p style="\#(box)background:u\72l(URL">after</p>"#),
+            ("unfinished string", #"<p style='\#(box)background:u\72l("URL'>after</p>"#),
+            ("unfinished style", #"<p id="ID">x</p><style>#ID{\#(box)background:u\72l("URL</style>"#),
+            ("svg style split by an element", #"<svg><style>#ID{\#(box)display:block;background:u<g></g>rl(URL)}</style></svg><b id="ID">x</b>"#),
+            ("svg style in CDATA", #"<svg><style><![CDATA[#ID{\#(box)display:block;background:url(URL)}]]></style></svg><b id="ID">x</b>"#),
+            ("svg style with a reference", #"<svg><style>#ID{\#(box)display:block;background:url&#40;URL&#41;}</style></svg><b id="ID">x</b>"#),
+            ("svg import split by a comment", #"<svg><style>@import<!-- -->"URL";</style></svg>"#),
+            ("import", #"<style>@import"URL";</style>"#),
+            ("escaped import", #"<style>@\69mport "URL";</style>"#),
+            ("import after a comment", #"<style>@import/**/url(URL);</style>"#),
+            ("import with a layer", #"<style>@import url(URL) layer(a);</style>"#),
+            ("font", #"<style>@font-face{font-family:ID;src:url(URL)}#ID{font-family:ID}</style><p id="ID">x</p>"#),
+            ("list marker", #"<ul style="list-style-image:url(URL)"><li>x</li></ul>"#),
+            ("content", #"<style>#ID::before{content:url(URL)}</style><p id="ID">x</p>"#),
+            ("mask", #"<p style="\#(box)-webkit-mask-image:url(URL)">x</p>"#),
+            ("cursor", #"<p style="\#(box)cursor:url(URL),auto">x</p>"#),
+            ("image", #"<img src="URL">"#),
+            ("image, scheme as a reference", #"<img src="&#104;URLREST">"#),
+            ("srcset", #"<img srcset="URL 1x, URL 2x">"#),
+            ("picture", #"<picture><source srcset="URL"><img></picture>"#),
+            ("svg image", #"<svg width="50" height="50"><image width="50" height="50" href="URL"/></svg>"#),
+            ("svg use", #"<svg><use href="URL#a"/></svg>"#),
+            ("svg filter", #"<svg width="50" height="50"><rect width="50" height="50" filter="url(URL#a)"/></svg>"#),
+            ("table background", #"<table background="URL"><tr><td>x</td></tr></table>"#),
+            ("input image", #"<input type="image" src="URL">"#),
+            ("video", #"<video src="URL" autoplay muted playsinline></video>"#),
+            ("video poster", #"<video poster="URL"></video>"#),
+            ("audio", #"<audio src="URL" preload="auto" controls></audio>"#),
+            ("frame", #"<iframe src="URL"></iframe>"#),
+            ("object", #"<object data="URL" type="text/html"></object>"#),
+            ("embed", #"<embed src="URL" type="text/html">"#),
+            ("stylesheet link", #"<link rel="stylesheet" href="URL">"#),
+            ("preload", #"<link rel="preload" as="image" href="URL">"#),
+            ("prefetch", #"<link rel="prefetch" href="URL">"#),
+            ("preconnect", #"<link rel="preconnect" href="URL">"#),
+            ("icon", #"<link rel="icon" href="URL">"#),
+            ("refresh", #"<meta http-equiv="refresh" content="0;url=URL">"#),
+        ]
+        cases.sort { $0.0 < $1.0 }
+        return cases
+    }()
+
+    /// What WebKit doesn't fetch on this page even with the network on (iOS 27.2): F says nothing about these.
+    private static let neverFetched: Set<String> = ["icon", "preconnect", "prefetch", "svg filter", "svg use"]
+
+    private func hardCase(_ n: Int) -> String {
+        let url = "\(origin())/c\(n)"
+        return Self.hardCases[n].html.replacingOccurrences(of: "URLREST", with: String(url.dropFirst()))
+            .replacingOccurrences(of: "URL", with: url).replacingOccurrences(of: "ID", with: "k\(n)")
+    }
+
+    /// Loads every case past the scrub: the unfinished ones and the refresh, which would swallow or replace the rest,
+    /// on a page each, the others together.
+    private func loadHardCases(_ p: PreviewController) async throws {
+        func page(_ body: String) -> String { "<!doctype html><html><body><p id=\"probe\">t</p>\(body)</body></html>" }
+        let alone = Self.hardCases.indices.filter { Self.hardCases[$0].name.hasPrefix("unfinished") }
+        let refresh = Self.hardCases.indices.filter { Self.hardCases[$0].name == "refresh" }
+        let together = Self.hardCases.indices.filter { !alone.contains($0) && !refresh.contains($0) }
+        try await loadRaw(p, page(together.map(hardCase).joined(separator: "\n")))
+        if p.allowNetwork {
+            // A busy Mac may take longer than the usual wait; the test says what is missing.
+            let end = Date().addingTimeInterval(20)
+            while Date() < end, together.contains(where: { server.hits("/c\($0)") == 0 && !Self.neverFetched.contains(Self.hardCases[$0].name) }) {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        for n in alone { try await loadRaw(p, page(hardCase(n))) }
+        // Last, and not waited for by its probe: it leaves the page.
+        for n in refresh {
+            p.web.loadHTMLString(page(hardCase(n)), baseURL: nil)
+            try await settle()
+        }
+    }
+
+    private func fetched() -> [String] {
+        Self.hardCases.enumerated().filter { server.hits("/c\($0.offset)") > 0 }.map(\.element.name)
+    }
+
+    /// Case F: Network OFF, only the rule list in the way: none of the hard cases reaches the server.
+    func testF_networkOff_scrubBypassed_hardCases_zeroConnections() async throws {
+        let p = try makePreview()
+        p.show(markdown: "# t\n", palette: EditorPalettes.light)
+        try await waitFor("loaded") { loaded(p) }
+        XCTAssertTrue(p.networkRulesInstalled, "rule list installed with Network off")
+        try await loadHardCases(p)
+        print("R1213 F fetched=\(fetched()) connections=\(server.connections())")
+        XCTAssertEqual(fetched(), [])
+        XCTAssertEqual(server.connections(), 0, "no connection at all reached the server")
+    }
+
+    /// Case G: CONTROL for F: the same page without the rule list is fetched.
+    func testG_networkOn_control_hardCases_hits() async throws {
+        let p = try makePreview()
+        p.show(markdown: "# t\n", palette: EditorPalettes.light)
+        try await waitFor("loaded") { loaded(p) }
+        p.allowNetwork = true
+        try await waitFor("network page") { !p.networkRulesInstalled && loaded(p) }
+        try await loadHardCases(p)
+        let hit = Set(fetched())
+        print("R1213 G fetched=\(hit.sorted()) not=\(Self.hardCases.map(\.name).filter { !hit.contains($0) }) connections=\(server.connections())")
+        XCTAssertEqual(Self.hardCases.map(\.name).filter { !hit.contains($0) && !Self.neverFetched.contains($0) }, [],
+                       "fetched with Network on, so F's zero means something for it")
+    }
+
+    /// Case H: Network OFF, the hard cases written in a note, through the whole real path (scrub and rules).
+    func testH_networkOff_realPath_hardCases_zeroConnections() async throws {
+        let p = try makePreview()
+        let note = "# t\n\n" + Self.hardCases.indices.map(hardCase).joined(separator: "\n\n") + "\n"
+        p.show(markdown: note, palette: EditorPalettes.light)
+        try await waitFor("loaded") { loaded(p) }
+        XCTAssertTrue(p.networkRulesInstalled, "rule list installed with Network off")
+        try await settle()
+        XCTAssertEqual(fetched(), [])
+        XCTAssertEqual(server.connections(), 0, "no connection at all reached the server")
     }
 }

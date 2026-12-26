@@ -19,6 +19,7 @@ extension DevChecks {
         case "mdsite": siteCheck(app)
         case "previewnav": previewNavigationDemo(app)
         case "mermaidmath": mermaidMathCheck(app)
+        case "previewblock": previewBlockCheck(app)
         default: return false
         }
         return true

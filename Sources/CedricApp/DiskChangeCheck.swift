@@ -105,7 +105,9 @@ extension DevChecks {
                 RunLoop.main.add(answer, forMode: .common)
                 tab.window?.performClose(nil)
                 expect(pressed, "the close asks, and Save is pressed")
-                expect(isOpen() && tab.offMainCheck != nil, "the tab stays while its file is checked off the main thread")
+                // The check can end while the dialog closes.
+                expect(isOpen() ? tab.offMainCheck != nil : disk() == "a" + body,
+                       "the tab stays while its file is checked off the main thread, or is saved already", "open \(isOpen())")
             },
             waitFor("the close dialog's Save: closed once saved") { !isOpen() },
             sync {

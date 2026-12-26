@@ -42,10 +42,11 @@ enum DevChecks {
 
     static let keyCodes: [Character: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
-        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37,
-        "j": 38, "k": 40, "n": 45, "m": 46, "\r": 36, " ": 49, "/": 44, "(": 25, ")": 29, "{": 33, "}": 30,
+        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "=": 24, "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37,
+        "j": 38, "k": 40, "n": 45, "m": 46, "\r": 36, " ": 49, "/": 44, "`": 50, "-": 27, ",": 43, ".": 47, "(": 25, ")": 29, "{": 33, "}": 30,
         "[": 33, "]": 30, "\\": 42, "\"": 39, "'": 39, "\t": 48, "\u{7f}": 51, ";": 41,
         Character(UnicodeScalar(UInt16(NSUpArrowFunctionKey))!): 126, Character(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!): 125,
+        Character(UnicodeScalar(UInt16(NSLeftArrowFunctionKey))!): 123, Character(UnicodeScalar(UInt16(NSRightArrowFunctionKey))!): 124,
         Character(UnicodeScalar(UInt16(NSF2FunctionKey))!): 120,
     ]
 
@@ -102,7 +103,7 @@ enum DevChecks {
         }
         guard let item = menuItem(ch, mods) else { expect(false, "a menu item has this shortcut", "\(mods.rawValue)+\(ch)"); return false }
         if NSApp.isActive, NSApp.keyWindow != nil, let down = event(.keyDown) {
-            NSApp.sendEvent(down)
+            NSApp.sendEvent(typed(ch, mods) ?? down)
             if let up = event(.keyUp) { NSApp.sendEvent(up) }
             return true
         }
@@ -142,6 +143,30 @@ enum DevChecks {
         }
     }
 
+    /// A shortcut's key press as the keyboard makes it; nil for a key not in
+    /// `keyCodes`. AppKit doesn't match a shortcut with Shift from an event
+    /// put together from its parts.
+    static func typed(_ ch: String, _ mods: NSEvent.ModifierFlags) -> NSEvent? {
+        guard let code = keyCodes[Character(ch.lowercased())],
+              let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) else { return nil }
+        e.flags = CGEventFlags(rawValue: UInt64(mods.rawValue))
+        return NSEvent(cgEvent: e)
+    }
+
+    /// Hands out the events waiting in the app's queue, as its own loop would, before a check looks at the result.
+    static func sendQueuedEvents() {
+        let until = Date().addingTimeInterval(0.06)
+        while let e = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+    }
+
+    /// Lets the app's event loop run until `ready`, for up to 2 seconds. For
+    /// a shortcut while a web view has the keyboard: WebKit asks the page
+    /// first and hands the key back to the app a moment later.
+    static func wait(until ready: () -> Bool) {
+        let end = Date().addingTimeInterval(2)
+        while !ready(), Date() < end { sendQueuedEvents() }
+    }
+
     static func type(_ s: String) { for c in s { key(String(c)) } }
 
     /// A left click at `point` (view coordinates). The mouse-up is queued
@@ -165,6 +190,13 @@ enum DevChecks {
             let hit = root?.hitTest(p)
             (hit ?? view).mouseDown(with: down)
         }
+        // On macOS 26 and later a button only starts tracking there, and the mouse-up still waits in the app's queue.
+        if view is NSButton { sendQueuedEvents() }
+    }
+
+    private final class Turn: @unchecked Sendable {
+        let go: () -> Void
+        init(_ go: @escaping () -> Void) { self.go = go }
     }
 
     /// Runs `steps` one after another, `gap` seconds apart (each step may
@@ -182,7 +214,10 @@ enum DevChecks {
                                           context: nil, subtype: 0, data1: 0, data2: 0) {
                 NSApp.postEvent(e, atStart: false)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + gap) { s(step) }
+            // From a timer, not a main-queue block: inside one, no other
+            // main-queue work runs, so a step couldn't wait for the app's.
+            let turn = Turn { s(step) }
+            RunLoop.main.add(Timer(timeInterval: gap, repeats: false) { _ in MainActor.assumeIsolated { turn.go() } }, forMode: .common)
         }
         step()
     }
@@ -248,6 +283,8 @@ enum DevChecks {
         case "writingrestore": writingRestoreCheck(app)
         case "settings": settingsCheck(app)
         case "splittyping": splitTypingCheck(app)
+        case "bigselection": bigSelectionCheck(app)
+        case "barshortcuts": barShortcutsCheck(app)
         case "perfsafe": perfSafeCheck(app)
         case "spell": spellTypesCheck(app)
         case "spellopen": spellOpenCheck(app)

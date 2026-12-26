@@ -128,10 +128,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         if let blockRules { then(blockRules); return }
         waitingForRules.append(then)
         guard waitingForRules.count == 1 else { return }
-        let rules = #"[{"trigger":{"url-filter":"^https?:"},"action":{"type":"block"}},"#
-            + #"{"trigger":{"url-filter":"^wss?:"},"action":{"type":"block"}},"#
-            + #"{"trigger":{"url-filter":"^ftp:"},"action":{"type":"block"}}]"#
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "owlink-block-network-v1", encodedContentRuleList: rules) { list, _ in
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: PreviewNetworkBlock.identifier,
+                                                                encodedContentRuleList: PreviewNetworkBlock.rules) { list, _ in
             MainActor.assumeIsolated {
                 blockRules = list
                 let waiting = waitingForRules
@@ -546,7 +544,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 let go: (WKContentRuleList?) -> Void = { [weak self] rules in
                     guard let self, gen == self.generation else { return }
                     guard network || rules != nil else {
-                        self.notice(String(localized: "Could not load the preview’s network protection."))
+                        self.notice(PreviewNetworkBlock.failureText)
                         return
                     }
                     let ucc = self.web.configuration.userContentController

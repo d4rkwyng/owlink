@@ -25,10 +25,8 @@ extension DevChecks {
             // from the event to the palette drawn. Not active (screen
             // locked): DevChecks.key's fallback to the menu item, untimed
             // (it validates the whole menu first).
-            if NSApp.isActive, let w = NSApp.keyWindow,
-               let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
-                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
-                                        characters: "P", charactersIgnoringModifiers: "p", isARepeat: false, keyCode: 35) {
+            if NSApp.isActive, NSApp.keyWindow != nil,
+               let e = typed("p", [.command, .shift]) {
                 let t = CACurrentMediaTime()
                 NSApp.sendEvent(e)
                 if !wasOpen { keyToOpen.append((CACurrentMediaTime() - t) * 1000) }

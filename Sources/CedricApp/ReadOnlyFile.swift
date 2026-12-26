@@ -44,6 +44,20 @@ extension EditorWindowController {
         return replace()
     }
 
+    /// An undo or redo is about to run. Before macOS 27, NSTextView drops it
+    /// when it isn't editable, though the undo is used up: after Reload on a
+    /// read-only file, ⌘Z didn't bring the unsaved edits back.
+    func undoWillStart() {
+        guard fileBlocksTyping, editableApartFromFile else { return }
+        panes.forEach { $0.textView.isEditable = true }
+    }
+
+    /// And it has run: read-only again.
+    func readOnlyAfterUndo() {
+        guard fileBlocksTyping else { return }
+        setEditable(editableApartFromFile)
+    }
+
     /// Allow Editing: the buffer takes typing; the file stays read-only.
     func allowReadOnlyEditing() {
         guard fileReadOnly != nil else { return }

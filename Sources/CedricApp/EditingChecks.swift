@@ -320,6 +320,7 @@ extension DevChecks {
                 tab.findBar.regexBox.state = .on
                 tab.findBar.findField.stringValue = "line 1[01]"
                 key(f2Key, [.command, .option])
+                wait { marks.count == 4 }
                 expect(marks.count == 4, "⌥⌘F2 with the find bar: every line matching its search too", "\(marks)")
                 tab.hideFindBar()
             },
@@ -356,6 +357,7 @@ extension DevChecks {
                 tab.findBar.findField.stringValue = "foo"
                 tab.findBar.replaceField.stringValue = "bar"
                 tab.findBar.onReplaceAll?()
+                wait { tab.text != text }
                 expect(tab.text == text.replacingOccurrences(of: "foo", with: "bar"), "Replace All with matches on lines 0 and 5", tab.text)
                 expect(marks == [1, 2, 3, 4], "keeps the bookmarks on lines 1–4", "\(marks)")
                 tab.hideFindBar()

@@ -239,6 +239,7 @@ extension DevChecks {
                 findTab.showFindBar(replace: false)
                 findTab.findBar.findField.stringValue = "match"
                 findTab.find(backwards: false)
+                wait { findTab.textView.selectedRange().length == 5 }
                 findTab.markAll()
                 findTab.window?.displayIfNeeded()
                 marks0 = findTab.textView.markRanges

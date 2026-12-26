@@ -244,7 +244,8 @@ extension DevChecks {
                 key(right, [.option, .shift, .command])
             },
             sync {
-                // Multiple carets in pane 2.
+                // Multiple carets in pane 2 (in view: a small screen has a small window).
+                tab.scrollToLine(21, in: secondPane)
                 click(second, at: caretPoint(second, start(21)))
             },
             sync {

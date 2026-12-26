@@ -259,6 +259,8 @@ extension DevChecks {
             sync {
                 key("z", [.command])
                 expect(tab.text == "Prices\n\n| Item | 価格 |\n| ---- | ---- |\n| tea  | 五百円     |", "one ⌘Z undoes the row and the lining up", tab.text)
+                // Undo leaves the text it put back selected (macOS 15 and 26).
+                tv.setSelectedRange(NSRange(location: (tab.text as NSString).range(of: "五百円").location, length: 0))
                 backtab()
                 expect(tv.selectedRange().length == 3 && (tab.text as NSString).substring(with: tv.selectedRange()) == "tea",
                        "⇧Tab selects the previous cell's text", "\(tv.selectedRange())")
