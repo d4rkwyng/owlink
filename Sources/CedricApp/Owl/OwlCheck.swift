@@ -179,6 +179,10 @@ enum OwlCheck {
         print("owlcheck: click at \(p) hits \(hit.map { String(describing: type(of: $0)) } ?? "nothing")")
         NSApp.postEvent(up, atStart: false)
         w.sendEvent(down)
+        // On macOS 26 and later the button only starts tracking in sendEvent, and the mouse-up still waits in the app's
+        // queue: hand the queued events out, as the app's own loop would, before the caller looks.
+        let until = Date().addingTimeInterval(0.06)
+        while let e = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
         // An inactive window (locked screen) can swallow the first click
         // in NSWindow.sendEvent; then hand the same events to the control
         // that the hit test found.
