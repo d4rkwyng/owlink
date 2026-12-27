@@ -1040,6 +1040,26 @@ public enum OwlTools {
         return result
     }
 
+    /// A fenced rewrite without the "N| " the app put before each line it showed. They go only when they can't be
+    /// the text's own, as in "1042| Awaiting pickup": no line of `original` starts that way, every line of the
+    /// rewrite that isn't blank does, and the numbers go up from `firstLine`, or from 1 (a model that counted
+    /// anew). Gaps are lines the rewrite left out, and it may be longer than the original.
+    public static func stripShownLineNumbers(_ s: String, firstLine: Int, original: String) -> String {
+        let prefix = /\s*(\d+)\| ?/
+        for line in original.split(whereSeparator: \.isNewline) where line.prefixMatch(of: prefix) != nil { return s }
+        var result = ""
+        var start = s.startIndex
+        var previous: Int?
+        for line in s.split(whereSeparator: \.isNewline) where !line.allSatisfy(\.isWhitespace) {
+            guard let match = line.prefixMatch(of: prefix), let n = Int(match.output.1),
+                  previous.map({ n > $0 }) ?? (n == firstLine || n == 1) else { return s }
+            result += s[start..<line.startIndex]
+            start = match.range.upperBound
+            previous = n
+        }
+        return result + s[start...]
+    }
+
     /// Whether the coverage note applies ("I can see lines 1–40 of 111…").
     /// On by default when the question is non-empty: a missing note reads
     /// as if the whole file had been seen, which is worse than an extra
