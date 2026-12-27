@@ -24,6 +24,31 @@ import CedricCore
         #expect(AIGrammar.parse(raw, text: text).isEmpty)
     }
 
+    /// Two corrections of the one "go" there is: the first one was offered.
+    @Test func differentCorrectionsOfOneOccurrenceAreNotOffered() {
+        let text = "He go today. She left." as NSString
+        let raw = #"{"issues":[{"find":"go","replacement":"went"},{"find":"She left","replacement":"She has left"},{"find":"go","replacement":"goes"}]}"#
+        let issues = GrammarMap.issues(AIGrammar.parse(raw, text: text), text: text)
+        #expect(issues.map(\.range) == [text.range(of: "She left")])
+    }
+
+    /// Every occurrence reported with the same correction, each with its own reason: all are offered.
+    @Test func reportsThatDifferOnlyInTheReasonAgree() {
+        let text = "He go today. She go too." as NSString
+        let raw = #"{"issues":[{"find":"go","replacement":"goes","why":"He goes"},{"find":"go","replacement":"goes","why":"She goes"}]}"#
+        let found = AIGrammar.parse(raw, text: text)
+        #expect(found.flatMap(\.details).flatMap(\.corrections) == ["goes", "goes"])
+        let issues = GrammarMap.issues(found, text: text)
+        #expect(issues.map(\.range.location) == [3, 17])
+    }
+
+    /// A report that isn't a usable change says nothing about the others.
+    @Test func aReportThatChangesNothingDoesNotCount() {
+        let text = "He go today." as NSString
+        let raw = #"{"issues":[{"find":"go","replacement":"go"},{"find":"go","replacement":"goes"}]}"#
+        #expect(AIGrammar.parse(raw, text: text).flatMap(\.details).flatMap(\.corrections) == ["goes"])
+    }
+
     @Test func overlappingMatchesAreAmbiguous() {
         let text = "It was very very very cold." as NSString
         let raw = #"{"issues":[{"find":"very very","replacement":"very"}]}"#

@@ -795,6 +795,14 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
+    /// "No text on its pages" was said even when most of the pages weren't read.
+    func testAScanWithNoTextSaysWhichPagesWereRead() {
+        let all = FileViewerController.nothingRecognized("scan.pdf", pagesRead: 3, pageCount: 3)
+        XCTAssertEqual(all, "“scan.pdf” is a scan, and no text could be recognized on its pages.")
+        let some = FileViewerController.nothingRecognized("scan.pdf", pagesRead: 200, pageCount: 512)
+        XCTAssertEqual(some, "“scan.pdf” is a scan, and no text could be recognized on its first 200 pages. The other 312 weren’t read.")
+    }
+
     func testTooLargeMessageIsOneCleanSentenceAndTheGridIsHidden() async throws {
         let url = try writeOld("huge.xlsx", zipWithManyEntries(OfficeLimits.standard.maxEntries + 1, first: ["xl/workbook.xml"]))
         let viewer = show(url)

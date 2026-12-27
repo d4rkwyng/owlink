@@ -41,6 +41,8 @@ Merged since the last release; ships in the next update.
 - **Git (Mac):** Opening a file from a repository on a network drive that doesn't answer no longer freezes the app while Owlink opens its `.git` folder.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
 - **Opening a large file (iPhone and iPad):** If you tap Cancel just as the file finishes loading, Owlink deletes its private copy of it right away instead of at the next launch.
+- **Grammar suggestions from Cedric:** Two different corrections of the same words are no longer offered, since one of them must be wrong. The same mistake found in several places is marked in each, even when he gives a different reason.
+- **Open as Text (iPhone and iPad):** For a long scan with no text on its first 200 pages, Owlink says that the other pages weren't read.
 
 ## [0.7.8] - 2026-12-26
 
