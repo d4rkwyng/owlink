@@ -38,6 +38,7 @@ Merged since the last release; ships in the next update.
 - **Status bar (Mac):** In a narrow window, the word count is left out in whole parts instead of being cut to a wrong number.
 - **Cedric:** An answer whose code contains the text `</think>` is no longer cut off there.
 - **Numbered lists:** When renumbering makes a number shorter (10 to 9), a line below it that wasn't lined up under the item keeps its indent.
+- **Git (Mac):** Opening a file from a repository on a network drive that doesn't answer no longer freezes the app while Owlink opens its `.git` folder.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
 
 ## [0.7.8] - 2026-12-26
