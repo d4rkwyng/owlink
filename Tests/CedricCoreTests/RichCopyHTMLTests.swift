@@ -161,6 +161,32 @@ import Testing
         #expect(src("file://localhost/Users/someone/Pictures/x.png").contains("<img src=\"file:///Users/someone/Pictures/x.png\">"))
     }
 
+    /// What goes on the pasteboard holds a note's own pictures; a path to a file means nothing in another app.
+    @Test func thePasteboardHTMLHoldsThePicturesThemselves() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("richcopy-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1])
+        for name in ["a.png", ".hidden.png", "b.svg"] { try png.write(to: dir.appendingPathComponent(name)) }
+        let vault = WikiVault(documentFolder: dir, openedRoot: dir)
+        func pages(_ md: String, limit: Int = RichCopyHTML.pasteboardImageLimit) -> (importer: String, pasteboard: String) {
+            RichCopyHTML.pages(markdown: md, vault: vault, imageLimit: limit)
+        }
+        let one = pages("![A cat](a.png) **b**")
+        #expect(one.importer.contains("<img src=\"file:///") && one.importer == RichCopyHTML.make(markdown: "![A cat](a.png) **b**", vault: vault))
+        #expect(one.pasteboard.contains("<img src=\"data:image/png;base64,\(png.base64EncodedString())\">") && one.pasteboard.contains("<strong>b</strong>"))
+        for md in ["![A cat](missing.png)", "![A cat](.hidden.png)", "![A cat](b.svg)", "<img src=\"file:///Users/someone/x.png\" alt=\"A cat\">"] {
+            let p = pages(md).pasteboard
+            #expect(!p.contains("<img") && !p.contains("file:") && p.contains("A cat"), "\(md) -> \(p)")
+        }
+        #expect(!pages("![A cat](a.png)", limit: 4).pasteboard.contains("<img"))
+        let two = pages("![A](a.png) ![B](a.png)", limit: png.count).pasteboard
+        #expect(two.components(separatedBy: "<img").count == 2 && !two.contains("file:") && two.contains("B"))
+        let none = pages("plain **b**")
+        #expect(none.importer == none.pasteboard)
+    }
+
     @Test func relativeImagesResolveInsideTheVaultAndNotFromMounts() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("richcopy-\(UUID().uuidString)")

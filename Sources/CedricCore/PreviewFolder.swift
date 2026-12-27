@@ -142,7 +142,12 @@ public enum PageBreaks {
         let end = min(total, max(contentEnd ?? total, boundaries.max() ?? 0))
         while end - y > h {
             // Not less than half a page, so a page is never nearly empty.
-            let best = sorted.last { $0 <= y + h && $0 >= y + h / 2 }
+            // Unless the cut would then go through a block that fits on one:
+            // that block starts the next page whole (astra-359).
+            var best = sorted.last { $0 <= y + h && $0 >= y + h / 2 }
+            if best == nil, let k = sorted.lastIndex(where: { $0 > y && $0 <= y + h }), k + 1 < sorted.count, sorted[k + 1] - sorted[k] <= h {
+                best = sorted[k]
+            }
             y = best ?? y + h
             cuts.append(y)
         }

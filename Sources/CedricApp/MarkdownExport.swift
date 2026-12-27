@@ -180,7 +180,7 @@ extension EditorWindowController {
     /// count is still current and this tab is still active — checked after
     /// the HTML import, which can spin the run loop.
     private func writeRichText(markdown: String, title: String, vault: WikiVault?, write: PasteboardWrite? = nil) {
-        let page = RichCopyHTML.make(markdown: markdown, vault: vault)
+        let (page, pasted) = RichCopyHTML.pages(markdown: markdown, vault: vault)
         guard let attributed = NSAttributedString(html: Data(page.utf8), options: [.characterEncoding: String.Encoding.utf8.rawValue],
                                                   documentAttributes: nil) else { NSSound.beep(); return }
         if let write, !pasteboardWriteIsCurrent(write) { return }
@@ -191,7 +191,7 @@ extension EditorWindowController {
                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
             item.setData(rtf, forType: .rtf)
         }
-        item.setString(page, forType: .html)
+        item.setString(pasted, forType: .html)
         item.setString(attributed.string, forType: .string)
         pb.writeObjects([item])
     }

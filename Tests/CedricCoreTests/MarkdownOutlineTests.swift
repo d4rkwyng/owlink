@@ -59,6 +59,15 @@ import Testing
         #expect(PageBreaks.cuts(total: 2500, pageHeight: 1000, boundaries: [100, 2400]) == [0, 1000, 2000, 2500])
     }
 
+    /// astra-359: a figure that fits on the next page is not cut through, though its page starts less than half full.
+    @Test func aBlockThatFitsAPageIsNotCut() {
+        #expect(PageBreaks.cuts(total: 1500, pageHeight: 1000, boundaries: [300, 1100, 1450]) == [0, 300, 1100, 1500])
+        // GUARD: a block taller than a page is cut, and the page before it is filled.
+        #expect(PageBreaks.cuts(total: 1500, pageHeight: 1000, boundaries: [300, 1400]) == [0, 1000, 1500])
+        // GUARD: bare text after the last block: nothing says where it could be cut.
+        #expect(PageBreaks.cuts(total: 1500, pageHeight: 1000, boundaries: [300]) == [0, 1000, 1500])
+    }
+
     /// astra-360: a page only for the padding under the last block.
     @Test func paddingAloneGetsNoPage() {
         #expect(PageBreaks.cuts(total: 1040, pageHeight: 1000, boundaries: [980], contentEnd: 980) == [0, 1000])

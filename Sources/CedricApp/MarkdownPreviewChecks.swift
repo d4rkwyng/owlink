@@ -1303,6 +1303,15 @@ extension DevChecks {
                        "rendered as the preview renders it")
             },
             { next in
+                try? png.write(to: dir.appendingPathComponent("dot.png"))
+                tab.textView.setSelectedRange((tab.text as NSString).range(of: "Some **bold** text[^1] and ![dot](dot.png)."))
+                tab.copyAsRichText { next() }
+            },
+            sync {
+                let html = pb.string(forType: .html) ?? ""
+                expect(html.contains("<img src=\"data:image/png;base64,") && !html.contains("file:"), "Copy as Rich Text takes the picture along", String(html.prefix(200)))
+            },
+            { next in
                 MarkdownPDFExport.run(markdown: tab.text, folder: tab.doc.fileURL?.deletingLastPathComponent(), title: "report", to: pdfURL) { error in
                     let pdf = PDFDocument(url: pdfURL)
                     expect(error == nil && (pdf?.pageCount ?? 0) >= 2, "Export as PDF writes a paginated PDF", "\(error.map { "\($0)" } ?? "") pages \(pdf?.pageCount ?? 0)")

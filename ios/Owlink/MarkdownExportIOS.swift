@@ -45,13 +45,13 @@ enum MarkdownExportIOS {
 
     /// Copy as Rich Text: `RichCopyHTML` (allowlist rebuild, shared with the Mac) for the system HTML importer
     /// and the pasteboard. The scrub is not what protects this path.
-    static func renderRichCopy(markdown: String, folder: URL?, completion: @escaping @MainActor (String) -> Void) {
+    static func renderRichCopy(markdown: String, folder: URL?, completion: @escaping @MainActor (_ importer: String, _ pasteboard: String) -> Void) {
         let openedRoot = folder.flatMap { PreviewFolderGrants.shared.root(for: $0) }
         MarkdownWork.run({
             let vault = folder.map { PreviewController.vault(for: $0, granted: openedRoot) }
             if markdown.contains("[[") { vault?.prepareIndex() }
-            return RichCopyHTML.make(markdown: markdown, vault: vault)
-        }, then: completion)
+            return RichCopyHTML.pages(markdown: markdown, vault: vault)
+        }, then: { completion($0.importer, $0.pasteboard) })
     }
 
     static func renderPage(

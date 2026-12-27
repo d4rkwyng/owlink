@@ -70,6 +70,9 @@ Merged since the last release; ships in the next update.
 - **Preview scrolling (Mac):** The editor and the preview stay together inside a long code block at the end of a document. Before, the preview stopped at the block's first line.
 - **Compare (Mac):** An open comparison changes color when the theme or macOS switches between light and dark.
 - **Open Quickly (iPhone and iPad):** Finds files in a folder whose only files are several folders deep. Before, Owlink took such a folder for one it couldn't read.
+- **Copy as Rich Text (Mac, iPhone and iPad):** A note's own pictures are copied with the text for apps that paste web content.
+- **PDF export and Print of Markdown:** A picture or block that fits on one page is no longer cut in two when it follows a short start of a page.
+- **Mark All (Mac):** In a split, the marks also show when you scroll the pane you aren't typing in.
 
 ## [0.7.8] - 2026-12-26
 

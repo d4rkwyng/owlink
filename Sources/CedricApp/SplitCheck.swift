@@ -145,6 +145,28 @@ extension DevChecks {
         ]
         steps += steps1
         let steps2: [Step] = [
+            // astra-398: the marks show in the pane without the caret as it scrolls.
+            sync {
+                let caret = first.selectedRange()
+                first.setSelectedRange((first.string as NSString).range(of: "needle"))
+                tab.markAll()
+                first.setSelectedRange(caret)
+                tab.scrollToLine(0, in: secondPane)
+            },
+            { next in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    tab.scrollToLine(100, in: secondPane)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        let shown = second.visibleCharacterRange ?? NSRange(location: 0, length: 0)
+                        let marked = second.markRanges.filter { NSIntersectionRange($0, shown).length > 0 }
+                        expect(tab.textView === first && marked.count > 3, "Mark All's marks show in the other pane as it scrolls",
+                               "\(marked.count) of \(second.markRanges.count) in \(shown)")
+                        tab.clearMarks()
+                        tab.scrollToLine(0, in: secondPane)
+                        next()
+                    }
+                }
+            },
             sync {
                 expect(first.string == src, "⌘Z in pane 1 undoes pane 2's typing", String(first.string.prefix(40)))
                 // Type in pane 1, undo from pane 2 (Move Focus to Other Pane).
