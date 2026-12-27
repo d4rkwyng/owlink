@@ -44,6 +44,16 @@ import Testing
     }
 
     /// Apple's detector misses a number between commas with a date after it, and a tel: link.
+    /// Chinese and Japanese put no space before a number.
+    @Test func phonesNextToOtherScripts() {
+        for number in ["(415) 555-0132", "415-555-0132", "+44 20 7946 0958"] {
+            #expect(found("电话\(number)请打", .yaml) == ["phone: \(number)"])
+            #expect(found("電話は\(number)です", .yaml) == ["phone: \(number)"])
+        }
+        #expect(found("partA415-555-0132", .yaml) == [])
+        #expect(found("415-555-0132B", .yaml) == [])
+    }
+
     @Test func phonesInTables() {
         #expect(found("7,(415) 555-0132,2026-12-26,note\n8,415-555-0132,2026-12-26,x\n", .yaml) == ["phone: (415) 555-0132", "phone: 415-555-0132"])
         #expect(found("tel:+14155550132", .yaml) == ["phone: +14155550132"])
