@@ -238,9 +238,19 @@ enum OwlA11yCheck {
 
                 // Space on Show all opens the change; Apply is in reach then.
                 if let long = chat.cards.first(where: { !$0.showAllButton.isHiddenOrHasHiddenAncestor }) {
+                    // One name each (a label beside the title was read as "Apply, Apply the change…"),
+                    // and the dimmed Apply says why (astra-808).
+                    for (b, verb) in [(long.applyButton!, "Apply"), (long.skipButton!, "Skip")] {
+                        let said = b.accessibilityTitle() ?? "", label = b.accessibilityLabel() ?? ""
+                        // Unset, the label reads as the button's text here; VoiceOver gets only the title.
+                        check(said.contains("line") && (label == said || label == b.title), "\(verb) has one name with its lines (\(said) / \(label))")
+                    }
+                    check(!long.applyButton.isEnabled && (long.applyButton.accessibilityHelp() ?? "").contains("Show all"),
+                          "the dimmed Apply says to open Show all first (\(long.applyButton.accessibilityHelp() ?? "none"))")
                     p.makeFirstResponder(long.showAllButton)
                     OwlCheck.key(p, " ", code: 49, [])
                     check(long.showAllButton.isHidden && long.applyButton.isEnabled, "Space on Show all opens the change and turns Apply on")
+                    check((long.applyButton.accessibilityHelp() ?? "").isEmpty, "Apply's reason goes once it works")
                     walkBoth(chat.cards.flatMap { [$0.applyButton!, $0.skipButton!] }, " after Show all")
                 }
 
