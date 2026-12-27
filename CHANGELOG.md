@@ -76,6 +76,8 @@ Merged since the last release; ships in the next update.
 - **Open Recent (Mac):** Files that share a name show their folder, such as `README.md — docs`, in the menu and in the command palette.
 - **New Window (Mac):** File › New Window opens a window of its own. Before, it could open a tab in the window in front.
 - **Opening a large file (Mac):** Its tab goes to the window you opened it from, even if you switched to another window while it loaded.
+- **Reopen files from last session (iPhone and iPad):** A PDF, image or other file open in a viewer comes back at the next launch too.
+- **Hex view (Mac):** VoiceOver reads the byte at the current offset as you move.
 
 ## [0.7.8] - 2026-12-26
 

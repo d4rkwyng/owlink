@@ -241,6 +241,26 @@ final class HexView: NSView, NSUserInterfaceValidations {
         return String(localized: "Offset \(off) (\(head)) · \(size)")
     }
 
+    /// What VoiceOver reads: the byte at the current offset (or how many are selected), then the footer's line (astra-134).
+    var spokenPosition: String {
+        guard notice == nil, let head = viewport.head, viewport.selection?.count == 1,
+              let b = source.bytes(offset: head, count: 1).first else { return footerText }
+        let hex = HexSource.hexString([b])
+        let byte = b > 0x20 && b < 0x7F ? String(localized: "Byte \(hex), “\(String(HexSource.asciiCharacter(b)))”")
+            : b == 0x20 ? String(localized: "Byte \(hex), space") : String(localized: "Byte \(hex)")
+        return byte + ". " + footerText
+    }
+
+    override func accessibilityValue() -> Any? { spokenPosition }
+
+    /// A move with the keyboard or Go to Offset: VoiceOver reads the byte there.
+    private func speakPosition() {
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        guard NSWorkspace.shared.isVoiceOverEnabled, let window else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: spokenPosition, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     private func changed() {
         notice = nil
         needsDisplay = true
@@ -258,7 +278,7 @@ final class HexView: NSView, NSUserInterfaceValidations {
 
     func scrollRows(_ n: Int64) { viewport.scroll(byRows: n); changed() }
     func scrollTo(scrollerValue v: Double) { viewport.scroll(toScrollerValue: v); changed() }
-    func goTo(_ offset: Int64) { viewport.goTo(offset); changed() }
+    func goTo(_ offset: Int64) { viewport.goTo(offset); changed(); speakPosition() }
 
     /// The file's length changed (reopened, or renamed onto other bytes).
     func setLength(_ n: Int64) { viewport.setLength(n) }
@@ -346,6 +366,7 @@ final class HexView: NSView, NSUserInterfaceValidations {
             return
         }
         changed()
+        speakPosition()
     }
 
     // MARK: Copy

@@ -1,13 +1,13 @@
 import CedricCore
 import Foundation
 
-/// The document last open in an editor, reopened at launch when Settings ›
+/// The document last open in an editor or a viewer (PDF, image, Office…), reopened at launch when Settings ›
 /// "Reopen files from last session" is on. One per app, like the Mac's
 /// session but with iOS's one document per window: the editor that opened
 /// last wins. Kept as a security-scoped bookmark (files from other apps and
 /// providers) with the path as a fallback, as `RecoveryRecord` does.
 ///
-/// Remembered when an editor opens a document; forgotten on a clean close
+/// Remembered when an editor or a viewer opens a document; forgotten on a clean close
 /// (the person went back to the browser). A crash, a forced quit or a
 /// window going away leaves it, so the next launch opens it again.
 /// With the setting off nothing is kept in the settings, which backups

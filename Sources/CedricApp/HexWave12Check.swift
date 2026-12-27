@@ -69,6 +69,19 @@ extension DevChecks {
                 } catch { expect(false, "rename", "\(error)") }
             },
             snapshot("hexwave12-2-renamed.png"),
+            // astra-134: VoiceOver's value is the byte at the current offset, by keyboard and by Go to Offset.
+            sync {
+                guard let hex = tab?.hexPane?.hex else { return }
+                @MainActor func value() -> String { hex.accessibilityValue() as? String ?? "none" }
+                hex.goTo(3)
+                expect(value().hasPrefix("Byte 48, “H”. Offset 0x3 (3)"), "VoiceOver reads the byte at the offset", value())
+                TypingCheck.key(hex.window!, String(UnicodeScalar(UInt16(NSRightArrowFunctionKey))!), keyCode: 124)
+                expect(value().hasPrefix("Byte 65, “e”. Offset 0x4 (4)"), "…and the next one after →", value())
+                hex.goTo(8)
+                expect(value().hasPrefix("Byte 20, space."), "…a space by name", value())
+                hex.goTo(0)
+                expect(value().hasPrefix("Byte 00. Offset"), "…a byte with no character by its hex alone", value())
+            },
             // astra-377
             sync {
                 guard let t = tab, let pane = t.hexPane else { return }
