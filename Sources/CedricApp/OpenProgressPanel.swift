@@ -97,6 +97,9 @@ import CedricCore
         Self.shownCountForChecks += 1
         panel.center()
         panel.makeKeyAndOrderFront(nil)
+        // It comes up by itself, maybe while someone types: with keyboard navigation on, Cancel would have the focus
+        // and the next Space would press it. Esc still cancels, and Tab goes to the button.
+        panel.makeFirstResponder(nil)
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
         RunLoop.main.add(t, forMode: .common)
         poll = t
