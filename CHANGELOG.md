@@ -40,6 +40,7 @@ Merged since the last release; ships in the next update.
 - **Numbered lists:** When renumbering makes a number shorter (10 to 9), a line below it that wasn't lined up under the item keeps its indent.
 - **Git (Mac):** Opening a file from a repository on a network drive that doesn't answer no longer freezes the app while Owlink opens its `.git` folder.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
+- **Opening a large file (iPhone and iPad):** If you tap Cancel just as the file finishes loading, Owlink deletes its private copy of it right away instead of at the next launch.
 
 ## [0.7.8] - 2026-12-26
 

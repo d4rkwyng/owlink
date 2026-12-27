@@ -802,7 +802,10 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         let afterOpen: (DocumentOpening.Outcome) -> Void = { [weak self] outcome in
             if case .cancelled = outcome { finishReopen(false); restoreFailed(nil); return }
             guard let self else {
-                if case .opened(let doc) = outcome { doc.close(completionHandler: nil) }
+                if case .opened(let doc) = outcome {
+                    doc.close(completionHandler: nil)
+                    doc.discardOpenedCopy()
+                }
                 finishReopen(false)
                 return
             }
@@ -930,6 +933,7 @@ enum DocumentOpening {
             // it was seen. Either way no editor, and nothing is written.
             if progress?.isCancelled == true {
                 if ok { doc.close(completionHandler: nil) }
+                doc.discardOpenedCopy()
                 done(.cancelled)
                 return
             }
