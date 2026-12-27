@@ -260,3 +260,22 @@ public enum FileWordGoals {
         return out
     }
 }
+
+/// The status bar's counts in a narrow window.
+public enum CountsText {
+    /// `full` ("1,234 words · 56 lines · 7,890 characters"), or as many of
+    /// its parts, from the first, as fit in `room`; "…" when not even one
+    /// does (nothing, when that doesn't fit either). A number is never cut: "1" for "1,234 words" would be wrong.
+    /// nil: `full` has no number, so it can be cut short as text.
+    public static func fitting(_ full: String, room: Double, width: (String) -> Double) -> String? {
+        guard width(full) > room else { return full }
+        guard full.contains(where: \.isNumber) else { return nil }
+        var parts = full.components(separatedBy: " · ")
+        while parts.count > 1 {
+            parts.removeLast()
+            let s = parts.joined(separator: " · ")
+            if width(s) <= room { return s }
+        }
+        return width("…") <= room ? "…" : ""
+    }
+}

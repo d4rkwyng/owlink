@@ -8,6 +8,10 @@ import CedricCore
 final class CountsLabel: NSTextField {
     var onClick: (() -> Void)?
 
+    override class var cellClass: AnyClass? { get { CountsCell.self } set {} }
+    /// What there is room to draw (`CountsText.fitting`); `stringValue` stays whole, for VoiceOver.
+    var drawnText: String { (cell as? CountsCell)?.fitting(in: bounds) ?? stringValue }
+
     override func mouseDown(with event: NSEvent) {
         guard let onClick else { super.mouseDown(with: event); return }
         onClick()
@@ -30,6 +34,25 @@ final class CountsLabel: NSTextField {
         guard let onClick else { return false }
         onClick()
         return true
+    }
+}
+
+/// Draws the counts, leaving out whole parts where the bar is narrow (a
+/// sidebar and Find in Files both open) instead of cutting a number.
+final class CountsCell: NSTextFieldCell {
+    func fitting(in frame: NSRect) -> String? {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: NSFont.smallSystemFontSize)]
+        // A label's text starts 2 points in at each side.
+        return CountsText.fitting(stringValue, room: Double(frame.width) - 4 + 0.5) { Double(($0 as NSString).size(withAttributes: attributes).width) }
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        guard let short = fitting(in: cellFrame), short != stringValue else { super.drawInterior(withFrame: cellFrame, in: controlView); return }
+        let c = NSTextFieldCell(textCell: short)
+        c.font = font
+        c.textColor = textColor
+        c.lineBreakMode = .byClipping
+        c.drawInterior(withFrame: cellFrame, in: controlView)
     }
 }
 

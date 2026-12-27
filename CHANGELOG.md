@@ -35,6 +35,7 @@ Merged since the last release; ships in the next update.
 - **Open Quickly (Mac):** Files of a folder show at once, even when a folder on a slow drive was open just before.
 - **Find (Mac):** A slow search pattern in one tab no longer holds up Find in the others.
 - **Reopen Closed Tab (Mac):** A split tab comes back split.
+- **Status bar (Mac):** In a narrow window, the word count is left out in whole parts instead of being cut to a wrong number.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
 
 ## [0.7.8] - 2026-12-26
