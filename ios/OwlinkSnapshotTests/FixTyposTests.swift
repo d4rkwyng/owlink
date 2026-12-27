@@ -73,7 +73,14 @@ final class FixTyposTests: XCTestCase {
         return editor
     }
 
-    private func settle(_ t: TimeInterval = 0.05) { RunLoop.main.run(until: Date().addingTimeInterval(t)) }
+    private func settle(_ t: TimeInterval = 0.05) {
+        // A slow pass of the run loop can outlast the time given before the main queue runs: wait for that turn too.
+        var turned = false
+        DispatchQueue.main.async { turned = true }
+        let limit = Date().addingTimeInterval(10)
+        RunLoop.main.run(until: Date().addingTimeInterval(t))
+        while !turned, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
 
     private func find(_ id: String, in elements: [UIMenuElement]) -> UIAction? {
         for e in elements {

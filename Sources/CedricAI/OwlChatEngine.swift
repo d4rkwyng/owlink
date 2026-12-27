@@ -330,6 +330,14 @@ public struct OwlChatRequest: Sendable {
     public var inlineSelection: String?
     /// Explains that an inline selection was clipped before it was sent.
     public var inlineSelectionNote: String?
+    /// The characters a Rewrite Selection's answer may replace: the selection, when the model was sent all of it and
+    /// may propose edits; nil otherwise.
+    var inlineRewriteRange: NSRange? {
+        guard let inlineSelection, inlineSelectionNote == nil, snapshot.selection.length > 0, tools.contains(.proposeEdit),
+              NSMaxRange(snapshot.selection) <= snapshot.length,
+              inlineSelection.utf16.elementsEqual(snapshot.substring(snapshot.selection).utf16) else { return nil }
+        return snapshot.selection
+    }
     /// A review part is merged and guarded after all parts have run.
     public var reviewPartHeader: String? = nil
     /// Asked before every POST of this turn (astra-833). nil: not gated.
@@ -653,6 +661,11 @@ public struct OwlChatOutcome: Sendable, Equatable {
     /// A token or key was replaced with a placeholder, in what was sent to a server or in what is shown.
     public var secretsHidden = false
 
+    /// Ends a Rewrite or Add Comments answer that came back without an edit.
+    public static var noEditNote: String {
+        String(localized: "There’s no edit to apply: Cedric didn’t suggest one that fits. Try again, or select less text.")
+    }
+
     /// The line an answer ends with when `secretsHidden`.
     public static var secretHiddenNote: String {
         String(localized: "Some text that looks like a token or key was replaced with [secret-N]. This only catches common formats; other secrets may still be sent.")
@@ -809,20 +822,26 @@ public enum OwlChatRunner {
             }
         }
         var proposals = toolbox.proposals
-        if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
+        // A Rewrite Selection answered in words: its block stands for exactly the selected characters, which the model
+        // was sent in full (a clipped selection gets no card).
+        let inlineRange = req.inlineRewriteRange
+        if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
+           req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
            // no card (Apply would delete the rest).
            // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
            // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
            // stands for part of the selection only, and the user asked about all of it.
-           !(req.context.scope == .selection && req.context.truncated),
-           req.context.scope == .selection
-               ? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: req.context.range, in: req.snapshot)
-               : OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = req.context.scope == .selection
-               ? OwlEditProposal.replacing(req.context.range, with: stripLineNumbers(block), reason: "", in: req.snapshot)
+           inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
+           case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
+           exact.map({ OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: $0, in: req.snapshot) })
+               ?? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+           var p = exact != nil
+               ? OwlEditProposal.replacing(exact!, with: stripLineNumbers(block), reason: "", in: req.snapshot)
                : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
-                                       reason: "", in: req.snapshot) {
+                                       reason: "", in: req.snapshot),
+           // A block over a token the server saw as [secret-1] would write the placeholder into the file.
+           !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
             proposals = [p]
@@ -860,6 +879,10 @@ public enum OwlChatRunner {
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
+        // Rewrite and Add Comments promise an edit card: when none came, say so (astra-884, astra-809).
+        if req.action?.proposesEdit == true, req.reviewPartHeader == nil, proposals.isEmpty {
+            shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.noEditNote
+        }
         if let n = regexNote, !shown.isEmpty { shown += "\n\n" + n }
         let hidden = shownSecrets.didMask || (engine.usesServer && messages.contains { $0.containsSecret })
         if hidden, req.reviewPartHeader == nil {
