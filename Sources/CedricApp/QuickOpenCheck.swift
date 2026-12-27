@@ -41,6 +41,9 @@ extension DevChecks {
         // astra-55 GUARD: rapid ⌘P-style opens with the watcher stopped while a build runs
         // coalesce into ONE pending rebuild (pendingFull), not one build per open.
         let solo = QuickOpenFiles(root: root, realRoot: root.resolvingSymlinksInPath().path, showHidden: false)
+        // astra-343: an abandoned index of big folders must not hold up a small folder's.
+        let small = QuickOpenFiles(root: root, realRoot: root.resolvingSymlinksInPath().path, showHidden: false)
+        var askedSmall = 0.0, landedSmall = 0.0
         /// Waits (up to 3 s) for `ok`.
         func wait(_ ok: @escaping () -> Bool) -> (@escaping () -> Void) -> Void {
             { next in
@@ -51,6 +54,18 @@ extension DevChecks {
         }
 
         run([
+            sync {
+                let big = URL(fileURLWithPath: "/System/Library")
+                for _ in 0..<10 { QuickOpenFiles(root: big, realRoot: big.path, showHidden: true).ensure() }
+                small.onUpdate = { landedSmall = CACurrentMediaTime() }
+                askedSmall = CACurrentMediaTime()
+                small.ensure()
+            },
+            wait { small.builds == 1 },
+            sync {
+                let took = landedSmall - askedSmall
+                expect(small.builds == 1 && took < 0.5, "a small folder's index doesn't wait for folders no longer open", String(format: "%.3f s", took))
+            },
             sync {
                 focus(tab)
                 key("o", [.command, .option])
