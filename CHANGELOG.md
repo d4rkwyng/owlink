@@ -63,6 +63,7 @@ Merged since the last release; ships in the next update.
 - **Undo a fix:** Edit › Undo says "Undo Cedric's Fix" instead of repeating the whole hint.
 - **Binary property lists (Mac):** A file with a carriage return in a string can be edited and saved. Before, every change was refused.
 - **VoiceOver (Mac):** On Cedric's cards, Apply and Skip are read once, and a dimmed Apply says why.
+- **UTF-16 files (Mac, iPhone and iPad):** A Japanese, Chinese, Korean, Russian, Greek, Arabic, Hebrew or Thai file in UTF-16 without a byte order mark opens as text. Before, it was taken for a binary file.
 
 ## [0.7.8] - 2026-12-26
 

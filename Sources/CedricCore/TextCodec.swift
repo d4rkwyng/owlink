@@ -254,7 +254,8 @@ public enum TextCodec {
         return c1 ? .windows1252 : .latin1
     }
 
-    /// Mostly-ASCII UTF-16 without a BOM: zero bytes in one parity.
+    /// UTF-16 without a BOM: mostly ASCII (zero bytes in one parity), or
+    /// another script (`guessUTF16Script`).
     static func guessUTF16(_ data: Data) -> TextEncoding? {
         let sample = data.prefix(4096)
         guard sample.count >= 4, sample.count % 2 == 0 else { return nil }
@@ -265,7 +266,7 @@ public enum TextCodec {
         let half = sample.count / 2
         if oddZeros * 10 > half * 6, evenZeros * 10 < half { return .utf16LENoBOM }
         if evenZeros * 10 > half * 6, oddZeros * 10 < half { return .utf16BENoBOM }
-        return nil
+        return guessUTF16Script(sample)
     }
 
     /// UTF-16 bytes in the given byte order as text, by the project's own
