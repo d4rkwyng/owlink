@@ -37,6 +37,7 @@ Merged since the last release; ships in the next update.
 - **Reopen Closed Tab (Mac):** A split tab comes back split.
 - **Status bar (Mac):** In a narrow window, the word count is left out in whole parts instead of being cut to a wrong number.
 - **Cedric:** An answer whose code contains the text `</think>` is no longer cut off there.
+- **Numbered lists:** When renumbering makes a number shorter (10 to 9), a line below it that wasn't lined up under the item keeps its indent.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
 
 ## [0.7.8] - 2026-12-26

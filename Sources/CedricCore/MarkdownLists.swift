@@ -271,11 +271,12 @@ public enum MarkdownLists {
                         // ("10. " -> "9. ") removes only the added leading spaces,
                         // never a tab.
                         let oldWidth = prefixColumns(item.prefix, tabWidth: tabWidth)
+                        let content = col + item.contentWidth
                         item.bullet = String(want)
                         let delta = prefixColumns(item.prefix, tabWidth: tabWidth) - oldWidth
                         lines[k] = item.line
                         if delta != 0 {
-                            shiftChildren(&lines, after: k, column: col, by: delta, tabWidth: tabWidth, fenced: fenced)
+                            shiftChildren(&lines, after: k, column: col, by: delta, content: content, tabWidth: tabWidth, fenced: fenced)
                         }
                     }
                     top.last = want
@@ -296,14 +297,16 @@ public enum MarkdownLists {
     /// block-quote prefix and leaves the rest byte for byte, tabs included.
     /// Shrinking removes only added leading spaces: at most `|delta|`
     /// spaces already at the start of the rest, never a tab, and never a
-    /// space the line does not have. The span runs through the last
+    /// space the line does not have; a line outside a fence that starts left
+    /// of `content`, the item's old content column, was not lined up under
+    /// it and stays. The span runs through the last
     /// non-blank child, and through a fenced line inside it. A fence is
     /// not a list boundary (the renumber loop skips `fenced`) but it is
     /// still nested text, so a fenced line, even a blank one, takes the
     /// same prefix or removal. A non-fenced blank line in the span stays
     /// byte for byte. A blank line after that child, and the next line at
     /// `column` or less, stay put.
-    static func shiftChildren(_ lines: inout [String], after k: Int, column col: Int, by delta: Int, tabWidth: Int, fenced: Set<Int>) {
+    static func shiftChildren(_ lines: inout [String], after k: Int, column col: Int, by delta: Int, content: Int, tabWidth: Int, fenced: Set<Int>) {
         var end = lines.count
         var j = k + 1
         while j < lines.count {
@@ -329,7 +332,7 @@ public enum MarkdownLists {
             if !fenced.contains(m), isBlank(rest) { continue }
             if delta > 0 {
                 lines[m] = q + String(repeating: " ", count: delta) + String(rest)
-            } else if delta < 0 {
+            } else if delta < 0, fenced.contains(m) || columns(rest, tabWidth: tabWidth) >= content {
                 var i = rest.startIndex
                 var left = -delta
                 while left > 0, i < rest.endIndex, rest[i] == " " {

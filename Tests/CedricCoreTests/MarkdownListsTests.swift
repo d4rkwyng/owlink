@@ -82,6 +82,28 @@ func shown(_ text: NSString, _ e: TextEdit?) -> String? {
         #expect(ret("1. a‸\n2. b\n\nText\n\n7. z") == "1. a\n2. ‸\n3. b\n\nText\n\n7. z")
     }
 
+    /// grok16-01: "10. " -> "9. " pulls back only what was lined up under the old marker.
+    @Test func aShorterNumberKeepsTheIndentOfALineThatWasNotUnderIt() {
+        func renumbered(_ children: [String]) -> [String] {
+            var lines = ["8. h", "10. j"] + children
+            MarkdownLists.renumber(&lines, tabWidth: 4)
+            #expect(Array(lines.prefix(2)) == ["8. h", "9. j"])
+            return Array(lines.dropFirst(2))
+        }
+        #expect(renumbered(["    - child", "      more"]) == ["   - child", "     more"])
+        #expect(renumbered([" - child"]) == [" - child"])
+        #expect(renumbered(["   - child"]) == ["   - child"])
+        #expect(renumbered(["    - a", "  - b"]) == ["   - a", "  - b"])
+        // A checkbox, a nested list and a quote: lined up under the number's text, so pulled back.
+        for (before, after) in [(["8. h", "10. [ ] j", "    - c"], ["8. h", "9. [ ] j", "   - c"]),
+                                (["- a", "  8. h", "  10. j", "      - c", "   d"], ["- a", "  1. h", "  2. j", "     - c", "   d"]),
+                                (["> 8. h", "> 10. j", ">     - c", ">  - d"], ["> 8. h", "> 9. j", ">    - c", ">  - d"])] {
+            var lines = before
+            MarkdownLists.renumber(&lines, tabWidth: 4)
+            #expect(lines == after)
+        }
+    }
+
     @Test func tabIndentsTheItem() {
         #expect(tab("- a\n- b‸") == "- a\n  - b‸")
         #expect(tab("1. a\n2. b‸") == "1. a\n   1. b‸")
