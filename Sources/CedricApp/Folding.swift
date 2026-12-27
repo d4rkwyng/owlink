@@ -235,7 +235,7 @@ extension EditorWindowController {
         let fences = self.fences
         return FoldScanner(language: doc.language, text: text, index: index, engine: colorizer.engine,
                            inFence: doc.language == .markdown ? { fences.isInFence(text, index: index, line: $0) } : nil,
-                           tabWidth: indentation.width)
+                           tabWidth: tabWidth)
     }
 
     /// The tab's controller, made on the first fold.

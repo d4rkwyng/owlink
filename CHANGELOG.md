@@ -78,6 +78,8 @@ Merged since the last release; ships in the next update.
 - **Opening a large file (Mac):** Its tab goes to the window you opened it from, even if you switched to another window while it loaded.
 - **Reopen files from last session (iPhone and iPad):** A PDF, image or other file open in a viewer comes back at the next launch too.
 - **Hex view (Mac):** VoiceOver reads the byte at the current offset as you move.
+- **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
+- **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 
 ## [0.7.8] - 2026-12-26
 

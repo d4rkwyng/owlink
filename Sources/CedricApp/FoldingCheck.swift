@@ -361,6 +361,14 @@ extension DevChecks {
                 expect(py.folding?.state.folds.count == 1 && laidOutLines(py).filter { $0 < 6 } == [0, 4, 5], "Python: the def folds by indentation",
                        "\(laidOutLines(py))")
                 py.doc.markSaved()
+                // astra-406: a tab counts as wide as it is drawn (4), not as the spaces the file indents with (2).
+                let yaml = app.open(write("folding-tabs.yaml", "a:\n  b: 1\n  c:\n\td: 1\n    e: 2\n  f: 3\n"))!
+                sized(yaml)
+                focus(yaml)
+                yaml.textView.setSelectedRange(NSRange(location: yaml.lineIndex.starts[2], length: 0))
+                key(left, [.option, .command])
+                expect(yaml.tabWidth == 4 && yaml.indentation.width == 2 && laidOutLines(yaml).filter { $0 < 6 } == [0, 1, 2, 5],
+                       "a line indented with a tab folds under the line it is drawn below", "\(yaml.tabWidth) \(yaml.indentation.width) \(laidOutLines(yaml))")
                 // Plain text: no fold column, the menu is off.
                 let plain = app.open(write("folding.txt", "a {\n  b\n}\n"))!
                 sized(plain)
