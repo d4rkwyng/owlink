@@ -270,6 +270,38 @@ import Testing
         #expect(q.check == .clean)
     }
 
+    /// astra-757: a rewrite that joined two paragraphs was shown with no word about it.
+    @Test func joiningTwoParagraphsWarnsWithApplyOn() throws {
+        let head = "# Note for the team\n\n", tail = "\n\nThe customer wrote a letter.\n"
+        let first = "We need the form in order to book the room.", second = "We basically send it on Monday."
+        let text = head + first + "\n\n" + second + tail
+        func check(_ find: String, _ replace: String, _ language: String = "markdown", in t: String? = nil) throws -> OwlEditCheck {
+            try Self.check(t ?? text, language, "note.md", find: find, replace: replace).check
+        }
+        let both = first + "\n\n" + second
+        for language in ["markdown", "plain"] {
+            // The recorded answer, and the same on one line.
+            for joined in ["We need the form to book the room.\nWe send it on Monday.", "We need the form to book the room. We send it on Monday."] {
+                let c = try check(both, joined, language)
+                #expect(!c.failsValidation)
+                #expect(c.warningText == "Drops the blank line between two paragraphs (line 3)", "\(c)")
+            }
+        }
+        // The blank line at the edge of the edit.
+        #expect(try check(first + "\n\n", "We need the form. ").warnings.map(\.check) == [.paragraphs])
+        #expect(try check("\n\n" + second, " We send it on Monday.").warnings.map(\.check) == [.paragraphs])
+        // Kept, removed, split or put elsewhere: nothing to say.
+        #expect(try check(both, "We need the form to book the room.\n\nWe send it on Monday.") == .clean)
+        #expect(try check(both, "We need the form to book the room.") == .clean, "a paragraph removed")
+        #expect(try check(both, "We need the form.\n\nIt books the room.\n\nWe send it on Monday.") == .clean)
+        #expect(try check(both, second + "\n\n" + first) == .clean)
+        // A heading's blank line, a loose list made tight and code are not paragraphs joined.
+        #expect(try check("# Note for the team\n\nWe need", "# Note for the team\nWe need") == .clean)
+        #expect(try check("- one apple\n\n- two pears", "- one apple\n- two pears", in: "Buy:\n\n- one apple\n\n- two pears\n") == .clean)
+        #expect(try check("let a = 1\n\nlet b = 2", "let a = 1\nlet b = 2", in: "Code:\n\n```\nlet a = 1\n\nlet b = 2\n```\n") == .clean)
+        #expect(try check("alpha = 1\n\nbeta = 2", "alpha = 1\nbeta = 2", "toml", in: "alpha = 1\n\nbeta = 2\n") == .clean)
+    }
+
     @Test func negationCountsContractionsAndDrops() {
         #expect(OwlEditValidation.negationChange(original: "It never fails.", replacement: "It fails.") == "May change the meaning: drops “never”")
         #expect(OwlEditValidation.negationChange(original: "You can go.", replacement: "You can’t go.") == "May change the meaning: adds “can't”")

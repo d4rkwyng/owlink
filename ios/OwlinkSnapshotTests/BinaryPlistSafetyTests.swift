@@ -192,6 +192,31 @@ final class BinaryPlistSafetyTests: XCTestCase {
         browser.presentedViewController?.dismiss(animated: false)
     }
 
+    /// astra-308: Create Document with nowhere to write (a full disk, say) looked like a cancel: nothing was said.
+    func testANewDocumentThatCannotBeMadeSaysSo() throws {
+        RecoveryOffer.skipLaunchOffer()
+        let folder = DocumentBrowserViewController.newDocumentsFolder
+        defer { DocumentBrowserViewController.newDocumentsFolder = folder }
+        // A file where the folder should be.
+        DocumentBrowserViewController.newDocumentsFolder = try writeTemp(Data("x".utf8))
+        let browser = DocumentBrowserViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        windows.append(window)
+        var handed: (URL?, UIDocumentBrowserViewController.ImportMode)?
+        browser.documentBrowser(browser, didRequestDocumentCreationWithHandler: { handed = ($0, $1) })
+        XCTAssertNotNil(handed, "the browser hears back")
+        XCTAssertNil(handed?.0)
+        for _ in 0..<100 where !(browser.presentedViewController is UIAlertController) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        let alert = try XCTUnwrap(browser.presentedViewController as? UIAlertController, "nothing was said")
+        XCTAssertEqual(alert.title, "Couldn’t create the document")
+        XCTAssertFalse(alert.message?.isEmpty ?? true)
+        browser.presentedViewController?.dismiss(animated: false)
+    }
+
     /// Reopen with Encoding… tests for `bplist00` as the open does: a binary plist is refused.
     func testReopenWithEncodingRefusesABinaryPlist() throws {
         let data = try plistBytes()

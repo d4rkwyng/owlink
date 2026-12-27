@@ -184,6 +184,21 @@ import UniformTypeIdentifiers
         #expect(sh.contentTypes.allSatisfy { f.map[$0] == other })
     }
 
+    /// astra-93: ticked, then given to another app in Finder, ticked and unticked: the first app came back.
+    @Test func untickGivesBackTheAppChosenLast() async {
+        let f = Fake()
+        let newer = URL(fileURLWithPath: "/System/Applications/Notes.app")
+        for c in ["public.shell-script", "public.zsh-script", "public.bash-script"] { f.map[c] = other }
+        let (m, n) = make(f)
+        defer { TestDefaults.remove(n) }
+        let sh = DocumentTypes.all.first { $0.label == "SH" }!
+        #expect(await m.setOwlink(true, for: sh) == .done)
+        for c in sh.contentTypes { f.map[c] = newer }
+        #expect(await m.setOwlink(true, for: sh) == .done)
+        #expect(await m.setOwlink(false, for: sh) == .done)
+        #expect(sh.contentTypes.allSatisfy { f.map[$0] == newer })
+    }
+
     @Test func untickWithNoEarlierApp() async {
         let f = Fake()
         f.map["public.toml"] = owlink

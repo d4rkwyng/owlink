@@ -693,16 +693,21 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
 
     // MARK: Delegate
 
+    /// Where a new document is made before the browser moves it (tests: a folder that can't be written).
+    static var newDocumentsFolder = FileManager.default.temporaryDirectory
+
     func documentBrowser(_ controller: UIDocumentBrowserViewController,
                          didRequestDocumentCreationWithHandler importHandler: @escaping (URL?, ImportMode) -> Void) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = Self.newDocumentsFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let url = dir.appendingPathComponent(String(localized: "Untitled") + ".txt")
         do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data().write(to: url)
             importHandler(url, .move)
         } catch {
+            // The browser takes this for a cancel and says nothing (a full disk, say).
             importHandler(nil, .none)
+            alert(String(localized: "Couldn’t create the document"), error.localizedDescription)
         }
     }
 

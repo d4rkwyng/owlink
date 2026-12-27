@@ -241,13 +241,13 @@ final class StatsPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
             docCounts = TextStats.count(ns, range: NSRange(location: 0, length: ns.length))
             tab.editing.documentCounts = .some(docCounts)
         }
-        set("", docCounts, lines: tab.lineIndex.lineCount)
+        set("", docCounts, lines: tab.countedLines)
         updateDaily()
         let sel = tab.textView.selectedRange()
         let hasSel = sel.length > 0
         selectionHeader.isHidden = !hasSel
         for k in ["words", "characters", "lines", "reading"] { cells["sel." + k]?.isHidden = !hasSel }
-        if hasSel { set("sel.", TextStats.count(ns, range: sel), lines: nil) } else { for k in ["words", "characters", "lines", "reading"] { values["sel." + k] = nil } }
+        if hasSel { set("sel.", TextStats.count(ns, range: sel), lines: tab.linesTouched(by: sel)) } else { for k in ["words", "characters", "lines", "reading"] { values["sel." + k] = nil } }
         updateGoal(words: docCounts?.words)
     }
 
