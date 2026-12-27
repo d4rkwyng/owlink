@@ -529,6 +529,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         clipsToBounds = true
         build()
         load(root)
+        NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive(_:)),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -809,13 +811,10 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     func load(_ node: FolderNode) {
         guard node.isDirectory else { return }
         if node.isLoading { relistAfterLoad.insert(ObjectIdentifier(node)); return }
-        if node.entry.isSymlink, FolderTree.wouldLoop(node.url, ancestors: node.ancestors.map(\.url)) {
-            // A link back up the tree: shown, never expanded into.
-            node.loadError = String(localized: "Links to a folder above it")
-            apply([], to: node)
-            return
-        }
         node.isLoading = true
+        // A link back up the tree: shown, never expanded into. Looked up off the main thread: a link to a disk that
+        // doesn't answer would hold it.
+        let above = node.entry.isSymlink ? node.ancestors.map(\.url) : []
         let url = node.url, hidden = showHidden, ignore = ignore
         let revealed = Set(revealedHiddenURLs
             .filter { $0.deletingLastPathComponent().standardizedFileURL == url.standardizedFileURL }
@@ -824,7 +823,11 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         DispatchQueue.global(qos: .userInitiated).async {
             var entries: [FolderEntry] = []
             var failure: String?
-            do { entries = try FolderTree.list(url, showHidden: hidden, ignore: ignore, revealed: revealed) } catch { failure = error.localizedDescription }
+            if !above.isEmpty, FolderTree.wouldLoop(url, ancestors: above) {
+                failure = String(localized: "Links to a folder above it")
+            } else {
+                do { entries = try FolderTree.list(url, showHidden: hidden, ignore: ignore, revealed: revealed) } catch { failure = error.localizedDescription }
+            }
             // The rows' Finder icons, drawn here so they are ready when the rows are.
             FolderIcons.shared.warm(entries, in: url)
             let result = MainBox(value: (entries, failure))
@@ -1430,8 +1433,22 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
-        guard let n = (notification.userInfo?["NSObject"] as? FolderNode)?.compactTail, !n.isLoaded, !n.isLoading else { return }
-        load(n)
+        guard let n = (notification.userInfo?["NSObject"] as? FolderNode)?.compactTail, !n.isLoading else { return }
+        if !n.isLoaded { load(n) } else if !bulkExpanding { relistLinkedFolders(in: n) }
+    }
+
+    /// Lists the folders reached through a link again. The watcher covers only the opened folder, and a watcher on
+    /// every link's target could mean the whole home folder, so this runs when such a row is opened and when the
+    /// app comes to the front.
+    private func relistLinkedFolders(in node: FolderNode) {
+        guard isShown, treeRoot(node) === root else { return }
+        let linked = node.entry.isSymlink || node.ancestors.contains { $0.entry.isSymlink }
+        for n in linked ? node.loadedFolders : node.loadedLinkedFolders { load(n) }
+    }
+
+    @objc private func appBecameActive(_ notification: Notification) {
+        guard root.isLoaded else { return }
+        relistLinkedFolders(in: root)
     }
 
     /// Type-select: the row's name as shown.

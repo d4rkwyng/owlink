@@ -444,6 +444,41 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         #expect(root.child(named: decomposed)?.name == composed)
     }
 
+    /// Foundation refuses to list a URL that is itself a link ("Not a directory"), so a linked folder never opened.
+    @Test func aLinkedFolderListsWhatItPointsTo() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("linked-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: base) }
+        try fm.createDirectory(at: base.appendingPathComponent("real/sub"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: base.appendingPathComponent("proj"), withIntermediateDirectories: true)
+        try Data().write(to: base.appendingPathComponent("real/one.txt"))
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("real/again").path, withDestinationPath: "sub")
+        try fm.createSymbolicLink(at: base.appendingPathComponent("proj/link"), withDestinationURL: base.appendingPathComponent("real"))
+        try fm.createSymbolicLink(atPath: base.appendingPathComponent("proj/twice").path, withDestinationPath: "link")
+        for name in ["link", "twice"] {
+            for slash in [false, true] {
+                let listed = try FolderTree.list(base.appendingPathComponent("proj/\(name)", isDirectory: slash))
+                #expect(listed.map(\.name) == ["again", "sub", "one.txt"], "\(name) \(slash)")
+                #expect(listed.first?.isDirectory == true && listed.first?.isSymlink == true)
+            }
+        }
+        // One that points nowhere still says it can't be read.
+        try fm.removeItem(at: base.appendingPathComponent("real"))
+        #expect(throws: (any Error).self) { try FolderTree.list(base.appendingPathComponent("proj/link")) }
+    }
+
+    /// astra-185: the watcher covers the opened folder only, so these are listed again by hand.
+    @Test func loadedLinkedFoldersAreTheLoadedOnesAtOrBelowALink() throws {
+        let root = FolderNode(root: URL(fileURLWithPath: "/p"))
+        root.apply([e("src", dir: true), FolderEntry(name: "link", isDirectory: true, isSymlink: true)])
+        #expect(root.loadedLinkedFolders.isEmpty)
+        try #require(root.descendant("src")).apply([FolderEntry(name: "deep", isDirectory: true, isSymlink: true)])
+        try #require(root.descendant("src/deep")).apply([])
+        try #require(root.descendant("link")).apply([e("sub", dir: true), e("closed", dir: true)])
+        try #require(root.descendant("link/sub")).apply([e("a.txt")])
+        #expect(Set(root.loadedLinkedFolders.map(\.url.path)) == ["/p/src/deep", "/p/link", "/p/link/sub"])
+    }
+
     @Test func nodesLoadLazilyAndKeepTheirChildrenAcrossRelistings() {
         let root = FolderNode(root: URL(fileURLWithPath: "/p"))
         #expect(!root.isLoaded && root.children == nil)
