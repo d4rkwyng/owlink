@@ -58,8 +58,11 @@ changes since build 20:
   Apple's Vision text recognition (nothing is sent anywhere): a progress
   strip ("Recognizing text, page N of M") with a Cancel, the result opens
   read-only and marked "Text recognized from scanned pages, may contain
-  errors." Recognition stops at 200 pages and says so. Leaving the viewer
-  cancels it.
+  errors." In a PDF that mixes scanned pages with normal ones, only the
+  scanned pages are recognized, and the text stays in page order. Only
+  scanned pages among the first 200 are read, and the note says when some
+  were left out. If recognition fails, a PDF with normal pages still opens
+  with their text. Leaving the viewer cancels it.
 - ⌘, opens Owlink's Settings from the file browser too, before an editor
   is up (with a hardware keyboard; it did nothing, or opened the system's
   Settings app, then). In the first second after launch the system Settings

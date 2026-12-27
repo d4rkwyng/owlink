@@ -2,6 +2,7 @@
 // is not on iOS, which installs from the App Store).
 #if os(macOS)
 import Darwin
+import DiskArbitration
 import Foundation
 import Security
 
@@ -29,7 +30,7 @@ public enum AppLocation: Equatable, Sendable {
     /// really is (it may already be /Applications/Owlink.app), when macOS
     /// says.
     case translocated(original: URL?)
-    /// On a read-only volume under /Volumes (a mounted disk image).
+    /// On a mounted disk image or a read-only volume under /Volumes.
     case diskImage
     /// Anywhere else (Downloads, Desktop, a build folder…). `quarantined`:
     /// the bundle carries com.apple.quarantine (it was downloaded).
@@ -65,13 +66,13 @@ public enum AppLocation: Equatable, Sendable {
     /// - applicationsFolders: /Applications and ~/Applications.
     public static func classify(bundle: URL, translocated: Bool?, original: URL?,
                                 applicationsFolders: [URL], onReadOnlyVolume: Bool,
-                                quarantined: Bool) -> AppLocation {
+                                quarantined: Bool, onDiskImage: Bool = false) -> AppLocation {
         let path = bundle.standardizedFileURL.path
         if translocated ?? path.contains(translocationMarker) {
             return .translocated(original: original)
         }
         if isInside(bundle, anyOf: applicationsFolders) { return .applications }
-        if onReadOnlyVolume && path.hasPrefix("/Volumes/") { return .diskImage }
+        if (onReadOnlyVolume || onDiskImage) && path.hasPrefix("/Volumes/") { return .diskImage }
         return .elsewhere(quarantined: quarantined)
     }
 
@@ -99,9 +100,27 @@ public enum AppLocation: Equatable, Sendable {
         let t = Translocation.isTranslocated(bundle)
         let original = (t ?? false) ? Translocation.originalURL(bundle) : nil
         let readOnly = (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+        let onDiskImage = bundle.standardizedFileURL.path.hasPrefix("/Volumes/") && isDiskImageVolume(bundle)
         return classify(bundle: bundle, translocated: t, original: original,
                         applicationsFolders: applicationsFolders(), onReadOnlyVolume: readOnly,
-                        quarantined: Quarantine.has(bundle))
+                        quarantined: Quarantine.has(bundle), onDiskImage: onDiskImage)
+    }
+
+    fileprivate static func isDiskImageVolume(_ url: URL) -> Bool {
+        // Disk Arbitration expects the mount point, which may be several folders above the bundle.
+        guard let volume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume,
+              let session = DASessionCreate(nil),
+              let disk = DADiskCreateFromVolumePath(nil, session, volume as CFURL),
+              let description = DADiskCopyDescription(disk) as? [String: Any]
+        else { return false }
+        return isDiskImage(description: description)
+    }
+
+    /// Pure decision on a Disk Arbitration description dictionary. Real DA reports
+    /// DADeviceProtocol "Virtual Interface" and DADeviceModel "Disk Image" for
+    /// HFS+, APFS and sparsebundle images (macOS 15 and 26, captured in a VM).
+    static func isDiskImage(description: [String: Any]) -> Bool {
+        description[kDADiskDescriptionDeviceModelKey as String] as? String == "Disk Image"
     }
 }
 
@@ -259,12 +278,17 @@ public protocol AppInstallFileSystem {
     /// running app's own: its designated requirement and code hash.
     func signatureMatchesRunningApp(_ url: URL) -> Bool
     func isReadOnlyVolume(_ url: URL) -> Bool
+    func isDiskImageVolume(_ url: URL) -> Bool
     /// Which app is at `url`: its bundle identifier, signing team and name
     /// (nil fields for what can't be read).
     func appIdentity(at url: URL) -> AppIdentity
     /// The running app's own (nil when it can't be read; then nothing is
     /// ever replaced).
     var runningAppIdentity: AppIdentity? { get }
+}
+
+public extension AppInstallFileSystem {
+    func isDiskImageVolume(_ url: URL) -> Bool { false }
 }
 
 public enum AppMoveError: Error, Equatable, Sendable {
@@ -325,9 +349,11 @@ public struct AppMovePlan: Equatable, Sendable {
         let trashOriginal: Bool
         switch location {
         case .translocated:
-            trashOriginal = original.map { !destinationIsOriginal && fs.exists($0) && !fs.isReadOnlyVolume($0) } ?? false
+            trashOriginal = original.map {
+                !destinationIsOriginal && fs.exists($0) && !fs.isReadOnlyVolume($0) && !fs.isDiskImageVolume($0)
+            } ?? false
         case .elsewhere:
-            trashOriginal = !same(source, destination) && !fs.isReadOnlyVolume(source)
+            trashOriginal = !destinationIsOriginal && !fs.isReadOnlyVolume(source) && !fs.isDiskImageVolume(source)
         case .diskImage, .applications:
             trashOriginal = false
         }
@@ -580,6 +606,7 @@ public struct LiveAppInstallFileSystem: AppInstallFileSystem {
     public func isReadOnlyVolume(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
     }
+    public func isDiskImageVolume(_ url: URL) -> Bool { AppLocation.isDiskImageVolume(url) }
     public func appIdentity(at url: URL) -> AppIdentity { AppIdentity.of(appAt: url) }
 
     static func renamex(_ from: URL, _ to: URL, _ flags: UInt32) throws {

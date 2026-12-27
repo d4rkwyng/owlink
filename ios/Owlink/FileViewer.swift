@@ -628,11 +628,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         switch outcome {
         case .text(let t): pushText(t, url: url, note: nil)
         case .recognised(let r):
-            var note = String(localized: "Text recognized from scanned pages, may contain errors.")
-            if r.truncated {
-                note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
-            }
-            pushText(r.text, url: url, note: note)
+            pushText(r.text, url: url, note: Self.recognizedNote(r))
         case .cancelled: break
         case .unreadable: showTextProblem(String(localized: "“\(name)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
         case .locked: showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
@@ -641,6 +637,17 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .recognitionFailed(let page): showTextProblem(String(localized: "Text recognition failed on page \(page) of “\(name)”. Try again."))
         case .nothingRecognised(let read, let count): showTextProblem(Self.nothingRecognized(name, pagesRead: read, pageCount: count))
         }
+    }
+
+    /// The line above text that was recognized, or that leaves out scanned pages.
+    static func recognizedNote(_ r: RecognisedPDFText) -> String {
+        var parts: [String] = []
+        if r.hasRecognisedText { parts.append(String(localized: "Text recognized from scanned pages, may contain errors.")) }
+        if r.truncated {
+            parts.append(r.pagesRead > 0 ? String(localized: "Scanned pages after page \(r.pagesRead) of \(r.pageCount) weren’t read.")
+                                         : String(localized: "The scanned pages weren’t read."))
+        }
+        return parts.joined(separator: " ")
     }
 
     /// A scan with no text on the pages that were read, which may not be all of them.
