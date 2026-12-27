@@ -2371,10 +2371,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         case recount
     }
 
-    /// Searches run off the main thread, one at a time (a new one cancels
-    /// the one running), each within a time limit and a match cap
+    /// A tab's searches run off the main thread, one at a time (a new one
+    /// cancels the one running; another tab's never waits), each within a time limit and a match cap
     /// (FindEngine.boundedFind), through FindJob.
-    static let findQueue = DispatchQueue(label: "owlink.find", qos: .userInitiated)
+    let findQueue = DispatchQueue(label: "owlink.find", qos: .userInitiated)
 
     /// The selection and the text's revision now: where a search the user
     /// asks for starts from.
@@ -2452,7 +2452,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let started = origin ?? findOrigin()
         let token = FindCancelToken()
         findToken = token
-        FindJob.start(token: token, on: Self.findQueue, work: {
+        FindJob.start(token: token, on: findQueue, work: {
             let found = try FindEngine.boundedFind(re, in: text, timeLimit: limit, isCancelled: { token.isCancelled })
             guard case .step(let backwards) = action else { return (found: found, target: nil as NSRange?) }
             // Past a capped list the next match was never listed: search on from the origin.
@@ -2585,7 +2585,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         let token = FindCancelToken()
         findToken = token
         findBar.status.stringValue = String(localized: "Replacing…")
-        FindJob.start(token: token, on: Self.findQueue, work: {
+        FindJob.start(token: token, on: findQueue, work: {
             try FindEngine.boundedReplaceAll(re, in: text, template: template, options: options, lineBreaks: breaks,
                                              timeLimit: limit, isCancelled: { token.isCancelled })
         }, deliver: { [weak self] result in

@@ -82,7 +82,7 @@ extension EditorWindowController {
             // Its own reader: HexSource's page cache is for the main thread,
             // and the view reads through the tab's source while drawing.
             guard let reader = pane.hex.source.reader() else { state.token = nil; self.findBar.status.stringValue = ""; NSSound.beep(); return }
-            FindJob.start(token: token, on: Self.findQueue, work: {
+            FindJob.start(token: token, on: self.findQueue, work: {
                 try HexFind.find(query, options: options, in: reader, isCancelled: { token.isCancelled })
             }, deliver: { [weak self] result in
                 MainActor.assumeIsolated {
@@ -125,7 +125,7 @@ extension EditorWindowController {
         let query = state.query, options = state.options
         let token = FindCancelToken()
         state.token = token
-        FindJob.start(token: token, on: Self.findQueue, work: {
+        FindJob.start(token: token, on: self.findQueue, work: {
             try HexFind.step(query, options: options, in: reader, found: found, from: from, backwards: backwards, isCancelled: { token.isCancelled })
         }, deliver: { [weak self] result in
             MainActor.assumeIsolated {
