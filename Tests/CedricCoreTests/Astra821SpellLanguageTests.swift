@@ -73,4 +73,20 @@ import Testing
         #expect(!SpellLanguageChoice.isCaseOnlyChange("teh", "the"))
         #expect(!SpellLanguageChoice.isCaseOnlyChange("teh", "teh"))
     }
+
+    /// Guesses and corrections as macOS 15 and 26 give them.
+    @Test func bestFirstPrefersTheCorrection() {
+        #expect(SpellLanguageChoice.bestFirst(["done", "don't", "Don", "wont"], correction: "don't") == ["don't", "done", "Don", "wont"])
+        #expect(SpellLanguageChoice.bestFirst(["Libra", "library"], correction: "library").first == "library")
+        #expect(SpellLanguageChoice.bestFirst(["wish", "with"], correction: "which") == ["which", "wish", "with"], "one the guesses lack")
+        #expect(SpellLanguageChoice.bestFirst(["alto", "alit", "slot", "a lot"], correction: "a lot").first == "a lot")
+    }
+
+    /// GUARD: no correction, or one that splits a word, leaves the guesses as they are.
+    @Test func bestFirstKeepsTheGuessesOtherwise() {
+        #expect(SpellLanguageChoice.bestFirst(["wetter", "whether"], correction: nil) == ["wetter", "whether"])
+        #expect(SpellLanguageChoice.bestFirst(["address", "dress", "a dress"], correction: "a dress") == ["address", "dress", "a dress"])
+        #expect(SpellLanguageChoice.bestFirst([], correction: nil).isEmpty)
+        #expect(SpellLanguageChoice.bestFirst(["the"], correction: "the") == ["the"])
+    }
 }

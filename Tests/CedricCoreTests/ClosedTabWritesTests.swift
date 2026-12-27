@@ -71,6 +71,43 @@ import Testing
         #expect(s.allTabs.first { $0.id == tab.id }?.path == b)
     }
 
+    /// astra-530: the close itself couldn't write the text, a later session
+    /// save did, and then its commit failed.
+    @Test func fixAClosedTabsLateWriteRecoversOnTheCopysPath() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: a, hasBuffer: true)
+        try first.writeBuffer(tab.id, text: "original, unsaved", path: a)
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        var closed = tab
+        closed.path = b
+        try first.writeClosedBuffer(closed, text: "COPY ONLY", sequence: 1)
+
+        let relaunch = SessionStore(directory: dir)
+        guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+        #expect(relaunch.readBuffer(tab.id) == "COPY ONLY")
+        #expect(s.allTabs.first { $0.id == tab.id }?.path == b, "the copy's text is not put on the original")
+    }
+
+    /// GUARD: a closed tab still on its own file, and one that never had a file.
+    @Test func guardAClosedTabsLateWriteKeepsItsOwnFile() throws {
+        for path in [a, nil] as [String?] {
+            let dir = tempDir()
+            defer { try? fm.removeItem(at: dir) }
+            let first = SessionStore(directory: dir)
+            let tab = SessionTab(path: path, hasBuffer: true)
+            try first.writeBuffer(tab.id, text: "before", path: path)
+            try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+            try first.writeClosedBuffer(tab, text: "after", sequence: 1)
+
+            let relaunch = SessionStore(directory: dir)
+            guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+            #expect(relaunch.readBuffer(tab.id) == "after")
+            #expect(s.allTabs.first { $0.id == tab.id }?.path == path)
+        }
+    }
+
     @Test func fixTheCopysTextIsNeverOnTheOriginalsTab() throws {
         let dir = tempDir()
         defer { try? fm.removeItem(at: dir) }

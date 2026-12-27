@@ -63,6 +63,10 @@ enum AICheck {
             if let down = ev(.leftMouseDown), let up = ev(.leftMouseUp) {
                 NSApp.postEvent(up, atStart: false)
                 w.sendEvent(down)
+                // As OwlCheck.click: on macOS 26 and later the button tracks after sendEvent returns. Without this the
+                // press below came on top of the click, and turned the setting off again.
+                let until = Date().addingTimeInterval(0.06)
+                while let e = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
             }
         }
         if !happened() {

@@ -56,6 +56,9 @@ Merged since the last release; ships in the next update.
 - **Folder sidebar and Quick Open (Mac):** Opening a Finder alias opens the file or folder it points to. Before, the alias's own data was shown.
 - **Fix Typos:** In JavaScript and TypeScript, names inside a template string's `${ }` are no longer offered as typos.
 - **PDFs, pictures and other viewer tabs (Mac):** With no text tab open, the first shortcut or menu in a new viewer tab no longer takes the keyboard away from it. In a PDF, ⌘A and ⌘C did nothing until you clicked the page.
+- **Recovery after a crash (Mac):** Text from a tab you had saved under a new name and closed while the disk was full comes back on the new file, not on the one it was copied from.
+- **Fix Typos (Mac):** Fix All and the first suggestion use macOS's own correction when it has one: "dont" becomes "don't" and "libary" becomes "library", not "done" and "Libra".
+- **Reopening your windows (Mac):** A window keeps its size and place when its first tab was never in front. Before, it could come back at the default size, or at an older one.
 
 ## [0.7.8] - 2026-12-26
 

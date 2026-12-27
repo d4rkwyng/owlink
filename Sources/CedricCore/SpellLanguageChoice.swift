@@ -81,6 +81,18 @@ public enum SpellLanguageChoice {
         word != guess && word.lowercased() == guess.lowercased()
     }
 
+    /// The checker's `guesses` for a misspelled word with the best one
+    /// first, which is the one Fix All uses and Fix Typos… preselects. The
+    /// guesses come by likeness alone ("dont": "done", "libary": "Libra"),
+    /// while macOS's autocorrection (`correction`, nil when it isn't sure)
+    /// also weighs how common a word is ("don't", "library"). A correction
+    /// that splits the word stays where the guesses have it: "adress" is
+    /// "address", not "a dress"; only "alot" is nearly always "a lot".
+    public static func bestFirst(_ guesses: [String], correction: String?) -> [String] {
+        guard let correction, !correction.isEmpty, !correction.contains(" ") || correction.lowercased() == "a lot" else { return guesses }
+        return [correction] + guesses.filter { $0 != correction }
+    }
+
     /// The bubble's list of what Fix All would change: "harbour → harbor"
     /// per word (each word once), at most `limit` lines, then "and N more".
     public static func reviewList(_ pairs: [(word: String, replacement: String)], limit: Int = 8) -> String {

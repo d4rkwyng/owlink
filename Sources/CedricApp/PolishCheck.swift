@@ -92,10 +92,14 @@ enum PolishCheck {
             report(t >= 30, "owl-drag/caret-text-readable", "ink=\(t)")
         }
 
+        // The presses above went straight to the window, so with keyboard navigation on the owl took the keyboard
+        // (his acceptsFirstResponder looks at the app's current event, which a real click is).
+        window.makeFirstResponder(tab.textView)
         // Caret moves away (more lines): he's back at full strength, top left.
         TypingCheck.type(window, String(repeating: "\n", count: 14) + "far below")
         TypingCheck.settle(0.4)
-        report(!oc.owlFaded && owl.alphaValue > 0.99, "owl-drag/unfades", "alpha=\(owl.alphaValue)")
+        report(!oc.owlFaded && owl.alphaValue > 0.99, "owl-drag/unfades",
+               "faded=\(oc.owlFaded) alpha=\(owl.alphaValue) caret=\(tab.textView.selectedRange().location) of \((tab.text as NSString).length) owl=\(owl.frame)")
         (rep, root) = render(window, "\(out)/owl-drag-top-left.png")
         if let rep {
             let r = owl.convert(owl.bounds, to: root)

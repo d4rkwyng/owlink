@@ -1231,18 +1231,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // Any tab still in the set: the window was floating, including
                 // one saved while full screen has the level at something else.
                 let floats = group.contains { floatingWindows.contains(ObjectIdentifier($0)) }
-                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: group.first?.frameDescriptor,
+                // The frame of the tab in front: AppKit moves a background tab's
+                // window only when that tab is shown, so the first tab's can be
+                // the default one, or from before the window was moved.
+                let front = group.first { $0.tabGroup?.selectedWindow === $0 } ?? group.first
+                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: front?.frameDescriptor,
                                               floatOnTop: floats ? true : nil))
             }
         }
         // Closed tabs whose text couldn't be written when they closed: on
         // every save until it is (not only at quit).
-        var memoryOnly: [(UUID, String, Int, Int?)] = []
+        var memoryOnly: [(SessionTab, String, Int, Int?)] = []
         keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))
         for c in closedTabs where c.hasBuffer {
             if let text = closedTexts[c.id] {
                 sessionWriteSequence += 1
-                memoryOnly.append((c.id, text, sessionWriteSequence, closedTextRevision[c.id]))
+                memoryOnly.append((c, text, sessionWriteSequence, closedTextRevision[c.id]))
                 needs[c.id] = .written(sessionWriteSequence)
             } else {
                 needs[c.id] = .onDisk
@@ -1271,10 +1275,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     failures.append(error.localizedDescription)
                 }
             }
-            for (id, text, seq, _) in lateClosed {
+            for (tab, text, seq, _) in lateClosed {
                 do {
-                    try store.writeBuffer(id, text: text, open: false, sequence: seq)
-                    ok.insert(id)
+                    try store.writeClosedBuffer(tab, text: text, sequence: seq)
+                    ok.insert(tab.id)
                 } catch {
                     FileHandle.standardError.write(Data("session: closed tab's buffer write failed: \(error)\n".utf8))
                     failures.append(error.localizedDescription)
@@ -1311,8 +1315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return }
             // Only the copy this save wrote: one kept since (reopened,
             // edited, closed again with the write failing) stays.
-            for (id, _, _, revision) in lateClosed where ok.contains(id) && self.closedTextRevision[id] == revision {
-                self.dropClosedText(id)
+            for (tab, _, _, revision) in lateClosed where ok.contains(tab.id) && self.closedTextRevision[tab.id] == revision {
+                self.dropClosedText(tab.id)
             }
             for id in missing where needed[id] == .onDisk {
                 if let d = docs[id] { d.sessionChangeCount = -1; continue }

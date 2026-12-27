@@ -1149,6 +1149,14 @@ public final class SessionStore: @unchecked Sendable {
         try writeBuffer(id, text: text, open: true, path: filePath)
     }
 
+    /// A closed tab's text kept in memory since its close couldn't write it,
+    /// journaled with the file the closed tab is on, as `writeClosingBuffer`
+    /// is: after a Save As, the last committed session may still have the tab
+    /// open on the file it was copied from.
+    public func writeClosedBuffer(_ tab: SessionTab, text: String, sequence: Int) throws {
+        try writeBuffer(tab.id, text: text, open: false, sequence: sequence, path: tab.path)
+    }
+
     /// Writes tab `id`'s unsaved text. `open`: the tab is open (false: a
     /// closed tab's text kept in memory since its close couldn't write it).
     /// `sequence`: the caller's number for this write, noted once it has
