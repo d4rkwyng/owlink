@@ -65,6 +65,8 @@ Merged since the last release; ships in the next update.
 - **VoiceOver (Mac):** On Cedric's cards, Apply and Skip are read once, and a dimmed Apply says why.
 - **UTF-16 files (Mac, iPhone and iPad):** A Japanese, Chinese, Korean, Russian, Greek, Arabic, Hebrew or Thai file in UTF-16 without a byte order mark opens as text. Before, it was taken for a binary file.
 - **Reopen files from last session (iPhone and iPad):** With this off, Owlink no longer keeps the path of the last file you opened. Turning it off deletes the one it had.
+- **Export as HTML (Mac, iPhone and iPad):** The page shows its pictures when you save it in another folder or share it. Before, they were missing anywhere but next to the document.
+- **Markdown preview:** A link or picture written with angle brackets because its name has a space, such as `![](<my images/a.png>)`, works.
 
 ## [0.7.8] - 2026-12-26
 

@@ -61,7 +61,7 @@ extension EditorWindowController {
             if let folder { panel.directoryURL = folder }
             let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
                 guard r == .OK, let url = panel.url else { return }
-                self?.writeExport(Data(html.utf8), to: url)
+                self?.writeHTMLExport(html, to: url, folder: folder, vault: vault)
             }
             if let w = self.window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }
         }
@@ -82,6 +82,21 @@ extension EditorWindowController {
             }
         }
         if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }
+    }
+
+    /// Beside the document the page keeps its pictures' paths; anywhere
+    /// else they would be missing, so the page holds them (astra-36).
+    func writeHTMLExport(_ html: String, to url: URL, folder: URL?, vault: WikiVault?, done: (@MainActor () -> Void)? = nil) {
+        guard let folder, !MarkdownExport.keepsImagePaths(savedAt: url, documentFolder: folder) else {
+            writeExport(Data(html.utf8), to: url)
+            done?()
+            return
+        }
+        let openedRoot = PreviewController.openedRoot(for: folder)
+        MarkdownWork.run({ MarkdownExport.embeddingImages(html, folder: folder, openedRoot: openedRoot, vault: vault) }) { [weak self] page in
+            self?.writeExport(Data(page.utf8), to: url)
+            done?()
+        }
     }
 
     private func writeExport(_ data: Data, to url: URL) {

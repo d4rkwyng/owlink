@@ -3048,7 +3048,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         MarkdownExportIOS.renderPage(
             markdown: textView.text,
             title: MarkdownExport.baseName(displayName: document.displayName),
-            folder: document.fileURL.deletingLastPathComponent()
+            folder: document.fileURL.deletingLastPathComponent(),
+            embedImages: true
         ) { [weak self] html, _, _ in
             self?.shareExport(Data(html.utf8), ext: "html")
         }
