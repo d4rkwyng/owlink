@@ -32,6 +32,7 @@ Merged since the last release; ships in the next update.
 - **XML:** A file whose entities refer to each other in a loop gets a message that says so.
 - **Rewrite Selection:** When Cedric writes the new text in his answer instead of proposing it, you get the card with Apply all the same. When there is no edit, he says so.
 - **Rewrite and Add Comments:** Cedric says so when his answer has no edit you can apply.
+- **Open Quickly (Mac):** Files of a folder show at once, even when a folder on a slow drive was open just before.
 - **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
 
 ## [0.7.8] - 2026-12-26

@@ -1,5 +1,6 @@
 import AppKit
 import CedricCore
+import os
 
 /// File › Open Quickly… (⌥⌘O): the folder sidebar's files for the command
 /// palette's file mode (QuickOpen.swift in CedricCore has the index and
@@ -36,13 +37,18 @@ final class QuickOpenFiles {
     private(set) var builds = 0, refreshes = 0
     /// How long the last full build took (listing and preparing), in ms.
     private(set) var lastBuildMilliseconds: Double = 0
-    private static let queue = DispatchQueue(label: "cedric.quick-open", qos: .userInitiated)
+    /// One per folder: a slow drive's index never holds up another folder's (astra-343).
+    private let queue = DispatchQueue(label: "cedric.quick-open", qos: .userInitiated)
+    /// Set once this folder is gone (another was opened): its walk stops at the next subfolder.
+    private let gone = OSAllocatedUnfairLock(initialState: false)
 
     init(root: URL, realRoot: String, showHidden: Bool) {
         self.root = root
         self.realRoot = realRoot
         self.showHidden = showHidden
     }
+
+    deinit { gone.withLock { $0 = true } }
 
     var isIndexing: Bool { running }
     var truncated: Bool { index?.truncated ?? false }
@@ -62,10 +68,11 @@ final class QuickOpenFiles {
         pendingFull = false
         pending = [:]
         running = true
-        let root = root, hidden = showHidden, ref = WeakRef(self)
-        Self.queue.async {
+        let root = root, hidden = showHidden, ref = WeakRef(self), gone = gone
+        queue.async {
             let t0 = CACurrentMediaTime()
-            let idx = FileIndex.build(root: root, showHidden: hidden)
+            let idx = FileIndex.build(root: root, showHidden: hidden, cancelled: { gone.withLock { $0 } })
+            if gone.withLock({ $0 }) { return }
             let result = MainBox(value: (idx, FileMatchIndex(paths: idx.paths)))
             let ms = (CACurrentMediaTime() - t0) * 1000
             DispatchQueue.main.async {
@@ -99,9 +106,10 @@ final class QuickOpenFiles {
         }
         pending = [:]
         running = true
-        let ref = WeakRef(self), box = MainBox(value: jobs)
-        Self.queue.async {
-            for j in box.value { idx.refresh(j.rel, base: j.base, recursive: j.recursive) }
+        let ref = WeakRef(self), box = MainBox(value: jobs), gone = gone
+        queue.async {
+            for j in box.value { idx.refresh(j.rel, base: j.base, recursive: j.recursive, cancelled: { gone.withLock { $0 } }) }
+            if gone.withLock({ $0 }) { return }
             let result = MainBox(value: (idx, FileMatchIndex(paths: idx.paths)))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
