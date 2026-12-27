@@ -258,6 +258,35 @@ extension DevChecks {
             },
         ]
         steps += steps2
+        // astra-427: the tab goes to the window it was opened from, though another is in front by then.
+        let url5 = dir.appendingPathComponent("bigopen-5.log")
+        let gate5 = DispatchSemaphore(value: 0)
+        var asked = ""
+        var from: EditorWindowController?, elsewhere: EditorWindowController?, arrived5: EditorWindowController?
+        steps += [
+            sync {
+                try? FileManager.default.copyItem(at: url, to: url5)
+                let others = app.tabs.compactMap(\.window)
+                app.newWindow(nil)
+                from = app.tabs.last
+                expect(!others.isEmpty && from?.window?.isVisible == true && !others.contains { from?.window?.tabGroup?.windows.contains($0) == true },
+                       "File › New Window opens a window of its own", "\(from?.window?.tabGroup?.windows.map(\.title) ?? [])")
+                AppDelegate.backgroundReadGateForChecks = gate5
+                asked = AppDelegate.documentKeyWindow?.title ?? "no key window"
+                app.open(url5, background: true) { arrived5 = $0 }
+                app.newWindow(nil)
+                elsewhere = app.tabs.last
+                gate5.signal()
+            },
+            { next in waitForAll(next) },
+            sync {
+                let group = arrived5?.window?.tabGroup
+                expect(group != nil && group === from?.window?.tabGroup && group !== elsewhere?.window?.tabGroup,
+                       "a big file's tab goes to the window it was opened from",
+                       "opened from \(asked), arrived beside \(group?.windows.map(\.title) ?? []), other window \(elsewhere?.window?.tabGroup?.windows.map(\.title) ?? [])")
+                for t in [arrived5, from, elsewhere] { t?.doc.markSaved(); t?.window?.close() }
+            },
+        ]
         // Cancel while a big file reads (OpenProgressPanel): the read is held
         // two chunks in, with the panel up; Cancel; then no tab, no alert,
         // the file as it was, whoever waited on it let go, and the same file

@@ -1285,6 +1285,13 @@ enum DevChecks {
                 expect(app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "recent-one.txt" }, "⌥⌘2 reopens the second recent file")
             },
             sync {
+                // astra-428: two files of one name are told apart by their folders.
+                for sub in ["north", "south"] { app.open(write("\(sub)/recent-same.txt", "same\n")) }
+                let same = app.recentMenu?.items.map(\.title).filter { $0.hasPrefix("recent-same") } ?? []
+                expect(same == ["recent-same.txt — south", "recent-same.txt — north"], "files that share a name show their folder", "\(same)")
+                for t in app.tabs where t.doc.fileURL?.lastPathComponent == "recent-same.txt" { t.window?.close() }
+            },
+            sync {
                 guard let m = app.recentMenu, let i = m.items.firstIndex(where: { $0.title == "Clear Menu" }) else {
                     expect(false, "Clear Menu item"); return
                 }

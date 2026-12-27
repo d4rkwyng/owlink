@@ -73,6 +73,9 @@ Merged since the last release; ships in the next update.
 - **Copy as Rich Text (Mac, iPhone and iPad):** A note's own pictures are copied with the text for apps that paste web content.
 - **PDF export and Print of Markdown:** A picture or block that fits on one page is no longer cut in two when it follows a short start of a page.
 - **Mark All (Mac):** In a split, the marks also show when you scroll the pane you aren't typing in.
+- **Open Recent (Mac):** Files that share a name show their folder, such as `README.md — docs`, in the menu and in the command palette.
+- **New Window (Mac):** File › New Window opens a window of its own. Before, it could open a tab in the window in front.
+- **Opening a large file (Mac):** Its tab goes to the window you opened it from, even if you switched to another window while it loaded.
 
 ## [0.7.8] - 2026-12-26
 
