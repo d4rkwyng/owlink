@@ -293,7 +293,7 @@ public enum PrivateInfo {
 
     /// North American numbers with their separators, and any written with a +. Apple's detector knows more ways to write
     /// one, but misses these in a table with a date in the next column.
-    private static let phoneRegex = regex("(?:\\+?1[ .-]?)?(?:\\([2-9][0-9]{2}\\) ?|\\b[2-9][0-9]{2}[ .-])[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9])|\\+[1-9][0-9]{0,2}(?:[ .-]?\\(?[0-9]{1,4}\\)?){2,6}(?![0-9])")
+    private static let phoneRegex = regex("(?:\\+?1[ .-]?)?(?:\\([2-9][0-9]{2}\\) ?|(?<![A-Za-z0-9_])[2-9][0-9]{2}[ .-])[2-9][0-9]{2}[ .-][0-9]{4}(?![0-9])|\\+[1-9][0-9]{0,2}(?:[ .-]?\\(?[0-9]{1,4}\\)?){2,6}(?![0-9])")
 
     /// Apple's detector also takes short numbers and parts of codes ("Build 555-0132").
     static func isPhone(_ ns: NSString, _ r: NSRange) -> Bool {
@@ -301,10 +301,12 @@ public enum PrivateInfo {
         let count = s.filter(\.isNumber).count
         guard (s.hasPrefix("+") ? 8...15 : 10...15).contains(count) else { return false }
         if s.range(of: "^[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}", options: .regularExpression) != nil { return false }
-        let joins = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-/."))
+        // Letters that would make it part of a code; Chinese or Japanese before it doesn't.
+        let letters = CharacterSet(charactersIn: "a"..."z").union(CharacterSet(charactersIn: "A"..."Z")).union(.decimalDigits)
+        let joins = letters.union(CharacterSet(charactersIn: "_-/."))
         if r.location > 0, let u = Unicode.Scalar(ns.character(at: r.location - 1)), joins.contains(u) { return false }
         let end = NSMaxRange(r)
-        if end < ns.length, let u = Unicode.Scalar(ns.character(at: end)), CharacterSet.alphanumerics.contains(u) || u == "-" || u == "_" { return false }
+        if end < ns.length, let u = Unicode.Scalar(ns.character(at: end)), letters.contains(u) || u == "-" || u == "_" { return false }
         return true
     }
 
