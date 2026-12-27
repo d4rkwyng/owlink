@@ -2567,6 +2567,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         owlSprite.pose = count > 0 || bubbleOpen ? .talking : .idle
     }
 
+    static let hintFixActionName = String(localized: "Cedric’s Fix")
+
     func applyFix() {
         guard let shown = owl.visible else { return }
         if let l = RulesHintProvider.guessedLanguage(shown.hint) {
@@ -2604,7 +2606,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             : (caret.location > fix.range.location ? fix.range.location + newLength : caret.location)
         applyFix(TextEdit(range: fix.range, replacement: fix.replacement,
                           selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
-                 actionName: shown.hint.title)
+                 actionName: Self.hintFixActionName)
         bubbleOpen = false
         owl.dismissCurrent()
     }

@@ -1017,6 +1017,9 @@ final class OwlController: NSObject, NSPopoverDelegate {
         return true
     }
 
+    /// Edit › Undo Cedric's Fix. The hint's title is a sentence or a question, too long for a menu.
+    static let fixActionName = String(localized: "Cedric’s Fix")
+
     /// Apply: the replacement as one undo step, only if the text it was
     /// computed from is still there.
     @discardableResult
@@ -1047,7 +1050,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
         // As every edit made in one go: in the theme's base attributes, and
         // with the bookmarks on their lines, there and back (astra-837: a fix
         // over several lines moved them all to its first one).
-        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: p.hint.title) else { return false }
+        guard tab.applyFixes([(edit.range, edit.replacement)], actionName: Self.fixActionName) else { return false }
         tv.breakUndoCoalescing()
         DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.nod() } }
         return true

@@ -59,6 +59,8 @@ Merged since the last release; ships in the next update.
 - **Recovery after a crash (Mac):** Text from a tab you had saved under a new name and closed while the disk was full comes back on the new file, not on the one it was copied from.
 - **Fix Typos (Mac):** Fix All and the first suggestion use macOS's own correction when it has one: "dont" becomes "don't" and "libary" becomes "library", not "done" and "Libra".
 - **Reopening your windows (Mac):** A window keeps its size and place when its first tab was never in front. Before, it could come back at the default size, or at an older one.
+- **Save (iPhone and iPad):** A Save tapped while Owlink was saving by itself no longer counts as saved when another app had changed the file. You are asked which version to keep.
+- **Undo a fix:** Edit › Undo says "Undo Cedric's Fix" instead of repeating the whole hint.
 
 ## [0.7.8] - 2026-12-26
 
