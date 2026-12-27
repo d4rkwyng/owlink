@@ -258,14 +258,20 @@ extension AppDelegate {
             openFileFromFolder(node.url, asText: asText, sidebar: s)
             return
         }
-        FolderAliasOpen.resolve(node.url) { [weak self] outcome in
+        followAlias(node.url, sidebar: s) { [weak self] target in self?.openFileFromFolder(target, asText: asText, sidebar: s) }
+    }
+
+    /// Opens what a Finder alias points to: `open` gets a file or package; a folder is selected in `sidebar`'s tree,
+    /// or shown in Finder when it isn't there (or there is no sidebar).
+    func followAlias(_ alias: URL, sidebar: FolderSidebar?, open: @escaping @MainActor (URL) -> Void) {
+        FolderAliasOpen.resolve(alias) { outcome in
             MainActor.assumeIsolated {
-                guard let self, FolderSidebar.shared === s else { return }
+                guard FolderSidebar.shared === sidebar else { return }
                 switch outcome {
                 case .open(let target):
-                    self.openFileFromFolder(target, asText: asText, sidebar: s)
+                    open(target)
                 case .revealFolder(let target):
-                    if let request = FolderAliasOpen.revealRequest(
+                    if let s = sidebar, s.isShown, let request = FolderAliasOpen.revealRequest(
                         target: target, root: s.rootURL, filterActive: s.filterResult != nil
                     ) {
                         s.revealFolder(request, fallbackTarget: target)

@@ -215,6 +215,27 @@ extension DevChecks {
                 expect(seen.alerts.first?.contains("“ali-e”") == true, "(e) the alert names the alias", seen.alerts.first ?? "-")
                 expect(tabCount() == tabsBefore, "(e) nothing was opened", "\(tabsBefore) -> \(tabCount())")
                 expect(seen.reveals.isEmpty, "(e) no Finder fallback", "\(seen.reveals)")
+            },
+
+            resetState(),
+            waitFor("reset: filter cleared, only the outside tab left", 10) { s.filterResult == nil && app.tabs.count == 1 },
+            // (f) the same alias to a file, through Open Quickly.
+            sync {
+                begin()
+                if let tab = outsideTab { focus(tab) }
+                key("o", [.command, .option])
+            },
+            waitFor("(f) Open Quickly lists the folder's files", 10) { s.quickOpenFiles.matcher != nil },
+            sync {
+                guard let palette = CommandPalette.shared, palette.isOpen else { expect(false, "(f) the palette is open"); return }
+                for (c, code) in [("a", 0), ("l", 37), ("i", 34), ("-", 27), ("d", 2)] as [(String, UInt16)] { TypingCheck.key(palette.panel, c, keyCode: code) }
+                expect(palette.shownTitles.first == "ali-d", "(f) the alias is the first match", "\(palette.shownTitles)")
+                TypingCheck.key(palette.panel, "\r", keyCode: 36)
+            },
+            waitFor("(f) a tab opens on the target file", 10) { app.tabs.contains { $0.doc.fileURL.map(real) == real(targetD) } },
+            sync {
+                expect(!app.tabs.contains { $0.doc.fileURL.map(real) == real(aliasD) }, "(f) the alias file itself is not opened")
+                expect(seen.reveals.isEmpty && seen.alerts.isEmpty, "(f) no Finder fallback and no alert")
                 FolderAliasSink.finderReveal = nil
                 FolderAliasSink.deadAlert = nil
             },
