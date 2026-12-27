@@ -1817,6 +1817,11 @@ extension DevChecks {
                 big.textView.setSelectedRange(NSRange(location: 1, length: 19 + 59_999 * 18 + 1))
                 expect(big.statusBar.counts.stringValue == "Selected: 60,001 lines", "…one unit into the next line: one more",
                        big.statusBar.counts.stringValue)
+                // Statistics says the same numbers (it counted the empty last line, and gave a selection a dash).
+                let popover = StatsPopover(tab: big)
+                popover.refresh()
+                expect(popover.values["lines"] == "70,000" && popover.values["sel.lines"] == "60,001",
+                       "over the cap: Statistics has the status bar's lines", "\(popover.values)")
                 expect(big.editing.countsTextReads == reads, "selections over the cap: the text isn't read",
                        "\(big.editing.countsTextReads - reads) reads")
                 // Exactly the cap: counted (after a pause, off the main thread).

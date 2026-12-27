@@ -223,7 +223,8 @@ public final class DefaultEditorModel {
             var prev = previous
             for c in type.settingsTypes {
                 let cur = service.defaultApp(forContentType: c)
-                if let cur, !isOwlink(cur), prev[c] == nil { prev[c] = cur.path }
+                // The app it has now, not one remembered from an earlier tick: the default may have changed in Finder since.
+                if let cur, !isOwlink(cur) { prev[c] = cur.path }
             }
             previous = prev
             do {

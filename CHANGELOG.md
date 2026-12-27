@@ -79,6 +79,9 @@ Merged since the last release; ships in the next update.
 - **Reopen files from last session (iPhone and iPad):** A PDF, image or other file open in a viewer comes back at the next launch too.
 - **Hex view (Mac):** VoiceOver reads the byte at the current offset as you move.
 - **Folder sidebar (Mac):** When you drag a linked folder, the files you opened from it follow.
+- **Statistics (Mac):** In a document of over a million characters, Statistics shows the same number of lines as the status bar, for a selection too.
+- **Default editor (Mac):** When you untick a file type, it goes back to the app you chose last. Before, it could go back to an older one.
+- **New document (iPhone and iPad):** If a new document can't be made, for example because the storage is full, Owlink says so. Before, nothing happened.
 - **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
 - **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 
