@@ -85,6 +85,7 @@ Merged since the last release; ships in the next update.
 - **New document (iPhone and iPad):** If a new document can't be made, for example because the storage is full, Owlink says so. Before, nothing happened.
 - **Cedric:** When a change he proposes drops the blank line between two of your paragraphs, the card says so before you apply it.
 - **Fix Typos:** If you change the language while it's open, it looks again at what is left. Before, it could still change a word that is a name in the new language.
+- **Ask Cedric (iPad):** Resizing the window with Settings or an alert in front of Ask Cedric leaves it in front. Before, Ask Cedric could come up over Settings, or Settings could close.
 - **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
 - **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 

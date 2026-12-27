@@ -2757,10 +2757,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         askPanel != nil || (askSheet.map { !$0.isBeingDismissed } ?? false)
     }
 
+    /// The device this is; tests stand in for an iPad.
+    var askDevice = UIDevice.current.userInterfaceIdiom
+
     /// Side panel only on an iPad that has room. A phone, and an iPad in a
     /// narrow split, use the sheet.
     private var askUsesPanel: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && traitCollection.horizontalSizeClass == .regular
+        askDevice == .pad && traitCollection.horizontalSizeClass == .regular
     }
 
     /// The sheet and the side panel share the jump-to-line hook.
@@ -2883,13 +2886,31 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if w.constant != clamped { w.constant = clamped }
     }
 
+    /// The width changed under something in front of Ask Cedric; looked at again when that has gone.
+    private var askWidthWaiting = false
+    /// Whether something is in front of Ask Cedric; tests stand in for a sheet that closes (their bundle has no scene).
+    var askCovered: (() -> Bool)?
+
     /// An iPad losing regular width (Split View) turns the panel into the
     /// sheet, same conversation; gaining it docks the sheet again. A phone
-    /// stays a sheet in landscape, where the width class is regular.
+    /// stays a sheet in landscape, where the width class is regular. With
+    /// Settings or an alert in front it waits: the sheet would come up over
+    /// Settings, UIKit would refuse it over an alert, and docking the sheet
+    /// would close what is on it.
     private func updateAskPanelForWidth() {
         let current: EditorPanes.Ask = askPanel != nil ? .panel : askSheet != nil ? .sheet : .none
         let want: EditorPanes.Ask = askUsesPanel ? .panel : .sheet
         guard current != .none, current != want, let model = askModel else { return }
+        let under: UIViewController? = current == .sheet ? askSheet : navigationController ?? self
+        if askCovered?() ?? (under?.presentedViewController != nil) {
+            guard !askWidthWaiting else { return }
+            askWidthWaiting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.askWidthWaiting = false
+                self?.updateAskPanelForWidth()
+            }
+            return
+        }
         if want == .panel {
             guard let sheet = askSheet else { return }
             askSheet = nil
