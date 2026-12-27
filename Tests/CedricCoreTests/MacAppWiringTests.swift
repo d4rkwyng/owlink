@@ -263,6 +263,12 @@ struct MacAppWiringTests {
         }
     }
 
+    /// opus-24: a repository's `.git` on a volume that doesn't answer is never opened on the main thread.
+    @Test func theGitFolderIsOpenedOffTheMainThread() throws {
+        let start = try body("init(location: GitLocation)", in: "Sources/CedricApp/GitIntegration.swift")
+        #expect(start.contains("FolderEventWatch(path: location.gitDir.path)") && !start.contains("open(location"))
+    }
+
     /// astra-183, astra-292, astra-360, a2-02 and a2-04, in the app.
     @Test func smallFixesAreWired() throws {
         #expect(try body("func openResult(", in: "Sources/CedricApp/EditorTools.swift").contains("if r.isStill(at: range"))

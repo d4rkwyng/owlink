@@ -24,18 +24,12 @@ final class GitRepo {
     let location: GitLocation
     var remote: GitHubRemote?
     fileprivate var users = 0
-    private var source: DispatchSourceFileSystemObject?
+    private var watch: FolderEventWatch?
     private var debounce: DispatchWorkItem?
 
     init(location: GitLocation) {
         self.location = location
-        let fd = open(location.gitDir.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .attrib], queue: .main)
-        s.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.changed() } }
-        s.setCancelHandler { close(fd) }
-        s.resume()
-        source = s
+        watch = FolderEventWatch(path: location.gitDir.path) { [weak self] in self?.changed() }
     }
 
     private func changed() {
@@ -52,8 +46,8 @@ final class GitRepo {
 
     func stop() {
         debounce?.cancel()
-        source?.cancel()
-        source = nil
+        watch?.stop()
+        watch = nil
     }
 }
 
