@@ -825,8 +825,9 @@ public enum OwlChatRunner {
         // A Rewrite Selection answered in words: its block stands for exactly the selected characters, which the model
         // was sent in full (a clipped selection gets no card).
         let inlineRange = req.inlineRewriteRange
+        // Not a draft in the model's own notes ("<think>"), which the answer leaves out (astra-523).
         if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
-           req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
+           req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
            // no card (Apply would delete the rest).
            // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
@@ -834,11 +835,15 @@ public enum OwlChatRunner {
            // stands for part of the selection only, and the user asked about all of it.
            inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
            case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
-           exact.map({ OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: $0, in: req.snapshot) })
-               ?? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+           // Only the line numbers the app showed go, never numbers that are the text (astra-524).
+           case let block = OwlTools.stripShownLineNumbers(
+               fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
+               original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
+           exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
+               ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
            var p = exact != nil
-               ? OwlEditProposal.replacing(exact!, with: stripLineNumbers(block), reason: "", in: req.snapshot)
-               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
+               ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
+               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
                                        reason: "", in: req.snapshot),
            // A block over a token the server saw as [secret-1] would write the placeholder into the file.
            !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {

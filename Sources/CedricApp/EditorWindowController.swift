@@ -2304,9 +2304,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         a.window.initialFirstResponder = field
         a.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .alertFirstButtonReturn else { return }
-            let parts = field.stringValue.split(separator: ":").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            guard let line = parts.first else { return }
-            self?.goToLine(line, column: parts.count > 1 ? parts[1] : 1)
+            guard let target = GoToLine.parse(field.stringValue) else { return }
+            self?.goToLine(target.line, column: target.column ?? 1)
             self?.window?.makeFirstResponder(self?.textView)
         }
     }

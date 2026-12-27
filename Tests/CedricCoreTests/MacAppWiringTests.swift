@@ -269,6 +269,12 @@ struct MacAppWiringTests {
         #expect(start.contains("FolderEventWatch(path: location.gitDir.path)") && !start.contains("open(location"))
     }
 
+    /// astra-320: digits of any script, and a column is never taken for the line.
+    @Test func goToLineReadsItsFieldWithGoToLineParse() throws {
+        #expect(try body("@objc func goToLinePrompt(_ sender: Any?)", in: "Sources/CedricApp/EditorWindowController.swift").contains("GoToLine.parse(field.stringValue)"))
+        #expect(try body("@objc func goToLine()", in: "ios/Owlink/EditorViewController.swift").contains("GoToLine.parse("))
+    }
+
     /// astra-183, astra-292, astra-360, a2-02 and a2-04, in the app.
     @Test func smallFixesAreWired() throws {
         #expect(try body("func openResult(", in: "Sources/CedricApp/EditorTools.swift").contains("if r.isStill(at: range"))

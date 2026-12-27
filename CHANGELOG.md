@@ -43,6 +43,9 @@ Merged since the last release; ships in the next update.
 - **Opening a large file (iPhone and iPad):** If you tap Cancel just as the file finishes loading, Owlink deletes its private copy of it right away instead of at the next launch.
 - **Grammar suggestions from Cedric:** Two different corrections of the same words are no longer offered, since one of them must be wrong. The same mistake found in several places is marked in each, even when he gives a different reason.
 - **Open as Text (iPhone and iPad):** For a long scan with no text on its first 200 pages, Owlink says that the other pages weren't read.
+- **Go to Line:** Line numbers typed with Arabic, Persian or full-width digits work. On a Mac, a line number Owlink can't read no longer makes it jump to the column number instead.
+- **Rewrite with Cedric:** Numbers that belong to your text, such as `1042| Shipped`, stay when he rewrites it. A draft in a model's thinking is no longer taken for the rewrite.
+- **Images without alt text:** For a file name with brackets, a backtick, `$` or `<`, Cedric gives a tip instead of a fix that would break the image.
 
 ## [0.7.8] - 2026-12-26
 
