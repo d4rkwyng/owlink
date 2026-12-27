@@ -1171,7 +1171,10 @@ blocks), both rendered as the preview renders them in a light,
 theme-neutral style whatever the editor's theme. Wikilinks and embeds in
 an export point at their files by a path relative to the document (an
 unresolved wikilink is plain text), and embedded notes are written out in
-place. Edit › Copy as HTML puts
+place. An HTML page saved in another folder than the document, or shared
+from iPhone or iPad, holds its local pictures inside the file (up to 100 MB
+of them), so they show wherever it goes; saved beside the document, it
+keeps their paths. Edit › Copy as HTML puts
 the rendered HTML of the selection (or the whole document) on the
 clipboard as text; Copy as Rich Text puts it there as rich text (RTF and
 HTML) for Mail, Notes or a word processor. With the preview's Allow

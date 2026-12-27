@@ -59,6 +59,7 @@ enum MarkdownExportIOS {
         title: String,
         folder: URL?,
         remote: Bool = true,
+        embedImages: Bool = false,
         completion: @escaping @MainActor (String, URL?, URL?) -> Void
     ) {
         let openedRoot = folder.flatMap { PreviewFolderGrants.shared.root(for: $0) }
@@ -66,7 +67,9 @@ enum MarkdownExportIOS {
         MarkdownWork.run({
             let vault = folder.map { PreviewController.vault(for: $0, granted: openedRoot) }
             if markdown.contains("[[") { vault?.prepareIndex() }
-            let html = MarkdownExport.page(markdown: markdown, title: title, vault: vault, remote: remote)
+            var html = MarkdownExport.page(markdown: markdown, title: title, vault: vault, remote: remote)
+            // Shared, the page is on its own: a path to a picture leads nowhere (astra-36).
+            if embedImages, let folder { html = MarkdownExport.embeddingImages(html, folder: folder, openedRoot: openedRoot, vault: vault) }
             return Page(html: html, vaultRoot: vault?.root)
         }, then: { completion($0.html, openedRoot, $0.vaultRoot) })
     }

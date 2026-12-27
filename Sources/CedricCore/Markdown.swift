@@ -1505,7 +1505,9 @@ final class MarkdownRenderer {
                     i = close + 1
                     continue
                 }
-                if inner.range(of: #"^/?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?$"#, options: .regularExpression) != nil
+                // Nor is a file name with a space there a tag (`![B](<my images/b.png>)`).
+                if !(Self.opensLinkDestination(chars, before: i) && Self.endsLinkDestination(chars, after: close)),
+                   inner.range(of: #"^/?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?$"#, options: .regularExpression) != nil
                     || inner.hasPrefix("!--") {
                     s += hold("<\(inner)>", &held)
                     i = close + 1
@@ -1819,6 +1821,15 @@ final class MarkdownRenderer {
         var k = i - 1
         while k >= 0, chars[k] == " " || chars[k] == "\t" { k -= 1 }
         return k >= 1 && chars[k] == "(" && chars[k - 1] == "]"
+    }
+
+    /// Whether a bracketed destination can end with the `>` at `i`: its `)`
+    /// or a title comes next (`[a](<b>bold</b>)` holds a tag).
+    static func endsLinkDestination(_ chars: [Character], after i: Int) -> Bool {
+        var k = i + 1
+        while k < chars.count, chars[k] == " " || chars[k] == "\t" { k += 1 }
+        guard k < chars.count else { return false }
+        return chars[k] == ")" || k > i + 1 && (chars[k] == "\"" || chars[k] == "'" || chars[k] == "(")
     }
 
     /// A link destination and optional title starting at `from` (after the

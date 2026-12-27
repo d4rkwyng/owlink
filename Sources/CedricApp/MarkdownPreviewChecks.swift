@@ -1327,6 +1327,17 @@ extension DevChecks {
                 expect(!html.contains("cedric-doc") && html.contains("href=\"Other%20Note.md\">the other</a>") && html.contains("src=\"att/dot.png\"")
                        && html.contains("Transcluded words.") && html.contains(" and Gone."),
                        "exported HTML: wikilinks and embeds by relative path, the note inlined, unresolved as text")
+                // astra-36: beside the document the page keeps its pictures' paths; elsewhere it holds them.
+                let beside = wiki.appendingPathComponent("beside.html"), away = dir.appendingPathComponent("away.html")
+                tab.writeHTMLExport(html, to: beside, folder: wiki, vault: vault) {
+                    let kept = try? String(contentsOf: beside, encoding: .utf8)
+                    expect(kept == html, "an HTML export beside the document keeps its pictures' paths")
+                    tab.writeHTMLExport(html, to: away, folder: wiki, vault: vault) {
+                        let moved = (try? String(contentsOf: away, encoding: .utf8)) ?? ""
+                        expect(moved.contains("data:image/png;base64," + png.base64EncodedString()) && !moved.contains("att/dot.png"),
+                               "an HTML export in another folder holds its pictures")
+                    }
+                }
                 let u = dir.appendingPathComponent("out/wiki.pdf")
                 MarkdownPDFExport.run(markdown: md, folder: wiki, title: "wiki", to: u) { error in
                     let pdf = PDFDocument(url: u)
