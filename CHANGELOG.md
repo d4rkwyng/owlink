@@ -50,10 +50,12 @@ Merged since the last release; ships in the next update.
 - **Move to Applications (Mac):** Opened from a disk image you can write to, Owlink no longer puts the copy on the image in the Trash.
 - **Reopening your tabs (Mac):** A tab whose file can no longer be read in the tab's encoding comes back, as text or as a binary file. Before, the tab was gone.
 - **Word count:** Keycap emoji such as 1️⃣ no longer count as words.
+- **Opening a large file (Mac):** With keyboard navigation turned on in macOS, pressing Space while the file loads no longer cancels it. Esc still does.
 - **Folder sidebar (Mac):** A linked folder (symbolic link) can be opened, and shows new and deleted files when you open it or come back to Owlink.
 - **Links between notes:** `[[Links]]` are found when the notes folder itself is a symbolic link.
 - **Folder sidebar and Quick Open (Mac):** Opening a Finder alias opens the file or folder it points to. Before, the alias's own data was shown.
 - **Fix Typos:** In JavaScript and TypeScript, names inside a template string's `${ }` are no longer offered as typos.
+- **PDFs, pictures and other viewer tabs (Mac):** With no text tab open, the first shortcut or menu in a new viewer tab no longer takes the keyboard away from it. In a PDF, ⌘A and ⌘C did nothing until you clicked the page.
 
 ## [0.7.8] - 2026-12-26
 

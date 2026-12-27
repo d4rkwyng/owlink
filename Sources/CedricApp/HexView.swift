@@ -190,6 +190,7 @@ final class HexView: NSView, NSUserInterfaceValidations {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        SidebarOpenTrace.drew(self)
         colors.background.setFill()
         dirtyRect.intersection(bounds).fill()
         guard source.length > 0 else { return }

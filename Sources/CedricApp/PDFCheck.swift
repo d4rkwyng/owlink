@@ -183,6 +183,28 @@ extension DevChecks {
         steps += steps1
         let steps2: [Step] = [
             sync {
+                // In a tab just opened, before any click in the page: the
+                // first shortcut updates the menus, and that must not take
+                // the keyboard from the page.
+                let saved = SavedPasteboard(.general)
+                NSPasteboard.general.clearContents()
+                key("a", [.command])
+                let text = tab?.pdfView?.currentSelection?.string ?? ""
+                expect(!text.isEmpty, "⌘A in a PDF tab just opened selects its text", "\(text.count) characters")
+                key("c", [.command])
+                let copied = NSPasteboard.general.string(forType: .string) ?? ""
+                expect(!copied.isEmpty, "⌘C copies it", "\(copied.count) characters")
+                saved.restore(to: .general)
+                tab?.pdfView?.clearSelection()
+                expect(tab?.window?.firstResponder === tab?.pdfView, "the page keeps the keyboard after the menus update",
+                       "\(tab?.window?.firstResponder.map { "\(Swift.type(of: $0))" } ?? "nil")")
+                expect(tab?.window?.contentView is ViewerSidebarHost == false, "updating the menus builds no sidebar holder")
+                _ = tab?.sidebarHost
+                expect(tab?.window?.contentView is ViewerSidebarHost && tab?.window?.firstResponder === tab?.pdfView,
+                       "the page keeps the keyboard when the tab gets its sidebar holder",
+                       "\(tab?.window?.firstResponder.map { "\(Swift.type(of: $0))" } ?? "nil")")
+            },
+            sync {
                 // Menus: what applies is on, editing and saving are off.
                 let on: [(String, String, NSEvent.ModifierFlags)] = [
                     ("Copy", "c", .command), ("Select All", "a", .command), ("Find…", "f", .command), ("Find Next", "g", .command),
