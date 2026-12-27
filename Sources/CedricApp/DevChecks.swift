@@ -568,6 +568,22 @@ enum DevChecks {
                 expect(c.window?.tabGroup === left.window?.tabGroup, "opens as a tab beside the document")
             },
             { next in snapshot("compare.png", window: app.compareWindows.last?.window)(next) },
+            // astra-91: an open comparison follows a change between light and dark.
+            sync {
+                guard let c = app.compareWindows.last else { return }
+                let before = Settings.shared.themeOverride
+                @MainActor func shows(_ t: EditorTheme, dark: Bool) -> Bool {
+                    Settings.shared.themeOverride = t
+                    NotificationCenter.default.post(name: .cedricAppearanceChanged, object: nil)
+                    let want = NSColor(hex: t.palette(systemIsDark: dark).background)
+                    return c.diffView.colors.background == want && c.diffView.enclosingScrollView?.backgroundColor == want
+                        && c.window?.appearance?.name == (dark ? .darkAqua : .aqua)
+                }
+                expect(shows(.light, dark: false), "an open comparison turns light with the theme")
+                expect(shows(.dark, dark: true), "and dark again")
+                Settings.shared.themeOverride = before
+                NotificationCenter.default.post(name: .cedricAppearanceChanged, object: nil)
+            },
         ] + compareMediums(app, host: left))
     }
 

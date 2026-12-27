@@ -779,6 +779,22 @@ extension DevChecks {
             waitForPreview(tab, contains: "jump text", "This Document returns to the live document")(next)
         }
         var steps: [Step] = []
+        // astra-38: nothing follows the last code block, and the sync stood still inside it.
+        let long = app.open(write("anchors/long-code.md", "# Log\n\n```\n" + (1...400).map { "row \($0)" }.joined(separator: "\n") + "\nlast row\n```\n"))!
+        sized(long)
+        steps += [
+            sync { focus(long); if !long.previewVisible { long.togglePreview() } },
+            waitForPreview(long, contains: "last row", "a document ending in a long code block is shown"),
+            { next in
+                previewJS(long, "window.__cedricScrollTo(200); window.scrollY + ' ' + window.__cedricLineAt(window.scrollY + 8)") { v in
+                    let n = "\(v ?? "nil")".split(separator: " ").compactMap { Double($0) }
+                    expect(n.count == 2 && n[0] > 500 && abs(n[1] - 200) < 3, "scroll sync follows inside a long last code block", "\(v ?? "nil")")
+                    next()
+                }
+            },
+            // The steps below count tabs.
+            sync { long.window?.close(); focus(tab) },
+        ]
         let steps1: [Step] = [
             sync { focus(tab); if !tab.previewVisible { tab.togglePreview() } },
             waitForPreview(tab, contains: "the unique section", "the preview shows the document"),

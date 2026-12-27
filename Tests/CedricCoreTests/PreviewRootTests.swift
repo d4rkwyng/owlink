@@ -210,6 +210,10 @@ func makeTree(_ files: [String]) throws -> URL {
         let site = t.appendingPathComponent("site")
         let nested = PreviewFolderAccess.facts(folder: site, document: site.appendingPathComponent("index.md"))
         #expect(nested.anySiblingReadable && PreviewFolderAccess.canRead(nested), "images/set/card.webp is two levels down")
+        // astra-59: files only three levels down and deeper.
+        let deep = try makeTree(["index.md", "2026/12/27/notes/today.md"])
+        defer { try? FileManager.default.removeItem(at: deep) }
+        #expect(PreviewFolderAccess.canRead(PreviewFolderAccess.facts(folder: deep, document: deep.appendingPathComponent("index.md"))))
         let empty = t.appendingPathComponent("empty")
         let bare = PreviewFolderAccess.facts(folder: empty, document: empty.appendingPathComponent("index.md"))
         #expect(bare.siblingCount == 1 && !bare.anySiblingReadable && !PreviewFolderAccess.canRead(bare))
