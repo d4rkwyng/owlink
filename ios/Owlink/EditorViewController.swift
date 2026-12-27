@@ -1798,10 +1798,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             if focusOn { exitFocusPreview() }
             if previewOn { togglePreview() }
         }
-        if l != document.language.language { foldingContextChanged() }
+        let changed = l != document.language.language
+        if changed { foldingContextChanged() }
         document.language.choose(l)
         colorizer.setLanguage(l)
-        if !spellingChecksThisDocument { spellStep?.close() }
+        if changed { spellStep?.languageChanged() }
         applySettings()
         updateStatus()
         updateBarButtons()

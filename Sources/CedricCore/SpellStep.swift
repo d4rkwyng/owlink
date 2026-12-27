@@ -43,6 +43,8 @@ public struct SpellStepper: Sendable {
     public private(set) var changeAll: [String: String] = [:]
     /// Chunks not scanned yet, in pass order.
     public private(set) var unscanned: [NSRange]
+    /// A pass over a selection: what it covers (moves and grows with edits). Nil: the whole text.
+    private var extent: NSRange?
 
     public var scanComplete: Bool { unscanned.isEmpty }
     /// Nothing more to show.
@@ -72,6 +74,28 @@ public struct SpellStepper: Sendable {
         func inWord(_ i: Int) -> Bool { UnicodeScalar(text.character(at: i)).map { !ws.contains($0) } ?? true }
         if e > a, inWord(e - 1) { while e < text.length, e - end < 256, inWord(e) { e += 1 } }
         self.init(anchor: a, chunks: Self.chunks(text, from: a, to: e, chunkLength: chunkLength))
+        extent = NSRange(location: a, length: e - a)
+    }
+
+    /// The language changed, and with it which parts of the text are checked: the words found so far may be code now,
+    /// so what the pass hasn't passed yet is looked through again, from the word shown. Words already skipped or
+    /// ignored stay so. Change All stops: it was asked for the words of the other language's text. A finished pass
+    /// starts over from where it started.
+    public mutating func rescan(_ text: NSString, chunkLength: Int = 16_384) {
+        let start = min(max(anchor, 0), text.length)
+        let end = min(extent.map(NSMaxRange) ?? text.length, text.length)
+        let next = current?.range.location ?? pending.first?.range.location ?? unscanned.first?.location ?? start
+        let from = min(max(next, 0), text.length)
+        pending = []
+        current = nil
+        changeAll = [:]
+        anchor = start
+        if extent != nil || from < start {
+            unscanned = Self.chunks(text, from: from, to: extent == nil ? start : end, chunkLength: chunkLength)
+        } else {
+            unscanned = Self.chunks(text, from: from, to: end, chunkLength: chunkLength)
+                + Self.chunks(text, from: 0, to: start, chunkLength: chunkLength)
+        }
     }
 
     /// Back to the start of the word at `offset` (at most 256 characters).
@@ -224,6 +248,10 @@ public struct SpellStepper: Sendable {
             if let m = moved(r) { return m }
             let s = min(r.location, loc), e = max(NSMaxRange(r), end) + delta
             return e > s ? NSRange(location: s, length: e - s) : nil
+        }
+        if let x = extent {
+            let s = min(x.location, loc)
+            extent = moved(x) ?? NSRange(location: s, length: max(0, max(NSMaxRange(x), end) + delta - s))
         }
         if anchor >= end { anchor += delta } else if anchor > loc { anchor = loc }
     }

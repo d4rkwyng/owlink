@@ -218,6 +218,22 @@ final class FixTyposTests: XCTestCase {
         c.done()
     }
 
+    /// astra-417: a word found in Plain Text could still be changed after a switch to Swift, where it is a name.
+    func testAnotherLanguageLooksAgainAtWhatIsLeft() throws {
+        let e = editor("let wrod = 1 // a wrod here\n", fileName: "notes.txt")
+        let s = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["wrod": ["word"]])))
+        settle()
+        XCTAssertEqual(s.current?.range.location, 4)
+        e.setLanguage(.swift)
+        settle()
+        XCTAssertEqual(s.current?.range.location, 18, "the comment's word, not the name")
+        s.changeAll()
+        XCTAssertEqual(e.textView.text, "let wrod = 1 // a word here\n")
+        e.setLanguage(.json)
+        settle()
+        XCTAssertFalse(s.isOpen, "data isn't checked")
+    }
+
     // MARK: Not modal
 
     func testTypingMovesAndDropsPendingWords() throws {

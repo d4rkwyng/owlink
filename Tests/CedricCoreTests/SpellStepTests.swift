@@ -203,6 +203,56 @@ import Testing
         #expect(s.pending[3].word == "xx")
     }
 
+    /// astra-417: another language, so other parts of the text are checked: what is left is looked through again.
+    @Test func rescanLooksAgainFromTheWordShown() {
+        let text = "one tpyo two mispeled three wrod four" as NSString
+        let typos: Set = ["tpyo", "mispeled", "wrod"]
+        var s = SpellStepper(text: text, caret: text.range(of: "two").location, chunkLength: 16)
+        scanAll(&s, text, typos)
+        #expect(s.advance()?.word == "mispeled")
+        s.skip()
+        #expect(s.advance()?.word == "wrod")
+        // Now only "tpyo" and "four" are flagged; the skipped word isn't offered again.
+        s.rescan(text, chunkLength: 16)
+        #expect(s.current == nil && s.pending.isEmpty && !s.scanComplete)
+        scanAll(&s, text, ["tpyo", "four", "mispeled"])
+        #expect(s.pending.map(\.word) == ["four", "tpyo"])
+        // After the wrap: only what is left before the start.
+        #expect(s.advance()?.word == "four")
+        s.skip()
+        #expect(s.advance()?.word == "tpyo")
+        s.rescan(text, chunkLength: 16)
+        scanAll(&s, text, typos.union(["one", "two"]))
+        #expect(s.pending.map(\.word) == ["tpyo"])
+        // A finished pass starts over.
+        _ = s.advance(); s.skip()
+        #expect(s.isFinished)
+        s.rescan(text, chunkLength: 16)
+        scanAll(&s, text, typos)
+        #expect(s.pending.map(\.word) == ["mispeled", "wrod", "tpyo"])
+    }
+
+    @Test func rescanStaysInTheSelectionAndStopsChangeAll() throws {
+        let text = NSMutableString(string: "tpyo a tpyo b wrod c tpyo d tpyo")
+        // "tpyo b wrod c tpyo": the first one changed to a longer word moves the end.
+        var s = SpellStepper(text: text, selection: NSRange(location: 7, length: 18))
+        scanAll(&s, text, ["tpyo", "wrod"])
+        #expect(s.advance()?.range.location == 7)
+        let change = s.change(to: "typographical")
+        apply([try #require(change)], to: text)
+        s.textEdited(NSRange(location: 0, length: 0), newLength: 2)
+        text.insert("x ", at: 0)
+        #expect(s.advance()?.word == "wrod")
+        s.rescan(text)
+        scanAll(&s, text, ["tpyo", "wrod"])
+        #expect(s.pending.map(\.word) == ["wrod", "tpyo"], "nothing before or after the selection")
+        #expect(s.advance()?.word == "wrod")
+        apply(s.changeAll(to: "word"), to: text)
+        s.rescan(text)
+        #expect(s.changeAll.isEmpty)
+        #expect(s.add([SpellStepItem(range: text.range(of: "word"), word: "wrod")]).isEmpty)
+    }
+
     @Test func emptyAndNoTypos() {
         var s = SpellStepper(text: "" as NSString, caret: 0)
         #expect(s.isFinished)
