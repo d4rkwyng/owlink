@@ -498,7 +498,7 @@ enum OwlChatCheck {
         check(chat.cards.count == 3 && chat.cards.allSatisfy(\.isReady), "three proposals: three cards, each applicable")
         check(chat.cards[0].titleLabel.stringValue.contains("1") && chat.cards[0].titleLabel.stringValue.contains("3"), "cards are numbered (\(chat.cards[0].titleLabel.stringValue))")
         check(chat.cards[1].accessibilityLabel()?.contains("says what it returns") == true
-              && chat.cards[1].applyButton.accessibilityLabel()?.contains("line") == true, "VoiceOver hears each card's reason and what Apply changes")
+              && chat.cards[1].applyButton.accessibilityTitle()?.contains("line") == true, "VoiceOver hears each card's reason and what Apply changes")
         OwlCheck.snapshot(chat.panel, "\(out)/chat-4-cards.png") {
             let before = tab.text
             OwlCheck.click(chat.cards[0].skipButton)

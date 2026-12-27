@@ -114,7 +114,6 @@ final class OwlEditCard: NSStackView {
         showAllButton.bezelStyle = .inline
         showAllButton.controlSize = .small
         showAllButton.font = .systemFont(ofSize: 11)
-        showAllButton.setAccessibilityLabel(String(localized: "Show all"))
         showAllButton.isHidden = !needsShowAll
 
         staleLabel.font = .systemFont(ofSize: 11)
@@ -138,9 +137,7 @@ final class OwlEditCard: NSStackView {
         askAgainButton = small(String(localized: "Ask Again"), askAgain)
         askAgainButton.isHidden = true
         applyButton.isEnabled = false
-        let lines = Self.linesPhrase(first: p.firstLine, last: p.lastLine)
-        applyButton.setAccessibilityLabel(String(localized: "Apply the change to \(lines)"))
-        skipButton.setAccessibilityLabel(String(localized: "Skip the change to \(lines)"))
+        updateButtonLabels(first: p.firstLine, last: p.lastLine)
         let buttons = NSStackView(views: [applyButton, skipButton, askAgainButton])
         buttons.spacing = 6
 
@@ -265,8 +262,9 @@ final class OwlEditCard: NSStackView {
 
     private func updateButtonLabels(first: Int, last: Int) {
         let lines = Self.linesPhrase(first: first, last: last)
-        applyButton.setAccessibilityLabel(String(localized: "Apply the change to \(lines)"))
-        skipButton.setAccessibilityLabel(String(localized: "Skip the change to \(lines)"))
+        // As the title, not a label: VoiceOver read both ("Apply, Apply the change to line 3").
+        applyButton.setAccessibilityTitle(String(localized: "Apply the change to \(lines)"))
+        skipButton.setAccessibilityTitle(String(localized: "Skip the change to \(lines)"))
     }
 
     /// Where the unique match is now. The title and the Apply / Skip
@@ -320,6 +318,8 @@ final class OwlEditCard: NSStackView {
         if !staleLabel.isHidden { help.append(staleLabel.stringValue) }
         if needsShowAll, !hasShownAll { help.append(String(localized: "Show all to review the full replacement.")) }
         setAccessibilityHelp(help.isEmpty ? nil : help.joined(separator: " "))
+        // Why Apply is dimmed, on the button itself.
+        applyButton.setAccessibilityHelp(applyButton.isEnabled || help.isEmpty ? nil : help.joined(separator: " "))
     }
 
     var isReady: Bool { if case .ready = state { return true }; return false }
