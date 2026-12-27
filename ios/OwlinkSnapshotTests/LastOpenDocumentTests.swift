@@ -53,6 +53,59 @@ final class LastOpenDocumentTests: XCTestCase {
         XCTAssertFalse(RecoveryOffer.reopenInFlight, "the reopen still ended")
     }
 
+    // MARK: Viewers
+
+    /// astra-226: a PDF that was open was not reopened: only the editor kept the record.
+    func testAPDFIsReopenedUntilItsViewerIsLeft() throws {
+        let url = try tempFile("x").deletingLastPathComponent().appendingPathComponent("paper.pdf")
+        let page = CGRect(x: 0, y: 0, width: 200, height: 200)
+        try UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }.write(to: url)
+        let record = LastOpenDocument.shared
+        let before = record.storedPath
+        let wait = FileViewerController.reopenedLongEnough
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            FileViewerController.reopenedLongEnough = wait
+            RecoveryOffer.reopenCancelled()
+            record.forget()
+            if let before { record.remember(URL(fileURLWithPath: before)) }
+        }
+        func spin(_ seconds: TimeInterval = 15, until done: () -> Bool) {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        func viewer(from browser: DocumentBrowserViewController) throws -> FileViewerController {
+            spin { browser.presentedViewController != nil }
+            let nav = try XCTUnwrap(browser.presentedViewController as? UINavigationController)
+            return try XCTUnwrap(nav.viewControllers.first as? FileViewerController)
+        }
+        RecoveryOffer.skipLaunchOffer()
+        record.forget()
+        let first = DocumentBrowserViewController()
+        window.rootViewController = first
+        window.makeKeyAndVisible()
+        first.presentDocument(at: url)
+        let opened = try viewer(from: first)
+        XCTAssertEqual(record.resolve()?.lastPathComponent, "paper.pdf", "the next launch reopens it")
+        opened.close()
+        XCTAssertNil(record.storedPath, "closed: nothing to reopen")
+
+        // Reopened at launch: off the record at first (a file that crashes the viewer), then on it.
+        FileViewerController.reopenedLongEnough = 1.5
+        record.remember(url)
+        let second = DocumentBrowserViewController()
+        window.rootViewController = second
+        second.reopenLastDocument(at: url)
+        let reopened = try viewer(from: second)
+        XCTAssertNil(record.storedPath, "not until it has been up for a moment")
+        spin { record.storedPath != nil }
+        XCTAssertEqual(record.resolve()?.lastPathComponent, "paper.pdf")
+        reopened.close()
+        XCTAssertNil(record.storedPath)
+    }
+
     // MARK: Setting
 
     func testUnsetSettingReopensAndExplicitValuesWin() {

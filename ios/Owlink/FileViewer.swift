@@ -40,7 +40,8 @@ enum FileViewer {
     /// life, and released here when the editor takes over.
     /// `openText` runs when the user picks Open as Text for a file that is
     /// text itself (a text STL), with the viewer gone: the editor opens it.
-    static func present(_ url: URL, over presenter: UIViewController, openText: @escaping () -> Void = {}, done: @escaping (Bool) -> Void) {
+    static func present(_ url: URL, over presenter: UIViewController, reopening: Bool = false, openText: @escaping () -> Void = {},
+                        done: @escaping (Bool) -> Void) {
         let scope = SecurityScope(url)
         DispatchQueue.global(qos: .userInitiated).async {
             let plan = ViewerPlan.plan(url: url)
@@ -55,6 +56,7 @@ enum FileViewer {
                 viewer.onOpenText = openText
                 let nav = UINavigationController(rootViewController: viewer)
                 nav.modalPresentationStyle = .fullScreen
+                viewer.keepForNextLaunch(reopening: reopening)
                 presenter.present(nav, animated: true)
                 done(true)
             }
@@ -159,6 +161,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     /// Stops the file access once the viewer is gone; then runs `then`.
     func close(_ then: (() -> Void)? = nil) {
+        leave()
         recognition.cancel()
         pdfViewer?.cancelSearch()
         zip?.session.cancel()
@@ -186,9 +189,34 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            leave()
             recognition.cancel()
             pdfViewer?.cancelSearch()
         }
+    }
+
+    // MARK: Reopening at launch
+
+    /// How long a file reopened at launch must have been up before the next launch reopens it again.
+    static var reopenedLongEnough: TimeInterval = 3
+    private var left = false
+
+    /// Reopened at the next launch until the viewer is left, as a document in the editor is (astra-226). One that
+    /// launch itself reopened is off the record until it has been up for a moment: a file that brings the app down
+    /// as it is shown is then not opened at every launch.
+    func keepForNextLaunch(reopening: Bool) {
+        guard reopening else { LastOpenDocument.shared.remember(url); return }
+        LastOpenDocument.shared.forget(url)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reopenedLongEnough) { [weak self] in
+            guard let self, !self.left else { return }
+            LastOpenDocument.shared.remember(self.url)
+        }
+    }
+
+    private func leave() {
+        guard !left else { return }
+        left = true
+        LastOpenDocument.shared.forget(url)
     }
 
     // MARK: Menu
