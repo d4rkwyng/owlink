@@ -66,9 +66,7 @@ import Testing
         gate.signal()
         await until { opened.fd >= 0 }
         // This test runs on the main actor: the late open has had its turn after this.
-        var turned = false
-        DispatchQueue.main.async { turned = true }
-        await until { turned }
+        await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
         #expect(!watch.isWatching)
     }
 

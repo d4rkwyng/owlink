@@ -13,7 +13,7 @@ public final class FolderEventWatch {
     private var stopped = false
     /// Opening took longer than this: `onChange` runs once when it is done,
     /// for changes nobody was watching for yet.
-    static let slowOpen: TimeInterval = 0.5
+    nonisolated static let slowOpen: TimeInterval = 0.5
 
     /// `opening` is for the tests (an open that hangs).
     public init(path: String, opening: @escaping @Sendable (String) -> Int32 = { open($0, O_EVTONLY | O_CLOEXEC) }, onChange: @escaping () -> Void) {
