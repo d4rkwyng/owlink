@@ -529,6 +529,7 @@ extension FolderSidebar {
            let rel = FolderTree.relativePath(of: first.deletingLastPathComponent(), in: rootURL),
            let parent = root.descendant(rel) {
             folderOpenPath = nil
+            cancelFolderReveal()
             pendingReveal = first
             if parent !== root { outline.expandItem(parent.compactHead) }
         }

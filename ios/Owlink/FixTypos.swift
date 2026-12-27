@@ -197,7 +197,7 @@ final class SpellStepController {
         let first = index.line(containing: range.location)
         let last = index.line(containing: NSMaxRange(range))
         let tokens = editor.highlightEngine.tokens(forLines: first..<(last + 1), in: ns, index: index)
-        return SpellScope.ranges(language: editor.document.language.language, tokens: tokens, in: range)
+        return SpellScope.ranges(language: editor.document.language.language, tokens: tokens, in: range, text: ns)
     }
 
     /// Shows the next word: from what has been found, else checking a few

@@ -168,6 +168,7 @@ extension DevChecks {
         ]
         steps += steps2
         steps += firstOpenAnywayRoundTrip(app)
+        steps += restoredBinaryGuess(app)
         run(steps)
         return true
     }
@@ -175,6 +176,25 @@ extension DevChecks {
 
 @MainActor
 extension DevChecks {
+    /// A session restores a clean tab by reading its file again
+    /// as the tab's kept encoding. A binary file (NULs, an odd length so it
+    /// is not UTF-16) holding byte 0x81, which Windows-1252 cannot decode,
+    /// kept a Windows-1252 guess; the re-read threw notText and restoreTab
+    /// dropped the tab. It must come back, held as binary, file untouched.
+    static func restoredBinaryGuess(_ app: AppDelegate) -> [Step] {
+        let bytes = Data([0x00, 0x00, 0x81])
+        let url = dir.appendingPathComponent("restored-guess.bin")
+        try? bytes.write(to: url)
+        return [sync {
+            let st = SessionTab(path: url.path, encoding: .windows1252)
+            let restored = app.restoreTab(st, into: nil) as? EditorWindowController
+            expect(restored != nil, "a restored binary tab with an undecodable Windows-1252 guess is not dropped")
+            expect(restored?.binaryHeldText != nil, "and it comes back held as binary", "\(String(describing: restored?.binary).prefix(40))")
+            expect(restored.map { !$0.doc.isDirty } == true, "clean")
+            expect((try? Data(contentsOf: url)) == bytes, "the file's bytes are untouched")
+        }]
+    }
+
     /// 0.6.1: the open of a binary-looking file decodes nothing, so the
     /// first Open Anyway is the read that gives the tab its text, encoding
     /// and line breaks. Open Anyway, Allow Editing, ⌘S with nothing typed:

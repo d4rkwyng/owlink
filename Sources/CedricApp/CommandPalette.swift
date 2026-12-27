@@ -38,6 +38,8 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         enum Target {
             case command(NSMenuItem)
             case file(URL)
+            /// A Finder alias: what it points to is opened.
+            case alias(URL)
             case heading(MarkdownOutline.Heading)
         }
         let target: Target
@@ -350,6 +352,10 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             close()
             Self.openFile(url)
             return
+        case .alias(let url):
+            close()
+            (NSApp.delegate as? AppDelegate)?.followAlias(url, sidebar: FolderSidebar.shared) { Self.openFile($0) }
+            return
         case .heading(let h):
             let tab = Self.tab(of: window)
             close()
@@ -422,7 +428,8 @@ final class CommandPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         return m.rank(q).map { i in
             let rel = m.paths[i]
             let dir = (rel as NSString).deletingLastPathComponent
-            return Row(target: .file(files.root.appendingPathComponent(rel)),
+            let url = files.root.appendingPathComponent(rel)
+            return Row(target: files.index?.isAlias(rel) == true ? .alias(url) : .file(url),
                        candidate: .init(id: "file:" + rel, title: m.name(i), path: dir.isEmpty ? top : top + "/" + dir),
                        shortcut: "")
         }

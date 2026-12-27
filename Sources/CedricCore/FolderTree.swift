@@ -3,23 +3,25 @@ import Foundation
 /// One entry of a folder listing, as the folder sidebar shows it.
 public struct FolderEntry: Equatable, Hashable, Sendable {
     public var name: String
-    /// A folder the sidebar can expand (packages are files; a symbolic
-    /// link to a folder is a folder, flagged `isSymlink`).
+    /// A folder the sidebar can expand, including symbolic links to
+    /// folders. Packages and Finder aliases are files.
     public var isDirectory: Bool
     /// A package directory counts as a folder for .gitignore matching.
     fileprivate var isPackageDirectory = false
     /// A dot file or a file with the hidden flag.
     public var isHidden: Bool
     public var isSymlink: Bool
+    public var isAlias: Bool
     /// Ignored by the folder's .gitignore files (the sidebar dims it).
     public var isIgnored: Bool
 
-    public init(name: String, isDirectory: Bool, isHidden: Bool = false, isSymlink: Bool = false, isIgnored: Bool = false) {
+    public init(name: String, isDirectory: Bool, isHidden: Bool = false, isSymlink: Bool = false, isIgnored: Bool = false, isAlias: Bool = false) {
         self.name = name
         self.isDirectory = isDirectory
         self.isHidden = isHidden
         self.isSymlink = isSymlink
         self.isIgnored = isIgnored
+        self.isAlias = isAlias
     }
 
     /// What a re-listing matches entries by: a file that became a folder
@@ -42,7 +44,7 @@ public enum FolderTree {
     /// can't be read. Doesn't recurse.
     /// `ignore`: marks the entries its .gitignore files ignore (`isIgnored`).
     public static func list(_ url: URL, showHidden: Bool = false, ignore: FolderIgnore? = nil, revealed: Set<String> = []) throws -> [FolderEntry] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .isPackageKey, .isSymbolicLinkKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey]
         let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])
         var out: [FolderEntry] = []
         out.reserveCapacity(urls.count)
@@ -53,7 +55,8 @@ public enum FolderTree {
             let hidden = v?.isHidden ?? name.hasPrefix(".")
             if hidden && !showHidden && !revealed.contains(name) { continue }
             let link = v?.isSymbolicLink ?? false
-            let directory = v?.isDirectory == true
+            let alias = !link && v?.isAliasFile == true
+            let directory = !alias && v?.isDirectory == true
             let packageDirectory = directory && v?.isPackage == true
             var dir = directory && !packageDirectory
             if link {
@@ -63,12 +66,22 @@ public enum FolderTree {
                 dir = FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) && isDir.boolValue
                     && !isPackage(u.resolvingSymlinksInPath())
             }
-            var entry = FolderEntry(name: name, isDirectory: dir, isHidden: hidden, isSymlink: link)
+            var entry = FolderEntry(name: name, isDirectory: dir, isHidden: hidden, isSymlink: link, isAlias: alias)
             entry.isPackageDirectory = packageDirectory
             out.append(entry)
         }
         ignore?.mark(&out, in: url)
         return sorted(out)
+    }
+
+    /// Resolves a Finder alias without prompting or mounting a volume.
+    public static func resolveAlias(_ url: URL) -> URL? {
+        var stale = false
+        guard let data = try? URL.bookmarkData(withContentsOf: url),
+              let target = try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
+                                    relativeTo: nil, bookmarkDataIsStale: &stale),
+              target.isFileURL, FileManager.default.fileExists(atPath: target.path) else { return nil }
+        return target
     }
 
     private static func isPackage(_ u: URL) -> Bool {
@@ -103,7 +116,7 @@ public enum FolderTree {
     /// disturbing the rows (and expansion) in between. A rename is one
     /// removal and one insertion.
     /// `changed`: indexes into `new` of entries kept whose flags changed
-    /// (hidden, ignored, link): their rows are redrawn, not replaced.
+    /// (hidden, ignored, link, alias): their rows are redrawn, not replaced.
     public struct Diff: Equatable, Sendable {
         public var removed: [Int]
         public var inserted: [Int]
@@ -361,8 +374,9 @@ public final class FolderIgnore: @unchecked Sendable {
         let base = [rootRel, dirRel].filter { !$0.isEmpty }.joined(separator: "/")
         for i in entries.indices {
             let rel = base.isEmpty ? entries[i].name : base + "/" + entries[i].name
-            // git sees a symbolic link as a file, whatever it points to.
-            let directory = (entries[i].isDirectory || entries[i].isPackageDirectory) && !entries[i].isSymlink
+            // Git sees symbolic links and Finder aliases as files regardless of their targets.
+            let directory = (entries[i].isDirectory || entries[i].isPackageDirectory)
+                && !entries[i].isSymlink && !entries[i].isAlias
             entries[i].isIgnored = g.isIgnored(relative: rel, isDirectory: directory)
         }
     }

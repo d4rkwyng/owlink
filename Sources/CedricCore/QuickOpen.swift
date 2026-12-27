@@ -97,6 +97,8 @@ public struct FileIndex: Sendable {
     struct Dir: Sendable, Equatable {
         var files: [String]
         var subdirs: [String]
+        /// The Finder aliases among `files` (usually none): opened as what they point to.
+        var aliases: Set<String> = []
         /// The file names were cut to the room left under `limit`.
         var clipped = false
         /// It has a .gitignore, so losing it changes what is listed below.
@@ -150,6 +152,12 @@ public struct FileIndex: Sendable {
         return out
     }
 
+    /// Whether the file at `rel` (one of `paths`) is a Finder alias.
+    public func isAlias(_ rel: String) -> Bool {
+        guard let (parent, name) = Self.parentAndName(rel) else { return false }
+        return dirs[parent]?.aliases.contains(name) == true
+    }
+
     private func url(_ rel: String) -> URL {
         rel.isEmpty ? root : root.appendingPathComponent(rel, isDirectory: true)
     }
@@ -165,6 +173,7 @@ public struct FileIndex: Sendable {
                 if !e.isSymlink { d.subdirs.append(e.name) }
             } else {
                 d.files.append(e.name)
+                if e.isAlias { d.aliases.insert(e.name) }
             }
         }
         return d

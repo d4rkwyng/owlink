@@ -177,7 +177,9 @@ Terminal window at the file's folder. All three are off for an untitled tab.
 
 - Click a file to open it in a tab, or to go to its tab if it is open
   (Return does the same). Click a folder's triangle, or select it and
-  press → / ←, to expand and collapse it.
+  press → / ←, to expand and collapse it. A Finder alias opens the file it
+  points to; an alias to a folder selects that folder in the tree, or shows
+  it in Finder when it is somewhere else.
 - Rows show Finder's icons. A folder that holds only another folder is
   one row, `src/main/java`; its menu commands (New File, Rename, Move to
   Trash…) act on the last folder of the row, the one whose files are

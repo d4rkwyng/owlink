@@ -346,6 +346,7 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try FolderTree.list(root)
         #expect(list.map(\.name) == ["src", "a9.txt", "a10.txt", "b.md", "Thing.app"])
+        #expect(list.allSatisfy { !$0.isAlias })
         // A package is a file; nothing below the first level is listed.
         #expect(list.first { $0.name == "Thing.app" }?.isDirectory == false)
         #expect(list.first { $0.name == "src" }?.isDirectory == true)
@@ -354,6 +355,51 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         let withHidden = try FolderTree.list(root, showHidden: true)
         #expect(withHidden.map(\.name) == ["src", ".env", ".hidden", "a9.txt", "a10.txt", "b.md", "Thing.app"])
         #expect(withHidden.first { $0.name == ".hidden" }?.isHidden == true)
+    }
+
+    #if os(macOS)
+    @Test func finderAliasResolvesOnlyWhileItsTargetExists() throws {
+        let root = try makeTree(["note.txt"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("note.txt")
+        let alias = root.appendingPathComponent("Shortcut")
+        try URL.writeBookmarkData(target.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+
+        let list = try FolderTree.list(root)
+        let entry = try #require(list.first { $0.name == "Shortcut" })
+        #expect(entry.isAlias)
+        #expect(!entry.isSymlink && !entry.isDirectory)
+        let resolved = try #require(FolderTree.resolveAlias(alias))
+        #expect(resolved.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
+
+        try FileManager.default.removeItem(at: target)
+        #expect(FolderTree.resolveAlias(alias) == nil)
+        #expect(try FolderTree.list(root) == [entry])
+    }
+
+    @Test func aliasesToFoldersAndPackagesSortAsFiles() throws {
+        let root = try makeTree(["shortcuts/note.txt"], dirs: ["src", "Thing.app/Contents", "shortcuts/Zed"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shortcuts = root.appendingPathComponent("shortcuts")
+        for (name, destination) in [("App", "Thing.app"), ("Source", "src")] {
+            let data = try root.appendingPathComponent(destination).bookmarkData(options: .suitableForBookmarkFile)
+            try URL.writeBookmarkData(data, to: shortcuts.appendingPathComponent(name))
+        }
+        #expect(try FolderTree.list(shortcuts) == [
+            FolderEntry(name: "Zed", isDirectory: true),
+            FolderEntry(name: "App", isDirectory: false, isAlias: true),
+            FolderEntry(name: "note.txt", isDirectory: false),
+            FolderEntry(name: "Source", isDirectory: false, isAlias: true)
+        ])
+    }
+    #endif
+
+    @Test func aliasFlagChangesTheRowButKeepsItsKey() {
+        let file = e("note")
+        let alias = FolderEntry(name: "note", isDirectory: false, isAlias: true)
+        #expect(!file.isAlias)
+        #expect(file.key == alias.key)
+        #expect(FolderTree.diff(old: [file], new: [alias]) == FolderTree.Diff(removed: [], inserted: [], changed: [0]))
     }
 
     @Test func listingAMissingFolderThrows() {
@@ -429,7 +475,7 @@ private func makeTree(_ files: [String], dirs: [String] = []) throws -> URL {
         let src = root.appendingPathComponent("src")
         let list = try FolderTree.list(src)
         #expect(list.filter(\.isSymlink).map(\.name) == ["self", "up"])
-        #expect(list.filter(\.isSymlink).allSatisfy { $0.isDirectory })
+        #expect(list.filter(\.isSymlink).allSatisfy { $0.isDirectory && !$0.isAlias })
         #expect(FolderTree.wouldLoop(src.appendingPathComponent("up"), ancestors: [src, root]))
         #expect(FolderTree.wouldLoop(src.appendingPathComponent("self"), ancestors: [src, root]))
         // A link to a sibling folder is fine to expand.
