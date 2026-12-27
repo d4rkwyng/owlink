@@ -422,7 +422,7 @@ extension EditorViewController {
     #if DEBUG
     static var present = reallyPresent
     /// As at launch, before anything was offered.
-    static func resetForTests() { offeredAtLaunch = false; restoring = false; waiting = nil }
+    static func resetForTests() { offeredAtLaunch = false; restoring = false; waiting = nil; reopenInFlight = false }
     #else
     static let present = reallyPresent
     #endif

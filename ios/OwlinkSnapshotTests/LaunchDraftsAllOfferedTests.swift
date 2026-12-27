@@ -188,4 +188,38 @@ final class LaunchDraftsAllOfferedTests: XCTestCase {
         RecoveryOffer.offerLeftovers(from: b)
         _ = try nextAlert(titled: "first.txt")
     }
+
+    /// The last file turned out to be binary, so Owlink asks about it, with unsaved text left too: one question at a time.
+    private func reopenABinaryFile() throws -> (browser: DocumentBrowserViewController, asked: UIAlertController) {
+        try leaveDraft("first.txt", text: "first draft\n", age: 10)
+        let binary = folder.appendingPathComponent("last.dat")
+        try Data([0, 1, 2, 0, 255, 254, 0, 7] + [UInt8](repeating: 0, count: 600)).write(to: binary)
+        let b = DocumentBrowserViewController()
+        RecoveryOffer.skipLaunchOffer()
+        window(b)
+        RecoveryOffer.resetForTests()
+        b.reopenLastDocument(at: binary)
+        let asked = try nextAlert(titled: "binary file")
+        spin(until: { !alerts.isEmpty }, seconds: 1)
+        XCTAssertTrue(alerts.isEmpty, "the draft is offered over the question about the last file")
+        return (b, asked)
+    }
+
+    func testTheDraftIsOfferedAfterTheQuestionAboutABinaryLastFile() throws {
+        let (_, asked) = try reopenABinaryFile()
+        try tap("Cancel", in: asked)
+        _ = try nextAlert(titled: "first.txt")
+    }
+
+    func testTheDraftIsOfferedOnceABinaryLastFileOpenedAsTextIsClosed() throws {
+        let (b, asked) = try reopenABinaryFile()
+        try tap("Open as Text", in: asked)
+        spin { (b.presentedViewController as? UINavigationController)?.viewControllers.first is EditorViewController }
+        let editor = try XCTUnwrap((b.presentedViewController as? UINavigationController)?.viewControllers.first as? EditorViewController)
+        XCTAssertTrue(alerts.isEmpty, "nothing is offered over the editor")
+        editor.document.closeWithoutSaving = true
+        editor.document.close(completionHandler: nil)
+        RecoveryOffer.offerLeftovers(from: b)
+        _ = try nextAlert(titled: "first.txt")
+    }
 }

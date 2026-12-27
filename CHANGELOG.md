@@ -86,6 +86,7 @@ Merged since the last release; ships in the next update.
 - **Cedric:** When a change he proposes drops the blank line between two of your paragraphs, the card says so before you apply it.
 - **Fix Typos:** If you change the language while it's open, it looks again at what is left. Before, it could still change a word that is a name in the new language.
 - **Ask Cedric (iPad):** Resizing the window with Settings or an alert in front of Ask Cedric leaves it in front. Before, Ask Cedric could come up over Settings, or Settings could close.
+- **After a crash (iPhone and iPad):** When the last file turns out to be binary, Owlink asks about it first and offers your unsaved text after your answer. Before, one question could keep the other from showing.
 - **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
 - **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 
