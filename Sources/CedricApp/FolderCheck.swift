@@ -274,6 +274,28 @@ extension DevChecks {
                 let up = node("src/up")
                 expect(up?.children?.isEmpty == true && up?.loadError != nil, "a link to a folder above it isn't expanded into (loop guard)",
                        "\(up?.children?.count ?? -1) \(up?.loadError ?? "-")")
+                // A link to a folder outside: the watcher says nothing about it (astra-185).
+                _ = write("linked/one.txt", "1\n")
+                try? fm.createSymbolicLink(atPath: proj.appendingPathComponent("zlink").path, withDestinationPath: dir.appendingPathComponent("linked").path)
+            },
+            until("the link to an outside folder is listed") { node("zlink") != nil },
+            sync { sidebar.outline.expandItem(node("zlink")) },
+            until("and expanded") { node("zlink/one.txt") != nil },
+            sync {
+                _ = write("linked/two.txt", "2\n")
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            },
+            until("a new file in it shows when the app comes to the front") { node("zlink/two.txt") != nil },
+            sync {
+                expect(sidebar.outline.isItemExpanded(node("zlink")), "the linked folder stays open")
+                sidebar.outline.collapseItem(node("zlink"))
+                try? fm.removeItem(at: dir.appendingPathComponent("linked/one.txt"))
+                sidebar.outline.expandItem(node("zlink"))
+            },
+            until("a deleted file is gone when the row is opened again") { node("zlink")?.isLoaded == true && node("zlink/one.txt") == nil },
+            sync { try? fm.removeItem(at: proj.appendingPathComponent("zlink")) },
+            until("the link's row goes with it") { node("zlink") == nil },
+            sync {
                 // Preview and Find in Files with the sidebar: Folder | editor | preview | Find in Files.
                 clickRow(row("docs/readme.md"), "readme.md")
             },

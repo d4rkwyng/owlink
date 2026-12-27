@@ -47,6 +47,26 @@ import Testing
         #expect(vault.resolve("Other")?.lastPathComponent == "Other.md")
     }
 
+    /// Foundation refuses to list a URL that is itself a link: no note in such a vault was found.
+    @Test func aVaultThatIsALinkFindsItsNotes() throws {
+        let t = try makeTree(["home/x", "disk/Vault/.obsidian/app.json", "disk/Vault/a/doc.md", "disk/Vault/b/Other.md", "home/Secret.md"])
+        defer { try? FileManager.default.removeItem(at: t) }
+        let home = t.appendingPathComponent("home")
+        let link = home.appendingPathComponent("Vault")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: t.appendingPathComponent("disk/Vault"))
+        for vault in [WikiVault(documentFolder: link.appendingPathComponent("a"), home: home), WikiVault(documentFolder: link, openedRoot: link, home: home)] {
+            #expect(vault.root.path == link.standardizedFileURL.path)
+            #expect(vault.resolve("Other")?.path == link.standardizedFileURL.path + "/b/Other.md", "named as the vault was opened")
+        }
+        // A link to the home folder stays as bounded as the home folder.
+        let toHome = t.appendingPathComponent("disk/mine")
+        try FileManager.default.createSymbolicLink(at: toHome, withDestinationURL: home)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Private"), withIntermediateDirectories: true)
+        try Data().write(to: home.appendingPathComponent("Private/key.md"))
+        let bounded = WikiVault(documentFolder: toHome, home: home)
+        #expect(bounded.indexDepth == 1 && bounded.resolve("key") == nil)
+    }
+
     @Test func anOpenedFolderStillWins() throws {
         let t = try makeTree(["home/.obsidian/x", "home/Notes/doc.md"])
         defer { try? FileManager.default.removeItem(at: t) }

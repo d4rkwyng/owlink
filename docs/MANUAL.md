@@ -477,7 +477,8 @@ a new modification date, so backup and build tools see the change.
 Before Replace All writes a file, Owlink copies the original to
 `~/Library/Application Support/Cedric/ReplaceUndo/<id>/`, one folder per
 replace (only your user account can read it), with a `manifest.json`
-that says which copy belongs to which file. These copies stay after you
+that says which copy belongs to which file. The manifest also holds what
+you searched for and what you replaced it with. These copies stay after you
 quit, so you can recover a file by hand from them. Files changed in a
 tab aren't written, so they aren't copied: ⌘Z in the tab undoes them.
 Owlink keeps the copies of the last 5 replaces. Each time you replace

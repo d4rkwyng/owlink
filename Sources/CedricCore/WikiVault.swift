@@ -343,7 +343,11 @@ public final class WikiVault: @unchecked Sendable {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
         while !queue.isEmpty, count < maxEntries {
             let (dir, depth) = queue.removeFirst()
-            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
+            guard var items = try? fm.contentsOfDirectory(at: FolderTree.listable(dir), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
+            // Through a link the listing can name the real folder: the notes keep the path the vault was opened by.
+            if let first = items.first, first.deletingLastPathComponent().path != dir.path {
+                items = items.map { dir.appendingPathComponent($0.lastPathComponent) }
+            }
             for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 count += 1
                 if count >= maxEntries { break }

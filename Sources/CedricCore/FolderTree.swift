@@ -40,12 +40,20 @@ public enum FolderTree {
     /// Never shown, hidden files on or off.
     public static let alwaysHidden: Set<String> = [".git", ".DS_Store"]
 
+    /// The URL to list `folder` by. Foundation won't list one that is itself a link ("Not a directory"), so that is
+    /// the folder it points to; any other folder is returned as it is.
+    static func listable(_ folder: URL) -> URL {
+        var info = stat()
+        guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK else { return folder }
+        return folder.resolvingSymlinksInPath()
+    }
+
     /// The entries of `url`, filtered and sorted. Throws if the folder
     /// can't be read. Doesn't recurse.
     /// `ignore`: marks the entries its .gitignore files ignore (`isIgnored`).
     public static func list(_ url: URL, showHidden: Bool = false, ignore: FolderIgnore? = nil, revealed: Set<String> = []) throws -> [FolderEntry] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey]
-        let urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])
+        let urls = try FileManager.default.contentsOfDirectory(at: listable(url), includingPropertiesForKeys: keys, options: [])
         var out: [FolderEntry] = []
         out.reserveCapacity(urls.count)
         for u in urls {
@@ -474,6 +482,11 @@ public final class FolderNode {
     public var loadedFolders: [FolderNode] {
         guard let children else { return [] }
         return [self] + children.flatMap(\.loadedFolders)
+    }
+
+    /// The loaded folders at or below a symbolic link: FSEvents on the opened folder says nothing about them.
+    public var loadedLinkedFolders: [FolderNode] {
+        entry.isSymlink ? loadedFolders : (children ?? []).flatMap(\.loadedLinkedFolders)
     }
 }
 
