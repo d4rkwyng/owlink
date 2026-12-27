@@ -39,6 +39,8 @@ public struct OwlEditIssue: Sendable, Equatable {
         case selfInitialization, selfAssignment, swiftLetMutation, negation
         /// cedric-use-05: the edit damages the shape of the lines it touches.
         case structure
+        /// astra-757: the edit drops the blank line between two paragraphs.
+        case paragraphs
     }
 
     public var check: Check
@@ -264,6 +266,9 @@ public enum OwlEditValidation {
         issues += structureIssues(language: language, before: before, after: after, original: original, firstLine: firstLine)
         if insertionOnly { issues += insertionIssues(before: before, after: after, original: original, firstLine: firstLine) }
         issues += ruleIssues(language: language, original: original, replacement: replacement, firstLine: firstLine)
+        if let joined = joinedParagraphs(language: language, before: before, after: after, original: original, firstLine: firstLine) {
+            issues.append(joined)
+        }
         if language == "javascript" || language == "typescript" {
             issues += selfInitializationIssues(language: language, before: before, after: after, changed: region.after)
         }
@@ -740,6 +745,70 @@ public enum OwlEditValidation {
         for w in a where (countA[w] ?? 0) > (countB[w] ?? 0) && !parts.contains("drops “\(w)”") { parts.append("drops “\(w)”") }
         guard !parts.isEmpty else { return nil }
         return String(localized: "May change the meaning: \(parts.joined(separator: ", "))")
+    }
+}
+
+// MARK: Paragraphs (astra-757)
+
+extension OwlEditValidation {
+    /// Prose: the edit leaves fewer paragraphs, and one of them holds the words of two old ones: the blank line
+    /// between them is gone. A WARNING, Apply on: the request may have asked for it, and it isn't known here. A
+    /// paragraph that was removed (its words are gone) isn't one that was joined. Headings, list items, table rows
+    /// and code aren't paragraphs.
+    static func joinedParagraphs(language: String, before: String, after: String, original: String, firstLine: Int) -> OwlEditIssue? {
+        guard language == "markdown" || language == "plain", original.utf16.contains(10) else { return nil }
+        let b = before as NSString, a = after as NSString
+        let bi = LineIndex(b), ai = LineIndex(a)
+        func blank(_ s: NSString, _ i: LineIndex, _ l: Int) -> Bool {
+            s.substring(with: i.contentRange(ofLine: l)).allSatisfy(\.isWhitespace)
+        }
+        // The lines the edit touches, out to the nearest text on each side (the blank line may be at its edge).
+        var from = max(0, firstLine - 1)
+        var to = from + original.utf16.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+        guard to < bi.lineCount else { return nil }
+        if from > 0 { from -= 1 }
+        while from > 0, blank(b, bi, from) { from -= 1 }
+        if to < bi.lineCount - 1 { to += 1 }
+        while to < bi.lineCount - 1, blank(b, bi, to) { to += 1 }
+        let newTo = to + ai.lineCount - bi.lineCount
+        guard newTo >= from, newTo < ai.lineCount else { return nil }
+
+        /// The words of each paragraph on the lines, and the paragraph's first line.
+        func paragraphs(_ s: NSString, _ i: LineIndex, _ lines: ClosedRange<Int>) -> [(words: Set<String>, line: Int)] {
+            let fences = FenceIndex()
+            var out: [(words: Set<String>, line: Int)] = []
+            var open = false, other = false
+            for l in lines {
+                let text = s.substring(with: i.contentRange(ofLine: l))
+                let t = text.trimmingCharacters(in: .whitespaces)
+                if t.isEmpty { open = false; other = false; continue }
+                let fence = language == "markdown" && (t.hasPrefix("```") || t.hasPrefix("~~~") || fences.isInFence(s, index: i, line: l))
+                let heading = t.range(of: "^#{1,6}( |$)", options: .regularExpression) != nil
+                let item = t.range(of: "^([-*+]|[0-9]{1,9}[.)])([ \t]|$)", options: .regularExpression) != nil
+                if fence || heading { open = false; other = false; continue }
+                // A list item's or a table's further lines are its own.
+                if item || t.hasPrefix("|") { open = false; other = true; continue }
+                if other { continue }
+                if !open { out.append(([], l)); open = true }
+                text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { w, _, _, _ in
+                    if let w { out[out.count - 1].words.insert(w.lowercased()) }
+                }
+            }
+            return out
+        }
+        let old = paragraphs(b, bi, from...to)
+        guard old.count > 1 else { return nil }
+        let new = paragraphs(a, ai, from...newTo)
+        guard new.count < old.count else { return nil }
+        // What only that paragraph says.
+        var uses: [String: Int] = [:]
+        for p in old { for w in p.words { uses[w, default: 0] += 1 } }
+        let own = old.map { p in p.words.filter { uses[$0] == 1 } }
+        for n in new where own.filter({ !$0.isEmpty && $0.intersection(n.words).count * 4 >= $0.count }).count > 1 {
+            return OwlEditIssue(check: .paragraphs, severity: .warning,
+                                message: String(localized: "Drops the blank line between two paragraphs"), line: n.line + 1)
+        }
+        return nil
     }
 }
 

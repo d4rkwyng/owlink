@@ -82,6 +82,7 @@ Merged since the last release; ships in the next update.
 - **Statistics (Mac):** In a document of over a million characters, Statistics shows the same number of lines as the status bar, for a selection too.
 - **Default editor (Mac):** When you untick a file type, it goes back to the app you chose last. Before, it could go back to an older one.
 - **New document (iPhone and iPad):** If a new document can't be made, for example because the storage is full, Owlink says so. Before, nothing happened.
+- **Cedric:** When a change he proposes drops the blank line between two of your paragraphs, the card says so before you apply it.
 - **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
 - **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 
