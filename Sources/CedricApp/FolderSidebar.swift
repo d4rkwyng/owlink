@@ -52,14 +52,14 @@ extension AppDelegate {
 
     /// Whether some tab can hold the folder sidebar: a text tab, or a PDF,
     /// picture or Office tab.
-    var canDockFolder: Bool { (currentTab ?? tabs.last) != nil || viewerTabs.contains { $0.sidebarHost?.split != nil } }
+    var canDockFolder: Bool { (currentTab ?? tabs.last) != nil || viewerTabs.contains { $0.canHoldSidebar } }
 
     /// Shows the sidebar in the tab in front, a viewer tab included, else in
     /// the last text tab, else in the last viewer tab.
     func dockFolder(_ s: FolderSidebar) {
-        if let viewer = currentViewerTab, viewer.sidebarHost?.split != nil { s.show(in: viewer) }
+        if let viewer = currentViewerTab, viewer.canHoldSidebar { s.show(in: viewer) }
         else if let tab = currentTab ?? tabs.last { s.show(in: tab) }
-        else if let viewer = viewerTabs.last(where: { $0.sidebarHost?.split != nil }) { s.show(in: viewer) }
+        else if let viewer = viewerTabs.last(where: { $0.canHoldSidebar }) { s.show(in: viewer) }
     }
 
     /// The file in the selected tab (a text tab or a viewer tab); nil when
@@ -218,7 +218,7 @@ extension AppDelegate {
         if tab == nil, backgroundOpens[std] == nil, let viewer = viewerTab(for: std) {
             let doSwitch: () -> Void = { [weak self] in
                 self?.switchFolder(forOutsideOpenOf: viewer.fileURL) { [weak self] s in
-                    guard let self, let v = self.viewerTab(for: std), v === viewer, v.sidebarHost?.split != nil else { return false }
+                    guard let self, let v = self.viewerTab(for: std), v === viewer, v.canHoldSidebar else { return false }
                     s.show(in: v)
                     return true
                 }

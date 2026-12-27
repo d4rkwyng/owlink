@@ -55,6 +55,7 @@ Merged since the last release; ships in the next update.
 - **Links between notes:** `[[Links]]` are found when the notes folder itself is a symbolic link.
 - **Folder sidebar and Quick Open (Mac):** Opening a Finder alias opens the file or folder it points to. Before, the alias's own data was shown.
 - **Fix Typos:** In JavaScript and TypeScript, names inside a template string's `${ }` are no longer offered as typos.
+- **PDFs, pictures and other viewer tabs (Mac):** With no text tab open, the first shortcut or menu in a new viewer tab no longer takes the keyboard away from it. In a PDF, ⌘A and ⌘C did nothing until you clicked the page.
 
 ## [0.7.8] - 2026-12-26
 
