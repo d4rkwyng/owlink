@@ -16,6 +16,30 @@ import CedricCore
 /// Finder (off when untitled; the file's folder, the file selected).
 @MainActor
 extension DevChecks {
+    /// astra-194: a linked folder dragged in the sidebar: a tab opened through the link follows it, there and back.
+    private static func movedLinkSteps(_ app: AppDelegate) -> [Step] {
+        let top = dir.appendingPathComponent("movedlink", isDirectory: true)
+        let link = top.appendingPathComponent("link"), to = top.appendingPathComponent("into/link")
+        var tab: EditorWindowController?
+        return [
+            sync {
+                _ = write("linktarget/note.md", "through a link\n")
+                _ = write("movedlink/into/other.txt", "x\n")
+                try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent("linktarget"))
+                app.openFolder(top)
+                tab = app.open(link.appendingPathComponent("note.md"))
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/link/note.md") == true, "a file opens through a linked folder", tab?.doc.fileURL?.path ?? "-")
+                // As a drop plans it: the link itself isn't a folder.
+                FolderSidebar.shared?.performMoves([FolderMove.Step(source: link, destination: to, isDirectory: false)], name: "Move", reveal: false)
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/into/link/note.md") == true, "the linked folder moved: its open tab follows",
+                       tab?.doc.fileURL?.path ?? "-")
+                FolderSidebar.shared?.performMoves([FolderMove.Step(source: to, destination: link, isDirectory: false)], name: "Move", reveal: false)
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/link/note.md") == true, "…and back", tab?.doc.fileURL?.path ?? "-")
+                tab?.window?.close()
+            },
+        ]
+    }
+
     static func folderCheck(_ app: AppDelegate) {
         let proj = dir.appendingPathComponent("proj", isDirectory: true)
         _ = write("proj/src/a.swift", "let a = 1\n")
@@ -735,6 +759,7 @@ extension DevChecks {
         steps += steps9
         steps += folderSwitchSteps(app)
         steps += openFolderSelectSteps(app)
+        steps += movedLinkSteps(app)
         run(steps)
     }
 

@@ -405,9 +405,12 @@ extension FolderSidebar {
         onPrepareFileOperation?()
         var moved: [FolderMove.Step] = [], crossVolume: [FolderMove.Step] = [], errors: [Error] = []
         for st in steps {
+            // A link to a folder moves as a link, but the tabs opened through it are inside it (astra-194).
+            var folder: ObjCBool = false
+            let holdsTabs = st.isDirectory || (FileManager.default.fileExists(atPath: st.source.path, isDirectory: &folder) && folder.boolValue)
             do {
                 try FolderMove.move(st.source, to: st.destination)
-                moved.append(st)
+                moved.append(FolderMove.Step(source: st.source, destination: st.destination, isDirectory: holdsTabs))
             } catch let e as NSError where e.domain == NSPOSIXErrorDomain && e.code == Int(EXDEV) {
                 crossVolume.append(st)
             } catch { errors.append(error) }

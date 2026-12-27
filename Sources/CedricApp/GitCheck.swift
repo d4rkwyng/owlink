@@ -307,8 +307,20 @@ extension DevChecks {
             },
             wait("git back on") { (offTab?.gitState?.refreshCount ?? 0) > 0 && offTab?.gitState?.status != nil },
             sync {
-                restoreSetting()
                 expect(offTab?.statusBar.gitButton.isHidden == false, "on again: the branch label is back")
+                // astra-123: the file's own folder becomes a repository while the tab is open.
+                let inner = repo.appendingPathComponent("src")
+                for a in [["init", "-q", "-b", "inner"], ["add", "other.swift"], ["commit", "-qm", "inner"]] {
+                    let r = GitRunner.run(["-c", "user.name=c", "-c", "user.email=c@example.com", "-c", "commit.gpgsign=false"] + a, cwd: inner)
+                    expect(r?.status == 0, "git \(a[0]) in the folder", r?.text ?? "-")
+                }
+                offTab?.gitState?.scheduleRefresh(after: 0)
+            },
+            wait("the inner repository") { offTab?.statusBar.gitButton.attributedTitle.string.contains("inner") == true },
+            sync {
+                let shown = offTab?.statusBar.gitButton.attributedTitle.string ?? "-"
+                expect(shown.contains("inner"), "a folder that became a repository: the open tab follows it", shown)
+                restoreSetting()
             },
         ]
         steps += steps3

@@ -208,7 +208,10 @@ final class GitTabState {
 
     nonisolated private static func work(url: URL, knownLocation: GitLocation?, needPath: Bool, cached: (id: String, data: Data)?,
                                          encoding: TextEncoding) -> GitRefreshResult? {
-        guard let loc = knownLocation ?? GitLocation.find(for: url) else { return nil }
+        // Looked for each time: a folder in between may have become a repository, or the repository gone (astra-123).
+        guard let loc = GitLocation.find(for: url) else { return nil }
+        let moved = knownLocation != nil && loc != knownLocation
+        let needPath = needPath || moved, cached = moved ? nil : cached
         // Only commands that never run the repository's programs (GitProbe).
         guard let p = GitProbe.probe(file: url, location: loc, cached: cached) else { return nil }
         var result = GitRefreshResult(location: loc, status: p.status, baseFetched: false)

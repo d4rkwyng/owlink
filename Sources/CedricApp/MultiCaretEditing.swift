@@ -66,7 +66,8 @@ extension EditorTextView {
 
     private var caretCap: Int { tab?.isLargeDocument == true ? MultiCaret.maxCaretsLarge : MultiCaret.maxCarets }
 
-    private var tabWidth: Int { indentation?().width ?? 4 }
+    /// As tabs are drawn, so ↑/↓ and Add Caret keep the column on screen.
+    private var tabWidth: Int { tab?.tabWidth ?? indentation?().width ?? 4 }
 
     private var lines: LineIndex { tab?.lineIndex ?? LineIndex(string as NSString) }
 
