@@ -20,7 +20,7 @@ public protocol AIEngine: Sendable {
     func models() async throws -> [LocalModelInfo]
     /// "Test Connection": the models, latency and the suggested model.
     func test() async -> ConnectionReport
-    /// The automatic choice from `models` (never a big one), or nil.
+    /// The automatic choice from `models` (a big one only if a server already has it in memory), or nil.
     func suggestedModel(in models: [LocalModelInfo]) -> LocalModelInfo?
     /// A provider for `model` (nil: the suggested one), or nil if none.
     func makeProvider(model: String?) async -> (any OwlHintProvider)?
@@ -80,13 +80,13 @@ public struct ServerEngine: AIEngine {
 
     public func models() async throws -> [LocalModelInfo] { try await client.listModels() }
     public func test() async -> ConnectionReport { await client.testConnection() }
-    public func suggestedModel(in models: [LocalModelInfo]) -> LocalModelInfo? { ModelPicker.pickSmallQwen(models) }
+    public func suggestedModel(in models: [LocalModelInfo]) -> LocalModelInfo? { ModelPicker.pick(models) }
 
     public func makeProvider(model: String?) async -> (any OwlHintProvider)? {
         guard LocalEndpointPolicy.isAllowed(client.baseURL) else { return nil }
         if let model, !model.isEmpty { return LocalModelHintProvider(client: client, model: model) }
         guard let models = try? await models(), let pick = suggestedModel(in: models) else { return nil }
-        return LocalModelHintProvider(client: client, model: pick.id)
+        return LocalModelHintProvider(client: client, model: pick.id, automatic: true)
     }
 }
 

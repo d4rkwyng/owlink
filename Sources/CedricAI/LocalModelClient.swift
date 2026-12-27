@@ -12,8 +12,9 @@ public struct LocalModelInfo: Sendable, Equatable {
     public var quantization: String?
     /// LM Studio `type`: "llm", "vlm", "embeddings".
     public var type: String?
-    /// LM Studio `state`: "loaded" / "not-loaded".
+    /// LM Studio `state`: "loaded" / "not-loaded"; "loaded" too when mlx-serve or Ollama has it in memory.
     public var state: String?
+    public var isLoaded: Bool { state == "loaded" }
 
     public init(id: String, sizeBytes: Int64? = nil, parametersB: Double? = nil,
                 quantization: String? = nil, type: String? = nil, state: String? = nil) {
@@ -387,14 +388,22 @@ public struct LocalModelClient: Sendable {
             let data = try await send(pin.apply(URLRequest(url: baseURL.appendingPathComponent("models"))))
             guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let list = obj["data"] as? [[String: Any]] else { throw LocalAIError.badResponse }
-            var models = list.compactMap { ($0["id"] as? String).map { LocalModelInfo(id: $0) } }
+            var models = list.compactMap { entry in
+                (entry["id"] as? String).map { LocalModelInfo(id: $0, state: Self.inMemory(entry) ? "loaded" : nil) }
+            }
             await enrich(&models, pin: pin)
             return models
         }
     }
 
+    /// mlx-serve says in `/v1/models` which models are in memory, and what each can do.
+    private static func inMemory(_ entry: [String: Any]) -> Bool {
+        entry["loaded"] as? Bool == true && (entry["capabilities"] as? [String])?.contains("chat") != false
+    }
+
     /// Best effort, short timeout: LM Studio's native list adds type,
-    /// quantization and load state; Ollama's adds bytes and parameter size.
+    /// quantization and load state; Ollama's adds bytes and parameter size,
+    /// and its `/api/ps` what is in memory.
     private func enrich(_ models: inout [LocalModelInfo], pin: Pin) async {
         var quick = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/v0/models")))
         quick.timeoutInterval = requestTimeout ?? 2
@@ -426,17 +435,30 @@ public struct LocalModelClient: Sendable {
                     }
                 }
             }
+            guard !models.contains(where: \.isLoaded) else { return }
+            var ps = pin.apply(URLRequest(url: serverRoot.appendingPathComponent("api/ps")))
+            ps.timeoutInterval = requestTimeout ?? 2
+            guard let data = try? await fetch(ps).0,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = obj["models"] as? [[String: Any]] else { return }
+            for entry in list {
+                // An embedding model is of a BERT family, whatever its name.
+                guard let id = (entry["model"] as? String) ?? (entry["name"] as? String),
+                      let i = models.firstIndex(where: { $0.id == id || $0.id + ":latest" == id }),
+                      ((entry["details"] as? [String: Any])?["family"] as? String)?.contains("bert") != true else { continue }
+                models[i].state = "loaded"
+            }
         }
     }
 
     /// "Test connection": the model list, the round-trip latency and the
-    /// small model the picker would choose.
+    /// model the picker would choose.
     public func testConnection(clock: any OwlClock = SystemClock()) async -> ConnectionReport {
         let start = clock.now
         do {
             let models = try await listModels()
             return ConnectionReport(models: models, latency: clock.now - start,
-                                    suggested: ModelPicker.pickSmallQwen(models), error: nil)
+                                    suggested: ModelPicker.pick(models), error: nil)
         } catch {
             return ConnectionReport(models: [], latency: clock.now - start, suggested: nil,
                                     error: (error as? LocalAIError) ?? .transport("\(error)"))
@@ -563,6 +585,14 @@ public enum ModelPicker {
             if let best = tier.min(by: { rank($0, target: target) < rank($1, target: target) }) { return best }
         }
         return nil
+    }
+
+    /// The automatic choice on a server: a model it already has in memory, whatever its size (a small Qwen first, then
+    /// any Qwen, then the first listed), since naming another makes the server load it and maybe drop the one in use.
+    /// Nothing loaded, or a server that doesn't say: `pickSmallQwen`.
+    public static func pick(_ models: [LocalModelInfo]) -> LocalModelInfo? {
+        let loaded = models.filter { $0.isLoaded && !$0.isEmbedding }
+        return pickSmallQwen(loaded) ?? loaded.first { $0.id.lowercased().contains("qwen") } ?? loaded.first ?? pickSmallQwen(models)
     }
 
     /// The largest model the automatic choice will take.

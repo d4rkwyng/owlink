@@ -33,16 +33,20 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
 
     public let client: LocalModelClient
     public let model: String
+    /// The model was picked, not chosen: each request asks again what the server has in memory, which may have changed
+    /// (Ollama drops an idle model after 5 minutes), so a check never brings a big one back.
+    let automatic: Bool
     public let maxTokens: Int
     let clock: any OwlClock
 
     public var name: String { "local:\(model)" }
 
-    public init(client: LocalModelClient, model: String, maxTokens: Int = 320,
+    public init(client: LocalModelClient, model: String, maxTokens: Int = 320, automatic: Bool = false,
                 clock: any OwlClock = SystemClock()) {
         self.client = client
         self.model = model
         self.maxTokens = maxTokens
+        self.automatic = automatic
         self.clock = clock
     }
 
@@ -55,6 +59,12 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
     /// The throwing variant, for "Test" buttons and the real check.
     public func requestHints(for context: OwlContext) async throws -> [OwlHint] {
         guard HintPrompt.hasEnoughText(context.text) else { return [] }
+        var model = model
+        if automatic {
+            // Nothing this server could answer with unless it loads a big one: no text is sent.
+            guard let now = ModelPicker.pick(try await client.listModels()) else { throw LocalAIError.http(404) }
+            model = now.id
+        }
         let text = HintPrompt.capped(context.text)
         let messages = HintPrompt.messages(for: context, text: text, model: model, server: true)
         let sentBytes = messages.reduce(0) { $0 + $1.content.utf8.count }
@@ -63,7 +73,7 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
                                                jsonSchema: HintPrompt.schema, clock: clock)
             presence.set(missing: false)
             try Task.checkCancellation()
-            let hints = HintPrompt.parse(result.content, text: text, source: name, language: context.language,
+            let hints = HintPrompt.parse(result.content, text: text, source: "local:\(model)", language: context.language,
                                      wholeDocument: HintPrompt.sentIsWhole(context, text: text))
             AILog.logger.info("""
                 owl-ai ok model=\(model, privacy: .public) gen=\(context.editGeneration) \
@@ -111,8 +121,8 @@ final class ServerModelPresence: @unchecked Sendable {
 /// it asks this factory for a provider and gets nil while the feature is off.
 public enum LocalAIOwl {
     /// nil when disabled, when the engine isn't available, when a server
-    /// endpoint isn't local/LAN, or when no model is configured and no small
-    /// Qwen can be found. Goes through the settings' `AIEngine`.
+    /// endpoint isn't local/LAN, or when no model is configured and none is
+    /// loaded or small enough to pick. Goes through the settings' `AIEngine`.
     public static func makeProvider(settings: LocalAISettings,
                                     session: URLSession? = nil) async -> (any OwlHintProvider)? {
         await makeProvider(settings: settings, session: session, configureClient: { _ in })
