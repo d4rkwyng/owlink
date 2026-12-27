@@ -795,6 +795,17 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
+    func testTheNoteAboveAPDFsTextSaysWhatWasRecognizedAndWhatWasLeftOut() {
+        func note(_ read: Int, _ count: Int, recognized: Bool = true) -> String {
+            FileViewerController.recognizedNote(RecognisedPDFText(text: "x", pagesRead: read, pageCount: count, hasRecognisedText: recognized))
+        }
+        let mayBeWrong = "Text recognized from scanned pages, may contain errors."
+        XCTAssertEqual(note(3, 3), mayBeWrong)
+        XCTAssertEqual(note(200, 512), mayBeWrong + " Scanned pages after page 200 of 512 weren’t read.")
+        XCTAssertEqual(note(2, 4, recognized: false), "Scanned pages after page 2 of 4 weren’t read.")
+        XCTAssertEqual(note(0, 4, recognized: false), "The scanned pages weren’t read.")
+    }
+
     /// "No text on its pages" was said even when most of the pages weren't read.
     func testAScanWithNoTextSaysWhichPagesWereRead() {
         let all = FileViewerController.nothingRecognized("scan.pdf", pagesRead: 3, pageCount: 3)

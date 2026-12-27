@@ -46,6 +46,8 @@ Merged since the last release; ships in the next update.
 - **Go to Line:** Line numbers typed with Arabic, Persian or full-width digits work. On a Mac, a line number Owlink can't read no longer makes it jump to the column number instead.
 - **Rewrite with Cedric:** Numbers that belong to your text, such as `1042| Shipped`, stay when he rewrites it. A draft in a model's thinking is no longer taken for the rewrite.
 - **Images without alt text:** For a file name with brackets, a backtick, `$` or `<`, Cedric gives a tip instead of a fix that would break the image.
+- **Open as Text (iPhone and iPad):** In a PDF that mixes scanned pages with normal ones, the scanned pages are read too. Before, they were left out without a word.
+- **Move to Applications (Mac):** Opened from a disk image you can write to, Owlink no longer puts the copy on the image in the Trash.
 
 ## [0.7.8] - 2026-12-26
 

@@ -22,7 +22,7 @@ public enum PDFTextOutcome: Equatable, Sendable {
     case noPages
     /// Pages, but nothing to select: typically a scan (pages are images).
     case noTextLayer
-    /// A scan whose pages were read by on-device text recognition.
+    /// Text with recognition results or a warning about skipped pages.
     case recognised(RecognisedPDFText)
     /// A scan that recognition found no text on: the first `pagesRead` of its `pageCount` pages.
     case nothingRecognised(pagesRead: Int, pageCount: Int)
@@ -30,20 +30,31 @@ public enum PDFTextOutcome: Equatable, Sendable {
     /// retry) on this 1-based page. Not the same as `nothingRecognised`: the
     /// scan may well have text, so the message must say "try again", not "no
     /// text". Recognition stops at the first such page, so only one is named.
+    /// Only for a PDF with no text layer at all: the others keep their text (`.recognised`).
     case recognitionFailed(page: Int)
     /// The task was cancelled before recognition finished.
     case cancelled
 }
 
-/// Text recognised (not read from a text layer) on the pages of a scanned PDF.
+/// Text from scanned pages and any text layers, in page order.
 public struct RecognisedPDFText: Equatable, Sendable {
     public let text: String
-    /// Pages that were recognised: the first `pagesRead` pages of the file.
+    /// Pages before the first one that has no text layer and wasn't recognised, or all pages. Text layers of
+    /// later pages are in `text` all the same.
     public let pagesRead: Int
     /// Pages in the file.
     public let pageCount: Int
-    /// True when the page cap stopped recognition before the last page.
+    /// True when at least one page without a text layer wasn't recognised (the page cap, or a failure).
     public var truncated: Bool { pagesRead < pageCount }
+    /// Whether any of `text` comes from recognition: false when it is all from text layers.
+    public let hasRecognisedText: Bool
+
+    public init(text: String, pagesRead: Int, pageCount: Int, hasRecognisedText: Bool = true) {
+        self.text = text
+        self.pagesRead = pagesRead
+        self.pageCount = pageCount
+        self.hasRecognisedText = hasRecognisedText
+    }
 }
 
 public enum PDFTextExtraction {
@@ -85,9 +96,9 @@ public enum PDFTextExtraction {
     static let maxRenderSide: CGFloat = 4096
     static let maxRenderPixels: CGFloat = 16_000_000
 
-    /// Like `extract`, but a PDF with no text layer is recognised on device
-    /// with Vision instead of being reported as a scan. A file with a text
-    /// layer, a locked or an unreadable one gives the same outcome as `extract`.
+    /// Like `extract`, but Vision reads pages without a text layer on device.
+    /// Only the first `maxPages` pages are eligible for recognition.
+    /// Text layers are kept throughout the document.
     ///
     /// `progress(done, total)` is called before each page starts (`done`
     /// pages are finished of `total` to read, the cap applied). Cancelling
@@ -158,35 +169,67 @@ public enum PDFTextExtraction {
             data = try? Data(contentsOf: readURL, options: .mappedIfSafe)
         }
         if coordError != nil { data = try? Data(contentsOf: url, options: .mappedIfSafe) }
-        let doc = data.flatMap { PDFDocument(data: $0) }
-        if let password, doc?.isLocked == true { _ = doc?.unlock(withPassword: password) }
-        let first = classify(loaded: doc != nil, isLocked: doc?.isLocked ?? false, pageCount: doc?.pageCount ?? 0, string: doc?.string)
-        guard first == .noTextLayer, let doc else { return first }
+        guard let doc = data.flatMap({ PDFDocument(data: $0) }) else { return .unreadable }
+        if let password, doc.isLocked { _ = doc.unlock(withPassword: password) }
+        if doc.isLocked { return .locked }
+        guard doc.pageCount > 0 else { return .noPages }
         return await recognise(doc, maxPages: maxPages, recogniser: recogniser, progress: progress)
     }
 
     static func recognise(_ doc: PDFDocument, maxPages: Int, recogniser: @escaping PageRecogniser, progress: @Sendable (Int, Int) -> Void) async -> PDFTextOutcome {
+        let total = min(doc.pageCount, max(maxPages, 1))
+        var pages: [String] = []
+        var pagesRead = doc.pageCount
+        for i in 0..<doc.pageCount {
+            if Task.isCancelled { return .cancelled }
+            let text = doc.page(at: i)?.string ?? ""
+            let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if i >= total && isEmpty {
+                pagesRead = min(pagesRead, i)
+                continue
+            }
+            pages.append(isEmpty ? "" : text)
+        }
+
+        let hasTextLayer = pages.contains { !$0.isEmpty }
+
+        func recognised(_ text: String, _ hasRecognisedText: Bool = true) -> PDFTextOutcome {
+            .recognised(.init(text: text, pagesRead: pagesRead, pageCount: doc.pageCount, hasRecognisedText: hasRecognisedText))
+        }
+
+        // Keep PDFKit's formatting when recognition adds nothing. If the only
+        // scans are beyond the cap, report truncation without running Vision.
+        var original: PDFTextOutcome {
+            let result = classify(loaded: true, isLocked: false, pageCount: doc.pageCount, string: doc.string)
+            if pagesRead < doc.pageCount, case .text(let text) = result { return recognised(text, false) }
+            return result == .noTextLayer ? .nothingRecognised(pagesRead: pagesRead, pageCount: doc.pageCount) : result
+        }
+        guard pages.contains("") else { return original }
+
+        var didRecogniseText = false
         // One serial queue per scan: its pages run one at a time, and a
         // second file's scan (or a cancelled one) never waits behind it.
         let queue = DispatchQueue(label: "owlink.pdf-recognition", qos: .userInitiated)
-        let total = min(doc.pageCount, max(maxPages, 1))
-        var pages: [String] = []
-        for i in 0..<total {
+        read: for i in 0..<total {
             if Task.isCancelled { return .cancelled }
             progress(i, total)
+            guard pages[i].isEmpty else { continue }
             switch await recognisePage(doc, at: i, on: queue, recogniser: recogniser) {
-            case .success(let text): pages.append(text)
-            case .failure: return .recognitionFailed(page: i + 1)
+            case .success(let text):
+                pages[i] = text
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { didRecogniseText = true }
+            case .failure:
+                guard hasTextLayer else { return .recognitionFailed(page: i + 1) }
+                pagesRead = min(pagesRead, i)
+                break read
             }
             await Task.yield()
         }
         if Task.isCancelled { return .cancelled }
         progress(total, total)
+        guard didRecogniseText else { return original }
         let joined = pages.joined(separator: "\n\n")
-        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .nothingRecognised(pagesRead: total, pageCount: doc.pageCount)
-        }
-        return .recognised(RecognisedPDFText(text: PDFText.normalize(joined), pagesRead: total, pageCount: doc.pageCount))
+        return recognised(PDFText.normalize(joined))
     }
 
     /// One page rendered and recognised on a GCD queue. Rendering and Vision
