@@ -18,9 +18,16 @@ public enum FolderAliasOpen {
     }
 
     public static func revealRequest(target: URL, root: URL, filterActive: Bool) -> RevealRequest? {
-        let realTarget = target.standardizedFileURL.resolvingSymlinksInPath()
+        // As the alias names it first: `docs`, a link to `topics/2024`, is its own row, and the next Rename or Move
+        // to Trash acts on the row selected here. Then with only the folders above it resolved (the root may be a
+        // link, or /tmp for /private/tmp), and last the folder it really is.
+        let named = target.standardizedFileURL
         let realRoot = root.standardizedFileURL.resolvingSymlinksInPath()
-        guard let path = FolderTree.relativePath(of: realTarget, in: realRoot), !path.isEmpty else { return nil }
+        let inRealParent = named.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(named.lastPathComponent)
+        guard let path = FolderTree.relativePath(of: named, in: root)
+                ?? FolderTree.relativePath(of: inRealParent, in: realRoot)
+                ?? FolderTree.relativePath(of: named.resolvingSymlinksInPath(), in: realRoot),
+              !path.isEmpty else { return nil }
 
         var ancestors: [String] = []
         var prefix = ""
