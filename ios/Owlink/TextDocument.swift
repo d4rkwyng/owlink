@@ -518,6 +518,13 @@ final class TextDocument: UIDocument {
                   completionHandler: completionHandler)
     }
 
+    /// The person asked: Save, or Save when closing. Its own way in, because `save(to:)` takes any save made while
+    /// an autosave runs for UIKit's: a Save then told the caller it had saved when another version was waiting for
+    /// a choice (and never brought the chooser forward), and kept fewer earlier versions.
+    func saveByHand(completionHandler: ((Bool) -> Void)? = nil) {
+        startSave(to: fileURL, for: .forOverwriting, trigger: .explicit, completionHandler: completionHandler)
+    }
+
     private func startSave(to url: URL, for saveOperation: UIDocument.SaveOperation, trigger: SaveGate.Trigger,
                            completionHandler: ((Bool) -> Void)?) {
         let isAutosave = trigger == .autosave

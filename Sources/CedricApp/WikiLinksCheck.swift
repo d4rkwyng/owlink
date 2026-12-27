@@ -263,13 +263,19 @@ extension DevChecks {
             },
             sync {
                 let fm = FileManager.default
-                expect(failures.isEmpty && tab("\u{301}Slash.md") != nil,
-                       "a slash before a combining mark: a nested target, created and opened", "\(failures)")
-                expect(created.dropFirst(offersBefore).map { Array($0.utf8) } == [Array("sub/\u{301}Slash.md".utf8)],
-                       "the offer names the note in sub/, split at the slash byte", "\(created.dropFirst(offersBefore))")
                 let after = fm.subpaths(atPath: root.path)?.sorted() ?? ["?"]
                 let made = Set(after).subtracting(slashBefore)
-                expect(made.map { Array($0.utf8) } == [Array("sub/\u{301}Slash.md".utf8)], "only that note made on disk", "\(made)")
+                expect(created.dropFirst(offersBefore).map { Array($0.utf8) } == [Array("sub/\u{301}Slash.md".utf8)],
+                       "the offer names the note in sub/, split at the slash byte", "\(created.dropFirst(offersBefore))")
+                if Beneath.kernelEnforced {
+                    expect(failures.isEmpty && tab("\u{301}Slash.md") != nil,
+                           "a slash before a combining mark: a nested target, created and opened", "\(failures)")
+                    expect(made.map { Array($0.utf8) } == [Array("sub/\u{301}Slash.md".utf8)], "only that note made on disk", "\(made)")
+                } else {
+                    // macOS 14: a note in a subfolder is refused before anything is made (PinnedRoot.createFile).
+                    expect((failures.first as NSError?)?.code == NSFeatureUnsupportedError && tab("\u{301}Slash.md") == nil && made.isEmpty,
+                           "a nested target is refused on this macOS, and nothing is made", "\(failures) \(made)")
+                }
                 tab("\u{301}Slash.md")?.window?.performClose(nil)
                 // A note in a folder whose name starts with a combining mark, first
                 // under the root: a missing link is offered and made beside it, not
