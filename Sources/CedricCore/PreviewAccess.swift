@@ -53,10 +53,14 @@ public enum PreviewFolderAccess {
             return Facts(listingFailed: false, siblingCount: 0, anySiblingReadable: false,
                          documentReadableAtPath: canOpen(URL(fileURLWithPath: document.path)))
         }
-        var budget = 24
-        let readable = siblings.contains { name in
-            guard budget > 0 else { return false }
-            return opens(folder.appendingPathComponent(name), depth: 2, budget: &budget, fileManager: fm)
+        // Near files first; only when there are none, deeper ones (astra-59:
+        // a folder whose files all sit three levels down counted as closed).
+        let readable = [(depth: 2, probes: 24), (depth: 6, probes: 48)].contains { look in
+            var budget = look.probes
+            return siblings.contains { name in
+                guard budget > 0 else { return false }
+                return opens(folder.appendingPathComponent(name), depth: look.depth, budget: &budget, fileManager: fm)
+            }
         }
         return Facts(listingFailed: false, siblingCount: siblings.count, anySiblingReadable: readable,
                      documentReadableAtPath: false)

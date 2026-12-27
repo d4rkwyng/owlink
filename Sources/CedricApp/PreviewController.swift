@@ -801,6 +801,14 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
       };
       const els = () => window.__cedricEls || (window.__cedricEls = [...document.querySelectorAll('[data-line]')]);
       const top = e => e.getBoundingClientRect().top + window.scrollY;
+      // Where a last code block ends, as [page offset, source line]: no
+      // block follows it to measure by, so the sync stood still inside a
+      // long one (astra-38). null for any other block.
+      const end = e => {
+        const pre = e.tagName === 'PRE' ? e : null;
+        if (!pre) return null;
+        return [pre.getBoundingClientRect().bottom + window.scrollY, +pre.dataset.line + pre.textContent.split('\\n').length];
+      };
       // The source line at page offset y, from the blocks around it.
       window.__cedricLineAt = function(y) {
         const a = els(); if (!a.length) return 0;
@@ -809,8 +817,9 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (best < 0) return 0;
         const l0 = +a[best].dataset.line, t0 = top(a[best]);
         let k = best + 1; while (k < a.length && +a[k].dataset.line === l0) k++;
-        if (k >= a.length) return l0;
-        const t1 = top(a[k]), l1 = +a[k].dataset.line;
+        const e = k >= a.length ? end(a[best]) : null;
+        if (k >= a.length && !e) return l0;
+        const [t1, l1] = e || [top(a[k]), +a[k].dataset.line];
         return t1 > t0 ? l0 + (l1 - l0) * Math.min(1, Math.max(0, (y - t0) / (t1 - t0))) : l0;
       };
       // Scrolls so source line `line` is at the top.
@@ -825,7 +834,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         const l0 = +a[best].dataset.line, t0 = top(a[best]);
         let k = best + 1; while (k < a.length && +a[k].dataset.line === l0) k++;
         let y = t0;
-        if (k < a.length) { const l1 = +a[k].dataset.line; y = t0 + (top(a[k]) - t0) * Math.min(1, (line - l0) / Math.max(1, l1 - l0)); }
+        const next = k < a.length ? [top(a[k]), +a[k].dataset.line] : end(a[best]);
+        if (next) y = t0 + (next[0] - t0) * Math.min(1, (line - l0) / Math.max(1, next[1] - l0));
         window.__cedricSetY = Math.max(0, Math.min(y - 8, document.documentElement.scrollHeight - window.innerHeight));
         window.scrollTo(0, Math.max(0, y - 8));
       };

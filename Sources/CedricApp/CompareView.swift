@@ -8,6 +8,8 @@ import CedricCore
 final class CompareWindowController: NSWindowController, NSWindowDelegate {
     let diffView: DiffView
     var onClose: ((CompareWindowController) -> Void)?
+    private let header: DiffHeader
+    private var appearanceObserver: NSObjectProtocol?
 
     convenience init(leftName: String, leftText: String, rightName: String, rightText: String, palette: EditorPalette) {
         let c = LineDiff.compareTexts(leftText, rightText)
@@ -30,10 +32,10 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         // Past the diff's edit-distance limit the middle is one changed
         // block, so say the result is approximate (astra-387).
         window.subtitle = prepared.approximate ? String(localized: "\(summary) (approximate: too many differences to match exactly)") : summary
+        header = DiffHeader(left: leftName, right: rightName, palette: palette)
         super.init(window: window)
         window.delegate = self
 
-        let header = DiffHeader(left: leftName, right: rightName, palette: palette)
         let scroll = NSScrollView()
         scroll.documentView = diffView
         scroll.hasVerticalScroller = true
@@ -42,7 +44,6 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         scroll.horizontalScrollElasticity = .automatic
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
-        scroll.backgroundColor = NSColor(hex: palette.background)
         diffView.autoresizingMask = [.width]
         diffView.setAccessibilityLabel(String(localized: "Comparison of \(leftName) and \(rightName)"))
         let stack = NSStackView(views: [header, scroll])
@@ -51,13 +52,29 @@ final class CompareWindowController: NSWindowController, NSWindowDelegate {
         stack.alignment = .width
         scroll.setContentHuggingPriority(.init(1), for: .vertical)
         window.contentView = stack
-        window.appearance = palette.isDark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
+        apply(palette)
+        // Follows the theme, and macOS from light to dark (astra-91). The
+        // window's own appearance is set, so ask the app's.
+        appearanceObserver = NotificationCenter.default.addObserver(forName: .cedricAppearanceChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.apply(Settings.shared.palette(for: nil)) }
+        }
         diffView.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: diffView.contentHeight)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func windowWillClose(_ notification: Notification) { onClose?(self) }
+    private func apply(_ palette: EditorPalette) {
+        window?.appearance = NSAppearance(named: palette.isDark ? .darkAqua : .aqua)
+        header.apply(palette)
+        diffView.colors = DiffColors(palette)
+        diffView.enclosingScrollView?.backgroundColor = NSColor(hex: palette.background)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
+        appearanceObserver = nil
+        onClose?(self)
+    }
 
     /// Scrolls to the next or previous difference.
     @objc func nextDifference(_ sender: Any?) { diffView.jumpToDifference(forward: true) }
@@ -87,15 +104,21 @@ struct DiffColors {
 }
 
 final class DiffHeader: NSView {
+    private let names: [NSTextField]
+
+    func apply(_ palette: EditorPalette) {
+        layer?.backgroundColor = NSColor(hex: palette.statusBar).cgColor
+        for f in names { f.textColor = NSColor(hex: palette.foreground) }
+    }
+
     init(left: String, right: String, palette: EditorPalette) {
+        let l = NSTextField(labelWithString: left), r = NSTextField(labelWithString: right)
+        names = [l, r]
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 24))
         clipsToBounds = true
         wantsLayer = true
-        layer?.backgroundColor = NSColor(hex: palette.statusBar).cgColor
-        let l = NSTextField(labelWithString: left), r = NSTextField(labelWithString: right)
         for f in [l, r] {
             f.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
-            f.textColor = NSColor(hex: palette.foreground)
             f.lineBreakMode = .byTruncatingMiddle
             f.translatesAutoresizingMaskIntoConstraints = false
             addSubview(f)
@@ -108,6 +131,7 @@ final class DiffHeader: NSView {
             r.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             l.centerYAnchor.constraint(equalTo: centerYAnchor), r.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        apply(palette)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -117,7 +141,7 @@ final class DiffHeader: NSView {
 final class DiffView: NSView {
     let left: [String], right: [String]
     let rows: [LineDiff.Row]
-    let colors: DiffColors
+    var colors: DiffColors { didSet { needsDisplay = true } }
     let font = Settings.shared.font
     let lineHeight: CGFloat
     let numberWidth: CGFloat

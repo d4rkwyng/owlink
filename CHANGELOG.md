@@ -67,6 +67,9 @@ Merged since the last release; ships in the next update.
 - **Reopen files from last session (iPhone and iPad):** With this off, Owlink no longer keeps the path of the last file you opened. Turning it off deletes the one it had.
 - **Export as HTML (Mac, iPhone and iPad):** The page shows its pictures when you save it in another folder or share it. Before, they were missing anywhere but next to the document.
 - **Markdown preview:** A link or picture written with angle brackets because its name has a space, such as `![](<my images/a.png>)`, works.
+- **Preview scrolling (Mac):** The editor and the preview stay together inside a long code block at the end of a document. Before, the preview stopped at the block's first line.
+- **Compare (Mac):** An open comparison changes color when the theme or macOS switches between light and dark.
+- **Open Quickly (iPhone and iPad):** Finds files in a folder whose only files are several folders deep. Before, Owlink took such a folder for one it couldn't read.
 
 ## [0.7.8] - 2026-12-26
 
