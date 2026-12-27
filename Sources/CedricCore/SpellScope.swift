@@ -43,8 +43,9 @@ public enum SpellScope {
                                                     .variable, .preprocessor]
 
     /// The parts of `range` to check, given the highlighter's tokens for
-    /// the lines it covers (absolute offsets, sorted by start).
-    public static func ranges(language: Language, tokens: [Token], in range: NSRange) -> [NSRange] {
+    /// the lines it covers (absolute offsets, sorted by start). `text`: the
+    /// document, to leave out the code in a JavaScript template string.
+    public static func ranges(language: Language, tokens: [Token], in range: NSRange, text: NSString? = nil) -> [NSRange] {
         let end = NSMaxRange(range)
         if isData(language) { return [] }
         if isProse(language) {
@@ -58,11 +59,56 @@ public enum SpellScope {
             if at < end { out.append(NSRange(location: at, length: end - at)) }
             return out
         }
-        return tokens.compactMap { t in
-            guard codeChecked.contains(t.kind) else { return nil }
-            let s = max(t.start, range.location), e = min(t.end, end)
-            return e > s ? NSRange(location: s, length: e - s) : nil
+        let templates = language == .javascript || language == .typescript
+        return tokens.flatMap { t -> [NSRange] in
+            guard codeChecked.contains(t.kind), t.end > range.location, t.start < end else { return [] }
+            let parts = templates && t.kind == .string && text != nil ? literalParts(ofTemplate: t, in: text!) : [t.start..<t.end]
+            return parts.compactMap { p in
+                let s = max(p.lowerBound, range.location), e = min(p.upperBound, end)
+                return e > s ? NSRange(location: s, length: e - s) : nil
+            }
         }
+    }
+
+    /// The parts of a string token that are text, not code: in a template string, what is outside `${ }`. A name in
+    /// there was "corrected" while its declaration, which isn't checked, kept the old spelling. The highlighter gives
+    /// one token per line and ends a string at a nested backtick, so a token may start or end inside an expression: a
+    /// `}` with no `${` before it closes one, and a `${` that isn't closed runs to the token's end.
+    private static func literalParts(ofTemplate t: Token, in text: NSString) -> [Range<Int>] {
+        guard t.length > 0, t.end <= text.length else { return [t.start..<t.end] }
+        let units = Array(text.substring(with: NSRange(location: t.start, length: t.length)).utf16)
+        guard units[0] != C.quote, units[0] != C.apos else { return [t.start..<t.end] }
+        var parts: [Range<Int>] = []
+        var from = 0, i = 0, depth = 0, literalBraces = 0
+        var quote: UInt16?
+        while i < units.count {
+            let c = units[i]
+            if c == C.backslash {
+                i += 1
+            } else if depth == 0 {
+                if c == C.dollar, i + 1 < units.count, units[i + 1] == C.lbrace {
+                    if i > from { parts.append(t.start + from..<t.start + i) }
+                    depth = 1
+                    i += 1
+                } else if c == C.lbrace {
+                    literalBraces += 1
+                } else if c == C.rbrace {
+                    if literalBraces > 0 { literalBraces -= 1 } else if parts.isEmpty, from == 0 { from = i + 1 }
+                }
+            } else if let q = quote {
+                if c == q { quote = nil }
+            } else if c == C.quote || c == C.apos {
+                quote = c
+            } else if c == C.lbrace {
+                depth += 1
+            } else if c == C.rbrace {
+                depth -= 1
+                if depth == 0 { from = i + 1 }
+            }
+            i += 1
+        }
+        if depth == 0, from < units.count { parts.append(t.start + from..<t.end) }
+        return parts
     }
 
     /// Whether the owl may fix this flagged word on his own: not ALL CAPS

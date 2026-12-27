@@ -30,7 +30,7 @@ final class EditorSpelling {
         let first = index.line(containing: range.location)
         let last = index.line(containing: NSMaxRange(range))
         let tokens = tab.colorizer.engine.tokens(forLines: first..<(last + 1), in: ns, index: index)
-        return SpellScope.ranges(language: tab.doc.language, tokens: tokens, in: range)
+        return SpellScope.ranges(language: tab.doc.language, tokens: tokens, in: range, text: ns)
     }
 
     func scopeContains(_ r: NSRange, in scope: [NSRange]) -> Bool {
