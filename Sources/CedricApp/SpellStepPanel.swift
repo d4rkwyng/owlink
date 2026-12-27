@@ -214,8 +214,8 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
         let p = stepper.progress
         if let c = stepper.current, let tab {
             wordLabel.stringValue = "“\(c.word)”"
-            guesses = NSSpellChecker.shared.guesses(forWordRange: c.range, in: tab.textView.string, language: nil,
-                                                    inSpellDocumentWithTag: tab.textView.spellCheckerDocumentTag) ?? []
+            guesses = EditorSpelling.suggestions(for: c.range, in: tab.textView.string, language: nil,
+                                                     tag: tab.textView.spellCheckerDocumentTag)
             progressLabel.stringValue = String(localized: "\(p.index) of \(p.total)") + (p.final ? "" : "+")
         } else {
             guesses = []

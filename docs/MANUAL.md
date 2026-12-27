@@ -814,7 +814,7 @@ characters set. Things that depend on columns:
 **Fix Typos…** (Edit › Spelling and Grammar, ⌥⌘;, or **Fix Typos…** in
 the owl's "Fix 3 typos?"): steps through the misspelled words one at a
 time, from the caret to the end and round from the top, in a small panel
-beside each word with the checker's suggestions (the first picked),
+beside each word with the checker's suggestions (the best one picked),
 **Change**, **Change All**, **Skip**, **Ignore All** (this document),
 **Learn Word** and **Done**, and "3 of 12". Return changes, Tab or ⌘→
 skips, Esc is done. Each change is one undo step (Change All too). Only

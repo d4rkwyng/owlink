@@ -1231,7 +1231,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // Any tab still in the set: the window was floating, including
                 // one saved while full screen has the level at something else.
                 let floats = group.contains { floatingWindows.contains(ObjectIdentifier($0)) }
-                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: group.first?.frameDescriptor,
+                // The frame of the tab in front: AppKit moves a background tab's
+                // window only when that tab is shown, so the first tab's can be
+                // the default one, or from before the window was moved.
+                let front = group.first { $0.tabGroup?.selectedWindow === $0 } ?? group.first
+                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: front?.frameDescriptor,
                                               floatOnTop: floats ? true : nil))
             }
         }
