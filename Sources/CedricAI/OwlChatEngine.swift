@@ -1148,10 +1148,21 @@ public enum OwlChatRunner {
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String { OwlTools.stripLineNumbers(s) }
 
-    /// Qwen3's "<think>…</think>" scratchpad, if a model sent one anyway.
+    /// Qwen3's "<think>…</think>" scratchpad, if a model sent one anyway. Some
+    /// templates open it themselves, so only its end arrives. A "</think>"
+    /// in code, with no "<think>" at the start, is the answer's own text.
     public static func stripThinking(_ s: String) -> String {
-        guard let r = s.range(of: "</think>") else { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return String(s[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let whole = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = whole.range(of: "</think>"),
+              whole.hasPrefix("<think>") || !endsInsideCode(whole[..<r.lowerBound]) else { return whole }
+        return String(whole[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether `s` stops inside a fenced block or an inline code span.
+    private static func endsInsideCode(_ s: Substring) -> Bool {
+        let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
+        let fences = lines.dropLast().filter { $0.drop(while: { $0 == " " }).hasPrefix("```") }.count
+        return fences % 2 == 1 || (lines.last?.filter { $0 == "`" }.count ?? 0) % 2 == 1
     }
 }
 
