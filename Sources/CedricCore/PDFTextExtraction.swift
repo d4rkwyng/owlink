@@ -24,8 +24,8 @@ public enum PDFTextOutcome: Equatable, Sendable {
     case noTextLayer
     /// A scan whose pages were read by on-device text recognition.
     case recognised(RecognisedPDFText)
-    /// A scan that recognition found no text on.
-    case nothingRecognised
+    /// A scan that recognition found no text on: the first `pagesRead` of its `pageCount` pages.
+    case nothingRecognised(pagesRead: Int, pageCount: Int)
     /// Recognition itself failed (Vision returned an error, again after one
     /// retry) on this 1-based page. Not the same as `nothingRecognised`: the
     /// scan may well have text, so the message must say "try again", not "no
@@ -183,7 +183,9 @@ public enum PDFTextExtraction {
         if Task.isCancelled { return .cancelled }
         progress(total, total)
         let joined = pages.joined(separator: "\n\n")
-        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .nothingRecognised }
+        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .nothingRecognised(pagesRead: total, pageCount: doc.pageCount)
+        }
         return .recognised(RecognisedPDFText(text: PDFText.normalize(joined), pagesRead: total, pageCount: doc.pageCount))
     }
 
