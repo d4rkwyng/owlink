@@ -50,6 +50,7 @@ Merged since the last release; ships in the next update.
 - **Move to Applications (Mac):** Opened from a disk image you can write to, Owlink no longer puts the copy on the image in the Trash.
 - **Reopening your tabs (Mac):** A tab whose file can no longer be read in the tab's encoding comes back, as text or as a binary file. Before, the tab was gone.
 - **Word count:** Keycap emoji such as 1️⃣ no longer count as words.
+- **Folder sidebar (Mac):** Clicking a Finder alias opens the file or folder it points to. Before, the alias's own data was shown.
 
 ## [0.7.8] - 2026-12-26
 

@@ -15,6 +15,7 @@ public struct FolderIndex: Sendable {
     public private(set) var isDirectory: [Bool] = []
     public private(set) var isHidden: [Bool] = []
     public private(set) var isSymlink: [Bool] = []
+    public private(set) var isAlias: [Bool] = []
     /// Folded (lowercased, no diacritics) UTF-8 names, back to back.
     private var nameBytes: [UInt8] = []
     private var nameStart: [Int32] = [0]
@@ -39,11 +40,13 @@ public struct FolderIndex: Sendable {
         return Array(s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).utf8)
     }
 
-    public mutating func append(path: String, isDirectory dir: Bool, isHidden hidden: Bool = false, isSymlink link: Bool = false) {
+    public mutating func append(path: String, isDirectory dir: Bool, isHidden hidden: Bool = false,
+                                isSymlink link: Bool = false, isAlias: Bool = false) {
         paths.append(path)
         isDirectory.append(dir)
         isHidden.append(hidden)
         isSymlink.append(link)
+        self.isAlias.append(isAlias)
         let name = FolderTree.components(path).last ?? path
         nameBytes += Self.fold(name)
         nameStart.append(Int32(nameBytes.count))
@@ -59,7 +62,7 @@ public struct FolderIndex: Sendable {
     public static func build(root: URL, showHidden: Bool, limit: Int = 200_000,
                              cancelled: () -> Bool = { false }) -> FolderIndex {
         var index = FolderIndex()
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .isPackageKey, .isSymbolicLinkKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isHiddenKey, .isPackageKey, .isSymbolicLinkKey, .isAliasFileKey]
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !showHidden { options.insert(.skipsHiddenFiles) }
         guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: options,
@@ -88,9 +91,11 @@ public struct FolderIndex: Sendable {
                 rel = r
             } else { continue }
             let link = v?.isSymbolicLink ?? false
-            let dir = (v?.isDirectory ?? false) && !(v?.isPackage ?? false) && !link
+            let alias = !link && v?.isAliasFile == true
+            let dir = (v?.isDirectory ?? false) && !(v?.isPackage ?? false) && !link && !alias
             if index.count >= limit { index.isTruncated = true; break }
-            index.append(path: rel, isDirectory: dir || (link && isFolderLink(u)), isHidden: v?.isHidden ?? name.hasPrefix("."), isSymlink: link)
+            index.append(path: rel, isDirectory: dir || (link && isFolderLink(u)),
+                         isHidden: v?.isHidden ?? name.hasPrefix("."), isSymlink: link, isAlias: alias)
         }
         return index
     }
@@ -175,7 +180,8 @@ public struct FolderFilterResult {
                     let dir = isLast ? index.isDirectory[i] : true
                     let hidden = isLast ? index.isHidden[i] : name.hasPrefix(".")
                     listing[parent, default: []].append(FolderEntry(name: name, isDirectory: dir, isHidden: hidden,
-                                                                     isSymlink: isLast && index.isSymlink[i]))
+                                                                     isSymlink: isLast && index.isSymlink[i],
+                                                                     isAlias: isLast && index.isAlias[i]))
                     if dir && !isLast { listing[rel] = listing[rel] ?? [] }
                 }
                 if isLast && index.isDirectory[i] { matchedFolders.insert(key) }
