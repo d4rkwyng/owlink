@@ -48,6 +48,8 @@ Merged since the last release; ships in the next update.
 - **Images without alt text:** For a file name with brackets, a backtick, `$` or `<`, Cedric gives a tip instead of a fix that would break the image.
 - **Open as Text (iPhone and iPad):** In a PDF that mixes scanned pages with normal ones, the scanned pages are read too. Before, they were left out without a word.
 - **Move to Applications (Mac):** Opened from a disk image you can write to, Owlink no longer puts the copy on the image in the Trash.
+- **Reopening your tabs (Mac):** A tab whose file can no longer be read in the tab's encoding comes back, as text or as a binary file. Before, the tab was gone.
+- **Word count:** Keycap emoji such as 1️⃣ no longer count as words.
 
 ## [0.7.8] - 2026-12-26
 
