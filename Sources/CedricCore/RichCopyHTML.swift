@@ -25,9 +25,29 @@ public enum RichCopyHTML {
         return sanitize(html, documentFolder: vault?.documentFolder, root: vault?.root)
     }
 
-    /// The allowlist rebuild of `html`, as a whole page.
+    /// How many bytes of pictures the pasteboard's HTML may hold.
+    public static let pasteboardImageLimit = 10 << 20
+
+    /// `make`'s page for the system importer, and the one for the pasteboard:
+    /// a note's own pictures are in that one, as `data:` URLs. A path to a file
+    /// means nothing to the app it is pasted into. A picture from elsewhere,
+    /// missing or past `imageLimit` leaves its alt text.
+    public static func pages(markdown: String, vault: WikiVault?, imageLimit: Int = pasteboardImageLimit) -> (importer: String, pasteboard: String) {
+        let html = Markdown.render(markdown, options: .export(vault: vault))
+        let page = sanitize(html, documentFolder: vault?.documentFolder, root: vault?.root)
+        guard page.contains("<img src=\"file:") else { return (page, page) }
+        return (page, sanitize(html, documentFolder: vault?.documentFolder, root: vault?.root, imageBudget: imageLimit))
+    }
+
+    /// The allowlist rebuild of `html`, as a whole page. With `imageBudget`,
+    /// local pictures are put in it (`pages`).
     public static func sanitize(_ html: String, documentFolder: URL? = nil, root: URL? = nil) -> String {
+        sanitize(html, documentFolder: documentFolder, root: root, imageBudget: nil)
+    }
+
+    private static func sanitize(_ html: String, documentFolder: URL?, root: URL?, imageBudget: Int?) -> String {
         var f = Filter(documentFolder: documentFolder, root: root)
+        f.imageBudget = imageBudget
         f.run(Array(html.utf8))
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>"
             + String(decoding: f.out, as: UTF8.self) + "</body></html>"
@@ -102,6 +122,24 @@ public enum RichCopyHTML {
         let documentFolder: URL?
         let root: URL?
         var out: [UInt8] = []
+        /// Bytes of local pictures still allowed in the page; nil: they stay `file:` URLs.
+        var imageBudget: Int?
+
+        /// `src` for the page: with a budget, a local picture's own bytes, or nil.
+        mutating func pageSource(_ src: String) -> String? {
+            guard let left = imageBudget, src.hasPrefix("file:") else { return src }
+            guard let url = URL(string: src), let root,
+                  let below = FolderTree.relativePath(of: url, in: URL(fileURLWithPath: RichCopyHTML.realPath(root.standardizedFileURL.path))),
+                  !FolderTree.components(below).contains(where: { $0.utf8.first == 0x2e }),
+                  let mime = PreviewScheme.mimeType(forExtension: url.pathExtension),
+                  let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
+                  let size = info.fileSize, size > 0, size <= left,
+                  let data = try? Data(contentsOf: url), data.count <= left else { return nil }
+            let embedded = "data:\(mime);base64,\(data.base64EncodedString())"
+            guard imageSource(embedded) != nil else { return nil }
+            imageBudget = left - data.count
+            return embedded
+        }
 
         init(documentFolder: URL?, root: URL?) { self.documentFolder = documentFolder; self.root = root }
 
@@ -226,7 +264,7 @@ public enum RichCopyHTML {
                 case "a":
                     if let href = attrs["href"].flatMap(RichCopyHTML.safeHref) { emit("<a href=\"\(Markdown.escape(href))\">") } else { emit("<a>") }
                 case "img":
-                    if let src = attrs["src"].flatMap(imageSource) {
+                    if let local = attrs["src"].flatMap(imageSource), let src = pageSource(local) {
                         emit("<img src=\"\(Markdown.escape(src))\">")
                     } else if let alt = attrs["alt"], !alt.isEmpty {
                         text(ArraySlice(Array(alt.utf8)))            // the picture is gone; its words stay

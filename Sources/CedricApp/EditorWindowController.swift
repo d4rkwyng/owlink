@@ -911,7 +911,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak pane] in
             self?.colorizer.colorViewport()
             pane?.gutter.needsDisplay = true
-            if pane === self?.activePane { self?.refreshHighlights() }
+            // Mark All's marks show in both panes of a split (astra-398).
+            if let self, pane === self.activePane || self.hasMarks { self.refreshHighlights() }
             self?.scheduleFocus()
         }
         pane.gutter.needsDisplay = true

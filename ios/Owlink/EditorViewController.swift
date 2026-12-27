@@ -2991,7 +2991,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             }
             return
         }
-        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html in
+        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html, pasted in
             defer { done?() }
             guard let self, current() else { return }
             do {
@@ -3001,7 +3001,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                 let rtf = try attributed.data(from: NSRange(location: 0, length: attributed.length),
                     documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
                 guard current() else { return }
-                pasteboard.write([UTType.html.identifier: Data(html.utf8),
+                pasteboard.write([UTType.html.identifier: Data(pasted.utf8),
                                   UTType.rtf.identifier: rtf,
                                   UTType.utf8PlainText.identifier: attributed.string])
             } catch {
