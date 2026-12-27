@@ -122,4 +122,17 @@ import CedricCore
         _ = try await p.requestHints(for: Self.context)
         #expect(Self.asked(server) == [Self.small])
     }
+
+    /// The model first picked was deleted from the server: what counts is whether it has one to pick now.
+    @Test func automaticChecksComeBackWithAnotherModel() async throws {
+        let server = StubServer()
+        server.json("/v1/chat/completions", [:], status: 404)
+        Self.serve(.mlxServe, on: server, [Self.big], loaded: [Self.big])
+        let p = try #require(await LocalAIOwl.makeProvider(settings: Self.settings(server), session: server.session) as? LocalModelHintProvider)
+        await #expect(throws: LocalAIError.http(404)) { try await p.requestHints(for: Self.context) }
+        Self.serve(.mlxServe, on: server, [Self.small], loaded: [])
+        #expect(!p.allowsAutomaticRequests, "not before the server's list was looked at")
+        for _ in 0..<200 where !p.allowsAutomaticRequests { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(p.allowsAutomaticRequests)
+    }
 }

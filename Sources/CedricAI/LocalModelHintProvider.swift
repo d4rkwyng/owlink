@@ -22,9 +22,11 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
     public var allowsAutomaticRequests: Bool {
         guard presence.missing else { return true }
         if presence.mayLook(now: clock.now) {
-            let (client, model, presence) = (client, model, presence)
+            let (client, model, automatic, presence) = (client, model, automatic, presence)
             Task.detached(priority: .utility) {
-                if let models = try? await client.listModels(), models.contains(where: { $0.id == model }) { presence.set(missing: false) }
+                guard let models = try? await client.listModels() else { return }
+                // On Automatic the next check asks whichever model is picked then.
+                if automatic ? ModelPicker.pick(models) != nil : models.contains(where: { $0.id == model }) { presence.set(missing: false) }
             }
         }
         return false
