@@ -1,3 +1,4 @@
+import CedricCore
 import Foundation
 
 /// The document last open in an editor, reopened at launch when Settings ›
@@ -9,6 +10,8 @@ import Foundation
 /// Remembered when an editor opens a document; forgotten on a clean close
 /// (the person went back to the browser). A crash, a forced quit or a
 /// window going away leaves it, so the next launch opens it again.
+/// With the setting off nothing is kept in the settings, which backups
+/// hold: turning it off deletes the record (astra-525).
 ///
 /// A class so it can own the security scope `resolve()` starts: it is
 /// stopped on the same URL instance when that document is forgotten
@@ -27,6 +30,10 @@ import Foundation
     /// The URL instance `resolve()` started a security scope on, if it did.
     private(set) var scopedURL: URL?
 
+    /// The document that opened last and is still open, whatever the
+    /// setting: remembered if the setting is turned on meanwhile.
+    private var openURL: URL?
+
     init(defaults: UserDefaults,
          startAccess: @escaping (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
          stopAccess: @escaping (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }) {
@@ -44,6 +51,8 @@ import Foundation
     var storedPath: String? { defaults.string(forKey: Self.pathKey) }
 
     func remember(_ url: URL) {
+        openURL = url
+        guard SessionReopenPolicy.shouldReopen(in: defaults) else { deleteRecord(); return }
         if let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
             defaults.set(bookmark, forKey: Self.bookmarkKey)
         } else {
@@ -52,10 +61,20 @@ import Foundation
         defaults.set(Self.key(url), forKey: Self.pathKey)
     }
 
+    /// "Reopen files from last session" was changed, or is off at launch.
+    func settingChanged() {
+        if let openURL { remember(openURL) } else if !SessionReopenPolicy.shouldReopen(in: defaults) { deleteRecord() }
+    }
+
+    private func deleteRecord() {
+        defaults.removeObject(forKey: Self.bookmarkKey)
+        defaults.removeObject(forKey: Self.pathKey)
+    }
+
     /// The open document at oldURL was renamed or moved to newURL (opus-13): the record follows
     /// it only if it is that document's, so another window's later record is left alone.
     func moved(from oldURL: URL, to newURL: URL) {
-        guard let stored = storedPath, stored == Self.key(oldURL) else { return }
+        guard (storedPath ?? openURL.map(Self.key)) == Self.key(oldURL) else { return }
         remember(newURL)
     }
 
@@ -65,9 +84,9 @@ import Foundation
     /// window's still-open document keeps its own).
     func forget(_ url: URL? = nil) {
         endAccess(url)
+        if url == nil || openURL.map(Self.key) == url.map(Self.key) { openURL = nil }
         if let url, let stored = storedPath, stored != Self.key(url) { return }
-        defaults.removeObject(forKey: Self.bookmarkKey)
-        defaults.removeObject(forKey: Self.pathKey)
+        deleteRecord()
     }
 
     /// Stops the security scope `resolve()` started, if it is `url`'s (any

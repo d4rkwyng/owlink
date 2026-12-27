@@ -33,6 +33,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let openingExplicitFile = !options.urlContexts.isEmpty || TestLaunch.active
         let reopenLast = Self.launchReopen.consider(openingExplicitFile: openingExplicitFile,
                                                     reopenSetting: AppSettings.reopenFilesFromLastSession)
+        // Off: an earlier version kept the last file's path all the same.
+        if !AppSettings.reopenFilesFromLastSession { LastOpenDocument.shared.settingChanged() }
         // Held before the browser shows: its viewDidAppear mustn't offer
         // recovery copies over the document being reopened.
         if reopenLast { RecoveryOffer.reopenStarted() }

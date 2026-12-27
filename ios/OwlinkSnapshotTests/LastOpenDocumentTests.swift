@@ -112,6 +112,46 @@ final class LastOpenDocumentTests: XCTestCase {
         XCTAssertNotNil(store.storedPath, "resolving keeps the record")
     }
 
+    /// astra-525: the last file's path and bookmark were kept in the settings, which backups hold,
+    /// with "Reopen files from last session" off.
+    func testNothingIsKeptWithTheSettingOff() throws {
+        let d = defaults()
+        let store = LastOpenDocument(defaults: d)
+        func nothingKept(_ what: String) {
+            XCTAssertNil(d.object(forKey: LastOpenDocument.pathKey), what)
+            XCTAssertNil(d.object(forKey: LastOpenDocument.bookmarkKey), what)
+        }
+        let url = try tempFile("private")
+        store.remember(url)
+        XCTAssertNotNil(store.storedPath, "on by default")
+        AppSettings.setReopenFilesFromLastSession(false, in: d)
+        store.settingChanged()
+        nothingKept("turning it off deletes the record")
+        store.remember(try tempFile("another"))
+        nothingKept("opening a file with it off")
+        store.moved(from: url, to: try tempFile("moved"))
+        nothingKept("a file moved with it off")
+        // A record an earlier version left is deleted at the next launch.
+        d.set("/old/file.txt", forKey: LastOpenDocument.pathKey)
+        LastOpenDocument(defaults: d).settingChanged()
+        nothingKept("left by an earlier version")
+    }
+
+    /// Turned on again while a document is open: that one comes back at the next launch. A closed one doesn't.
+    func testTurningTheSettingOnRemembersTheOpenDocument() throws {
+        let d = defaults()
+        AppSettings.setReopenFilesFromLastSession(false, in: d)
+        let store = LastOpenDocument(defaults: d)
+        let url = try tempFile("open")
+        store.remember(url)
+        AppSettings.setReopenFilesFromLastSession(true, in: d)
+        store.settingChanged()
+        XCTAssertEqual(store.resolve()?.lastPathComponent, url.lastPathComponent)
+        store.forget(url)
+        store.settingChanged()
+        XCTAssertNil(store.storedPath)
+    }
+
     func testDeletedFileResolvesToNilAndIsForgotten() throws {
         let d = defaults()
         let store = LastOpenDocument(defaults: d)
