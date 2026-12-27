@@ -65,6 +65,7 @@ extension DevChecks {
         weak var oldSplit: SplitEditor?
         var restored: EditorWindowController?
         var saved: SplitEditorState?
+        var closedID: UUID?
         var md: EditorWindowController?
         var big: EditorWindowController?
         var firstSelBefore = NSRange(location: 0, length: 0)
@@ -325,7 +326,24 @@ extension DevChecks {
                 expect(!s.sideBySide && abs(s.ratio - (saved?.ratio ?? 0.5)) < 0.05 && abs(top - (saved?.topLine ?? 0)) <= 1,
                        "restored: split top and bottom, same ratio, pane 2 at its line", "ratio=\(s.ratio) top=\(top)")
                 expect(r.textView === s.second.textView, "…with pane 2 active")
+                closedID = r.doc.id
                 r.window?.close()
+                restored = nil
+            },
+            sync {
+                // astra-39: the split is taken down as the tab closes.
+                app.reopenClosedTab(nil)
+                restored = app.tabs.first { $0.doc.id == closedID }
+                expect(restored != nil, "Reopen Closed Tab brings the tab back")
+                sized(restored)
+            },
+            sync {},
+            sync {
+                let s = restored?.splitEditor
+                let top = s.flatMap { restored?.topLine(in: $0.second) } ?? -1
+                expect(s?.sideBySide == false && abs((s?.ratio ?? 0) - (saved?.ratio ?? 0.5)) < 0.05 && abs(top - (saved?.topLine ?? 0)) <= 1,
+                       "…split as it was, pane 2 at its line", "split=\(s != nil) ratio=\(s?.ratio ?? -1) top=\(top)")
+                restored?.window?.close()
                 restored = nil
                 focus(tab)
             },

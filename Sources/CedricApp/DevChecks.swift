@@ -286,6 +286,7 @@ enum DevChecks {
         case "splittyping": splitTypingCheck(app)
         case "bigselection": bigSelectionCheck(app)
         case "barshortcuts": barShortcutsCheck(app)
+        case "findtabs": findTabsCheck(app)
         case "perfsafe": perfSafeCheck(app)
         case "spell": spellTypesCheck(app)
         case "spellopen": spellOpenCheck(app)

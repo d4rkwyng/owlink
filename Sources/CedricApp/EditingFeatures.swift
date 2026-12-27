@@ -616,7 +616,7 @@ extension EditorWindowController {
         let revision = doc.textRevision
         let token = FindCancelToken()
         bookmarkToken = token
-        FindJob.start(token: token, on: Self.findQueue, work: { try search(token) }, deliver: { [weak self] result in
+        FindJob.start(token: token, on: findQueue, work: { try search(token) }, deliver: { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, self.bookmarkToken === token else { return }
                 self.bookmarkToken = nil
