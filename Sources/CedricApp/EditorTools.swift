@@ -47,6 +47,8 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     func noteRecent(_ url: URL) {
+        // A copy that goes when its tab closes (ZipItemCopies).
+        if zipCopies.isCopy(url) { return }
         guard AfterFirstFrame.passed else {
             // Opening a file at launch: not on the way to the first frame.
             AfterFirstFrame.run { NSDocumentController.shared.noteNewRecentDocumentURL(url) }

@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// A zip's contents (read-only): the files and folders in it as an outline
 /// with sizes and dates, **Extract All…** and **Extract Selected…** into a
-/// folder the user picks. Never writes to the zip. The reading, and what
+/// folder the user picks. Rows drag out to Finder (ZipDrag.swift), and a
+/// double-click opens a file here (ZipOpen.swift). Never writes to the zip. The reading, and what
 /// makes extracting an untrusted zip safe, is in CedricCore
 /// (ZipContents.swift, ZipExtractor.swift).
 @MainActor
@@ -24,7 +25,14 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     let statusBar = StatusBar()
     private let message = NSTextField(wrappingLabelWithString: "")
     private let scroll = NSScrollView()
-    private(set) var extraction: ZipExtraction?
+    var extraction: ZipExtraction?
+    /// Files being dragged out, until each is written.
+    var drags = ZipDrags()
+    /// Text from the zip being read for its tab (ZipOpen.swift).
+    var reading: LoadProgress?
+    /// The tabs opened from this list: a second double-click goes to them.
+    var opened: [ObjectIdentifier: OpenedItem] = [:]
+    var isBusy: Bool { extraction != nil || reading != nil || !drags.isEmpty }
     private var fileModified: Date?
     private var loads = 0
     private var observers: [NSObjectProtocol] = []
@@ -89,7 +97,12 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         outline.dataSource = self
         outline.delegate = self
         outline.setAccessibilityLabel(String(localized: "Contents of the zip"))
+        outline.target = self
+        outline.doubleAction = #selector(openClickedRow(_:))
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outline.setDraggingSourceOperationMask([], forLocal: true)
         let menu = NSMenu()
+        menu.addItem(withTitle: String(localized: "Open"), action: #selector(openClickedRow(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: String(localized: "Extract Selected…"), action: #selector(extractSelected(_:)), keyEquivalent: "").target = self
         outline.menu = menu
         scroll.documentView = outline
@@ -154,6 +167,7 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         switch result {
         case .success(let c):
             contents = c
+            opened = [:]
             problem = c.roots.isEmpty ? String(localized: "This zip is empty.") : nil
             statusBar.counts.stringValue = ZipText.summary(files: c.fileCount, size: c.size)
         case .failure(let error):
@@ -170,7 +184,7 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     func reloadIfChangedOnDisk() {
-        guard isLoaded, extraction == nil, let known = fileModified,
+        guard isLoaded, !isBusy, let known = fileModified,
               let mod = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, mod != known else { return }
         load()
     }
@@ -192,8 +206,8 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         }
     }
 
-    private func updateButtons() {
-        let idle = extraction == nil, some = contents?.roots.isEmpty == false
+    func updateButtons() {
+        let idle = !isBusy, some = contents?.roots.isEmpty == false
         extractAllButton.isEnabled = idle && some
         extractSelectedButton.isEnabled = idle && some && !outline.selectedRowIndexes.isEmpty
         cancelButton.isHidden = idle
@@ -208,10 +222,14 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         chooseFolder { [weak self] in self?.extract(nodes, into: $0) }
     }
 
-    @objc func stopExtracting(_ sender: Any?) { extraction?.cancel() }
+    @objc func stopExtracting(_ sender: Any?) {
+        extraction?.cancel()
+        reading?.cancel()
+        drags.cancel()
+    }
 
     private func chooseFolder(_ then: @escaping (URL) -> Void) {
-        guard extraction == nil, contents != nil, let window else { return }
+        guard !isBusy, contents != nil, let window else { return }
         if let folder = Self.folderOverride { if let url = folder() { then(url) }; return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -219,7 +237,8 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         panel.canCreateDirectories = true
         panel.prompt = String(localized: "Extract")
         panel.message = String(localized: "Choose where to extract. Files already there are never replaced.")
-        panel.directoryURL = fileURL.deletingLastPathComponent()
+        // A zip opened from another zip's list has no folder of the user's.
+        if (NSApp.delegate as? AppDelegate)?.zipCopies.isCopy(fileURL) != true { panel.directoryURL = fileURL.deletingLastPathComponent() }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             then(url)
@@ -227,10 +246,8 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     private func extract(_ nodes: [ZipNode]?, into folder: URL) {
-        guard extraction == nil, let contents else { return }
-        progress.doubleValue = 0
-        progress.maxValue = Double(max(1, nodes?.reduce(0) { $0 &+ $1.size } ?? contents.size))
-        statusBar.counts.stringValue = String(localized: "Extracting…")
+        guard !isBusy, let contents else { return }
+        showProgress(of: nodes?.reduce(0) { $0 &+ $1.size } ?? contents.size, String(localized: "Extracting…"))
         extraction = ZipExtraction.start(ZipExtractor(contents, zip: fileURL), nodes: nodes,
                                          named: (fileURL.lastPathComponent as NSString).deletingPathExtension, into: folder,
                                          progress: { [weak self] in self?.progress.doubleValue = Double($0) },
@@ -238,13 +255,22 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         updateButtons()
     }
 
+    func showProgress(of bytes: Int, _ text: String) {
+        progress.doubleValue = 0
+        progress.maxValue = Double(max(1, bytes))
+        statusBar.counts.stringValue = text
+    }
+
+    static func extractedText(_ files: Int, to place: String) -> String {
+        files == 1 ? String(localized: "Extracted 1 file to “\(place)”") : String(localized: "Extracted \(files) files to “\(place)”")
+    }
+
     private func extracted(_ result: Result<ZipExtractor.Result, any Error>, in folder: URL) {
         extraction = nil
         updateButtons()
         switch result {
         case .success(let r):
-            let place = folder.lastPathComponent
-            statusBar.counts.stringValue = r.files == 1 ? String(localized: "Extracted 1 file to “\(place)”") : String(localized: "Extracted \(r.files) files to “\(place)”")
+            statusBar.counts.stringValue = Self.extractedText(r.files, to: folder.lastPathComponent)
             if let reveal = Self.revealOverride { reveal(r.created) } else { NSWorkspace.shared.activateFileViewerSelecting(r.created) }
             if let (title, detail) = ZipText.leftOut(r.skipped) { alert(title, detail) }
         case .failure(let error):
@@ -253,7 +279,7 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         }
     }
 
-    private func alert(_ title: String, _ detail: String) {
+    func alert(_ title: String, _ detail: String) {
         if let o = Self.alertOverride { o(title, detail); return }
         let a = NSAlert()
         a.messageText = title
@@ -272,6 +298,11 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     // MARK: Outline
+
+    /// Each dragged row is a promise: its file is written where it is dropped.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        (item as? ZipNode).flatMap(dragItem)
+    }
 
     private func children(_ item: Any?) -> [ZipNode] { item == nil ? contents?.roots ?? [] : (item as? ZipNode)?.children ?? [] }
 
@@ -347,7 +378,9 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A drag already dropped finishes; anything else stops.
         extraction?.cancel()
+        reading?.cancel()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
         onClose?(self)
@@ -393,6 +426,7 @@ final class ZipTabController: NSWindowController, NSWindowDelegate, NSMenuItemVa
         case #selector(openInDefaultApp(_:)):
             item.title = AppDelegate.openInTitle(fileURL)
             return AppDelegate.defaultApp(for: fileURL) != nil
+        case #selector(openClickedRow(_:)): return !isBusy && clickedNode?.isDirectory == false
         case #selector(extractSelected(_:)): return extractSelectedButton.isEnabled
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomReset(_:)): return false
         default: return true

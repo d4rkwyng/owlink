@@ -138,6 +138,12 @@ extension AppDelegate {
     /// A closed viewer tab, for File › Reopen Closed Tab (no text to keep).
     func rememberClosedViewer(_ t: any ViewerTab, persist: Bool = true) {
         finishRestore()
+        // Opened from a zip's list: its copy goes, so it can't be reopened from here.
+        if zipCopies.isCopy(t.fileURL) {
+            zipCopies.remove(t.fileURL)
+            if persist { saveSession() }
+            return
+        }
         let r = ClosedTabs.push(t.sessionTab, onto: closedTabs, keeping: store.heldReopened)
         closedTabs = r.list
         for gone in r.dropped {

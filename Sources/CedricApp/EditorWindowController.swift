@@ -1551,7 +1551,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func saveAs() -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? doc.untitledName + (doc.language == .markdown ? ".md" : ".txt")
+        panel.nameFieldStringValue = doc.fileURL?.lastPathComponent
+            ?? UntitledNames.suggestedFileName(doc.untitledName, namedLikeFile: doc.namedLikeFile, markdown: doc.language == .markdown)
         panel.directoryURL = doc.fileURL?.deletingLastPathComponent()
         panel.isExtensionHidden = false
         panel.allowsOtherFileTypes = true

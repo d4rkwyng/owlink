@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// 3D models (ModelTab.swift).
     var modelTabs: [ModelTabController] = []
     let store = SessionStore(directory: SessionStore.defaultDirectory())
+    /// The files opened from a zip's list that viewer tabs show.
+    private(set) lazy var zipCopies = ZipItemCopies(session: store.directory)
     /// The lock on the session folder this copy owns (astra-286).
     private let instanceLock = SessionInstanceLock()
     /// Viewer tabs whose disk check waits until they are shown (astra-53).
@@ -290,6 +292,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         releaseAllWaiters()
         failPendingBackgroundOpens()
+        // Copies of zipped files that no tab, open or closed, shows any more.
+        if store.hold == nil {
+            zipCopies.prune(keeping: viewerTabs.map(\.fileURL.path) + closedTabs.compactMap(\.path) + pendingRestore.compactMap(\.tab.path))
+        }
         terminating = true
         sessionTimer?.invalidate()
         leadingSaveTimer?.invalidate()
@@ -1735,6 +1741,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             doc.languageChoice.choose(l)
         } else if let url = doc.fileURL {
             doc.languageChoice = .forFile(named: url.lastPathComponent, content: body)
+        } else if doc.namedLikeFile {
+            doc.languageChoice = .forFile(named: doc.untitledName, content: body)
         } else {
             doc.languageChoice = .untitled(content: body)
         }

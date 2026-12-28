@@ -16,6 +16,8 @@ final class EditorDocument {
     /// The tab re-arms its file watch when the document's file changes (save as, move).
     var onFileURLChange: (() -> Void)?
     var untitledName: String
+    /// `untitledName` is a file's name (SessionTab.namedLikeFile).
+    var namedLikeFile = false
     var encoding: TextEncoding = .utf8
     var lineEnding: LineEnding = .lf
     /// The text still mixes line endings (`lineEnding` is the most common).
@@ -304,6 +306,7 @@ final class EditorDocument {
     /// changed since.
     /// Returns the buffer's text (LF), or nil when there was no buffer.
     func restoreFormat(_ st: SessionTab, buffer: String?) -> String? {
+        namedLikeFile = st.namedLikeFile == true && fileURL == nil
         // See PlistFile.restoredFormat: the fresh read decides (`apply` set it).
         isBinaryPlist = PlistFile.restoredFormat(fromRead: isBinaryPlist, savedAsBinary: st.binaryPlist == true,
                                                  hasBuffer: buffer != nil, url: fileURL)
@@ -322,6 +325,7 @@ final class EditorDocument {
         st.encodingChosen = encodingChosen ? true : nil
         st.mixedLineEndings = lineBreaks != nil ? true : nil
         st.binaryPlist = isBinaryPlist ? true : nil
+        st.namedLikeFile = namedLikeFile && fileURL == nil ? true : nil
     }
 
     /// `text` as the session keeps it while unsaved: with a mixed file's

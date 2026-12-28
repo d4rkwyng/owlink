@@ -201,6 +201,71 @@ import Testing
         }
     }
 
+    /// Dragged out: written as the place it was dropped, replacing nothing.
+    @Test func oneItemGoesWhereItIsDropped() throws {
+        try sandbox { base, out in
+            let c = try contents([MiniZip.part("a.txt", "new"), MiniZip.part("d/b.txt", "bb"), MiniZip.part("caf\u{E9}.txt", "x")])
+            let x = ZipExtractor(c, zip: nil), a = c.roots[0], cafe = c.roots[1], d = c.roots[2]
+            _ = try x.extract(a, to: out.appendingPathComponent("given.txt"))
+            _ = try x.extract(d, to: out.appendingPathComponent("d"))
+            #expect(tree(out) == ["d", "d/b.txt", "given.txt"] && text(out.appendingPathComponent("given.txt")) == "new")
+            try Data("mine".utf8).write(to: out.appendingPathComponent("a.txt"))
+            let r = try x.extract(a, to: out.appendingPathComponent("a.txt"))
+            #expect(text(out.appendingPathComponent("a.txt")) == "mine")
+            #expect(r.created.map(\.lastPathComponent) == ["a 2.txt"] && text(r.created[0]) == "new")
+            // As the zip spells it, though the URL spells it another way.
+            let other = base.appendingPathComponent("other")
+            try fm.createDirectory(at: other, withIntermediateDirectories: true)
+            _ = try x.extract(cafe, to: other.appendingPathComponent("cafe\u{301}.txt"))
+            let dir = try #require(opendir(other.path))
+            defer { closedir(dir) }
+            var names: [[UInt8]] = []
+            while let e = readdir(dir) { names.append(withUnsafeBytes(of: e.pointee.d_name) { Array($0.prefix(Int(e.pointee.d_namlen))) }) }
+            #expect(names.contains(Array("caf\u{E9}.txt".utf8)))
+        }
+    }
+
+    @Test func aStoppedDragLeavesNothing() throws {
+        try sandbox { _, out in
+            let c = try contents([MiniZip.part("a.txt", "0123456789")])
+            let job = ZipExtraction()
+            #expect(throws: CancellationError.self) {
+                try job.run(ZipExtractor(c, zip: nil), c.roots[0], to: out.appendingPathComponent("a.txt")) { _ in job.cancel() }
+            }
+            job.cancelAndWait()
+            #expect(tree(out).isEmpty)
+        }
+    }
+
+    /// The copies viewer tabs show: private, not writable, gone when no
+    /// tab has them; no other file is ever touched.
+    @Test func copiesForViewersComeAndGo() throws {
+        try sandbox { base, out in
+            let copies = ZipItemCopies(session: base)
+            func copy() throws -> URL {
+                let url = try copies.newFolder().appendingPathComponent("p.png")
+                try Data("x".utf8).write(to: url)
+                copies.protect(url)
+                return url
+            }
+            let a = try copy(), b = try copy()
+            #expect(try fm.attributesOfItem(atPath: a.path)[.posixPermissions] as? Int == 0o400)
+            #expect(try fm.attributesOfItem(atPath: copies.directory.path)[.posixPermissions] as? Int == 0o700)
+            let mine = out.appendingPathComponent("mine.png")
+            try Data("m".utf8).write(to: mine)
+            #expect(copies.isCopy(a) && !copies.isCopy(mine) && !copies.isCopy(copies.directory))
+            let sly = copies.directory.appendingPathComponent("\(UUID().uuidString)/../../out/mine.png")
+            #expect(!copies.isCopy(sly))
+            for url in [mine, sly, copies.directory] { copies.remove(url) }
+            #expect(fm.fileExists(atPath: mine.path) && fm.fileExists(atPath: a.path))
+            copies.prune(keeping: [b.path, mine.path])
+            #expect(!fm.fileExists(atPath: a.path) && fm.fileExists(atPath: b.path))
+            copies.remove(b)
+            copies.prune(keeping: [])
+            #expect(tree(base) == ["out", "out/mine.png"])
+        }
+    }
+
     @Test func tooManyImpliedFoldersAreRefused() throws {
         let deep = (0..<50).map { MiniZip.part("\($0)/" + String(repeating: "d/", count: 90) + "f", "x") }
         let archive = try ZipArchive(data: MiniZip.build(deep))
