@@ -278,7 +278,7 @@ public enum OwlChunkedReviewRunner {
                                               stage: stage, counter: counter, platform: platform)
                 // Specific spots only: not a whole part or the whole document, and at most three.
                 body = findings.map { keepFindings(answer, $0) }
-                    ?? OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)])
+                    ?? grounded(OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)]), request)
             } catch {
                 // Never a half-written combined answer: the notes stay, below.
                 body = notCombined
@@ -334,6 +334,19 @@ public enum OwlChunkedReviewRunner {
                             error: errorMessage, reduceCalls: reduceCalls)
         if !stopped { result.ifStopped = finished(fallback ?? body, stopped: true, error: errorMessage) }
         return result
+    }
+
+    private static let summaryAsked = try! NSRegularExpression(pattern: #"\b(?:summar(?:y|ies|i[sz]e|i[sz]ing)|overview|tl;?dr)\b"#, options: [.caseInsensitive])
+
+    /// The combined answer, checked against the document like any other (cedric-use-13): a year or a quote the model made
+    /// up while it combined the notes is listed after it. The notes are no source: they are the model's own words.
+    static func grounded(_ answer: String, _ request: OwlChatRequest) -> String {
+        let s = request.snapshot, q = request.question
+        let summary = request.action == .summarise
+            || (request.action == nil && summaryAsked.firstMatch(in: q, range: NSRange(location: 0, length: (q as NSString).length)) != nil)
+        let source = OwlGrounding.Source([s.text, q, "\(s.countedLines)"] + request.history.map(\.text))
+        return OwlGrounding.check(answer, source: source, facts: summary,
+                                  ignoring: [s.fileName ?? "", Language(rawValue: s.language)?.displayName ?? ""], codeDocument: !request.prose).text
     }
 
     // MARK: Findings
