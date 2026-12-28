@@ -7,6 +7,9 @@ public struct SessionTab: Codable, Equatable, Sendable {
     public var path: String?
     /// "Untitled 3": kept so a restored tab keeps its name.
     public var untitledName: String?
+    /// `untitledName` is a file's name ("notes.md", opened from a zip): it
+    /// tells the language, and Save As suggests it as it is.
+    public var namedLikeFile: Bool?
     /// Unsaved changes, kept in the session's buffer file `<id>.txt`.
     public var hasBuffer: Bool
     public var encoding: TextEncoding
@@ -220,6 +223,7 @@ extension SessionTab {
         previewShown = optional(.previewShown)
         previewWidth = optional(.previewWidth)
         explicitText = optional(.explicitText)
+        namedLikeFile = optional(.namedLikeFile)
         encodingGuessed = optional(.encodingGuessed)
         encodingChosen = optional(.encodingChosen)
         mixedLineEndings = optional(.mixedLineEndings)
@@ -1526,5 +1530,18 @@ public enum UntitledNames {
         var n = 2
         while taken.contains("\(base) \(n)") { n += 1 }
         return "\(base) \(n)"
+    }
+
+    /// For text named after a file that isn't on disk (one in a zip): the
+    /// number goes before the extension, "notes 2.md".
+    public static func next(open: [String], file: String) -> String {
+        let taken = Set(open)
+        return (1...).lazy.map { ZipExtractor.candidate(file, $0) }.first { !taken.contains($0) } ?? file
+    }
+
+    /// The name Save As suggests for an untitled tab: a file's name as it
+    /// is (`namedLikeFile`: "Makefile", "notes.md"), else with an extension.
+    public static func suggestedFileName(_ name: String, namedLikeFile: Bool, markdown: Bool) -> String {
+        namedLikeFile ? name : name + (markdown ? ".md" : ".txt")
     }
 }

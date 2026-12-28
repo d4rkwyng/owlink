@@ -61,6 +61,21 @@ public struct ZipExtractor: Sendable {
     /// main thread. Throws CancellationError when `isCancelled` says so.
     public func extract(_ nodes: [ZipNode], wrapper: String? = nil, into destination: URL, isCancelled: @escaping () -> Bool = { false },
                         progress: (Int) -> Void = { _ in }) throws -> Result {
+        try extract(nodes, wrapper: wrapper, as: nil, into: destination, isCancelled: isCancelled, progress: progress)
+    }
+
+    /// One file or folder as `url` (dragged out: the place it was dropped).
+    /// If something is there already, it gets the next free name instead.
+    public func extract(_ node: ZipNode, to url: URL, isCancelled: @escaping () -> Bool = { false },
+                        progress: (Int) -> Void = { _ in }) throws -> Result {
+        // The same name: as the zip spells it (a URL respells accents).
+        let name = url.lastPathComponent == node.name ? node.name : url.lastPathComponent
+        return try extract([node], wrapper: nil, as: name, into: url.deletingLastPathComponent(), isCancelled: isCancelled, progress: progress)
+    }
+
+    /// `name`: what the (one) item is called in `destination`; nil is its own name.
+    private func extract(_ nodes: [ZipNode], wrapper: String?, as name: String?, into destination: URL, isCancelled: @escaping () -> Bool,
+                         progress: (Int) -> Void) throws -> Result {
         try checkRoom(nodes, at: destination)
         let work = destination.appendingPathComponent(".Owlink extracting \(UUID().uuidString)", isDirectory: true)
         guard mkdir(work.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -79,7 +94,7 @@ public struct ZipExtractor: Sendable {
             result.created = [try Self.move(work.path, into: destination, named: Self.plain(wrapper))]
         } else {
             do {
-                for item in made { result.created.append(try Self.move(item.path, into: destination, named: item.name)) }
+                for item in made { result.created.append(try Self.move(item.path, into: destination, named: name ?? item.name)) }
             } catch {
                 // All or nothing: these are ours, made a moment ago.
                 for url in result.created { try? FileManager.default.removeItem(at: url) }
@@ -241,7 +256,7 @@ public final class ZipExtraction: @unchecked Sendable {
     private var cancelled = false
     private let group = DispatchGroup()
 
-    private init() {}
+    public init() {}
 
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 
@@ -252,6 +267,14 @@ public final class ZipExtraction: @unchecked Sendable {
     public func cancelAndWait() {
         cancel()
         _ = group.wait(timeout: .now() + 5)
+    }
+
+    /// Extracts one item to `url` on the calling thread (a file promise's
+    /// queue), so that `cancel` and `cancelAndWait` work for it too.
+    public func run(_ extractor: ZipExtractor, _ node: ZipNode, to url: URL, progress: (Int) -> Void = { _ in }) throws -> ZipExtractor.Result {
+        group.enter()
+        defer { group.leave() }
+        return try extractor.extract(node, to: url, isCancelled: { self.isCancelled }, progress: progress)
     }
 
     /// `nodes` nil is everything, in a folder named `name`. `progress`
@@ -294,6 +317,18 @@ public enum ZipText {
         case .link: return String(localized: "link")
         case .encrypted: return String(localized: "password protected")
         case .unsupported: return String(localized: "unknown compression")
+        }
+    }
+
+    /// Title and details when a file in the zip can't be opened from the list.
+    public static func cantShow(_ name: String, _ problem: ZipNode.Problem?) -> (title: String, detail: String) {
+        let title = String(localized: "“\(name)” can’t be opened")
+        switch problem {
+        case .encrypted: return (title, String(localized: "It is password protected."))
+        case .link: return (title, String(localized: "It is a link to another file."))
+        case .unsafePath: return (title, String(localized: "Its path leads outside the zip."))
+        case .unsupported: return (title, String(localized: "Owlink doesn’t know how it is compressed."))
+        case nil: return (title, String(localized: "It isn’t text or another kind of file Owlink shows. To use it in another app, drag it to Finder or choose Extract Selected."))
         }
     }
 

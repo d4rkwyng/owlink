@@ -1286,6 +1286,15 @@ Finder. On iPhone and iPad, Extract All… is in the More (…) menu, and
 tapping a file or opening a folder offers Extract; then you pick the
 place. **Stop** ends a long one and leaves nothing behind.
 
+On the Mac, you can also **drag files and folders from the list** to a
+Finder window or the desktop; they are extracted where you drop them.
+**Double-click a file to open it** (or choose Open from its menu). A text
+file opens as a new, unsaved tab with the file's name, so your changes
+never go into the zip: Save asks where to keep it. A picture, PDF, Office
+document, sound, movie, 3D model or another zip opens in its usual
+read-only tab, from a copy that is deleted when you close the tab. For a
+file Owlink can't show, it says so.
+
 A file already there is never replaced: the new one becomes "name 2". (On
 iPhone and iPad the system's own Files picker asks.) Zips can come from
 anywhere, so an entry whose path leads outside the folder is listed but not
