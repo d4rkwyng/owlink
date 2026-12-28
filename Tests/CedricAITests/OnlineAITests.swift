@@ -326,6 +326,7 @@ import CedricCore
     }
 
     /// The check of what a server has loaded is for a local server on Automatic; an online service is never asked by itself.
+    /// (What it says for a local server: `LoadedModelPickTests`, which waits its turn; the check gives up after 3 s.)
     @Test func aKeptEngineIsNeverCheckedOnline() async {
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "qwen3-4b", "loaded": true, "capabilities": ["chat"]]]])
@@ -334,8 +335,6 @@ import CedricCore
         let kept = ServerChatEngine(client: LocalModelClient(baseURL: server.baseURL, session: server.session), model: "m", kind: .custom)
         #expect(await OwlChatEngines.isCurrent(kept, settings: s, session: server.session))
         #expect(server.recorded.isEmpty)
-        s.selectBackend(.custom); s.baseURL = server.baseURL
-        #expect(await !OwlChatEngines.isCurrent(kept, settings: s, session: server.session))
     }
 
     /// Rewrite Selection answered in words: the card has the real text, not what was sent in its place.
