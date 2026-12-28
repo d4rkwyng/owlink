@@ -66,6 +66,25 @@ final class AskCutOffAndStopTests: XCTestCase {
         XCTAssertTrue(last?.cards.isEmpty ?? true)
     }
 
+    /// astra-865: nothing told VoiceOver that an answer had come, or that there is none.
+    func testVoiceOverHearsTheAnswerOrWhyThereIsNoneOnce() async {
+        let a = Box(server(1234)), to = OwlChatDestination.of(a.value)
+        for (ending, expected) in [(ScriptedEngine.Ending.answer("Two lines of notes."), "Two lines of notes."),
+                                   (.http500, nil), (.cutOff, "Half of the answer. (The answer was cut off before it finished.)")] {
+            let m = model(a) { ScriptedEngine(destination: to, ending: ending) }
+            var said: [String] = []
+            m.announce = { said.append($0) }
+            m.ask("Q")
+            await m.task?.value
+            XCTAssertEqual(said, [], "Ask Cedric is closed")
+            m.askIsVisible = { true }
+            m.ask("Q")
+            await m.task?.value
+            XCTAssertEqual(said, [expected ?? m.entries.last?.text ?? ""])
+            XCTAssertFalse(said.first?.isEmpty ?? true)
+        }
+    }
+
     func testAServerErrorAfterTextKeepsTheTextAndShowsTheServersMessage() async {
         let a = Box(server(1234))
         let m = model(a) { ScriptedEngine(destination: OwlChatDestination.of(self.server(1234)), ending: .serverError) }

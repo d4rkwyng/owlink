@@ -131,10 +131,7 @@ final class OwlBubble: NSView {
     }
 
     /// What VoiceOver says when the bubble appears (astra-718).
-    var announcement: String {
-        if let d = hint.detail, !d.isEmpty { return hint.title + ". " + d }
-        return hint.title
-    }
+    var announcement: String { hint.spoken }
 
     /// The default button, if it can be pressed now.
     var defaultActionButton: NSButton? {

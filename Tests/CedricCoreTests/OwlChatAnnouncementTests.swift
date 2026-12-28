@@ -11,6 +11,15 @@ import Testing
         #expect(OwlChatAnnouncement.text("", proposals: 0) == "")
     }
 
+    @Test func aHintIsReadWithItsDetailAsSentences() {
+        func said(_ title: String, _ detail: String?) -> String {
+            OwlHint(id: "h", kind: .tip, title: title, detail: detail, source: "rules").spoken
+        }
+        #expect(said("5 lines end in spaces. Trim?", "Removes spaces.") == "5 lines end in spaces. Trim? Removes spaces.")
+        #expect(said("Mixed indentation", "Tabs and spaces.") == "Mixed indentation. Tabs and spaces.")
+        #expect(said("Mixed indentation", "") == "Mixed indentation" && said("Mixed indentation", nil) == "Mixed indentation")
+    }
+
     @Test func aLongAnswerIsCutBetweenWords() {
         let said = OwlChatAnnouncement.text(String(repeating: "word ", count: 500), proposals: 0)
         #expect(said.hasSuffix("word… The rest is in Ask Cedric."), "\(said.suffix(60))")

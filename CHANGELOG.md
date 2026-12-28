@@ -25,6 +25,8 @@ Merged since the last release; ships in the next update.
 - **Cedric:** Asked about a line by its number, he looks at that line before saying the document doesn't mention something. And when he quotes a sentence that itself says "lines 1–174", the quotation stays word for word.
 - **Built-in models (iPad and iPhone):** A model that is downloading still shows its progress when you close Settings and open it again, or open it in a second window. Before, it looked paused and Resume downloaded it a second time.
 - **Ask Cedric (iPhone and iPad):** When memory is short and the built-in model gets a smaller window, questions are cut to fit it. Before, every question about a longer document failed with "Too much text for this model".
+- **Links and images in notes (iPhone and iPad):** When a folder you let Owlink read was deleted and made again, choosing it again works at once.
+- **VoiceOver (iPhone and iPad):** Cedric's hint is read when its bubble opens, and an answer in Ask Cedric when it is ready, or why there is none.
 - **File browser (iPhone and iPad):** Pages, Numbers and Keynote documents in the older folder format, and RTFD documents, can be chosen instead of being grayed out.
 - **Export (Mac):** An export over a file whose access rules keep people from reading it keeps those rules.
 - **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
