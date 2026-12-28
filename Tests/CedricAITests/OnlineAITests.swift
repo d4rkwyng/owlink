@@ -325,6 +325,35 @@ import CedricCore
         #expect(OwlChatSetup.chatSettings(s, appleAvailable: true, builtInInstalled: true)?.backend == .custom)
     }
 
+    /// The check of what a server has loaded is for a local server on Automatic; an online service is never asked by itself.
+    @Test func aKeptEngineIsNeverCheckedOnline() async {
+        let server = StubServer()
+        server.json("/v1/models", ["data": [["id": "qwen3-4b", "loaded": true, "capabilities": ["chat"]]]])
+        var s = LocalAISettings(enabled: true, backend: .online)
+        s.baseURL = server.baseURL; s.model = nil
+        let kept = ServerChatEngine(client: LocalModelClient(baseURL: server.baseURL, session: server.session), model: "m", kind: .custom)
+        #expect(await OwlChatEngines.isCurrent(kept, settings: s, session: server.session))
+        #expect(server.recorded.isEmpty)
+        s.selectBackend(.custom); s.baseURL = server.baseURL
+        #expect(await !OwlChatEngines.isCurrent(kept, settings: s, session: server.session))
+    }
+
+    /// Rewrite Selection answered in words: the card has the real text, not what was sent in its place.
+    @Test func aRewriteWithHiddenTextGetsACardWithTheRealText() async throws {
+        let server = StubServer(), r = Reviewer(.hide), selected = "Please do write to \(email) if you can not come."
+        server.route("/v1/messages") { _, _ in self.sse(self.claudeText("```\nWrite to [email-1] if you can't come.\n```")) }
+        let text = "Before.\n\n\(selected)\n\nAfter.\n"
+        let s = OwlDocumentSnapshot(text: text, generation: 1, selection: (text as NSString).range(of: selected))
+        let context = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        let request = OwlChatRequest(question: "Rewrite Selection", action: .rewrite, context: context, snapshot: s, useTools: true,
+                                     prose: true, inlineSelection: selected)
+        let engine = OnlineChatEngine(client: client(server, .claude), model: "m")
+        let outcome = try await ask(r.make()) { try await OwlChatRunner.run(request, engine: engine) { _ in } }
+        let p = try #require(outcome.proposal)
+        #expect(p.original == selected && p.replacement == "Write to \(email) if you can't come.")
+        #expect(try !body(server).contains(email))
+    }
+
     @Test func openAIsListHasOnlyChatModels() {
         #expect(OnlineClient.chatModels(["gpt-9-mini", "gpt-10", "tts-2", "gpt-9-audio", "o9", "text-embedding-9"], service: .openAI) == ["o9", "gpt-10", "gpt-9-mini"])
         #expect(OnlineClient.chatModels(["x", "y"], service: .other) == ["x", "y"])
