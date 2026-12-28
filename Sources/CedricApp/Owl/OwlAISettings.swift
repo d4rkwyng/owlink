@@ -390,8 +390,8 @@ final class AISettingsSection: NSObject {
         let auto: String
         if builtIn { auto = BuiltInModel.automaticTitle(suggested: suggested?.id) }
         else if let s = suggested { auto = String(localized: "Automatic (\(s.id))") }
-        else if report != nil { auto = String(localized: "Automatic (no small Qwen found)") }
-        else { auto = String(localized: "Automatic (small Qwen)") }
+        else if report != nil { auto = String(localized: "Automatic (no loaded model or small Qwen found)") }
+        else { auto = String(localized: "Automatic (loaded model or small Qwen)") }
         if builtIn {
             refreshBuiltInMenu(automatic: auto)
         } else {

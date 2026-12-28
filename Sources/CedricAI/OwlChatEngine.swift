@@ -1594,7 +1594,16 @@ public enum OwlChatEngines {
               LocalEndpointPolicy.isAllowed(settings.baseURL) else { return false }
         let client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
         guard let models = try? await client.listModels() else { return false }
-        return models.contains { !$0.isEmbedding } && ModelPicker.pickSmallQwen(models) == nil
+        return models.contains { !$0.isEmbedding } && ModelPicker.pick(models) == nil
+    }
+
+    /// Whether an engine kept from an earlier question is still the one `make` would give: with no model chosen, a server
+    /// may have loaded another since. A server that doesn't answer in 3 s says nothing: the engine is kept.
+    public static func isCurrent(_ engine: any OwlChatEngine, settings: LocalAISettings, session: URLSession? = nil) async -> Bool {
+        guard settings.backend.usesServer, settings.model?.isEmpty ?? true, let server = engine as? ServerChatEngine else { return true }
+        let client = LocalModelClient(baseURL: settings.baseURL, timeout: 3, session: session)
+        guard let models = try? await client.listModels() else { return true }
+        return ModelPicker.pick(models)?.id == server.model
     }
 
     /// The chat engine for the AI settings (nil: off, unavailable, no model).
@@ -1616,7 +1625,7 @@ public enum OwlChatEngines {
             if let m = settings.model, !m.isEmpty {
                 model = m
             } else {
-                guard let models = try? await client.listModels(), let pick = ModelPicker.pickSmallQwen(models) else { return nil }
+                guard let models = try? await client.listModels(), let pick = ModelPicker.pick(models) else { return nil }
                 model = pick.id
             }
             let engine = ServerChatEngine(client: client, model: model, kind: settings.backend)
