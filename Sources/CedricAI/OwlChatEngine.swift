@@ -463,6 +463,7 @@ public struct OwlChatRequest: Sendable {
         public let checks: String?
         public let digest: Digest?
         public let digestReservation: Int
+        public var followUp: FollowUp? = nil
     }
 
     /// Builds the same checks and digest, with the same reservations, that
@@ -473,7 +474,8 @@ public struct OwlChatRequest: Sendable {
         room -= checks.map { ($0 as NSString).length } ?? 0
         let reservation = min(2_000, max(0, room))
         let digest = digest(budget: reservation)
-        return ContextAdditions(checks: checks, digest: digest, digestReservation: digest == nil ? 0 : reservation)
+        return ContextAdditions(checks: checks, digest: digest, digestReservation: digest == nil ? 0 : reservation,
+                                followUp: followUp(engineBudget: engineBudget))
     }
 
     /// Room for numbered document text, using the same additions as the runner.
@@ -482,7 +484,7 @@ public struct OwlChatRequest: Sendable {
         let system = OwlPrompts.chatSystem(toolsOn: !OwlTools.specs(tools).isEmpty, server: server,
                                            digest: additions.digest != nil, checks: additions.checks != nil,
                                            canEdit: tools.contains(.proposeEdit), partial: contextIsPartial)
-        let wrapper = (instructionWrapper ?? prompt) + (additions.checks ?? "")
+        let wrapper = (instructionWrapper ?? prompt) + (additions.checks ?? "") + (additions.followUp?.text ?? "")
         return OwlInlineAssist.documentBudget(engineBudget: engineBudget, instructionWrapper: wrapper,
                                               systemPrompt: system, history: history,
                                               digestReservation: additions.digestReservation)
@@ -700,10 +702,11 @@ public enum OwlChatRunner {
         let additions = req.contextAdditions(engineBudget: engine.contextBudget)
         let checks = additions.checks
         let digest = additions.digest
-        let seededLines = digest?.lines ?? IndexSet()
+        let followUp = additions.followUp
+        let seededLines = (digest?.lines ?? IndexSet()).union(followUp?.lines ?? IndexSet())
         let seededLooks: Set<OwlToolName> = digest?.hasOutline == true ? [.getOutline] : []
         let coverage: @Sendable () -> String? = {
-            req.coverageNote(linesRead: toolbox.linesRead.union(seededLines), looks: toolbox.wholeDocumentLooks.union(seededLooks))
+            req.reworksLastAnswer ? nil : req.coverageNote(linesRead: toolbox.linesRead.union(seededLines), looks: toolbox.wholeDocumentLooks.union(seededLooks))
         }
         var messages = OwlPrompts.chatMessages(question: req.prompt, context: req.context,
                                                language: Language(rawValue: req.snapshot.language)?.displayName ?? req.snapshot.language,
@@ -711,7 +714,8 @@ public enum OwlChatRunner {
                                                toolsOn: !specs.isEmpty, model: model, server: engine.usesServer,
                                                canDescribeImage: req.tools.contains(.describeImage),
                                                totalLines: req.snapshot.countedLines, digest: digest?.text, checks: checks,
-                                               canEdit: req.tools.contains(.proposeEdit))
+                                               canEdit: req.tools.contains(.proposeEdit), followUp: followUp?.text,
+                                               reworksAnswer: req.reworksLastAnswer)
         onEvent(.phase(.thinking))
         let wrote = Flag()
         let streamed = TextBuffer()
@@ -728,7 +732,7 @@ public enum OwlChatRunner {
         // Lines that cite a line are shown once checked (`OwlCitations.Stream`).
         let gate = CitationGate()
         let citable: @Sendable () -> IndexSet? = {
-            req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest, checks: checks)
+            req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest, checks: checks)
         }
         let onText: @Sendable (String) -> Void = { t in
             if !wrote.value {
@@ -797,7 +801,7 @@ public enum OwlChatRunner {
         var retried = false
         if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
-                                              seen: req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
+                                              seen: req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                                                      checks: checks, named: false) ?? IndexSet()) {
             answer = again
             retried = true
@@ -868,7 +872,7 @@ public enum OwlChatRunner {
         // shown 1–18 is dropped or marked (`OwlCitations`).
         // Not for a part of a whole-file review: a part that finished is kept even if Stop came as it did.
         if req.reviewPartHeader == nil { try Task.checkCancellation() }
-        if let allowed = req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
+        if let allowed = req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
             shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
             // Specific spots only: not the whole chunk it read, and at most three.
@@ -938,7 +942,7 @@ public enum OwlChatRunner {
                              messages: [OwlChatMessage], budget: TimeInterval, onEvent: @Sendable (OwlChatEvent) -> Void,
                              said: String, seen: IndexSet) async throws -> String? {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
-              toolbox.proposals.isEmpty, !said.isEmpty,
+              !req.reworksLastAnswer, toolbox.proposals.isEmpty, !said.isEmpty,
               OwlAbsence.claimsAbsence(said, question: req.question) || OwlAbsence.claimsUnread(said) else { return nil }
         let terms = OwlAbsence.searchTerms(question: req.question)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }

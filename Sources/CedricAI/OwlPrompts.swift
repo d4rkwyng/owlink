@@ -260,12 +260,20 @@ public enum OwlPrompts {
                                     history: [OwlChatEntry], destination: String = OwlChatDestination.unspecified,
                                     toolsOn: Bool, model: String, server: Bool = false,
                                     canDescribeImage: Bool = false, totalLines: Int? = nil,
-                                    digest: String? = nil, checks: String? = nil, canEdit: Bool = true) -> [OwlChatMessage] {
+                                    digest: String? = nil, checks: String? = nil, canEdit: Bool = true,
+                                    followUp: String? = nil, reworksAnswer: Bool = false) -> [OwlChatMessage] {
         let partial = context.truncated || (totalLines.map { context.firstLine > 1 || context.lastLine < $0 } ?? false)
         var out: [OwlChatMessage] = [.system(chatSystem(toolsOn: toolsOn, server: server, digest: digest != nil,
                                                        checks: checks != nil, canEdit: canEdit, partial: partial,
                                                        selectionScope: context.scope == .selection))]
         out += chatHistoryMessages(history, destination: destination)
+        // Only that answer, without the document: a small model with both answers the earlier question again. An answer
+        // that may not go to this server isn't there to work from.
+        if reworksAnswer, let last = retainedHistory(history, destination: destination).last(where: { $0.role == .owl }) {
+            let no = model.lowercased().contains("qwen3") ? "\n/no_think" : ""
+            out.append(.user(dataBlock("Your last answer", sentText(last)) + "\n\n\(question)\n(Work from that text only. No tool is needed.)" + no))
+            return out
+        }
         var user = "Language: \(language)\n"
         if let fileName {
             user += "File: \(oneLine(fileName))\n"
@@ -279,6 +287,7 @@ public enum OwlPrompts {
         user += "\n\(fence)\n\(context.numbered)\n\(fence)\n\n"
         if let digest { user += digest + "\n\n" }
         if let checks { user += checks + "\n\n" }
+        if let followUp { user += followUp + "\n\n" }
         user += question
         if context.scope == .selection {
             // Nothing sends the engine outside the selection (astra-227).

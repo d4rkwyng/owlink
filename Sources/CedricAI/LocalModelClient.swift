@@ -95,6 +95,9 @@ public struct LocalModelClient: Sendable {
     /// Name lookup for `checkLocal`; tests put a slow one in.
     var resolver: @Sendable (String) async -> [String] = { await LocalEndpointPolicy.resolve($0) }
 
+    /// Whether nothing listens at one of this device's own addresses (`checkLocal`); tests put their own in.
+    var refusesConnection: @Sendable (_ address: String, _ port: Int) -> Bool = LocalEndpointPolicy.refusesConnection
+
     /// Streams only: after the first byte of the answer, the longest wait
     /// for the next one.
     public var streamIdleLimit: TimeInterval = 30
@@ -162,6 +165,12 @@ public struct LocalModelClient: Sendable {
         let addrs = try await Self.abandoningOnCancel { await resolver(host) }
         guard !addrs.isEmpty, addrs.allSatisfy(LocalEndpointPolicy.isPrivateAddress) else {
             throw LocalAIError.endpointNotLocal(host)
+        }
+        // `localhost` is 127.0.0.1 and ::1. A server may listen on ::1 only, and the pin takes one address.
+        if baseURL.scheme?.lowercased() == "http", LocalEndpointPolicy.isLoopbackName(host),
+           let six = addrs.first(where: { $0.contains(":") }), let four = addrs.first(where: { !$0.contains(":") }) {
+            let port = baseURL.port ?? 80, refuses = refusesConnection
+            if refuses(four, port), !refuses(six, port) { return Pin(host: host, addresses: [six]) }
         }
         return Pin(host: host, addresses: addrs)
     }

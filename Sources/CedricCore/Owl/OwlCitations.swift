@@ -52,7 +52,7 @@ public enum OwlCitations {
         + #")*[^\S\r\n]*(?:,[^\S\r\n]*)?(?:and|&)\s*\d))"#
     private static let listed = try! NSRegularExpression(pattern:
         #"(?i)\b(?:lines[^\S\r\n]+(\d+"# + span + #"(?:"# + joined + "|" + comma + #")*)|line[^\S\r\n]+(\d+"#
-        + span + #"(?:"# + joined + "|" + commaBeforeAnd + #")*))\b"#,
+        + span + #"(?:"# + joined + "|" + commaBeforeAnd + #")*))\b(?!\.\d)"#,   // not a clause's number, "line 9.4"
         options: [.anchorsMatchLines])
     private static let number = try! NSRegularExpression(pattern: #"(?i)(\d+)(?:\s*(?:[-–—]|to|through)\s*(\d+))?"#)
     // A quoted numbered line: "31| text".
