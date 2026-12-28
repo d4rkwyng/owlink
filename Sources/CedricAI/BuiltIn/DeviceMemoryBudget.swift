@@ -220,6 +220,42 @@ extension BuiltInLoad {
     @TaskLocal public static var contextTokensLimit: Int?
 }
 
+/// The windows of the models `MemoryGatedRuntime` loaded, by file, while they are in memory. A model that got 4K
+/// because memory was short was asked questions sized for 8K, and refused every one (astra-63).
+enum BuiltInWindows {
+    private struct Entry {
+        weak var model: (any LoadedModel)?
+        let tokens: Int
+    }
+    private static let entries = Locked<[String: Entry]>([:])
+
+    static func loaded(_ model: any LoadedModel, at url: URL, tokens: Int) {
+        entries.mutate { all in
+            all = all.filter { $0.value.model != nil }
+            all[url.path] = Entry(model: model, tokens: tokens)
+        }
+    }
+
+    /// The window to size a question for: the one the model at `url` was loaded with, or, with nothing in memory,
+    /// the one it would get now (`measure`, nil on a Mac), never more than its usual one.
+    static func tokens(for model: BuiltInModel, at url: URL, measure: (() -> DeviceMemoryBudget)?) -> Int {
+        let usual = model.contextTokens()
+        let (mine, any) = entries.mutate { all in
+            (all[url.path].flatMap { $0.model == nil ? nil : $0.tokens }, all.contains { $0.value.model != nil })
+        }
+        if let mine { return min(mine, usual) }
+        // Another model in memory gives way first: a reading now would count it as taken.
+        guard !any, let measure else { return usual }
+        return min(usual, model.contextTokens(budget: measure()))
+    }
+
+    #if os(iOS)
+    static let measure: (@Sendable () -> DeviceMemoryBudget)? = { DeviceMemoryBudget.measuredNow() }
+    #else
+    static let measure: (@Sendable () -> DeviceMemoryBudget)? = nil
+    #endif
+}
+
 extension BuiltInModel {
     /// The window this model gets given `budget` (iOS): 8K, else 4K. When
     /// it fits at neither the floor is returned and the load is refused.
@@ -250,7 +286,10 @@ public struct MemoryGatedRuntime: BuiltInRuntime {
         }
         switch DeviceMemoryBudget.loadDecision(for: model, current: measure()) {
         case .refuse(let message): throw BuiltInError.loadFailed(message)
-        case .load(let n): return try await BuiltInLoad.$contextTokensLimit.withValue(n) { try await inner.load(modelAt: url) }
+        case .load(let n):
+            let loaded = try await BuiltInLoad.$contextTokensLimit.withValue(n) { try await inner.load(modelAt: url) }
+            BuiltInWindows.loaded(loaded, at: url, tokens: n)
+            return loaded
         }
     }
 }

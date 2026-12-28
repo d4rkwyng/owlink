@@ -44,6 +44,22 @@ final class BuiltInModelDeleteTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: part.path))
     }
 
+    /// astra-64: each window's Settings had a downloader of its own, so one never heard what the other did.
+    func testSettingsInTwoWindowsShowTheSameDownloads() async throws {
+        let m = try XCTUnwrap(ModelCatalog.bundled()?.models.first)
+        let store = ModelStore(directory: folder)
+        let part = store.partialURL(for: m)
+        try FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 4096).write(to: part)
+        let host = BuiltInModelHost(runtime: Runtime())
+        let one = ModelsModel(store: store, host: host), two = ModelsModel(store: store, host: host)
+        await wait("paused in both") {
+            [one, two].allSatisfy { if case .paused = $0.states[m.id] { return true }; return false }
+        }
+        one.discard(m)
+        await wait("the other window shows it deleted") { two.states[m.id] == .notDownloaded }
+    }
+
     func testDeleteTakesTheModelOutOfMemoryAndSaysWhenItFailed() async throws {
         let m = try XCTUnwrap(ModelCatalog.bundled()?.models.first)
         let store = ModelStore(directory: folder)

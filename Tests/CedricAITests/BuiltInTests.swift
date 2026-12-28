@@ -348,6 +348,26 @@ func randomBlob(_ n: Int) -> Data {
         #expect(await dl.state(of: model) == .notDownloaded)
     }
 
+    /// astra-64: each window that shows downloads hears of every change until it is closed.
+    @Test func everyAddedObserverHearsUntilItIsRemoved() async throws {
+        let model = testModel(body: randomBlob(1000))
+        let dir = tempDir(), store = ModelStore(directory: dir)
+        try store.prepare()
+        let one = Box<[ModelDownloadState]>([]), two = Box<[ModelDownloadState]>([])
+        let dl = downloader(dir), first = UUID(), second = UUID()
+        await dl.addObserver(first) { _, s in one.mutate { $0.append(s) } }
+        await dl.addObserver(second) { _, s in two.mutate { $0.append(s) } }
+        try Data(count: 10).write(to: store.partialURL(for: model))
+        await dl.cancel(model)
+        #expect(one.value == [.notDownloaded] && two.value == [.notDownloaded])
+        await dl.removeObserver(first)
+        BlobProtocol.serve(model.url.path, .init(data: Data(count: 1)))
+        try await dl.start(model)
+        _ = await dl.waitUntilSettled(model)
+        #expect(one.value == [.notDownloaded])
+        #expect(two.value.count > 1)
+    }
+
     /// astra-754: a symbolic link where the partial file goes was followed, and the file it leads to written over.
     @Test(.offPool) func aLinkInPlaceOfThePartialIsNotFollowed() async throws {
         let body = randomBlob(50_000)

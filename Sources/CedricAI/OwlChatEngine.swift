@@ -1498,8 +1498,11 @@ public struct BuiltInChatEngine: OwlChatEngine {
 
     /// From the n_ctx `LlamaRuntime` loads this model with on this Mac
     /// (16 384, 8192 or 4096 tokens by memory and model size), less the
-    /// reply reserve: 23 040, 10 752 or 4608 units.
-    public var contextBudget: Int { ContextWindow.budgetUnits(contextTokens: model.contextTokens()) }
+    /// reply reserve: 23 040, 10 752 or 4608 units. On iOS, the window it
+    /// has in memory now, which can be smaller (`BuiltInWindows`).
+    public var contextBudget: Int {
+        ContextWindow.budgetUnits(contextTokens: BuiltInWindows.tokens(for: model, at: path, measure: BuiltInWindows.measure))
+    }
 
     public func turn(_ messages: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
                      onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {

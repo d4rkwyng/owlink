@@ -23,6 +23,9 @@ Merged since the last release; ships in the next update.
 - **Recovery after a crash (iPhone and iPad):** When the file is gone or was replaced, Owlink offers right away to copy your unsaved text. Before, it first asked whether to restore it, which it couldn't.
 - **Preview (iPhone and iPad):** When iOS restarts the page in the background, a page opened through a link to a heading stays where you were reading instead of jumping back to that heading.
 - **Cedric:** Asked about a line by its number, he looks at that line before saying the document doesn't mention something. And when he quotes a sentence that itself says "lines 1–174", the quotation stays word for word.
+- **Built-in models (iPad and iPhone):** A model that is downloading still shows its progress when you close Settings and open it again, or open it in a second window. Before, it looked paused and Resume downloaded it a second time.
+- **Ask Cedric (iPhone and iPad):** When memory is short and the built-in model gets a smaller window, questions are cut to fit it. Before, every question about a longer document failed with "Too much text for this model".
+- **File browser (iPhone and iPad):** Pages, Numbers and Keynote documents in the older folder format, and RTFD documents, can be chosen instead of being grayed out.
 - **Export (Mac):** An export over a file whose access rules keep people from reading it keeps those rules.
 - **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
 - **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
