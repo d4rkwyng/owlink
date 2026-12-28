@@ -53,4 +53,19 @@ import Testing
         let text = "intro line\n\n===="
         #expect(MarkdownOutline.headings(in: text) == [])
     }
+
+    /// A log or a transcript saved as Markdown: hundreds of thousands of lines and no blank one. Each line was added to
+    /// a copy of all the ones before it (100,000 lines took seconds, on the main thread in Open Quickly).
+    @Test func aLongTextWithoutBlankLinesIsReadOnce() {
+        let text = String(repeating: "Some prose about owls and the night sky.\n", count: 100_000) + "\n# End\n"
+        let start = ContinuousClock.now
+        #expect(MarkdownOutline.headings(in: text).map(\.title) == ["End"])
+        #expect(ContinuousClock.now - start < .seconds(3))
+    }
+
+    @Test func aSetextHeadingIsItsWholeParagraph() {
+        let h = MarkdownOutline.headings(in: "one\n  two\nthree\n===\nfour\n---\n")
+        #expect(h.map(\.title) == ["one two three", "four"])
+        #expect(h.map(\.line) == [0, 4])
+    }
 }
