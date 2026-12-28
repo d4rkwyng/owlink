@@ -973,7 +973,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             lineNumberGutter.bookmarked = Set(bookmarks.lines.map { $0 + 1 })
         }
         if writingLargeReason == nil,
-           let reason = LargeDocument.reason(afterEditOf: first..<(lineIndex.line(containing: NSMaxRange(edited)) + 1), in: lineIndex) {
+           let reason = LargeDocument.reason(afterEditOf: lineIndex.lines(from: first, throughEditIn: edited), in: lineIndex) {
             writingLargeReason = reason
             clearFocusRendering()
             updateWritingInset()

@@ -121,6 +121,19 @@ extension DevChecks {
                     next()
                 }
             },
+            { next in
+                // Three lines pasted over three, the last one long: the line count stays (astra-80).
+                app.newTab(nil)
+                guard let small = app.tabs.last, small !== tab else { next(); return }
+                sized(small)
+                small.textView.insertText("one\ntwo\nthree\nend\n", replacementRange: NSRange(location: 0, length: 0))
+                small.textView.insertText("a\nb\n" + String(blob.prefix(30_000)) + "\n", replacementRange: NSRange(location: 0, length: 14))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    expect(small.isLargeDocument && small.textView.contentStorage?.chunkLimit == LargeDocument.chunkLength,
+                           "a long line among pasted lines, over as many lines, turns large mode on")
+                    next()
+                }
+            },
             snapshot("large-pasted.png"),
         ]
         steps += steps2

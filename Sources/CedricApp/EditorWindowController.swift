@@ -814,7 +814,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                                 lineDelta: lineIndex.lineCount - oldLines, lineCount: lineIndex.lineCount)
         if lineIndex.lineCount != oldLines { updateGutterWidth() }
         gitState?.edited(firstLine: first, lineDelta: lineIndex.lineCount - oldLines)
-        checkLargeAfterEdit(lines: first..<(first + max(1, lineIndex.lineCount - oldLines + 1)))
+        checkLargeAfterEdit(lines: lineIndex.lines(from: first, throughEditIn: edited))
     }
 
     func textDidChange(_ notification: Notification) {

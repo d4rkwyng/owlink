@@ -153,6 +153,12 @@ public struct LineIndex: Sendable {
         return lo
     }
 
+    /// The lines an edit left behind: `edited` is where its text is now, `first` what `replace` returned. All of
+    /// them, also when there are as many lines as before (three pasted over three).
+    public func lines(from first: Int, throughEditIn edited: NSRange) -> Range<Int> {
+        first..<(max(first, line(containing: NSMaxRange(edited))) + 1)
+    }
+
     /// Line `i`'s range without its "\n".
     public func contentRange(ofLine i: Int) -> NSRange {
         let start = starts[i]
