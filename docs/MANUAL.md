@@ -1883,7 +1883,9 @@ script's own temp files (`cedric-stdin.*`, `cedric-wait.*`, `cedric-auth.*`
 in your temp folder), checked after `..` and symlinks are resolved.
 With `-w` the script makes a `cedric-wait.*` marker file in the temp
 folder and passes it along; Owlink deletes it when that file's tab closes
-(or when Owlink quits), and the script returns.
+(or when Owlink quits), and the script returns. If Owlink crashes or is
+forced to quit first, the script fails, so `git commit` stops instead of
+using an unfinished message.
 
 ## Privacy and what stays on this Mac
 

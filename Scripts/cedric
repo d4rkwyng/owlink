@@ -242,14 +242,23 @@ done
 
 [ -n "$DRY" ] && [ ${#markers[@]} -gt 0 ] && rm -f "${markers[@]}"
 
-# Wait for every marker to go (or for the app to quit; its executable is
-# still named Cedric).
+# Wait for every marker to go: the app deletes them as tabs close and when it
+# quits. A marker still there with the app gone (its executable is still named
+# Cedric) means a crash or a forced quit: fail, so that `git commit` doesn't
+# go on with an unfinished message.
 if [ -n "$wait" ] && [ -z "$DRY" ] && [ ${#markers[@]} -gt 0 ]; then
+    gone=""
     while :; do
         left=0
         for m in "${markers[@]}"; do [ -e "$m" ] && left=1; done
         [ $left -eq 0 ] && break
-        pgrep -x Cedric >/dev/null || break
+        # Looked at once more after the app is gone: it may just have quit.
+        if [ -n "$gone" ]; then
+            echo "cedric: Owlink closed unexpectedly while a file was still open." >&2
+            failed=1
+            break
+        fi
+        pgrep -x Cedric >/dev/null || { gone=1; continue; }
         sleep 0.2
     done
 fi
