@@ -535,18 +535,18 @@ extension EditorViewController {
     private static let settleTimeout: TimeInterval = 10
 
     private static func ask(_ r: RecoveryRecord, at url: URL?, rest: ArraySlice<RecoveryRecord>, from browser: DocumentBrowserViewController) {
+        // No file to restore it into (gone, or another file is at its path): never asked "Restore?" (astra-880).
+        guard let url else {
+            notFound(r, from: browser) { offer(rest, from: browser) }
+            return
+        }
         let a = alert(for: r) { restore in
             if restore {
-                if let url {
-                    // The next ones once this is dealt with (after the editor, if one opens).
-                    waiting = rest
-                    restoring = true
-                    browser.presentDocument(at: url, recovered: r)
-                    return
-                } else {
-                    notFound(r, from: browser) { offer(rest, from: browser) }
-                    return
-                }
+                // The next ones once this is dealt with (after the editor, if one opens).
+                waiting = rest
+                restoring = true
+                browser.presentDocument(at: url, recovered: r)
+                return
             } else {
                 // Only the draft this alert showed; a newer one (another window) stays.
                 SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
@@ -648,7 +648,7 @@ extension EditorViewController {
                                                    : String(localized: "Couldn’t find \(r.displayName)"),
                                   message: elsewhere
                                     ? String(localized: "A different file (or a rewritten copy of \(r.displayName)) is at that path now, so the text was not restored into it. Copy the unsaved text to the clipboard, to paste it into another document?")
-                                    : String(localized: "Copy the unsaved text to the clipboard, to paste it into another document?"),
+                                    : String(localized: "Owlink closed with unsaved changes in it. Copy the unsaved text to the clipboard, to paste it into another document?"),
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in
             SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)

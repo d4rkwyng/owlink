@@ -738,7 +738,9 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let alreadyRetried = terminationRetryEntry.map { $0.index == current.index && $0.entry == current.entry } ?? false
         guard shownPage != nil, !alreadyRetried else { loaded = false; return }
         terminationRetryEntry = current
-        displayEntry(keepPlace: true)
+        // The heading a link named was scrolled to when the page came up; the reader may be elsewhere by now
+        // (astra-149). Only a page that never got that far still goes to it.
+        displayEntry(keepPlace: true, scrollToFragment: !loaded || pendingAnchor != nil)
     }
 
     /// The render a local page load belongs to (its `?r=` query).

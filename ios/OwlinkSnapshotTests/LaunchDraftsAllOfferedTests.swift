@@ -143,6 +143,26 @@ final class LaunchDraftsAllOfferedTests: XCTestCase {
         XCTAssertFalse(doc.hasUnsavedChanges)
     }
 
+    /// FIX (astra-880): "Restore?" was asked although there was no file to restore into; only the tap said so.
+    func testADraftWithNoFileToRestoreIntoIsNeverOfferedAsRestore() throws {
+        let replaced = try leaveDraft("notes.txt", text: "typed before the file was replaced\n", age: 10)
+        try Data("rewritten elsewhere\n".utf8).write(to: replaced, options: .atomic)
+        let gone = try leaveDraft("gone.txt", text: "typed before the file went\n", age: 20)
+        try FileManager.default.removeItem(at: gone)
+        try leaveDraft("here.txt", text: "third draft\n", age: 30)
+        _ = browser()
+        let first = try nextAlert(titled: "Unsaved text")
+        XCTAssertEqual(first.actions.map(\.title), ["Discard", "Later", "Copy Text"])
+        try tap("Later", in: first)
+        let second = try nextAlert(titled: "Couldn’t find gone.txt")
+        XCTAssertEqual(second.actions.map(\.title), ["Discard", "Later", "Copy Text"])
+        try tap("Discard", in: second)
+        _ = try nextAlert(titled: "here.txt. Restore?")
+        XCTAssertEqual(draft(replaced)?.text, "typed before the file was replaced\n", "Later keeps it")
+        XCTAssertNil(draft(gone))
+        XCTAssertEqual(try String(contentsOf: replaced, encoding: .utf8), "rewritten elsewhere\n")
+    }
+
     /// GUARD: a replaced file that already holds the draft's text has nothing to offer.
     func testAReplacedFileThatHoldsTheDraftOffersNothing() throws {
         let url = try leaveDraft("notes.txt", text: "same text\n", age: 10)

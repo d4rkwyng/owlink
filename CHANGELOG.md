@@ -20,6 +20,8 @@ Merged since the last release; ships in the next update.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
 - **Ask Cedric:** Stop works at once while the built-in model is still loading. Before, it could wait for the load, up to a minute.
+- **Recovery after a crash (iPhone and iPad):** When the file is gone or was replaced, Owlink offers right away to copy your unsaved text. Before, it first asked whether to restore it, which it couldn't.
+- **Preview (iPhone and iPad):** When iOS restarts the page in the background, a page opened through a link to a heading stays where you were reading instead of jumping back to that heading.
 - **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
 - **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
 - **`cedric -w` (Mac):** If Owlink crashes or is forced to quit while the file is open, the command fails, so `git commit` stops instead of using an unfinished message.
