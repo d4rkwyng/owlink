@@ -1194,7 +1194,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         statusMenuBuilds &+= 1
     }
 
-    /// The status bar's Preview eye (CSV / TSV, calendars and contacts): shown for this
+    /// The status bar's Preview eye (CSV / TSV, calendars, contacts and emails): shown for this
     /// language, on while the preview is docked or detached. Run by
     /// `updateStatus()` and wherever the preview opens, closes, detaches
     /// or attaches (`refreshPreviewToggles()`).
@@ -2947,6 +2947,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // preview has its own: its path), the file it resolves to; front
         // matter reads are kept per page.
         (pane.renderer as? PreviewController)?.documentKey = doc.fileURL.map(PreviewController.pageKey(for:)) ?? "untitled-\(ObjectIdentifier(self).hashValue)"
+        (pane.renderer as? PreviewController)?.documentEncoding = doc.encoding
         // `string` is a copy (the renderers work on it off the main thread).
         pane.renderer.render(text: textView.string, language: doc.language, palette: palette,
                              baseURL: doc.fileURL?.deletingLastPathComponent(), fileName: doc.fileURL?.lastPathComponent)

@@ -8,7 +8,7 @@ import Foundation
 public enum SpellScope {
     public static func isProse(_ l: Language) -> Bool { l == .plain || l == .markdown }
 
-    /// Data, not writing: JSON, YAML, TOML/INI/.env, XML, CSV/TSV, .reg, .ics and .vcf. Their values
+    /// Data, not writing: JSON, YAML, TOML/INI/.env, XML, CSV/TSV, .reg, .ics, .vcf and .eml. Their values
     /// are names, ids and settings, so nothing in them is checked.
     public static func isData(_ l: Language) -> Bool { l == .json || l == .yaml || l == .ini || l == .xml || l == .csv || l == .registry || l.hasCardPreview }
 

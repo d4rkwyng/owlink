@@ -7,7 +7,7 @@ import WebKit
 /// a server in this process that counts connections. (The iOS preview: PreviewNetworkBlockRuntimeTests, with more cases.)
 @MainActor
 extension DevChecks {
-    private final class CountingServer: @unchecked Sendable {
+    final class CountingServer: @unchecked Sendable {
         private let queue = DispatchQueue(label: "preview-block-server")
         private var listener: NWListener?
         private var paths: Set<String> = []

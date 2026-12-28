@@ -6,6 +6,8 @@ public enum Language: String, CaseIterable, Codable, Sendable {
     case powershell, batch, registry
     /// iCalendar (.ics) and vCard (.vcf): text with a calendar or contact card preview (CardPreview).
     case calendar, contact
+    /// A raw email (.eml): text with a preview of the message (EmailPage).
+    case email
 
     public var displayName: String {
         switch self {
@@ -32,6 +34,7 @@ public enum Language: String, CaseIterable, Codable, Sendable {
         case .registry: return String(localized: "Registry (.reg)")
         case .calendar: return String(localized: "Calendar (.ics)")
         case .contact: return String(localized: "Contact Card (.vcf)")
+        case .email: return String(localized: "Email (.eml)")
         }
     }
 
@@ -42,8 +45,8 @@ public enum Language: String, CaseIterable, Codable, Sendable {
     /// Whether the side-by-side preview applies.
     public var hasPreview: Bool { self == .markdown || self == .html || self == .csv || hasCardPreview }
 
-    /// Whether that preview is CardPreview's: a calendar, or contact cards.
-    public var hasCardPreview: Bool { self == .calendar || self == .contact }
+    /// Whether that preview is CardPreview's: a calendar, contact cards, or an email.
+    public var hasCardPreview: Bool { self == .calendar || self == .contact || self == .email }
 }
 
 /// Picks a language from a file name, a shebang line, or the content.
@@ -73,6 +76,7 @@ public enum LanguageDetector {
         "reg": .registry,
         "ics": .calendar, "ical": .calendar, "ifb": .calendar,
         "vcf": .contact, "vcard": .contact,
+        "eml": .email, "emlx": .email,
     ]
     static let byName: [String: Language] = [
         "Gemfile": .ruby, "Rakefile": .ruby, "Podfile": .ruby, "Brewfile": .ruby,
@@ -130,6 +134,7 @@ public enum LanguageDetector {
         if lower.hasPrefix("windows registry editor version") || lower.hasPrefix("regedit4") { return .registry }
         if lower.hasPrefix("begin:vcalendar") { return .calendar }
         if lower.hasPrefix("begin:vcard") { return .contact }
+        if EmailMessage.looksLikeEmail(trimmed) { return .email }
         if CSV.isVariantCalls(head) { return .csv }
         if lower.hasPrefix("@echo off") { return .batch }
         if lower.hasPrefix("<?xml") { return lower.contains("<html") || lower.contains("<!doctype html") ? .html : .xml }
@@ -243,7 +248,7 @@ struct MarkdownSignals {
 public enum Languages {
     public static func tokenizer(for language: Language) -> Tokenizer {
         switch language {
-        case .plain, .csv, .calendar, .contact: return PlainTokenizer()
+        case .plain, .csv, .calendar, .contact, .email: return PlainTokenizer()
         case .json: return JSONTokenizer()
         case .yaml: return YAMLTokenizer()
         case .markdown: return MarkdownTokenizer()

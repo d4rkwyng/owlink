@@ -1,23 +1,28 @@
 import Foundation
 
-/// The previews of an .ics file (month grids, then each month's events) and
-/// a .vcf file (contact cards), as the body of the page the Markdown preview
+/// The previews of an .ics file (month grids, then each month's events),
+/// a .vcf file (contact cards) and an .eml file (the email), as the body of the page the Markdown preview
 /// uses: same palette, same policy, no JavaScript, nothing from the network.
 /// Read-only, and made from a copy of the text off the main thread. All text
 /// from the file is escaped here.
 public enum CardPreview {
     /// UTF-16 units read; the rest of a longer file isn't shown (a note says so).
     public static let maxLength = 16_000_000
+    /// An email's attachments are in its text: room for the 35 MB most mail servers allow at most.
+    static let maxEmailLength = 50_000_000
     /// Months drawn, the ones around today first.
     static let maxMonths = 240
     /// Where a calendar opens: the first month with something still to come.
     public static let openingAnchor = "cal-upcoming"
 
-    public static func body(_ text: String, language: Language, now: Date = Date(), timeZone: TimeZone = .current,
+    /// `encoding`: how the text's file was read (an email names its own character sets).
+    public static func body(_ text: String, language: Language, encoding: TextEncoding = .utf8, now: Date = Date(), timeZone: TimeZone = .current,
                             locale: Locale = .current, firstWeekday: Int = Calendar.current.firstWeekday) -> String {
         let ns = text as NSString
-        let cut = ns.length > maxLength
-        let text = cut ? ns.substring(to: maxLength) : text
+        let limit = language == .email ? maxEmailLength : maxLength
+        let cut = ns.length > limit
+        let text = cut ? ns.substring(to: limit) : text
+        if language == .email { return EmailPage(zone: timeZone, locale: locale).body(text, encoding: encoding, cut: cut) }
         return language == .contact ? contacts(text, cut: cut)
             : CalendarPage(ICalendar.parse(text), cut: cut, now: now, timeZone: timeZone, locale: locale, firstWeekday: firstWeekday).body
     }
@@ -153,7 +158,8 @@ public enum CardPreview {
                        vertical-align: top; box-shadow: none; background: \(accent); }
           .cal-more { display: none; }
         }
-        """
+
+        """ + EmailPage.styles(line: line, dim: dim, accent: accent)
     }
 }
 
