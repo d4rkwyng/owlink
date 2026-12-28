@@ -19,6 +19,7 @@ Merged since the last release; ships in the next update.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
+- **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
 - **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
 - **`cedric -w` (Mac):** If Owlink crashes or is forced to quit while the file is open, the command fails, so `git commit` stops instead of using an unfinished message.
 - **Ask Cedric:** An edit for selected text can still be applied after you type above or below the selection when the same text is also elsewhere in the document, such as a line with only `}`.

@@ -127,6 +127,39 @@ import Testing
     }
     #endif
 
+    /// Git stores LF and checks the file out with CRLF (`eol=crlf`, `core.autocrlf`): nothing changed, as `git status`
+    /// says too (astra-122: the changed dot was always on).
+    @Test(.offPool, arguments: ["*.bat text eol=crlf\n", "* text=auto\n", nil]) func windowsLineEndingsGitConvertsAreNoChange(attributes: String?) throws {
+        guard GitRunner.executable != nil else { return }
+        let repo = try tempDir()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        #expect(GitRunner.run(["init", "-q", "-b", "main"], cwd: repo)?.status == 0)
+        if let attributes {
+            try attributes.write(to: repo.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+        } else {
+            #expect(GitRunner.run(["config", "core.autocrlf", "true"], cwd: repo)?.status == 0)
+        }
+        let f = repo.appendingPathComponent("run me.bat")
+        func write(_ s: String) throws { try Data(s.utf8).write(to: f) }
+        func changed() throws -> Bool {
+            let loc = try #require(GitLocation.find(for: f)), p = try #require(GitProbe.probe(file: f, location: loc))
+            #expect(p.base == Data("echo one\necho two\n".utf8))
+            return p.status.changed
+        }
+        try write("echo one\r\necho two\r\n")
+        #expect(GitRunner.run(["add", "."], cwd: repo)?.status == 0)
+        #expect(GitRunner.run(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], cwd: repo)?.status == 0)
+        #expect(try !changed(), "the file as it was checked out")
+        try write("echo one\r\necho 2\r\n")
+        #expect(try changed(), "an edit")
+        try write("echo one\r\necho two\r\n\r\n")
+        #expect(try changed(), "a line added at the end")
+        // Git told not to convert: the endings are a change.
+        try write("echo one\r\necho two\r\n")
+        try "*.bat -text\n".write(to: repo.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+        #expect(try changed(), "-text")
+    }
+
     @Test(.offPool) func realRepositoryAndWorktree() throws {
         guard GitRunner.executable != nil else { return }
         let root = try tempDir()
