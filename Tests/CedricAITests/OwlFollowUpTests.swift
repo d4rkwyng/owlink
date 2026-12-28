@@ -98,6 +98,33 @@ import CedricCore
         #expect(last.contains("Clause 1 is reviewed") && !last.contains(Self.cited))
     }
 
+    /// cedric-use-14: a model without tools can't look up a line the question names, and said it couldn't see it.
+    @Test func theLinesAQuestionNamesAreSentToAModelWithoutTools() async throws {
+        func named(_ q: String, tools: Bool = false, scope: OwlChatScope = .wholeDocument) -> OwlChatRequest.FollowUp? {
+            Self.request(q, answer: nil, scope: scope, tools: tools).namedLines(engineBudget: 6_000)
+        }
+        #expect(named("What does line 201 say?")?.lines == IndexSet(integersIn: 199...203))
+        #expect(named("Compare lines 200 to 201.")?.lines == IndexSet(integersIn: 200...201))
+        #expect(named("What is on the last line?")?.lines == IndexSet(integer: 300))
+        #expect(named("Show the last 3 lines.")?.lines == IndexSet(integersIn: 298...300))
+        #expect(named("What does line 2 say?") == nil, "sent anyway")
+        #expect(named("What is this about?") == nil)
+        #expect(named("What does line 201 say?", tools: true) == nil, "it has get_lines")
+        #expect(named("What does line 201 say?", scope: .visible) == nil, "outside the visible text")
+
+        let none = try #require(named("What does line 9999 say?"))
+        #expect(none.lines.isEmpty && none.text.contains("the document has 300 lines"))
+        // A range far longer than the room, or than any document.
+        for q in ["Summarize lines 100 to 299.", "Summarize lines 100 to 9223372036854775807."] {
+            let long = try #require(named(q))
+            #expect(long.lines.contains(100) && (long.text as NSString).length < 1_800, "\(q)")
+        }
+
+        let engine = Recorder("Managers must give 60 days' notice (line 201).")
+        let o = try await OwlChatRunner.run(Self.request("What does line 201 say?", answer: Self.cited, tools: false), engine: engine) { _ in }
+        #expect(Self.sent(engine).contains("201| Managers must give") && !o.answer.contains(OwlCitations.flag))
+    }
+
     private final class Recorder: OwlChatEngine, @unchecked Sendable {
         let answer: String
         private let lock = NSLock()

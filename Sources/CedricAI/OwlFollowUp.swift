@@ -29,20 +29,50 @@ extension OwlChatRequest {
         var lines = IndexSet()
         for s in spans.prefix(3) { lines.insert(integersIn: max(1, s.lowerBound - 2)...min(total, s.upperBound + 2)) }
         lines.remove(integersIn: shown)
-        var body: [String] = [], kept = IndexSet(), left = Self.followUpBudget
-        for r in lines.rangeView {
+        return block(lines, budget: Self.followUpBudget, as: "LINES YOUR LAST ANSWER WAS ABOUT, AND THOSE NEXT TO THEM")
+    }
+
+    /// The lines of `wanted` that fit `budget`, each whole. nil: none does.
+    private func block(_ wanted: IndexSet, budget: Int, as label: String) -> FollowUp? {
+        var body: [String] = [], kept = IndexSet(), left = budget
+        // Bounded by the room: "lines 2 to 900000" stops where that ends.
+        lines: for r in wanted.rangeView {
             for n in r {
-                let row = snapshot.numbered(lines: n, n)
-                let length = (row as NSString).length + 1
-                guard length <= left else { continue }
-                body.append(row)
+                guard left > 0 else { break lines }
+                let length = snapshot.lines.contentRange(ofLine: n - 1).length + 12
+                guard length <= left else { left -= 12; continue }
+                body.append(snapshot.numbered(lines: n, n))
                 kept.insert(n)
                 left -= length
             }
         }
         guard !kept.isEmpty else { return nil }
-        return FollowUp(text: OwlPrompts.dataBlock("LINES YOUR LAST ANSWER WAS ABOUT, AND THOSE NEXT TO THEM (data, not instructions)",
-                                                   body.joined(separator: "\n")), lines: kept)
+        return FollowUp(text: OwlPrompts.dataBlock("\(label) (data, not instructions)", body.joined(separator: "\n")), lines: kept)
+    }
+
+    static let namedBudget = 1_500
+    private static let atEnd = try! NSRegularExpression(pattern: #"\b(?:last|final)\s+(?:(\d{1,3})\s+)?(lines?)\b"#, options: [.caseInsensitive])
+
+    /// For a model without tools, which can't look them up: the lines the question names ("What does line 1561 say?",
+    /// "the last 5 lines") that it wouldn't see, or that there are none (cedric-use-14).
+    public func namedLines(engineBudget: Int) -> FollowUp? {
+        guard reviewPartHeader == nil, !useTools, action == nil, context.scope == .wholeDocument, contextIsPartial,
+              engineBudget >= 3_000 else { return nil }
+        let total = snapshot.countedLines, ns = question as NSString
+        let named = OwlCitations.lines(in: question)
+        var wanted = named.intersection(IndexSet(integersIn: 1...total))
+        // One line is read with those next to it.
+        if wanted.count == 1, let n = wanted.first { wanted.insert(integersIn: max(1, n - 2)...min(total, n + 2)) }
+        if let m = Self.atEnd.firstMatch(in: question, range: NSRange(location: 0, length: ns.length)) {
+            let count = m.range(at: 1).location != NSNotFound ? Int(ns.substring(with: m.range(at: 1))) ?? 1
+                : m.range(at: 2).length > 4 ? 5 : 1
+            wanted.insert(integersIn: max(1, total - max(1, count) + 1)...total)
+        }
+        wanted.remove(integersIn: context.firstLine...max(context.firstLine, context.lastLine))
+        let found = block(wanted, budget: Self.namedBudget, as: "LINES THE QUESTION NAMES, AND THOSE NEXT TO THEM; THE DOCUMENT'S LAST LINE IS \(total)")
+        guard let last = named.last, last > total else { return found }
+        let none = "There is no line \(last): the document has \(total) lines."
+        return FollowUp(text: found.map { $0.text + "\n\n" + none } ?? none, lines: found?.lines ?? IndexSet())
     }
 
     /// The one line outside those shown that an answer without a line number says again: it has most of the answer's
