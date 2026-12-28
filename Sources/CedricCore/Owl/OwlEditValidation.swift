@@ -1087,11 +1087,14 @@ extension OwlEditValidation {
     /// `:` outside quotes and flow brackets, before a ` #` comment), `? key`, or a flow mapping `{…}`. False for
     /// a scalar (plain or quoted), a flow sequence or a nested item. Nil when the line is not a `- ` item or the
     /// item is empty (a null). A quote starts a quoted scalar only where a token starts (the value's start, or
-    /// inside flow brackets); elsewhere it is part of a plain scalar, as in YAML.
+    /// inside flow brackets, or after a tag or an anchor); elsewhere it is part of a plain scalar, as in YAML.
     static func yamlItemIsMapping(_ line: Substring) -> Bool? {
         let t = line.drop { $0 == " " || $0 == "\t" }
         guard t.first == "-", let s = t.dropFirst().first, s == " " || s == "\t" else { return nil }
-        let v = Array(t.dropFirst().drop { $0 == " " || $0 == "\t" })
+        var rest = t.dropFirst().drop { $0 == " " || $0 == "\t" }
+        // A tag or an anchor (`!!str "a: b"`, `&base key: 1`) comes before the value and says nothing about it.
+        while rest.first == "!" || rest.first == "&" { rest = rest.drop { $0 != " " && $0 != "\t" }.drop { $0 == " " || $0 == "\t" } }
+        let v = Array(rest)
         guard let first = v.first, first != "#" else { return nil }
         if first == "{" || (first == "?" && (v.count == 1 || v[1] == " " || v[1] == "\t")) { return true }
         func space(_ c: Character) -> Bool { c == " " || c == "\t" }

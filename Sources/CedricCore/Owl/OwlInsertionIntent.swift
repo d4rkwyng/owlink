@@ -18,11 +18,31 @@ public enum OwlInsertionIntent {
             + #"(?!['’]|\s+(?:numbers?|numbering|breaks?|endings?|feeds?|spacing|lengths?|heights?|counts?|totals?|types?|titles?|names?|labels?|styles?|levels?|markers?|separators?|wrapping)\b)"#
         // The words between the verb and its object: "a", "two new", never past a preposition.
         let words = #"(?:(?!(?:up|to|at|on|in|of|for|with|after|before|from|into|onto|under|above|below|around|between|and|or)\b)[\p{L}\p{N}'’"“”-]+\s+){0,5}"#
+        // "put the last row first" moves one: only "put a row", "include two items".
+        let some = #"(?:an?|another|one|two|three|some|\d{1,2})\s+"#
+        // "Is there another row for Team?" asks, it doesn't add.
+        let asks = has(#"^\s*(?:is|are|was|were|do|does|did|has|have|why|what|which|who|where|when|how)\b"#)
         guard has(#"\b(?:add|adds|insert|append|prepend)\s+"# + words + unit)
-                || has(#"\b(?:create|write|make)\s+(?:a\s+|an\s+|the\s+)?new\s+"# + unit) else { return false }
+                || has(#"\b(?:create|write|make)\s+(?:a\s+|an\s+|the\s+)?new\s+"# + unit)
+                || has(#"\b(?:put|include)\s+(?:in\s+)?"# + some + words + unit)
+                || (!asks && has(#"\b(?:another|(?:one|two|three|\d{1,2})\s+more)\s+"# + words + unit))
+                || has(#"^\s*(?:and\s+)?(?:an?\s+)?new\s+"# + unit + #"\s*(?:[:,–—-]|for\b|with\b|after\b|before\b|at\b|$)"#)
+                || isInsertionElsewhere(t) else { return false }
         // Also changing or removing something: no insertion-only rule.
         let changes = #"\b(?:change|changes|replace|replaces|rename|fix|update|rewrite|swap|remove|delete|correct|modify|move|convert|turn|split|merge|combine|sort|reorder|reformat|shorten|translate|instead|edit\s+(?:the|line|row))\b"#
         return !has(changes)
+    }
+
+    /// The same in German, French, Spanish and Italian: "Füge eine Zeile für Team hinzu", "Ajoute une ligne".
+    private static func isInsertionElsewhere(_ t: String) -> Bool {
+        let s = t.precomposedStringWithCanonicalMapping
+        func has(_ pattern: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
+        let between = #"(?:neuen?\s+|weiteren?\s+|nouvelle\s+|nouvel\s+|autre\s+|nueva\s+|nuevo\s+|otra\s+|otro\s+|nuova\s+|nuovo\s+|altra\s+|altro\s+)?"#
+        guard has(#"\bfügen?\s+(?:sie\s+)?(?:bitte\s+)?(?:eine?n?\s+)"# + between + #"(?:zeile|eintrag|punkt|absatz|abschnitt|schritt)\b.*\b(?:hinzu|ein)\b"#)
+                || has(#"\b(?:ajoute[rz]?|insère|insérer|insérez)\s+(?:une?\s+)"# + between + #"(?:ligne|élément|entrée|puce|paragraphe|section|étape)\b"#)
+                || has(#"\b(?:añade|añadir|añada|agrega|agregar|agregue|inserta|insertar|inserte)\s+(?:una?\s+)"# + between + #"(?:fila|línea|linea|elemento|entrada|viñeta|párrafo|sección|paso)\b"#)
+                || has(#"\b(?:aggiungi|aggiungere|aggiunga|inserisci|inserire)\s+(?:una?\s+|un['’]\s*)"# + between + #"(?:riga|elemento|voce|paragrafo|sezione|passaggio)\b"#) else { return false }
+        return !has(#"\b(?:ersetz\w*|änder\w*|lösch\w*|entfern\w*|verschieb\w*|remplac\w*|modifi\w*|chang\w*|supprim\w*|déplac\w*|reemplaz\w*|cambi\w*|elimin\w*|borr\w*|muev\w*|mover|sostitui\w*|rimuov\w*|spost\w*)"#)
     }
 
     /// `old` (whole lines the edit covers) appear in `new` in order, each with all its text. Other lines may be added anywhere.
