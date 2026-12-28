@@ -190,6 +190,7 @@ final class BinaryPlistSafetyTests: XCTestCase {
         XCTAssertTrue(prompt.message?.contains("last quit") == true)
         XCTAssertNotNil(prompt.actions.first { $0.title == "Open as Text" })
         browser.presentedViewController?.dismiss(animated: false)
+        RecoveryOffer.reopenCancelled()
     }
 
     /// astra-308: Create Document with nowhere to write (a full disk, say) looked like a cancel: nothing was said.

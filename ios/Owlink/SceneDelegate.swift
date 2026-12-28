@@ -819,9 +819,11 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             guard case .opened(let doc) = outcome else {
                 // A reopen at launch stays quiet when it just fails, but not
                 // for a file Owlink refuses as binary: say why it didn't come back.
+                // Unsaved text from a crash is offered after the answer: its alert
+                // came up first and UIKit refused this one, or it was never offered.
                 if reopening {
-                    finishReopen(false)
-                    guard case .binary = outcome else { return }
+                    guard case .binary = outcome else { finishReopen(false); return }
+                    if !self.isOpenElsewhere(url) { LastOpenDocument.shared.forget(url) }
                 }
                 switch outcome {
                 case .binary(let plist):
@@ -830,11 +832,16 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                         title: plist ? String(localized: "“\(name)” is a binary property list")
                                      : String(localized: "This looks like a binary file"),
                         message: DocumentOpening.binaryAlertMessage(plist: plist, reopening: reopening), preferredStyle: .alert)
-                    a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in restoreFailed(nil) })
+                    a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in
+                        finishReopen(false)
+                        restoreFailed(nil)
+                    })
                     a.addAction(UIAlertAction(title: String(localized: "Open as Text"), style: .default) { _ in
+                        // The offer waits until this one's editor has closed.
+                        if reopening { RecoveryOffer.reopenCancelled() }
                         self.presentDocument(at: url, binaryOK: true, recovered: recovered, expecting: expecting)
                     })
-                    self.present(a, animated: true)
+                    RecoveryOffer.present(a, self)
                 case .refused(let message) where recovered != nil:
                     restoreFailed(message)
                 case .refused(let message):
