@@ -389,7 +389,7 @@ extension EditorViewController {
         UIAccessibility.post(notification: .layoutChanged, argument: divider)
     }
 
-    /// Refresh Preview (menu, ⌥⌘R): Markdown, a calendar or contacts with its preview open.
+    /// Refresh Preview (menu, ⌥⌘R): Markdown, a calendar, contacts or an email with its preview open.
     var canRefreshPreview: Bool {
         previewOn && !closing && (document.language.language == .markdown || document.language.language.hasCardPreview)
     }
@@ -422,6 +422,7 @@ extension EditorViewController {
                 if self.textView.isEditable { self.textView.becomeFirstResponder() }
             }
         } else {
+            p.documentEncoding = document.encoding
             p.show(markdown: textView.text, language: document.language.language, palette: palette)
         }
     }

@@ -75,7 +75,7 @@ public enum PrivateInfo {
     /// Names are looked for only in text people write: in code most of what looks like a name isn't one.
     public static func looksForNames(in language: Language) -> Bool {
         switch language {
-        case .plain, .markdown, .html, .csv, .calendar, .contact: return true
+        case .plain, .markdown, .html, .csv, .calendar, .contact, .email: return true
         default: return false
         }
     }

@@ -6,7 +6,7 @@ import CedricCore
 /// the other DevChecks: the menus' key equivalents and real key events
 /// sent to the step-through's panel, clicks on its buttons.
 ///
-///   CEDRIC_CHECK=spellstep|detachpreview|csvpreview|csvrownumber|cardpreview
+///   CEDRIC_CHECK=spellstep|detachpreview|csvpreview|csvrownumber|cardpreview|emailpreview
 @MainActor
 extension DevChecks {
     static func featureCheck(_ name: String, _ app: AppDelegate) -> Bool {
@@ -16,6 +16,7 @@ extension DevChecks {
         case "csvpreview": csvPreview(app)
         case "csvrownumber": csvRowNumberHeader(app)
         case "cardpreview": cardPreviewCheck(app)
+        case "emailpreview": emailPreviewCheck(app)
         case "grammar": grammarCheck(app)
         case "cert": certificateCheck(app)
         case "zip": zipCheck(app)

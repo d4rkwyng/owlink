@@ -18,7 +18,7 @@ public enum PreviewBarItem: String, CaseIterable, Sendable {
         switch language {
         case .csv: return [.rowCount, .sortReset, .refresh, .syncScroll, .zoomOut, .zoomIn, .detach]
         // A calendar is in date order, not the file's, so nothing scrolls in step.
-        case .calendar, .contact: return [.refresh, .zoomOut, .zoomIn, .detach]
+        case .calendar, .contact, .email: return [.refresh, .zoomOut, .zoomIn, .detach]
         case .markdown: return [.back, .forward, .home, .refresh, .syncScroll, .zoomOut, .zoomIn, .export, .allowJavaScript, .allowNetwork, .detach]
         default: return [.back, .forward, .home, .refresh, .syncScroll, .zoomOut, .zoomIn, .allowJavaScript, .allowNetwork, .detach]
         }

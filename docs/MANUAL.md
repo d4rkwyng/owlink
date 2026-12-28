@@ -1208,6 +1208,22 @@ Format). Owlink looks at how it starts: variants show in this grid, with
 the `#CHROM` line as the header and without the `##` lines above it, and
 contacts show as cards.
 
+## Emails
+
+The preview (⌥⌘P) of an `.eml` file shows the email: subject, sender,
+recipients, date in your time zone, the message, and the names, kinds and
+sizes of its attachments. **All Headers** lists every header. When the
+email has plain text, that shows first, and **Show Formatted** switches to
+its formatted version. An email attached to another one opens in place.
+Apple Mail's own `.emlx` files work too.
+
+Nothing is loaded from the internet, so the sender can't see that you
+opened the email. A line says how many images were left out; pictures that
+are inside the file do show. Scripts and forms in the email are removed,
+and a link asks before it opens, naming the real site. The file itself is
+never changed by the preview, and its text stays next to it. Attachments
+can't be saved from the preview.
+
 ## PDFs, images, Office files, zips, 3D models, audio, video and certificates
 
 ### PDFs open in a viewer tab

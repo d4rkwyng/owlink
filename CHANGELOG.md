@@ -9,6 +9,7 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Added
+- **Emails:** The preview shows an `.eml` file as an email: subject, people and date, the message, and the names of its attachments. Images from the internet aren't loaded, and nothing in the email can run.
 - **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
 - **Cedric with Qwen4 on a server:** Qwen4 35B 8-bit from mlx-serve (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) can look things up in the document and propose edits.
 
