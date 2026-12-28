@@ -384,6 +384,7 @@ Details for both are under What it does below.
   `RevertStore` in CedricCore (`SaveSafetyTests`). Debug builds:
   `-OwlinkSaveCheck <dir>` runs these in the app and writes `savecheck.txt`
   and PNGs.
+  On an iPad every window comes back to its own document (`WindowDocuments`).
 - Markdown preview (`⇧⌘P`), side by side on iPad and an unfolded iPhone
   Duo. **Focus Preview** (the bar's expand button, the ⋯ menu, `⌥⌘P`)
   shows the preview alone on any screen; back with Edit, Esc, `⇧⌘P`, a

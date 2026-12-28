@@ -187,6 +187,15 @@ final class EditorTextView: NSTextView {
         return NSTextRange(location: start, end: end)
     }
 
+    /// AppKit's place for an empty range misses the line's own offset
+    /// (`caretRect(at:)`), so what opens at the caret in right-to-left text
+    /// opened far from it.
+    override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let r = super.firstRect(forCharacterRange: range, actualRange: actualRange)
+        guard range.length == 0, r != .zero, let at = textRange(for: range)?.location, let tlm = textLayoutManager else { return r }
+        return r.offsetBy(dx: tlm.caretOffset(at: at), dy: 0)
+    }
+
     func offset(of location: NSTextLocation) -> Int {
         guard let tcm = textLayoutManager?.textContentManager else { return 0 }
         return tcm.offset(from: tcm.documentRange.location, to: location)
@@ -854,12 +863,7 @@ final class EditorTextView: NSTextView {
         for h in folding.state.hidden where h.location > 0 {
             let at = h.location - 1 // the header line's newline: where its text ends
             guard at >= vpStart, at <= vpEnd, let loc = tcm.location(vp.location, offsetBy: at - vpStart) else { continue }
-            var caret: CGRect?
-            tlm.enumerateTextSegments(in: NSTextRange(location: loc), type: .standard, options: [.rangeNotRequired]) { _, f, _, _ in
-                caret = f
-                return false
-            }
-            guard let c = caret else { continue }
+            guard let c = tlm.caretRect(at: loc) else { continue }
             let label = NSAttributedString(string: folding.label(for: h, tab.lineIndex), attributes: attrs)
             let size = label.size()
             let height = min(c.height, ceil(size.height) + 2)

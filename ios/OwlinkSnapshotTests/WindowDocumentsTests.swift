@@ -1,0 +1,81 @@
+import XCTest
+import UIKit
+import CedricCore
+
+/// Every iPad window comes back to its own document (astra-284).
+@MainActor
+final class WindowDocumentsTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("windows-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func file(_ name: String) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try "text\n".write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    func testAWindowReopensItsOwnDocumentWheneverItConnects() {
+        func what(own: String? = nil, last: String? = "/b.md", others: [String] = [], first: Bool = true, explicit: Bool = false,
+                  setting: Bool = true) -> WindowDocuments.Reopen {
+            WindowDocuments.reopen(own: own, last: last, others: others, isFirst: first, openingExplicitFile: explicit, setting: setting)
+        }
+        XCTAssertEqual(what(own: "/a.md"), .own, "not the one another window opened last")
+        XCTAssertEqual(what(own: "/a.md", first: false), .own, "the second window too, and one iPadOS had closed in the background")
+        XCTAssertEqual(what(), .last, "a window from before windows kept theirs")
+        XCTAssertEqual(what(first: false), .nothing, "a new window starts at the browser")
+        XCTAssertEqual(what(others: ["/b.md"]), .nothing, "the other window brings that one back")
+        XCTAssertEqual(what(own: "/a.md", explicit: true), .nothing)
+        XCTAssertEqual(what(own: "/a.md", setting: false), .nothing)
+    }
+
+    /// A window's session (a test host may have none; WindowReopenUITests relaunches with the real one).
+    private final class Session: DocumentRecordStorage {
+        var userInfo: [String: Any] = [:]
+        func stored(_ key: String) -> Any? { userInfo[key] }
+        func store(_ value: Any?, _ key: String) { userInfo[key] = value }
+    }
+
+    func testEachWindowKeepsItsOwnRecord() throws {
+        let session = Session(), window = "this window", last = LastOpenDocument.shared, lastBefore = last.storedPath
+        WindowDocuments.useForTests(session, window: window)
+        defer {
+            WindowDocuments.useForTests(nil, window: window)
+            last.forget()
+            if let lastBefore { last.remember(URL(fileURLWithPath: lastBefore)) }
+        }
+        let a = try file("a.md"), b = try file("b.md")
+        WindowDocuments.remember(a, in: window)
+        XCTAssertNotNil(session.userInfo[LastOpenDocument.pathKey])
+        XCTAssertEqual(DetachedPreviews.route(activities: [], session: session.userInfo), .editor, "still a document window")
+        // Another window opens a document and closes it: this one's record stays.
+        WindowDocuments.remember(b, in: "another window")
+        WindowDocuments.forget(b, in: "another window")
+        XCTAssertNil(last.storedPath)
+        XCTAssertEqual(WindowDocuments.record(window)?.resolve()?.lastPathComponent, "a.md")
+        let moved = folder.appendingPathComponent("c.md")
+        try FileManager.default.moveItem(at: a, to: moved)
+        WindowDocuments.moved(from: a, to: moved, in: window)
+        XCTAssertEqual(WindowDocuments.record(window)?.resolve()?.lastPathComponent, "c.md")
+        WindowDocuments.forget(moved, in: window)
+        XCTAssertNil(session.userInfo[LastOpenDocument.pathKey], "closed: the window starts at the browser")
+        XCTAssertNil(session.userInfo[LastOpenDocument.bookmarkKey])
+    }
+
+    /// A draft from a crash is offered once every window is done, by the browser that shows.
+    func testTheRecoveryOfferWaitsForEveryWindow() {
+        let a = DocumentBrowserViewController(), b = DocumentBrowserViewController()
+        defer { RecoveryOffer.reopenCancelled() }
+        RecoveryOffer.reopenStarted(a)
+        RecoveryOffer.reopenStarted(b)
+        RecoveryOffer.reopenFinished(opened: true, browser: a)
+        XCTAssertTrue(RecoveryOffer.reopenInFlight, "the other window is still opening its document")
+        RecoveryOffer.reopenFinished(opened: true, browser: b)
+        XCTAssertFalse(RecoveryOffer.reopenInFlight)
+    }
+}

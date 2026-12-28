@@ -208,7 +208,7 @@ struct SettingsView: View {
                         get: { reopenFilesFromLastSession },
                         set: {
                             reopenFilesFromLastSession = AppSettings.setReopenFilesFromLastSession($0, in: AppSettings.defaults)
-                            LastOpenDocument.shared.settingChanged()
+                            WindowDocuments.settingChanged()
                         }))
                         .accessibilityIdentifier("settings.reopenFilesFromLastSession")
                 } footer: {

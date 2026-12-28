@@ -1417,6 +1417,10 @@ struct AskEditCard: View {
     var showAll: () -> Void
     var askAgain: () -> Void
     var noteWidth: (Int) -> Void
+    /// The diff follows the text size, as the rest of the card does. Its
+    /// characters per row do too: they decide whether Show all is needed.
+    @ScaledMetric(relativeTo: .caption) private var diffSize: CGFloat = 12
+    @State private var diffWidth: CGFloat = 0
 
     private var ready: Bool { if case .ready = card.state { return true }; return false }
     private var canApply: Bool { OwlEditReview.applyEnabled(ready: ready, needsShowAll: card.needsShowAll, hasShownAll: card.shownAll) }
@@ -1503,14 +1507,14 @@ struct AskEditCard: View {
 
     private var diff: some View {
         let rows = card.proposal.diffLines
-        let cap: CGFloat = card.shownAll || !card.needsShowAll ? 220 : CGFloat(OwlEditReview.visibleRows) * 18
+        let cap: CGFloat = card.shownAll || !card.needsShowAll ? 220 : CGFloat(OwlEditReview.visibleRows) * diffSize * 1.5
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     let rendered = OwlEditInvisibles.render(row.text).text
                     let prefix = row.kind == .removed ? "- " : row.kind == .added ? "+ " : "  "
                     Text(prefix + rendered)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: diffSize, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(row.kind == .removed ? Color.red.opacity(0.18) : row.kind == .added ? Color.green.opacity(0.18) : Color.clear)
                 }
@@ -1520,11 +1524,14 @@ struct AskEditCard: View {
             })
         }
         .frame(maxHeight: cap)
-        .onPreferenceChange(AskDiffWidth.self) { width in
-            let sample = ("0" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width
-            guard sample > 0.5, width > 20 else { return }
-            noteWidth(max(8, Int(width / sample)))
-        }
+        .onPreferenceChange(AskDiffWidth.self) { diffWidth = $0; tellWidth() }
+        .onChange(of: diffSize) { tellWidth() }
+    }
+
+    private func tellWidth() {
+        let sample = ("0" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: diffSize, weight: .regular)]).width
+        guard sample > 0.5, diffWidth > 20 else { return }
+        noteWidth(max(8, Int(diffWidth / sample)))
     }
 }
 

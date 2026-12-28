@@ -232,16 +232,44 @@ public enum MultiCaret {
 
     public enum Motion: Sendable {
         case left, right, up, down, wordLeft, wordRight, lineStart, lineEnd, documentStart, documentEnd
+
+        var isSideways: Bool { self == .left || self == .right || self == .wordLeft || self == .wordRight }
+    }
+
+    /// Whether the line has right-to-left text within `reach` of `offset`.
+    /// Bounded, so many carets on a very long line stay cheap.
+    static func hasRightToLeft(near offset: Int, in text: NSString, lines: LineIndex, reach: Int = 500) -> Bool {
+        let line = lines.contentRange(ofLine: lines.line(containing: offset))
+        let from = max(line.location, offset - reach), to = min(NSMaxRange(line), text.length, offset + reach)
+        guard to > from else { return false }
+        var units = [unichar](repeating: 0, count: to - from)
+        text.getCharacters(&units, range: NSRange(location: from, length: to - from))
+        return units.contains { u in
+            guard u >= 0x590 else { return false }
+            switch u {
+            case 0x590...0x8FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFC, // Hebrew, Arabic and their neighbors
+                 0x200F, 0x202B, 0x202E, 0x2067, // the invisible marks that turn text around
+                 0xD802, 0xD803, 0xD83A, 0xD83B: return true // the right-to-left scripts past U+FFFF
+            default: return false
+            }
+        }
     }
 
     /// Moves every caret (or, `extend`, every selection's head). Without
     /// `extend`, ← and → on a selection collapse it to its start or end.
     /// ↑/↓ keep a visual column (tabs to `tabWidth` stops) across short
     /// lines. Lines are logical lines: wrapped rows are not stepped through.
+    /// `onScreen`: for ← and → (and by word) beside right-to-left text, where
+    /// the caret goes as the text is drawn; → goes back in the text there.
+    /// Not asked for other text, and not passed for "forward" and "backward".
     public static func move(_ carets: [Caret], _ motion: Motion, extend: Bool, in text: NSString, lines: LineIndex,
-                            tabWidth: Int = 4) -> [Caret] {
+                            tabWidth: Int = 4, onScreen: ((NSRange) -> Int?)? = nil) -> [Caret] {
         let n = text.length
         return carets.map { c in
+            if let onScreen, motion.isSideways, hasRightToLeft(near: c.head, in: text, lines: lines),
+               let to = onScreen(extend ? NSRange(location: c.head, length: 0) : c.range) {
+                return Caret(anchor: extend ? c.anchor : to, head: to)
+            }
             var goal: Int?
             let target: Int
             let r = c.range

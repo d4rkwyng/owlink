@@ -40,7 +40,7 @@ enum FileViewer {
     /// life, and released here when the editor takes over.
     /// `openText` runs when the user picks Open as Text for a file that is
     /// text itself (a text STL), with the viewer gone: the editor opens it.
-    static func present(_ url: URL, over presenter: UIViewController, reopening: Bool = false, openText: @escaping () -> Void = {},
+    static func present(_ url: URL, over presenter: UIViewController, window: String = "main", reopening: Bool = false, openText: @escaping () -> Void = {},
                         done: @escaping (Bool) -> Void) {
         let scope = SecurityScope(url)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -54,6 +54,7 @@ enum FileViewer {
                 }
                 let viewer = FileViewerController(url: url, plan: plan, scope: scope)
                 viewer.onOpenText = openText
+                viewer.windowID = window
                 let nav = UINavigationController(rootViewController: viewer)
                 nav.modalPresentationStyle = .fullScreen
                 viewer.keepForNextLaunch(reopening: reopening)
@@ -200,23 +201,25 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// How long a file reopened at launch must have been up before the next launch reopens it again.
     static var reopenedLongEnough: TimeInterval = 3
     private var left = false
+    /// The window it is in (its session's identifier).
+    fileprivate(set) var windowID = "main"
 
     /// Reopened at the next launch until the viewer is left, as a document in the editor is (astra-226). One that
     /// launch itself reopened is off the record until it has been up for a moment: a file that brings the app down
     /// as it is shown is then not opened at every launch.
     func keepForNextLaunch(reopening: Bool) {
-        guard reopening else { LastOpenDocument.shared.remember(url); return }
-        LastOpenDocument.shared.forget(url)
+        guard reopening else { WindowDocuments.remember(url, in: windowID); return }
+        WindowDocuments.forget(url, in: windowID)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.reopenedLongEnough) { [weak self] in
             guard let self, !self.left else { return }
-            LastOpenDocument.shared.remember(self.url)
+            WindowDocuments.remember(self.url, in: self.windowID)
         }
     }
 
     private func leave() {
         guard !left else { return }
         left = true
-        LastOpenDocument.shared.forget(url)
+        WindowDocuments.forget(url, in: windowID)
     }
 
     // MARK: Menu

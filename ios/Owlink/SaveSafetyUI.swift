@@ -422,7 +422,7 @@ extension EditorViewController {
     #if DEBUG
     static var present = reallyPresent
     /// As at launch, before anything was offered.
-    static func resetForTests() { offeredAtLaunch = false; restoring = false; waiting = nil; reopenInFlight = false }
+    static func resetForTests() { offeredAtLaunch = false; restoring = false; waiting = nil; reopenCancelled() }
     #else
     static let present = reallyPresent
     #endif
@@ -434,7 +434,11 @@ extension EditorViewController {
     /// The last document is being reopened at launch (it opens
     /// asynchronously): the browser's offer waits so it doesn't pop up
     /// over the opening document.
-    private(set) static var reopenInFlight = false
+    static var reopenInFlight: Bool { !reopening.isEmpty }
+    /// The browsers of the windows that are reopening their document.
+    private static var reopening: Set<ObjectIdentifier> = []
+    /// A browser that showed meanwhile: it makes the offer once they are done.
+    private static weak var held: DocumentBrowserViewController?
 
     /// Restore was chosen and its document is being opened: nothing is offered over that.
     private static var restoring = false
@@ -443,24 +447,30 @@ extension EditorViewController {
 
     /// Held from before the first window shows (so its browser's
     /// `viewDidAppear` can't offer over the reopen); idempotent.
-    static func reopenStarted() { reopenInFlight = true }
+    static func reopenStarted(_ browser: DocumentBrowserViewController) { reopening.insert(ObjectIdentifier(browser)) }
 
     /// The reopen ended with no browser to offer from (its window went
     /// away), or launch went another way (a debug check): stop holding the
     /// offer, offering nothing now.
-    static func reopenCancelled() { reopenInFlight = false }
+    static func reopenCancelled(_ browser: ObjectIdentifier) { reopening.remove(browser) }
+    static func reopenCancelled() { reopening = []; held = nil }
 
     /// Opened: the offer waits until the browser shows again (the editor
     /// closed). Not opened: offered now if the browser is already showing.
     static func reopenFinished(opened: Bool, browser: DocumentBrowserViewController) {
-        reopenCancelled()
-        if !opened, browser.view.window != nil, browser.presentedViewController == nil {
-            offerLeftovers(from: browser)
+        reopenCancelled(ObjectIdentifier(browser))
+        // Its document is about to cover it (an iPad's browser presents a moment later): it has nothing to offer over.
+        if opened, held === browser { held = nil }
+        guard let shown = opened ? held : browser else { return }
+        if shown.view.window != nil, shown.presentedViewController == nil {
+            offerLeftovers(from: shown)
         }
     }
 
     static func offerLeftovers(from browser: DocumentBrowserViewController) {
-        guard !reopenInFlight, !restoring else { return }
+        if reopenInFlight { held = browser; return }
+        held = nil
+        guard !restoring else { return }
         if offeredAtLaunch {
             offerWaiting(from: browser)
             return

@@ -1,10 +1,9 @@
 import CedricCore
-import Foundation
+import UIKit
 
 /// The document last open in an editor or a viewer (PDF, image, Office…), reopened at launch when Settings ›
-/// "Reopen files from last session" is on. One per app, like the Mac's
-/// session but with iOS's one document per window: the editor that opened
-/// last wins. Kept as a security-scoped bookmark (files from other apps and
+/// "Reopen files from last session" is on. One for the app (`shared`: the editor that opened
+/// last wins) and one for each window (`WindowDocuments`). Kept as a security-scoped bookmark (files from other apps and
 /// providers) with the path as a fallback, as `RecoveryRecord` does.
 ///
 /// Remembered when an editor or a viewer opens a document; forgotten on a clean close
@@ -22,7 +21,9 @@ import Foundation
 
     static let shared = LastOpenDocument(defaults: .standard)
 
+    /// Where the setting is read; the record is there too unless it is a window's.
     let defaults: UserDefaults
+    private let record: any DocumentRecordStorage
     /// Starts and stops a URL's security scope (replaced by tests).
     let startAccess: (URL) -> Bool
     let stopAccess: (URL) -> Void
@@ -34,10 +35,11 @@ import Foundation
     /// setting: remembered if the setting is turned on meanwhile.
     private var openURL: URL?
 
-    init(defaults: UserDefaults,
+    init(defaults: UserDefaults, record: (any DocumentRecordStorage)? = nil,
          startAccess: @escaping (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
          stopAccess: @escaping (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }) {
         self.defaults = defaults
+        self.record = record ?? defaults
         self.startAccess = startAccess
         self.stopAccess = stopAccess
     }
@@ -48,17 +50,17 @@ import Foundation
         !openingExplicitFile && reopenSetting
     }
 
-    var storedPath: String? { defaults.string(forKey: Self.pathKey) }
+    var storedPath: String? { record.stored(Self.pathKey) as? String }
 
     func remember(_ url: URL) {
         openURL = url
         guard SessionReopenPolicy.shouldReopen(in: defaults) else { deleteRecord(); return }
         if let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-            defaults.set(bookmark, forKey: Self.bookmarkKey)
+            record.store(bookmark, Self.bookmarkKey)
         } else {
-            defaults.removeObject(forKey: Self.bookmarkKey)
+            record.store(nil, Self.bookmarkKey)
         }
-        defaults.set(Self.key(url), forKey: Self.pathKey)
+        record.store(Self.key(url), Self.pathKey)
     }
 
     /// "Reopen files from last session" was changed, or is off at launch.
@@ -67,8 +69,8 @@ import Foundation
     }
 
     private func deleteRecord() {
-        defaults.removeObject(forKey: Self.bookmarkKey)
-        defaults.removeObject(forKey: Self.pathKey)
+        record.store(nil, Self.bookmarkKey)
+        record.store(nil, Self.pathKey)
     }
 
     /// The open document at oldURL was renamed or moved to newURL (opus-13): the record follows
@@ -106,7 +108,7 @@ import Foundation
     func resolve() -> URL? {
         endAccess()
         guard let path = storedPath else { return nil }
-        if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
+        if let bookmark = record.stored(Self.bookmarkKey) as? Data {
             var stale = false
             if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
                 let started = startAccess(url)
@@ -125,6 +127,106 @@ import Foundation
     }
 
     nonisolated private static func key(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+}
+
+/// Where a record is kept: the settings (the app's last document) or a window's session.
+@MainActor protocol DocumentRecordStorage {
+    func stored(_ key: String) -> Any?
+    /// Nil removes it.
+    func store(_ value: Any?, _ key: String)
+}
+
+extension UserDefaults: DocumentRecordStorage {
+    func stored(_ key: String) -> Any? { object(forKey: key) }
+    func store(_ value: Any?, _ key: String) {
+        if let value { set(value, forKey: key) } else { removeObject(forKey: key) }
+    }
+}
+
+/// A window's session keeps what is put in it for as long as the window
+/// exists: over a relaunch, and while iPadOS has the window put away.
+private struct SessionRecord: DocumentRecordStorage {
+    let session: UISceneSession
+    func stored(_ key: String) -> Any? { session.userInfo?[key] }
+    func store(_ value: Any?, _ key: String) {
+        guard value != nil || session.userInfo?[key] != nil else { return }
+        var info = session.userInfo ?? [:]
+        info[key] = value
+        session.userInfo = info
+    }
+}
+
+/// The document of each window (iPad), next to the app's last one
+/// (`LastOpenDocument.shared`), so that every window comes back to its own:
+/// after a relaunch, and when iPadOS had closed a window in the background
+/// to free memory. A window is named by its session's identifier.
+@MainActor enum WindowDocuments {
+    /// One for each window, as each owns the security scope of its own document.
+    private static var records: [String: LastOpenDocument] = [:]
+
+    #if DEBUG
+    /// Tests have no session of their own; nil lets go of it.
+    static func useForTests(_ storage: (any DocumentRecordStorage)?, window: String) {
+        records[window] = storage.map { LastOpenDocument(defaults: .standard, record: $0) }
+    }
+    #endif
+
+    static func record(_ window: String) -> LastOpenDocument? {
+        if let known = records[window] { return known }
+        guard let session = UIApplication.shared.openSessions.first(where: { $0.persistentIdentifier == window }) else { return nil }
+        return record(session)
+    }
+
+    static func record(_ session: UISceneSession) -> LastOpenDocument {
+        if let known = records[session.persistentIdentifier] { return known }
+        let new = LastOpenDocument(defaults: .standard, record: SessionRecord(session: session))
+        records[session.persistentIdentifier] = new
+        return new
+    }
+
+    static func remember(_ url: URL, in window: String) {
+        LastOpenDocument.shared.remember(url)
+        record(window)?.remember(url)
+    }
+
+    static func forget(_ url: URL, in window: String) {
+        LastOpenDocument.shared.forget(url)
+        record(window)?.forget(url)
+    }
+
+    static func moved(from old: URL, to new: URL, in window: String) {
+        LastOpenDocument.shared.moved(from: old, to: new)
+        record(window)?.moved(from: old, to: new)
+    }
+
+    static func settingChanged() {
+        LastOpenDocument.shared.settingChanged()
+        for session in UIApplication.shared.openSessions { record(session).settingChanged() }
+    }
+
+    /// Windows closed for good.
+    static func discarded(_ sessions: Set<UISceneSession>) {
+        for session in sessions { records.removeValue(forKey: session.persistentIdentifier)?.endAccess() }
+    }
+
+    /// What a window that connects reopens.
+    enum Reopen: Equatable { case own, last, nothing }
+
+    /// `isFirst`: the launch's first window (`LaunchReopenGate`). It takes the
+    /// app's last document only when it has none of its own (a window from
+    /// before windows kept theirs, or a new one after every window was
+    /// closed) and no other window will bring that one back.
+    static func reopen(own: String?, last: String?, others: [String], isFirst: Bool,
+                       openingExplicitFile: Bool, setting: Bool) -> Reopen {
+        guard setting, !openingExplicitFile else { return .nothing }
+        if own != nil { return .own }
+        return isFirst && !(last.map(others.contains) ?? false) ? .last : .nothing
+    }
+
+    /// The documents the other windows have.
+    static func others(than session: UISceneSession) -> [String] {
+        UIApplication.shared.openSessions.filter { $0 != session }.compactMap { record($0).storedPath }
+    }
 }
 
 /// The launch's one chance to reopen the last document, taken by the first
