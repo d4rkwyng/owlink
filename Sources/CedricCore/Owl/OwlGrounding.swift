@@ -115,6 +115,16 @@ public enum OwlGrounding {
     private static let codeLike = try! NSRegularExpression(pattern: #"[=(){}\[\];<>+*/\\$&^~@|]|->|::|[A-Za-z_]\.[A-Za-z_]"#)
     private static let fence = try! NSRegularExpression(pattern: #"^[ \t]*(?:```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*(?:```|~~~)[^\n]*$|\z)"#,
                                                          options: [.anchorsMatchLines])
+    /// The quoted spans (with their marks) and code blocks of `answer`, in order, none inside another.
+    static func quotations(in answer: String) -> [NSRange] {
+        let all = NSRange(location: 0, length: (answer as NSString).length)
+        var out: [NSRange] = []
+        for r in (fence.matches(in: answer, range: all) + quoted.matches(in: answer, range: all)).map(\.range)
+            .sorted(by: { ($0.location, $1.length) < ($1.location, $0.length) })
+        where r.location >= (out.last.map(NSMaxRange) ?? 0) { out.append(r) }
+        return out
+    }
+
     // 1,234  3.5  1234567  (two digits or more, or with a separator).
     private static let number = try! NSRegularExpression(pattern: #"(?<![\w.,])\d(?:[\d,]*\d)?(?:\.\d+)?(?![\w])"#)
     private static let name = try! NSRegularExpression(pattern: #"\p{Lu}[\p{L}\p{M}'’-]*\p{L}"#)

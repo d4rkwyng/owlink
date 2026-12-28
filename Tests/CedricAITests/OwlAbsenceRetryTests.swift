@@ -71,6 +71,17 @@ import CedricCore
         }
     }
 
+    /// FIX (astra-217): a line only the question named counted as shown, so the search that found it was thrown away.
+    @Test func aLineOnlyTheQuestionNamesWasNotShown() async throws {
+        let engine = Scripted(first: "The document doesn't mention copper tape.")
+        let q = "Is copper tape mentioned on line 33?"
+        let r = try await OwlChatRunner.run(Self.request(q), engine: engine) { _ in }
+        #expect(engine.turns.count == 2, "the line was found and sent")
+        #expect(engine.turns.last?.last.map { "\($0)".contains("Copper tape helped.") } == true)
+        #expect(r.answer.contains("line 33 says copper tape helped"))
+        #expect(!r.answer.contains(OwlCitations.flag))
+    }
+
     @Test func searchTermsAreTheQuestionsOwnWords() {
         #expect(OwlAbsence.searchTerms(question: "Do these notes mention copper tape anywhere?") == ["copper", "tape"])
         #expect(OwlAbsence.searchTerms(question: "Does it say \"Rome\" anywhere?") == ["Rome"])

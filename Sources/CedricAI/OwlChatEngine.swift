@@ -568,9 +568,10 @@ public struct OwlChatRequest: Sendable {
     /// the digest showed or the offline checks and scan name, and any the
     /// question or the conversation sent with it names (a follow-up about
     /// "line 210" from an earlier answer). nil (no filter) for an edit
-    /// (its proposal is checked on its own).
+    /// (its proposal is checked on its own). `named: false` leaves out the lines only the question names: the
+    /// model may cite those, but it was not sent their text.
     public func citableLines(linesRead: IndexSet = IndexSet(), linesShown: IndexSet = IndexSet(), digest: Digest? = nil,
-                             checks: String? = nil) -> IndexSet? {
+                             checks: String? = nil, named: Bool = true) -> IndexSet? {
         guard action?.proposesEdit != true, snapshot.countedLines > 0 else { return nil }
         var s = IndexSet(integersIn: context.firstLine...max(context.firstLine, context.lastLine))
         s.formUnion(linesRead)
@@ -579,7 +580,7 @@ public struct OwlChatRequest: Sendable {
             s.formUnion(digest.lines)
             s.formUnion(OwlCitations.lines(in: digest.text))
         }
-        for text in [checks, scan, question] { if let text { s.formUnion(OwlCitations.lines(in: text)) } }
+        for text in [checks, scan, named ? question : nil] { if let text { s.formUnion(OwlCitations.lines(in: text)) } }
         // An earlier answer's citation flagged as unread stays unverified.
         s.formUnion(OwlPrompts.historyCitations(history))
         if let scanFindings { for f in scanFindings { s.insert(f.line) } }
@@ -796,7 +797,8 @@ public enum OwlChatRunner {
         var retried = false
         if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
-                                              seen: citable() ?? IndexSet()) {
+                                              seen: req.citableLines(linesRead: toolbox.linesRead, linesShown: toolbox.linesShown, digest: digest,
+                                                                     checks: checks, named: false) ?? IndexSet()) {
             answer = again
             retried = true
         }
