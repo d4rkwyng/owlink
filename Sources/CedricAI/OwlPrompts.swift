@@ -321,7 +321,7 @@ public enum OwlPrompts {
     public static func chatHistoryMessages(_ history: [OwlChatEntry],
                                            destination: String = OwlChatDestination.unspecified) -> [OwlChatMessage] {
         retainedHistory(history, destination: destination).map {
-            let text = sentText($0)
+            let text = sentText($0) + proposedText($0)
             return $0.role == .user ? .user(text) : .assistant(text)
         }
     }
@@ -342,6 +342,20 @@ public enum OwlPrompts {
     }
 
     private static func sentText(_ entry: OwlChatEntry) -> String { String(entry.text.prefix(1200)) }
+
+    /// The changes an earlier answer proposed. They are on its cards, not in its words, and without them "What did you
+    /// change?" was answered with "nothing" (cedric-use-12). Two at most, each text cut to 400 characters.
+    static func proposedText(_ entry: OwlChatEntry) -> String {
+        guard entry.role == .owl, !entry.proposals.isEmpty else { return "" }
+        func cut(_ t: String) -> String { t.count > 400 ? String(t.prefix(400)) + "…" : t }
+        var out = "\n\n(I proposed this as a change to the document. The user may have applied it since."
+            + " To undo a change that was applied, the user chooses Undo.)"
+        for p in entry.proposals.prefix(2) {
+            let place = p.firstLine == p.lastLine ? "Line \(p.firstLine)" : "Lines \(p.firstLine)-\(p.lastLine)"
+            out += "\n" + dataBlock("\(place), the old text", cut(p.original)) + "\n" + dataBlock("My new text", cut(p.replacement))
+        }
+        return out
+    }
 
     /// The lines the conversation sent with a request names, which an
     /// answer may cite too: any a question names, and any an earlier answer

@@ -694,6 +694,11 @@ public enum OwlChatRunner {
     public static func run(_ req: OwlChatRequest, engine: any OwlChatEngine, model: String = "",
                            absenceBudget: TimeInterval = OwlTools.searchTimeLimit,
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
+        if let undo = req.undoOfLastChange() {
+            onEvent(.text(undo.answer))
+            for p in undo.proposals { onEvent(.proposal(p)) }
+            return OwlChatOutcome(answer: undo.answer, proposals: undo.proposals, toolCalls: 0, rounds: 0, coverageNote: nil, absenceRetried: false)
+        }
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
                                  inlineSelection: req.inlineSelection,

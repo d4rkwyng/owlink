@@ -111,3 +111,54 @@ extension OwlChatRequest {
         return Self.answerNamed.firstMatch(in: question, range: all) != nil && Self.rework.firstMatch(in: question, range: all) != nil
     }
 }
+
+/// "Undo that change." after a proposed edit: answered here, never by a model, which can only guess at the old text
+/// (cedric-use-12). The user gets a card that puts it back.
+extension OwlChatRequest {
+    private static let undoAsked = try! NSRegularExpression(
+        pattern: #"^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:please\s+)?(?:undo|revert)(?:\s+(?:that|this|it|them|the|your|those|last|latest|edit|edits|change|changes|rewrite|please))*\s*[.!?]*\s*$"#,
+        options: [.caseInsensitive])
+
+    /// nil: not such a question, or the last answer proposed nothing.
+    func undoOfLastChange() -> (answer: String, proposals: [OwlEditProposal])? {
+        guard action == nil, reviewPartHeader == nil, inlineSelection == nil, context.scope == .wholeDocument,
+              let last = history.last(where: { $0.role == .owl }), !last.proposals.isEmpty,
+              Self.undoAsked.firstMatch(in: question, range: NSRange(location: 0, length: (question as NSString).length)) != nil
+        else { return nil }
+        let text = snapshot.text as NSString
+        /// Where `part` is, when it is in the text once.
+        func only(_ part: String) -> NSRange? {
+            guard !part.isEmpty else { return nil }
+            let first = text.range(of: part, options: .literal)
+            guard first.location != NSNotFound else { return nil }
+            let rest = NSRange(location: first.location + 1, length: text.length - first.location - 1)
+            return text.range(of: part, options: .literal, range: rest).location == NSNotFound ? first : nil
+        }
+        var back: [OwlEditProposal] = [], unsure = false
+        for p in last.proposals {
+            // Still as it was, where it was: never applied, whatever else in the text reads like the new text. (New text
+            // that starts with the old one reads the same there, and is looked for below.)
+            if p.range.length > 0, NSMaxRange(p.range) <= text.length, text.substring(with: p.range) == p.original,
+               !text.substring(from: p.range.location).hasPrefix(p.replacement) || p.original.hasPrefix(p.replacement) { continue }
+            guard let r = only(p.replacement) else {
+                // Not there: it wasn't applied, or was undone or edited since. There more than once: which one isn't known.
+                if p.replacement.isEmpty || text.range(of: p.replacement, options: .literal).location != NSNotFound
+                    || text.range(of: p.original, options: .literal).location == NSNotFound { unsure = true }
+                continue
+            }
+            // The old text can hold the new one ("a" for "a b"): then it was never applied.
+            if !p.original.isEmpty, let o = only(p.original), NSIntersectionRange(o, r).length == r.length { continue }
+            // A word or two could be anywhere: only on the line it was proposed for.
+            if (p.replacement as NSString).length < 12, snapshot.lineSpan(r).first != p.firstLine { unsure = true; continue }
+            guard var q = OwlEditProposal.replacing(r, with: p.original, reason: String(localized: "Puts the old text back"), in: snapshot) else {
+                unsure = true
+                continue
+            }
+            q.validate(in: snapshot, script: JSCSyntaxChecker())
+            back.append(q)
+        }
+        if !back.isEmpty { return (String(localized: "This puts the old text back:"), back) }
+        return (unsure ? String(localized: "I can’t tell where that change is in the text now. If you applied it, choose Undo until it is gone.")
+                       : String(localized: "That change isn’t in the document, so there is nothing to undo."), [])
+    }
+}
