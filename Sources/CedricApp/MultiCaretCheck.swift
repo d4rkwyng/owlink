@@ -34,12 +34,8 @@ extension DevChecks {
     static func caretPoint(_ tv: EditorTextView, _ offset: Int) -> NSPoint {
         guard let tlm = tv.textLayoutManager, let r = tv.textRange(for: NSRange(location: offset, length: 0)) else { return .zero }
         tlm.ensureLayout(for: r)
-        var p = NSPoint.zero
-        tlm.enumerateTextSegments(in: r, type: .standard, options: [.rangeNotRequired]) { _, f, _, _ in
-            p = NSPoint(x: f.minX + tv.textContainerOrigin.x, y: f.midY + tv.textContainerOrigin.y)
-            return false
-        }
-        return p
+        guard let f = tlm.caretRect(at: r.location) else { return .zero }
+        return NSPoint(x: f.minX + tv.textContainerOrigin.x, y: f.midY + tv.textContainerOrigin.y)
     }
 
     /// A mouse press at `a` with `mods`, dragged to `b`, released (view
@@ -530,6 +526,24 @@ extension DevChecks {
             sync { two(3, 17) },
             sync {
                 expect(rtl.textView.multiCarets?.count == 2, "two carets in Hebrew words", ranges(rtl.textView).description)
+                // Where the second one is drawn: at the character it is at, found from the glyphs beside it.
+                let v = rtl.textView
+                let glyph = v.convert(v.window!.convertFromScreen(v.firstRect(forCharacterRange: NSRange(location: 17, length: 1), actualRange: nil)), from: nil)
+                let bar = v.insertionPointColor.usingColorSpace(.sRGB)!
+                v.needsDisplay = true
+                v.displayIfNeeded()
+                var hit = 0
+                if let rep = DevHooks.render(v, NSRect(x: glyph.maxX - 3, y: glyph.midY - 4, width: 6, height: 8)) {
+                    for y in 0..<rep.pixelsHigh {
+                        for x in 0..<rep.pixelsWide {
+                            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                            if abs(c.redComponent - bar.redComponent) + abs(c.greenComponent - bar.greenComponent) + abs(c.blueComponent - bar.blueComponent) < 0.15 { hit += 1 }
+                        }
+                    }
+                }
+                expect(hit >= 4, "a caret in a right-to-left line is drawn at its character", "pixels=\(hit) glyph=\(glyph)")
+                let caret = v.convert(v.window!.convertFromScreen(v.firstRect(forCharacterRange: NSRange(location: 17, length: 0), actualRange: nil)), from: nil)
+                expect(abs(caret.minX - glyph.maxX) < 2, "what opens at that caret opens beside it", "caret=\(caret.minX) glyph=\(glyph)")
                 arrow(NSRightArrowFunctionKey, 124, [.shift])
                 arrow(NSRightArrowFunctionKey, 124, [.shift])
             },

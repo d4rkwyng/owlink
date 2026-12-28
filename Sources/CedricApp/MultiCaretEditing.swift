@@ -580,12 +580,9 @@ extension EditorTextView {
         let origin = textContainerOrigin
         insertionPointColor.setFill()
         for c in others where c.isEmpty && c.head >= vpStart && c.head <= vpEnd {
-            guard let loc = tcm.location(vp.location, offsetBy: c.head - vpStart), let tr = NSTextRange(location: loc, end: loc) else { continue }
-            tlm.enumerateTextSegments(in: tr, type: .standard, options: [.rangeNotRequired]) { _, frame, _, _ in
-                let f = NSRect(x: frame.minX + origin.x - 0.5, y: frame.minY + origin.y, width: 2, height: max(frame.height, 10))
-                if f.intersects(clip) { f.fill() }
-                return false
-            }
+            guard let loc = tcm.location(vp.location, offsetBy: c.head - vpStart), let frame = tlm.caretRect(at: loc) else { continue }
+            let f = NSRect(x: frame.minX + origin.x - 0.5, y: frame.minY + origin.y, width: 2, height: max(frame.height, 10))
+            if f.intersects(clip) { f.fill() }
         }
     }
 }
