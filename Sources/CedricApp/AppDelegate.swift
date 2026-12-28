@@ -613,7 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Tabs
 
-    private func newDocument() -> EditorDocument {
+    func newDocument() -> EditorDocument {
         // The lowest free number among the untitled tabs open now (not a
         // counter that only grows: that gave "Untitled 3" with none open).
         let open = tabs.filter { $0.doc.fileURL == nil }.map(\.doc.untitledName)
@@ -659,7 +659,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         PerfTrace.mark("tab_built")
         if show {
-            OpenSignpost.interval("makeKeyAndOrderFront") { window.makeKeyAndOrderFront(nil) }
+            // File › New Window: on its own, or AppKit makes it a tab of the window in front.
+            OpenSignpost.interval("makeKeyAndOrderFront") {
+                if newWindow { orderInAlone(window) } else { window.makeKeyAndOrderFront(nil) }
+            }
             // A check (and a launch that never becomes key) still has this
             // tab current once it is ordered front. The bar was refreshed
             // earlier, while it was not, so its buttons stayed disabled.
@@ -823,14 +826,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// A file read (on the main thread or off it): its tab.
     private func showRead(_ std: URL, _ d: DecodedText, _ mod: DiskStamp?, language: LanguageChoice, certificate: Bool,
-                          prepared: EditorWindowController.PreparedText?) -> EditorWindowController {
+                          prepared: EditorWindowController.PreparedText?, in group: NSWindow? = nil) -> EditorWindowController {
         let doc = EditorDocument(fileURL: std, untitledName: std.lastPathComponent)
         doc.apply(d)
         doc.noteDisk(mod)
         doc.languageChoice = language
         let blank = tabs.count == 1 && tabs[0].doc.fileURL == nil && !tabs[0].doc.isDirty && tabs[0].text.isEmpty ? tabs[0] : nil
         // A binary file: nothing shown until Open Anyway (BinaryFile.swift).
-        let tab = OpenSignpost.interval("makeTab") { makeTab(doc, text: d.looksBinary ? "" : d.text, prepared: d.looksBinary ? nil : prepared) }
+        let tab = OpenSignpost.interval("makeTab") { makeTab(doc, text: d.looksBinary ? "" : d.text, in: group, prepared: d.looksBinary ? nil : prepared) }
         if d.looksBinary { OpenSignpost.interval("holdBinary") { tab.holdBinary(d.text) } }
         blank?.window?.close()
         OpenSignpost.interval("owl activity") { OwlHub.shared.documentOpened(tab) }
@@ -862,6 +865,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let progress = LoadProgress()
         /// The file's size when it was queued (for the notice).
         var size = 0
+        /// The window it was opened from: its tab goes there, whichever is in front when it is ready (astra-427).
+        weak var window: NSWindow?
         /// The notice with the progress bar and Cancel, once the read starts.
         var panel: OpenProgressPanel?
     }
@@ -904,6 +909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func openInBackground(_ std: URL, then: ((EditorWindowController) -> Void)?, failed: (() -> Void)?) {
         let job = BackgroundOpen()
+        job.window = Self.documentKeyWindow
         job.size = (try? std.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         if let then { job.thens.append(then) }
         if let failed { job.failures.append(failed) }
@@ -1018,7 +1024,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 job.thens.forEach { $0(existing) }
                 return
             }
-            let tab = showRead(std, r.decoded, r.stamp, language: r.language, certificate: r.certificate, prepared: r.prepared)
+            let tab = showRead(std, r.decoded, r.stamp, language: r.language, certificate: r.certificate, prepared: r.prepared,
+                               in: job.window.flatMap { $0.isVisible ? $0 : nil })
             if DevEnvironment.checksEnabled { lastBackgroundIndexForChecks = r.prepared?.lineIndex }
             job.thens.forEach { $0(tab) }
         }
@@ -1231,18 +1238,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 // Any tab still in the set: the window was floating, including
                 // one saved while full screen has the level at something else.
                 let floats = group.contains { floatingWindows.contains(ObjectIdentifier($0)) }
-                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: group.first?.frameDescriptor,
+                // The frame of the tab in front: AppKit moves a background tab's
+                // window only when that tab is shown, so the first tab's can be
+                // the default one, or from before the window was moved.
+                let front = group.first { $0.tabGroup?.selectedWindow === $0 } ?? group.first
+                windows.append(SessionWindow(tabs: sessionTabs, selectedTab: selected, frame: front?.frameDescriptor,
                                               floatOnTop: floats ? true : nil))
             }
         }
         // Closed tabs whose text couldn't be written when they closed: on
         // every save until it is (not only at quit).
-        var memoryOnly: [(UUID, String, Int, Int?)] = []
+        var memoryOnly: [(SessionTab, String, Int, Int?)] = []
         keep.formUnion(ClosedTabs.bufferIDsToKeep(closedTabs))
         for c in closedTabs where c.hasBuffer {
             if let text = closedTexts[c.id] {
                 sessionWriteSequence += 1
-                memoryOnly.append((c.id, text, sessionWriteSequence, closedTextRevision[c.id]))
+                memoryOnly.append((c, text, sessionWriteSequence, closedTextRevision[c.id]))
                 needs[c.id] = .written(sessionWriteSequence)
             } else {
                 needs[c.id] = .onDisk
@@ -1271,10 +1282,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     failures.append(error.localizedDescription)
                 }
             }
-            for (id, text, seq, _) in lateClosed {
+            for (tab, text, seq, _) in lateClosed {
                 do {
-                    try store.writeBuffer(id, text: text, open: false, sequence: seq)
-                    ok.insert(id)
+                    try store.writeClosedBuffer(tab, text: text, sequence: seq)
+                    ok.insert(tab.id)
                 } catch {
                     FileHandle.standardError.write(Data("session: closed tab's buffer write failed: \(error)\n".utf8))
                     failures.append(error.localizedDescription)
@@ -1311,8 +1322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return }
             // Only the copy this save wrote: one kept since (reopened,
             // edited, closed again with the write failing) stays.
-            for (id, _, _, revision) in lateClosed where ok.contains(id) && self.closedTextRevision[id] == revision {
-                self.dropClosedText(id)
+            for (tab, _, _, revision) in lateClosed where ok.contains(tab.id) && self.closedTextRevision[tab.id] == revision {
+                self.dropClosedText(tab.id)
             }
             for id in missing where needed[id] == .onDisk {
                 if let d = docs[id] { d.sessionChangeCount = -1; continue }
@@ -1573,7 +1584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// A restored window, ordered in on its own: AppKit's automatic
+    /// A restored window, or a new one (File › New Window), ordered in on its own: AppKit's automatic
     /// tabbing (`.preferred`) otherwise adds it to the window restored
     /// before it, and a session saved with two windows comes back as one.
     private func orderInAlone(_ window: NSWindow, key: Bool = true, behind: NSWindow? = nil) {

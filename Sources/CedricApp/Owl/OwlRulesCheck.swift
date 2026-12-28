@@ -68,6 +68,7 @@ enum OwlRulesCheck {
                 click(fix)
                 check(tab.text == "Todo\n- [ ] milk\n- [ ] eggs\n- [ ] call Mum\n", "Fix it made Markdown checkboxes")
                 check(tab.doc.language == .markdown, "and the tab is now Markdown (\(tab.doc.language))")
+                check(tab.textView.undoManager?.undoActionName == "Cedric’s Fix", "Edit › Undo Cedric’s Fix (\(tab.textView.undoManager?.undoActionName ?? "-"))")
                 OwlCheck.key(window, "z", code: 6, [.command])
                 check(tab.text == typed, "one ⌘Z restores the typed list")
                 check(tab.doc.language == .plain, "and the tab is Plain Text again (\(tab.doc.language))")

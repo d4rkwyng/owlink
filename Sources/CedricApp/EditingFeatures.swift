@@ -327,16 +327,20 @@ extension EditorWindowController {
 
     /// The lines a selection touches, from the line index: one ending
     /// just after a newline doesn't touch the next line.
-    private func showSelectedLines(_ sel: NSRange) {
+    func linesTouched(by sel: NSRange) -> Int {
         let a = lineIndex.line(containing: sel.location), b = lineIndex.line(containing: max(sel.location, NSMaxRange(sel) - 1))
-        showLinesOnly(b - a + 1, selection: true)
+        return b - a + 1
     }
 
-    private func showDocumentLines() {
-        // As TextStats counts: an empty last line (after a final newline) isn't one.
-        showLinesOnly(lineIndex.lineCount - (lineIndex.lineCount > 1 && lineIndex.lineLength(lineIndex.lineCount - 1) == 0 ? 1 : 0),
-                      selection: false)
+    /// The document's lines as TextStats counts them, from the line index: an empty last line (after a final
+    /// newline) isn't one.
+    var countedLines: Int {
+        lineIndex.lineCount - (lineIndex.lineCount > 1 && lineIndex.lineLength(lineIndex.lineCount - 1) == 0 ? 1 : 0)
     }
+
+    private func showSelectedLines(_ sel: NSRange) { showLinesOnly(linesTouched(by: sel), selection: true) }
+
+    private func showDocumentLines() { showLinesOnly(countedLines, selection: false) }
 }
 
 // MARK: - Line operations
@@ -616,7 +620,7 @@ extension EditorWindowController {
         let revision = doc.textRevision
         let token = FindCancelToken()
         bookmarkToken = token
-        FindJob.start(token: token, on: Self.findQueue, work: { try search(token) }, deliver: { [weak self] result in
+        FindJob.start(token: token, on: findQueue, work: { try search(token) }, deliver: { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, self.bookmarkToken === token else { return }
                 self.bookmarkToken = nil

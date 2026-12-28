@@ -100,8 +100,9 @@ extension AppDelegate: NSMenuDelegate {
 
     private func fillRecentMenu(_ menu: NSMenu, urls: [URL]) {
         menu.removeAllItems()
+        let titles = RecentTitles.titles(urls)
         for (i, url) in urls.enumerated() {
-            let it = item(url.lastPathComponent, #selector(openRecentItem(_:)), i < 9 ? "\(i + 1)" : "", [.command, .option],
+            let it = item(titles[i], #selector(openRecentItem(_:)), i < 9 ? "\(i + 1)" : "", [.command, .option],
                           represented: url)
             it.toolTip = url.path
             it.image = RecentMenuLookups.shared.icons[url.path]

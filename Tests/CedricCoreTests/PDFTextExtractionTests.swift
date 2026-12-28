@@ -252,7 +252,15 @@ import Vision
     @Test func blankScanIsNothingRecognised() async throws {
         let url = try write(scannedPDF(pages: [[]]), "blank.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        #expect(await PDFTextExtraction.extractRecognising(url: url) == .nothingRecognised)
+        #expect(await PDFTextExtraction.extractRecognising(url: url) == .nothingRecognised(pagesRead: 1, pageCount: 1))
+    }
+
+    /// The page cap stopped before the last page: "no text" must be able to say so.
+    @Test func noTextOnTheFirstPagesSaysHowManyWereRead() async throws {
+        let url = try write(scannedPDF(pages: [[], [], ["Charlie"]]), "blankstart.pdf")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 2, recogniser: { _ in "" }, progress: { _, _ in })
+        #expect(outcome == .nothingRecognised(pagesRead: 2, pageCount: 3))
     }
 
     private struct VisionBoom: Error {}
@@ -284,7 +292,7 @@ import Vision
             do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
         }, progress: { _, _ in })
         #expect(outcome == .recognitionFailed(page: 2), "real Vision error: \(visionError.value)")
-        #expect(outcome != .nothingRecognised)
+        if case .nothingRecognised = outcome { Issue.record("a failure read as no text") }
         #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
     }
 
@@ -431,7 +439,7 @@ import Vision
         let url = try write(scannedPDF(pages: [[]]), "blank2.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { _ in "" }, progress: { _, _ in })
-        #expect(outcome == .nothingRecognised)
+        #expect(outcome == .nothingRecognised(pagesRead: 1, pageCount: 1))
     }
 
     @Test func textLockedAndUnreadableSkipRecognition() async throws {

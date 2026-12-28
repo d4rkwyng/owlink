@@ -45,12 +45,16 @@ public enum PlistFile {
             throw Failure(message: String(localized: "This isn’t a valid binary property list."))
         }
         guard format == .binary else { throw Failure(message: String(localized: "This isn’t a binary property list.")) }
-        let xml: Data
+        var xml: Data
         do {
             xml = try PropertyListSerialization.data(fromPropertyList: object, format: .xml, options: 0)
         } catch {
             throw Failure(message: String(localized: "This property list has a value XML can’t show."))
         }
+        // A carriage return is only ever inside a string or key here, and
+        // Foundation writes it raw. XML reads a raw one as a line feed, so a
+        // later save was refused as inexact; as a reference it stays one.
+        if xml.contains(13) { xml = Data(String(decoding: xml, as: UTF8.self).utf8.flatMap { $0 == 13 ? Array("&#13;".utf8) : [$0] }) }
         // The XML must read back as the same property list. A date with
         // fractions of a second, for one, comes back cut to the whole second.
         var back = PropertyListSerialization.PropertyListFormat.xml

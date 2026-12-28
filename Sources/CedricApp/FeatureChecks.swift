@@ -309,6 +309,8 @@ extension DevChecks {
                 } else { expect(false, "two windows: Window › Float on Top") }
                 let before = app.tabs.count
                 key("n", [.command])
+                // On macOS 14 the preview's web view takes a shortcut first and hands it back a moment later.
+                wait { app.tabs.count > before }
                 let added = app.tabs.count == before + 1 ? app.tabs.last : nil
                 expect(added.map { t in group(older.window).contains { $0 === t.window } } == true,
                        "two windows: ⌘N with the preview key opens the tab in the preview's owner window",
@@ -322,6 +324,7 @@ extension DevChecks {
                 // The preview key (front) again, then ⌘F and typing.
                 pw?.makeKeyAndOrderFront(nil)
                 key("f", [.command])
+                wait { (older.window?.firstResponder as? NSText)?.delegate === older.findBar.findField }
                 type("find")
                 expect(!older.findBar.isHidden && older.findBar.findField.stringValue == "find",
                        "two windows: ⌘F with the preview key types into the editor's find field",

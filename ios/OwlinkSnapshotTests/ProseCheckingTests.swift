@@ -45,7 +45,14 @@ final class ProseCheckingTests: XCTestCase {
         return editor
     }
 
-    private func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    private func settle() {
+        // A slow pass of the run loop can outlast the time given before the main queue runs: wait for that turn too.
+        var turned = false
+        DispatchQueue.main.async { turned = true }
+        let limit = Date().addingTimeInterval(10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        while !turned, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
 
     private func assertGrammar(_ editor: EditorViewController, _ expectedOn: Bool, file: StaticString = #filePath, line: UInt = #line) {
         if #available(iOS 27.0, *) {

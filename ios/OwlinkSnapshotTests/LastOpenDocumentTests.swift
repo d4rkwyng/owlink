@@ -53,6 +53,59 @@ final class LastOpenDocumentTests: XCTestCase {
         XCTAssertFalse(RecoveryOffer.reopenInFlight, "the reopen still ended")
     }
 
+    // MARK: Viewers
+
+    /// astra-226: a PDF that was open was not reopened: only the editor kept the record.
+    func testAPDFIsReopenedUntilItsViewerIsLeft() throws {
+        let url = try tempFile("x").deletingLastPathComponent().appendingPathComponent("paper.pdf")
+        let page = CGRect(x: 0, y: 0, width: 200, height: 200)
+        try UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }.write(to: url)
+        let record = LastOpenDocument.shared
+        let before = record.storedPath
+        let wait = FileViewerController.reopenedLongEnough
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            FileViewerController.reopenedLongEnough = wait
+            RecoveryOffer.reopenCancelled()
+            record.forget()
+            if let before { record.remember(URL(fileURLWithPath: before)) }
+        }
+        func spin(_ seconds: TimeInterval = 15, until done: () -> Bool) {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        func viewer(from browser: DocumentBrowserViewController) throws -> FileViewerController {
+            spin { browser.presentedViewController != nil }
+            let nav = try XCTUnwrap(browser.presentedViewController as? UINavigationController)
+            return try XCTUnwrap(nav.viewControllers.first as? FileViewerController)
+        }
+        RecoveryOffer.skipLaunchOffer()
+        record.forget()
+        let first = DocumentBrowserViewController()
+        window.rootViewController = first
+        window.makeKeyAndVisible()
+        first.presentDocument(at: url)
+        let opened = try viewer(from: first)
+        XCTAssertEqual(record.resolve()?.lastPathComponent, "paper.pdf", "the next launch reopens it")
+        opened.close()
+        XCTAssertNil(record.storedPath, "closed: nothing to reopen")
+
+        // Reopened at launch: off the record at first (a file that crashes the viewer), then on it.
+        FileViewerController.reopenedLongEnough = 1.5
+        record.remember(url)
+        let second = DocumentBrowserViewController()
+        window.rootViewController = second
+        second.reopenLastDocument(at: url)
+        let reopened = try viewer(from: second)
+        XCTAssertNil(record.storedPath, "not until it has been up for a moment")
+        spin { record.storedPath != nil }
+        XCTAssertEqual(record.resolve()?.lastPathComponent, "paper.pdf")
+        reopened.close()
+        XCTAssertNil(record.storedPath)
+    }
+
     // MARK: Setting
 
     func testUnsetSettingReopensAndExplicitValuesWin() {
@@ -110,6 +163,46 @@ final class LastOpenDocumentTests: XCTestCase {
                        url.standardizedFileURL.resolvingSymlinksInPath().path)
         XCTAssertEqual(try String(contentsOf: resolved, encoding: .utf8), "# Draft")
         XCTAssertNotNil(store.storedPath, "resolving keeps the record")
+    }
+
+    /// astra-525: the last file's path and bookmark were kept in the settings, which backups hold,
+    /// with "Reopen files from last session" off.
+    func testNothingIsKeptWithTheSettingOff() throws {
+        let d = defaults()
+        let store = LastOpenDocument(defaults: d)
+        func nothingKept(_ what: String) {
+            XCTAssertNil(d.object(forKey: LastOpenDocument.pathKey), what)
+            XCTAssertNil(d.object(forKey: LastOpenDocument.bookmarkKey), what)
+        }
+        let url = try tempFile("private")
+        store.remember(url)
+        XCTAssertNotNil(store.storedPath, "on by default")
+        AppSettings.setReopenFilesFromLastSession(false, in: d)
+        store.settingChanged()
+        nothingKept("turning it off deletes the record")
+        store.remember(try tempFile("another"))
+        nothingKept("opening a file with it off")
+        store.moved(from: url, to: try tempFile("moved"))
+        nothingKept("a file moved with it off")
+        // A record an earlier version left is deleted at the next launch.
+        d.set("/old/file.txt", forKey: LastOpenDocument.pathKey)
+        LastOpenDocument(defaults: d).settingChanged()
+        nothingKept("left by an earlier version")
+    }
+
+    /// Turned on again while a document is open: that one comes back at the next launch. A closed one doesn't.
+    func testTurningTheSettingOnRemembersTheOpenDocument() throws {
+        let d = defaults()
+        AppSettings.setReopenFilesFromLastSession(false, in: d)
+        let store = LastOpenDocument(defaults: d)
+        let url = try tempFile("open")
+        store.remember(url)
+        AppSettings.setReopenFilesFromLastSession(true, in: d)
+        store.settingChanged()
+        XCTAssertEqual(store.resolve()?.lastPathComponent, url.lastPathComponent)
+        store.forget(url)
+        store.settingChanged()
+        XCTAssertNil(store.storedPath)
     }
 
     func testDeletedFileResolvesToNilAndIsForgotten() throws {

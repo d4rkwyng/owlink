@@ -15,8 +15,10 @@ trap 'rm -rf "$W"' EXIT
 # The app target's file imports CedricCore; here its two files are compiled in.
 sed '/^import CedricCore$/d' Sources/CedricApp/ChunkedContentStorage.swift \
     | sed 's/^final class ChunkedContentStorage/class ChunkedContentStorage/' > "$W/ChunkedContentStorage.swift"
+# LineIndex uses OneBased, whose file needs much more of CedricCore: only that enum.
+sed -n '/^public enum OneBased {$/,/^}$/p' Sources/CedricCore/DocumentKind.swift > "$W/OneBased.swift"
 # With several files, top-level code must be in main.swift.
 cp Scripts/chunks-check.swift "$W/main.swift"
 xcrun swiftc -O -o "$W/chunks-check" "$W/main.swift" "$W/ChunkedContentStorage.swift" \
-    Sources/CedricCore/LargeDocument.swift Sources/CedricCore/LineIndex.swift
+    Sources/CedricCore/LargeDocument.swift Sources/CedricCore/LineIndex.swift "$W/OneBased.swift"
 "$W/chunks-check" "$@"

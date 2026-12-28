@@ -840,16 +840,29 @@ public struct FoldState: Equatable, Sendable {
     public private(set) var hidden: [NSRange] = []
 
     public init(_ folds: [NSRange] = []) {
-        for f in folds { add(f) }
+        add(contentsOf: folds)
     }
 
     public var isEmpty: Bool { folds.isEmpty }
 
     public mutating func add(_ r: NSRange) {
-        guard r.length > 0, !folds.contains(r) else { return }
-        folds.append(r)
+        add(contentsOf: [r])
+    }
+
+    /// Returns the earliest newly folded offset, or nil if nothing changed.
+    @discardableResult
+    public mutating func add(contentsOf ranges: [NSRange]) -> Int? {
+        guard !ranges.isEmpty else { return nil }
+        var seen = Set(folds)
+        var first: Int?
+        for r in ranges where r.length > 0 && seen.insert(r).inserted {
+            folds.append(r)
+            first = min(first ?? r.location, r.location)
+        }
+        guard let first else { return nil }
         folds.sort { $0.location != $1.location ? $0.location < $1.location : $0.length > $1.length }
         rebuild()
+        return first
     }
 
     public mutating func remove(_ r: NSRange) {

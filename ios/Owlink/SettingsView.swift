@@ -213,7 +213,10 @@ struct SettingsView: View {
                 Section {
                     Toggle(String(localized: "Reopen files from last session"), isOn: Binding(
                         get: { reopenFilesFromLastSession },
-                        set: { reopenFilesFromLastSession = AppSettings.setReopenFilesFromLastSession($0, in: AppSettings.defaults) }))
+                        set: {
+                            reopenFilesFromLastSession = AppSettings.setReopenFilesFromLastSession($0, in: AppSettings.defaults)
+                            LastOpenDocument.shared.settingChanged()
+                        }))
                         .accessibilityIdentifier("settings.reopenFilesFromLastSession")
                 } footer: {
                     Text(String(localized: "On: the document you had open opens again when Owlink starts, if the file is still there; if it’s gone, Owlink shows the document browser. Off: Owlink starts at the document browser. Unsaved text after a crash is offered either way."))

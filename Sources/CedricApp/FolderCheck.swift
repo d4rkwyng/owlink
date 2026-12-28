@@ -16,6 +16,30 @@ import CedricCore
 /// Finder (off when untitled; the file's folder, the file selected).
 @MainActor
 extension DevChecks {
+    /// astra-194: a linked folder dragged in the sidebar: a tab opened through the link follows it, there and back.
+    private static func movedLinkSteps(_ app: AppDelegate) -> [Step] {
+        let top = dir.appendingPathComponent("movedlink", isDirectory: true)
+        let link = top.appendingPathComponent("link"), to = top.appendingPathComponent("into/link")
+        var tab: EditorWindowController?
+        return [
+            sync {
+                _ = write("linktarget/note.md", "through a link\n")
+                _ = write("movedlink/into/other.txt", "x\n")
+                try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent("linktarget"))
+                app.openFolder(top)
+                tab = app.open(link.appendingPathComponent("note.md"))
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/link/note.md") == true, "a file opens through a linked folder", tab?.doc.fileURL?.path ?? "-")
+                // As a drop plans it: the link itself isn't a folder.
+                FolderSidebar.shared?.performMoves([FolderMove.Step(source: link, destination: to, isDirectory: false)], name: "Move", reveal: false)
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/into/link/note.md") == true, "the linked folder moved: its open tab follows",
+                       tab?.doc.fileURL?.path ?? "-")
+                FolderSidebar.shared?.performMoves([FolderMove.Step(source: to, destination: link, isDirectory: false)], name: "Move", reveal: false)
+                expect(tab?.doc.fileURL?.path.hasSuffix("movedlink/link/note.md") == true, "…and back", tab?.doc.fileURL?.path ?? "-")
+                tab?.window?.close()
+            },
+        ]
+    }
+
     static func folderCheck(_ app: AppDelegate) {
         let proj = dir.appendingPathComponent("proj", isDirectory: true)
         _ = write("proj/src/a.swift", "let a = 1\n")
@@ -274,6 +298,28 @@ extension DevChecks {
                 let up = node("src/up")
                 expect(up?.children?.isEmpty == true && up?.loadError != nil, "a link to a folder above it isn't expanded into (loop guard)",
                        "\(up?.children?.count ?? -1) \(up?.loadError ?? "-")")
+                // A link to a folder outside: the watcher says nothing about it (astra-185).
+                _ = write("linked/one.txt", "1\n")
+                try? fm.createSymbolicLink(atPath: proj.appendingPathComponent("zlink").path, withDestinationPath: dir.appendingPathComponent("linked").path)
+            },
+            until("the link to an outside folder is listed") { node("zlink") != nil },
+            sync { sidebar.outline.expandItem(node("zlink")) },
+            until("and expanded") { node("zlink/one.txt") != nil },
+            sync {
+                _ = write("linked/two.txt", "2\n")
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            },
+            until("a new file in it shows when the app comes to the front") { node("zlink/two.txt") != nil },
+            sync {
+                expect(sidebar.outline.isItemExpanded(node("zlink")), "the linked folder stays open")
+                sidebar.outline.collapseItem(node("zlink"))
+                try? fm.removeItem(at: dir.appendingPathComponent("linked/one.txt"))
+                sidebar.outline.expandItem(node("zlink"))
+            },
+            until("a deleted file is gone when the row is opened again") { node("zlink")?.isLoaded == true && node("zlink/one.txt") == nil },
+            sync { try? fm.removeItem(at: proj.appendingPathComponent("zlink")) },
+            until("the link's row goes with it") { node("zlink") == nil },
+            sync {
                 // Preview and Find in Files with the sidebar: Folder | editor | preview | Find in Files.
                 clickRow(row("docs/readme.md"), "readme.md")
             },
@@ -713,6 +759,7 @@ extension DevChecks {
         steps += steps9
         steps += folderSwitchSteps(app)
         steps += openFolderSelectSteps(app)
+        steps += movedLinkSteps(app)
         run(steps)
     }
 

@@ -166,5 +166,57 @@ final class OverlappingSavesTests: XCTestCase {
         spin { closed }
         try? FileManager.default.removeItem(at: dir)
     }
+
+    /// A Save tapped while an autosave is writing, and another program changed the file: the autosave is
+    /// refused, and the Save must be reported as not saved and bring the chooser forward. It was taken for one
+    /// of UIKit's autosaves, so it said "saved" with the text only in the window.
+    func testASaveTappedDuringARefusedAutosaveIsNotReportedAsSaved() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("orig\n".utf8).write(to: url)
+        let doc = TextDocument(fileURL: url)
+        doc.saveAutomatically = { true }
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        doc.currentText = { "mine\n" }
+        let entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        let released = ExpiredFlag()
+        defer { gate.signal(); gate.signal() }
+        // Runs before the look at the disk (testBeforeWrite comes after it); false: the write goes on.
+        doc.testFailWrite = { n in
+            if n == 1 {
+                entered.signal()
+                if gate.wait(timeout: .now() + 10) == .timedOut { released.set() }
+            }
+            return false
+        }
+        var choosers = 0
+        doc.onSaveHeldForConflict = { choosers += 1 }
+        doc.text = "mine\n"
+        doc.updateChangeCount(.done)
+        var auto: Bool?
+        doc.autosave { auto = $0 }
+        var reached = false
+        spin { reached = entered.wait(timeout: .now()) == .success; return reached }
+        guard reached else { XCTFail("the autosave never reached the writer"); return }
+        // Another program writes, without coordination, while the autosave is held; then Save is tapped.
+        try Data("theirs, and longer\n".utf8).write(to: url)
+        var tapped: Bool?
+        doc.saveByHand { tapped = $0 }
+        gate.signal()
+        spin { auto != nil && tapped != nil }
+        spin(until: { choosers > 0 }, seconds: 2)
+        XCTAssertFalse(released.isSet, "the writer was released in time")
+        XCTAssertTrue(doc.externalChangePending, "the other version waits for a choice")
+        XCTAssertEqual(try Data(contentsOf: url), Data("theirs, and longer\n".utf8), "nothing was written over it")
+        XCTAssertEqual(tapped, false, "the Save says it did not save")
+        XCTAssertEqual(choosers, 1, "and brings Keep Mine / Use Theirs forward")
+        doc.closeWithoutSaving = true
+        var closed = false
+        doc.close { _ in closed = true }
+        spin { closed }
+        try? FileManager.default.removeItem(at: url)
+    }
 }
 #endif

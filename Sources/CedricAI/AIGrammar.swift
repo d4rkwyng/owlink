@@ -63,14 +63,22 @@ public enum AIGrammar {
         guard let list = issueList(trimmed) else { return [] }
         var out: [GrammarResult] = []
         var used: [NSRange] = []
-        let byFind = Dictionary(grouping: list) { $0["find"]?.string ?? "" }
+        // What each phrase should become, from every report that could be used. Only the correction
+        // counts: reports that differ in "why" agree.
+        var wanted: [String: [String]] = [:]
+        for item in list {
+            guard let find = item["find"]?.string, let rep = item["replacement"]?.string, verify(find: find, replacement: rep) else { continue }
+            wanted[find, default: []].append(rep)
+        }
         for item in list where out.count < maxIssues {
             guard let find = item["find"]?.string, let rep = item["replacement"]?.string else { continue }
             let why = item["why"]?.string ?? ""
             guard verify(find: find, replacement: rep) else { continue }
             // Count all whole-word matches before excluding earlier edits.
-            // Identical reports can cover every occurrence without guessing.
-            let reports = byFind[find] ?? []
+            // Reports that agree can cover every occurrence without guessing; two different
+            // corrections of one phrase are a guess, even where it occurs once.
+            let reports = wanted[find] ?? []
+            guard reports.allSatisfy({ $0 == rep }) else { continue }
             var search = NSRange(location: 0, length: text.length)
             var matches: [NSRange] = []
             while search.length > 0, matches.count <= reports.count {
@@ -81,7 +89,7 @@ public enum AIGrammar {
                 search = NSRange(location: next, length: text.length - next)
             }
             if matches.count > 1 {
-                guard matches.count == reports.count, reports.allSatisfy({ $0 == item }) else { continue }
+                guard matches.count == reports.count else { continue }
             }
             guard let r = matches.first(where: { match in
                 !used.contains { NSIntersectionRange($0, match).length > 0 }

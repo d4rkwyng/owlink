@@ -104,6 +104,20 @@ final class HintStillAppliesTests: XCTestCase {
         XCTAssertEqual(editor.textView.selectedRange, NSRange(location: 3, length: 0), "the caret stays")
     }
 
+    /// Undo named the whole hint: "Undo “the the”? A word typed twice. Fix it?".
+    func testAFixHasAShortUndoName() {
+        let editor = editor("Fix the the bug.\n", fileName: "note.md")
+        spin(1)
+        let entry = OwlCoordinator.Shown(hint: OwlHint(id: RulesHintProvider.duplicateWordID, kind: .tip, title: "“the the”? A word typed twice. Fix it?",
+                                                       range: NSRange(location: 4, length: 7), replacement: "the", source: "rules"),
+                                         documentID: UUID(), date: Date(), documentRange: NSRange(location: 4, length: 7),
+                                         expected: "the the")
+        editor.owl.showAgain(entry, text: editor.textView.textStorage.string as NSString, generation: editor.generation)
+        editor.applyFix()
+        XCTAssertEqual(editor.textView.text, "Fix the bug.\n")
+        XCTAssertEqual(editor.textView.undoManager?.undoActionName, "Cedric’s Fix")
+    }
+
     /// FIX (astra-728).
     func testTheOwlWaitsWhileAWordIsBeingComposed() {
         let owl = EditorOwl()

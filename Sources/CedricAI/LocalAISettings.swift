@@ -44,7 +44,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public private(set) var onlineURL: URL?
     /// Custom's sign-in is stored but couldn't be read (the Keychain is locked): saving these settings keeps it.
     private var loginUnread = false
-    /// The model id as `/v1/models` lists it; nil = auto-pick a small Qwen.
+    /// The model id as `/v1/models` lists it; nil = `ModelPicker.pick`: the loaded one, else a small Qwen.
     public var model: String?
     /// Minimum seconds between two requests for the same document.
     public var minInterval: TimeInterval

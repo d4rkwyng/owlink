@@ -110,6 +110,34 @@ final class AskCedricApplyQuoteTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "{\"limit\": 20}\n")
     }
 
+    /// Cedric's edit over several lines, right after typing: one Undo takes back his edit and nothing
+    /// that was typed, and Redo brings it back.
+    func testOneUndoTakesBackCedricsEditAndKeepsWhatWasTyped() throws {
+        let editor = editor("one\ntwo\nthree\n")
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        for c in "my " { editor.textView.insertText(String(c)) }
+        let typed = "my one\ntwo\nthree\n"
+        XCTAssertEqual(editor.textView.text, typed)
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        let original = "one\ntwo\n"
+        let proposal = OwlEditProposal(range: (typed as NSString).range(of: original), original: original,
+                                       replacement: "1\n2\n2b\n", reason: "test", firstLine: 1, lastLine: 2,
+                                       generation: editor.generation, anchor: .text)
+        XCTAssertEqual(model.apply(proposal), .applied)
+        let applied = "my 1\n2\n2b\nthree\n"
+        XCTAssertEqual(editor.textView.text, applied)
+        let undo = try XCTUnwrap(editor.textView.undoManager)
+        XCTAssertEqual(undo.undoActionName, String(localized: "Cedric’s Edit"))
+        undo.undo()
+        XCTAssertEqual(editor.textView.text, typed)
+        undo.redo()
+        XCTAssertEqual(editor.textView.text, applied)
+        undo.undo()
+        undo.undo()
+        XCTAssertFalse(editor.textView.text.hasPrefix("my "), "the typing is a step of its own")
+    }
+
     func testApplyingOneCurlyQuoteReplacesItAndUndoesInOneStep() {
         check("let s = \u{201C}hello\n", original: "\u{201C}", replacement: "\"", expected: "let s = \"hello\n")
     }

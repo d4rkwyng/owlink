@@ -103,6 +103,22 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         }
     }
 
+    /// astra-36: a shared page is on its own, so its pictures have to be in it.
+    func testASharedPageHoldsItsPictures() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        try picture.write(to: folder.appendingPathComponent("a.png"))
+        let shared = await withCheckedContinuation { continuation in
+            MarkdownExportIOS.renderPage(markdown: "![A](a.png)", title: "Export", folder: folder, embedImages: true) { page, _, _ in
+                continuation.resume(returning: page)
+            }
+        }
+        XCTAssertTrue(shared.contains("data:image/png;base64," + picture.base64EncodedString()))
+        XCTAssertFalse(shared.contains("a.png"))
+    }
+
     private func pagedPDF(_ html: String, folder: URL? = nil) async throws -> (PDFDocument, MarkdownExportIOS.PDFLayout) {
         let result = await withCheckedContinuation { continuation in
             MarkdownExportIOS.makePagedPDF(html: html, folder: folder, openedRoot: nil, vaultRoot: nil) { result in

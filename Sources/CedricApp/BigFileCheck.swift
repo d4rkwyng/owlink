@@ -113,6 +113,8 @@ extension DevChecks {
                 // Revert to Saved: the log on disk has no long line.
                 tab.reloadFromDisk()
             },
+            // Settled on the next turn of the main queue, which a slow layout can put after this step's timer.
+            until("chunks go off after Revert to Saved") { tab.textView.contentStorage?.chunkLimit == nil },
             sync {
                 expect(tab.largeReason == .size && tab.textView.contentStorage?.chunkLimit == nil,
                        "Revert to Saved: still large (size), chunks off again", String(describing: tab.textView.contentStorage?.chunkLimit))

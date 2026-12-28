@@ -30,9 +30,21 @@ public enum Todos {
         tag.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { m, _, stop in
             guard let m else { return }
             let r = m.range(at: 1)
-            // Line number: count newlines since the last match.
+            // lineNo counts "\n" only (Go to Line uses LineIndex). lineStart also
+            // steps past CR, U+2028, U+2029 and NEL, the breaks lineRange uses.
+            // CRLF is one break: the start is the position after the LF.
             while scanned < r.location {
-                if ns.character(at: scanned) == 10 { lineNo += 1; lineStart = scanned + 1 }
+                let u = ns.character(at: scanned)
+                if u == 10 {
+                    lineNo += 1
+                    lineStart = scanned + 1
+                } else if u == 13 {
+                    if scanned + 1 >= ns.length || ns.character(at: scanned + 1) != 10 {
+                        lineStart = scanned + 1
+                    }
+                } else if u == 0x2028 || u == 0x2029 || u == 0x0085 {
+                    lineStart = scanned + 1
+                }
                 scanned += 1
             }
             if let mask {

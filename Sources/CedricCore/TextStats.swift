@@ -34,6 +34,11 @@ public enum TextStats {
     ///   don't put spaces between words; this is how word processors count
     ///   them). Hangul is written with spaces and counts like Latin.
     /// - Emoji and symbols are never words (they still count as characters).
+    ///   A keycap is an ASCII digit 0-9, an optional U+FE0F, and U+20E3,
+    ///   all inside the range. That digit is an emoji: it never counts as
+    ///   a word, and it ends a word. A digit followed by U+FE0F but no
+    ///   U+20E3 still counts. "#" and "*" keycaps are punctuation plus
+    ///   marks, so they already count nothing.
     /// - Markdown: markers are punctuation (`#`, `*`, `>`, `-`, `|`, the
     ///   brackets and backticks), so they never count, nor does a "___"
     ///   rule. Everything typed as text counts as written, link targets,
@@ -78,7 +83,13 @@ public enum TextStats {
                         let digitOrLetter = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
                         if digitOrLetter || c == 95 {
                             if !inWord { inWord = true; counted = false }
-                            if digitOrLetter && !counted { counted = true; words += 1 }
+                            if c >= 48 && c <= 57,
+                               isKeycapDigit(p, at: k, filled: n, pos: pos, end: end, text: text) {
+                                inWord = false   // a keycap digit is an emoji: it ends the word
+                            } else if digitOrLetter && !counted {
+                                counted = true
+                                words += 1
+                            }
                         } else {
                             inWord = false
                         }
@@ -117,6 +128,25 @@ public enum TextStats {
         if pendingLead != 0 { chars += 1 }
         let lines = len == 0 ? 1 : newlines + (lastWasNewline ? 0 : 1)
         return TextCounts(words: words, lines: lines, characters: chars)
+    }
+
+    /// True when U+20E3, or U+FE0F then U+20E3, follows the ASCII digit at
+    /// `k` and still lies before `end`. Only the first `filled` units of
+    /// `units` are live; the rest of the chunk buffer may be stale. A unit
+    /// past that is `text.character(at:)`, and only when its index is below `end`.
+    private static func isKeycapDigit(_ units: UnsafeMutableBufferPointer<unichar>, at k: Int, filled n: Int,
+                                      pos: Int, end: Int, text: NSString) -> Bool {
+        /// The unit at buffer index `i`, or nil when that index is not before `end`.
+        func unit(_ i: Int) -> unichar? {
+            if i < n { return units[i] }
+            let at = pos + i
+            guard at < end else { return nil }
+            return text.character(at: at)
+        }
+        guard let u1 = unit(k + 1) else { return false }
+        if u1 == 0x20E3 { return true }
+        guard u1 == 0xFE0F, let u2 = unit(k + 2) else { return false }
+        return u2 == 0x20E3
     }
 
     enum Kind { case ideograph, letter, mark, other }
@@ -258,5 +288,24 @@ public enum FileWordGoals {
         if let w = words, WordGoal.range.contains(w) { out.append(FileWordGoal(path: path, words: w)) }
         if out.count > max(1, limit) { out.removeFirst(out.count - max(1, limit)) }
         return out
+    }
+}
+
+/// The status bar's counts in a narrow window.
+public enum CountsText {
+    /// `full` ("1,234 words · 56 lines · 7,890 characters"), or as many of
+    /// its parts, from the first, as fit in `room`; "…" when not even one
+    /// does (nothing, when that doesn't fit either). A number is never cut: "1" for "1,234 words" would be wrong.
+    /// nil: `full` has no number, so it can be cut short as text.
+    public static func fitting(_ full: String, room: Double, width: (String) -> Double) -> String? {
+        guard width(full) > room else { return full }
+        guard full.contains(where: \.isNumber) else { return nil }
+        var parts = full.components(separatedBy: " · ")
+        while parts.count > 1 {
+            parts.removeLast()
+            let s = parts.joined(separator: " · ")
+            if width(s) <= room { return s }
+        }
+        return width("…") <= room ? "…" : ""
     }
 }

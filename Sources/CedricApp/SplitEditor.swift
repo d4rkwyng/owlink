@@ -285,7 +285,7 @@ extension EditorWindowController {
 
     /// For the session.
     var sessionSplit: SplitEditorState? {
-        guard let s = splitEditor else { return nil }
+        guard let s = splitEditor else { return closingSplit }
         return SplitEditorState(sideBySide: s.sideBySide, ratio: s.ratio, topLine: topLine(in: s.second),
                                 secondFocused: s.focus.active == .second ? true : nil,
                                 selection: s.second.textView.selectedRange())

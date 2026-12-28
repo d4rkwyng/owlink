@@ -81,6 +81,14 @@ import CedricCore
         #expect(OwlChatRunner.stripLineNumbers("3| a\n4| b") == "a\nb")
         #expect(OwlChatRunner.stripLineNumbers("a| b\nc") == "a| b\nc")
         #expect(OwlChatRunner.stripThinking("<think>hmm</think>\nYes") == "Yes")
+        // A template that opens the block itself sends only the end of it.
+        #expect(OwlChatRunner.stripThinking("hmm\n```\nx\n```\nso\n</think>\nYes") == "Yes")
+        // The tag as text in the answer's code is the answer's (think-fence-01).
+        let code = "```swift\nlet end = \"</think>\"\n```"
+        #expect(OwlChatRunner.stripThinking(code) == code)
+        #expect(OwlChatRunner.stripThinking("Here:\n" + code) == "Here:\n" + code)
+        #expect(OwlChatRunner.stripThinking("It ends at `</think>`, then the answer.") == "It ends at `</think>`, then the answer.")
+        #expect(OwlChatRunner.stripThinking("<think>a ``` b</think>\n" + code) == code)
     }
 }
 

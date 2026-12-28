@@ -119,6 +119,7 @@ extension DevChecks {
                 key("s", [.command])
                 expect(!app.tabs.contains { $0.doc.fileURL?.standardizedFileURL == std } && registered.isEmpty,
                        "held read: typing and ⌘S reach no tab for the file")
+                expect(app.backgroundOpens[std]?.progress.isCancelled == false, "held read: a space typed while the notice is up doesn't press Cancel")
                 expect(app.currentTab == nil || app.currentTab?.doc.fileURL?.standardizedFileURL != std,
                        "held read: no current tab for tools to act on")
             },
@@ -257,12 +258,42 @@ extension DevChecks {
             },
         ]
         steps += steps2
+        // astra-427: the tab goes to the window it was opened from, though another is in front by then.
+        let url5 = dir.appendingPathComponent("bigopen-5.log")
+        let gate5 = DispatchSemaphore(value: 0)
+        var asked = ""
+        var from: EditorWindowController?, elsewhere: EditorWindowController?, arrived5: EditorWindowController?
+        steps += [
+            sync {
+                try? FileManager.default.copyItem(at: url, to: url5)
+                let others = app.tabs.compactMap(\.window)
+                app.newWindow(nil)
+                from = app.tabs.last
+                expect(!others.isEmpty && from?.window?.isVisible == true && !others.contains { from?.window?.tabGroup?.windows.contains($0) == true },
+                       "File › New Window opens a window of its own", "\(from?.window?.tabGroup?.windows.map(\.title) ?? [])")
+                AppDelegate.backgroundReadGateForChecks = gate5
+                asked = AppDelegate.documentKeyWindow?.title ?? "no key window"
+                app.open(url5, background: true) { arrived5 = $0 }
+                app.newWindow(nil)
+                elsewhere = app.tabs.last
+                gate5.signal()
+            },
+            { next in waitForAll(next) },
+            sync {
+                let group = arrived5?.window?.tabGroup
+                expect(group != nil && group === from?.window?.tabGroup && group !== elsewhere?.window?.tabGroup,
+                       "a big file's tab goes to the window it was opened from",
+                       "opened from \(asked), arrived beside \(group?.windows.map(\.title) ?? []), other window \(elsewhere?.window?.tabGroup?.windows.map(\.title) ?? [])")
+                for t in [arrived5, from, elsewhere] { t?.doc.markSaved(); t?.window?.close() }
+            },
+        ]
         // Cancel while a big file reads (OpenProgressPanel): the read is held
         // two chunks in, with the panel up; Cancel; then no tab, no alert,
         // the file as it was, whoever waited on it let go, and the same file
         // opens whole afterwards.
         let url4 = dir.appendingPathComponent("bigopen-4.log")
         let marker3 = marker + "cancel"
+        var bytes4 = Data()
         let held = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var fired = false
@@ -285,6 +316,8 @@ extension DevChecks {
             sync {
                 try? FileManager.default.removeItem(at: url4)
                 try? FileManager.default.copyItem(at: url, to: url4)
+                bytes4 = (try? Data(contentsOf: url4)) ?? Data()
+                expect(!bytes4.isEmpty, "cancel check: the copy has its bytes")
                 alertsBefore = alerts
                 let dismiss = Timer(timeInterval: 0.2, repeats: true) { _ in
                     MainActor.assumeIsolated { if NSApp.modalWindow != nil { alerts += 1; NSApp.abortModal() } }
@@ -334,14 +367,14 @@ extension DevChecks {
                 expect(!FileManager.default.fileExists(atPath: marker3), "…cedric -w on it returns (its marker is deleted)")
                 expect(alerts == alertsBefore, "…with no alert", "\(alerts - alertsBefore)")
                 expect(OpenProgressPanel.lastForChecks?.isVisibleForChecks == false, "…the panel is gone")
-                expect((try? Data(contentsOf: url4)) == originalBytes, "…and the file on disk is untouched")
+                expect((try? Data(contentsOf: url4)) == bytes4, "…and the file on disk is untouched")
                 // Opened again, the same file is whole.
                 app.open(url4, background: true) { arrived4.append($0) }
             },
             waitUntil("the file to open after the cancel") { !arrived4.isEmpty },
             sync {
                 let t = arrived4.first
-                expect(t != nil && t?.text == original && t?.doc.isDirty == false, "after a cancel the same file opens whole and clean")
+                expect(t.map { Data($0.text.utf8) } == bytes4 && t?.doc.isDirty == false, "after a cancel the same file opens whole and clean")
                 t?.doc.markSaved()
             },
         ]

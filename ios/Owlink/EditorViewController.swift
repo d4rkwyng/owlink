@@ -2567,6 +2567,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         owlSprite.pose = count > 0 || bubbleOpen ? .talking : .idle
     }
 
+    static let hintFixActionName = String(localized: "Cedric’s Fix")
+
     func applyFix() {
         guard let shown = owl.visible else { return }
         if let l = RulesHintProvider.guessedLanguage(shown.hint) {
@@ -2604,7 +2606,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             : (caret.location > fix.range.location ? fix.range.location + newLength : caret.location)
         applyFix(TextEdit(range: fix.range, replacement: fix.replacement,
                           selection: NSRange(location: moved, length: caret.location >= end || caret.location <= fix.range.location ? caret.length : 0)),
-                 actionName: shown.hint.title)
+                 actionName: Self.hintFixActionName)
         bubbleOpen = false
         owl.dismissCurrent()
     }
@@ -2989,7 +2991,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             }
             return
         }
-        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html in
+        MarkdownExportIOS.renderRichCopy(markdown: markdown, folder: folder) { [weak self] html, pasted in
             defer { done?() }
             guard let self, current() else { return }
             do {
@@ -2999,7 +3001,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
                 let rtf = try attributed.data(from: NSRange(location: 0, length: attributed.length),
                     documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
                 guard current() else { return }
-                pasteboard.write([UTType.html.identifier: Data(html.utf8),
+                pasteboard.write([UTType.html.identifier: Data(pasted.utf8),
                                   UTType.rtf.identifier: rtf,
                                   UTType.utf8PlainText.identifier: attributed.string])
             } catch {
@@ -3046,7 +3048,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         MarkdownExportIOS.renderPage(
             markdown: textView.text,
             title: MarkdownExport.baseName(displayName: document.displayName),
-            folder: document.fileURL.deletingLastPathComponent()
+            folder: document.fileURL.deletingLastPathComponent(),
+            embedImages: true
         ) { [weak self] html, _, _ in
             self?.shareExport(Data(html.utf8), ext: "html")
         }
@@ -3408,7 +3411,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Go"), style: .default) { [weak self, weak alert] _ in
-            guard let self, let n = Int(alert?.textFields?.first?.text ?? ""), n >= 1 else { return }
+            guard let self, let n = GoToLine.parse(alert?.textFields?.first?.text ?? "")?.line else { return }
             self.revealLine(n)
             // Go to Line puts the caret there. A citation jump does not: it
             // only moves the selection, so a read-only document stays read-only.

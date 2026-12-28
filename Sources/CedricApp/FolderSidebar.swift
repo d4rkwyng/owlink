@@ -1,6 +1,26 @@
 import AppKit
 import CedricCore
 
+/// Check seam (CEDRIC_CHECK=aliasreveal): when set, the Finder reveal of an
+/// alias's target and the dead-alias alert are recorded instead of shown.
+/// Nil in the app.
+@MainActor
+enum FolderAliasSink {
+    static var finderReveal: ((URL) -> Void)?
+    static var deadAlert: ((String) -> Void)?
+    static func revealInFinder(_ url: URL) {
+        if let capture = finderReveal { capture(url); return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+    static func alert(_ message: String) {
+        if let capture = deadAlert { capture(message); return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = message
+        alert.runModal()
+    }
+}
+
 /// The folder sidebar (0.2.0): File › Open Folder… (⇧⌘O) and View › Show
 /// Folder Sidebar (⌃⌘1). One app-wide sidebar, docked at the left of the
 /// selected tab's split and re-docked when another tab becomes key, like
@@ -32,14 +52,14 @@ extension AppDelegate {
 
     /// Whether some tab can hold the folder sidebar: a text tab, or a PDF,
     /// picture or Office tab.
-    var canDockFolder: Bool { (currentTab ?? tabs.last) != nil || viewerTabs.contains { $0.sidebarHost?.split != nil } }
+    var canDockFolder: Bool { (currentTab ?? tabs.last) != nil || viewerTabs.contains { $0.canHoldSidebar } }
 
     /// Shows the sidebar in the tab in front, a viewer tab included, else in
     /// the last text tab, else in the last viewer tab.
     func dockFolder(_ s: FolderSidebar) {
-        if let viewer = currentViewerTab, viewer.sidebarHost?.split != nil { s.show(in: viewer) }
+        if let viewer = currentViewerTab, viewer.canHoldSidebar { s.show(in: viewer) }
         else if let tab = currentTab ?? tabs.last { s.show(in: tab) }
-        else if let viewer = viewerTabs.last(where: { $0.sidebarHost?.split != nil }) { s.show(in: viewer) }
+        else if let viewer = viewerTabs.last(where: { $0.canHoldSidebar }) { s.show(in: viewer) }
     }
 
     /// The file in the selected tab (a text tab or a viewer tab); nil when
@@ -198,7 +218,7 @@ extension AppDelegate {
         if tab == nil, backgroundOpens[std] == nil, let viewer = viewerTab(for: std) {
             let doSwitch: () -> Void = { [weak self] in
                 self?.switchFolder(forOutsideOpenOf: viewer.fileURL) { [weak self] s in
-                    guard let self, let v = self.viewerTab(for: std), v === viewer, v.sidebarHost?.split != nil else { return false }
+                    guard let self, let v = self.viewerTab(for: std), v === viewer, v.canHoldSidebar else { return false }
                     s.show(in: v)
                     return true
                 }
@@ -234,6 +254,40 @@ extension AppDelegate {
 
     func openFromFolder(_ node: FolderNode, asText: Bool = false) {
         guard let s = FolderSidebar.shared else { return }
+        guard node.entry.isAlias else {
+            openFileFromFolder(node.url, asText: asText, sidebar: s)
+            return
+        }
+        followAlias(node.url, sidebar: s) { [weak self] target in self?.openFileFromFolder(target, asText: asText, sidebar: s) }
+    }
+
+    /// Opens what a Finder alias points to: `open` gets a file or package; a folder is selected in `sidebar`'s tree,
+    /// or shown in Finder when it isn't there (or there is no sidebar).
+    func followAlias(_ alias: URL, sidebar: FolderSidebar?, open: @escaping @MainActor (URL) -> Void) {
+        FolderAliasOpen.resolve(alias) { outcome in
+            MainActor.assumeIsolated {
+                guard FolderSidebar.shared === sidebar else { return }
+                switch outcome {
+                case .open(let target):
+                    open(target)
+                case .revealFolder(let target):
+                    if let s = sidebar, s.isShown, let request = FolderAliasOpen.revealRequest(
+                        target: target, root: s.rootURL, filterActive: s.filterResult != nil
+                    ) {
+                        s.revealFolder(request, fallbackTarget: target)
+                    } else {
+                        FolderAliasSink.revealInFinder(target)
+                    }
+                case .dead(let alias):
+                    FolderAliasSink.alert(String(localized: "The original item for the alias “\(alias.lastPathComponent)” can’t be found."))
+                case .noAnswer(let alias):
+                    FolderAliasSink.alert(String(localized: "The disk with the original item for the alias “\(alias.lastPathComponent)” isn’t answering. Try again in a moment."))
+                }
+            }
+        }
+    }
+
+    private func openFileFromFolder(_ url: URL, asText: Bool, sidebar s: FolderSidebar) {
         // Keep the tree beside the file it opened (the tab may not become
         // key when the app isn't active). A big file is read in the
         // background: the same when its tab comes.
@@ -245,10 +299,10 @@ extension AppDelegate {
                 OpenSignpost.interval("beside makeFirstResponder") { _ = tab.window?.makeFirstResponder(s.outline) }
             }
         }
-        let tab = OpenSignpost.interval("openFromFolder open") { open(node.url, asText: asText, background: true, then: beside) }
-        if tab != nil || backgroundOpens[node.url.standardizedFileURL] != nil {
+        let tab = OpenSignpost.interval("openFromFolder open") { open(url, asText: asText, background: true, then: beside) }
+        if tab != nil || backgroundOpens[url.standardizedFileURL] != nil {
             return
-        } else if s.isShown, let viewer = viewerTab(for: node.url) {
+        } else if s.isShown, let viewer = viewerTab(for: url) {
             s.show(in: viewer)
             s.reveal(viewer.fileURL)
             viewer.window?.makeFirstResponder(s.outline)
@@ -457,6 +511,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     /// Selected when the root is first listed (Open Enclosing Folder).
     var folderOpenPath: (() -> String?)?
     var pendingReveal: URL?
+    /// The alias reveal under way: it ends selected or in the Finder, never silently.
+    private var folderReveal: FolderRevealWalk?
     /// Hidden items shown after being created or renamed here.
     private var revealedHiddenURLs = Set<URL>()
 
@@ -473,6 +529,8 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         clipsToBounds = true
         build()
         load(root)
+        NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive(_:)),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -703,6 +761,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
 
     /// Close Folder: hidden and forgotten.
     func close() {
+        cancelFolderReveal()
         hide()
         onListed = nil
         filterGeneration += 1
@@ -752,13 +811,10 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     func load(_ node: FolderNode) {
         guard node.isDirectory else { return }
         if node.isLoading { relistAfterLoad.insert(ObjectIdentifier(node)); return }
-        if node.entry.isSymlink, FolderTree.wouldLoop(node.url, ancestors: node.ancestors.map(\.url)) {
-            // A link back up the tree: shown, never expanded into.
-            node.loadError = String(localized: "Links to a folder above it")
-            apply([], to: node)
-            return
-        }
         node.isLoading = true
+        // A link back up the tree: shown, never expanded into. Looked up off the main thread: a link to a disk that
+        // doesn't answer would hold it.
+        let above = node.entry.isSymlink ? node.ancestors.map(\.url) : []
         let url = node.url, hidden = showHidden, ignore = ignore
         let revealed = Set(revealedHiddenURLs
             .filter { $0.deletingLastPathComponent().standardizedFileURL == url.standardizedFileURL }
@@ -767,7 +823,11 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         DispatchQueue.global(qos: .userInitiated).async {
             var entries: [FolderEntry] = []
             var failure: String?
-            do { entries = try FolderTree.list(url, showHidden: hidden, ignore: ignore, revealed: revealed) } catch { failure = error.localizedDescription }
+            if !above.isEmpty, FolderTree.wouldLoop(url, ancestors: above) {
+                failure = String(localized: "Links to a folder above it")
+            } else {
+                do { entries = try FolderTree.list(url, showHidden: hidden, ignore: ignore, revealed: revealed) } catch { failure = error.localizedDescription }
+            }
             // The rows' Finder icons, drawn here so they are ready when the rows are.
             FolderIcons.shared.warm(entries, in: url)
             let result = MainBox(value: (entries, failure))
@@ -839,6 +899,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             if tail !== node, !tail.isLoaded, !tail.isLoading, head === top || outline.isItemExpanded(head) { load(tail) }
         }
         if folderOpenPath != nil { revealFolderOpenTarget() }
+        folderReveal?.listingArrived()
         if let u = pendingReveal, u.deletingLastPathComponent().standardizedFileURL == node.url.standardizedFileURL,
            let rel = FolderTree.relativePath(of: u, in: rootURL), let found = root.descendant(rel),
            outline.row(forItem: found) >= 0 {
@@ -947,15 +1008,40 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         reveal(node.url)
     }
 
+    /// Reveals an alias's target folder in the tree; if the row cannot be
+    /// selected for any reason, the Finder shows it instead (FolderRevealWalk).
+    func revealFolder(_ request: FolderAliasOpen.RevealRequest, fallbackTarget: URL) {
+        if request.clearsFilter { clearFilter() }
+        cancelFolderReveal()
+        folderOpenPath = nil
+        let walk = FolderRevealWalk(root: root, path: request.path, hooks: .init(
+            expand: { [weak self] node in self?.outline.expandItem(node) },
+            load: { [weak self] node in self?.load(node) },
+            select: { [weak self] node in self?.reveal(node.url) ?? false },
+            fallback: { FolderAliasSink.revealInFinder(fallbackTarget) }))
+        folderReveal = walk
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak walk] in walk?.timeout() }
+        walk.start()
+        if walk.isFinished, folderReveal === walk { folderReveal = nil }
+    }
+
+    func cancelFolderReveal() {
+        folderReveal?.cancel()
+        folderReveal = nil
+    }
+
     /// Selects the row of `url` if its folder is listed and expanded (no
     /// folder is expanded for it).
-    func reveal(_ url: URL?) {
+    @discardableResult
+    func reveal(_ url: URL?) -> Bool {
         guard let url, let rel = FolderTree.relativePath(of: url.standardizedFileURL, in: rootURL), !rel.isEmpty,
-              let n = shownRoot.descendant(rel) else { return }
+              let n = shownRoot.descendant(rel) else { return false }
         let row = outline.row(forItem: n.compactHead)
-        guard row >= 0, outline.selectedRow != row else { return }
+        guard row >= 0 else { return false }
+        guard outline.selectedRow != row else { return true }
         outline.selectRowIndexes([row], byExtendingSelection: false)
         outline.scrollRowToVisible(row)
+        return outline.selectedRow == row
     }
 
     /// The selected row's item (for a folded chain, its last folder: the
@@ -1184,6 +1270,7 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             revealedHiddenURLs.insert(url.standardizedFileURL)
         }
         folderOpenPath = nil
+        cancelFolderReveal()
         quickOpen?.markStale()
         // While filtering, the filter runs again on the new names.
         if filterResult != nil {
@@ -1346,8 +1433,22 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
     }
 
     func outlineViewItemWillExpand(_ notification: Notification) {
-        guard let n = (notification.userInfo?["NSObject"] as? FolderNode)?.compactTail, !n.isLoaded, !n.isLoading else { return }
-        load(n)
+        guard let n = (notification.userInfo?["NSObject"] as? FolderNode)?.compactTail, !n.isLoading else { return }
+        if !n.isLoaded { load(n) } else if !bulkExpanding { relistLinkedFolders(in: n) }
+    }
+
+    /// Lists the folders reached through a link again. The watcher covers only the opened folder, and a watcher on
+    /// every link's target could mean the whole home folder, so this runs when such a row is opened and when the
+    /// app comes to the front.
+    private func relistLinkedFolders(in node: FolderNode) {
+        guard isShown, treeRoot(node) === root else { return }
+        let linked = node.entry.isSymlink || node.ancestors.contains { $0.entry.isSymlink }
+        for n in linked ? node.loadedFolders : node.loadedLinkedFolders { load(n) }
+    }
+
+    @objc private func appBecameActive(_ notification: Notification) {
+        guard root.isLoaded else { return }
+        relistLinkedFolders(in: root)
     }
 
     /// Type-select: the row's name as shown.

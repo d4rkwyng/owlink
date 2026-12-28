@@ -572,6 +572,14 @@ public struct OwlEditProposal: Sendable, Equatable {
         return p
     }
 
+    /// `replacement` holds a token, a key or a [secret-N] placeholder that `original` doesn't have: an edit may keep one
+    /// where it is, never add one, and never put a placeholder in a token's place.
+    public static func addsSecret(_ replacement: String, over original: String, in s: OwlDocumentSnapshot) -> Bool {
+        SecretMask.matches(in: replacement).contains { !original.contains((replacement as NSString).substring(with: $0.range)) }
+            || (SecretMask.containsPlaceholder(replacement) && !SecretMask.containsPlaceholder(original)
+                && !SecretMask.containsPlaceholder(s.text))
+    }
+
     /// The least a fenced block must be of the lines it would replace (by
     /// length, blank space aside) when it is not the same kind of text.
     public static let minimumFenceShare = 0.5
@@ -1032,6 +1040,26 @@ public enum OwlTools {
         return result
     }
 
+    /// A fenced rewrite without the "N| " the app put before each line it showed. They go only when they can't be
+    /// the text's own, as in "1042| Awaiting pickup": no line of `original` starts that way, every line of the
+    /// rewrite that isn't blank does, and the numbers go up from `firstLine`, or from 1 (a model that counted
+    /// anew). Gaps are lines the rewrite left out, and it may be longer than the original.
+    public static func stripShownLineNumbers(_ s: String, firstLine: Int, original: String) -> String {
+        let prefix = /\s*(\d+)\| ?/
+        for line in original.split(whereSeparator: \.isNewline) where line.prefixMatch(of: prefix) != nil { return s }
+        var result = ""
+        var start = s.startIndex
+        var previous: Int?
+        for line in s.split(whereSeparator: \.isNewline) where !line.allSatisfy(\.isWhitespace) {
+            guard let match = line.prefixMatch(of: prefix), let n = Int(match.output.1),
+                  previous.map({ n > $0 }) ?? (n == firstLine || n == 1) else { return s }
+            result += s[start..<line.startIndex]
+            start = match.range.upperBound
+            previous = n
+        }
+        return result + s[start...]
+    }
+
     /// Whether the coverage note applies ("I can see lines 1–40 of 111…").
     /// On by default when the question is non-empty: a missing note reads
     /// as if the whole file had been seen, which is worse than an extra
@@ -1349,8 +1377,7 @@ public enum OwlTools {
             }
             // A span the secret rule flags (or a placeholder for one) stays as it is: the edit may keep it where it is
             // in `find`, never add one where find has none.
-            if SecretMask.matches(in: replace).contains(where: { !find.contains((replace as NSString).substring(with: $0.range)) })
-                || (SecretMask.containsPlaceholder(replace) && !SecretMask.containsPlaceholder(find) && !SecretMask.containsPlaceholder(s.text)) {
+            if OwlEditProposal.addsSecret(replace, over: find, in: s) {
                 return fail("replace holds a token, key or [secret-N] placeholder that find doesn't; leave that text out of the edit")
             }
             // Rewrite Selection must echo the entire selection. Only that exact find gets more room.

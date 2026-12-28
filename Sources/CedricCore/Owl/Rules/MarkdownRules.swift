@@ -571,7 +571,10 @@ enum MarkdownRules {
         let base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
             .replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
         let open = NSRange(location: first.whole.location, length: 4)   // ![](
-        let ok = !base.isEmpty && input.text.substring(with: open) == "![]("
+        // [ ] \ ` $ < in the file name would make "![name](dest)" stop being that image.
+        let unsafe = base.contains("[") || base.contains("]") || base.contains("\\") || base.contains("`")
+            || base.contains("$") || base.contains("<")
+        let ok = !base.isEmpty && !unsafe && input.text.substring(with: open) == "![]("
         return LintFinding(kind: ok ? .fix : .tip, title: String(localized: "An image without alt text. Describe it?"),
                            detail: String(localized: "Screen readers read the alt text out, and it shows when the image doesn’t load.\(RulesHintProvider.andMore(hits.count))"),
                            range: ok ? open : first.whole, replacement: ok ? "![\(base)](" : nil)

@@ -63,6 +63,10 @@ enum AICheck {
             if let down = ev(.leftMouseDown), let up = ev(.leftMouseUp) {
                 NSApp.postEvent(up, atStart: false)
                 w.sendEvent(down)
+                // As OwlCheck.click: on macOS 26 and later the button tracks after sendEvent returns. Without this the
+                // press below came on top of the click, and turned the setting off again.
+                let until = Date().addingTimeInterval(0.06)
+                while let e = NSApp.nextEvent(matching: .any, until: until, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
             }
         }
         if !happened() {
@@ -117,7 +121,7 @@ enum AICheck {
             check(r?.error == nil, "Test Connection reached the server (\(sheet.statusLabel.stringValue))")
             log("models: \(r?.models.map { "\($0.id) [\($0.sizeLabel)]" }.joined(separator: ", ") ?? "-")")
             log("suggested: \(r?.suggested?.id ?? "none")")
-            check(r?.suggested.map { ($0.parametersB ?? 99) <= ModelPicker.maxAutoParametersB } ?? true, "the suggestion is never a big model")
+            check(r?.suggested.map { $0.isLoaded || ($0.parametersB ?? 99) <= ModelPicker.maxAutoParametersB } ?? true, "the suggestion is never a big model the server would have to load")
             if let i = sheet.modelPopup.itemArray.firstIndex(where: { $0.representedObject as? String == model }) {
                 sheet.modelPopup.selectItem(at: i)
                 NSApp.sendAction(sheet.modelPopup.action!, to: sheet.modelPopup.target, from: sheet.modelPopup)

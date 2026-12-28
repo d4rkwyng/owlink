@@ -177,7 +177,9 @@ Terminal window at the file's folder. All three are off for an untitled tab.
 
 - Click a file to open it in a tab, or to go to its tab if it is open
   (Return does the same). Click a folder's triangle, or select it and
-  press → / ←, to expand and collapse it.
+  press → / ←, to expand and collapse it. A Finder alias opens the file it
+  points to; an alias to a folder selects that folder in the tree, or shows
+  it in Finder when it is somewhere else.
 - Rows show Finder's icons. A folder that holds only another folder is
   one row, `src/main/java`; its menu commands (New File, Rename, Move to
   Trash…) act on the last folder of the row, the one whose files are
@@ -251,7 +253,7 @@ Latin-1, Windows-1252 and Mac Roman, and LF/CRLF/CR, detected on open
 makes sense of its accented letters and quotes) and shown in the status bar,
 with menus to convert (applied on save) or reopen with another encoding.
 
-A file that isn't valid UTF-8 (and has no UTF-16 byte order mark) opens
+A file that isn't valid UTF-8 (and isn't UTF-16) opens
 under a slim bar: "This file isn’t valid UTF-8, so Owlink opened it as
 Latin-1 (a guess)." The text is there and editable; the status bar says
 **Latin-1 (guessed)** (or Windows-1252, Mac Roman). **Reopen with
@@ -475,7 +477,8 @@ a new modification date, so backup and build tools see the change.
 Before Replace All writes a file, Owlink copies the original to
 `~/Library/Application Support/Cedric/ReplaceUndo/<id>/`, one folder per
 replace (only your user account can read it), with a `manifest.json`
-that says which copy belongs to which file. These copies stay after you
+that says which copy belongs to which file. The manifest also holds what
+you searched for and what you replaced it with. These copies stay after you
 quit, so you can recover a file by hand from them. Files changed in a
 tab aren't written, so they aren't copied: ⌘Z in the tab undoes them.
 Owlink keeps the copies of the last 5 replaces. Each time you replace
@@ -811,7 +814,7 @@ characters set. Things that depend on columns:
 **Fix Typos…** (Edit › Spelling and Grammar, ⌥⌘;, or **Fix Typos…** in
 the owl's "Fix 3 typos?"): steps through the misspelled words one at a
 time, from the caret to the end and round from the top, in a small panel
-beside each word with the checker's suggestions (the first picked),
+beside each word with the checker's suggestions (the best one picked),
 **Change**, **Change All**, **Skip**, **Ignore All** (this document),
 **Learn Word** and **Done**, and "3 of 12". Return changes, Tab or ⌘→
 skips, Esc is done. Each change is one undo step (Change All too). Only
@@ -1168,7 +1171,10 @@ blocks), both rendered as the preview renders them in a light,
 theme-neutral style whatever the editor's theme. Wikilinks and embeds in
 an export point at their files by a path relative to the document (an
 unresolved wikilink is plain text), and embedded notes are written out in
-place. Edit › Copy as HTML puts
+place. An HTML page saved in another folder than the document, or shared
+from iPhone or iPad, holds its local pictures inside the file (up to 100 MB
+of them), so they show wherever it goes; saved beside the document, it
+keeps their paths. Edit › Copy as HTML puts
 the rendered HTML of the selection (or the whole document) on the
 clipboard as text; Copy as Rich Text puts it there as rich text (RTF and
 HTML) for Mail, Notes or a word processor. With the preview's Allow

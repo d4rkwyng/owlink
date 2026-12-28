@@ -202,6 +202,25 @@ extension DevChecks {
             },
         ]
         steps += steps3
+        // astra-883: both side panels open leave the counts little room.
+        var narrow: EditorWindowController!
+        steps.append(sync {
+            narrow = app.open(write("counts.txt", String(repeating: "word word\n", count: 1200)))
+            sized(narrow)
+            focus(narrow)
+        })
+        steps.append { next in DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { next() } } }
+        let whole = "2,400 words · 1,200 lines · 12,000 characters"
+        for (column, want) in [(CGFloat(700), whole), (450, "2,400 words"), (380, "…"), (365, "")] {
+            steps.append(sync {
+                let bar = narrow.statusBar
+                bar.setInsets(left: bar.bounds.width - column, right: 0)
+                bar.layoutSubtreeIfNeeded()
+                expect(bar.counts.stringValue == whole && bar.counts.drawnText == want, "\(Int(column)) points: the counts in whole parts",
+                       "\(bar.counts.drawnText) in \(bar.counts.bounds.width) of \(bar.counts.stringValue)")
+            })
+            steps.append(snapshot("statuszoom-counts-\(Int(column)).png"))
+        }
         run(steps)
     }
 

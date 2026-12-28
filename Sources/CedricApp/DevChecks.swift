@@ -287,6 +287,7 @@ enum DevChecks {
         case "splittyping": splitTypingCheck(app)
         case "bigselection": bigSelectionCheck(app)
         case "barshortcuts": barShortcutsCheck(app)
+        case "findtabs": findTabsCheck(app)
         case "perfsafe": perfSafeCheck(app)
         case "spell": spellTypesCheck(app)
         case "spellopen": spellOpenCheck(app)
@@ -298,7 +299,7 @@ enum DevChecks {
         case "reloadundo": reloadUndoCheck(app)
         case "reloadplist": reloadPlistCheck(app)
         default:
-            if !editingCheck(name, app), !pdfCheck(name, app), !imageCheck(name, app), !modelCheck(name, app), !binaryCheck(name, app), !hexWave12Check(name, app), !readOnlyCheck(name, app), !fileNoticesCheck(name, app), !bigFileCheck(name, app), !bigOpenCheck(name, app), !sidebarClickCheck(name, app), !explorerCheck(name, app), !explorerPerfCheck(name, app) { print("check: unknown check \(name)"); exit(2) }
+            if !editingCheck(name, app), !pdfCheck(name, app), !imageCheck(name, app), !modelCheck(name, app), !aliasRevealCheck(name, app), !binaryCheck(name, app), !hexWave12Check(name, app), !readOnlyCheck(name, app), !fileNoticesCheck(name, app), !bigFileCheck(name, app), !bigOpenCheck(name, app), !sidebarClickCheck(name, app), !explorerCheck(name, app), !explorerPerfCheck(name, app) { print("check: unknown check \(name)"); exit(2) }
         }
     }
 
@@ -568,6 +569,22 @@ enum DevChecks {
                 expect(c.window?.tabGroup === left.window?.tabGroup, "opens as a tab beside the document")
             },
             { next in snapshot("compare.png", window: app.compareWindows.last?.window)(next) },
+            // astra-91: an open comparison follows a change between light and dark.
+            sync {
+                guard let c = app.compareWindows.last else { return }
+                let before = Settings.shared.themeOverride
+                @MainActor func shows(_ t: EditorTheme, dark: Bool) -> Bool {
+                    Settings.shared.themeOverride = t
+                    NotificationCenter.default.post(name: .cedricAppearanceChanged, object: nil)
+                    let want = NSColor(hex: t.palette(systemIsDark: dark).background)
+                    return c.diffView.colors.background == want && c.diffView.enclosingScrollView?.backgroundColor == want
+                        && c.window?.appearance?.name == (dark ? .darkAqua : .aqua)
+                }
+                expect(shows(.light, dark: false), "an open comparison turns light with the theme")
+                expect(shows(.dark, dark: true), "and dark again")
+                Settings.shared.themeOverride = before
+                NotificationCenter.default.post(name: .cedricAppearanceChanged, object: nil)
+            },
         ] + compareMediums(app, host: left))
     }
 
@@ -1267,6 +1284,13 @@ enum DevChecks {
             sync {
                 key("2", [.command, .option])
                 expect(app.tabs.contains { $0.doc.fileURL?.lastPathComponent == "recent-one.txt" }, "⌥⌘2 reopens the second recent file")
+            },
+            sync {
+                // astra-428: two files of one name are told apart by their folders.
+                for sub in ["north", "south"] { app.open(write("\(sub)/recent-same.txt", "same\n")) }
+                let same = app.recentMenu?.items.map(\.title).filter { $0.hasPrefix("recent-same") } ?? []
+                expect(same == ["recent-same.txt — south", "recent-same.txt — north"], "files that share a name show their folder", "\(same)")
+                for t in app.tabs where t.doc.fileURL?.lastPathComponent == "recent-same.txt" { t.window?.close() }
             },
             sync {
                 guard let m = app.recentMenu, let i = m.items.firstIndex(where: { $0.title == "Clear Menu" }) else {

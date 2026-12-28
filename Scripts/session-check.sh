@@ -70,6 +70,10 @@ fi
 printf 'first line\n' > "$W/notes.txt"
 export CEDRIC_SESSION_DIR="$W/session"
 
+# The first launch of a new build can take longer than the waits below
+# (macOS 26 in a VM: nothing typed yet when it was killed). Not counted.
+dump >/dev/null
+
 # 1. Crash: edit the file, type into an untitled tab, wait for the autosave, kill -9.
 env CEDRIC_OPEN="$W/notes.txt" CEDRIC_TEST_TYPE="typed but never saved" CEDRIC_TEST_TYPE_UNTITLED='{"pasted": "json", "n": 1}' \
     "$BIN" -ApplePersistenceIgnoreState YES >/dev/null 2>&1 &
@@ -175,6 +179,19 @@ n=$(ls "$W/session3" | grep -c '\.txt$' || true)
 frame_of() { python3 -c 'import json,sys; w=json.load(open(sys.argv[1]))["windows"]; print(w[0].get("frame","-") if w else "-")' "$W/$1/session.json"; }
 screen=$(frame_of session3 | cut -d' ' -f5-)
 saved="61 300 700 420 $screen"
+# 5a. The window's frame, with a first tab that is never shown: AppKit moves
+#    a background tab's window only when the tab is shown, so the frame must
+#    come from the tab in front.
+export CEDRIC_SESSION_DIR="$W/session5a"
+FRAME="$saved" make_session session5a
+env -u CEDRIC_TEST_TYPE "$BIN" -ApplePersistenceIgnoreState YES >/dev/null 2>&1 &
+pid=$!
+sleep 4
+quit_app $pid
+gotframe=$(frame_of session5a)
+if [ "$gotframe" = "$saved" ]; then echo "session-check: OK   the window's frame is kept when its first tab was never shown"
+else echo "session-check: FAIL first tab never shown: window frame '$gotframe', want '$saved'" >&2; fail=1; fi
+
 export CEDRIC_SESSION_DIR="$W/session6"
 FRAME="$saved" make_session session6
 env -u CEDRIC_TEST_TYPE CEDRIC_RESTORE_DELAY=30 CEDRIC_TEST_EARLY_CLOSE=1 "$BIN" -ApplePersistenceIgnoreState YES >/dev/null 2>&1 &

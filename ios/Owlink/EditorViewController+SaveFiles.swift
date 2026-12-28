@@ -5,7 +5,7 @@ extension EditorViewController {
     @objc func saveDocument() { save(then: nil) }
 
     func save(then: ((Bool) -> Void)?) {
-        document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
+        document.saveByHand { [weak self] ok in
             defer { then?(ok) }
             // A Save held for the pending Keep Mine / Use Theirs choice is not a failure.
             if !ok, self?.document.externalChangePending != true { self?.saveFailed(nil) }
@@ -124,7 +124,7 @@ extension EditorViewController {
 
     private func finishClose(saveFirst: Bool, discarding: Bool = false) {
         if saveFirst {
-            document.save(to: document.fileURL, for: .forOverwriting) { [weak self] ok in
+            document.saveByHand { [weak self] ok in
                 guard let self else { return }
                 if ok { self.finishClose(saveFirst: false) } else if self.document.externalChangePending {
                     // Another program changed the file: closing stops, and Keep Mine or Use Theirs is asked.

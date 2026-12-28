@@ -1870,9 +1870,12 @@ implements the shared `OwlHintProvider` contract from `CedricCore/Owl`.
 
 **Model choice.** `GET /v1/models` (enriched from LM Studio's
 `/api/v0/models` or Ollama's `/api/tags` for type, quantisation and size)
-then `ModelPicker`: a Qwen coder model of 0.5–3B, else a Qwen3 of ≤ 4B,
-else none and the user picks. It never auto-picks a large model, so a
-default setup cannot make LM Studio JIT-load a 35B model. "Test connection"
+then `ModelPicker.pick`: a model the server already has in memory (LM
+Studio's `state`, mlx-serve's `loaded`, Ollama's `/api/ps`), else a small
+Qwen, else none and the user picks. It never auto-picks a large model that
+isn't loaded, so a default setup cannot make LM Studio JIT-load a 35B model;
+the pick is asked again before each hint check and each question, since a
+server unloads idle models. A model the user chose is always used. "Test connection"
 (`LocalModelClient.testConnection`) returns the list, sizes, latency and
 the suggested model.
 
@@ -1960,7 +1963,8 @@ plus a task prompt per `OwlPrompts.Task` (today `.codeHints`). Every engine
 sends `OwlPrompts.system(for:)` = persona + task; `HintPrompt` only adds
 the JSON schema and the defensive parser.
 
-**Model choice (auto).** `ModelPicker.pickSmallQwen`: a Qwen
+**Model choice (auto).** On a server, a loaded model first
+(`ModelPicker.pick`). Else `ModelPicker.pickSmallQwen`: a Qwen
 coder/instruct of 2.5–4B (coder first, closest to 3B), else 1–2B (closest
 to 1.5B), else 0.5–1B; never above 4B (`maxAutoParametersB`). A 1.5B model
 gives noticeably weaker hints; the sheet says "Small models give weaker

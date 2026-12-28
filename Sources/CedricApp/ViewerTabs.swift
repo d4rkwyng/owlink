@@ -50,11 +50,22 @@ final class ViewerSidebarHost: NSStackView {
 }
 
 extension ViewerTab {
+    /// Whether this tab can hold the folder sidebar. Menu validation asks
+    /// this: unlike `sidebarHost`, it doesn't build anything.
+    var canHoldSidebar: Bool { window?.contentView != nil }
+
+    /// The tab's sidebar holder, built the first time it is needed. That
+    /// takes the content out of the window and puts it back, and AppKit then
+    /// gives the keyboard to the window: the view that had it gets it back.
     var sidebarHost: ViewerSidebarHost? {
         guard let window, let content = window.contentView else { return nil }
         if let host = content as? ViewerSidebarHost { return host }
+        var focused = window.firstResponder as? NSView
+        // A field being typed in: the field, not its shared editor.
+        if let editor = focused as? NSTextView, editor.isFieldEditor { focused = editor.delegate as? NSView }
         let host = ViewerSidebarHost(content: content)
         window.contentView = host
+        if let focused, focused.isDescendant(of: content) { window.makeFirstResponder(focused) }
         return host
     }
 

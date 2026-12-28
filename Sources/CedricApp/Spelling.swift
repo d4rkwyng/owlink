@@ -30,7 +30,7 @@ final class EditorSpelling {
         let first = index.line(containing: range.location)
         let last = index.line(containing: NSMaxRange(range))
         let tokens = tab.colorizer.engine.tokens(forLines: first..<(last + 1), in: ns, index: index)
-        return SpellScope.ranges(language: tab.doc.language, tokens: tokens, in: range)
+        return SpellScope.ranges(language: tab.doc.language, tokens: tokens, in: range, text: ns)
     }
 
     func scopeContains(_ r: NSRange, in scope: [NSRange]) -> Bool {
@@ -185,6 +185,16 @@ final class EditorSpelling {
         }
     }
 
+    /// The checker's suggestions for the misspelled word at `r`, the best one first (SpellLanguageChoice.bestFirst).
+    static func suggestions(for r: NSRange, in text: String, language: String?, tag: Int) -> [String] {
+        let sc = NSSpellChecker.shared
+        let guesses = sc.guesses(forWordRange: r, in: text, language: language, inSpellDocumentWithTag: tag) ?? []
+        var correction = sc.correction(forWordRange: r, in: text, language: language ?? sc.language(), inSpellDocumentWithTag: tag)
+        // No language named: the guesses are in the one macOS found in the text, which may not be the one asked for here.
+        if language == nil, let c = correction, !guesses.contains(c) { correction = nil }
+        return SpellLanguageChoice.bestFirst(guesses, correction: correction)
+    }
+
     /// The owl's "Fix N typos?": the fixable misspellings with a first
     /// suggestion, as one replacement over the span they cover.
     func typoFix(_ ranges: [NSRange]) -> (range: NSRange, replacement: String, count: Int,
@@ -197,8 +207,7 @@ final class EditorSpelling {
         for r in ranges where NSMaxRange(r) <= ns.length {
             let word = ns.substring(with: r)
             guard SpellScope.isFixable(word, in: ns, at: r),
-                  let guess = NSSpellChecker.shared.guesses(forWordRange: r, in: tv.string, language: language,
-                                                            inSpellDocumentWithTag: tv.spellCheckerDocumentTag)?.first,
+                  let guess = Self.suggestions(for: r, in: tv.string, language: language, tag: tv.spellCheckerDocumentTag).first,
                   guess != word, !SpellLanguageChoice.isCaseOnlyChange(word, guess) else { continue }
             fixes.append((r, guess))
             pairs.append((word, guess))

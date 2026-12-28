@@ -324,7 +324,9 @@ enum ConfigRules {
         switch XMLParser.ErrorCode(rawValue: code) {
         case .tagNameMismatchError?: message = String(localized: "a closing tag doesn’t match the tag it closes")
         case .prematureDocumentEndError?: message = String(localized: "it ends before every tag is closed")
-        case .undeclaredEntityError?, .entityRefAtEOFError?, .entityRefLoopError?, .entityNotFinishedError?:
+        case .entityRefLoopError?:
+            message = String(localized: "an entity refers back to itself or expands into too many others, so XML stops it")
+        case .undeclaredEntityError?, .entityRefAtEOFError?, .entityNotFinishedError?:
             message = String(localized: "an “&” starts an entity XML doesn’t know (write “&amp;” for a plain &)")
         case .lessThanSymbolInAttributeError?: message = String(localized: "a “<” inside an attribute value (write “&lt;”)")
         case .attributeNotStartedError?, .attributeNotFinishedError?, .attributeRedefinedError?:

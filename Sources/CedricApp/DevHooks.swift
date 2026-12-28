@@ -115,6 +115,7 @@ enum DevHooks {
     /// Variables that don't inspect or drive the tabs after launch.
     static let launchOnly: Set<String> = ["CEDRIC_SESSION_DIR", "CEDRIC_NO_SESSION_SAVE", "CEDRIC_NO_RESTORE", "CEDRIC_OPEN",
                                           "CEDRIC_THEME", "CEDRIC_LAUNCH_TRACE", "CEDRIC_RESTORE_DELAY",
+                                          "CEDRIC_REPLACE_UNDO_DIR", // set for every check launch (check-env.sh)
                                           "CEDRIC_TEST_EARLY_CLOSE", "CEDRIC_TEST_EARLY_REOPEN"]
 
     /// Closing the last window quits only in a plain run (the hooks open

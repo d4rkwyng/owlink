@@ -30,7 +30,7 @@ extension OwlRewriteFenceTests {
         let answer = "```markdown\nNew introduction.\n```\ncode sample\n```\nClosing line.\n```"
         let outcome = try await run(answer, doc: "Old introduction.\nClosing line.", language: "markdown", fileName: "a.md")
         #expect(outcome.proposal == nil)
-        #expect(outcome.answer == answer)
+        #expect(outcome.answer == answer + "\n\n" + OwlChatOutcome.noEditNote)
     }
 
     @Test func longerFenceKeepsBareExample() throws {

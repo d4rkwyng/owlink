@@ -16,6 +16,7 @@ Merged since the last release; ships in the next update.
 ### Fixed
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
 - **Cedric with mlx-serve or vLLM:** Cedric uses the context size the server gives, so he reads much more of a long document at a time. Before, he assumed the smallest.
+- **Cedric with a server:** On Automatic, Cedric uses the model your server already has loaded, whatever its size, instead of making it load a small one. A model you chose is still the one used.
 - **Ask Cedric:** "Tick off the first task", "Uncheck line 4" and "Mark it as done" are understood as asking for a change.
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
 - **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.
@@ -25,6 +26,67 @@ Merged since the last release; ships in the next update.
 - **Cedric:** Questions about logs and tables full of numbers, or long texts in Japanese or Korean, fit the built-in model. Before, he could answer only "Too much text for this model".
 - **Not in This File (Mac):** Automatic checks stay off for the file after you quit and reopen Owlink, or bring its tab back with Reopen Closed Tab. Before, they started again.
 - **Export as PDF (Mac):** If another app writes a file with the same name while the PDF is being made, Owlink keeps that file and says so instead of replacing it.
+- **Cedric:** Before he says something isn't in the document, he now also finds lines that use the plural ("dog", "dogs"), and he no longer looks for words such as "sentence" or "quote" from your question.
+- **Folding (Mac):** Fold All no longer slows down sharply in a file with thousands of places to fold.
+- **Split Editor (Mac):** A narrow pane in a wide window keeps its size after you quit and reopen Owlink.
+- **Pasting a link:** Pasting a web address over selected text in a note's front matter replaces the text. Before, it put a Markdown link there.
+- **Find TODOs:** A TODO at the start of a line is found in files with old Mac or Unicode line breaks too.
+- **XML:** A file whose entities refer to each other in a loop gets a message that says so.
+- **Rewrite Selection:** When Cedric writes the new text in his answer instead of proposing it, you get the card with Apply all the same. When there is no edit, he says so.
+- **Rewrite and Add Comments:** Cedric says so when his answer has no edit you can apply.
+- **Open Quickly (Mac):** Files of a folder show at once, even when a folder on a slow drive was open just before.
+- **Find (Mac):** A slow search pattern in one tab no longer holds up Find in the others.
+- **Reopen Closed Tab (Mac):** A split tab comes back split.
+- **Status bar (Mac):** In a narrow window, the word count is left out in whole parts instead of being cut to a wrong number.
+- **Cedric:** An answer whose code contains the text `</think>` is no longer cut off there.
+- **Numbered lists:** When renumbering makes a number shorter (10 to 9), a line below it that wasn't lined up under the item keeps its indent.
+- **Git (Mac):** Opening a file from a repository on a network drive that doesn't answer no longer freezes the app while Owlink opens its `.git` folder.
+- **Cedric with an AI server:** A rewrite no longer offers to put "[secret-1]" in place of a token or key.
+- **Opening a large file (iPhone and iPad):** If you tap Cancel just as the file finishes loading, Owlink deletes its private copy of it right away instead of at the next launch.
+- **Grammar suggestions from Cedric:** Two different corrections of the same words are no longer offered, since one of them must be wrong. The same mistake found in several places is marked in each, even when he gives a different reason.
+- **Open as Text (iPhone and iPad):** For a long scan with no text on its first 200 pages, Owlink says that the other pages weren't read.
+- **Go to Line:** Line numbers typed with Arabic, Persian or full-width digits work. On a Mac, a line number Owlink can't read no longer makes it jump to the column number instead.
+- **Rewrite with Cedric:** Numbers that belong to your text, such as `1042| Shipped`, stay when he rewrites it. A draft in a model's thinking is no longer taken for the rewrite.
+- **Images without alt text:** For a file name with brackets, a backtick, `$` or `<`, Cedric gives a tip instead of a fix that would break the image.
+- **Open as Text (iPhone and iPad):** In a PDF that mixes scanned pages with normal ones, the scanned pages are read too. Before, they were left out without a word.
+- **Move to Applications (Mac):** Opened from a disk image you can write to, Owlink no longer puts the copy on the image in the Trash.
+- **Reopening your tabs (Mac):** A tab whose file can no longer be read in the tab's encoding comes back, as text or as a binary file. Before, the tab was gone.
+- **Word count:** Keycap emoji such as 1️⃣ no longer count as words.
+- **Opening a large file (Mac):** With keyboard navigation turned on in macOS, pressing Space while the file loads no longer cancels it. Esc still does.
+- **Folder sidebar (Mac):** A linked folder (symbolic link) can be opened, and shows new and deleted files when you open it or come back to Owlink.
+- **Links between notes:** `[[Links]]` are found when the notes folder itself is a symbolic link.
+- **Folder sidebar and Quick Open (Mac):** Opening a Finder alias opens the file or folder it points to. Before, the alias's own data was shown.
+- **Fix Typos:** In JavaScript and TypeScript, names inside a template string's `${ }` are no longer offered as typos.
+- **PDFs, pictures and other viewer tabs (Mac):** With no text tab open, the first shortcut or menu in a new viewer tab no longer takes the keyboard away from it. In a PDF, ⌘A and ⌘C did nothing until you clicked the page.
+- **Recovery after a crash (Mac):** Text from a tab you had saved under a new name and closed while the disk was full comes back on the new file, not on the one it was copied from.
+- **Fix Typos (Mac):** Fix All and the first suggestion use macOS's own correction when it has one: "dont" becomes "don't" and "libary" becomes "library", not "done" and "Libra".
+- **Reopening your windows (Mac):** A window keeps its size and place when its first tab was never in front. Before, it could come back at the default size, or at an older one.
+- **Save (iPhone and iPad):** A Save tapped while Owlink was saving by itself no longer counts as saved when another app had changed the file. You are asked which version to keep.
+- **Undo a fix:** Edit › Undo says "Undo Cedric's Fix" instead of repeating the whole hint.
+- **Binary property lists (Mac):** A file with a carriage return in a string can be edited and saved. Before, every change was refused.
+- **VoiceOver (Mac):** On Cedric's cards, Apply and Skip are read once, and a dimmed Apply says why.
+- **UTF-16 files (Mac, iPhone and iPad):** A Japanese, Chinese, Korean, Russian, Greek, Arabic, Hebrew or Thai file in UTF-16 without a byte order mark opens as text. Before, it was taken for a binary file.
+- **Reopen files from last session (iPhone and iPad):** With this off, Owlink no longer keeps the path of the last file you opened. Turning it off deletes the one it had.
+- **Export as HTML (Mac, iPhone and iPad):** The page shows its pictures when you save it in another folder or share it. Before, they were missing anywhere but next to the document.
+- **Markdown preview:** A link or picture written with angle brackets because its name has a space, such as `![](<my images/a.png>)`, works.
+- **Preview scrolling (Mac):** The editor and the preview stay together inside a long code block at the end of a document. Before, the preview stopped at the block's first line.
+- **Compare (Mac):** An open comparison changes color when the theme or macOS switches between light and dark.
+- **Open Quickly (iPhone and iPad):** Finds files in a folder whose only files are several folders deep. Before, Owlink took such a folder for one it couldn't read.
+- **Copy as Rich Text (Mac, iPhone and iPad):** A note's own pictures are copied with the text for apps that paste web content.
+- **PDF export and Print of Markdown:** A picture or block that fits on one page is no longer cut in two when it follows a short start of a page.
+- **Mark All (Mac):** In a split, the marks also show when you scroll the pane you aren't typing in.
+- **Open Recent (Mac):** Files that share a name show their folder, such as `README.md — docs`, in the menu and in the command palette.
+- **New Window (Mac):** File › New Window opens a window of its own. Before, it could open a tab in the window in front.
+- **Opening a large file (Mac):** Its tab goes to the window you opened it from, even if you switched to another window while it loaded.
+- **Reopen files from last session (iPhone and iPad):** A PDF, image or other file open in a viewer comes back at the next launch too.
+- **Hex view (Mac):** VoiceOver reads the byte at the current offset as you move.
+- **Folder sidebar (Mac):** When you drag a linked folder, the files you opened from it follow.
+- **Statistics (Mac):** In a document of over a million characters, Statistics shows the same number of lines as the status bar, for a selection too.
+- **Default editor (Mac):** When you untick a file type, it goes back to the app you chose last. Before, it could go back to an older one.
+- **New document (iPhone and iPad):** If a new document can't be made, for example because the storage is full, Owlink says so. Before, nothing happened.
+- **Cedric:** When a change he proposes drops the blank line between two of your paragraphs, the card says so before you apply it.
+- **Folding (Mac):** In a file that mixes tabs and spaces, lines fold as they are drawn. A tab was counted as wide as the file's spaces.
+- **Git (Mac):** An open file follows its folder when that becomes a repository of its own.
 
 ## [0.7.8] - 2026-12-26
 

@@ -61,7 +61,7 @@ extension EditorWindowController {
             if let folder { panel.directoryURL = folder }
             let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
                 guard r == .OK, let url = panel.url else { return }
-                self?.writeExport(Data(html.utf8), to: url)
+                self?.writeHTMLExport(html, to: url, folder: folder, vault: vault)
             }
             if let w = self.window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }
         }
@@ -82,6 +82,21 @@ extension EditorWindowController {
             }
         }
         if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }
+    }
+
+    /// Beside the document the page keeps its pictures' paths; anywhere
+    /// else they would be missing, so the page holds them (astra-36).
+    func writeHTMLExport(_ html: String, to url: URL, folder: URL?, vault: WikiVault?, done: (@MainActor () -> Void)? = nil) {
+        guard let folder, !MarkdownExport.keepsImagePaths(savedAt: url, documentFolder: folder) else {
+            writeExport(Data(html.utf8), to: url)
+            done?()
+            return
+        }
+        let openedRoot = PreviewController.openedRoot(for: folder)
+        MarkdownWork.run({ MarkdownExport.embeddingImages(html, folder: folder, openedRoot: openedRoot, vault: vault) }) { [weak self] page in
+            self?.writeExport(Data(page.utf8), to: url)
+            done?()
+        }
     }
 
     private func writeExport(_ data: Data, to url: URL) {
@@ -165,7 +180,7 @@ extension EditorWindowController {
     /// count is still current and this tab is still active — checked after
     /// the HTML import, which can spin the run loop.
     private func writeRichText(markdown: String, title: String, vault: WikiVault?, write: PasteboardWrite? = nil) {
-        let page = RichCopyHTML.make(markdown: markdown, vault: vault)
+        let (page, pasted) = RichCopyHTML.pages(markdown: markdown, vault: vault)
         guard let attributed = NSAttributedString(html: Data(page.utf8), options: [.characterEncoding: String.Encoding.utf8.rawValue],
                                                   documentAttributes: nil) else { NSSound.beep(); return }
         if let write, !pasteboardWriteIsCurrent(write) { return }
@@ -176,7 +191,7 @@ extension EditorWindowController {
                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
             item.setData(rtf, forType: .rtf)
         }
-        item.setString(page, forType: .html)
+        item.setString(pasted, forType: .html)
         item.setString(attributed.string, forType: .string)
         pb.writeObjects([item])
     }

@@ -40,7 +40,8 @@ enum FileViewer {
     /// life, and released here when the editor takes over.
     /// `openText` runs when the user picks Open as Text for a file that is
     /// text itself (a text STL), with the viewer gone: the editor opens it.
-    static func present(_ url: URL, over presenter: UIViewController, openText: @escaping () -> Void = {}, done: @escaping (Bool) -> Void) {
+    static func present(_ url: URL, over presenter: UIViewController, reopening: Bool = false, openText: @escaping () -> Void = {},
+                        done: @escaping (Bool) -> Void) {
         let scope = SecurityScope(url)
         DispatchQueue.global(qos: .userInitiated).async {
             let plan = ViewerPlan.plan(url: url)
@@ -55,6 +56,7 @@ enum FileViewer {
                 viewer.onOpenText = openText
                 let nav = UINavigationController(rootViewController: viewer)
                 nav.modalPresentationStyle = .fullScreen
+                viewer.keepForNextLaunch(reopening: reopening)
                 presenter.present(nav, animated: true)
                 done(true)
             }
@@ -159,6 +161,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     /// Stops the file access once the viewer is gone; then runs `then`.
     func close(_ then: (() -> Void)? = nil) {
+        leave()
         recognition.cancel()
         pdfViewer?.cancelSearch()
         zip?.session.cancel()
@@ -186,9 +189,34 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            leave()
             recognition.cancel()
             pdfViewer?.cancelSearch()
         }
+    }
+
+    // MARK: Reopening at launch
+
+    /// How long a file reopened at launch must have been up before the next launch reopens it again.
+    static var reopenedLongEnough: TimeInterval = 3
+    private var left = false
+
+    /// Reopened at the next launch until the viewer is left, as a document in the editor is (astra-226). One that
+    /// launch itself reopened is off the record until it has been up for a moment: a file that brings the app down
+    /// as it is shown is then not opened at every launch.
+    func keepForNextLaunch(reopening: Bool) {
+        guard reopening else { LastOpenDocument.shared.remember(url); return }
+        LastOpenDocument.shared.forget(url)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reopenedLongEnough) { [weak self] in
+            guard let self, !self.left else { return }
+            LastOpenDocument.shared.remember(self.url)
+        }
+    }
+
+    private func leave() {
+        guard !left else { return }
+        left = true
+        LastOpenDocument.shared.forget(url)
     }
 
     // MARK: Menu
@@ -628,19 +656,34 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         switch outcome {
         case .text(let t): pushText(t, url: url, note: nil)
         case .recognised(let r):
-            var note = String(localized: "Text recognized from scanned pages, may contain errors.")
-            if r.truncated {
-                note += " " + String(localized: "Only the first \(r.pagesRead) of \(r.pageCount) pages were read.")
-            }
-            pushText(r.text, url: url, note: note)
+            pushText(r.text, url: url, note: Self.recognizedNote(r))
         case .cancelled: break
         case .unreadable: showTextProblem(String(localized: "“\(name)” couldn’t be read. If it’s in iCloud, open it once in Files so it downloads, then try again."))
         case .locked: showTextProblem(String(localized: "“\(name)” is password protected, so Owlink can’t take its text out."))
         case .noPages: showTextProblem(String(localized: "“\(name)” has no pages."))
         case .noTextLayer: showTextProblem(String(localized: "“\(name)” has no text layer (it may be a scan), so there is no text to take out."))
         case .recognitionFailed(let page): showTextProblem(String(localized: "Text recognition failed on page \(page) of “\(name)”. Try again."))
-        case .nothingRecognised: showTextProblem(String(localized: "“\(name)” is a scan, and no text could be recognized on its pages."))
+        case .nothingRecognised(let read, let count): showTextProblem(Self.nothingRecognized(name, pagesRead: read, pageCount: count))
         }
+    }
+
+    /// The line above text that was recognized, or that leaves out scanned pages.
+    static func recognizedNote(_ r: RecognisedPDFText) -> String {
+        var parts: [String] = []
+        if r.hasRecognisedText { parts.append(String(localized: "Text recognized from scanned pages, may contain errors.")) }
+        if r.truncated {
+            parts.append(r.pagesRead > 0 ? String(localized: "Scanned pages after page \(r.pagesRead) of \(r.pageCount) weren’t read.")
+                                         : String(localized: "The scanned pages weren’t read."))
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// A scan with no text on the pages that were read, which may not be all of them.
+    static func nothingRecognized(_ name: String, pagesRead: Int, pageCount: Int) -> String {
+        guard pagesRead < pageCount else {
+            return String(localized: "“\(name)” is a scan, and no text could be recognized on its pages.")
+        }
+        return String(localized: "“\(name)” is a scan, and no text could be recognized on its first \(pagesRead) pages. The other \(pageCount - pagesRead) weren’t read.")
     }
 
     // MARK: Transcribe

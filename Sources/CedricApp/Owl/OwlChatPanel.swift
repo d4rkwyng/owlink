@@ -77,7 +77,7 @@ final class OwlChatStore {
             return e
         }
         guard let s = AskCedricEngine.settings() else { return nil }
-        if let c = cached, c.settings == s {
+        if let c = cached, c.settings == s, await OwlChatEngines.isCurrent(c.engine, settings: s) {
             contextBudget = c.engine.contextBudget
             engineTitle = c.engine.title
             engineTitleSettings = s

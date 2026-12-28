@@ -161,6 +161,44 @@ private func model(_ paths: [String]) -> FolderNode {
         #expect(capped.count == 3 && capped.isTruncated)
     }
 
+    #if os(macOS)
+    @Test func folderIndexPreservesFileAndFolderAliasesInFilterResults_FIX() throws {
+        let root = try makeTree(["docs/note.txt", "links/plain.txt"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (name, path) in [("File Alias", "docs/note.txt"), ("Folder Alias", "docs")] {
+            let target = root.appendingPathComponent(path)
+            let alias = root.appendingPathComponent("links/" + name)
+            try URL.writeBookmarkData(target.bookmarkData(options: .suitableForBookmarkFile), to: alias)
+        }
+
+        let index = FolderIndex.build(root: root, showHidden: false)
+        let result = FolderFilterResult.make(index, query: "Alias", rootURL: root)
+        for path in ["links/File Alias", "links/Folder Alias"] {
+            let i = try #require(index.paths.firstIndex(of: path))
+            #expect(index.isAlias[i])
+            #expect(!index.isDirectory[i])
+            let entry = try #require(result.root.descendant(path)?.entry)
+            #expect(entry.isAlias)
+            #expect(!entry.isDirectory)
+        }
+        #expect(result.root.child(named: "links")?.entry.isAlias == false)
+    }
+    #endif
+
+    @Test func folderIndexDoesNotMarkPlainFilesOrSymlinksAsAliases_GUARD() throws {
+        let root = try makeTree(["note.txt", "other.txt"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.txt"),
+                                                   withDestinationURL: root.appendingPathComponent("note.txt"))
+        let index = FolderIndex.build(root: root, showHidden: false)
+        let result = FolderFilterResult.make(index, query: ".txt", rootURL: root)
+        for path in ["note.txt", "other.txt", "link.txt"] {
+            let i = try #require(index.paths.firstIndex(of: path))
+            #expect(!index.isAlias[i])
+            #expect(result.root.descendant(path)?.entry.isAlias == false)
+        }
+    }
+
     /// The filter's own cost on a 50,000-entry index, one keystroke: the
     /// match and the tree for the first 2,000 matches. The app's latency
     /// (keystroke to rows on screen) is measured by the explorer check.

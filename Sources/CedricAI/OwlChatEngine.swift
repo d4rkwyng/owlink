@@ -330,6 +330,14 @@ public struct OwlChatRequest: Sendable {
     public var inlineSelection: String?
     /// Explains that an inline selection was clipped before it was sent.
     public var inlineSelectionNote: String?
+    /// The characters a Rewrite Selection's answer may replace: the selection, when the model was sent all of it and
+    /// may propose edits; nil otherwise.
+    var inlineRewriteRange: NSRange? {
+        guard let inlineSelection, inlineSelectionNote == nil, snapshot.selection.length > 0, tools.contains(.proposeEdit),
+              NSMaxRange(snapshot.selection) <= snapshot.length,
+              inlineSelection.utf16.elementsEqual(snapshot.substring(snapshot.selection).utf16) else { return nil }
+        return snapshot.selection
+    }
     /// A review part is merged and guarded after all parts have run.
     public var reviewPartHeader: String? = nil
     /// Asked before every POST of this turn (astra-833). nil: not gated.
@@ -653,6 +661,11 @@ public struct OwlChatOutcome: Sendable, Equatable {
     /// A token or key was replaced with a placeholder, in what was sent to a server or in what is shown.
     public var secretsHidden = false
 
+    /// Ends a Rewrite or Add Comments answer that came back without an edit.
+    public static var noEditNote: String {
+        String(localized: "There’s no edit to apply: Cedric didn’t suggest one that fits. Try again, or select less text.")
+    }
+
     /// The line an answer ends with when `secretsHidden`.
     public static var secretHiddenNote: String {
         String(localized: "Some text that looks like a token or key was replaced with [secret-N]. This only catches common formats; other secrets may still be sent.")
@@ -809,20 +822,31 @@ public enum OwlChatRunner {
             }
         }
         var proposals = toolbox.proposals
-        if proposals.isEmpty, req.inlineSelection == nil, req.action?.proposesEdit == true, let fence = fencedBlockInfo(answer), case let block = fence.body,
+        // A Rewrite Selection answered in words: its block stands for exactly the selected characters, which the model
+        // was sent in full (a clipped selection gets no card).
+        let inlineRange = req.inlineRewriteRange
+        // Not a draft in the model's own notes ("<think>"), which the answer leaves out (astra-523).
+        if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
+           req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
            // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
            // no card (Apply would delete the rest).
            // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
            // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
            // stands for part of the selection only, and the user asked about all of it.
-           !(req.context.scope == .selection && req.context.truncated),
-           req.context.scope == .selection
-               ? OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, range: req.context.range, in: req.snapshot)
-               : OwlEditProposal.fenceCanReplace(stripLineNumbers(block), tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = req.context.scope == .selection
-               ? OwlEditProposal.replacing(req.context.range, with: stripLineNumbers(block), reason: "", in: req.snapshot)
-               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: stripLineNumbers(block),
-                                       reason: "", in: req.snapshot) {
+           inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
+           case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
+           // Only the line numbers the app showed go, never numbers that are the text (astra-524).
+           case let block = OwlTools.stripShownLineNumbers(
+               fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
+               original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
+           exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
+               ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+           var p = exact != nil
+               ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
+               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
+                                       reason: "", in: req.snapshot),
+           // A block over a token the server saw as [secret-1] would write the placeholder into the file.
+           !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
             proposals = [p]
@@ -860,6 +884,10 @@ public enum OwlChatRunner {
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
+        // Rewrite and Add Comments promise an edit card: when none came, say so (astra-884, astra-809).
+        if req.action?.proposesEdit == true, req.reviewPartHeader == nil, proposals.isEmpty {
+            shown += (shown.isEmpty ? "" : "\n\n") + OwlChatOutcome.noEditNote
+        }
         if let n = regexNote, !shown.isEmpty { shown += "\n\n" + n }
         let hidden = shownSecrets.didMask || (engine.usesServer && messages.contains { $0.containsSecret })
         if hidden, req.reviewPartHeader == nil {
@@ -1125,10 +1153,21 @@ public enum OwlChatRunner {
     /// "12| text" lines → "text", only when every non-empty line has a number.
     public static func stripLineNumbers(_ s: String) -> String { OwlTools.stripLineNumbers(s) }
 
-    /// Qwen3's "<think>…</think>" scratchpad, if a model sent one anyway.
+    /// Qwen3's "<think>…</think>" scratchpad, if a model sent one anyway. Some
+    /// templates open it themselves, so only its end arrives. A "</think>"
+    /// in code, with no "<think>" at the start, is the answer's own text.
     public static func stripThinking(_ s: String) -> String {
-        guard let r = s.range(of: "</think>") else { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return String(s[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let whole = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let r = whole.range(of: "</think>"),
+              whole.hasPrefix("<think>") || !endsInsideCode(whole[..<r.lowerBound]) else { return whole }
+        return String(whole[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether `s` stops inside a fenced block or an inline code span.
+    private static func endsInsideCode(_ s: Substring) -> Bool {
+        let lines = s.split(separator: "\n", omittingEmptySubsequences: false)
+        let fences = lines.dropLast().filter { $0.drop(while: { $0 == " " }).hasPrefix("```") }.count
+        return fences % 2 == 1 || (lines.last?.filter { $0 == "`" }.count ?? 0) % 2 == 1
     }
 }
 
@@ -1562,7 +1601,16 @@ public enum OwlChatEngines {
               LocalEndpointPolicy.isAllowed(settings.baseURL) else { return false }
         let client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
         guard let models = try? await client.listModels() else { return false }
-        return models.contains { !$0.isEmbedding } && ModelPicker.pickSmallQwen(models) == nil
+        return models.contains { !$0.isEmbedding } && ModelPicker.pick(models) == nil
+    }
+
+    /// Whether an engine kept from an earlier question is still the one `make` would give: with no model chosen, a server
+    /// may have loaded another since. A server that doesn't answer in 3 s says nothing: the engine is kept.
+    public static func isCurrent(_ engine: any OwlChatEngine, settings: LocalAISettings, session: URLSession? = nil) async -> Bool {
+        guard settings.backend.usesServer, settings.model?.isEmpty ?? true, let server = engine as? ServerChatEngine else { return true }
+        let client = LocalModelClient(baseURL: settings.baseURL, timeout: 3, session: session)
+        guard let models = try? await client.listModels() else { return true }
+        return ModelPicker.pick(models)?.id == server.model
     }
 
     /// The chat engine for the AI settings (nil: off, unavailable, no model).
@@ -1588,7 +1636,7 @@ public enum OwlChatEngines {
             if let m = settings.model, !m.isEmpty {
                 model = m
             } else {
-                guard let models = try? await client.listModels(), let pick = ModelPicker.pickSmallQwen(models) else { return nil }
+                guard let models = try? await client.listModels(), let pick = ModelPicker.pick(models) else { return nil }
                 model = pick.id
             }
             let engine = ServerChatEngine(client: client, model: model, kind: settings.backend)

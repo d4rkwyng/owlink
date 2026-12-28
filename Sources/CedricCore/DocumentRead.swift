@@ -94,7 +94,7 @@ public enum DocumentRead {
 
     /// Reads `url` again for a tab that shows it as `encoding`.
     /// `chosen`: the user picked that encoding for the tab (Reopen with
-    /// Encoding, Keep, a conversion): read as that, always. Otherwise the
+    /// Encoding, Keep, a conversion): read as that, if it can be. Otherwise the
     /// encoding is detected again, as for a fresh open, because the file
     /// may have been rewritten by another program in another encoding
     /// (decoding new bytes in the old one gave mojibake shown as a clean
@@ -113,33 +113,35 @@ public enum DocumentRead {
         // how the text is read, not whether the file is still the kind of
         // file the tab shows.
         let (detected, stamp) = try read(url, encoding: nil, shareBytes: shareBytes)
-        /// The file in the tab's own encoding, if it is still the one looked at above. Nil: written meanwhile, and
-        /// nothing is known about the bytes it holds now (astra-735: they were shown in the old encoding).
-        func readAsTab(_ encoding: TextEncoding) throws -> DecodedText? {
-            betweenReads?()
-            let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
-            return s == stamp ? d : nil
-        }
         /// Looks at the file anew; one that is still being written is left to the person (the disk-changed bar).
         func again() throws -> Reread {
             guard tries > 1 else { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
             return try reread(url, encoding: encoding, chosen: chosen, wasBinary: wasBinary, shareBytes: shareBytes,
                               tries: tries - 1, betweenReads: betweenReads)
         }
+        /// The file in the tab's own encoding, if it is still the one looked at above. Written meanwhile, nothing is
+        /// known about the bytes it holds now (astra-735: they were shown in the old encoding). If the encoding can't
+        /// decode the bytes (Windows-1252 has no 0x81, say), the file as a fresh open shows it: an error here made a
+        /// restored window drop the tab.
+        func asTab(formatChanged: Bool) throws -> Reread {
+            betweenReads?()
+            do {
+                let (d, s) = try read(url, encoding: encoding, shareBytes: shareBytes)
+                return s == stamp ? Reread(decoded: d, stamp: stamp, formatChanged: formatChanged) : try again()
+            } catch LoadError.notText {
+                return DiskStamp.of(url) == stamp ? Reread(decoded: detected, stamp: stamp, formatChanged: true) : try again()
+            }
+        }
         let sameFamily = family(of: detected.encoding) == family(of: encoding)
         let kindChanged = detected.looksBinary != wasBinary
         if chosen {
             if kindChanged || !pickStands(encoding, over: detected.encoding) { return Reread(decoded: detected, stamp: stamp, formatChanged: true) }
-            guard let d = try readAsTab(encoding) else { return try again() }
-            return Reread(decoded: d, stamp: stamp, formatChanged: false)
+            return try asTab(formatChanged: false)
         }
         let changed = !sameFamily || kindChanged
-        if sameFamily, family(of: encoding) == .eightBit {
-            // Still 8-bit: keep the tab's guess (the file's own text may
-            // have changed what a guess would pick).
-            guard let d = try readAsTab(encoding) else { return try again() }
-            return Reread(decoded: d, stamp: stamp, formatChanged: kindChanged)
-        }
+        // Still 8-bit: keep the tab's guess (the file's own text may
+        // have changed what a guess would pick).
+        if sameFamily, family(of: encoding) == .eightBit { return try asTab(formatChanged: kindChanged) }
         return Reread(decoded: detected, stamp: stamp, formatChanged: changed)
     }
 

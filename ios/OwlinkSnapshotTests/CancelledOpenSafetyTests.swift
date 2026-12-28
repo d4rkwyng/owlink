@@ -16,6 +16,7 @@ final class CancelledOpenSafetyTests: XCTestCase {
         for url in urls { try? FileManager.default.removeItem(at: url) }
         urls = []
         DocumentOpening.outcomeForTests = nil
+        DocumentOpening.readForTests = nil
     }
 
     /// A text file of `megabytes` MB (decimal) in a temp folder, dated well in the past.
@@ -143,6 +144,33 @@ final class CancelledOpenSafetyTests: XCTestCase {
         wait("outcome") { outcome != nil }
         guard case .cancelled? = outcome else { return XCTFail("expected .cancelled, got \(String(describing: outcome))") }
         RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(try fingerprint(url) == before)
+    }
+
+    /// Cancel pressed when the read had just finished: the private copy of the file, kept for
+    /// Revert, goes with the document. It stayed until the next launch.
+    func testCancelAfterTheReadLeavesNoPrivateCopy() throws {
+        let url = try bigFile(megabytes: 1)
+        let before = try fingerprint(url)
+        let progress = LoadProgress()
+        var read: TextDocument?
+        var kept = false
+        DocumentOpening.readForTests = { doc in
+            read = doc
+            kept = doc.openedBytes() != nil
+            progress.cancel()
+        }
+        var cancelled: Bool?
+        DocumentOpening.open(url, binaryOK: false, expecting: nil, progress: progress) {
+            if case .cancelled = $0 { cancelled = true } else { cancelled = false }
+        }
+        wait("outcome") { cancelled != nil }
+        XCTAssertEqual(cancelled, true)
+        XCTAssertTrue(kept, "the read must have kept its copy, or this proves nothing")
+        let doc = try XCTUnwrap(read)
+        wait("the document to close") { doc.documentState.contains(.closed) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertNil(doc.openedBytes(), "the private copy was left behind")
         XCTAssertTrue(try fingerprint(url) == before)
     }
 
