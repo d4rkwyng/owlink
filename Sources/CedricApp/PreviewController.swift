@@ -128,6 +128,8 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let alive = NSHashTable<PreviewController>.weakObjects()
     /// The live document (set by its tab on each render): its page's key.
     var documentKey: String?
+    /// How the live document's file was read (set with `documentKey`).
+    var documentEncoding = TextEncoding.utf8
     /// This preview has been closed (its close-time read may still be out).
     private var closed = false
     /// Checks only: how long a close-time read's answer is held back
@@ -326,7 +328,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             // Checked and read by the same symlink-free path, so a link
             // swapped in between can't point the read outside `root`.
             guard let (target, data) = PreviewLinkAction.previewDocument(at: url, root: root, isText: Self.opensInCedric),
-                  let text = TextCodec.decode(data)?.text, let home else {
+                  let decoded = TextCodec.decode(data), let home else {
                 onNavigationError?(String(localized: "Could not read the preview document."))
                 onNavigationChange?()
                 return
@@ -335,6 +337,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             // so the folder's prefix checks against the root still hold):
             // the page's relative loads come from where the file really is.
             let language = LanguageDetector.language(forFileName: target.lastPathComponent) ?? .markdown
+            let text = decoded.text
             linked = (text, language, target)
             // Scrolled to after the page has loaded (didFinish), also on Back/Forward.
             pendingAnchor = fragment
@@ -343,7 +346,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
             // resolved), never by resolving the entry's URL again: a symlink
             // retargeted before the page loads must not give it another key.
             show(text: text, language: language, palette: home.2, baseURL: target.deletingLastPathComponent(),
-                 rootOverride: PreviewFolder.resolved(root.standardizedFileURL), pageKey: target.standardizedFileURL.path)
+                 rootOverride: PreviewFolder.resolved(root.standardizedFileURL), pageKey: target.standardizedFileURL.path, encoding: decoded.encoding)
         }
         onNavigationChange?()
     }
@@ -370,7 +373,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Renders the document. `baseURL` is the file's folder, for relative
     /// images (the page may read files in that folder only).
     func show(text: String, language: Language, palette: EditorPalette, baseURL folder: URL?, rootOverride: URL? = nil,
-              pageKey: String? = nil) {
+              pageKey: String? = nil, encoding: TextEncoding? = nil) {
         folderFiles.folder = folder
         // The folder open in the sidebar, when the document is inside it:
         // the last place a site-root path (`/images/x.webp`) is looked for.
@@ -392,7 +395,9 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         generation += 1
         let gen = generation
         latest.set(gen)
-        let csp = self.csp
+        // An email never gets what the tab may have been allowed as another kind of document.
+        let csp = language == .email ? PreviewRich.csp(allowJavaScript: false, allowNetwork: false) : self.csp
+        let encoding = encoding ?? documentEncoding
         let key = "\(language.rawValue)|\(palette.name)|\(palette.isDark)|\(csp)|\(baseURL?.absoluteString ?? "-")|\(allowJavaScript)|\(allowNetwork)"
         // Diagrams and math only with JavaScript on (PreviewRich).
         let js = allowJavaScript, net = allowNetwork, pageScripts = !bundledScriptsOnly
@@ -416,7 +421,7 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 : .preview(vault: vault, frontMatterExpanded: frontMatterExpanded)
             options.math = js
             let cards = language.hasCardPreview
-            let body = cards ? CardPreview.body(text, language: language) : Markdown.render(text, options: options)
+            let body = cards ? CardPreview.body(text, language: language, encoding: encoding) : Markdown.render(text, options: options)
             let needs = js && !cards ? PreviewRich.needs(body: body) : []
             let pageCSP = needs.isEmpty ? csp : PreviewRich.csp(allowJavaScript: js, allowNetwork: net, needs: needs, pageScripts: pageScripts)
             let ms = Double(DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1e6
