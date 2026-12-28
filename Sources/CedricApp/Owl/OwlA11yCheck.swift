@@ -95,6 +95,7 @@ enum OwlA11yCheck {
             // astra-718: announced with title and detail.
             check(owl.lastAnnouncement == b.announcement && owl.lastAnnouncement?.hasPrefix(b.hint.title) == true,
                   "the bubble is announced (\(owl.lastAnnouncement ?? "nil"))")
+            check((owl.owl.accessibilityValue() as? String)?.contains(b.hint.title) == true, "the owl's value says a hint is waiting")
             check(menuItem(#selector(AppDelegate.fixOwlHintMenu(_:))) != nil && menuItem(#selector(AppDelegate.dismissOwlHintMenu(_:))) != nil
                   && menuItem(#selector(AppDelegate.showOwlHintMenu(_:))) != nil && menuItem(#selector(AppDelegate.toggleOwlQuietMenu(_:))) != nil
                   && menuItem(#selector(AppDelegate.showOwlOptionsMenu(_:))) != nil,
@@ -181,10 +182,15 @@ enum OwlA11yCheck {
                 check(quietItem?.title == String(localized: "Quiet for 1 Hour"), "the Quiet item says Quiet for 1 Hour (\(quietItem?.title ?? "nil"))")
                 NSApp.sendAction(#selector(AppDelegate.toggleOwlQuietMenu(_:)), to: nil, from: nil)
                 check(OwlHub.shared.coordinator.isQuiet, "Cedric › Quiet for 1 Hour turns Quiet on")
+                // astra-724: his state is spoken, and so is the change.
+                check(owl.owl.accessibilityValue() as? String == String(localized: "Quiet") && owl.lastAnnouncement == String(localized: "Cedric is quiet for 1 hour."),
+                      "VoiceOver hears that he is quiet (\(owl.owl.accessibilityValue() ?? "nil"), \(owl.lastAnnouncement ?? "nil"))")
                 quietItem?.menu?.update()
                 check(quietItem?.title == String(localized: "Resume Hints"), "the Quiet item then says Resume Hints (\(quietItem?.title ?? "nil"))")
                 NSApp.sendAction(#selector(AppDelegate.toggleOwlQuietMenu(_:)), to: nil, from: nil)
                 check(!OwlHub.shared.coordinator.isQuiet, "Cedric › Resume Hints turns Quiet off")
+                check(owl.owl.accessibilityValue() as? String != String(localized: "Quiet") && owl.lastAnnouncement == String(localized: "Cedric gives hints again."),
+                      "VoiceOver hears that hints are back (\(owl.lastAnnouncement ?? "nil"))")
                 OwlCheck.finish(out)
             }
         }
