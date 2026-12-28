@@ -301,7 +301,7 @@ public actor BuiltInModelHost {
                     // Ends after that load's bookkeeping (`runLoad`): `loading` is
                     // clear and its model published or its stuck load recorded.
                     waitingRequests += 1
-                    _ = await other.task.result
+                    _ = await BuiltInWatchdog.resultUnlessCancelled(other.task)
                     waitingRequests -= 1
                     try Task.checkCancellation()
                 }
@@ -319,10 +319,11 @@ public actor BuiltInModelHost {
     }
 
     /// Waits for the load of `path` as one of its joiners; the caller
-    /// then loops and leases the published model.
+    /// then loops and leases the published model. A joiner that is
+    /// cancelled (Stop) leaves at once; the load goes on without it.
     private func join(_ task: Task<any LoadedModel, Error>, path: URL) async throws {
         joiners[path, default: 0] += 1
-        let result = await task.result
+        let result = await BuiltInWatchdog.resultUnlessCancelled(task)
         joiners[path, default: 1] -= 1
         if joiners[path] == 0 { joiners[path] = nil }
         wakeUserWaiters()
@@ -381,6 +382,11 @@ public actor BuiltInModelHost {
         loaded = (path, model)
         loadCount += 1
         session.markLoaded()
+        // Everyone who asked for it left during the load: no request's end starts the idle timer.
+        if active == 0 {
+            lastUse = clock.now
+            armIdleTimer()
+        }
         return model
     }
 

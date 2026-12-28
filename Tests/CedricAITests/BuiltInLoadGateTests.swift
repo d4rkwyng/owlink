@@ -127,6 +127,43 @@ extension BuiltInWatchdogFiringTests {
         }
     }
 
+    /// A question to the model at `path`; how it ended goes to `ended`.
+    nonisolated static func ask(_ host: BuiltInModelHost, _ path: URL, _ name: String, _ ended: Box<[String]>) -> Task<Void, Never> {
+        Task {
+            do {
+                _ = try await BuiltInLoad.userAsked { try await host.generate(modelAt: path, GenerationRequest(system: "s", user: "u")) }
+                ended.mutate { $0.append("\(name) answered") }
+            } catch { ended.mutate { $0.append("\(name) \(error is CancellationError ? "stopped" : "\(error)")") } }
+        }
+    }
+
+    /// astra-233: Stop while the model loads ends the question at once. The load goes on (the next question finds the
+    /// model ready), and the idle timer still lets the model go though no request is left to start it.
+    @Test func stopDuringALoadDoesNotWaitForIt() async throws {
+        let rt = HangingRuntime(), clock = FakeClock()
+        let host = BuiltInModelHost(runtime: rt, clock: clock)
+        let path = URL(fileURLWithPath: "/models/a.gguf"), other = URL(fileURLWithPath: "/models/b.gguf")
+        let ended = Box<[String]>([])
+        let first = Self.ask(host, path, "first", ended)
+        #expect(await eventually { rt.attempts.value == 1 })
+        // Another model's question, waiting for this load to end.
+        let second = Self.ask(host, other, "second", ended)
+        #expect(await eventually { await host.waitingRequests == 1 })
+        second.cancel()
+        #expect(await eventually { ended.value == ["second stopped"] }, "\(ended.value)")
+        first.cancel()
+        #expect(await eventually { ended.value == ["second stopped", "first stopped"] }, "\(ended.value)")
+        #expect(await host.waitingRequests == 0)
+        #expect(rt.cancelRequests.value == 0, "the load goes on")
+        rt.release()
+        #expect(await eventually { await host.loadedPath == path })
+        #expect(rt.fake.requests.value.isEmpty, "the stopped question is never answered")
+        #expect(await eventually { clock.pendingSleepers >= 1 })
+        clock.advance(BuiltInModelHost.defaultIdleTimeout + 1)
+        #expect(await eventually { await host.loadedPath == nil }, "nothing would ever take the model out of memory")
+        _ = await (first.value, second.value)
+    }
+
     /// astra-679: once the idle timer has let the model go, "Last checked" alone hides that automatic hints have stopped.
     @Test func theStatusSaysThatHintsStoppedOnceTheModelLeftMemory() async throws {
         let rt = FakeRuntime(), clock = FakeClock()
