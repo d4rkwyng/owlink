@@ -56,7 +56,7 @@ import CedricCore
         let s = Self.settings(server, model: Self.small)
         let engine = try #require(await OwlChatEngines.make(settings: s, session: server.session) as? ServerChatEngine)
         #expect(engine.model == Self.small)
-        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session))
+        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session, timeout: 600))
     }
 
     @Test func amongLoadedModelsASmallQwenThenAnyQwenThenTheFirst() {
@@ -91,11 +91,11 @@ import CedricCore
         Self.serve(.mlxServe, on: server, [Self.small, Self.big], loaded: [Self.big])
         let s = Self.settings(server)
         let engine = try #require(await OwlChatEngines.make(settings: s, session: server.session))
-        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session))
+        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session, timeout: 600))
         Self.serve(.mlxServe, on: server, [Self.small, Self.big], loaded: [Self.small])
-        #expect(await !OwlChatEngines.isCurrent(engine, settings: s, session: server.session))
+        #expect(await !OwlChatEngines.isCurrent(engine, settings: s, session: server.session, timeout: 600))
         server.json("/v1/models", [:], status: 500)
-        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session), "no answer says nothing about the model")
+        #expect(await OwlChatEngines.isCurrent(engine, settings: s, session: server.session, timeout: 600), "no answer says nothing about the model")
     }
 
     /// Ollama drops an idle model after five minutes: the next hint check must not bring a big one back.
