@@ -1274,6 +1274,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         if primaryTextView.isContinuousSpellCheckingEnabled { primaryTextView.isContinuousSpellCheckingEnabled = false }
         primaryTextView.markedMisspellings = []
         spelling.apply()
+        spellStep?.languageChanged()
         grammar.apply()
         updateStatus()
         previewLanguageChanged()

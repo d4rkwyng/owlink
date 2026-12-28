@@ -380,6 +380,16 @@ final class SpellStepController {
 
     func done() { close() }
 
+    /// Another language was picked: what is checked changed too. A word found in Plain Text could be a name in Swift,
+    /// and Change renamed it.
+    func languageChanged() {
+        guard let editor, isOpen else { return }
+        guard editor.spellingChecksThisDocument else { close(); return }
+        stepper.rescan(editor.textView.textStorage.string as NSString)
+        typingOn = editor.textView.isFirstResponder
+        showNext()
+    }
+
     /// Done, close, the document going or reloading: the card goes, the text stays as it is.
     /// `restoringFocus`: the text view gets the keys back if it had them (not
     /// when the editor itself is going).

@@ -81,4 +81,59 @@ final class AskFormatBarTests: XCTestCase {
         sheetGoes(sheet, by: sheet)
         XCTAssertNil(editor.textView.inputAccessoryView)
     }
+
+    // MARK: An iPad window resized while something is in front of Ask Cedric (astra-351)
+
+    private func resize(_ editor: EditorViewController, _ width: UIUserInterfaceSizeClass) {
+        editor.askDevice = .pad
+        editor.navigationController?.traitOverrides.horizontalSizeClass = width
+        editor.navigationController?.updateTraitsIfNeeded()
+        editor.updateTraitsIfNeeded()
+    }
+
+    func testNarrowingUnderSettingsWaitsForItToClose() async throws {
+        let editor = markdownEditor()
+        let nav = try XCTUnwrap(editor.navigationController)
+        resize(editor, .regular)
+        editor.askCedric()
+        XCTAssertNotNil(editor.askPanel, "no side panel on a wide iPad")
+        var settingsUp = true
+        editor.askCovered = { settingsUp }
+        resize(editor, .compact)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertNotNil(editor.askPanel, "the panel went while Settings was in front")
+        XCTAssertNil(nav.presentedViewController, "Ask Cedric's sheet came up over Settings")
+        settingsUp = false
+        for _ in 0..<40 where editor.askPanel != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(editor.askPanel, "still the panel after Settings closed")
+        XCTAssertTrue(nav.presentedViewController is AskSheetHost, "no sheet after Settings closed")
+    }
+
+    func testWideningUnderSettingsLeavesTheSheetUp() async throws {
+        let editor = markdownEditor()
+        let nav = try XCTUnwrap(editor.navigationController)
+        resize(editor, .compact)
+        editor.askCedric()
+        XCTAssertTrue(nav.presentedViewController is AskSheetHost)
+        var settingsUp = true
+        editor.askCovered = { settingsUp }
+        resize(editor, .regular)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertTrue(editor.askIsOpen, "the sheet was sent away while Settings was on it")
+        settingsUp = false
+        // Without a scene the sheet never finishes going, so the panel can't follow it here.
+        for _ in 0..<40 where editor.askIsOpen { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(editor.askIsOpen, "the sheet stayed after Settings closed")
+    }
+
+    /// The real thing in front counts, not only the stand-in.
+    func testSettingsInFrontHoldsThePanel() async throws {
+        let editor = markdownEditor()
+        resize(editor, .regular)
+        editor.askCedric()
+        editor.showSettings()
+        XCTAssertTrue(editor.navigationController?.presentedViewController is SettingsHost)
+        resize(editor, .compact)
+        XCTAssertNotNil(editor.askPanel, "the panel went while Settings was in front")
+    }
 }

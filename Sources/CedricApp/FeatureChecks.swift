@@ -58,7 +58,7 @@ extension DevChecks {
     static func spellStep(_ app: AppDelegate) {
         let text = "I beleive this. A mispeled word, teh dog and teh cat.\nverry good, verry nice.\nzqxlearnwrd is new.\n`codde` and [linkk](https://exmple.com/pth).\n"
         let md = app.open(write("typos.md", text))!
-        let swift = app.open(write("typos.swift", "let mispeledName = 1 // a wrod in a comment\n"))!
+        let swift = app.open(write("typos.swift", "let mispeled = 1 // a wrod in a comment\n"))!
         // Large mode (a 120 K-character line): checked only as far as needed.
         let big = String(repeating: "word ", count: 6_000) + "tpyo " + String(repeating: "word ", count: 18_000) + "\n"
         let large = app.open(write("large.txt", big))!
@@ -197,7 +197,19 @@ extension DevChecks {
                 swift.textView.setSelectedRange(NSRange(location: 0, length: 0))
                 key(";", [.command, .option])
                 expect(swift.spellStep?.current?.word == "wrod", "in code, only comments and strings", swift.spellStep?.current?.word ?? "-")
+                // Another language: what is left is looked at again (astra-417). Change renamed the variable.
+                swift.setLanguage(.plain)
+                let inPlain = swift.spellStep?.current?.word ?? "-"
                 swift.spellStep?.done(nil)
+                swift.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                key(";", [.command, .option])
+                let first = swift.spellStep?.current?.word ?? "-"
+                swift.setLanguage(.swift)
+                expect(inPlain == "wrod" && first == "mispeled" && swift.spellStep?.current?.word == "wrod",
+                       "another language: the words left are the new one's", "\(inPlain) \(first) \(swift.spellStep?.current?.word ?? "-")")
+                swift.setLanguage(.json)
+                expect(swift.spellStep == nil, "and it closes where nothing is checked")
+                swift.setLanguage(.swift)
             },
             // Large mode: on demand, a few chunks at a time.
             sync {

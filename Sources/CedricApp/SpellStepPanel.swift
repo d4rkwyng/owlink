@@ -327,6 +327,20 @@ final class SpellStepController: NSObject, NSTableViewDataSource, NSTableViewDel
         onClose?()
     }
 
+    /// The tab's language changed (picked, found while typing, or from a new file name): what is checked did too. A
+    /// word found in Plain Text could be a name in Swift, and Change renamed it.
+    func languageChanged() {
+        guard let tab, panel.parent != nil else { return }
+        guard tab.spellingChecksThisDocument else {
+            if panel.isKeyWindow { done(nil) } else { closeWithTab() }
+            return
+        }
+        stepper.rescan(tab.textView.string as NSString)
+        // Typing in the document: the caret stays there.
+        typingOn = !panel.isKeyWindow
+        showNext()
+    }
+
     /// The tab is closing: the panel goes with it.
     func closeWithTab() {
         stepper.textReplaced()
