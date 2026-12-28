@@ -444,6 +444,8 @@ public struct BacklinkScan: Sendable {
     public private(set) var skipped = 0
     /// Notes read (not taken from the cache) in the last update.
     public private(set) var lastRead = 0
+    /// Bytes read from the notes in the last update.
+    public private(set) var lastBytes = 0
 
     public init(root: URL) { self.root = root.standardizedFileURL }
 
@@ -473,6 +475,7 @@ public struct BacklinkScan: Sendable {
         let list = notes.sorted()
         skipped = max(0, list.count - Self.maxFiles)
         lastRead = 0
+        lastBytes = 0
         let kept = Array(list.prefix(Self.maxFiles))
         let keep = Set(kept)
         for k in files.keys where !keep.contains(k) { files[k] = nil }
@@ -505,22 +508,23 @@ public struct BacklinkScan: Sendable {
         // counted: the result is partial), never read past `maxFileBytes`.
         var rootFD: Int32 = -1
         defer { if rootFD >= 0 { close(rootFD) } }
-        let reader: (String) -> NoteRead
+        let reader: (String, (size: Int, modified: Date)?) -> NoteRead
         if let read {
-            reader = read
+            reader = { rel, _ in read(rel) }
         } else {
             rootFD = Darwin.open(rootPath, O_RDONLY | O_DIRECTORY)
             let fd = rootFD
-            reader = { fd >= 0 ? Self.readBeneath($0, root: fd) : .skipped }
+            reader = { fd >= 0 ? Self.readBeneath($0, root: fd, known: $1) : .skipped }
         }
         for rel in kept {
             if cancelled() { return }
             let complete = files[rel].map { !tags || $0.tags != nil } ?? false
             if let changed, complete, !changed.contains(folder(rel)) { continue }
-            switch reader(rel) {
+            switch reader(rel, complete ? files[rel].map { ($0.size, $0.modified) } : nil) {
             case .gone: files[rel] = nil
             case .skipped: files[rel] = nil; skipped += 1
             case .read(let size, let date, let data):
+                lastBytes += data.count
                 if complete, let e = files[rel], e.size == size, e.modified == date { continue }
                 lastRead += 1
                 files[rel] = Entry(size: size, modified: date, refs: Self.refs(in: data), tags: tags ? Self.tags(in: data) : nil)
@@ -543,8 +547,11 @@ public struct BacklinkScan: Sendable {
     /// the folder, the last component never followed) that must be a
     /// regular file of at most `maxBytes`. A note replaced by a symbolic
     /// link, or reached through one that leads out, is skipped: what was
-    /// checked is what is read.
-    public static func readBeneath(_ rel: String, root: Int32, maxBytes: Int = maxFileBytes) -> NoteRead {
+    /// checked is what is read. `known`: the size and date of the note as
+    /// it was read before; with both still the same its bytes are not read
+    /// again (`data` is empty).
+    public static func readBeneath(_ rel: String, root: Int32, maxBytes: Int = maxFileBytes,
+                                   known: (size: Int, modified: Date)? = nil) -> NoteRead {
         // At each "/" byte: a text split missed one before a combining mark.
         let parts = FolderTree.components(rel)
         let fd = Beneath.open(parts, beneath: root, flags: O_RDONLY | O_NONBLOCK)
@@ -555,6 +562,7 @@ public struct BacklinkScan: Sendable {
         let size = Int(st.st_size)
         guard size <= maxBytes else { return .skipped }
         let modified = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1e9)
+        if let known, known.size == size, known.modified == modified { return .read(size: size, modified: modified, data: Data()) }
         var data = Data(count: size)
         var off = 0
         let ok = data.withUnsafeMutableBytes { raw -> Bool in

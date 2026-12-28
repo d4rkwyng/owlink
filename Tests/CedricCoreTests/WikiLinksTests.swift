@@ -178,6 +178,7 @@ private func writeTree(_ files: [String: String]) throws -> URL {
         #expect(notes.suggestions("del").first?.name == "Delta")
         scan.update(notes: notes.paths, dirty: [""])
         #expect(scan.lastRead == 1)
+        #expect(scan.lastBytes == 12, "only the new note's bytes: one save in a big folder read every note beside it (astra-168)")
         #expect(scan.backlinks(to: "Alpha.md", in: notes).map(\.source) == ["Beta.md", "Delta.md", "sub/Gamma.md"])
 
         // Rename: Beta → Bravo.

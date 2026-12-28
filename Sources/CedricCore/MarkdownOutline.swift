@@ -23,7 +23,9 @@ public enum MarkdownOutline {
         var out: [Heading] = []
         var fence: (char: Character, count: Int)?
         var inComment = false
-        var prev: (text: String, line: Int, paragraph: Bool)?
+        // A paragraph's lines are kept apart and joined only for a heading: joined as they come, a long text without
+        // blank lines is copied once a line.
+        var prev: (lines: [String], line: Int, paragraph: Bool)?
         var lineNo = -1
         var frontmatter = false
         text.enumerateLines { raw, stop in
@@ -69,7 +71,7 @@ public enum MarkdownOutline {
                 }
             }
             if indent <= 3, let p = prev, p.paragraph, let c = t.first, c == "=" || c == "-", t.allSatisfy({ $0 == c }) {
-                out.append(Heading(level: c == "=" ? 1 : 2, title: plain(p.text), line: p.line))
+                out.append(Heading(level: c == "=" ? 1 : 2, title: plain(p.lines.joined(separator: " ")), line: p.line))
                 if out.count >= limit { stop = true }
                 prev = nil
                 return
@@ -79,10 +81,10 @@ public enum MarkdownOutline {
             let paragraph = !isList && !t.hasPrefix(">") && !t.hasPrefix("|") && !t.hasPrefix("<")
             // A setext heading is the whole paragraph. `t` is already trimmed;
             // later lines join with one space, and the heading stays on the first line.
-            if paragraph, let p = prev, p.paragraph {
-                prev = (p.text + " " + t, p.line, true)
+            if paragraph, prev?.paragraph == true {
+                prev?.lines.append(t)
             } else {
-                prev = (t, lineNo, paragraph)
+                prev = ([t], lineNo, paragraph)
             }
         }
         return out
