@@ -19,6 +19,8 @@ Merged since the last release; ships in the next update.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
+- **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
+- **`cedric -w` (Mac):** If Owlink crashes or is forced to quit while the file is open, the command fails, so `git commit` stops instead of using an unfinished message.
 - **Ask Cedric:** An edit for selected text can still be applied after you type above or below the selection when the same text is also elsewhere in the document, such as a line with only `}`.
 - **Ask Cedric:** "Tick off the first task", "Uncheck line 4" and "Mark it as done" are understood as asking for a change.
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
@@ -739,6 +741,18 @@ spirit of Notepad++. Universal (Apple silicon and Intel), signed with Developer 
 - Two portable modules (CedricCore, CedricAI: Foundation only, no AppKit) and the AppKit app. llama.cpp is a pinned SwiftPM binary target (release b12360, checksum-verified), copied into `Contents/Frameworks`.
 - Releases: `Scripts/release.sh` builds universal, signs `llama.framework` and then the app with the hardened runtime and no entitlements, checks both carry the same Team ID, real-launches the signed app, notarizes, staples and zips; `.github/workflows/release.yml` runs it on a `v*` tag (a `-rcN` suffix makes a draft prerelease) and keeps Apple's notary log as a workflow artifact. `.github/workflows/tests.yml` runs the tests on pushes and pull requests with Swift 6.1. The version lives in one place, `CedricVersion.source`; the release refuses a build whose Info.plist, `CEDRIC_VERSION` or tag disagree with it.
 
+[0.7.8]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.8
+[0.7.7]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.7
+[0.7.6]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.6
+[0.7.5]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.5
+[0.7.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.4
+[0.7.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.3
+[0.7.2]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.2
+[0.7.1]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.1
+[0.6.5]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.5
+[0.6.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.4
+[0.6.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.3
+[0.6.2]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.2
 [0.6.0]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.0
 [0.5.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.5.4
 [0.5.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.5.3

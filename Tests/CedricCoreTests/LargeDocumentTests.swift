@@ -52,6 +52,21 @@ import Testing
         #expect(seen == ["none false", "longLine true", "size false", "size true"], "\(seen)")
     }
 
+    /// Three lines pasted over three, the last one very long: the line count stays, and every pasted line is looked
+    /// at all the same (astra-80: only the first was, and TextKit got the long line whole).
+    @Test func aPasteOverAsManyLinesCanMakeItLarge() {
+        var index = LineIndex("one\ntwo\nthree\nend\n" as NSString)
+        let pasted = "a\nb\n" + Self.line(30_000) + "\n"
+        let after = pasted + "end\n" as NSString, edited = NSRange(location: 0, length: (pasted as NSString).length)
+        let first = index.replace(NSRange(location: 0, length: 14), newLength: edited.length, in: after)
+        #expect(index.lineCount == 5)
+        let lines = index.lines(from: first, throughEditIn: edited)
+        #expect(LargeDocument.reason(afterEditOf: lines, in: index) == .longLine, "looked at \(lines)")
+        #expect(LargeDocument.needsChunks(afterEditOf: lines, in: index))
+        // A letter typed: its own line only.
+        #expect(index.lines(from: 1, throughEditIn: NSRange(location: 2, length: 1)) == 1..<2)
+    }
+
     @Test func anEditCanMakeItLarge() {
         // A paste of a long line into a small document: only the edited
         // lines are looked at.

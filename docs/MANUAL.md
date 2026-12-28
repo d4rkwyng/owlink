@@ -666,8 +666,9 @@ How words are counted, in every kind of file:
 ### Stats and a word goal
 
 **Click the word count** in the status bar (or choose **View › Show
-Statistics**, also in the command palette; with Full Keyboard Access on,
-Tab to the word count and press Space) for the stats popover: the
+Statistics**, also in the command palette; with Keyboard
+Navigation on in System Settings › Keyboard, press ⌃Tab to go from the text
+to the status bar, Tab to the word count and press Space) for the stats popover: the
 document's words, characters, lines and reading time, and the same for
 the selection beside them when there is one. Reading time is at 238 words
 a minute, the average for silent reading of non-fiction (Brysbaert, 2019).
@@ -1882,7 +1883,9 @@ script's own temp files (`cedric-stdin.*`, `cedric-wait.*`, `cedric-auth.*`
 in your temp folder), checked after `..` and symlinks are resolved.
 With `-w` the script makes a `cedric-wait.*` marker file in the temp
 folder and passes it along; Owlink deletes it when that file's tab closes
-(or when Owlink quits), and the script returns.
+(or when Owlink quits), and the script returns. If Owlink crashes or is
+forced to quit first, the script fails, so `git commit` stops instead of
+using an unfinished message.
 
 ## Privacy and what stays on this Mac
 
