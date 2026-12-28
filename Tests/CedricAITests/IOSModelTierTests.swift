@@ -109,6 +109,32 @@ final class GateSpyRuntime: BuiltInRuntime, @unchecked Sendable {
         #expect(r2.spy.loads == 1 && r2.spy.limit == 4096)
     }
 
+    private final class Loaded: LoadedModel, @unchecked Sendable {
+        func generate(_ request: GenerationRequest) async throws -> GenerationResult { throw BuiltInError.cancelled }
+        func unload() {}
+    }
+    private struct LoadingRuntime: BuiltInRuntime {
+        func load(modelAt url: URL) async throws -> any LoadedModel { Loaded() }
+    }
+
+    /// astra-63: a model loaded with 4K was asked questions sized for its usual window, and refused them.
+    @Test func questionsAreSizedForTheWindowTheModelWasLoadedWith() async throws {
+        let m = try #require(ModelCatalog.bundled()?.model(id: "qwen2.5-coder-1.5b-instruct-q4_k_m"))
+        // A path of its own: the windows are kept by file.
+        let url = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)/\(m.fileName)")
+        let engine = BuiltInChatEngine(model: m, path: url)
+        let usual = engine.contextBudget
+        let small = ContextWindow.budgetUnits(contextTokens: 4096)
+        try #require(usual > small, "this machine's usual window is more than 4K")
+        do {
+            let loaded = try await MemoryGatedRuntime(LoadingRuntime(), measure: { DeviceMemoryBudget(availableBytes: 2_518_763_607) })
+                .load(modelAt: url)
+            #expect(engine.contextBudget == small)
+            withExtendedLifetime(loaded) {}
+        }
+        #expect(engine.contextBudget == usual, "out of memory: the usual one again")
+    }
+
     @Test func doesNotFitRefusesWithAMessageAndNeverLoads() async {
         let r = await run(available: 2_362_176_255)
         #expect(r.spy.loads == 0)

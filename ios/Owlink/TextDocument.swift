@@ -836,8 +836,11 @@ final class TextDocument: UIDocument {
 
     var displayName: String { fileURL.lastPathComponent }
 
-    /// The file types the document browser shows: text of any kind, and any
-    /// other file (opened as text when it is text).
+    /// The file types the document browser shows: text of any kind, any
+    /// other file (opened as text when it is text), and the documents that
+    /// are folders (older Pages, Numbers and Keynote ones, RTFD), which are
+    /// no `.data` and were grayed out; the viewer shows them (astra-197).
     static let browsableTypes: [UTType] = [.text, .sourceCode, .script, .json, .xml, .yaml, .commaSeparatedText,
-                                            .propertyList, .data]
+                                            .propertyList, .data, .rtfd]
+        + ["com.apple.iwork.pages.pages", "com.apple.iwork.numbers.numbers", "com.apple.iwork.keynote.key"].compactMap { UTType($0) }
 }
