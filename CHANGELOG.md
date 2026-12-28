@@ -18,6 +18,7 @@ Merged since the last release; ships in the next update.
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
 - **Cedric with mlx-serve or vLLM:** Cedric uses the context size the server gives, so he reads much more of a long document at a time. Before, he assumed the smallest.
 - **Cedric with a server:** On Automatic, Cedric uses the model your server already has loaded, whatever its size, instead of making it load a small one. A model you chose is still the one used.
+- **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
