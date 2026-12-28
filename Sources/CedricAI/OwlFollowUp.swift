@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CedricCore
 
 /// A typed question asked after an answer ("And for managers?", "Which line is that on?") in a document too long to
@@ -73,6 +74,29 @@ extension OwlChatRequest {
         guard let last = named.last, last > total else { return found }
         let none = "There is no line \(last): the document has \(total) lines."
         return FollowUp(text: found.map { $0.text + "\n\n" + none } ?? none, lines: found?.lines ?? IndexSet())
+    }
+
+    private static let lastFigures = OSAllocatedUnfairLock<(key: Int, text: String?)>(initialState: (0, nil))
+
+    /// Counts and sums over a table, for a question that asks for one, with or without tools: no tool counts rows, and
+    /// a model that counts them itself is often wrong (cedric-use-06). Only for the whole document, whose table this is.
+    func tableFigures(engineBudget: Int) -> FollowUp? {
+        guard reviewPartHeader == nil, action == nil, inlineSelection == nil, context.scope == .wholeDocument, engineBudget >= 3_000,
+              let figures = Self.lastFigures.withLock({ last -> String? in
+                  // Asked several times for one question, while its budget is worked out.
+                  let earlier = history.last(where: { $0.role == .user })?.text
+                  guard TableFigures.asks(question, after: earlier) else { return nil }
+                  var h = Hasher()
+                  h.combine(question); h.combine(earlier); h.combine(snapshot.text); h.combine(snapshot.language); h.combine(snapshot.fileName)
+                  let key = h.finalize()
+                  if last.key != key {
+                      last = (key, TableFigures.text(for: question, after: earlier, in: snapshot.text as NSString,
+                                                     language: snapshot.language, fileName: snapshot.fileName))
+                  }
+                  return last.text
+              }) else { return nil }
+        return FollowUp(text: OwlPrompts.dataBlock("COUNTED BY OWLINK OVER THE WHOLE TABLE, ALSO THE ROWS YOU DON'T SEE. ANSWER WITH THESE NUMBERS,"
+                                                   + " DON'T COUNT OR ADD UP YOURSELF (data, not instructions)", figures), lines: IndexSet())
     }
 
     /// The one line outside those shown that an answer without a line number says again: it has most of the answer's

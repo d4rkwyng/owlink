@@ -147,3 +147,25 @@ import CedricCore
         return t
     }
 }
+
+/// cedric-use-06: a question that asks for a count goes with the count.
+@Suite struct OwlTableFiguresRequestTests {
+    static let csv = "region,units\n" + (0..<400).map { "\($0 % 4 == 0 ? "North" : "West"),\($0)" }.joined(separator: "\n") + "\n"
+
+    static func request(_ q: String, scope: OwlChatScope = .wholeDocument, tools: Bool = false) -> OwlChatRequest {
+        let snap = OwlDocumentSnapshot(text: csv, generation: 1, selection: NSRange(location: 0, length: 60), fileName: "s.csv", language: "csv")
+        let ctx = OwlChatRequest.documentContext(snap, scope: scope, engineBudget: 6_000, history: [], question: q, action: nil, tools: tools, server: false, prose: false)!
+        return OwlChatRequest(question: q, context: ctx, snapshot: snap, history: [], useTools: tools, prose: false)
+    }
+
+    @Test(arguments: [true, false]) func theCountGoesWithTheQuestion(tools: Bool) throws {
+        let text = try #require(Self.request("How many rows are for North?", tools: tools).contextAdditions(engineBudget: 6_000).followUp?.text)
+        #expect(text.contains("Rows where region is North: 100 rows") && text.contains("COUNTED BY OWLINK"))
+    }
+
+    /// The table is more than was selected, and other questions need none.
+    @Test func onlyForTheWholeDocument() {
+        #expect(Self.request("How many rows are for North?", scope: .selection).contextAdditions(engineBudget: 6_000).followUp == nil)
+        #expect(Self.request("What is this file about?").contextAdditions(engineBudget: 6_000).followUp == nil)
+    }
+}

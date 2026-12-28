@@ -475,7 +475,8 @@ public struct OwlChatRequest: Sendable {
         let reservation = min(2_000, max(0, room))
         let digest = digest(budget: reservation)
         return ContextAdditions(checks: checks, digest: digest, digestReservation: digest == nil ? 0 : reservation,
-                                followUp: namedLines(engineBudget: engineBudget) ?? followUp(engineBudget: engineBudget))
+                                followUp: tableFigures(engineBudget: engineBudget) ?? namedLines(engineBudget: engineBudget)
+                                    ?? followUp(engineBudget: engineBudget))
     }
 
     /// Room for numbered document text, using the same additions as the runner.
