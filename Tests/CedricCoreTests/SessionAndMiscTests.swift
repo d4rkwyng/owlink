@@ -414,4 +414,15 @@ func tempDir() -> URL {
         #expect(UntitledNames.next(open: ["notes.md", "Untitled 2"]) == "Untitled")
         #expect(UntitledNames.next(open: ["Sans titre"], base: "Sans titre") == "Sans titre 2")
     }
+
+    /// Text opened from a zip keeps its file's name, also in Save As.
+    @Test func textNamedLikeAFile() {
+        #expect(UntitledNames.next(open: [], file: "notes.md") == "notes.md")
+        #expect(UntitledNames.next(open: ["notes.md", "notes 2.md"], file: "notes.md") == "notes 3.md")
+        #expect(UntitledNames.next(open: ["Makefile"], file: "Makefile") == "Makefile 2")
+        #expect(UntitledNames.suggestedFileName("Makefile", namedLikeFile: true, markdown: false) == "Makefile")
+        #expect(UntitledNames.suggestedFileName("notes.md", namedLikeFile: true, markdown: true) == "notes.md")
+        #expect(UntitledNames.suggestedFileName("Untitled", namedLikeFile: false, markdown: true) == "Untitled.md")
+        #expect(UntitledNames.suggestedFileName("Budget 1.5", namedLikeFile: false, markdown: false) == "Budget 1.5.txt")
+    }
 }
