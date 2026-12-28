@@ -173,7 +173,7 @@ extension EditorViewController {
                 self.document.discardOpenedCopy()
                 OpenDocuments.registry.unregister(path: self.document.recoveryPath, window: self.windowID)
                 // Closed on purpose: the next launch starts at the browser.
-                LastOpenDocument.shared.forget(self.document.fileURL)
+                WindowDocuments.forget(self.document.fileURL, in: self.windowID)
                 // Its detached preview windows close with it.
                 DetachedPreviews.documentClosed(path: self.document.recoveryPath)
                 let after = self.afterClose
@@ -437,7 +437,7 @@ extension EditorViewController {
                                     to: newURL.standardizedFileURL.path,
                                     window: windowID)
         recoveryWriter.documentMoved(to: newURL)
-        LastOpenDocument.shared.moved(from: oldURL, to: newURL)
+        WindowDocuments.moved(from: oldURL, to: newURL, in: windowID)
         navigationItem.documentProperties = UIDocumentProperties(url: newURL)
         updateEdited()
     }

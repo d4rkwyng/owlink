@@ -287,8 +287,9 @@ final class LastOpenDocumentTests: XCTestCase {
 
     /// Every way a reopen ends lets the launch offer through again.
     func testCancelledReopenStopsHoldingTheOffer() {
-        RecoveryOffer.reopenStarted()
-        RecoveryOffer.reopenStarted()
+        let browser = DocumentBrowserViewController()
+        RecoveryOffer.reopenStarted(browser)
+        RecoveryOffer.reopenStarted(browser)
         XCTAssertTrue(RecoveryOffer.reopenInFlight)
         RecoveryOffer.reopenCancelled()
         XCTAssertFalse(RecoveryOffer.reopenInFlight)

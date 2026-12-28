@@ -242,4 +242,29 @@ final class LaunchDraftsAllOfferedTests: XCTestCase {
         RecoveryOffer.offerLeftovers(from: b)
         _ = try nextAlert(titled: "first.txt")
     }
+
+    /// Two iPad windows at launch, one reopening its document: the draft is offered by the one that shows its
+    /// browser, once the other is done. Never by the one whose document is about to appear: the question came up
+    /// first, and the document didn't.
+    func testTheDraftIsOfferedByTheWindowThatShowsItsBrowser() throws {
+        try leaveDraft("first.txt", text: "first draft\n", age: 10)
+        let reopening = DocumentBrowserViewController(), idle = DocumentBrowserViewController()
+        RecoveryOffer.skipLaunchOffer()
+        window(reopening)
+        window(idle)
+        spin(until: { false }, seconds: 0.5)
+        RecoveryOffer.resetForTests()
+        RecoveryOffer.reopenStarted(reopening)
+        RecoveryOffer.offerLeftovers(from: reopening)
+        RecoveryOffer.reopenFinished(opened: true, browser: reopening)
+        spin(until: { !alerts.isEmpty }, seconds: 1)
+        XCTAssertTrue(alerts.isEmpty, "over the document that is about to appear")
+
+        RecoveryOffer.reopenStarted(reopening)
+        RecoveryOffer.offerLeftovers(from: idle)
+        spin(until: { !alerts.isEmpty }, seconds: 1)
+        XCTAssertTrue(alerts.isEmpty, "the draft may be the document being reopened")
+        RecoveryOffer.reopenFinished(opened: true, browser: reopening)
+        _ = try nextAlert(titled: "first.txt")
+    }
 }

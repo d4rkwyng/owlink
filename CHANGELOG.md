@@ -27,6 +27,7 @@ Merged since the last release; ships in the next update.
 - **Built-in models (iPad and iPhone):** A model that is downloading still shows its progress when you close Settings and open it again, or open it in a second window. Before, it looked paused and Resume downloaded it a second time.
 - **Ask Cedric (iPhone and iPad):** When memory is short and the built-in model gets a smaller window, questions are cut to fit it. Before, every question about a longer document failed with "Too much text for this model".
 - **Links and images in notes (iPhone and iPad):** When a folder you let Owlink read was deleted and made again, choosing it again works at once.
+- **Windows (iPad):** Every window opens its own document again after you restart Owlink, or when iPadOS had closed the window to free memory. Before, only one window did, with the document opened last, and the others showed the file browser.
 - **VoiceOver (iPhone and iPad):** Cedric's hint is read when its bubble opens, and an answer in Ask Cedric when it is ready, or why there is none.
 - **Ask Cedric (iPhone and iPad):** The lines of a proposed change grow with the system's text size, like the rest of the answer.
 - **File browser (iPhone and iPad):** Pages, Numbers and Keynote documents in the older folder format, and RTFD documents, can be chosen instead of being grayed out.

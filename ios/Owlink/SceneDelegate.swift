@@ -31,13 +31,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // process, by the first window whichever it does, so windows
         // opened later start at the browser.
         let openingExplicitFile = !options.urlContexts.isEmpty || TestLaunch.active
-        let reopenLast = Self.launchReopen.consider(openingExplicitFile: openingExplicitFile,
-                                                    reopenSetting: AppSettings.reopenFilesFromLastSession)
+        // A window with a document of its own reopens that one, whenever it connects.
+        let isFirst = Self.launchReopen.consider(openingExplicitFile: openingExplicitFile,
+                                                 reopenSetting: AppSettings.reopenFilesFromLastSession)
         // Off: an earlier version kept the last file's path all the same.
-        if !AppSettings.reopenFilesFromLastSession { LastOpenDocument.shared.settingChanged() }
+        if !AppSettings.reopenFilesFromLastSession { WindowDocuments.settingChanged() }
+        let own = WindowDocuments.record(session)
+        let reopen = WindowDocuments.reopen(own: own.storedPath, last: LastOpenDocument.shared.storedPath,
+                                            others: WindowDocuments.others(than: session), isFirst: isFirst,
+                                            openingExplicitFile: openingExplicitFile, setting: AppSettings.reopenFilesFromLastSession)
+        let reopenLast = reopen != .nothing
         // Held before the browser shows: its viewDidAppear mustn't offer
         // recovery copies over the document being reopened.
-        if reopenLast { RecoveryOffer.reopenStarted() }
+        if reopenLast { RecoveryOffer.reopenStarted(browser) }
         w.makeKeyAndVisible()
         window = w
         ws.sizeRestrictions?.minimumSize = CGSize(width: 320, height: 400)
@@ -103,7 +109,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         } else if let url = TestLaunch.documentToOpen() {
             browser.presentDocument(at: url)
         } else if reopenLast {
-            if let url = LastOpenDocument.shared.resolve() {
+            if let url = (reopen == .own ? own : LastOpenDocument.shared).resolve() {
                 // The hold ends when the open does.
                 browser.reopenLastDocument(at: url)
             } else {
@@ -758,7 +764,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
     /// document quietly. If it can't be opened the record is forgotten and
     /// the browser stays, with no alert.
     func reopenLastDocument(at url: URL) {
-        RecoveryOffer.reopenStarted()
+        RecoveryOffer.reopenStarted(self)
         presentDocument(at: url, reopening: true)
     }
 
@@ -770,14 +776,18 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         // Every way a reopen ends clears the hold on the recovery offer,
         // even with this browser gone, and a reopen that failed forgets
         // the record (and its security scope).
+        let window = windowID, me = ObjectIdentifier(self)
         let finishReopen: (Bool) -> Void = { [weak self] opened in
             guard reopening else { return }
-            // Not when another window has it open: the record is that window's now (astra-304).
-            if !opened, self?.isOpenElsewhere(url) != true { LastOpenDocument.shared.forget(url) }
+            if !opened {
+                WindowDocuments.record(window)?.forget(url)
+                // Not when another window has it open: the record is that window's now (astra-304).
+                if self?.isOpenElsewhere(url) != true { LastOpenDocument.shared.forget(url) }
+            }
             if let self {
                 RecoveryOffer.reopenFinished(opened: opened, browser: self)
             } else {
-                RecoveryOffer.reopenCancelled()
+                RecoveryOffer.reopenCancelled(me)
             }
         }
         // Restore at launch that ends without an editor: the draft is kept, and the next one is offered.
@@ -791,7 +801,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
         // only an unknown binary among it gets the binary notice. A linked
         // note (`expecting`), recovered text or Open Anyway is text already.
         if !viewerChecked, !binaryOK, recovered == nil, expecting == nil {
-            FileViewer.present(url, over: self, reopening: reopening, openText: { [weak self] in
+            FileViewer.present(url, over: self, window: window, reopening: reopening, openText: { [weak self] in
                 self?.presentDocument(at: url, viewerChecked: true)
             }) { [weak self] shown in
                 if shown { finishReopen(true); return }
@@ -823,6 +833,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                 // came up first and UIKit refused this one, or it was never offered.
                 if reopening {
                     guard case .binary = outcome else { finishReopen(false); return }
+                    WindowDocuments.record(window)?.forget(url)
                     if !self.isOpenElsewhere(url) { LastOpenDocument.shared.forget(url) }
                 }
                 switch outcome {
@@ -838,7 +849,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
                     })
                     a.addAction(UIAlertAction(title: String(localized: "Open as Text"), style: .default) { _ in
                         // The offer waits until this one's editor has closed.
-                        if reopening { RecoveryOffer.reopenCancelled() }
+                        if reopening { RecoveryOffer.reopenCancelled(me) }
                         self.presentDocument(at: url, binaryOK: true, recovered: recovered, expecting: expecting)
                     })
                     RecoveryOffer.present(a, self)
@@ -864,7 +875,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
             let recovery = EditorViewController.reopenRecovery(for: doc, recovered: recovered)
             let editor = EditorViewController(document: doc, recovery: recovery, windowID: self.windowID)
             // Open in an editor: reopened at the next launch until closed.
-            LastOpenDocument.shared.remember(doc.fileURL)
+            WindowDocuments.remember(doc.fileURL, in: window)
             let nav = EditorNavigationController(rootViewController: editor)
             nav.modalPresentationStyle = .fullScreen
             nav.navigationBar.prefersLargeTitles = false
