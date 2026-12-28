@@ -517,6 +517,44 @@ extension DevChecks {
             },
         ]
         steps += stepsCut
+        let rtl = app.open(write("multicaret-rtl.txt", "x\n"))!
+        sized(rtl)
+        let hebrew = "שלום עולם\nabc\nשלום עולם\n"
+        func two(_ a: Int, _ b: Int) {
+            focus(rtl)
+            escape()
+            put2(rtl.textView, hebrew, caret: a)
+            rtl.textView.setCarets([MultiCaret.Caret(at: a), MultiCaret.Caret(at: b)], primary: 0)
+        }
+        let stepsRTL: [Step] = [
+            sync { two(3, 17) },
+            sync {
+                expect(rtl.textView.multiCarets?.count == 2, "two carets in Hebrew words", ranges(rtl.textView).description)
+                arrow(NSRightArrowFunctionKey, 124, [.shift])
+                arrow(NSRightArrowFunctionKey, 124, [.shift])
+            },
+            sync {
+                let want = [NSRange(location: 1, length: 2), NSRange(location: 15, length: 2)]
+                expect(ranges(rtl.textView) == want, "astra-117: ⇧→ in right-to-left text selects to the right on screen, at every caret",
+                       ranges(rtl.textView).description)
+                arrow(NSRightArrowFunctionKey, 124)
+            },
+            sync {
+                expect(ranges(rtl.textView).map(\.location) == [1, 15] && ranges(rtl.textView).allSatisfy { $0.length == 0 },
+                       "→ on a selection goes to its right end on screen", ranges(rtl.textView).description)
+                arrow(NSLeftArrowFunctionKey, 123)
+            },
+            sync {
+                expect(ranges(rtl.textView).map(\.location) == [2, 16], "← goes on in the text", ranges(rtl.textView).description)
+                arrow(NSRightArrowFunctionKey, 124, [.option])
+            },
+            sync {
+                expect(ranges(rtl.textView).map(\.location) == [0, 14], "⌥→ goes to the word's right end", ranges(rtl.textView).description)
+                escape()
+                rtl.doc.markSaved()
+            },
+        ]
+        steps += stepsRTL
         run(steps)
     }
 }

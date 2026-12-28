@@ -28,9 +28,11 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric (iPhone and iPad):** When memory is short and the built-in model gets a smaller window, questions are cut to fit it. Before, every question about a longer document failed with "Too much text for this model".
 - **Links and images in notes (iPhone and iPad):** When a folder you let Owlink read was deleted and made again, choosing it again works at once.
 - **VoiceOver (iPhone and iPad):** Cedric's hint is read when its bubble opens, and an answer in Ask Cedric when it is ready, or why there is none.
+- **Ask Cedric (iPhone and iPad):** The lines of a proposed change grow with the system's text size, like the rest of the answer.
 - **File browser (iPhone and iPad):** Pages, Numbers and Keynote documents in the older folder format, and RTFD documents, can be chosen instead of being grayed out.
 - **Export (Mac):** An export over a file whose access rules keep people from reading it keeps those rules.
 - **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
+- **Several cursors (Mac):** In Hebrew, Arabic and other right-to-left text, the left and right arrow keys move and select in the direction of the arrow, as they do with one cursor.
 - **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
 - **`cedric -w` (Mac):** If Owlink crashes or is forced to quit while the file is open, the command fails, so `git commit` stops instead of using an unfinished message.
 - **Ask Cedric:** An edit for selected text can still be applied after you type above or below the selection when the same text is also elsewhere in the document, such as a line with only `}`.

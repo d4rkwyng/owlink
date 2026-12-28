@@ -225,4 +225,40 @@ import Testing
         let lines = LineIndex(text)
         #expect(MultiCaret.move(carets(0, 3), .lineEnd, extend: false, in: text, lines: lines).map(\.head) == [2, 5])
     }
+
+    /// Beside right-to-left text ← and → go as the text is drawn, which only the view knows: it is asked
+    /// there, and nowhere else (astra-117).
+    @Test func sidewaysMovesInRightToLeftTextAskTheView() {
+        let text = "abcd\nשלום\nab שלום\n" as NSString
+        let lines = LineIndex(text)
+        var asked: [NSRange] = []
+        // The view's answer for → in Hebrew: one back in the text.
+        func right(_ c: [Caret], extend: Bool) -> [Caret] {
+            MultiCaret.move(c, .right, extend: extend, in: text, lines: lines, onScreen: { asked.append($0); return $0.location - 1 })
+        }
+        #expect(right(carets(1, 7), extend: false).map(\.head) == [2, 6])
+        #expect(asked == [r(7)])
+        #expect(right(carets(1, 7), extend: true) == [Caret(anchor: 1, head: 2), Caret(anchor: 7, head: 6)])
+        // A selection is not extended from: the view gets all of it to collapse, and only its head to extend.
+        asked = []
+        _ = right([Caret(r(6, 2))], extend: false)
+        _ = right([Caret(r(6, 2))], extend: true)
+        #expect(asked == [r(6, 2), r(8)])
+        // Up, down and the line's ends don't ask; nor does a move with no view to ask.
+        asked = []
+        _ = MultiCaret.move(carets(7), .down, extend: false, in: text, lines: lines, onScreen: { asked.append($0); return 0 })
+        #expect(asked.isEmpty)
+        #expect(MultiCaret.move(carets(7), .right, extend: false, in: text, lines: lines).map(\.head) == [8])
+    }
+
+    @Test func rightToLeftTextIsLookedForOnlyNearTheCaret() {
+        let long = String(repeating: "x", count: 5000)
+        let text = (long + "ש\nä 😀 漢字 “q”\n" + "مرحبا") as NSString
+        let lines = LineIndex(text)
+        #expect(!MultiCaret.hasRightToLeft(near: 10, in: text, lines: lines))
+        #expect(MultiCaret.hasRightToLeft(near: 4800, in: text, lines: lines))
+        #expect(!MultiCaret.hasRightToLeft(near: 5003, in: text, lines: lines), "accents, emoji and Han are not right-to-left")
+        #expect(MultiCaret.hasRightToLeft(near: text.length, in: text, lines: lines))
+        #expect(!MultiCaret.hasRightToLeft(near: 0, in: "", lines: LineIndex("")))
+    }
 }

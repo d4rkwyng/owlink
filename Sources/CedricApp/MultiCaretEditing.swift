@@ -382,6 +382,19 @@ extension EditorTextView {
         return true
     }
 
+    /// Where ← or → (or by word) takes a caret at `range` as the text is
+    /// drawn: what AppKit itself does with one caret.
+    private func sidewaysTarget(_ motion: MultiCaret.Motion, from range: NSRange) -> Int? {
+        guard let tlm = textLayoutManager, let r = textRange(for: range) else { return nil }
+        let right = motion == .right || motion == .wordRight
+        let word = motion == .wordLeft || motion == .wordRight
+        let from = NSTextSelection(range: r, affinity: .downstream, granularity: .character)
+        let to = tlm.textSelectionNavigation.destinationSelection(for: from, direction: right ? .right : .left,
+                                                                  destination: word ? .word : .character,
+                                                                  extending: false, confined: false)
+        return (to?.textRanges.first?.location).map { offset(of: $0) }
+    }
+
     /// Key commands with several carets. True when handled; anything not
     /// handled here collapses to the primary caret and runs as usual.
     @discardableResult
@@ -389,8 +402,10 @@ extension EditorTextView {
         guard let carets = multiCarets else { return false }
         let ns = string as NSString
         let p = multiPrimary
-        func move(_ m: MultiCaret.Motion, extend: Bool = false) {
-            var moved = MultiCaret.move(carets, m, extend: extend, in: ns, lines: lines, tabWidth: tabWidth)
+        /// `onScreen`: left and right as drawn, so → goes back in the text inside right-to-left words, as with one caret.
+        func move(_ m: MultiCaret.Motion, extend: Bool = false, onScreen: Bool = false) {
+            var moved = MultiCaret.move(carets, m, extend: extend, in: ns, lines: lines, tabWidth: tabWidth,
+                                        onScreen: onScreen ? { self.sidewaysTarget(m, from: $0) } : nil)
             // Key moves skip past folded text, as a single caret's do (astra-396):
             // otherwise a caret lands in a fold and the caret layer opens it.
             if let folding, !folding.isEmpty, moved.count == carets.count {
@@ -441,20 +456,28 @@ extension EditorTextView {
         case "deleteWordForward:": delete(.wordForward)
         case "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:": delete(.toLineStart)
         case "deleteToEndOfLine:", "deleteToEndOfParagraph:": delete(.toLineEnd)
-        case "moveLeft:", "moveBackward:": move(.left)
-        case "moveRight:", "moveForward:": move(.right)
+        case "moveLeft:": move(.left, onScreen: true)
+        case "moveBackward:": move(.left)
+        case "moveRight:": move(.right, onScreen: true)
+        case "moveForward:": move(.right)
         case "moveUp:": move(.up)
         case "moveDown:": move(.down)
-        case "moveWordLeft:", "moveWordBackward:": move(.wordLeft)
-        case "moveWordRight:", "moveWordForward:": move(.wordRight)
+        case "moveWordLeft:": move(.wordLeft, onScreen: true)
+        case "moveWordBackward:": move(.wordLeft)
+        case "moveWordRight:": move(.wordRight, onScreen: true)
+        case "moveWordForward:": move(.wordRight)
         case "moveToBeginningOfLine:", "moveToLeftEndOfLine:", "moveToBeginningOfParagraph:": move(.lineStart)
         case "moveToEndOfLine:", "moveToRightEndOfLine:", "moveToEndOfParagraph:": move(.lineEnd)
-        case "moveLeftAndModifySelection:", "moveBackwardAndModifySelection:": move(.left, extend: true)
-        case "moveRightAndModifySelection:", "moveForwardAndModifySelection:": move(.right, extend: true)
+        case "moveLeftAndModifySelection:": move(.left, extend: true, onScreen: true)
+        case "moveBackwardAndModifySelection:": move(.left, extend: true)
+        case "moveRightAndModifySelection:": move(.right, extend: true, onScreen: true)
+        case "moveForwardAndModifySelection:": move(.right, extend: true)
         case "moveUpAndModifySelection:": move(.up, extend: true)
         case "moveDownAndModifySelection:": move(.down, extend: true)
-        case "moveWordLeftAndModifySelection:", "moveWordBackwardAndModifySelection:": move(.wordLeft, extend: true)
-        case "moveWordRightAndModifySelection:", "moveWordForwardAndModifySelection:": move(.wordRight, extend: true)
+        case "moveWordLeftAndModifySelection:": move(.wordLeft, extend: true, onScreen: true)
+        case "moveWordBackwardAndModifySelection:": move(.wordLeft, extend: true)
+        case "moveWordRightAndModifySelection:": move(.wordRight, extend: true, onScreen: true)
+        case "moveWordForwardAndModifySelection:": move(.wordRight, extend: true)
         case "moveToBeginningOfLineAndModifySelection:", "moveToLeftEndOfLineAndModifySelection:",
              "moveParagraphBackwardAndModifySelection:": move(.lineStart, extend: true)
         case "moveToEndOfLineAndModifySelection:", "moveToRightEndOfLineAndModifySelection:",
