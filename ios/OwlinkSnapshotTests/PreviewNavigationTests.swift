@@ -985,6 +985,38 @@ final class PreviewNavigationTests: XCTestCase {
         XCTAssertLessThan(preview.web.scrollView.contentOffset.y, 50)
     }
 
+    /// FIX (astra-149): the page rendered again after its process died went back to the link's heading, wherever the
+    /// reader had scrolled since.
+    func testAPageRenderedAgainKeepsThePlaceNotTheLinksHeading() async throws {
+        let (root, doc) = try anchorTree()
+        let preview = PreviewController()
+        host(preview)
+        preview.documentURL = doc
+        preview.show(markdown: "x", palette: EditorPalettes.light)
+        try await waitForLoad(preview)
+        var n = preview.anchorScrolls
+        preview.handleLink(try link("long.md#part", in: root), command: false)
+        try await waitForAnchor(preview, after: n)
+        let s = preview.web.scrollView, heading = s.contentOffset.y
+        let away = s.contentSize.height - s.bounds.height - 200
+        XCTAssertGreaterThan(away, heading + 300)
+        s.setContentOffset(CGPoint(x: 0, y: away), animated: false)
+        n = preview.anchorScrolls
+        let loads = preview.pageLoads
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        try await waitFor("page rendered again") { preview.pageLoads == loads + 1 && preview.finishedPageLoad }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(preview.anchorScrolls, n, "not scrolled to the heading again")
+        XCTAssertEqual(s.contentOffset.y, away, accuracy: 60, "the reader's place (the heading is at \(heading))")
+
+        // It dies again before the page is up: a link's page still goes to its heading.
+        preview.handleLink(try link("long.md#the-part", in: root), command: false)
+        preview.webViewWebContentProcessDidTerminate(preview.web)
+        try await waitForAnchor(preview, after: n)
+        XCTAssertEqual(preview.lastAnchor?.fragment, "the-part")
+        XCTAssertEqual(preview.lastAnchor?.found, true)
+    }
+
     func testFragmentNamingTheHeadingTextFindsItsSlug() async throws {
         let (root, doc) = try anchorTree()
         let preview = PreviewController()
