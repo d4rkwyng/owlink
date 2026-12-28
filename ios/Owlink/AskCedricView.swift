@@ -126,6 +126,11 @@ final class AskCedricModel: ObservableObject {
     var documentNow: () -> DocumentNow = { DocumentNow(text: "", generation: 0, readOnly: true, large: false, lines: LineIndex()) }
     var makeSnapshot: () -> OwlDocumentSnapshot = { OwlDocumentSnapshot(text: "", generation: 0) }
     var askIsVisible: () -> Bool = { false }
+    /// Says a finished answer to VoiceOver, over what else it is about to say (tests: their own).
+    var announce: (String) -> Void = {
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
+            string: $0, attributes: [.accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority.high]))
+    }
     var settingsProvider: () -> LocalAISettings? = { AskCedricModel.chatSettings() }
     var makeEngine: (LocalAISettings) async -> (any OwlChatEngine)? = { await OwlChatEngines.make(settings: $0) }
     /// The current check or answer (tests await it).
@@ -451,7 +456,15 @@ final class AskCedricModel: ObservableObject {
             self.entries.append(Entry(role: .note, text: note))
             self.running = false
             self.startedAt = nil
+            self.announceEnd(summary + "\n" + note, proposals: 0)
         } }
+    }
+
+    /// The answer, or why there is none, for VoiceOver, as on the Mac: nothing else says it has come (astra-865).
+    private func announceEnd(_ text: String, proposals: Int) {
+        guard askIsVisible() else { return }
+        let said = OwlChatAnnouncement.text(text, proposals: proposals)
+        if !said.isEmpty { announce(said) }
     }
 
     /// Stop while a script check is scanning or making its engine: it ends
@@ -463,6 +476,7 @@ final class AskCedricModel: ObservableObject {
         entries.append(Entry(role: .note, text: String(localized: "Stopped.")))
         running = false
         startedAt = nil
+        announceEnd(String(localized: "Stopped."), proposals: 0)
     }
 
     /// What the chat says when a spelling request opened Fix Typos (the
@@ -553,6 +567,7 @@ final class AskCedricModel: ObservableObject {
                 if self.requestID == id {
                     self.running = false
                     self.startedAt = nil
+                    if let said = self.entries.first(where: { $0.id == answerID }) { self.announceEnd(said.text, proposals: said.cards.count) }
                     self.keepCitedLines(answerID)
                     self.answerID = nil
                     self.verdictStream = nil

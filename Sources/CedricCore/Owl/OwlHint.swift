@@ -20,6 +20,13 @@ public struct OwlHint: Sendable, Equatable, Identifiable {
         self.replacement = replacement
         self.source = source
     }
+
+    /// What VoiceOver says when the hint appears.
+    public var spoken: String {
+        guard let detail, !detail.isEmpty else { return title }
+        let ended = title.last.map { ".?!…".contains($0) } ?? true
+        return title + (ended ? " " : ". ") + detail
+    }
 }
 
 public struct OwlContext: Sendable {

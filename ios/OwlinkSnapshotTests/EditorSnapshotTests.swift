@@ -580,8 +580,12 @@ final class EditorSnapshotTests: XCTestCase {
         let shown = try XCTUnwrap(editor.owl.visible, "no hint")
         XCTAssertTrue(shown.hint.title.contains("spaces"), shown.hint.title)
         XCTAssertFalse(editor.owlSprite.isHidden)
+        var said: [String] = []
+        editor.announceAccessibility = { said.append($0) }
         editor.openHint()
         XCTAssertFalse(editor.hintBar.isHidden)
+        editor.openHint()
+        XCTAssertEqual(said, [shown.hint.spoken], "VoiceOver hears it, once (astra-865)")
         try snapshot(w, "test-owl-hint")
         // Only the spaces at the line ends go, and one undo brings back the exact text (astra-244).
         let before = try XCTUnwrap(editor.textView.text)

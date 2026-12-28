@@ -192,6 +192,32 @@ final class PreviewRichTests: XCTestCase {
         XCTAssertEqual((defaults.array(forKey: "previewFolderGrants") as? [Data])?.count, 2, "no bookmark lost or doubled")
     }
 
+    /// astra-147: a granted folder deleted and made again kept the old one's identity, even when it was chosen again.
+    func testAFolderMadeAgainAndChosenAgainIsTheNewOne() throws {
+        let fm = FileManager.default
+        let suite = "cedric-tests-grants-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = fm.temporaryDirectory.appendingPathComponent("grant-again-\(UUID().uuidString)", isDirectory: true)
+        let old = folder.appendingPathExtension("old")
+        temps += [folder, old]
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = PreviewGrantSet.resolvedPath(folder)
+        let grants = PreviewFolderGrants(defaults: defaults)
+        XCTAssertTrue(grants.add(folder))
+        let before = try XCTUnwrap(grants.grant(for: folder)?.id)
+        // The old one is only moved, so the new one can't get its number.
+        try fm.moveItem(at: folder, to: old)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertEqual(grants.grant(for: folder)?.id, before, "a folder swapped in is not trusted until it is chosen")
+        XCTAssertTrue(grants.add(folder))
+        XCTAssertEqual(grants.grant(for: folder)?.id, Beneath.FileID(path: path, followLast: false))
+        XCTAssertNotEqual(grants.grant(for: folder)?.id, before)
+        XCTAssertEqual(grants.keptForTests.open.count, 1)
+        XCTAssertTrue(grants.add(folder))
+        XCTAssertEqual(PreviewFolderGrants(defaults: defaults).grant(for: folder)?.id, grants.grant(for: folder)?.id, "after a relaunch too")
+    }
+
     /// Sol round 4, should-fix 2: a grant whose alias now leads elsewhere
     /// than when it was granted is let go from the kept URLs and from the
     /// recorded grants together, whichever of its two paths is forgotten.
