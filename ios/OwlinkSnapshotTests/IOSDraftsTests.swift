@@ -882,7 +882,7 @@ final class IOSDraftsTests: XCTestCase {
         let missing = RecoveryOffer.notFoundAlert(for: recordFor(gone, text: "x")) {}
         XCTAssertTrue(present(missing), "the alert is presented")
         XCTAssertEqual(missing.title, "Couldn’t find \(gone.lastPathComponent)")
-        XCTAssertEqual(missing.message, "Copy the unsaved text to the clipboard, to paste it into another document?")
+        XCTAssertEqual(missing.message, "Owlink closed with unsaved changes in it. Copy the unsaved text to the clipboard, to paste it into another document?")
     }
 
     /// astra-831: Copy Text deleted the draft without looking whether the clipboard had the text.
