@@ -48,6 +48,21 @@ import Testing
         #expect(OwlCitations.filter("Nothing cited here.", allowed: IndexSet()).changed == false)
     }
 
+    /// "Lines 900–10.7", "line 9.4": a clause's number was cut in two by the marker for unread lines ("10 (not among
+    /// the lines read).7").
+    @Test func aClauseNumberIsNotALine() {
+        #expect(OwlCitations.lines(in: "See lines 1.9, 1.13 and 1.23.").isEmpty)
+        #expect(OwlCitations.lines(in: "See line 9.4 for it.").isEmpty)
+        #expect(OwlCitations.lines(in: "This is in lines 900–10.7.") == IndexSet(integer: 900))
+        #expect(OwlCitations.lines(in: "It ends on line 9.") == IndexSet(integer: 9))
+        #expect(OwlCitations.lines(in: "It is on line 9.\n3 more follow.") == IndexSet(integer: 9))
+        let answer = "Pets are not allowed. This is found in lines 900–10.7."
+        #expect(!OwlCitations.filter(answer, allowed: IndexSet(integersIn: 1...20), documentLines: 2_400).text.contains(").7"))
+        for size in [1, 3, 7] {
+            #expect(!Self.streamed("See lines 1.9 and 1.13. More.\n", size: size, allowed: IndexSet(integersIn: 50...60)).all.contains(OwlCitations.flag))
+        }
+    }
+
     @Test func numbersJoinedByAndAndListedFindingsAreRead() {
         // "and" lists the next number whatever follows it.
         #expect(OwlCitations.find("Lines 3 and 31 describe the walk.").map(\.lines) == [3...3, 31...31])

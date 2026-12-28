@@ -21,6 +21,7 @@ Merged since the last release; ships in the next update.
 - **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
+- **Ask Cedric:** A clause number in an answer, such as 10.7, is no longer cut in two and marked as a line he hasn't read.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
 - **Ask Cedric:** Stop works at once while the built-in model is still loading. Before, it could wait for the load, up to a minute.
