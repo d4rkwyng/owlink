@@ -52,7 +52,7 @@ final class TranscriptView: UIView, UITextViewDelegate {
         textView.isEditable = false
         textView.backgroundColor = .clear
         textView.adjustsFontForContentSizeCategory = true
-        textView.textContainerInset = UIEdgeInsets(top: 4, left: 15, bottom: 20, right: 15)
+        textView.textContainerInset = UIEdgeInsets(top: note == nil ? 4 : 14, left: 15, bottom: 20, right: 15)
         let row = UIStackView(arrangedSubviews: [title, speakersButton, saveButton])
         row.alignment = .center
         row.spacing = 16
