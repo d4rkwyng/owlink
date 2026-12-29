@@ -15,6 +15,10 @@ import Testing
         let h = try #require(hint(plist("  <key>Age</key>\n  <number>30</number>")))
         #expect(h.title == "This plist is valid XML but not a valid plist.")
         #expect(h.detail?.contains("<number>") == true, "\(String(describing: h.detail))")
+        // Show Me goes to it, and a comment before it doesn't shift the place.
+        let text = plist("  <!-- <number> -->\n  <key>Age</key>\n  <number>30</number>")
+        let r = try #require(hint(text)?.range)
+        #expect(r == (text as NSString).range(of: "number", options: .backwards, range: NSRange(location: 0, length: (text as NSString).range(of: "</number>").location)))
     }
 
     @Test func theWarningIsGoneOnceTheTagIsFixed() {
@@ -29,6 +33,6 @@ import Testing
     @Test func tagsInCommentsAndRealPlistTagsAreNotNamed() {
         #expect(ConfigRules.unknownPlistTag(in: plist("<!-- <number>1</number> -->\n<key>A</key><true/>")) == nil)
         #expect(ConfigRules.unknownPlistTag(in: plist("<key>A</key><data>AAEC</data><date>2026-12-15T00:00:00Z</date><real>1.5</real>")) == nil)
-        #expect(ConfigRules.unknownPlistTag(in: plist("<key>A</key><float>1.5</float>")) == "float")
+        #expect(ConfigRules.unknownPlistTag(in: plist("<key>A</key><float>1.5</float>"))?.name == "float")
     }
 }

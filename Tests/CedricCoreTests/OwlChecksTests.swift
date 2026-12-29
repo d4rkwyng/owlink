@@ -14,6 +14,17 @@ import Testing
                             facts: facts, grammar: grammar)
     }
 
+    /// What a model is told: why each finding matters too, but only when nothing has to be left out for it.
+    @Test func explanationsComeWithTheFindingsWhenTheyFit() {
+        let text = "<plist version=\"1.0\">\n<dict>\n<key>A</key>\n<number>3</number>\n</dict>\n</plist>\n"
+        let s = OwlDocumentSnapshot(text: text, generation: 1, fileName: "a.plist", language: "xml")
+        let r = OwlChecks.run(s, forModel: true)
+        #expect(OwlChecks.listing(r, bytes: 900, details: true).contains("4| xml.invalid: ") && OwlChecks.listing(r, bytes: 900, details: true).contains("<number> is not a tag"))
+        #expect(!OwlChecks.listing(r, bytes: 900).contains("<number> is"))
+        #expect(OwlChecks.listing(r, bytes: 170, details: true) == OwlChecks.listing(r, bytes: 170))
+        #expect(OwlChecks.run(s).findings.allSatisfy { $0.detail == nil }, "the app's own list is unchanged")
+    }
+
     @Test func listsTheWritingChecksWithLineNumbers() {
         let r = OwlChecks.run(snap())
         #expect(r.whole)

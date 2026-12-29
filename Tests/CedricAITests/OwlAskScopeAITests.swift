@@ -618,7 +618,7 @@ import CedricCore
     @Test func problemsQuestionOnTheWholeDocumentKeepsEveryFinding() throws {
         let r = Self.notesRequest(scope: .wholeDocument)
         let list = try #require(r.checks(budget: 1_000))
-        #expect(list.contains(OwlChecks.listing(OwlChecks.run(r.snapshot), bytes: 900)))
+        #expect(list.contains(OwlChecks.listing(OwlChecks.run(r.snapshot, forModel: true), bytes: 900, details: true)))
         #expect(list.contains("INSIDE-GRAMMAR") && list.contains("OUTSIDE-GRAMMAR"))
         #expect(list.contains("3| md.broken-anchor") && list.contains("5| md.heading-skip"))
     }

@@ -21,6 +21,8 @@ Merged since the last release; ships in the next update.
 - **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
+- **Ask Cedric:** Questions about code and settings files start from what Owlink's own checks found, with the reason. He no longer says a CSV row is complete, or a YAML version is right, when the checks know better. Questions about links and headings in Markdown do the same.
+- **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.
 - **Ask Cedric on iPhone and iPad:** While he reads a long file, he says which lines he is on, as on the Mac.
 - **Ask Cedric:** In a long file, "no problems in lines 63–79" no longer follows the problems he found elsewhere.
 - **Ask Cedric:** The label for a selection no longer says it will be trimmed when it won't.

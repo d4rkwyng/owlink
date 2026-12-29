@@ -32,10 +32,25 @@ import CedricCore
         #expect(Self.request("Any errors?", useTools: false).checks(budget: 100) == nil)
     }
 
+    /// astra-652: asked about code, the small model said the opposite of what the checks had found.
+    @Test(arguments: [false, true]) func aQuestionAboutCodeGetsTheFindings(tools: Bool) throws {
+        func request(_ q: String, _ text: String, _ name: String, _ language: String, prose: Bool = false) -> OwlChatRequest {
+            let s = OwlDocumentSnapshot(text: text, generation: 1, fileName: name, language: language)
+            return OwlChatRequest(question: q, context: OwlChatContext.build(s, scope: .wholeDocument, budget: 5_000)!, snapshot: s,
+                                  useTools: tools, prose: prose)
+        }
+        let sql = "UPDATE jobs\nSET retry_at = NULL;\n"
+        let list = try #require(request("Compare the rows selected with the rows updated.", sql, "a.sql", "sql").checks(budget: 2_000))
+        #expect(list.contains("1| sql.no-where"), "\(list)")
+        #expect(request("Which rows are updated?", "UPDATE jobs\nSET a = 1\nWHERE id = 2;\n", "a.sql", "sql").checks(budget: 2_000) == nil, "nothing found")
+        #expect(request("Why does the link to setup fail?", Self.doc, "notes.md", "markdown", prose: true).checks(budget: 2_000)?.contains("broken-anchor") == true)
+        #expect(request("Who wrote this?", Self.doc, "notes.md", "markdown", prose: true).checks(budget: 2_000) == nil)
+    }
+
     @Test func withToolsTheModelCallsCheckDocument() async throws {
         let req = Self.request("What problems does this file have?", useTools: true)
         #expect(req.tools.contains(.checkDocument))
-        #expect(req.checks(budget: 2_000) == nil)
+        #expect(req.checks(budget: 2_000)?.contains("broken-anchor") == true)
         let probe = OwlAskScopeAITests.Probe(call: OwlToolCall(name: "check_document"))
         let events = EventLog()
         _ = try await OwlChatRunner.run(req, engine: probe) { events.add($0) }
