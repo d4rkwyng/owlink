@@ -316,8 +316,9 @@ public enum OwlCitations {
     /// else (a paragraph, an item that also cites given lines, an answer
     /// that would be left empty) keeps its words and gets `flag` after
     /// each citation that isn't wholly inside `allowed`. Nothing else in
-    /// the text changes.
-    public static func filter(_ text: String, allowed: IndexSet, documentLines: Int? = nil) -> Filtered {
+    /// the text changes. `keepsLists`: also when only the words before a
+    /// list would be left ("It is called in:"), which answer nothing.
+    public static func filter(_ text: String, allowed: IndexSet, documentLines: Int? = nil, keepsLists: Bool = false) -> Filtered {
         var result = Filtered(text: text, dropped: [], flagged: [])
         let all = find(text, documentLines: documentLines)
         guard !all.isEmpty else { return result }
@@ -403,7 +404,8 @@ public enum OwlCitations {
             }
             guard result.changed else { return result }
             let joined = kept.joined(separator: "\n")
-            if joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let left = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+            if left.isEmpty || (keepsLists && left.hasSuffix(":") && !text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(":")) {
                 // Everything was about unseen lines: say so, rather than nothing.
                 return flagOnly(text, allowed: allowed, documentLines: documentLines)
             }

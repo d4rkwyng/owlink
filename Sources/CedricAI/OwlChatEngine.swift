@@ -508,7 +508,8 @@ public struct OwlChatRequest: Sendable {
         let digest = digest(budget: reservation)
         return ContextAdditions(checks: checks, digest: digest, digestReservation: digest == nil ? 0 : reservation,
                                 followUp: tableFigures(engineBudget: engineBudget) ?? namedLines(engineBudget: engineBudget)
-                                    ?? logFigures(engineBudget: engineBudget) ?? followUp(engineBudget: engineBudget))
+                                    ?? logFigures(engineBudget: engineBudget)
+                                    ?? codeUses(engineBudget: engineBudget) ?? followUp(engineBudget: engineBudget))
     }
 
     /// Room for numbered document text, using the same additions as the runner.
@@ -930,7 +931,8 @@ public enum OwlChatRunner {
         if req.reviewPartHeader == nil { try Task.checkCancellation() }
         if let allowed = req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
-            shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
+            shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines,
+                                        keepsLists: req.reviewPartHeader == nil).text
             // Specific spots only: not the whole chunk it read, and at most three.
             // The answer keeps the marker for unread lines (it is stored and sent back as history, and a follow-up's
             // checks read it); views and copy paths show `OwlCitations.displayText`.
