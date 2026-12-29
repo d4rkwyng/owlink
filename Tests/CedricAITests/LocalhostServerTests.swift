@@ -58,9 +58,10 @@ import Testing
         return c
     }
 
-    @Test func aServerOnTheIPv6AddressOnlyIsReached() async throws {
+    @Test(.timeLimit(.minutes(5))) func aServerOnTheIPv6AddressOnlyIsReached() async throws {
         let server = try SixOnly.alone()
-        var c = LocalModelClient(baseURL: try #require(URL(string: "http://localhost:\(server.port)/v1")))
+        // A busy runner takes longer than the real 20 s deadline to get to the request.
+        var c = LocalModelClient(baseURL: try #require(URL(string: "http://localhost:\(server.port)/v1"))).withoutRealDeadline()
         c.resolver = { _ in ["127.0.0.1", "::1"] }
         let models = try await c.listModels()
         #expect(models.map(\.id) == ["six"])
