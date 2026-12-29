@@ -95,10 +95,12 @@ them; orphan buffers are pruned after each save.
   flush leaves the new file in place, and its error carries that file's
   stamp, so the next ⌘S calls it Owlink's own unfinished save.
   `CEDRIC_CHECK=saveasflushfail` checks it.
-- Two Owlink processes on one session folder are not coordinated in 0.6
-  (as in 0.5.3): each prunes against its own snapshot, so a second
-  instance launched explicitly (open -n) can delete the first's newest
-  backup. Finder and `cedric` reuse the running app.
+- One Owlink process at a time owns the session folder (0.7.5,
+  `SessionInstanceLock`): the first takes an exclusive `flock` on
+  `.instance.lock`. A second one launched explicitly (open -n) keeps its
+  session in its own folder under `Session.instances/`, and the next launch
+  that owns the main folder takes it back. Finder and `cedric` reuse the
+  running app.
 - Review findings 0.6.0 leaves open (session recovery, same-file and
   name validation, the check harness) are listed in
   [known-limits-0.6.md](known-limits-0.6.md).

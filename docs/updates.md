@@ -1,16 +1,14 @@
-# Updates (Sparkle 2): what is built, what is decided, what waits for release
+# Updates (Sparkle 2): what is built and what is decided
 
-Status: **on in release builds; nothing published yet.** Every build carries
-Owlink's feed URL (`https://owlink.app/appcast.xml`) and EdDSA public key,
-with automatic checks on. A release build (`Scripts/bundle-app.sh
---release`) loads Sparkle after the first frame, checks about once a day
-and always asks before installing; Owlink › Check for Updates… checks now,
-and Settings › General › Automatically check for updates turns the daily
-check off. A check build (the default of bundle-app.sh) has no
-Sparkle.framework and never loads it, sends nothing, and shows Check for
-Updates… and the Settings checkbox disabled. Until the first signed feed is
-uploaded at release time, a release build's check finds no feed there and
-offers nothing.
+Status: **live.** Releases update from the signed feed at
+`https://owlink.app/appcast.xml`. Every build carries that feed URL and the
+EdDSA public key. A release build (`Scripts/bundle-app.sh --release`) asks on
+first launch whether to check automatically, loads Sparkle after the first
+frame, checks about once a day if the answer was yes, and always asks before
+installing; Owlink › Check for Updates… checks now, and Settings › General ›
+Automatically check for updates changes the answer. A check build (the
+default of bundle-app.sh) has no Sparkle.framework and never loads it, sends
+nothing, and shows Check for Updates… and the Settings checkbox disabled.
 
 ## What is in the code
 
@@ -87,9 +85,8 @@ The release job makes two artifacts from the same notarized, stapled
   signed with the Developer ID, notarized and stapled
   (`Scripts/release-dmg.sh`), Gatekeeper assesses it and the app on it, and
   `Scripts/smoke-launch.sh` launches the app copied out of it. The release
-  notes, the README and the manual lead with it, and the Homebrew cask is to
-  point at it from 0.6.2 on (changed at release time, with the published
-  DMG's sha256).
+  notes, the README and the manual lead with it. The Homebrew cask still
+  installs from the zip (as of 0.7.8).
 - **`Owlink-<version>.zip`, the Sparkle enclosure**, signed with
   `sign_update` as in 0.6.0, and still attached to the release.
 
@@ -272,54 +269,30 @@ checks the secret the same way on a dummy file and prints only PASS or FAIL.
   nothing written); `launch-check.sh --release`, `smoke-launch.sh` and the
   release-config CI launches pass it.
 
-## Waiting for the release (not done here)
+## Publishing a release
 
-- **Hosting.** Nothing is published at `https://owlink.app/appcast.xml` yet.
-  Pick where the zips live (the GitHub release, as now, is fine) and write
-  it as `CEDRIC_SPARKLE_DOWNLOAD_URL` with `{version}` in it (`https://`).
-  Until a signed feed is uploaded, a release build's check finds nothing.
-- **Publishing the feed.** CI signs the zip and writes a signed
-  `appcast.xml` (below), but uploads nothing to owlink.app. After publishing
-  the draft release, the account holder copies its `appcast.xml` to
-  `https://owlink.app/appcast.xml` by hand. Locally, `release.sh --appcast`
-  (below) still does the same signing from the Keychain key.
-- **Homebrew cask (`d4rkwyng/tap/owlink`).**
-  - Sparkle replaces `/Applications/Owlink.app` in place. The cask's
-    `binary` link to `Contents/Resources/cedric` keeps working, and `zap`
-    already covers Sparkle's cache (`~/Library/Caches/net.mindtricks.cedric`).
-  - Owlink can't see the cask, so a Homebrew copy checks daily too (it asks
-    before installing; its user can turn the check off).
-  - **`auto_updates true`**: add it to the cask, but **not in the same bump
-    as the first version with updates on**. With `auto_updates true`,
-    `brew upgrade` skips the cask (unless `--greedy`), and older copies
-    can't update themselves, so they would stay behind. Bump the cask
-    without it to the first update-enabled version. Add `auto_updates true`
-    in a later bump, once most users have that version. Until then, a copy
-    Sparkle already updated gets the same version again on `brew upgrade`,
-    which is harmless.
+1. The draft release has the DMG, the zip and the signed `appcast.xml`
+   (above). Publish the release first, so the feed's download URL works.
+2. Copy that `appcast.xml`, unchanged, to `public/appcast.xml` in the
+   owlink-site repository. Merging it to `main` puts it at
+   `https://owlink.app/appcast.xml`. The feed is signed, so any edit breaks it.
+3. Bump the Homebrew cask (`d4rkwyng/tap/owlink`): the version, and the
+   sha256 of the file its `url` names.
+4. Update an older installed version with Check for Updates….
 
-## First signed release, step by step
+Locally, `release.sh --appcast` does the same signing from the Keychain key,
+with `CEDRIC_SPARKLE_DOWNLOAD_URL` and `CEDRIC_SPARKLE_KEYCHAIN_ACCOUNT` set.
+It uploads nothing, and `--dry-run` signs nothing either.
 
-1. Choose the download URL and set up the hosting for the feed (above).
-2. Dry run, which uploads nothing and signs nothing (the feed and public
-   key are the committed ones):
-   ```sh
-   CEDRIC_SPARKLE_DOWNLOAD_URL='https://…/v{version}/Owlink-{version}.zip' \
-   CEDRIC_SPARKLE_KEYCHAIN_ACCOUNT=ed25519 Scripts/release.sh --dry-run --appcast
-   ```
-3. The real run: the same command without `--dry-run`. It builds, signs,
-   notarizes, staples, launch-checks, zips, signs the zip for Sparkle,
-   verifies it against the public key, checks the app's Info.plist has the
-   feed and key, and writes and signs `dist/appcast.xml`. From the next
-   release on, pass the published feed as `CEDRIC_SPARKLE_APPCAST=<local
-   copy>` so the new item is added to it.
-4. Upload by hand, in this order: the zip to its download URL, then
-   `dist/appcast.xml` to `https://owlink.app/appcast.xml`.
-5. Bump the cask (version, and from 0.6.2 the DMG's url and sha256 from the
-   job summary), without `auto_updates` (see above).
-6. The first update-enabled release has nothing to update from. The first
-   real test is the next release: install the update-enabled version,
-   publish the next one, and use Check for Updates….
+**The cask and Sparkle.** Sparkle replaces `/Applications/Owlink.app` in
+place. The cask's `binary` link to `Contents/Resources/cedric` keeps working,
+and `zap` already covers Sparkle's cache
+(`~/Library/Caches/net.mindtricks.cedric`). Owlink can't see the cask, so a
+Homebrew copy asks about automatic checks like any other. The cask doesn't
+have `auto_updates true` yet: with it, `brew upgrade` skips the cask (unless
+`--greedy`), and copies from before 0.6.0 can't update themselves, so they
+would stay behind. Without it, a copy Sparkle already updated gets the same
+version again on `brew upgrade`, which is harmless.
 
 ## Testing an update locally
 
