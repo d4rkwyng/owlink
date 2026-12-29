@@ -245,6 +245,25 @@ import Testing
                   "//Users/x.png", "/Users/../Volumes/x.png", "/Users/a\\b.png", "/private/var/automount/x"] { #expect(!RichCopyHTML.isLocalPath(p), "not local: \(p)") }
     }
 
+    /// richcopy-fidelity-01: what a browser shows, and nothing it hides.
+    @Test func textFieldsTemplatesAltTextAndPaddedReferencesReadAsInABrowser() {
+        func body(_ s: String) -> String { String(RichCopyHTML.sanitize(s).dropFirst(62).dropLast(14)) }
+        #expect(body("x") == "x")
+        // A text field's markup is its text; references in it are still read.
+        #expect(body("a <textarea rows=2><b>one</b> &amp; <!-- two --></textarea> b") == "a &lt;b&gt;one&lt;/b&gt; &amp; &lt;!-- two --&gt; b")
+        #expect(body("a <textarea><b>never closed") == "a &lt;b&gt;never closed")
+        // A template inside a template, and one named in a comment, hide all of the outer one.
+        #expect(body("a <template>x<template class=q>y</template>z</template> b") == "a  b")
+        #expect(body("a <template>x<!-- </template> -->z</template> b") == "a  b")
+        #expect(body("a <template>x<templates>y</template> b") == "a  b")
+        // Alt text is decoded once: these are the characters `&lt;`.
+        #expect(body("<img src=\"https://e.x/a.png\" alt=\"use &amp;lt; here & 1 < 2\">") == "use &amp;lt; here &amp; 1 &lt; 2")
+        // Leading zeros are allowed in a numeric reference, in text and in an attribute.
+        #expect(body("&#000000065;&#x00000000042;") == "&#000000065;&#x00000000042;")
+        #expect(body("<a href=\"https://e.x/&#000000065;&#x00000000042;\">z</a>") == "<a href=\"https://e.x/AB\">z</a>")
+        #expect(body("&#123456789;") == "&amp;#123456789;")
+    }
+
     @Test func largeInputIsLinear() {
         let html = String(repeating: "<p a=\"b\">x &amp; <b>y</b></p>\n", count: 20_000) + String(repeating: "<", count: 50_000) + "<p"
         let start = Date()

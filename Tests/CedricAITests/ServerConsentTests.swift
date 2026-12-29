@@ -112,6 +112,8 @@ import CedricCore
         #expect(rig.asked.count == 1, "the re-ask appears once: \(rig.asked.count)")
         #expect(rig.asked.first?.baseURL == sB.baseURL)
         #expect(rig.bridge.statusLine()?.contains("waiting for you to allow") == true, "\(rig.bridge.statusLine() ?? "nil")")
+        // A document too large for automatic checks isn't waiting for that (astra-891).
+        #expect(rig.bridge.statusLine(autoReviewCapped: true)?.contains("waiting for you to allow") == false, "\(rig.bridge.statusLine(autoReviewCapped: true) ?? "nil")")
         await rig.holdOneMoreDebounce()
         #expect(rig.posts(rig.b) == 0, "B was never allowed, after one more debounce: \(rig.posts(rig.b)) POST(s) reached it")
 
