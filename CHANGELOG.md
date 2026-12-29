@@ -29,6 +29,9 @@ Merged since the last release; ships in the next update.
 - **Cedric in files of 10 MB and more:** When Cedric says something isn't in the document, Owlink checks that. In very large files the check stopped too early.
 - **Cedric on Macs and iPhones with less memory:** A question could end in "Too much text for this model" because of what Cedric had looked up himself. He now drops the oldest lookups and answers.
 - **Cedric with the built-in models:** An answer with a quotation mark in it, such as a line of code, could stop there in the middle of a sentence. Now you get all of it.
+- **Ask Cedric about code:** "Which function calls retryTurn?" and "Where is MAX_ITEMS used?" are answered from the whole file. In a long file he could say that nothing uses it.
+- **Ask Cedric:** An answer with a list could end after its first words, as in "It is called in:". The list now stays.
+- **Cedric and logs:** Asked about errors, warnings or failures in a long log, Cedric could say there are none when they were further down. Owlink now counts them in the whole log, up to about 8 MB, and gives him one line of each kind.
 - **Ask Cedric:** "What does parseLedger return?" in a long code file could get "there is no such function" when it is further down. Owlink now looks for the name by itself and asks him again with its lines.
 - **Ask Cedric:** Code he tells you to change a line to is labeled as his suggestion, not as "Not found in the document".
 - **JSON and Python hints:** For a key that appears twice, Cedric says when the comma before it has to go too. For a list used as a default argument, he says that calls can return the same list.
