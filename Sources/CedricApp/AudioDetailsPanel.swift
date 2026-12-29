@@ -67,7 +67,7 @@ final class AudioDetailsPanel: NSScrollView {
             value.maximumNumberOfLines = 4
             value.cell?.truncatesLastVisibleLine = true
             value.toolTip = row.value
-            value.setAccessibilityLabel("\(row.label), \(row.value)")
+            value.setAccessibilityLabel(String(localized: "\(row.label), \(row.value)"))
             value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             for field in [label, value] { field.font = .systemFont(ofSize: NSFont.systemFontSize) }
             grid.addRow(with: [label, value])
