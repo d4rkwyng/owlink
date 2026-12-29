@@ -285,10 +285,60 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
-    func testATranscriptOpensInTheReadOnlyTextView() async throws {
-        FileViewerController.transcriberForTests = { _ in "To be, or not to be.\n" }
+    private static let words = Transcript(lines: [.init(start: 0, text: "To be, or not to be."), .init(start: 2, text: "That is the question.")])
+
+    /// On iPad it is under the file's details; saving, and leaving without, both settle it.
+    func testATranscriptIsBesideTheRecordingAndIsNeverLostSilently() async throws {
+        FileViewerController.transcriberForTests = { _ in Self.words }
+        defer { FileViewerController.transcriberForTests = nil; FileViewerController.transcriptPickerForTests = nil }
+        let url = try wav()
+        defer { TranscriptStore.remove(for: url) }
+        let viewer = show(url, size: CGSize(width: 1180, height: 820))
+        viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+        for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        viewer.transcribe()
+        for _ in 0..<100 where viewer.transcript == nil { try await Task.sleep(for: .milliseconds(50)) }
+        viewer.view.setNeedsLayout()
+        viewer.view.layoutIfNeeded()
+        let beside = try XCTUnwrap(viewer.transcriptView), details = try XCTUnwrap(viewer.fileDetails)
+        XCTAssertEqual(beside.textView.text, "0:00\nTo be, or not to be.\n0:02\nThat is the question.\n")
+        XCTAssertFalse(beside.isHidden)
+        XCTAssertEqual(beside.frame.minY, details.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(viewer.quickLook?.view.frame.minX ?? 0, beside.frame.maxX, accuracy: 0.5)
+        XCTAssertTrue(viewer.navigationController?.topViewController === viewer)
+        try await Task.sleep(for: .seconds(2))
+        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { _ in
+            viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = "transcript-ipad"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        // Kept on disk: the app may end here, and opening the recording again brings it back.
+        XCTAssertEqual(show(url).transcript, Self.words)
+        // Done asks.
+        viewer.done()
+        let ask = try XCTUnwrap(viewer.navigationController?.presentedViewController as? UIAlertController ?? viewer.presentedViewController as? UIAlertController)
+        XCTAssertEqual(ask.actions.map(\.title), ["Save…", "Don’t Save", "Cancel"])
+        ask.dismiss(animated: false)
+        // Saved: the file has the words, and nothing is kept or asked any more.
+        var saved: String?
+        FileViewerController.transcriptPickerForTests = { saved = try? String(contentsOf: $0, encoding: .utf8); XCTAssertEqual($0.lastPathComponent, "silence (transcript).txt") }
+        viewer.saveTranscript()
+        XCTAssertEqual(saved, "To be, or not to be.\n\nThat is the question.\n")
+        XCTAssertNotNil(TranscriptStore.kept(for: url), "not until a place was picked")
+        viewer.documentPicker(UIDocumentPickerViewController(forExporting: [url], asCopy: true), didPickDocumentsAt: [url])
+        XCTAssertNil(TranscriptStore.kept(for: url))
+        XCTAssertEqual(viewer.transcript?.isUnsaved, false)
+    }
+
+    func testATranscriptHasItsOwnScreenOnIPhone() async throws {
+        FileViewerController.transcriberForTests = { _ in Transcript(lines: [.init(start: 0, text: "To be, or not to be.")]) }
         defer { FileViewerController.transcriberForTests = nil }
-        let viewer = show(try wav())
+        let url = try wav()
+        defer { TranscriptStore.remove(for: url) }
+        let viewer = show(url, size: CGSize(width: 390, height: 844))
         viewer.transcribe()
         for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) { try await Task.sleep(for: .milliseconds(50)) }
         let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
@@ -299,7 +349,7 @@ final class FileViewerTests: XCTestCase {
     }
 
     func testCancellingATranscriptionShowsNothing() async throws {
-        FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return "never" }
+        FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return Self.words }
         defer { FileViewerController.transcriberForTests = nil }
         let viewer = show(try wav())
         viewer.transcribe()

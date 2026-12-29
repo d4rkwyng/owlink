@@ -1351,7 +1351,9 @@ in the first of your preferred languages it knows; the recording is never
 sent anywhere, and Cedric doesn't have to be on. If the language's speech
 model isn't on the Mac yet, Owlink asks before macOS downloads it from
 Apple. It needs macOS 26 or later on Apple silicon. On iPhone and iPad it
-is in the viewer's ••• menu, and the text opens read-only.
+is in the viewer's ••• menu: the text is beside the recording on iPad and
+on its own screen on iPhone, with Save…, and Done asks before an unsaved
+one goes.
 
 ### File details
 

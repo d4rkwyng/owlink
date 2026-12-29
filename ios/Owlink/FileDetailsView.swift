@@ -10,14 +10,15 @@ final class FileDetailsView: UIScrollView {
 
     let rows: [FileDetailRow]
     private let edge = UIView()
+    private let stack: UIStackView
 
     init(rows: [FileDetailRow]) {
         self.rows = rows
+        stack = UIStackView(arrangedSubviews: rows.map(Self.line))
         super.init(frame: .zero)
         backgroundColor = .secondarySystemBackground
         alwaysBounceVertical = false
         accessibilityIdentifier = "viewer.fileDetails"
-        let stack = UIStackView(arrangedSubviews: rows.map(Self.line))
         stack.axis = .vertical
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -37,6 +38,11 @@ final class FileDetailsView: UIScrollView {
     override func layoutSubviews() {
         super.layoutSubviews()
         edge.frame = CGRect(x: bounds.maxX - 0.5, y: bounds.minY, width: 0.5, height: bounds.height)
+    }
+
+    /// The height that shows every row.
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        stack.systemLayoutSizeFitting(CGSize(width: width - 40, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height + 40
     }
 
     /// The label over its value: long titles and large text sizes both fit.

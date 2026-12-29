@@ -72,7 +72,7 @@ enum FileViewer {
 /// here writes to the file: Quick Look's editing is off, the grid and the
 /// text are in memory, and "Open as Text" shows text in a read-only view.
 @MainActor
-final class FileViewerController: UIViewController, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+final class FileViewerController: UIViewController, QLPreviewControllerDataSource, QLPreviewControllerDelegate, UIDocumentPickerDelegate {
     let url: URL
     let plan: ViewerPlan
     private let scope: SecurityScope
@@ -143,7 +143,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         title = url.lastPathComponent
         view.backgroundColor = .systemBackground
         view.accessibilityIdentifier = "viewer.root"
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.close() })
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.done() })
         navigationItem.leftBarButtonItem?.accessibilityIdentifier = "viewer.done"
         navigationItem.largeTitleDisplayMode = .never
         updateMenu()
@@ -154,6 +154,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         default:
             if plan.isPDF { showPDF() } else { showQuickLook() }
         }
+        if plan.canTranscribe, let kept = TranscriptStore.kept(for: url) { showTranscript(kept) }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -236,8 +237,16 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                                   attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.openAsText() })
         }
         if plan.canTranscribe {
-            items.append(UIAction(title: String(localized: "Transcribe to Text"), image: UIImage(systemName: "text.bubble"),
-                                  attributes: isExtracting ? .disabled : []) { [weak self] _ in self?.transcribe() })
+            if transcript != nil {
+                if !hasRoomForDetails {
+                    items.append(UIAction(title: String(localized: "Show Transcript"), image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.pushTranscript() })
+                }
+                items.append(UIAction(title: String(localized: "Save Transcript…"), image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in self?.saveTranscript() })
+            }
+            items.append(UIAction(title: transcript == nil ? String(localized: "Transcribe to Text") : String(localized: "Transcribe Again"),
+                                  image: UIImage(systemName: "waveform"), attributes: isExtracting ? .disabled : []) { [weak self] _ in
+                self?.askAboutTranscript(String(localized: "Transcribing again replaces it."), without: String(localized: "Replace")) { self?.transcribe() }
+            })
         }
         if let pdf = pdfViewer, pdf.isLocked {
             items.append(UIAction(title: String(localized: "Unlock…"), image: UIImage(systemName: "lock.open")) { [weak self] _ in
@@ -443,12 +452,19 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     }
 
     private func placeFileDetails() {
-        guard let fileDetails, let content = quickLook?.view ?? modelViewer?.view else { return }
+        guard fileDetails != nil || transcriptView != nil, let content = quickLook?.view ?? modelViewer?.view else { return }
         let safe = view.safeAreaInsets, bounds = view.bounds
-        let shown = hasRoomForDetails && Self.showsFileDetails
-        fileDetails.isHidden = !shown
-        let left = shown ? safe.left + FileDetailsView.width : 0
-        fileDetails.frame = CGRect(x: safe.left, y: safe.top, width: FileDetailsView.width, height: bounds.height - safe.top)
+        let shown = fileDetails != nil && hasRoomForDetails && Self.showsFileDetails
+        let hasTranscript = transcriptView != nil && hasRoomForDetails
+        fileDetails?.isHidden = !shown
+        transcriptView?.isHidden = !hasTranscript
+        // Text needs more room than the details, which are then at most half the height.
+        let width = hasTranscript ? min(max(FileDetailsView.width, (bounds.width * 0.4).rounded()), 420) : FileDetailsView.width
+        let left = shown || hasTranscript ? safe.left + width : 0
+        let height = bounds.height - safe.top
+        let above = !shown ? 0 : hasTranscript ? min(fileDetails?.fittingHeight(width: width) ?? 0, (height / 2).rounded()) : height
+        fileDetails?.frame = CGRect(x: safe.left, y: safe.top, width: width, height: above)
+        transcriptView?.frame = CGRect(x: safe.left, y: safe.top + above, width: width, height: height - above)
         let rest = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
         if content.frame != rest { content.frame = rest }
     }
@@ -780,17 +796,98 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     // MARK: Transcribe
 
     /// Tests: instead of MediaTranscriber (the simulator has no speech model).
-    static var transcriberForTests: (@Sendable (URL) async throws -> String)?
+    static var transcriberForTests: (@Sendable (URL) async throws -> Transcript)?
+    /// Tests: the file Save would hand to the picker.
+    static var transcriptPickerForTests: ((URL) -> Void)?
+    /// What was said, once transcribed.
+    private(set) var transcript: Transcript?
+    /// The transcript beside the recording; where there is no room it has a screen of its own.
+    private(set) var transcriptView: TranscriptView?
+    private var afterSaving: (() -> Void)?
 
-    /// The speech in an audio or video file as text, on this device, in the
-    /// same read-only view as Open as Text.
+    private func showTranscript(_ new: Transcript) {
+        transcript = new
+        transcriptView?.removeFromSuperview()
+        let beside = TranscriptView(new) { [weak self] in self?.saveTranscript() }
+        view.addSubview(beside)
+        transcriptView = beside
+        placeFileDetails()
+        updateMenu()
+    }
+
+    private func pushTranscript() {
+        guard let transcript else { return }
+        let base = (url.lastPathComponent as NSString).deletingPathExtension
+        let screen = ReadOnlyTextController(text: transcript.text, title: Self.transcriptName(base), note: String(localized: "Transcribed from speech, may contain errors."))
+        screen.navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Save…"), primaryAction: UIAction { [weak self] _ in self?.saveTranscript() })
+        navigationController?.pushViewController(screen, animated: true)
+    }
+
+    static func transcriptName(_ base: String) -> String { String(localized: "\(base) (transcript)") }
+
+    /// Done: asks first about a transcript that is in no file.
+    func done() {
+        askAboutTranscript(String(localized: "It isn’t in a file yet."), without: String(localized: "Don’t Save")) { [weak self] in self?.close() }
+    }
+
+    private func askAboutTranscript(_ why: String, without: String, then: @escaping () -> Void) {
+        guard transcript?.isUnsaved == true else { then(); return }
+        let a = UIAlertController(title: String(localized: "Save the transcript of “\(url.lastPathComponent)”?"), message: why, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: String(localized: "Save…"), style: .default) { [weak self] _ in self?.saveTranscript(then: then) })
+        a.addAction(UIAlertAction(title: without, style: .destructive) { [weak self] _ in
+            self?.transcriptIsKeptElsewhere()
+            then()
+        })
+        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        present(a, animated: true)
+    }
+
+    /// The transcript as a text file, where the user picks.
+    func saveTranscript(then: (() -> Void)? = nil) {
+        guard let transcript else { return }
+        let base = (url.lastPathComponent as NSString).deletingPathExtension
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(UUID().uuidString)", isDirectory: true)
+        let file = folder.appendingPathComponent(Self.transcriptName(base) + ".txt")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(transcript.text.utf8).write(to: file)
+        } catch {
+            showTextProblem(String(localized: "The transcript couldn’t be saved."))
+            return
+        }
+        afterSaving = then
+        if let test = Self.transcriptPickerForTests { test(file); return }
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = self
+        var top: UIViewController = navigationController ?? self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        transcriptIsKeptElsewhere()
+        let then = afterSaving
+        afterSaving = nil
+        then?()
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { afterSaving = nil }
+
+    /// Saved, or not wanted.
+    private func transcriptIsKeptElsewhere() {
+        transcript?.isUnsaved = false
+        TranscriptStore.remove(for: url)
+    }
+
+    /// The speech in an audio or video file as text, on this device: beside
+    /// it, or on a screen of its own where there is no room.
     func transcribe() {
         guard plan.canTranscribe, !isExtracting else { return }
         isExtracting = true
         updateMenu()
         let url = url
         let task = Task { [weak self] in
-            let result: Result<String, any Error>
+            let result: Result<Transcript, any Error>
             do { result = .success(try await Self.transcript(of: url, viewer: self)) } catch { result = .failure(error) }
             self?.finishTranscription(result, url: url)
         }
@@ -800,7 +897,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
 
     private struct TranscriptProblem: Error { let text: String }
 
-    private static func transcript(of url: URL, viewer: FileViewerController?) async throws -> String {
+    private static func transcript(of url: URL, viewer: FileViewerController?) async throws -> Transcript {
         if let fake = transcriberForTests { return try await fake(url) }
         let locale: Locale
         switch await MediaTranscriber.availability() {
@@ -825,7 +922,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 guard let viewer, viewer.isExtracting, viewer.recognition.isRunning else { return }
                 viewer.showStrip(String(localized: "Transcribing on this device, \(Int(done * 100))%"))
             }
-        }.text
+        }
     }
 
     /// The model is the only thing that ever comes over the network; ask first.
@@ -842,7 +939,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         }
     }
 
-    private func finishTranscription(_ result: Result<String, any Error>, url: URL) {
+    private func finishTranscription(_ result: Result<Transcript, any Error>, url: URL) {
         recognition.set(nil)
         recognitionStrip?.removeFromSuperview()
         recognitionStrip = nil
@@ -850,8 +947,11 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         updateMenu()
         let name = url.lastPathComponent
         switch result {
-        case .success(let text) where !text.isEmpty:
-            pushText(text, url: url, note: String(localized: "Transcribed from speech, may contain errors."))
+        case .success(let words) where !words.isEmpty:
+            // On disk first: the app may be ended at any time.
+            TranscriptStore.keep(words, for: url)
+            showTranscript(words)
+            if !hasRoomForDetails { pushTranscript() }
         case .success: showTextProblem(String(localized: "No speech was found in “\(name)”."))
         case .failure(is CancellationError): break
         case .failure(let e as TranscriptProblem): showTextProblem(e.text)
