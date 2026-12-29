@@ -9,7 +9,8 @@ import Foundation
 ///
 /// An allowlist rebuild, not a strip list: the Markdown renderer's HTML is
 /// tokenized and re-emitted from a fixed tag set, with no attribute but
-/// `a href` and `img src`, and every text run re-escaped. Whatever the
+/// `a href`, `img src` and code's `font color` (from `codeColors`, never the
+/// author's), and every text run re-escaped. Whatever the
 /// tokenizer misreads can only turn markup into text or drop it; it cannot
 /// put an attribute or tag of the author's into the output.
 ///
@@ -58,6 +59,11 @@ public enum RichCopyHTML {
                                        "td", "a", "hr", "img"]
     /// Dropped with everything inside them.
     static let dropWithContents: Set<String> = ["script", "style", "template", "noscript", "title", "head"]
+
+    /// The renderer's class for a piece of code to its color, `#rrggbb`: the light theme's, as in an exported page.
+    static let codeColors: [String: String] = Dictionary(uniqueKeysWithValues: TokenKind.allCases.filter { $0 != .plain }.map {
+        ("tk-\($0)", String(format: "#%06x", EditorPalettes.light.color(for: $0)))
+    })
 
     // MARK: URLs
 
@@ -124,6 +130,25 @@ public enum RichCopyHTML {
         var out: [UInt8] = []
         /// Bytes of local pictures still allowed in the page; nil: they stay `file:` URLs.
         var imageBudget: Int?
+        /// Inside a `<pre>`; and its spans still open: whether each was given a color.
+        private var inPre = false
+        private var spans: [Bool] = []
+
+        /// The renderer's own spans in a code block become its colors; any other span is dropped.
+        private mutating func span(_ kind: String?) {
+            guard inPre else { return }
+            let color = kind.flatMap { RichCopyHTML.codeColors[$0] }
+            if let color { emit("<font color=\"\(color)\">") }
+            spans.append(color != nil)
+        }
+
+        private mutating func endSpan() { if spans.popLast() == true { emit("</font>") } }
+
+        /// A block of code begins or ends: a color never reaches past it.
+        private mutating func pre(_ opens: Bool) {
+            while !spans.isEmpty { endSpan() }
+            inPre = opens
+        }
 
         /// `src` for the page: with a budget, a local picture's own bytes, or nil.
         mutating func pageSource(_ src: String) -> String? {
@@ -246,6 +271,11 @@ public enum RichCopyHTML {
                 guard let (attrs, end) = Self.attributes(b, j) else { i = n; textStart = n; break }   // unterminated tag: dropped to the end
                 i = end
                 textStart = i
+                if name == "span" {
+                    if closing { endSpan() } else { span(attrs["class"]) }
+                    continue
+                }
+                if name == "pre" { pre(!closing) }
                 if closing {
                     if Self.allowedEnd(name) { emit("</\(name)>") }
                     continue
@@ -274,6 +304,7 @@ public enum RichCopyHTML {
                 }
             }
             flush(n, &self)
+            pre(false)
         }
 
         static let aliases = ["del": "s", "strike": "s", "ins": "u"]
