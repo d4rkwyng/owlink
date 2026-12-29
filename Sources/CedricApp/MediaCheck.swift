@@ -140,7 +140,7 @@ extension DevChecks {
             sync {
                 expect(sound?.transcript == nil && sound?.transcriptionProblem == nil, "a cancelled run shows nothing and says nothing")
                 MediaTabController.transcriberForChecks = { _, _ in
-                    Transcript([.init(text: "To be, or not to be.", start: 0, end: 0), .init(text: "That is the question.", start: 2, end: 4)])
+                    Transcript([.init(text: "To be, or not to be.", start: 0, end: 2), .init(text: "That is the question.", start: 4, end: 6)])
                 }
                 pressTranscribe()
             },
@@ -148,7 +148,7 @@ extension DevChecks {
             snapshot("media-transcript.png"),
             sync {
                 let d = sound!.details, pane = d.transcript
-                expect(pane.textView.string == "0:00\nTo be, or not to be.\n0:02\nThat is the question.\n", "each paragraph under its time", pane.textView.string)
+                expect(pane.textView.string == "0:00\nTo be, or not to be.\n0:04\nThat is the question.\n", "each paragraph under its time", pane.textView.string)
                 expect(d.panel.frame.minY == pane.frame.maxY && d.content.frame.minX == pane.frame.maxX && pane.frame.height >= d.bounds.height / 2,
                        "under the details, at the player's left", "\(d.panel.frame) \(pane.frame) \(d.content.frame)")
                 Settings.shared.showFileDetails = false
@@ -195,14 +195,14 @@ extension DevChecks {
             until("Cancel leaves the transcript as it was") { sound?.transcription == nil && sound?.transcript?.speakers == nil && sound?.details.transcript.speakersButton.isHidden == false },
             sync {
                 expect(sound?.transcriptionProblem == nil && !MediaTabController.speakerModel.isInstalled, "and gets nothing")
-                MediaTabController.speakersForChecks = { _ in [SpeakerTurn(speaker: 7, start: 0, end: 1.9), SpeakerTurn(speaker: 2, start: 1.9, end: 4)] }
+                MediaTabController.speakersForChecks = { _ in [SpeakerTurn(speaker: 7, start: 0, end: 2), SpeakerTurn(speaker: 2, start: 4, end: 6)] }
                 sound?.details.transcript.speakersButton.performClick(nil)
             },
             until("the lines are labeled") { sound?.transcript?.speakers?.count == 2 },
             snapshot("media-speakers.png"),
             sync {
                 let pane = sound!.details.transcript
-                expect(pane.textView.string == "Speaker 1  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\n", "each line says who", pane.textView.string)
+                expect(pane.textView.string == "Speaker 1  0:00\nTo be, or not to be.\nSpeaker 2  0:04\nThat is the question.\n", "each line says who", pane.textView.string)
                 expect(pane.speakersButton.isHidden && sound?.transcript?.isUnsaved == true, "it is a change to save")
                 _ = pane.textView(pane.textView, clickedOnLink: "speaker-0", at: 0)
             },
