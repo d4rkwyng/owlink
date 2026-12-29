@@ -17,6 +17,8 @@ Merged since the last release; ships in the next update.
 - **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
 
 ### Fixed
+- **Copy as Rich Text:** HTML inside a text field stays text, a template inside another stays hidden, and a missing picture's words keep a written-out `&lt;`.
+- **Cedric's status line:** A file too large for automatic checks no longer says they are waiting for you to allow the server.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
 - **Cedric with mlx-serve or vLLM:** Cedric uses the context size the server gives, so he reads much more of a long document at a time. Before, he assumed the smallest.
