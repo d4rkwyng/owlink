@@ -729,14 +729,15 @@ final class AskCedricModel: ObservableObject {
         let reviewed = await OwlChunkedReviewRunner.runConfirmed(request, plan: plan, engine: engine, model: engine.scoreKey,
                                                                  maxParts: maxParts,
                                                                  describeError: { @Sendable error in AIStatus.describe(error) },
-                                                                 confirm: { @MainActor [weak self] check in
-            await self?.confirmPasses(check, request: id) ?? false
-        }) { [weak self] _, _ in
+                                                                 stage: { [weak self] stage in
+            let progress = stage.progress(totalLines: plan.totalLines)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self, self.requestID == id, self.running, self.reviewScopeLabel != nil else { return }
-                self.reviewProgress = String(localized: "Reviewing…")
+                self.reviewProgress = progress
             } }
-        }
+        }, confirm: { @MainActor [weak self] check in
+            await self?.confirmPasses(check, request: id) ?? false
+        }) { _, _ in }
         guard requestID == id else { return true }
         guard var result = reviewed else {
             finish(error: String(localized: "Canceled; nothing was sent."))

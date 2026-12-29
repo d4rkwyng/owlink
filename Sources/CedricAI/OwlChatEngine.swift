@@ -512,7 +512,7 @@ public struct OwlChatRequest: Sendable {
         if preview {
             guard var context = OwlChatContext.build(snapshot, scope: scope, budget: budget) else { return nil }
             let partial = context.truncated || context.firstLine > 1 || context.lastLine < snapshot.countedLines
-            if partial, !tools, action == nil {
+            if partial, !tools, action == nil, scope == .wholeDocument {   // only that gets a digest
                 // Same cap as OwlChatRequest.contextAdditions, taken from the
                 // room before the window is filled, so the chip is close to a
                 // typed question that will attach a digest.
