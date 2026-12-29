@@ -1523,7 +1523,8 @@ names, so they are listed as "Possible name". He doesn't know that a diagnosis o
 private.
 
 Optional AI hints (Settings › Cedric, also Cedric › Cedric AI
-Settings…; off by default) use a local model only. Each choice there
+Settings…; off by default) use a local model only, never an online
+service. Each choice there
 applies at once: ticking "Ask a local model for hints" or picking where
 the AI runs or a model switches the engine without a Save. The network
 address applies when you press Return or leave the field, and only once
@@ -1711,6 +1712,37 @@ work offline.
   (in code, only in comments) with their line numbers; click one to go
   there.
 
+### Online services
+
+Off unless you set one up. Ask Cedric can use Claude, OpenAI, or a server
+of your own at an https address that speaks OpenAI's API (llama.cpp's
+does), with your own API key. In Settings › Cedric, choose **Online
+service** under Where the AI runs (on iPhone and iPad: Settings › Cedric
+AI › Engine). A warning says what is sent and to whom; nothing is turned
+on until you click **Allow**. Then choose a model from the service's own
+list. The service may charge you for each question, and what it does with
+your text is up to it and your account there.
+
+- **Only what you ask.** Hints, grammar checks and everything else that
+  runs by itself never use an online service.
+- **What is sent:** your question, the text it is about (which can be the
+  whole document), the file's name, your last questions and answers, and
+  any lines Cedric looks up to answer.
+- **Private info first.** Before each send, Cedric looks through that text
+  on this device, without AI. If he finds an email address, a phone
+  number, a card number and so on (what Check for Private Info looks for),
+  he shows you and nothing goes until you choose: **Hide and Send** puts a
+  placeholder such as `[email-1]` in place of each one, and puts the real
+  text back in the answer; **Send Anyway** sends it as it is; **Cancel**
+  sends nothing. Passwords and keys he recognizes are always hidden. He
+  remembers your choice for each thing until Owlink quits. He can miss
+  things, so this doesn't make a private file safe to send.
+- **Your key** is kept in the Keychain on this device and sent only to that
+  service. **Set Up…** changes it or removes it; removing it turns the
+  service off.
+
+Owlink connects over https only and follows no redirect to another address.
+
 ### Ask Cedric
 
 **Explain Selection** (⌥⌘E) and **Rewrite Selection** (⌥⇧⌘E) are
@@ -1722,7 +1754,8 @@ For a server set to choose its model automatically, Rewrite becomes
 available after Ask Cedric has resolved that model and its score.
 Rewrite offers the existing Apply / Skip cards; nothing changes until
 you apply a proposal. Engines run on this Mac or a configured private
-LAN server, never in the cloud.
+LAN server, or, if you set one up, an online service
+([below](#online-services)).
 
 **Ask Cedric** (Settings › Cedric › "Ask Cedric"; on by default when a local
 engine is ready: Apple Intelligence, a downloaded built-in model, or an
@@ -1930,8 +1963,10 @@ using an unfinished message.
 
 ## Privacy and what stays on this Mac
 
-The AI engines run on this Mac or a server on your own network, never
-the cloud. Owlink has no accounts or analytics. If you said yes to
+The AI engines run on this Mac or a server on your own network. Nothing
+goes to an online AI service unless you set one up with your own key and
+then ask Cedric something ([Online services](#online-services)). Owlink
+has no accounts or analytics. If you said yes to
 automatic update checks (it asks on first launch), about once a day it asks
 `https://owlink.app/appcast.xml` whether there is a new version (change that
 in Settings › General › Automatically check for updates); it accepts

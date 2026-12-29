@@ -101,7 +101,8 @@ final class AskCedricModel: ObservableObject {
         guard let engineTitle else { return nil }
         return enginePlace.map { String(localized: "On \($0) · \(engineTitle)") } ?? engineTitle
     }
-    private static func place(server: Bool, host: String?) -> String {
+    private static func place(server: Bool, host: String?, online: Bool = false) -> String {
+        if online { return String(localized: "an online service") }
         guard server else { return String(localized: "this device") }
         return host.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "a server")
     }
@@ -178,6 +179,34 @@ final class AskCedricModel: ObservableObject {
         passesAnswer = nil
         passesConfirmation = nil
         answer?.resume(returning: go)
+    }
+
+    /// Private info in what is about to go to an online service, shown before it is sent.
+    @Published private(set) var onlineReview: OnlineReview?
+    private var onlineAnswer: CheckedContinuation<OnlineReview.Choice, Never>?
+    private var onlineReviewID = 0
+
+    /// Stop, a new question or closing Ask answers Cancel.
+    func reviewPrivateInfo(_ review: OnlineReview) async -> OnlineReview.Choice {
+        guard running, !Task.isCancelled, onlineAnswer == nil else { return .cancel }
+        onlineReviewID += 1
+        let id = onlineReviewID
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation {
+                onlineAnswer = $0
+                onlineReview = review
+            }
+        } onCancel: {
+            // Only its own question's: a newer one may be up by then.
+            Task { @MainActor [weak self] in if self?.onlineReviewID == id { self?.answerOnlineReview(.cancel) } }
+        }
+    }
+
+    func answerOnlineReview(_ choice: OnlineReview.Choice) {
+        let answer = onlineAnswer
+        onlineAnswer = nil
+        onlineReview = nil
+        answer?.resume(returning: choice)
     }
     private var recheck: Task<Void, Never>?
     private var scopeRefresh: Task<Void, Never>?
@@ -328,7 +357,8 @@ final class AskCedricModel: ObservableObject {
 
     private func rememberEngine(_ engine: any OwlChatEngine) {
         engineTitle = engine.title
-        enginePlace = Self.place(server: engine.usesServer, host: engine.serverBaseURL?.host ?? settingsProvider()?.baseURL.host)
+        enginePlace = Self.place(server: engine.usesServer, host: engine.serverBaseURL?.host ?? settingsProvider()?.baseURL.host,
+                                 online: engine is OnlineChatEngine)
         contextBudget = engine.contextBudget
         Self.lastContextBudget = engine.contextBudget
         previewTools = gate.allowsTools(engine.scoreKey)
@@ -343,7 +373,7 @@ final class AskCedricModel: ObservableObject {
             return
         }
         engineTitle = OwlChatEngines.displayTitle(settings: s)
-        enginePlace = Self.place(server: s.backend.usesServer, host: s.baseURL.host)
+        enginePlace = Self.place(server: s.backend.usesServer, host: s.baseURL.host, online: s.backend == .online)
         previewServer = s.backend.usesServer
         previewTools = OwlChatEngines.configuredScoreKey(settings: s).map { gate.allowsTools($0) } ?? false
         refreshScope()
@@ -561,9 +591,10 @@ final class AskCedricModel: ObservableObject {
         streamedRenders = []
         let prose = self.prose
         let startReplacements = bufferReplacements
+        let online = OnlineAsk { @MainActor [weak self] in await self?.reviewPrivateInfo($0) ?? .cancel }
         // The user asked: this request may load the built-in model
         // (BuiltInLoadIntent, 0.5.3). The task and all it starts inherit it.
-        task = BuiltInLoad.$intent.withValue(.userAsked) { Task { [weak self] in
+        task = BuiltInLoad.$intent.withValue(.userAsked) { OnlineAsk.$current.withValue(online) { Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.requestID == id {
@@ -655,7 +686,7 @@ final class AskCedricModel: ObservableObject {
                 if keeps { await Task.yield() }
                 if self.requestID == id { self.finish(error: AIStatus.describe(error), keepsPartial: keeps) }
             }
-        } }
+        } } }
     }
 
     /// Asked before every POST of this turn (astra-833): the AI still on, and the saved server still the one the turn began with.
@@ -1098,6 +1129,20 @@ struct AskCedricView: View {
                 .accessibilityIdentifier("ask.passesConfirm")
         } message: {
             Text(model.passesConfirmation ?? "")
+        }
+        .alert(model.onlineReview?.title ?? "", isPresented: Binding(
+            get: { model.onlineReview != nil },
+            set: { if !$0 && model.onlineReview != nil { model.answerOnlineReview(.cancel) } }), presenting: model.onlineReview) { review in
+            if review.canHide {
+                Button(String(localized: "Hide and Send")) { model.answerOnlineReview(.hide) }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("ask.online.hide")
+            }
+            Button(review.sendTitle) { model.answerOnlineReview(.sendAnyway) }
+                .accessibilityIdentifier("ask.online.send")
+            Button(String(localized: "Cancel"), role: .cancel) { model.answerOnlineReview(.cancel) }
+        } message: { review in
+            Text(review.message(limit: 6))
         }
     }
 

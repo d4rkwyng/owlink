@@ -170,6 +170,11 @@ final class EditorOwl {
                 }
                 settings = ready
             }
+            // It answers only what is asked in Ask Cedric.
+            if settings.backend == .online {
+                if !quiet { self.onNote?(String(localized: "An online service answers only what you ask in Ask Cedric.")) }
+                return
+            }
             let provider: any OwlHintProvider
             if let make = self.providerOverride {
                 guard let p = await make(settings) else { return }
