@@ -1526,8 +1526,8 @@ size; pick one that isn't downloaded yet and the button beside the menu
 downloads it, while the model in use stays as it was. The (i) button
 shows the model's details and license. Automatic checks (and automatic AI grammar) are **off** by
 default for LM Studio, Ollama and custom servers. The first time you
-enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Owlink only sends to a private address (your local network or your Tailscale
-network), never a public one; a Tailscale address can be a computer outside your home. If they were already on for a
+enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Such a server must be at a private address (your local network or your Tailscale
+network), not a public one; a Tailscale address can be a computer outside your home. If they were already on for a
 server, they stay off until that notice is confirmed again (the notice
 was reworded, so earlier confirmations no longer count). The first time
 such a check would send after you update, Cedric shows the new notice once
@@ -1704,7 +1704,9 @@ work offline.
 
 ### Online services
 
-Off unless you set one up. Ask Cedric can use Claude, OpenAI, or a server
+Off by default and not recommended: Cedric works offline by default, and an
+online service means your text leaves this device. If you still want one,
+Ask Cedric can use Claude, OpenAI, or a server
 of your own at an https address that speaks OpenAI's API (llama.cpp's
 does), with your own API key. In Settings › Cedric, choose **Online
 service** under Where the AI runs (on iPhone and iPad: Settings › Cedric
@@ -1770,8 +1772,9 @@ Do?** for scripts), **Explain Line** (the selection or the caret's
 line), **Find Problems**, **Summarize** / **Rewrite** (prose),
 **Simplify** and **Add Comments** (code), or type a question. Answers
 stream in (built-in, Apple Intelligence, or LM Studio / Ollama on this
-Mac or a private address (never a public one); a slow model gets 2 minutes
-for its first word, then 30 s between words, up to 15 minutes in all);
+Mac or a private address (never a public one), or an online service if you
+set one up; a slow model gets 2 minutes for its first word, then 30 s
+between words, up to 15 minutes in all);
 **Stop** cancels. An edit is never
 made by the model: each change it proposes (up to five per answer)
 comes back as a card with its reason, the before and after, and
@@ -1953,8 +1956,9 @@ using an unfinished message.
 
 ## Privacy and what stays on this Mac
 
-The AI engines run on this Mac or a server on your own network. Nothing
-goes to an online AI service unless you set one up with your own key and
+The AI engines run on this Mac or a server on your own network. Cedric
+works offline by default. Online AI is optional, off by default and not
+recommended: nothing goes to an online AI service unless you set one up with your own key and
 then ask Cedric something ([Online services](#online-services)). Owlink
 has no accounts or analytics. If you said yes to
 automatic update checks (it asks on first launch), about once a day it asks
