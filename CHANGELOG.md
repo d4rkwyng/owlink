@@ -27,6 +27,7 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric:** Questions about code and settings files start from what Owlink's own checks found, with the reason. He no longer says a CSV row is complete, or a YAML version is right, when the checks know better. Questions about links and headings in Markdown do the same.
 - **Follow File:** The find bar counts matches in new lines as they arrive. Find Next no longer stops with "The selection moved" when a line arrives during the search.
 - **Saving:** If a save fails part way and Owlink can't put the file back, for example because the disk was unplugged, the copy it kept now stays for 30 days. It was in a temporary folder that the system empties after a few days.
+- **Copy as Rich Text:** Code blocks keep their colors again.
 - **AI hints:** A hint about two swapped letters, such as "teh", has a Fix it button.
 - **Replace in Files:** If a file's permissions change while files are being written, the new permissions stay.
 - **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.

@@ -1182,7 +1182,8 @@ of them), so they show wherever it goes; saved beside the document, it
 keeps their paths. Edit › Copy as HTML puts
 the rendered HTML of the selection (or the whole document) on the
 clipboard as text; Copy as Rich Text puts it there as rich text (RTF and
-HTML) for Mail, Notes or a word processor. With the preview's Allow
+HTML) for Mail, Notes or a word processor, with code blocks in their light
+colors. With the preview's Allow
 JavaScript on, the PDF draws Mermaid diagrams and math as the preview
 does; the HTML file and the copies keep the diagram's source and the TeX
 as typed.
