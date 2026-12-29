@@ -166,7 +166,7 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     }
 
     public static func consentMessage(server: String) -> String {
-        String(localized: "While automatic checks are on, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to \(server) for automatic checks and automatic AI grammar. Owlink only sends to a private address (your local network or your Tailscale network), never to a public one; a Tailscale address can be a computer outside your home.")
+        String(localized: "While automatic checks are on, Cedric will send the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name to \(server) for automatic checks and automatic AI grammar. Such a server must be at a private address (your local network or your Tailscale network), not a public one; a Tailscale address can be a computer outside your home.")
     }
 
     /// Added under the notice in the one-time prompt. `settingsPath` is where
@@ -590,7 +590,7 @@ extension LocalAISettings.Backend {
         case .ollama: return "Ollama on this Mac"
         case .custom: return "Another Mac on your network (URL)"
         case .apple: return "Apple Intelligence (on this Mac, private)"
-        case .online: return "Online service (your own API key)"
+        case .online: return "Online service (not recommended)"
         }
     }
 }
@@ -599,11 +599,11 @@ extension LocalAISettings {
     /// Shown under the endpoint in Settings › Cedric, word for word.
     public static let privacyNote = "Hints and grammar checks send only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name. Ask Cedric sends what you ask about, which can be the whole document. All of it goes to the address above, only if it is a private address (your local network or your Tailscale network), never a public one."
     /// The same promise for engines without an address.
-    public static let privacyNoteOnDevice = "Hints and grammar checks use only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name. Ask Cedric uses what you ask about, which can be the whole document. All of it stays on this Mac, never the cloud."
+    public static let privacyNoteOnDevice = "Hints and grammar checks use only the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name. Ask Cedric uses what you ask about, which can be the whole document. All of it stays on this Mac."
     /// The same for an online service.
     public var privacyNoteOnline: String {
         let who = online.company(at: baseURL)
-        return String(localized: "Only Ask Cedric uses \(who), and only when you ask. Your question, what it is about (which can be the whole document), the file's name and your last questions and answers go to \(who). Before that, Cedric looks for private info on this device and asks you about what he finds. Hints and grammar checks never use an online service. The key is kept in your Keychain.")
+        return String(localized: "Online AI is off by default and not recommended. Only Ask Cedric uses \(who), and only when you ask. Your question, what it is about (which can be the whole document), the file's name and your last questions and answers go to \(who). Before that, Cedric looks for private info on this device and asks you about what he finds. Hints and grammar checks never use an online service. The key is kept in your Keychain.")
     }
     /// Shown when the chosen (or only available) model is ≤ 2B.
     public static let weakModelNote = "Small models give weaker hints."

@@ -143,6 +143,6 @@ public enum OnlineAccess {
 
     public static func warningMessage(_ service: OnlineService, at url: URL) -> String {
         let who = service.company(at: url)
-        return String(localized: "This is an online service. When you ask Cedric something, your question, the text it is about (which can be the whole document), the file’s name and your last questions and answers leave this device and go to \(who). What happens to them there is up to \(who) and your account with them, and they may charge you.\n\nBefore anything is sent, Cedric looks for private info on this device and asks you about what he finds. He can miss things. Nothing is sent unless you ask.")
+        return String(localized: "Online AI is off by default and not recommended, because your text leaves this device. When you ask Cedric something, your question, the text it is about (which can be the whole document), the file’s name and your last questions and answers go to \(who), an online service. What happens to them there is up to \(who) and your account with them, and they may charge you.\n\nBefore anything is sent, Cedric looks for private info on this device and asks you about what he finds. He can miss things. Nothing is sent unless you ask.")
     }
 }
