@@ -194,7 +194,9 @@ extension DevChecks {
                 expect((red?.redComponent ?? 0) > 0.7 && (red?.greenComponent ?? 1) < 0.4 && (red?.blueComponent ?? 1) < 0.4, "the opaque half is the image's red", "\(String(describing: red))")
                 // Two neighbouring checker squares (8 points on screen) differ.
                 let sq = 8 / max(c.magnification, 0.001)
-                let a = pixel(rep, NSPoint(x: 1800 + sq * 0.5, y: 800 + sq * 0.5)), b = pixel(rep, NSPoint(x: 1800 + sq * 1.5, y: 800 + sq * 0.5))
+                // Their middles, whatever the zoom.
+                let x = (1800 / sq).rounded() * sq, y = (800 / sq).rounded() * sq
+                let a = pixel(rep, NSPoint(x: x + sq * 0.5, y: y + sq * 0.5)), b = pixel(rep, NSPoint(x: x + sq * 1.5, y: y + sq * 0.5))
                 let differ = abs((a?.brightnessComponent ?? 0) - (b?.brightnessComponent ?? 0)) > 0.03
                 expect(differ, "a checkerboard shows through the transparent half",
                        "\(String(describing: a)) / \(String(describing: b))")
