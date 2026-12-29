@@ -18,6 +18,26 @@ public struct FindOrigin: Equatable, Sendable {
 /// select, whether a Replace All still applies, what Bookmark All Matches
 /// bookmarks.
 public enum FindDelivery {
+    /// How a search's text compares with the tab's when the result arrives.
+    public enum Fit: Equatable, Sendable {
+        case same
+        /// Only Follow File added lines at the end: every range still fits, and the count is made again later. Searched
+        /// again at once instead, a busy log would never get a result.
+        case grown
+        case changed
+    }
+
+    /// `searched` and `now`: the tab's revision without Follow File's appends, when the text was copied and now.
+    public static func fit(startText: String, nowText: NSString, searched: Int, now: Int) -> Fit {
+        let start = startText as NSString
+        if start.length == nowText.length { return nowText.isEqual(to: startText) ? .same : .changed }
+        return searched == now && start.length < nowText.length ? .grown : .changed
+    }
+
+    /// How long Follow File's new lines wait to be counted: not after each line, and never so often that a search of a
+    /// long log takes more than a tenth of the time.
+    public static func followedPause(lastSearch: TimeInterval) -> TimeInterval { min(30, max(1, lastSearch * 10)) }
+
     /// Typing in the find bar: the match to select when the search arrives,
     /// or nil to only update the count. Only if the selection and the text
     /// are as they were when the user typed in the bar (`started`): a user

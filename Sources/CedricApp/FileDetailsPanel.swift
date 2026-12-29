@@ -69,11 +69,23 @@ final class FileDetailsPanel: NSScrollView {
             for field in [label, value] { field.font = .systemFont(ofSize: NSFont.systemFontSize) }
             grid.addRow(with: [label, value])
         }
+        // As wide as the longest label, so the values have the rest.
+        if grid.numberOfRows > 0 {
+            grid.column(at: 0).width = (0..<grid.numberOfRows).compactMap { grid.cell(atColumnIndex: 0, rowIndex: $0).contentView?.intrinsicContentSize.width }.max()?.rounded(.up) ?? 0
+        }
         apply(palette)
     }
 
+<<<<<<< HEAD
     /// The height that shows every row.
     var fittingHeight: CGFloat { grid.fittingSize.height + 32 }
+=======
+    /// Where the values start (checks).
+    var valuesMinX: CGFloat {
+        guard grid.numberOfRows > 0, let value = grid.cell(atColumnIndex: 1, rowIndex: 0).contentView else { return 0 }
+        return value.convert(value.bounds, to: self).minX
+    }
+>>>>>>> feat/ogg-audio
 
     func apply(_ palette: EditorPalette) {
         backgroundColor = NSColor(hex: palette.background)

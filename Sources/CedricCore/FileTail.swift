@@ -124,6 +124,14 @@ public final class FileTail: @unchecked Sendable {
         /// added the old file's BOM to a rotated file without one, or
         /// dropped the new file's.
         public var encoding: TextEncoding? = nil
+
+        public init(bytes: UInt64?, stamp: DiskStamp, lineEnding: LineEnding? = nil, lineBreaks: LineBreaks? = nil, encoding: TextEncoding? = nil) {
+            self.bytes = bytes
+            self.stamp = stamp
+            self.lineEnding = lineEnding
+            self.lineBreaks = lineBreaks
+            self.encoding = encoding
+        }
     }
 
     /// `offset`: how many bytes of the file the caller already shows.
