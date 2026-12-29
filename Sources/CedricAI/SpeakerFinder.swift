@@ -114,7 +114,7 @@ private struct Voices {
     }
 
     private func listen(_ sound: [Float], window: Int) throws -> [SpeakerGrouping.Voice] {
-        let audio = try Self.array([1, 1, Self.window], sound)
+        let audio = Self.array([1, 1, Self.window], sound)
         let chances = try Self.run(segmentation, ["audio": audio], "log_probs", count: Self.frames * 7)
         let best = (0..<Self.frames).map { f in Self.heard[(0..<7).max { chances[f * 7 + $0] < chances[f * 7 + $1] } ?? 0] }
         var features: MLMultiArray?
@@ -125,7 +125,7 @@ private struct Voices {
             let clean = alone.count { $0 }
             let sounds = try features ?? Self.array([1, 1, 80, 998], Self.run(bank, ["audio": audio], "fbank_features", count: 80 * 998))
             features = sounds
-            let weights = try Self.array([1, Self.frames], (clean >= Self.least ? alone : active).map { $0 ? 1 : 0 })
+            let weights = Self.array([1, Self.frames], (clean >= Self.least ? alone : active).map { $0 ? 1 : 0 })
             let raw = try Self.run(embedding, ["fbank_features": sounds, "weights": weights], "embedding", count: 256)
             let plain = try Self.run(plda, ["embeddings": Self.array([1, 256], raw)], "rho", count: 128)
             guard raw.allSatisfy(\.isFinite), plain.allSatisfy(\.isFinite) else { continue }
@@ -134,8 +134,8 @@ private struct Voices {
         return out
     }
 
-    private static func array(_ shape: [Int], _ values: [Float]) throws -> MLMultiArray {
-        try MLMultiArray(MLShapedArray<Float>(scalars: values, shape: shape))
+    private static func array(_ shape: [Int], _ values: [Float]) -> MLMultiArray {
+        MLMultiArray(MLShapedArray<Float>(scalars: values, shape: shape))
     }
 
     private static func run(_ model: MLModel, _ input: [String: MLMultiArray], _ name: String, count: Int) throws -> [Float] {
