@@ -1287,7 +1287,7 @@ extension DevChecks {
                 // scrub-callers-01: the rich-text HTML is RichCopyHTML's allowlist rebuild, so no class, style or
                 // other attribute but the code's own colors; a code block stays a <pre><code>.
                 let richHTML = pb.string(forType: .html) ?? ""
-                expect(richHTML.contains("<pre><code>") && richHTML.contains("let answer") && !richHTML.contains("tk-keyword")
+                expect(richHTML.contains("<pre><code>") && richHTML.contains(" answer = ") && !richHTML.contains("tk-keyword")
                        && !richHTML.contains("class=") && !richHTML.contains("style") && !richHTML.contains("data-line")
                        && pb.string(forType: .string)?.contains("let answer") == true,
                        "and a bare-tag HTML and plain text too", String(richHTML.prefix(200)))
