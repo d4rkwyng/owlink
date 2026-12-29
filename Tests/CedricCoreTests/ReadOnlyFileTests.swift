@@ -380,6 +380,41 @@ import Testing
         #expect(recoveryCopies(named: name) == [copy])
     }
 
+    /// g84-03: a kept copy stayed in the temporary folder, which macOS empties after a few days.
+    @Test func aKeptRecoveryCopyLeavesTheTemporaryFolder() throws {
+        let original = Data((0..<74_893).map { UInt8(truncatingIfNeeded: $0 &* 13 &+ 1) })
+        let name = "doc-\(UUID().uuidString).md"
+        let url = try file(name)
+        let dir = url.deletingLastPathComponent()
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("kept-\(UUID().uuidString)", isDirectory: true)
+        try original.write(to: url)
+        defer { _ = chmod(dir.path, 0o755); cleanUp(url); try? FileManager.default.removeItem(at: kept) }
+        // One from 40 days ago goes, one from yesterday and a file that isn't ours stay.
+        for (n, days) in [("owlink-recovery-old", 40.0), ("owlink-recovery-new", 1), ("other", 40)] {
+            let d = kept.appendingPathComponent(n, isDirectory: true)
+            try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: d.path)
+        }
+        #expect(chmod(dir.path, 0o555) == 0)
+        var faults = DocumentWrite.Faults(failWriteAfter: 50_000, failRestore: true)
+        faults.keptCopies = kept
+        var thrown: Error?
+        do {
+            try DocumentWrite.write(Data(repeating: 0x6E, count: 200_000), to: url, fileManager: .default, afterCheck: nil, faults: faults)
+        } catch { thrown = error }
+        let error = try #require(thrown as NSError?)
+        let copy = try #require(error.userInfo["OwlinkRecoveryCopy"] as? String)
+        #expect(copy.hasPrefix(kept.path + "/") && copy.hasSuffix("/" + name), "\(copy)")
+        #expect(error.localizedRecoverySuggestion?.contains(copy) == true)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: copy)) == original)
+        #expect(recoveryCopies(named: name).isEmpty, "none left in the temporary folder")
+        var st = stat()
+        #expect(stat(kept.path, &st) == 0 && st.st_mode & 0o777 == 0o700)
+        #expect(stat((copy as NSString).deletingLastPathComponent, &st) == 0 && st.st_mode & 0o777 == 0o700)
+        let left = try FileManager.default.contentsOfDirectory(atPath: kept.path)
+        #expect(left.contains("owlink-recovery-new") && left.contains("other") && !left.contains("owlink-recovery-old") && left.count == 3)
+    }
+
 #if os(macOS)
     /// A file-size limit (RLIMIT_FSIZE) in a child process, since the
     /// limit and SIGXFSZ's disposition are process-wide. With the app's

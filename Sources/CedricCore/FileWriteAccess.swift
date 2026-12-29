@@ -173,6 +173,8 @@ public enum DocumentWrite {
         public var failWriteAfter: Int?
         /// Fail putting the file back with EIO.
         public var failRestore = false
+        /// Where a kept recovery copy goes, in place of `failedSavesRoot` (a test's own folder; nil: it stays where it was made).
+        public var keptCopies: URL?
         /// Skip the file-size limit check (and the preallocation, which
         /// can also fail with EFBIG), so the kernel's limit is hit part
         /// way through the write itself.
