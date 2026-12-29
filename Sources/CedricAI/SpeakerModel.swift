@@ -76,8 +76,8 @@ public struct SpeakerModel: Sendable {
     /// the task is cancelled. Files that arrived whole are kept for the next
     /// try; nothing is used until all of them are right. `progress`: 0 to 1.
     public func download(configuration: URLSessionConfiguration? = nil,
-                         freeSpace: @escaping @Sendable (URL) -> Int64? = { ModelStore.freeSpace(at: $0) },
-                         progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+                         progress: @escaping @Sendable (Double) -> Void = { _ in },
+                         freeSpace: @escaping @Sendable (URL) -> Int64? = { ModelStore.freeSpace(at: $0) }) async throws {
         let store = ModelStore(directory: incoming)
         let total = Double(bytes)
         var items: [(file: File, model: BuiltInModel)] = []
