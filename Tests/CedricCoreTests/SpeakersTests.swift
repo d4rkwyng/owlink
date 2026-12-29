@@ -91,7 +91,7 @@ import Testing
         var v = [Float](repeating: 0, count: 8)
         v[person] = 1
         v[7] = noise * Float(window % 3 - 1)
-        return .init(window: window, active: (0..<10).map(active.contains), isClear: clear, print: SpeakerGrouping.unit(v), features: v.map { $0 * 6 })
+        return .init(window: window, active: (0..<10).map(active.contains), isClear: clear, print: SpeakerGrouping.unit(v), features: v.map { $0 * 20 })
     }
     private let spread: [Float] = Array(repeating: 4, count: 8)
 
