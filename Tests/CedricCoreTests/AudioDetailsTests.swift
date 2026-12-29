@@ -45,6 +45,20 @@ import Testing
         #expect(d.title == "Night Flight" && d.artist == "Samantha" && d.album == "Owl Songs")
     }
 
+    /// 0.3 seconds of 48 kHz Opus in Ogg, with a title, artist and album.
+    static let taggedOgg = Data(base64Encoded: "T2dnUwACAAAAAAAAAACoxZAiAAAAAL/Y0GsBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAKjFkCIBAAAAuCxmYAFqT3B1c1RhZ3MGAAAAZmZtcGVnBAAAABQAAABlbmNvZGVyPUxhdmMgbGlib3B1cxIAAAB0aXRsZT1OaWdodCBGbGlnaHQPAAAAYXJ0aXN0PVNhbWFudGhhDwAAAGFsYnVtPU93bCBTb25nc09nZ1MABHg5AAAAAAAAqMWQIgIAAABW4qirEEU7NTM2NzU1NS0rKS0zKRl4ggG3bEck6gJGb/q2A4yBNNboXgHrG7Fe78l4GPIKsyFBzNGmn+GKm4ada4HqBJ7rQIorR1AoCdBGUwB0TbafesP0APl4oz/3rJiFA1wmClefivKNPWyFTMAT6kG2Yed3+3cUzFh1rzUSx/cLIQV4W+FGeLL14n2PtXj6aSnTy3iboxJRRQCs41GYKji0g6hW6TB0nhrGexW2HAoZKujtxJrXed12QHbrRqVe3fXoK6godLAFeJujEbQcv1IodRnasCQMLFEmQ2wP/wSPUIAsnB2KMauCHPrG51DMyfcD9Bzo4W1ogm/ieJujX3Wc/Ekzv3P65HmswkZtC+G5ijyGzXMs1tqRKZT9RJlcs2YbPyMvNwi9gmkitvelotULeJujF0vdtpSalnz9Lc4B2vhEFDOGTc49/+LsjDBa2g5mhNSexN9XyY7mmozwlURY12/8KZjEEnibo191nPxF716U6zPZRgK54xuxbBfTYzcppDxow6zfJhRpyylKReeJ2e4u6VNgSNelKdPLeJujElOqSE6SnKNRNGbhEXhgkT3zUNq3KZvUPJJNdaq1m0vpi1i62KKuD8DVXEJaMUYBzst4m6MSVs4f6gbO0YGHBhyVtYyIZudP5XdiEBrMRrELlkefrhYkoFLshmFfKvX1TOUTCf6hxEibo191nPxJDsbmQmhXAVPObvzlaTeCKwFDVt2rzJxCqzv5jw3IxQXtjdC91kibKtJTqkS4GycbBl8gf99khHWQpOxy3lsxiW92TOUq0DjRmP0R2+gddCJImysfdZz8SUoi6hHv1IWbgC07UaZ7fmvigXOQ0GuyYd/OZ5HzAn02hEibKtJTqkhOfAILa7ZKKdmd7M7vbpn0I9F0CH4mtPaxiSzYDcQV8AM3Zj7iEEibKx91nPxJSQVVKqKdVTs1oSswcBxLm5X5QwqpuofesNFEKoL7KhFOr1cOwkgZHk8vsEibKx91nPxJM7LPWroTQ0jSx0gN6RPfz5AZx3LTZnv85RDv9VA/JVuASAXTNfAR540b+idUa9XjcO7UjMVmo0G2IA==")!
+
+    @Test func anOggFile() throws {
+        #expect(MediaFormat.detect(Self.taggedOgg) == .ogg)
+        guard MediaFormat.ogg.isPlayable else { return }
+        for name in ["song.ogg", "song.opus", "download"] {
+            let d = try #require(try read(Self.taggedOgg, named: name, as: .ogg), "\(name)")
+            #expect(d.codec == "Opus" && d.sampleRate == 48_000 && d.channels == 1 && d.bitsPerSample == nil, "\(name)")
+            #expect(d.title == "Night Flight" && d.artist == "Samantha" && d.album == "Owl Songs", "\(name)")
+        }
+        #expect(AudioDetails.codecName(0x766F_7262) == "Vorbis")
+    }
+
     @Test func theBytesCountNotTheName() throws {
         #expect(try read(Self.wav(), named: "download", as: .wav)?.codec == "Linear PCM")
         #expect(try read(Self.wav(), named: "wrong.mp3", as: .wav)?.codec == "Linear PCM")
@@ -77,7 +91,7 @@ import Testing
     }
 
     @Test func onlySoundFormatsAreSoundOnly() {
-        #expect(MediaFormat.allCases.filter(\.isSoundOnly) == [.mp3, .m4a, .aac, .wav, .aiff, .caf, .flac])
+        #expect(MediaFormat.allCases.filter(\.isSoundOnly) == [.mp3, .m4a, .aac, .wav, .aiff, .caf, .flac, .ogg])
     }
 
     @Test func numbersReadAsPeopleWriteThem() {

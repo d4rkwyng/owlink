@@ -24,6 +24,9 @@ extension DevChecks {
     /// 0.2 seconds of AAC with a title, artist and album, for the snapshot.
     private static let tagged = Data(base64Encoded: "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")!
 
+    /// 0.3 seconds of Opus in Ogg.
+    private static let taggedOgg = Data(base64Encoded: "T2dnUwACAAAAAAAAAACoxZAiAAAAAL/Y0GsBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAKjFkCIBAAAAuCxmYAFqT3B1c1RhZ3MGAAAAZmZtcGVnBAAAABQAAABlbmNvZGVyPUxhdmMgbGlib3B1cxIAAAB0aXRsZT1OaWdodCBGbGlnaHQPAAAAYXJ0aXN0PVNhbWFudGhhDwAAAGFsYnVtPU93bCBTb25nc09nZ1MABHg5AAAAAAAAqMWQIgIAAABW4qirEEU7NTM2NzU1NS0rKS0zKRl4ggG3bEck6gJGb/q2A4yBNNboXgHrG7Fe78l4GPIKsyFBzNGmn+GKm4ada4HqBJ7rQIorR1AoCdBGUwB0TbafesP0APl4oz/3rJiFA1wmClefivKNPWyFTMAT6kG2Yed3+3cUzFh1rzUSx/cLIQV4W+FGeLL14n2PtXj6aSnTy3iboxJRRQCs41GYKji0g6hW6TB0nhrGexW2HAoZKujtxJrXed12QHbrRqVe3fXoK6godLAFeJujEbQcv1IodRnasCQMLFEmQ2wP/wSPUIAsnB2KMauCHPrG51DMyfcD9Bzo4W1ogm/ieJujX3Wc/Ekzv3P65HmswkZtC+G5ijyGzXMs1tqRKZT9RJlcs2YbPyMvNwi9gmkitvelotULeJujF0vdtpSalnz9Lc4B2vhEFDOGTc49/+LsjDBa2g5mhNSexN9XyY7mmozwlURY12/8KZjEEnibo191nPxF716U6zPZRgK54xuxbBfTYzcppDxow6zfJhRpyylKReeJ2e4u6VNgSNelKdPLeJujElOqSE6SnKNRNGbhEXhgkT3zUNq3KZvUPJJNdaq1m0vpi1i62KKuD8DVXEJaMUYBzst4m6MSVs4f6gbO0YGHBhyVtYyIZudP5XdiEBrMRrELlkefrhYkoFLshmFfKvX1TOUTCf6hxEibo191nPxJDsbmQmhXAVPObvzlaTeCKwFDVt2rzJxCqzv5jw3IxQXtjdC91kibKtJTqkS4GycbBl8gf99khHWQpOxy3lsxiW92TOUq0DjRmP0R2+gddCJImysfdZz8SUoi6hHv1IWbgC07UaZ7fmvigXOQ0GuyYd/OZ5HzAn02hEibKtJTqkhOfAILa7ZKKdmd7M7vbpn0I9F0CH4mtPaxiSzYDcQV8AM3Zj7iEEibKx91nPxJSQVVKqKdVTs1oSswcBxLm5X5QwqpuofesNFEKoL7KhFOr1cOwkgZHk8vsEibKx91nPxJM7LPWroTQ0jSx0gN6RPfz5AZx3LTZnv85RDv9VA/JVuASAXTNfAR540b+idUa9XjcO7UjMVmo0G2IA==")!
+
     static func mediaCheck(_ app: AppDelegate) {
         func file(_ name: String, _ data: Data) -> URL {
             let u = dir.appendingPathComponent(name)
@@ -33,7 +36,8 @@ extension DevChecks {
         let wav = file("silence.wav", silence), noExt = file("movie-no-extension", clip)
         let bad = file("broken.mp4", Data([0, 0, 0, 24] + Array("ftypisom".utf8) + [UInt8](repeating: 0, count: 200)))
         let song = file("song.m4a", tagged)
-        let originals = [wav, noExt, song, bad].map { ($0, try? Data(contentsOf: $0)) }
+        let ogg = file("song.ogg", taggedOgg)
+        let originals = [wav, noExt, song, ogg, bad].map { ($0, try? Data(contentsOf: $0)) }
         var sound: MediaTabController?
         var movie: MediaTabController?
         // Before macOS 26 the bar with the button is hidden.
@@ -155,6 +159,12 @@ extension DevChecks {
                 app.mediaTabs.last?.details.panel.rows.prefix(3).map(\.value) == ["Night Flight", "Samantha", "Owl Songs"]
             },
             snapshot("media-song.png"),
+            sync { app.open(ogg) },
+            until("an Ogg file plays, or says which macOS it needs") {
+                let t = app.mediaTabs.last
+                return MediaFormat.ogg.isPlayable ? t?.isReady == true && t?.details.panel.rows.contains(FileDetailRow("Codec", "Opus")) == true
+                    : t?.message?.contains("needs macOS 15.4") == true
+            },
             sync { app.open(bad) },
             until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
             sync { expect(app.mediaTabs.last?.details.panel.isHidden == true, "and has no details") },

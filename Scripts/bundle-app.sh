@@ -397,6 +397,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
                 <string>public.aifc-audio</string>
                 <string>com.apple.coreaudio-format</string>
                 <string>org.xiph.flac</string>
+                <string>org.xiph.ogg-audio</string>
                 <string>public.mpeg-4</string>
                 <string>com.apple.m4v-video</string>
                 <string>com.apple.quicktime-movie</string>

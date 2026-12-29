@@ -146,6 +146,7 @@ public struct AudioDetails: Equatable, Sendable {
         case kAudioFormatAppleLossless: return "Apple Lossless (ALAC)"
         case kAudioFormatFLAC: return "FLAC"
         case kAudioFormatOpus: return "Opus"
+        case 0x766F_7262: return "Vorbis" // vorb: no constant in the SDK
         case kAudioFormatAC3: return "Dolby Digital (AC-3)"
         case kAudioFormatEnhancedAC3: return "Dolby Digital Plus (E-AC-3)"
         case kAudioFormatAppleIMA4: return "IMA ADPCM"
@@ -166,7 +167,7 @@ extension MediaFormat {
     /// A format that only holds sound, never a picture.
     public var isSoundOnly: Bool {
         switch self {
-        case .mp3, .m4a, .aac, .wav, .aiff, .caf, .flac: true
+        case .mp3, .m4a, .aac, .wav, .aiff, .caf, .flac, .ogg: true
         case .mp4, .m4v, .quickTime, .threeGPP, .mpeg: false
         }
     }
@@ -181,8 +182,8 @@ extension MediaFormat {
         case .caf: kAudioFileCAFType
         case .flac: kAudioFileFLACType
         case .mp4, .m4v: kAudioFileMPEG4Type
-        // AIFF or AIFC, and the movies: it looks for itself.
-        case .aiff, .quickTime, .threeGPP, .mpeg: nil
+        // AIFF or AIFC, Ogg (no constant), and the movies: it looks for itself.
+        case .aiff, .ogg, .quickTime, .threeGPP, .mpeg: nil
         }
     }
 }

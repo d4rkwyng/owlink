@@ -199,6 +199,10 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         unload()
         fileModified = modificationDate
         format = detectFormat()
+        if format?.isPlayable == false {
+            showMessage(String(localized: "“\(fileURL.lastPathComponent)” can’t be played: Ogg audio needs macOS 15.4 or later."))
+            return
+        }
         let named = MediaFormat.forExtension(fileURL.lastPathComponent)
         guard let made = AVKitRuntime.makePlayer(fileURL, mimeType: format == named ? nil : format?.mimeType) else {
             showMessage(String(localized: "macOS’s player isn’t available, so “\(fileURL.lastPathComponent)” can’t be played."))

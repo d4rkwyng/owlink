@@ -7,6 +7,11 @@ import Testing
 @Suite struct MediaFormatTests {
     static func ftyp(_ brand: String) -> [UInt8] { [0, 0, 0, 24] + Array("ftyp\(brand)".utf8) + [0, 0, 2, 0] }
 
+    /// An Ogg file's first page: a 27-byte header, one length, then the codec's name.
+    static func ogg(_ codec: [UInt8]) -> [UInt8] {
+        Array("OggS".utf8) + [0, 2] + [UInt8](repeating: 0, count: 20) + [1, 30] + codec + [0, 0]
+    }
+
     @Test func mediaByItsSignatureWhateverTheName() {
         let cases: [([UInt8], MediaFormat)] = [
             (Self.ftyp("isom"), .mp4), (Self.ftyp("mp42"), .mp4), (Self.ftyp("avc1"), .mp4), (Self.ftyp("iso5"), .mp4),
@@ -18,6 +23,7 @@ import Testing
             (Array("FORM".utf8) + [0, 0, 1, 0] + Array("AIFCFVER".utf8), .aiff),
             (Array("caff".utf8) + [0, 1, 0, 0] + Array("desc".utf8), .caf),
             (Array("fLaC".utf8) + [0, 0, 0, 34], .flac),
+            (Self.ogg([1] + Array("vorbis".utf8)), .ogg), (Self.ogg(Array("OpusHead".utf8)), .ogg),
         ]
         for (bytes, format) in cases {
             #expect(MediaFormat.detect(bytes) == format, "\(format)")
@@ -63,7 +69,12 @@ import Testing
         #expect(DocumentKind.detect(prefix: Self.ftyp("crx "), fileName: "photo.cr3") == .text)
         #expect(DocumentKind.detect(prefix: Array("RIFF".utf8) + [0x24, 0, 0, 0] + Array("WEBPVP8 ".utf8), fileName: "a.wav") == .image)
         #expect(DocumentKind.detect(prefix: Array("%PDF-1.7".utf8), fileName: "a.mp3") == .pdf)
-        // Containers Apple's player can't open stay as they were.
+        // Containers Apple's player can't open stay as they were: Ogg with
+        // FLAC, Theora or Speex, whatever its name.
+        for codec in [[0x7F] + Array("FLAC".utf8), [0x80] + Array("theora".utf8), Array("Speex   ".utf8)] {
+            #expect(DocumentKind.detect(prefix: Self.ogg(codec), fileName: "a.ogg") == .text)
+        }
+        #expect(DocumentKind.detect(prefix: Array("OggS is a pattern, and this is prose".utf8), fileName: "a.ogg") == .text)
         #expect(DocumentKind.detect(prefix: Array("OggS".utf8) + [0, 2, 0, 0], fileName: "a.ogg") == .text)
         #expect(DocumentKind.detect(prefix: [0x1A, 0x45, 0xDF, 0xA3], fileName: "a.mkv") == .text)
     }

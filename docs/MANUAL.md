@@ -1326,15 +1326,17 @@ its bytes with Show as Hex.
 ### Audio and video open in a player tab
 
 **Audio and video open in a player tab** (read-only): MP3, M4A, AAC, WAV,
-AIFF, CAF, FLAC, MP4, M4V, MOV, 3GP and MPEG, in macOS's own player, with
+AIFF, CAF, FLAC, Ogg (Vorbis and Opus), MP4, M4V, MOV, 3GP and MPEG, in macOS's own player, with
 its volume, speed, full screen and Picture in Picture controls. Recognized
 by their first bytes, so one without its extension opens too; a text file
 that only has a sound's name stays in the editor. The tab opens paused;
 Space plays and pauses. It keeps playing while you type in another tab,
 stops when you close it, and comes back with the session at its place,
 paused. The status bar shows the format, picture size, length and file
-size, and [the file's details](#file-details) are at the left. A damaged or protected file says it can't be played. Matroska,
-WebM, Ogg and AVI files aren't played and open in the hex view as before.
+size, and [the file's details](#file-details) are at the left. A damaged or protected file says
+it can't be played, and so does an Ogg file on macOS before 15.4. Matroska,
+WebM and AVI files, and Ogg files with other codecs, aren't played and
+open in the hex view.
 File › Open in <default app>. Owlink is an alternate player (Music and
 QuickTime Player stay the defaults) and never writes to the file. On
 iPhone and iPad they play in Quick Look.
