@@ -257,9 +257,10 @@ public enum OwlAbsence {
     }
 
     /// The retry message for `blockSearch` lines.
-    public static func blockRetryPrompt(anchors: [String], result: String) -> String {
+    public static func blockRetryPrompt(anchors: [String], result: String, question: String? = nil) -> String {
         "A search of the whole document for \(anchors.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and the lines under them, "
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }
@@ -348,13 +349,17 @@ public enum OwlAbsence {
     /// The user message of the retry: the whole-document search result
     /// shown to the model, then the question again. It does not say the first
     /// answer was wrong; the model decides whether the lines answer the question.
-    public static func retryPrompt(terms: [String], result: String, all: Bool = true) -> String {
+    public static func retryPrompt(terms: [String], result: String, all: Bool = true, question: String? = nil) -> String {
         "A search of the whole document for lines containing \(all ? "all" : "several") of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines, "
             + (all ? "" : "best matches first, ")
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }
+
+    /// The question once more, next to the lines: a small model otherwise often kept its first answer.
+    private static func again(_ question: String?) -> String { question.map { "The question was: \($0)\n" } ?? "" }
 
     /// `answer` without the retry prompt's own words, which a small model sometimes repeats (cedric-use-18): the
     /// prompt's opening line, and each sentence after the lines it quotes.
@@ -363,7 +368,7 @@ public enum OwlAbsence {
         guard lines.count > 1, let opening = lines.first, let closing = lines.last else { return answer }
         let sentences = closing.replacingOccurrences(of: ". ", with: ".\n").components(separatedBy: "\n")
         var out = answer
-        for words in [opening] + sentences where words.count > 12 {
+        for words in [opening] + lines.filter { $0.hasPrefix("The question was: ") } + sentences where words.count > 12 {
             for spelling in [words, words.replacingOccurrences(of: "'", with: "’")] {
                 out = out.replacingOccurrences(of: spelling, with: "", options: [.caseInsensitive])
             }
@@ -372,9 +377,10 @@ public enum OwlAbsence {
     }
 
     /// Same as `retryPrompt`, and it says the lines under a hit are included when the hit opens a block.
-    public static func expandedRetryPrompt(terms: [String], result: String) -> String {
+    public static func expandedRetryPrompt(terms: [String], result: String, question: String? = nil) -> String {
         "A search of the whole document for lines containing all of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and, where a hit opens a block, the lines under it, "
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }

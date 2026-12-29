@@ -21,6 +21,7 @@ Merged since the last release; ships in the next update.
 - **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
+- **Ask Cedric:** When Owlink finds the lines that answer a question Cedric said "isn't in the document", he gets the question again with them, so a small built-in model is less likely to stick to its first answer.
 - **Ask Cedric:** Asked about a line far down a long document ("What does line 1561 say?", "the last 5 lines", "the last section"), Cedric reads it. Before, with Apple Intelligence he said he couldn't see it, and with the built-in model he could take the last line he saw for the document's last.
 - **Ask Cedric:** The summary of a long file is checked against the file, as a short one's is: a number, name or quote that isn't in it is listed after the answer.
 - **Cedric on the Mac:** VoiceOver reads whether the owl is quiet, asleep or has a hint, and says when Quiet for 1 Hour begins and ends.
