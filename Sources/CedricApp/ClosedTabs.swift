@@ -159,7 +159,9 @@ extension AppDelegate {
         }
         let openNames = tabs.filter { $0.doc.fileURL == nil }.map(\.doc.untitledName)
         var name = st.untitledName ?? st.path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(localized: "Untitled")
-        if url == nil, openNames.contains(name) { name = UntitledNames.next(open: openNames, base: name) }
+        if url == nil, openNames.contains(name) {
+            name = st.namedLikeFile == true ? UntitledNames.next(open: openNames, file: name) : UntitledNames.next(open: openNames, base: name)
+        }
         let doc = EditorDocument(id: st.id, fileURL: url, untitledName: name)
         doc.indentation = st.indentation
         let fromBuffer = text != nil
@@ -186,6 +188,8 @@ extension AppDelegate {
             doc.languageChoice.choose(l)
         } else if let url {
             doc.languageChoice = .forFile(named: url.lastPathComponent, content: body)
+        } else if doc.namedLikeFile {
+            doc.languageChoice = .forFile(named: doc.untitledName, content: body)
         } else {
             doc.languageChoice = .untitled(content: body)
         }

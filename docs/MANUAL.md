@@ -666,8 +666,9 @@ How words are counted, in every kind of file:
 ### Stats and a word goal
 
 **Click the word count** in the status bar (or choose **View › Show
-Statistics**, also in the command palette; with Full Keyboard Access on,
-Tab to the word count and press Space) for the stats popover: the
+Statistics**, also in the command palette; with Keyboard
+Navigation on in System Settings › Keyboard, press ⌃Tab to go from the text
+to the status bar, Tab to the word count and press Space) for the stats popover: the
 document's words, characters, lines and reading time, and the same for
 the selection beside them when there is one. Reading time is at 238 words
 a minute, the average for silent reading of non-fiction (Brysbaert, 2019).
@@ -1207,6 +1208,22 @@ Format). Owlink looks at how it starts: variants show in this grid, with
 the `#CHROM` line as the header and without the `##` lines above it, and
 contacts show as cards.
 
+## Emails
+
+The preview (⌥⌘P) of an `.eml` file shows the email: subject, sender,
+recipients, date in your time zone, the message, and the names, kinds and
+sizes of its attachments. **All Headers** lists every header. When the
+email has plain text, that shows first, and **Show Formatted** switches to
+its formatted version. An email attached to another one opens in place.
+Apple Mail's own `.emlx` files work too.
+
+Nothing is loaded from the internet, so the sender can't see that you
+opened the email. A line says how many images were left out; pictures that
+are inside the file do show. Scripts and forms in the email are removed,
+and a link asks before it opens, naming the real site. The file itself is
+never changed by the preview, and its text stays next to it. Attachments
+can't be saved from the preview.
+
 ## PDFs, images, Office files, zips, 3D models, audio, video and certificates
 
 ### PDFs open in a viewer tab
@@ -1284,6 +1301,15 @@ the zip's own top folder when it has just one), and the result is shown in
 Finder. On iPhone and iPad, Extract All… is in the More (…) menu, and
 tapping a file or opening a folder offers Extract; then you pick the
 place. **Stop** ends a long one and leaves nothing behind.
+
+On the Mac, you can also **drag files and folders from the list** to a
+Finder window or the desktop; they are extracted where you drop them.
+**Double-click a file to open it** (or choose Open from its menu). A text
+file opens as a new, unsaved tab with the file's name, so your changes
+never go into the zip: Save asks where to keep it. A picture, PDF, Office
+document, sound, movie, 3D model or another zip opens in its usual
+read-only tab, from a copy that is deleted when you close the tab. For a
+file Owlink can't show, it says so.
 
 A file already there is never replaced: the new one becomes "name 2". (On
 iPhone and iPad the system's own Files picker asks.) Zips can come from
@@ -1915,7 +1941,9 @@ script's own temp files (`cedric-stdin.*`, `cedric-wait.*`, `cedric-auth.*`
 in your temp folder), checked after `..` and symlinks are resolved.
 With `-w` the script makes a `cedric-wait.*` marker file in the temp
 folder and passes it along; Owlink deletes it when that file's tab closes
-(or when Owlink quits), and the script returns.
+(or when Owlink quits), and the script returns. If Owlink crashes or is
+forced to quit first, the script fails, so `git commit` stops instead of
+using an unfinished message.
 
 ## Privacy and what stays on this Mac
 

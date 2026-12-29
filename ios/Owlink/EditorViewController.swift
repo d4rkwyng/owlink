@@ -194,6 +194,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     let owlSprite = OwlSprite()
     /// His bubble (the hint bar) is showing the current hint.
     private(set) var bubbleOpen = false
+    /// The hint in the open bubble VoiceOver has been told of.
+    private var announcedHint: String?
     private var lastHintCount = 0
     private var autoOpenedHint: String?
     private var textWidth: NSLayoutConstraint!
@@ -973,7 +975,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             lineNumberGutter.bookmarked = Set(bookmarks.lines.map { $0 + 1 })
         }
         if writingLargeReason == nil,
-           let reason = LargeDocument.reason(afterEditOf: first..<(lineIndex.line(containing: NSMaxRange(edited)) + 1), in: lineIndex) {
+           let reason = LargeDocument.reason(afterEditOf: lineIndex.lines(from: first, throughEditIn: edited), in: lineIndex) {
             writingLargeReason = reason
             clearFocusRendering()
             updateWritingInset()
@@ -2292,6 +2294,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateOwlBadge()
         guard bubbleOpen, let shown = owl.visible, AppSettings.owlHints || shown.hint.source != "rules" else {
             bubbleOpen = false
+            announcedHint = nil
             updateOwlBadge()
             guard !hintBar.isHidden else { return }
             UIView.animate(withDuration: 0.2) { self.hintBar.alpha = 0 } completion: { _ in
@@ -2317,6 +2320,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         view.setNeedsLayout()
         view.layoutIfNeeded()
         UIView.animate(withDuration: 0.2) { self.hintBar.alpha = 1 }
+        // VoiceOver hears it, once, as on the Mac: the bubble takes no focus (astra-865).
+        if announcedHint != shown.hint.id {
+            announcedHint = shown.hint.id
+            announceAccessibility(shown.hint.spoken)
+        }
     }
 
     /// Tap on the owl with a hint waiting: his bubble shows it.

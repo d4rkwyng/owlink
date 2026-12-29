@@ -52,7 +52,7 @@ public enum OwlCitations {
         + #")*[^\S\r\n]*(?:,[^\S\r\n]*)?(?:and|&)\s*\d))"#
     private static let listed = try! NSRegularExpression(pattern:
         #"(?i)\b(?:lines[^\S\r\n]+(\d+"# + span + #"(?:"# + joined + "|" + comma + #")*)|line[^\S\r\n]+(\d+"#
-        + span + #"(?:"# + joined + "|" + commaBeforeAnd + #")*))\b"#,
+        + span + #"(?:"# + joined + "|" + commaBeforeAnd + #")*))\b(?!\.\d)"#,   // not a clause's number, "line 9.4"
         options: [.anchorsMatchLines])
     private static let number = try! NSRegularExpression(pattern: #"(?i)(\d+)(?:\s*(?:[-–—]|to|through)\s*(\d+))?"#)
     // A quoted numbered line: "31| text".
@@ -125,7 +125,8 @@ public enum OwlCitations {
     /// the first `max` a citation is removed where that leaves the sentence
     /// whole (a list item, a "(...)", a "see ..."), else kept. Only "line(s) N"
     /// phrases are touched, never a listed finding ("- 31: text") or a quoted
-    /// "31| text". One pass over the matches, each judged from a few
+    /// "31| text", and never words the answer quotes: those are the document's
+    /// (astra-167). One pass over the matches, each judged from a few
     /// characters around it.
     public static func limit(_ text: String, whole: [ClosedRange<Int>], max: Int = 3) -> String {
         let ns = text as NSString
@@ -138,7 +139,12 @@ public enum OwlCitations {
         var at = 0
         var kept = 0
         func show(_ r: ClosedRange<Int>) -> String { r.lowerBound == r.upperBound ? "\(r.lowerBound)" : "\(r.lowerBound)–\(r.upperBound)" }
+        var quotes = OwlGrounding.quotations(in: text)[...]
         for m in listed.matches(in: text, range: all) {
+            while let q = quotes.first, NSMaxRange(q) <= m.range.location { quotes.removeFirst() }
+            // More than the citation in its own marks ("`lines 1–174`"): a quotation, and not ours to change.
+            if let q = quotes.first, q.location <= m.range.location, NSMaxRange(q) >= NSMaxRange(m.range),
+               q.length > m.range.length + 2 { continue }
             let group = m.range(at: m.range(at: 1).location == NSNotFound ? 2 : 1)
             var ranges: [ClosedRange<Int>] = []
             var marked: [Bool] = []

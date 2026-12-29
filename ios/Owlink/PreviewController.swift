@@ -43,6 +43,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     static let csp = "default-src 'none'; img-src data: \(PreviewFolder.scheme):; media-src data: \(PreviewFolder.scheme):; style-src 'unsafe-inline'; font-src data:; script-src 'none'; connect-src 'none'"
     /// The hint's link: asks for the document's folder.
     static let grantURL = "owlink-preview:open-folder"
+    /// How the open document's file was read (an email names its own character sets).
+    var documentEncoding = TextEncoding.utf8
     /// The open document (its folder is the page's base).
     var documentURL: URL? {
         didSet {
@@ -356,7 +358,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// Renders the open document. Away from it (a linked page), only the
     /// stored copy changes: the reader stays where they are.
-    /// `language`: a calendar or contacts file is drawn as its CardPreview.
+    /// `language`: a calendar, contacts file or email is drawn as its CardPreview.
     func show(markdown: String, language: Language = .markdown, palette: EditorPalette) {
         loadViewIfNeeded()
         // A calendar opens at the first month with something to come, once.
@@ -397,7 +399,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private enum Source {
         case markdown(String)
         case html(String)
-        /// A calendar or contacts file's text.
+        /// A calendar, contacts file or email's text.
         case cards(String, Language)
     }
 
@@ -491,6 +493,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let rich = drawDiagramsAndMath && isHome && PreviewRichAssets.available
         let js = allowJavaScript, network = allowNetwork
         let dark = palette.isDark
+        let encoding = documentEncoding
         queue.async { [weak self] in
             // Warm the vault's name index here, off the main thread, so the
             // page's bare-name images don't build it on first request.
@@ -502,7 +505,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 options.math = rich
                 body = Markdown.render(markdown, options: options)
             case .html(let html): body = html
-            case .cards(let text, let language): body = CardPreview.body(text, language: language)
+            case .cards(let text, let language): body = CardPreview.body(text, language: language, encoding: encoding)
             }
             if !js {
                 body = network ? HTMLScrub.noScript(body) : HTMLScrub.noScriptNoRemoteKeepingLinks(body)
@@ -738,7 +741,9 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let alreadyRetried = terminationRetryEntry.map { $0.index == current.index && $0.entry == current.entry } ?? false
         guard shownPage != nil, !alreadyRetried else { loaded = false; return }
         terminationRetryEntry = current
-        displayEntry(keepPlace: true)
+        // The heading a link named was scrolled to when the page came up; the reader may be elsewhere by now
+        // (astra-149). Only a page that never got that far still goes to it.
+        displayEntry(keepPlace: true, scrollToFragment: !loaded || pendingAnchor != nil)
     }
 
     /// The render a local page load belongs to (its `?r=` query).

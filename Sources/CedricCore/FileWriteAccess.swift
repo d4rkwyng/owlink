@@ -299,7 +299,14 @@ public enum DocumentWrite {
             var st = stat()
             if fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0, st.st_mode & S_IFMT == S_IFREG {
                 _ = fchmod(fd, st.st_mode & 0o7777)
-                let old = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                var old = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                // One its access list keeps from being read can be written, and gives its list that way: without it the
+                // new file could be read by everyone the old one kept out (astra-71). Nothing is written to it.
+                // The list by itself: its tags may not be readable, and that failure must not take the list along.
+                if old < 0 {
+                    old = openat(dir, name, O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                    if old >= 0 { _ = fcopyfile(old, fd, nil, copyfile_flags_t(COPYFILE_ACL)) }
+                }
                 if old >= 0 {
                     _ = fcopyfile(old, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
                     close(old)

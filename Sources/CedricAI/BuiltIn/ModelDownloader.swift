@@ -66,6 +66,9 @@ public actor ModelDownloader {
     let freeSpace: @Sendable (URL) -> Int64?
     var observer: Observer?
 
+    /// The windows that show downloads, besides `observer`.
+    private var added: [UUID: Observer] = [:]
+
     private var states: [String: ModelDownloadState] = [:]
     private var transfers: [String: Transfer] = [:]
     private var waiters: [String: [CheckedContinuation<ModelDownloadState, Never>]] = [:]
@@ -90,6 +93,11 @@ public actor ModelDownloader {
     }
 
     public func setObserver(_ observer: Observer?) { self.observer = observer }
+
+    /// One more observer, told of every change until `removeObserver`.
+    public func addObserver(_ id: UUID, _ observer: @escaping Observer) { added[id] = observer }
+
+    public func removeObserver(_ id: UUID) { added[id] = nil }
 
     /// The current state, reading the disk when nothing is running.
     public func state(of model: BuiltInModel) -> ModelDownloadState {
@@ -214,6 +222,7 @@ public actor ModelDownloader {
         guard states[id] != state else { return }
         states[id] = state
         observer?(id, state)
+        for o in added.values { o(id, state) }
     }
 }
 

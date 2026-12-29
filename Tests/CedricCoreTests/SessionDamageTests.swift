@@ -141,6 +141,7 @@ import Testing
         tab.writing = WritingModeState(typewriter: true, focus: true)
         tab.wordGoal = 500
         tab.explicitText = true
+        tab.namedLikeFile = true
         tab.encodingGuessed = true
         tab.encodingChosen = true
         tab.hintsOff = true

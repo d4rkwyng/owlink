@@ -491,7 +491,7 @@ public enum GitConfigSafety {
 /// What git says about one file, using only commands that never run a
 /// repository's programs or filters: `config --list` (read), `rev-parse`,
 /// `cat-file blob <id>` (raw bytes, no textconv or smudge) and `ls-files`
-/// (index only, fsmonitor off). No `status`, `diff` or `show`. Whether
+/// (index and attributes, fsmonitor off). No `status`, `diff` or `show`. Whether
 /// the file changed comes from comparing its bytes on disk with HEAD's.
 public struct GitProbe: Sendable {
     /// Non-empty: the repository's config asks to run programs, so the
@@ -556,7 +556,38 @@ public struct GitProbe: Sendable {
         } else if let base = p.base {
             let disk = try? Data(contentsOf: file, options: .mappedIfSafe)
             p.status.changed = disk != base
+            if let disk, p.status.changed, isSameButCRLF(disk, base), convertsLineEndings(name, in: dir, entries) {
+                p.status.changed = false
+            }
         }
         return p
+    }
+
+    /// Whether `disk` is `base` with "\r\n" for some of its "\n". Stops at the first other difference.
+    static func isSameButCRLF(_ disk: Data, _ base: Data) -> Bool {
+        guard disk.count > base.count, disk.count <= 2 * base.count else { return false }
+        return disk.withUnsafeBytes { d in
+            base.withUnsafeBytes { b in
+                var i = 0, j = 0
+                while i < d.count, j < b.count {
+                    if d[i] == b[j] { i += 1; j += 1; continue }
+                    guard d[i] == 13, b[j] == 10, i + 1 < d.count, d[i + 1] == 10 else { return false }
+                    i += 2; j += 1
+                }
+                return i == d.count && j == b.count
+            }
+        }
+    }
+
+    /// Whether git stores the file with "\n" whatever it has on disk: its attributes say so (`text`, `text=auto`,
+    /// `eol`), or they say nothing and `core.autocrlf` is on. `ls-files --eol` reads them and runs no filter.
+    private static func convertsLineEndings(_ name: String, in dir: URL, _ entries: [GitConfigSafety.Entry]) -> Bool {
+        guard let e = GitRunner.run(["--literal-pathspecs", "ls-files", "--eol", "-z", "--", name], cwd: dir), e.status == 0,
+              let said = e.text.split(separator: "\t").first, let at = said.range(of: "attr/") else { return false }
+        let attributes = said[at.upperBound...].split(separator: " ")
+        if attributes.contains("-text") { return false }
+        if !attributes.isEmpty { return true }
+        let auto = GitConfigSafety.value(entries, "core.autocrlf")?.lowercased() ?? "false"
+        return !["false", "no", "off", "0", ""].contains(auto)
     }
 }

@@ -70,6 +70,20 @@ import Testing
         #expect(OwlCitations.limit(text, whole: []) == text)
     }
 
+    /// FIX (astra-167): a quotation was reworded ("described in the document"), and then listed as not found.
+    @Test func wordsTheAnswerQuotesAreNeverReworded() {
+        let whole = [1...174]
+        for text in ["The note says \"it is all described in lines 1–174\" near the end.",
+                     "The note says “the setup (lines 1–174) is long” near the end.",
+                     "Use this:\n```\n# it is all described in lines 1–174\n```\nThat is it.",
+                     "It cites \"a (line 1), b (line 2), c (line 3), d (line 4)\" in one row."] {
+            #expect(OwlCitations.limit(text, whole: whole) == text)
+        }
+        // Its own citations around a quotation still are, and one only put in marks is no quotation.
+        #expect(OwlCitations.limit("It says \"see lines 1–174 for it\" (lines 1–174).", whole: whole) == "It says \"see lines 1–174 for it\".")
+        #expect(OwlCitations.limit("It is all described in `lines 1–174`.", whole: whole) == "It is all described in `the document`.")
+    }
+
     @Test func aSingleLineThatIsTheWholeChunkStays() {
         #expect(OwlCitations.limit("Line 7 is the only one.", whole: [7...7]) == "Line 7 is the only one.")
     }

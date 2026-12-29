@@ -9,15 +9,40 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Added
+- **Emails:** The preview shows an `.eml` file as an email: subject, people and date, the message, and the names of its attachments. Images from the internet aren't loaded, and nothing in the email can run.
 - **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
 - **Online AI services, if you want one:** Ask Cedric can use Claude, OpenAI or your own https server with your own API key. It's off until you set it up, under a warning that says what is sent and to whom. Only questions you ask go there, never hints or automatic checks. Before each send, Cedric looks for private info on your device and lets you hide it, send it anyway or cancel. He can miss things.
 - **Cedric with Qwen4 on a server:** Qwen4 35B 8-bit from mlx-serve (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) can look things up in the document and propose edits.
+- **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
 
 ### Fixed
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
 - **Cedric with mlx-serve or vLLM:** Cedric uses the context size the server gives, so he reads much more of a long document at a time. Before, he assumed the smallest.
 - **Cedric with a server:** On Automatic, Cedric uses the model your server already has loaded, whatever its size, instead of making it load a small one. A model you chose is still the one used.
+- **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
+- **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
+- **Ask Cedric:** A clause number in an answer, such as 10.7, is no longer cut in two and marked as a line he hasn't read.
+- **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
+- **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.
+- **Ask Cedric:** Stop works at once while the built-in model is still loading. Before, it could wait for the load, up to a minute.
+- **Recovery after a crash (iPhone and iPad):** When the file is gone or was replaced, Owlink offers right away to copy your unsaved text. Before, it first asked whether to restore it, which it couldn't.
+- **Preview (iPhone and iPad):** When iOS restarts the page in the background, a page opened through a link to a heading stays where you were reading instead of jumping back to that heading.
+- **Cedric:** Asked about a line by its number, he looks at that line before saying the document doesn't mention something. And when he quotes a sentence that itself says "lines 1–174", the quotation stays word for word.
+- **Built-in models (iPad and iPhone):** A model that is downloading still shows its progress when you close Settings and open it again, or open it in a second window. Before, it looked paused and Resume downloaded it a second time.
+- **Ask Cedric (iPhone and iPad):** When memory is short and the built-in model gets a smaller window, questions are cut to fit it. Before, every question about a longer document failed with "Too much text for this model".
+- **Links and images in notes (iPhone and iPad):** When a folder you let Owlink read was deleted and made again, choosing it again works at once.
+- **Windows (iPad):** Every window opens its own document again after you restart Owlink, or when iPadOS had closed the window to free memory. Before, only one window did, with the document opened last, and the others showed the file browser.
+- **VoiceOver (iPhone and iPad):** Cedric's hint is read when its bubble opens, and an answer in Ask Cedric when it is ready, or why there is none.
+- **Ask Cedric (iPhone and iPad):** The lines of a proposed change grow with the system's text size, like the rest of the answer.
+- **File browser (iPhone and iPad):** Pages, Numbers and Keynote documents in the older folder format, and RTFD documents, can be chosen instead of being grayed out.
+- **Export (Mac):** An export over a file whose access rules keep people from reading it keeps those rules.
+- **Git (Mac):** A file with Windows line endings no longer looks changed in the status bar when Git stores it with Unix ones and nothing else differs.
+- **Several cursors (Mac):** In Hebrew, Arabic and other right-to-left text, the left and right arrow keys move and select in the direction of the arrow, as they do with one cursor.
+- **Right-to-left text (Mac):** On macOS 26 and later, extra cursors, the label of folded text and lists that open at the cursor are at the right place in Hebrew and Arabic lines. Before, they were at the left edge of the window.
+- **Pasting (Mac):** Pasting several lines over as many selected lines no longer slows the window down when one of the new lines is very long.
+- **`cedric -w` (Mac):** If Owlink crashes or is forced to quit while the file is open, the command fails, so `git commit` stops instead of using an unfinished message.
+- **Ask Cedric:** An edit for selected text can still be applied after you type above or below the selection when the same text is also elsewhere in the document, such as a line with only `}`.
 - **Ask Cedric:** "Tick off the first task", "Uncheck line 4" and "Mark it as done" are understood as asking for a change.
 - **Large files (Mac):** On macOS 15, typing over a very large selection, such as Select All and one key in a big log, no longer freezes Owlink.
 - **Preview (Mac):** If the part of WebKit that keeps the preview off the network can't be loaded, the preview says so instead of showing the page, as on iPhone and iPad.
@@ -737,6 +762,18 @@ spirit of Notepad++. Universal (Apple silicon and Intel), signed with Developer 
 - Two portable modules (CedricCore, CedricAI: Foundation only, no AppKit) and the AppKit app. llama.cpp is a pinned SwiftPM binary target (release b12360, checksum-verified), copied into `Contents/Frameworks`.
 - Releases: `Scripts/release.sh` builds universal, signs `llama.framework` and then the app with the hardened runtime and no entitlements, checks both carry the same Team ID, real-launches the signed app, notarizes, staples and zips; `.github/workflows/release.yml` runs it on a `v*` tag (a `-rcN` suffix makes a draft prerelease) and keeps Apple's notary log as a workflow artifact. `.github/workflows/tests.yml` runs the tests on pushes and pull requests with Swift 6.1. The version lives in one place, `CedricVersion.source`; the release refuses a build whose Info.plist, `CEDRIC_VERSION` or tag disagree with it.
 
+[0.7.8]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.8
+[0.7.7]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.7
+[0.7.6]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.6
+[0.7.5]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.5
+[0.7.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.4
+[0.7.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.3
+[0.7.2]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.2
+[0.7.1]: https://github.com/d4rkwyng/owlink/releases/tag/v0.7.1
+[0.6.5]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.5
+[0.6.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.4
+[0.6.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.3
+[0.6.2]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.2
 [0.6.0]: https://github.com/d4rkwyng/owlink/releases/tag/v0.6.0
 [0.5.4]: https://github.com/d4rkwyng/owlink/releases/tag/v0.5.4
 [0.5.3]: https://github.com/d4rkwyng/owlink/releases/tag/v0.5.3

@@ -1,7 +1,7 @@
 import AppKit
 import CedricCore
 
-/// What draws a preview: the web view for Markdown, HTML, calendars and contacts
+/// What draws a preview: the web view for Markdown, HTML, calendars, contacts and emails
 /// (PreviewController), the grid for CSV and TSV (CSVPreview).
 @MainActor
 protocol PreviewRenderer: AnyObject {

@@ -74,6 +74,23 @@ public enum BuiltInWatchdog {
         }
     }
 
+    /// `task`'s result, or `CancellationError` as soon as the caller is cancelled. `task` itself is left running.
+    static func resultUnlessCancelled<T: Sendable>(_ task: Task<T, Error>) async -> Result<T, Error> {
+        let once = Once<T>()
+        do {
+            return .success(try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+                    once.set(c)
+                    // Cancelled before the continuation was there: the handler found nothing to resume.
+                    if Task.isCancelled { once.resume(.failure(CancellationError())) }
+                    Task { once.resume(await task.result) }
+                }
+            } onCancel: {
+                once.resume(.failure(CancellationError()))
+            })
+        } catch { return .failure(error) }
+    }
+
     private final class Once<T: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
         private var c: CheckedContinuation<T, Error>?

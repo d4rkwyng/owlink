@@ -44,6 +44,8 @@ Needs macOS 14 or later, on Apple silicon or Intel.
   variant files (`.vcf`) too.
 - **Calendar and contact files**: `.ics` events by month and `.vcf` contacts as
   cards, next to the text.
+- **Emails**: an `.eml` file shown as an email, next to the text, with nothing
+  loaded from the internet.
 - **PDFs, images, Office files, 3D models (STL, 3MF), audio and video** open in tabs too.
 - **Zip files** list what's in them, and you choose what to extract.
 - **Find and replace** with regular expressions, in a file or across a

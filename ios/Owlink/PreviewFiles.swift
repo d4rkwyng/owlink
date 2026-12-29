@@ -179,6 +179,7 @@ final class PreviewFolderGrants {
     func add(_ url: URL) -> Bool {
         loadIfNeeded()
         let path = PreviewGrantSet.resolvedPath(url)
+        letGoIfReplaced(path)
         // Bookmarks that fell out are let go once `apply` is done with
         // `grants` (forgetting changes it too).
         var dropped: [String] = []
@@ -191,6 +192,19 @@ final class PreviewFolderGrants {
         guard grants.started.contains(path) || FileManager.default.isReadableFile(atPath: url.path) else { return false }
         adopt(url)
         return true
+    }
+
+    /// The folder at `path` was deleted and made again since it was granted, and is now chosen again: the old grant
+    /// and its bookmark go. The old folder's identity stayed, and nothing in the new one could be opened (astra-147).
+    private func letGoIfReplaced(_ path: String) {
+        guard let old = recorded.values.first(where: { $0.resolved.standardizedFileURL.path == path })?.id,
+              let now = Beneath.FileID(path: path, followLast: false), now != old else { return }
+        forget(path)
+        defaults.set(savedBookmarks.filter { data in
+            var stale = false
+            guard let kept = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return true }
+            return PreviewGrantSet.resolvedPath(kept) != path
+        }, forKey: Self.key)
     }
 
     private func start(_ url: URL) -> Bool {

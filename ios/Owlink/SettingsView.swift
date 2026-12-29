@@ -215,7 +215,7 @@ struct SettingsView: View {
                         get: { reopenFilesFromLastSession },
                         set: {
                             reopenFilesFromLastSession = AppSettings.setReopenFilesFromLastSession($0, in: AppSettings.defaults)
-                            LastOpenDocument.shared.settingChanged()
+                            WindowDocuments.settingChanged()
                         }))
                         .accessibilityIdentifier("settings.reopenFilesFromLastSession")
                 } footer: {
@@ -632,19 +632,33 @@ final class ModelsModel: ObservableObject {
     private let store: ModelStore
     private let downloader: ModelDownloader
     private let host: BuiltInModelHost
+    private let observation = UUID()
+
+    /// One downloader for each models folder, whatever windows show Settings: with one of its own, a second window
+    /// (or Settings opened again) showed a running download as paused, and downloaded it a second time (astra-64).
+    private static var downloaders: [String: ModelDownloader] = [:]
+
+    private static func downloader(for store: ModelStore) -> ModelDownloader {
+        let key = store.directory.standardizedFileURL.path
+        if let known = downloaders[key] { return known }
+        let new = ModelDownloader(store: store)
+        downloaders[key] = new
+        return new
+    }
 
     /// `store`, `host`: tests pass their own.
     init(store: ModelStore = ModelStore(), host: BuiltInModelHost = .shared) {
         self.store = store
         self.host = host
-        downloader = ModelDownloader(store: store)
+        let downloader = Self.downloader(for: store)
+        self.downloader = downloader
         let catalog = ModelCatalog.bundled()
         self.catalog = catalog
         budget = DeviceMemoryBudget.coldLaunch
         offers = catalog?.offers(on: AIStatus.device, budget: budget) ?? []
         recommendedID = catalog?.recommended(on: AIStatus.device, budget: budget)?.id
         Task {
-            await downloader.setObserver { [weak self] id, state in
+            await downloader.addObserver(observation) { [weak self] id, state in
                 Task { @MainActor in self?.states[id] = state }
             }
             // Every catalog model, not only the offered ones: an installed model
@@ -652,11 +666,17 @@ final class ModelsModel: ObservableObject {
             var installed: Set<String> = []
             for m in catalog?.models ?? [] {
                 let s = await downloader.state(of: m)
-                states[m.id] = s
+                // A running download may have reported something newer meanwhile.
+                if states[m.id] == nil { states[m.id] = s }
                 if s == .installed { installed.insert(m.id) }
             }
             offers = catalog?.offers(on: AIStatus.device, budget: budget, installed: installed) ?? []
         }
+    }
+
+    deinit {
+        let (downloader, observation) = (downloader, observation)
+        Task { await downloader.removeObserver(observation) }
     }
 
     func requestDownload(_ m: BuiltInModel) {

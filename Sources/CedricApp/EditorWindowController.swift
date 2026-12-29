@@ -814,7 +814,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
                                 lineDelta: lineIndex.lineCount - oldLines, lineCount: lineIndex.lineCount)
         if lineIndex.lineCount != oldLines { updateGutterWidth() }
         gitState?.edited(firstLine: first, lineDelta: lineIndex.lineCount - oldLines)
-        checkLargeAfterEdit(lines: first..<(first + max(1, lineIndex.lineCount - oldLines + 1)))
+        checkLargeAfterEdit(lines: lineIndex.lines(from: first, throughEditIn: edited))
     }
 
     func textDidChange(_ notification: Notification) {
@@ -1194,7 +1194,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         statusMenuBuilds &+= 1
     }
 
-    /// The status bar's Preview eye (CSV / TSV, calendars and contacts): shown for this
+    /// The status bar's Preview eye (CSV / TSV, calendars, contacts and emails): shown for this
     /// language, on while the preview is docked or detached. Run by
     /// `updateStatus()` and wherever the preview opens, closes, detaches
     /// or attaches (`refreshPreviewToggles()`).
@@ -1551,7 +1551,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     func saveAs() -> Bool {
         guard !binaryBlocksSave else { NSSound.beep(); return false }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? doc.untitledName + (doc.language == .markdown ? ".md" : ".txt")
+        panel.nameFieldStringValue = doc.fileURL?.lastPathComponent
+            ?? UntitledNames.suggestedFileName(doc.untitledName, namedLikeFile: doc.namedLikeFile, markdown: doc.language == .markdown)
         panel.directoryURL = doc.fileURL?.deletingLastPathComponent()
         panel.isExtensionHidden = false
         panel.allowsOtherFileTypes = true
@@ -2946,6 +2947,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // preview has its own: its path), the file it resolves to; front
         // matter reads are kept per page.
         (pane.renderer as? PreviewController)?.documentKey = doc.fileURL.map(PreviewController.pageKey(for:)) ?? "untitled-\(ObjectIdentifier(self).hashValue)"
+        (pane.renderer as? PreviewController)?.documentEncoding = doc.encoding
         // `string` is a copy (the renderers work on it off the main thread).
         pane.renderer.render(text: textView.string, language: doc.language, palette: palette,
                              baseURL: doc.fileURL?.deletingLastPathComponent(), fileName: doc.fileURL?.lastPathComponent)

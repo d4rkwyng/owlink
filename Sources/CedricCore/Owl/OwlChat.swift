@@ -510,6 +510,8 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// copy of it elsewhere when the selection itself was edited (`textHits`).
     public var scopeHead: Int?
     public var scopeTail: Int?
+    /// How much text came after `scopeRange` when it was proposed.
+    public var scopeTailLength: Int?
 
     /// Confines the proposal to the characters `box` of `text`, the selection it was proposed in.
     public mutating func confine(to box: NSRange, in text: NSString) {
@@ -517,6 +519,7 @@ public struct OwlEditProposal: Sendable, Equatable {
         scopeRange = box
         scopeHead = Self.sideHash(text, NSRange(location: 0, length: box.location))
         scopeTail = Self.sideHash(text, NSRange(location: NSMaxRange(box), length: text.length - NSMaxRange(box)))
+        scopeTailLength = text.length - NSMaxRange(box)
     }
 
     static func sideHash(_ text: NSString, _ r: NSRange) -> Int {
@@ -757,7 +760,7 @@ public struct OwlEditProposal: Sendable, Equatable {
     public var staleText: String { scopeText == nil ? Self.staleMessage : Self.staleSelectionMessage }
 
     /// Where `original` is in the live text (at most two hits). A selection proposal looks only inside the
-    /// selected text, found again (once) when the document has changed; none when that text is gone or repeated.
+    /// selected text, found again when the document has changed; none when that text is gone.
     /// Found again counts only where the selection moved to: everything before it unchanged (typing below it) or
     /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
     /// never taken for it: that is stale.
@@ -767,16 +770,28 @@ public struct OwlEditProposal: Sendable, Equatable {
         }
         var window = scopeRange
         if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
-            let found = Self.occurrences(of: scopeText, in: text)
-            guard found.count == 1, let w = found.first, let scopeHead, let scopeTail else { return [] }
-            let head = NSRange(location: 0, length: w.location)
-            let tail = NSRange(location: NSMaxRange(w), length: text.length - NSMaxRange(w))
+            guard let scopeHead, let scopeTail, let scopeTailLength else { return [] }
+            // The place the selection has if only text below it changed, and if only text above it did. The selected
+            // text may be elsewhere too (a lone `}`): these two places are the only ones looked at (astra-788).
+            func at(_ location: Int) -> NSRange? {
+                let w = NSRange(location: location, length: scopeRange.length)
+                guard location >= 0, NSMaxRange(w) <= text.length, text.substring(with: w) == scopeText,
+                      text.rangeOfComposedCharacterSequences(for: w) == w else { return nil }
+                return w
+            }
+            let below = at(scopeRange.location).flatMap {
+                Self.sideHash(text, NSRange(location: 0, length: $0.location)) == scopeHead ? $0 : nil
+            }
+            let above = at(text.length - scopeTailLength - scopeRange.length).flatMap {
+                Self.sideHash(text, NSRange(location: NSMaxRange($0), length: scopeTailLength)) == scopeTail ? $0 : nil
+            }
             // Positional: each side's hash includes its length, so a head match means the hit starts exactly where the
             // selection did, and a tail match means it ends exactly where the selection did. Accepted edge (HK-47
             // 2026-12-11): if the selection was deleted entirely next to an identical copy, that copy is taken. The
             // document is byte-identical either way, the edit lands at the selection's old position, and the user sees
             // the diff card before Apply.
-            guard Self.sideHash(text, head) == scopeHead || Self.sideHash(text, tail) == scopeTail else { return [] }
+            // Both, in two places: a copy was put in beside it, and nothing says which is which.
+            guard let w = below ?? above, above == nil || above == w else { return [] }
             window = w
         }
         let inside = text.substring(with: window) as NSString

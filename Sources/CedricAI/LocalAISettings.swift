@@ -546,6 +546,32 @@ extension LocalEndpointPolicy {
         }
     }
 
+    static func isLoopbackName(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h == "localhost" || h.hasSuffix(".localhost")
+    }
+
+    /// Whether this device refuses a connection to its own `address` (127.0.0.1 or ::1), as it does at once when
+    /// nothing listens there. Nothing is sent. Any other address, and any other outcome, is false.
+    static func refusesConnection(_ address: String, port: Int) -> Bool {
+        guard address == "::1" || address.hasPrefix("127."), (1...65535).contains(port) else { return false }
+        var hints = addrinfo(), res: UnsafeMutablePointer<addrinfo>?
+        hints.ai_socktype = SOCK_STREAM
+        hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
+        guard getaddrinfo(address, String(port), &hints, &res) == 0, let ai = res else { return false }
+        defer { freeaddrinfo(res) }
+        let fd = socket(ai.pointee.ai_family, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        if connect(fd, ai.pointee.ai_addr, ai.pointee.ai_addrlen) == 0 { return false }
+        guard errno == EINPROGRESS else { return errno == ECONNREFUSED }
+        var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&p, 1, 200) > 0 else { return false }
+        var failure: Int32 = 0, size = socklen_t(MemoryLayout<Int32>.size)
+        return getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &size) == 0 && failure == ECONNREFUSED
+    }
+
     /// The host resolves, and only to private addresses.
     public static func resolvesPrivately(_ host: String) async -> Bool {
         let addrs = await resolve(host)

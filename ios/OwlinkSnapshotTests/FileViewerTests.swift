@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import XCTest
 import UIKit
 import QuickLook
@@ -145,6 +146,16 @@ final class FileViewerTests: XCTestCase {
     }
 
     /// A zip lists its contents, opens a folder in it and extracts; the zip is not changed.
+    /// astra-197: a Pages, Numbers, Keynote or RTFD document that is a folder was grayed out in the file browser.
+    func testTheBrowserOffersDocumentsThatAreFolders() throws {
+        for ext in ["pages", "numbers", "key", "rtfd"] {
+            let type = try XCTUnwrap(UTType(filenameExtension: ext, conformingTo: .package), ext)
+            XCTAssertTrue(TextDocument.browsableTypes.contains { type.conforms(to: $0) }, "\(ext): \(type.identifier)")
+        }
+        // A folder that is only a folder stays one to go into.
+        XCTAssertFalse(TextDocument.browsableTypes.contains { UTType.folder.conforms(to: $0) })
+    }
+
     func testZipListsItsContentsAndExtracts() async throws {
         let url = try writeOld("stuff.zip", zipWithManyEntries(3, first: ["a.txt"]))
         let before = try stamp(url)

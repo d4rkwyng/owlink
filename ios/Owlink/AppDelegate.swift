@@ -45,6 +45,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return c
     }
 
+    func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
+        WindowDocuments.discarded(sessions)
+    }
+
     // MARK: Menus (iPad menu bar, ⌘-hold overlay, hardware keyboards)
 
     override func buildMenu(with builder: any UIMenuBuilder) {

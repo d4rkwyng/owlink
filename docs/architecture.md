@@ -189,7 +189,8 @@ input methods, accessibility (VoiceOver sees the primary only), Services,
 the status bar's counts and the find bar keep working on it; the others are
 drawn by the editor. A caret has an anchor, a head and a goal column, so
 ⇧-moves extend from the right end and ↑/↓ keep their column across short
-lines.
+lines. Beside right-to-left text ←, →, ⌥← and ⌥→ ask TextKit where they lead
+on screen (`sidewaysTarget`), as AppKit does with one caret.
 
 **Leaving.** Any selection the layer didn't set itself (a click, find, go
 to line, a menu command such as Duplicate Line, undo) collapses to one caret:
