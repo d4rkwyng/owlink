@@ -4,6 +4,18 @@ import Testing
 
 /// C026 / C037: quoted spans, numbers and names in an answer must be in the text given.
 @Suite struct OwlGroundingTests {
+    /// "change line 3 to `…`" is a change to make, although it names a line: not "Not found in the document".
+    @Test func codeToChangeALineToIsASuggestion() {
+        let source = OwlGrounding.Source(["import re\n\nDAILY = re.compile(r\"daily-\\d{4}.csv\")\n"])
+        func check(_ a: String) -> OwlGrounding.Checked { OwlGrounding.check(a, source: source, facts: false, codeDocument: true) }
+        let change = check("Escape the dot: change line 3 to `r\"daily-\\d{4}\\.csv\"`.")
+        #expect(change.missing.isEmpty)
+        #expect(change.suggested == ["r\"daily-\\d{4}\\.csv\""])
+        // A claim about the line is still checked.
+        let claim = check("Line 3 has `r\"daily-\\d{4}\\.csv\"`.")
+        #expect(claim.missing == ["r\"daily-\\d{4}\\.csv\""] && claim.suggested.isEmpty)
+    }
+
     static let doc = """
     # Annual report
 

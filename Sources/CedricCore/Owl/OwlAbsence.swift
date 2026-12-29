@@ -74,8 +74,9 @@ public enum OwlAbsence {
     /// What to search for: a quoted phrase in the question (kept as written), else a
     /// name written with call syntax (`name(`, at most three, in the order asked),
     /// else, when the question asks where a name is used, an ALL-CAPS name of three
-    /// or more (`TAX`) that is not a stop word, else its longest content words (at most three).
-    public static func searchTerms(question: String) -> [String] {
+    /// or more (`TAX`) that is not a stop word, else a name spelled as in code (`parseLedger`, `max_items`), else its
+    /// longest content words (at most three). `code`: the document is code.
+    public static func searchTerms(question: String, code: Bool = false) -> [String] {
         let quotes = try! NSRegularExpression(pattern: #"["“`]([^"”`\n]{3,60})["”`]"#)
         let ns = question as NSString
         var phrases: [String] = []
@@ -92,6 +93,10 @@ public enum OwlAbsence {
             let caps = allCapsNames(question)
             if !caps.isEmpty { return caps }
         }
+        // "What does parseLedger return?": its definition doesn't say "return", so with that word no line held them all,
+        // and "there is no such function" stood.
+        let names = codeNames(question, code: code)
+        if !names.isEmpty { return names }
         var words: [String] = []
         for w in question.components(separatedBy: CharacterSet.alphanumerics.inverted) {
             let lower = w.lowercased()
@@ -146,6 +151,25 @@ public enum OwlAbsence {
     private static func isWordChar(_ c: unichar) -> Bool {
         guard let u = Unicode.Scalar(c) else { return false }
         return CharacterSet.alphanumerics.contains(u) || u == "_"
+    }
+
+    /// Names spelled as in code, at most three, in the order asked: with an underscore inside, or a capital after a small
+    /// letter. In prose that capital needs two small letters before it and none at the start: `parseLedger`, but not
+    /// GitHub, iPhone or McDonald, which a line about something else can hold too.
+    private static func codeNames(_ question: String, code: Bool) -> [String] {
+        let ns = question as NSString
+        var names: [String] = []
+        for m in ident.matches(in: question, range: NSRange(location: 0, length: ns.length)) {
+            if m.range.location > 0, isWordChar(ns.character(at: m.range.location - 1)) { continue }
+            if NSMaxRange(m.range) < ns.length, isWordChar(ns.character(at: NSMaxRange(m.range))) { continue }
+            let name = ns.substring(with: m.range)
+            guard name.count >= 4,
+                  name.range(of: code ? "[A-Za-z0-9]_[A-Za-z0-9]|[a-z][A-Z]" : "[A-Za-z0-9]_[A-Za-z0-9]|^[a-z]{2,}[A-Z]", options: .regularExpression) != nil,
+                  !names.contains(name) else { continue }
+            names.append(name)
+            if names.count == 3 { break }
+        }
+        return names
     }
 
     /// ALL-CAPS tokens of 3 or more (`TAX`, `MAX_ITEMS`), not part of a longer identifier,

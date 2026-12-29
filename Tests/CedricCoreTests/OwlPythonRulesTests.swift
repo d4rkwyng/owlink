@@ -30,6 +30,21 @@ import Testing
         for t in ["s = \"abc\\", "s = 'x\\d", "\"\\"] { _ = find(PythonRules.escapeID, t) }
     }
 
+    @Test func aPlainDotBeforeAFileEnding() throws {
+        for (t, fixed) in [("D = re.compile(r\"daily-\\d{4}.csv\")\n", "D = re.compile(r\"daily-\\d{4}\\.csv\")\n"),
+                           ("D = re.compile(\"daily-\\d{4}.csv\")\n", "D = re.compile(\"daily-\\d{4}\\\\.csv\")\n"),
+                           ("if re.fullmatch(\n    r'(\\w+.txt|.*.json)$', n):\n    pass\n", "if re.fullmatch(\n    r'(\\w+\\.txt|.*\\.json)$', n):\n    pass\n"),
+                           ("re.search(r\"\"\"[a-z]+.com\\Z\"\"\", s)\n", "re.search(r\"\"\"[a-z]+\\.com\\Z\"\"\", s)\n")] {
+            let h = try #require(find(PythonRules.regexDotID, t), "\(t)")
+            #expect(h.kind == .fix && apply(h, to: t) == fixed)
+        }
+        for t in ["re.compile(r\"\\d+\\.csv\")\n", "re.compile(\"\\d+\\\\.csv\")\n", "re.compile(r\".csv\")\n", "re.compile(r\"[a.csv\")\n", "open(\"a.csv\")\n",
+                  "re.compile(r\"a.*csv\")\n", "re.compile(r\"a.python\")\n", "# re.compile(r\"a.csv\")\n", "re.compile(name + \".csv\")\n",
+                  "re.sub(r\"\\s+\", \"a.csv\", s)\n", "s = \"re.compile('a.csv')\"\n", "re.compile(", "re.compile(\"", "re.compile(\"a.csv"] {
+            #expect(find(PythonRules.regexDotID, t) == nil, "\(t)")
+        }
+    }
+
     @Test func mutableDefaultArguments() throws {
         let text = "def add(item, into=[]):\n    into.append(item)\n    return into\n"
         let h = try #require(find(PythonRules.mutableDefaultID, text))

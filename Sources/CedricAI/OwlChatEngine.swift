@@ -1010,7 +1010,7 @@ public enum OwlChatRunner {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
               !req.reworksLastAnswer, toolbox.proposals.isEmpty, !said.isEmpty,
               OwlAbsence.claimsAbsence(said, question: req.question) || OwlAbsence.claimsUnread(said) else { return nil }
-        let terms = OwlAbsence.searchTerms(question: req.question)
+        let terms = OwlAbsence.searchTerms(question: req.question, code: !req.prose)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()
         let exactResult = toolbox.lookAgain(pattern: pattern, budget: budget)
@@ -1601,12 +1601,12 @@ public struct BuiltInChatEngine: OwlChatEngine {
             return .answer(r.text)
         }
         let grammar = OwlToolGrammar.envelope(tools)
-        let parser = Locked(EnvelopeStreamParser())
+        let parser = Locked(EnvelopeStreamParser(bareQuotes: true))
         let r = try await host.generate(modelAt: path, GenerationRequest(messages: chat, maxTokens: maxTokens, grammar: grammar)) { piece in
             let new = parser.mutate { $0.add(piece) }
             if !new.isEmpty { onText(new) }
         }
-        return EnvelopeStreamParser.parse(r.text) ?? .answer(r.text)
+        return EnvelopeStreamParser.parse(r.text, bareQuotes: true) ?? .answer(r.text)
     }
 
     /// The envelope protocol in plain chat messages.

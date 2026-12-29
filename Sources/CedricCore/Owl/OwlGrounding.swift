@@ -191,7 +191,8 @@ public enum OwlGrounding {
             if source.contains(span) || source.contains(Source.straight(span)) || source.containsLoosely(span) { continue }
             if bare != span, source.contains(bare) || source.contains(Source.straight(bare)) || source.containsLoosely(bare) { continue }
             if !code, isCorrection(ns, m.range) { continue }
-            if code, !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
+            // "change line 3 to `…`" names a line, but the code is what it should become.
+            if code, isCorrection(ns, m.range) || !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
         }
         if facts {
             let cited = OwlCitations.find(answer).map(\.range)
