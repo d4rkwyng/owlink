@@ -195,7 +195,7 @@ final class InvisiblesTests: XCTestCase {
 
     func testLongUnwrappedLineAtHorizontalOffsetIsBounded() async throws {
         AppSettings.wrap = false
-        let text = String(repeating: "x", count: 10_000) + " " + String(repeating: "x", count: 990_000)
+        let text = String(repeating: "x", count: 10_000) + " " + String(repeating: "x", count: 9_000)
         let editor = editor(text)
         let overlay = editor.invisiblesOverlay
         overlay.tracksDrawnRange = true
@@ -215,7 +215,7 @@ final class InvisiblesTests: XCTestCase {
     func testTypingInALongUnwrappedLineDoesNotMeasureItAgain() async throws {
         AppSettings.showInvisibles = false
         AppSettings.wrap = false
-        let editor = editor(String(repeating: "{\"key\":\"value\", ", count: 1_900))
+        let editor = editor(String(repeating: "{\"key\":\"value\", ", count: 1_200))
         XCTAssertLessThanOrEqual(editor.unwrappedLayoutPasses, 3, "opening")
         editor.view.layoutIfNeeded()
         let line = editor.textView.contentSize.width
@@ -251,6 +251,51 @@ final class InvisiblesTests: XCTestCase {
         XCTAssertEqual(rows, 1)
         XCTAssertGreaterThanOrEqual(editor.textView.contentSize.width, layout.usageBoundsForTextContainer.maxX)
         XCTAssertGreaterThanOrEqual(line, layout.usageBoundsForTextContainer.maxX)
+    }
+
+    /// Over 20,000 characters every key measured the whole line again, for
+    /// seconds: such a line wraps, whatever the setting, and says so.
+    func testAVeryLongLineWrapsEvenWithWrapOff() async throws {
+        AppSettings.showInvisibles = false
+        AppSettings.wrap = false
+        let long = String(repeating: "{\"key\":\"value\", ", count: 2_000)
+        func toasts(_ e: EditorViewController) -> Int { e.view.subviews.filter { $0.accessibilityIdentifier == "editor.toast" }.count }
+        func wrapped(_ e: EditorViewController) -> Bool {
+            e.view.layoutIfNeeded()
+            return e.textView.textContainer.widthTracksTextView && e.textView.contentSize.width <= e.textView.bounds.width + 1
+        }
+        let opened = editor(long)
+        XCTAssertTrue(wrapped(opened))
+        XCTAssertEqual(opened.unwrappedLayoutPasses, 0, "never laid out unwrapped")
+        await drainRefresh()
+        XCTAssertEqual(toasts(opened), 1)
+        XCTAssertFalse(AppSettings.wrap, "the setting stays the user's")
+        XCTAssertEqual(opened.textView.text, long)
+
+        // Pasted into a short file; a new short text goes back to the setting.
+        let pasted = editor("one\ntwo\n")
+        XCTAssertFalse(wrapped(pasted))
+        XCTAssertEqual(toasts(pasted), 0)
+        pasted.textView.selectedRange = NSRange(location: 4, length: 0)
+        pasted.textView.insertText(long)
+        await drainRefresh()
+        XCTAssertTrue(wrapped(pasted))
+        XCTAssertEqual(toasts(pasted), 1)
+        XCTAssertEqual(pasted.textView.text, "one\n" + long + "two\n")
+        pasted.replaceAllText(with: "short " + String(repeating: "word ", count: 200))
+        await drainRefresh()
+        XCTAssertFalse(pasted.longLineWraps)
+        XCTAssertFalse(wrapped(pasted))
+
+        // Turning Wrap Lines off here says why nothing changes.
+        AppSettings.wrap = true
+        let toggled = editor(long)
+        await drainRefresh()
+        XCTAssertEqual(toasts(toggled), 0)
+        toggled.toggleWrap()
+        await drainRefresh()
+        XCTAssertTrue(wrapped(toggled))
+        XCTAssertEqual(toasts(toggled), 1)
     }
 
     /// A long line is asked for its visible characters directly; the answer
