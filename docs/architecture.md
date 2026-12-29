@@ -616,7 +616,10 @@ What Cedric does now:
   Chunk size, measured: 500 → 31 ms per keystroke (too many elements),
   1,000 → 6–10 ms, 2,048 → 6.5 ms, 4,096 → 6.7 ms, 8,192 → 7.6 ms.
   Wrapping stays as the user set it: chunked, wrapped and unwrapped cost
-  the same, so there's no reason to turn it off.
+  the same, so there's no reason to turn it off. iOS has no chunks
+  (UITextView): there a line over 20,000 characters wraps even with Wrap
+  Lines off (`EditorViewController.longLineWraps`), because unwrapped each
+  key measures all of it: 2.7 s at 500,000 characters, 0.15 s wrapped.
 - **Large mode** (`LargeDocument` in CedricCore): on when any line is
   longer than 20,000 characters (from the table above: well under a frame
   on slower Macs) or the document is longer than 25,000,000 UTF-16 units

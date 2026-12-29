@@ -122,7 +122,9 @@ what is opening and how far it has got ("Read 120 MB of 212 MB", then
 colors, spell check and the owl are paused so typing stays fast (a file
 with a line over 20,000 characters does the same, whatever its size; Owlink
 shows that on the bar above the text once it is open, and **Turn On
-Anyway** turns the extras back on).
+Anyway** turns the extras back on). On iPhone and iPad the lines of a file
+with one that long always wrap, even with Wrap Lines off: unwrapped, each
+key would take seconds.
 
 **Cancel** (or Esc) stops the read at once while the bytes are
 coming in (within a few megabytes) and a moment later while they are
