@@ -143,6 +143,10 @@ extension DevChecks {
                 app.mediaTabs.last?.details.rows.prefix(3).map(\.value) == ["Night Flight", "Samantha", "Owl Songs"]
             },
             snapshot("media-song.png"),
+            sync {
+                let x = app.mediaTabs.last?.details.valuesMinX ?? 0
+                expect(x > 60 && x < 130, "the values are next to their labels", "x \(x)")
+            },
             sync { app.open(bad) },
             until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
             sync { expect(app.mediaTabs.last?.details.isHidden == true, "and has no details") },

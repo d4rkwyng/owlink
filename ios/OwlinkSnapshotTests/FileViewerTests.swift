@@ -232,9 +232,8 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(quickLook.view.frame.maxX, viewer.view.bounds.maxX, accuracy: 0.5)
         // Quick Look draws its player a moment after it appears.
         try await Task.sleep(for: .seconds(2))
-        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { _ in
-            viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
-        }
+        // The layer, not drawHierarchy: that is blank with Quick Look's player, which another process draws.
+        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { viewer.view.layer.render(in: $0.cgContext) }
         let shot = XCTAttachment(image: image)
         shot.name = "audio-details-ipad"
         shot.lifetime = .keepAlways
