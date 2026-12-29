@@ -166,6 +166,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     func close(_ then: (() -> Void)? = nil) {
         leave()
         recognition.cancel()
+        speakerSearch.cancel()
         pdfViewer?.cancelSearch()
         zip?.session.cancel()
         modelViewer?.cancel()
@@ -194,6 +195,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             leave()
             recognition.cancel()
+            speakerSearch.cancel()
             pdfViewer?.cancelSearch()
         }
     }
@@ -244,7 +246,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 items.append(UIAction(title: String(localized: "Save Transcript…"), image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in self?.saveTranscript() })
             }
             items.append(UIAction(title: transcript == nil ? String(localized: "Transcribe to Text") : String(localized: "Transcribe Again"),
-                                  image: UIImage(systemName: "waveform"), attributes: isExtracting ? .disabled : []) { [weak self] _ in
+                                  image: UIImage(systemName: "waveform"), attributes: isExtracting || speakerSearch.isRunning ? .disabled : []) { [weak self] _ in
                 self?.askAboutTranscript(String(localized: "Transcribing again replaces it."), without: String(localized: "Replace")) { self?.transcribe() }
             })
         }
@@ -803,12 +805,18 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private(set) var transcript: Transcript?
     /// The transcript beside the recording; where there is no room it has a screen of its own.
     private(set) var transcriptView: TranscriptView?
+    private weak var transcriptScreen: TranscriptScreen?
+    /// Tests: instead of SpeakerFinder and its model.
+    static var speakersForTests: (@Sendable (URL) async throws -> [SpeakerTurn])?
+    let speakerSearch = RecognitionHandle()
+    /// Counts the searches, so that a cancelled one that ends late doesn't end the next.
+    private var searches = 0
     private var afterSaving: (() -> Void)?
 
     private func showTranscript(_ new: Transcript) {
         transcript = new
         transcriptView?.removeFromSuperview()
-        let beside = TranscriptView(new) { [weak self] in self?.saveTranscript() }
+        let beside = TranscriptView(new, actions: transcriptActions)
         view.addSubview(beside)
         transcriptView = beside
         placeFileDetails()
@@ -818,9 +826,134 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private func pushTranscript() {
         guard let transcript else { return }
         let base = (url.lastPathComponent as NSString).deletingPathExtension
-        let screen = ReadOnlyTextController(text: transcript.text, title: Self.transcriptName(base), note: String(localized: "Transcribed from speech, may contain errors."))
-        screen.navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Save…"), primaryAction: UIAction { [weak self] _ in self?.saveTranscript() })
+        let screen = TranscriptScreen(transcript, title: Self.transcriptName(base), actions: transcriptActions)
+        transcriptScreen = screen
+        if speakerSearch.isRunning { updateTranscript(finding: String(localized: "Cancel")) }
         navigationController?.pushViewController(screen, animated: true)
+    }
+
+    private var transcriptActions: TranscriptView.Actions {
+        .init(save: { [weak self] in self?.saveTranscript() },
+              speakers: { [weak self] in
+                  guard let self else { return }
+                  if speakerSearch.isRunning { speakerSearch.cancel() } else { findSpeakers() }
+              },
+              rename: { [weak self] in self?.askForName(of: $0) })
+    }
+
+    private func updateTranscript(finding: String? = nil) {
+        guard let transcript else { return }
+        transcriptView?.show(transcript, finding: finding)
+        transcriptScreen?.transcriptView.show(transcript, finding: finding)
+    }
+
+    // MARK: Who speaks
+
+    private static var hasSpeakerModel: Bool { speakersForTests != nil || SpeakerModel().isInstalled }
+
+    /// Labels the transcript's lines. The first time, it asks before it gets
+    /// the model. The transcript stays as it is meanwhile, and if anything
+    /// goes wrong.
+    func findSpeakers() {
+        guard !isExtracting, !speakerSearch.isRunning, let words = transcript, words.speakers == nil else { return }
+        let url = url
+        searches += 1
+        let search = searches
+        speakerSearch.set(Task { [weak self] in
+            let result: Result<Transcript, any Error>
+            do { result = .success(try await Self.label(words, url, viewer: self)) } catch { result = .failure(error) }
+            self?.finishSpeakers(result, search: search)
+        })
+        updateTranscript(finding: String(localized: "Cancel"))
+        updateMenu()
+    }
+
+    private func finding(_ text: String) {
+        if speakerSearch.isRunning { updateTranscript(finding: text) }
+    }
+
+    private static func label(_ words: Transcript, _ url: URL, viewer: FileViewerController?) async throws -> Transcript {
+        if !hasSpeakerModel {
+            let model = SpeakerModel()
+            let size = ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)
+            guard await viewer?.ask(String(localized: "Download the speaker model?"),
+                                    String(localized: "Owlink gets it from huggingface.co once (\(size)). It tells voices apart on this device, and your recording isn’t sent anywhere."),
+                                    yes: String(localized: "Download")) == true else { throw CancellationError() }
+            do {
+                try await model.download { [weak viewer] done in
+                    DispatchQueue.main.async { viewer?.finding(String(localized: "Downloading, \(Int(done * 100))%")) }
+                }
+            } catch let e as ModelDownloadError {
+                throw TranscriptProblem(text: String(localized: "The speaker model couldn’t be downloaded.") + " " + e.message)
+            }
+        }
+        var words = words
+        if words.segments.isEmpty {
+            // Kept from before the app was last closed: the text, but not each word's time.
+            words = try await transcript(of: url, viewer: viewer)
+        }
+        if let fake = speakersForTests { return words.labeled(try await fake(url)) }
+        let turns = try await SpeakerFinder.turns(in: url, mimeType: mimeType(of: url)) { [weak viewer] done in
+            DispatchQueue.main.async { viewer?.finding(String(localized: "Finding speakers, \(Int(done * 100))%")) }
+        }
+        return words.labeled(turns)
+    }
+
+    private func finishSpeakers(_ result: Result<Transcript, any Error>, search: Int) {
+        guard search == searches else { return }
+        speakerSearch.set(nil)
+        if !isExtracting {
+            recognitionStrip?.removeFromSuperview()
+            recognitionStrip = nil
+        }
+        switch result {
+        case .success(let new) where new.speakers?.isEmpty == false:
+            transcript = new
+            TranscriptStore.keep(new, for: url)
+        case .success:
+            transcript?.speakers = []
+            if let transcript, transcript.isUnsaved { TranscriptStore.keep(transcript, for: url) }
+            showTextProblem(String(localized: "Only one speaker was heard, so no names are needed."))
+        case .failure(is CancellationError): break
+        case .failure(let e as TranscriptProblem): showTextProblem(e.text)
+        case .failure: showTextProblem(String(localized: "The speakers couldn’t be told apart. The transcript is unchanged."))
+        }
+        updateTranscript()
+        updateMenu()
+    }
+
+    private func askForName(of speaker: Int) {
+        guard let transcript, transcript.speakers?.indices.contains(speaker) == true else { return }
+        let a = UIAlertController(title: String(localized: "Who is \(transcript.name(speaker))?"), message: String(localized: "The name changes everywhere in this transcript."), preferredStyle: .alert)
+        a.addTextField { field in
+            field.text = transcript.name(speaker)
+            field.autocapitalizationType = .words
+            field.clearButtonMode = .always
+            field.accessibilityLabel = String(localized: "Name")
+        }
+        a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        a.addAction(UIAlertAction(title: String(localized: "Rename"), style: .default) { [weak self, weak a] _ in self?.rename(speaker, to: a?.textFields?.first?.text ?? "") })
+        presenter.present(a, animated: true)
+    }
+
+    func rename(_ speaker: Int, to name: String) {
+        transcript?.rename(speaker, to: name)
+        if let transcript, transcript.isUnsaved { TranscriptStore.keep(transcript, for: url) }
+        updateTranscript()
+    }
+
+    /// This screen, or the transcript's over it.
+    private var presenter: UIViewController { navigationController?.topViewController ?? self }
+
+    private func ask(_ title: String, _ message: String, yes: String) async -> Bool {
+        await withCheckedContinuation { answer in
+            let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: yes, style: .default) { _ in answer.resume(returning: true) })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in answer.resume(returning: false) })
+            let presenter = presenter
+            guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { answer.resume(returning: false); return }
+            presenter.present(a, animated: true)
+        }
     }
 
     static func transcriptName(_ base: String) -> String { String(localized: "\(base) (transcript)") }
@@ -911,13 +1044,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         case .unsupportedLanguage: throw TranscriptProblem(text: String(localized: "None of your preferred languages can be transcribed (Settings › General › Language & Region)."))
         }
         try Task.checkCancellation()
-        var prefix = Data()
-        if let h = try? FileHandle(forReadingFrom: url) {
-            prefix = (try? h.read(upToCount: DocumentKind.prefixLength)) ?? Data()
-            try? h.close()
-        }
-        let format = MediaFormat.detect(prefix), named = MediaFormat.forExtension(url.lastPathComponent)
-        return try await MediaTranscriber.transcribe(url, mimeType: format == named ? nil : format?.mimeType, locale: locale) { done in
+        return try await MediaTranscriber.transcribe(url, mimeType: mimeType(of: url), locale: locale) { done in
             DispatchQueue.main.async { [weak viewer] in
                 guard let viewer, viewer.isExtracting, viewer.recognition.isRunning else { return }
                 viewer.showStrip(String(localized: "Transcribing on this device, \(Int(done * 100))%"))
@@ -925,18 +1052,23 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         }
     }
 
+    /// What the file is, when its name says something else.
+    private static func mimeType(of url: URL) -> String? {
+        var prefix = Data()
+        if let h = try? FileHandle(forReadingFrom: url) {
+            prefix = (try? h.read(upToCount: DocumentKind.prefixLength)) ?? Data()
+            try? h.close()
+        }
+        let format = MediaFormat.detect(prefix)
+        return format == MediaFormat.forExtension(url.lastPathComponent) ? nil : format?.mimeType
+    }
+
     /// The model is the only thing that ever comes over the network; ask first.
     private func askToDownload(_ locale: Locale) async -> Bool {
         let language = Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
-        return await withCheckedContinuation { answer in
-            let a = UIAlertController(title: String(localized: "Download the speech model for \(language)?"),
-                                      message: String(localized: "It comes from Apple once. Transcribing then happens on this device, and your recording isn’t sent anywhere."),
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: String(localized: "Download"), style: .default) { _ in answer.resume(returning: true) })
-            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in answer.resume(returning: false) })
-            guard viewIfLoaded?.window != nil, presentedViewController == nil else { answer.resume(returning: false); return }
-            present(a, animated: true)
-        }
+        return await ask(String(localized: "Download the speech model for \(language)?"),
+                         String(localized: "It comes from Apple once. Transcribing then happens on this device, and your recording isn’t sent anywhere."),
+                         yes: String(localized: "Download"))
     }
 
     private func finishTranscription(_ result: Result<Transcript, any Error>, url: URL) {
@@ -952,6 +1084,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
             TranscriptStore.keep(words, for: url)
             showTranscript(words)
             if !hasRoomForDetails { pushTranscript() }
+            // The words are there already; the names follow, once someone has asked for them before.
+            if Self.hasSpeakerModel { findSpeakers() }
         case .success: showTextProblem(String(localized: "No speech was found in “\(name)”."))
         case .failure(is CancellationError): break
         case .failure(let e as TranscriptProblem): showTextProblem(e.text)
@@ -964,7 +1098,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         failure = message
         let a = UIAlertController(title: message, message: nil, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-        present(a, animated: true)
+        presenter.present(a, animated: true)
     }
 
     private func pushText(_ text: String, url: URL, note: String?) {

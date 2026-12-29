@@ -125,10 +125,14 @@ private enum Engine: Sendable {
 
     static func make(for locale: Locale) async -> Engine? {
         if SpeechTranscriber.isAvailable, let l = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
-            return .speech(SpeechTranscriber(locale: l, preset: .transcription), l)
+            var preset = SpeechTranscriber.Preset.transcription
+            preset.attributeOptions.insert(.audioTimeRange)
+            return .speech(SpeechTranscriber(locale: l, preset: preset), l)
         }
         if let l = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
-            return .dictation(DictationTranscriber(locale: l, preset: .longDictation), l)
+            var preset = DictationTranscriber.Preset.longDictation
+            preset.attributeOptions.insert(.audioTimeRange)
+            return .dictation(DictationTranscriber(locale: l, preset: preset), l)
         }
         return nil
     }
@@ -160,7 +164,18 @@ private enum Engine: Sendable {
     func segments() async throws -> [TranscriptText.Segment] {
         var out: [TranscriptText.Segment] = []
         func add(_ text: AttributedString, _ range: CMTimeRange) {
-            out.append(.init(text: String(text.characters), start: range.start.seconds, end: range.end.seconds))
+            var words: [TranscriptText.Segment] = []
+            for run in text.runs {
+                let part = String(text[run.range].characters)
+                if let time = run[AttributeScopes.SpeechAttributes.TimeRangeAttribute.self], time.start.isNumeric, time.end.isNumeric {
+                    words.append(.init(text: part, start: time.start.seconds, end: time.end.seconds))
+                } else if words.isEmpty {
+                    words.append(.init(text: part, start: range.start.seconds, end: range.start.seconds))
+                } else {
+                    words[words.count - 1].text += part
+                }
+            }
+            out.append(.init(text: String(text.characters), start: range.start.seconds, end: range.end.seconds, words: words))
         }
         switch self {
         case .speech(let t, _): for try await r in t.results where r.isFinal { add(r.text, r.range) }
@@ -170,43 +185,29 @@ private enum Engine: Sendable {
     }
 }
 
-/// A file's sound (every audio track, mixed) in the analyzer's format, read
-/// as the analyzer asks for it, so a long recording is never all in memory.
+/// A file's sound in the analyzer's format, read as the analyzer asks for
+/// it, so a long recording is never all in memory.
 @available(macOS 26.0, iOS 26.0, *)
 private final class AudioInput: AsyncSequence, AsyncIteratorProtocol, @unchecked Sendable {
     typealias Element = AnalyzerInput
-    private let reader: AVAssetReader
-    private let output: AVAssetReaderAudioMixOutput
+    private let sound: SoundTracks
     private let format: AVAudioFormat
-    private let duration: Double
     private let progress: @Sendable (Double) -> Void
     /// The file ended in an error, not at its end. Read after the sequence is done.
     private(set) var failed = false
 
     init(_ url: URL, mimeType: String?, format: AVAudioFormat, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let asset = AVURLAsset(url: url, options: mimeType.map { [AVURLAssetOverrideMIMETypeKey: $0] })
-        let tracks: [AVAssetTrack]
-        do { tracks = try await asset.loadTracks(withMediaType: .audio) } catch { throw TranscriptionError.unreadable }
-        guard !tracks.isEmpty else { throw TranscriptionError.noAudio }
-        guard let reader = try? AVAssetReader(asset: asset) else { throw TranscriptionError.unreadable }
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: format.settings)
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { throw TranscriptionError.unreadable }
-        reader.add(output)
-        guard reader.startReading() else { throw TranscriptionError.unreadable }
-        self.reader = reader
-        self.output = output
+        sound = try await SoundTracks(url, mimeType: mimeType, settings: format.settings)
         self.format = format
         self.progress = progress
-        duration = (try? await asset.load(.duration).seconds) ?? 0
     }
 
     func makeAsyncIterator() -> AudioInput { self }
 
     func next() async -> AnalyzerInput? {
-        guard !Task.isCancelled, let sample = output.copyNextSampleBuffer() else {
-            failed = reader.status == .failed
-            reader.cancelReading()
+        guard !Task.isCancelled, let sample = sound.output.copyNextSampleBuffer() else {
+            failed = sound.reader.status == .failed
+            sound.reader.cancelReading()
             return nil
         }
         let frames = CMSampleBufferGetNumSamples(sample)
@@ -216,7 +217,7 @@ private final class AudioInput: AsyncSequence, AsyncIteratorProtocol, @unchecked
             failed = true
             return nil
         }
-        if duration > 0 { progress(Swift.min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / duration)) }
+        if sound.duration > 0 { progress(Swift.min(1, CMSampleBufferGetPresentationTimeStamp(sample).seconds / sound.duration)) }
         return AnalyzerInput(buffer: buffer)
     }
 }

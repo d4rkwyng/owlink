@@ -133,6 +133,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     private(set) var transcriptionProblem: String?
     /// Checks: instead of MediaTranscriber.
     static var transcriberForChecks: (@Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> Transcript)?
+    /// Checks: instead of SpeakerFinder and its model.
+    static var speakersForChecks: (@Sendable (URL) async throws -> [SpeakerTurn])?
 
     var onClose: ((MediaTabController) -> Void)?
 
@@ -173,6 +175,9 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         details.transcript.onTime = { [weak self] seconds in
             if let player = self?.player { AVKitRuntime.seek(player, to: seconds) }
         }
+        details.transcript.onSpeaker = { [weak self] in self?.askForName(of: $0) }
+        details.transcript.speakersButton.target = self
+        details.transcript.speakersButton.action = #selector(findSpeakers(_:))
         details.transcript.saveButton.target = self
         details.transcript.saveButton.action = #selector(saveDocumentAs(_:))
         window.contentView = stack
@@ -394,15 +399,16 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         transcriptionProblem = nil
         transcribeButton.title = String(localized: "Cancel")
         transcribeNote.stringValue = String(localized: "Getting ready to transcribe…")
-        let url = fileURL
-        let named = MediaFormat.forExtension(url.lastPathComponent)
-        let mimeType = format == named ? nil : format?.mimeType
+        let url = fileURL, mimeType = mimeType
         transcription = Task { [weak self] in
             let result: Result<Transcript, any Error>
             do { result = .success(try await Self.transcribe(url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
             self?.finishTranscription(result, url: url)
         }
     }
+
+    /// What the file is, when its name says something else.
+    private var mimeType: String? { format == MediaFormat.forExtension(fileURL.lastPathComponent) ? nil : format?.mimeType }
 
     private static func transcribe(_ url: URL, mimeType: String?, tab: MediaTabController?) async throws -> Transcript {
         let progress: @Sendable (Double) -> Void = { [weak tab] done in
@@ -455,6 +461,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             transcript = words
             showTranscript()
             transcriptChanged()
+            // The words are there already; the names follow, once someone has asked for them before.
+            if Self.hasSpeakerModel { findSpeakers(nil) }
             return
         case .success: problem = String(localized: "No speech was found in “\(name)”.")
         case .failure(is CancellationError): return
@@ -463,10 +471,113 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         case .failure(let e as TranscriptionError) where e == .unreadable: problem = String(localized: "The sound in “\(name)” couldn’t be read.")
         case .failure(let e): problem = String(localized: "“\(name)” couldn’t be transcribed (\(e.localizedDescription)).")
         }
+        tell(problem)
+    }
+
+    private func tell(_ problem: String) {
         transcriptionProblem = problem
         let a = NSAlert()
         a.messageText = problem
         if let window, window.isVisible { a.beginSheetModal(for: window) }
+    }
+
+    // MARK: Who speaks
+
+    private static var hasSpeakerModel: Bool { speakersForChecks != nil || SpeakerModel().isInstalled }
+
+    /// Speaker Names: labels the transcript's lines. The first time, it asks
+    /// before it gets the model. The transcript stays as it is meanwhile, and
+    /// if anything goes wrong.
+    @objc private func findSpeakers(_ sender: Any?) {
+        guard transcription == nil, isReady, let words = transcript, words.speakers == nil else { NSSound.beep(); return }
+        transcriptionProblem = nil
+        transcribeButton.title = String(localized: "Cancel")
+        details.transcript.speakersButton.isEnabled = false
+        let url = fileURL, mimeType = mimeType
+        transcription = Task { [weak self] in
+            let result: Result<Transcript, any Error>
+            do { result = .success(try await Self.label(words, url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
+            self?.finishSpeakers(result)
+        }
+    }
+
+    private static func label(_ words: Transcript, _ url: URL, mimeType: String?, tab: MediaTabController?) async throws -> Transcript {
+        if !hasSpeakerModel { try await getSpeakerModel(for: tab) }
+        var words = words
+        if words.segments.isEmpty {
+            // From an earlier session, which keeps the text but not each word's time.
+            words = try await transcribe(url, mimeType: mimeType, tab: tab)
+        }
+        let say: @Sendable (Double) -> Void = { [weak tab] done in
+            DispatchQueue.main.async { MainActor.assumeIsolated { tab?.note(String(localized: "Finding who speaks on this Mac, \(Int(done * 100))%")) } }
+        }
+        say(0)
+        if let fake = speakersForChecks { return words.labeled(try await fake(url)) }
+        return words.labeled(try await SpeakerFinder.turns(in: url, mimeType: mimeType, progress: say))
+    }
+
+    private static func getSpeakerModel(for tab: MediaTabController?) async throws {
+        let model = SpeakerModel()
+        guard let window = tab?.window, window.isVisible else { throw CancellationError() }
+        let a = NSAlert()
+        a.messageText = String(localized: "Download the speaker model?")
+        a.informativeText = String(localized: "Owlink gets it from huggingface.co once (\(ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file))). It tells voices apart on this Mac, and your recording isn’t sent anywhere.")
+        a.addButton(withTitle: String(localized: "Download"))
+        a.addButton(withTitle: String(localized: "Cancel"))
+        guard await a.beginSheetModal(for: window) == .alertFirstButtonReturn else { throw CancellationError() }
+        do {
+            try await model.download { [weak tab] done in
+                DispatchQueue.main.async { MainActor.assumeIsolated { tab?.note(String(localized: "Downloading the speaker model, \(Int(done * 100))%")) } }
+            }
+        } catch let e as ModelDownloadError {
+            throw Problem(text: String(localized: "The speaker model couldn’t be downloaded.") + " " + e.message)
+        }
+    }
+
+    /// Beside the button, while something runs.
+    private func note(_ text: String) {
+        if transcription != nil { transcribeNote.stringValue = text }
+    }
+
+    private func finishSpeakers(_ result: Result<Transcript, any Error>) {
+        transcription = nil
+        details.transcript.speakersButton.isEnabled = true
+        transcribeNote.stringValue = ""
+        defer { showTranscribeTitle() }
+        switch result {
+        case .success(let new) where new.speakers?.isEmpty == false:
+            transcript = new
+            showTranscript()
+            transcriptChanged()
+        case .success:
+            transcript?.speakers = []
+            showTranscript()
+            transcriptChanged()
+            transcribeNote.stringValue = String(localized: "One speaker, so no names are needed.")
+        case .failure(is CancellationError): break
+        case .failure(let e as Problem): tell(e.text)
+        case .failure(let e): tell(String(localized: "The speakers couldn’t be told apart (\(e.localizedDescription)). The transcript is unchanged."))
+        }
+    }
+
+    private func askForName(of speaker: Int) {
+        guard let window, window.isVisible, window.attachedSheet == nil, let transcript, transcript.speakers?.indices.contains(speaker) == true else { return }
+        let a = NSAlert()
+        a.messageText = String(localized: "Who is \(transcript.name(speaker))?")
+        a.informativeText = String(localized: "The name changes everywhere in this transcript.")
+        let field = NSTextField(string: transcript.name(speaker))
+        field.frame = NSRect(x: 0, y: 0, width: 230, height: 24)
+        field.setAccessibilityLabel(String(localized: "Name"))
+        a.accessoryView = field
+        a.addButton(withTitle: String(localized: "Rename"))
+        a.addButton(withTitle: String(localized: "Cancel"))
+        a.window.initialFirstResponder = field
+        a.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn, let self else { return }
+            self.transcript?.rename(speaker, to: field.stringValue)
+            self.showTranscript()
+            self.transcriptChanged()
+        }
     }
 
     // MARK: The transcript

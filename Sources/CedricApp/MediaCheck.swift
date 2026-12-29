@@ -138,7 +138,7 @@ extension DevChecks {
             sync {
                 expect(sound?.transcript == nil && sound?.transcriptionProblem == nil, "a cancelled run shows nothing and says nothing")
                 MediaTabController.transcriberForChecks = { _, _ in
-                    Transcript(lines: [.init(start: 0, text: "To be, or not to be."), .init(start: 2, text: "That is the question.")])
+                    Transcript([.init(text: "To be, or not to be.", start: 0, end: 0), .init(text: "That is the question.", start: 2, end: 4)])
                 }
                 pressTranscribe()
             },
@@ -183,6 +183,39 @@ extension DevChecks {
                 expect(t?.doc.fileURL == nil && t?.doc.isDirty == true && t?.doc.displayName == "silence (transcript)", "untitled and unsaved, named after the file",
                        t?.doc.displayName ?? "-")
                 MediaTabController.transcriberForChecks = { _, _ in Transcript(lines: []) }
+                sound?.window?.makeKeyAndOrderFront(nil)
+                // Nothing comes over the network without a yes.
+                sound?.details.transcript.speakersButton.performClick(nil)
+            },
+            until("Speaker Names asks before the download") { sound?.window?.attachedSheet != nil },
+            snapshot("media-speakers-ask.png"),
+            sync { if let w = sound?.window, let s = w.attachedSheet { w.endSheet(s, returnCode: .alertSecondButtonReturn) } },
+            until("Cancel leaves the transcript as it was") { sound?.transcription == nil && sound?.transcript?.speakers == nil && sound?.details.transcript.speakersButton.isHidden == false },
+            sync {
+                expect(sound?.transcriptionProblem == nil && !SpeakerModel().isInstalled, "and gets nothing")
+                MediaTabController.speakersForChecks = { _ in [SpeakerTurn(speaker: 7, start: 0, end: 1.9), SpeakerTurn(speaker: 2, start: 1.9, end: 4)] }
+                sound?.details.transcript.speakersButton.performClick(nil)
+            },
+            until("the lines are labeled") { sound?.transcript?.speakers?.count == 2 },
+            snapshot("media-speakers.png"),
+            sync {
+                let pane = sound!.details.transcript
+                expect(pane.textView.string == "Speaker 1  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\n", "each line says who", pane.textView.string)
+                expect(pane.speakersButton.isHidden && sound?.transcript?.isUnsaved == true, "it is a change to save")
+                _ = pane.textView(pane.textView, clickedOnLink: "speaker-0", at: 0)
+            },
+            until("a click on a name asks for another") { sound?.window?.attachedSheet?.initialFirstResponder is NSTextField },
+            sync {
+                guard let w = sound?.window, let s = w.attachedSheet, let field = s.initialFirstResponder as? NSTextField else { return }
+                expect(field.stringValue == "Speaker 1", "with the name it has", field.stringValue)
+                field.stringValue = "Hamlet"
+                w.endSheet(s, returnCode: .alertFirstButtonReturn)
+            },
+            until("the name changes") { sound?.transcript?.text == "Hamlet: To be, or not to be.\n\nSpeaker 2: That is the question.\n" },
+            sync {
+                expect(sound?.details.transcript.textView.string.hasPrefix("Hamlet  0:00\n") == true, "in the pane too")
+                MediaTabController.speakersForChecks = nil
+                sound?.openAsText(nil)
                 sound?.window?.makeKeyAndOrderFront(nil)
                 pressTranscribe()
             },

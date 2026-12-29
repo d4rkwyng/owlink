@@ -2,17 +2,22 @@ import AppKit
 import CedricCore
 
 /// What was said in a recording, at the left of its player: each paragraph
-/// under the time it starts at, which is a link to that place.
+/// under the time it starts at, which is a link to that place, and the name
+/// of who says it, which is a link to change it.
 @MainActor
 final class TranscriptPane: NSView, NSTextViewDelegate {
     private(set) var transcript: Transcript?
     let textView: NSTextView
     let saveButton = NSButton(title: String(localized: "Save…"), target: nil, action: nil)
+    /// Finds who speaks. Hidden once that is known.
+    let speakersButton = NSButton(title: String(localized: "Speaker Names"), target: nil, action: nil)
     private let scroll = NSTextView.scrollableTextView()
     private let title = NSTextField(labelWithString: String(localized: "Transcript"))
     private let edge = NSBox()
     /// A time was clicked: seconds from the start.
     var onTime: ((Double) -> Void)?
+    /// A speaker's name was clicked.
+    var onSpeaker: ((Int) -> Void)?
 
     init() {
         textView = scroll.documentView as? NSTextView ?? NSTextView()
@@ -21,9 +26,12 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
         identifier = NSUserInterfaceItemIdentifier("viewer.transcript")
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
-        saveButton.bezelStyle = .rounded
-        saveButton.controlSize = .small
-        saveButton.setContentHuggingPriority(.required, for: .horizontal)
+        for b in [speakersButton, saveButton] {
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        speakersButton.toolTip = String(localized: "Label each line with who says it")
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true
@@ -35,7 +43,7 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
         scroll.borderType = .noBorder
         scroll.autohidesScrollers = true
         edge.boxType = .separator
-        let header = NSStackView(views: [title, saveButton])
+        let header = NSStackView(views: [title, speakersButton, saveButton])
         header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 4, right: 12)
         for v in [header, scroll] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -62,6 +70,7 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
 
     func show(_ transcript: Transcript?, palette: EditorPalette) {
         self.transcript = transcript
+        speakersButton.isHidden = transcript?.speakers != nil
         apply(palette)
     }
 
@@ -74,7 +83,14 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
         let gap = NSMutableParagraphStyle()
         gap.paragraphSpacing = 12
         for line in transcript?.lines ?? [] {
-            if let start = line.start, let time = MediaInfoText.duration(start) {
+            let name = transcript?.speaker(of: line), time = line.start.flatMap(MediaInfoText.duration)
+            if let name, let speaker = line.speaker {
+                out.append(NSAttributedString(string: name, attributes: [
+                    .font: NSFont.boldSystemFont(ofSize: NSFont.smallSystemFontSize),
+                    .link: "speaker-\(speaker)", .toolTip: String(localized: "Rename \(name)")]))
+                out.append(NSAttributedString(string: time == nil ? "\n" : "  "))
+            }
+            if let time, let start = line.start {
                 out.append(NSAttributedString(string: time + "\n", attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
                     .link: NSNumber(value: start), .toolTip: String(localized: "Go to \(time)")]))
@@ -87,6 +103,10 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        if let name = link as? String, name.hasPrefix("speaker-"), let speaker = Int(name.dropFirst(8)) {
+            onSpeaker?(speaker)
+            return true
+        }
         guard let time = link as? NSNumber else { return false }
         onTime?(time.doubleValue)
         return true

@@ -336,12 +336,56 @@ final class FileViewerTests: XCTestCase {
         defer { TranscriptStore.remove(for: url) }
         let viewer = show(url, size: CGSize(width: 390, height: 844))
         viewer.transcribe()
-        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) { try await Task.sleep(for: .milliseconds(50)) }
-        let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
-        text.loadViewIfNeeded()
-        XCTAssertEqual(text.textView.text, "To be, or not to be.\n")
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is TranscriptScreen) { try await Task.sleep(for: .milliseconds(50)) }
+        let screen = try XCTUnwrap(viewer.navigationController?.topViewController as? TranscriptScreen)
+        XCTAssertEqual(screen.transcriptView.textView.text, "0:00\nTo be, or not to be.\n")
+        XCTAssertFalse(screen.transcriptView.noteLabel.isHidden)
         XCTAssertNil(viewer.recognitionStrip)
         XCTAssertNil(viewer.failure)
+    }
+
+    /// Labels where the words are, a name that changes everywhere, and both kept on disk.
+    func testSpeakersAreNamedOnIPadAndIPhone() async throws {
+        FileViewerController.transcriberForTests = { _ in
+            Transcript([.init(text: "To be, or not to be.", start: 0, end: 2), .init(text: " That is the question.", start: 2, end: 4), .init(text: " Is it?", start: 6.5, end: 8)])
+        }
+        defer { FileViewerController.transcriberForTests = nil; FileViewerController.speakersForTests = nil }
+        for (name, size) in [("ipad", CGSize(width: 1180, height: 820)), ("iphone", CGSize(width: 390, height: 844))] {
+            FileViewerController.speakersForTests = nil
+            let url = try wav()
+            defer { TranscriptStore.remove(for: url) }
+            let viewer = show(url, size: size)
+            viewer.navigationController?.traitOverrides.horizontalSizeClass = name == "ipad" ? .regular : .compact
+            viewer.transcribe()
+            for _ in 0..<100 where viewer.transcript == nil { try await Task.sleep(for: .milliseconds(50)) }
+            let view = try XCTUnwrap(name == "ipad" ? viewer.transcriptView : (viewer.navigationController?.topViewController as? TranscriptScreen)?.transcriptView, name)
+            XCTAssertFalse(view.speakersButton.isHidden, name)
+            XCTAssertNil(viewer.transcript?.speakers, "nobody asked for names yet")
+
+            // Cancelled: as it was.
+            FileViewerController.speakersForTests = { _ in try await Task.sleep(for: .seconds(20)); return [] }
+            view.speakersButton.sendActions(for: .touchUpInside)
+            XCTAssertTrue(viewer.speakerSearch.isRunning, name)
+            view.speakersButton.sendActions(for: .touchUpInside)
+            for _ in 0..<100 where view.speakersButton.title(for: .normal) != "Speaker Names" { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(view.speakersButton.title(for: .normal), "Speaker Names", name)
+            XCTAssertNil(viewer.transcript?.speakers, name)
+
+            FileViewerController.speakersForTests = { _ in [.init(speaker: 4, start: 0, end: 2), .init(speaker: 1, start: 2, end: 4), .init(speaker: 4, start: 6, end: 8)] }
+            view.speakersButton.sendActions(for: .touchUpInside)
+            for _ in 0..<100 where viewer.transcript?.speakers == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(view.textView.text, "Speaker 1  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\nSpeaker 1  0:06\nIs it?\n", name)
+            XCTAssertTrue(view.speakersButton.isHidden, name)
+            viewer.rename(0, to: "Hamlet")
+            XCTAssertEqual(view.textView.text, "Hamlet  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\nHamlet  0:06\nIs it?\n", name)
+            XCTAssertEqual(TranscriptStore.kept(for: url)?.text, "Hamlet: To be, or not to be.\n\nSpeaker 2: That is the question.\n\nHamlet: Is it?\n", name)
+            try await Task.sleep(for: .seconds(1))
+            let top = try XCTUnwrap(viewer.navigationController?.topViewController?.view)
+            let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: top.bounds).image { top.layer.render(in: $0.cgContext) })
+            shot.name = "speakers-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 
     func testCancellingATranscriptionShowsNothing() async throws {
