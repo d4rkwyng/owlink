@@ -85,7 +85,6 @@ public struct AudioDetails: Equatable, Sendable {
     /// `format`: what its first bytes say it is, whatever its name. Can take
     /// a while on a slow disk: never on the main thread.
     public static func read(_ url: URL, format: MediaFormat?) -> AudioDetails? {
-        if true { return nil } // not written yet: the tests fail first
         var opened: AudioFileID?
         guard AudioFileOpenURL(url as CFURL, .readPermission, format?.audioFileType ?? 0, &opened) == noErr, let file = opened else { return nil }
         defer { AudioFileClose(file) }
