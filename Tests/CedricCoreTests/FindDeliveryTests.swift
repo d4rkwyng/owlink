@@ -481,4 +481,27 @@ import Testing
         #expect(!FindDelivery.sameText("a\r\nb", "a\nb"))
         #expect(FindDelivery.sameText("", ""))
     }
+
+    // MARK: Follow File (astra-747)
+
+    /// A line that Follow File adds during a search doesn't throw the result away; a user's edit does.
+    @Test func aSearchFitsTextThatFollowFileMadeLonger() {
+        #expect(FindDelivery.fit(startText: "a\nb\n", nowText: "a\nb\n", searched: 4, now: 4) == .same)
+        #expect(FindDelivery.fit(startText: "a\nb\n", nowText: "a\nb\nc\n", searched: 4, now: 4) == .grown)
+        #expect(FindDelivery.fit(startText: "a\nb\n", nowText: "a\nb\nc\n", searched: 4, now: 5) == .changed)
+        #expect(FindDelivery.fit(startText: "a\nb\n", nowText: "a\nx\n", searched: 4, now: 5) == .changed)
+        #expect(FindDelivery.fit(startText: "a\nb\n", nowText: "a", searched: 4, now: 4) == .changed)
+        #expect(FindDelivery.followedPause(lastSearch: 0.01) == 1 && FindDelivery.followedPause(lastSearch: 0.5) == 5
+                && FindDelivery.followedPause(lastSearch: 60) == 30)
+    }
+
+    @Test func wiredFollowFileCountsAndKeepsResults() throws {
+        let tools = try Self.source("Sources/CedricApp/EditorTools.swift")
+        let tail = try #require(Self.body(of: "func tailEvent(", in: tools))
+        #expect(tail.contains("doc.noteFollowedAppend(since: revision)") && tail.contains("recountFollowed()"))
+        let editor = try Self.source("Sources/CedricApp/EditorWindowController.swift")
+        #expect(try #require(Self.body(of: "private func finishFind(", in: editor)).contains("FindDelivery.fit("))
+        // A wait already running goes on.
+        #expect(try #require(Self.body(of: "func recountFollowed()", in: editor)).contains("guard findRecount == nil"))
+    }
 }
