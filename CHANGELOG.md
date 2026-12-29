@@ -25,6 +25,8 @@ Merged since the last release; ships in the next update.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
 - **Ask Cedric:** Questions about code and settings files start from what Owlink's own checks found, with the reason. He no longer says a CSV row is complete, or a YAML version is right, when the checks know better. Questions about links and headings in Markdown do the same.
 - **Follow File:** The find bar counts matches in new lines as they arrive. Find Next no longer stops with "The selection moved" when a line arrives during the search.
+- **AI hints:** A hint about two swapped letters, such as "teh", has a Fix it button.
+- **Replace in Files:** If a file's permissions change while files are being written, the new permissions stay.
 - **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.
 - **Replace All:** Much faster with many matches: 100,000 in a 20 MB file now take about 0.1 seconds instead of 1.7.
 - **Deleted files:** A tab whose file was deleted no longer looks for it every 2 seconds for as long as it is open. After a minute it looks every 15 seconds, and it still checks when you come back to its window.
@@ -32,7 +34,7 @@ Merged since the last release; ships in the next update.
 - **Cedric on Macs and iPhones with less memory:** A question could end in "Too much text for this model" because of what Cedric had looked up himself. He now drops the oldest lookups and answers.
 - **Cedric with the built-in models:** An answer with a quotation mark in it, such as a line of code, could stop there in the middle of a sentence. Now you get all of it.
 - **Ask Cedric about code:** "Which function calls retryTurn?" and "Where is MAX_ITEMS used?" are answered from the whole file. In a long file he could say that nothing uses it.
-- **Cedric and long settings files and notes:** Questions such as "How many services are there?", "Which has the most replicas?", "What port does svc-201 use?" and "Which to-dos are still open?" are answered from the whole file. "What did we decide about the catalog?" finds the note.
+- **Cedric and long settings files and notes:** Questions such as "How many services are there?", "Which has the most replicas?", "What port does svc-201 use?" and "Which to-dos are still open?" are answered from the whole file. "What did we decide about the catalog?" finds the note. "How long are logs kept?" finds `retention_days`.
 - **Ask Cedric:** An answer with a list could end after its first words, as in "It is called in:". The list now stays.
 - **Cedric and logs:** Asked about errors, warnings or failures in a long log, Cedric could say there are none when they were further down. Owlink now counts them in the whole log, up to about 8 MB, and gives him one line of each kind.
 - **Ask Cedric:** "What does parseLedger return?" in a long code file could get "there is no such function" when it is further down. Owlink now looks for the name by itself and asks him again with its lines.

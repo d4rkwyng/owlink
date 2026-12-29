@@ -33,6 +33,32 @@ public enum StructureFigures {
         }
     }
 
+    /// The settings of a long file that occur once and stand outside `seen`: "How long are logs kept?" names none of
+    /// them, but a model that reads "retention_days: 14" can tell. nil: there are none, or too many to send.
+    public static func others(in text: NSString, lines: LineIndex, language: String, outside seen: ClosedRange<Int>) -> Figures? {
+        guard ["yaml", "json", "ini"].contains(language), text.length > 0, text.length <= maxLength,
+              let e = entries(in: text, lines: lines, language: language) else { return nil }
+        var times: [String: Int] = [:]
+        for x in e where !x.item && x.value != nil { times[x.key, default: 0] += 1 }
+        let found = e.indices.filter { e[$0].value != nil && !e[$0].item && times[e[$0].key] == 1 && !seen.contains(e[$0].line) }
+        guard (1...30).contains(found.count) else { return nil }
+        var out: [String] = [], room = 1_200, shown = IndexSet()
+        for i in found {
+            let row = "\(e[i].line)| " + (e[i].parent >= 0 ? label(e[i].parent, e) + " › " : "") + setting(e[i].key, e[i].value!, limit: 100)
+            room -= row.utf16.count
+            guard room >= 0 else { return nil }
+            out.append(row)
+            shown.insert(e[i].line)
+        }
+        return Figures(text: out.joined(separator: "\n"), lines: shown)
+    }
+
+    /// The value after its label, and in quotes if it has a space: `SecretMask` then hides all of a password, as in the file.
+    private static func setting(_ key: String, _ value: String, limit: Int = 200) -> String {
+        let v = String(value.prefix(limit))
+        return "\(key): " + (v.contains(" ") ? "\"\(v)\"" : v)
+    }
+
     // MARK: The question
 
     struct Question {
@@ -149,7 +175,8 @@ public enum StructureFigures {
         var parent: Int
         var item = false
         var children = 0
-        /// Of a list's item: its "name" or "id".
+        /// Of a list's item: its "name", "id" or "title". Never its "key": that may be a password, which `SecretMask`
+        /// knows only next to its label.
         var name: String?
     }
 
@@ -234,23 +261,24 @@ public enum StructureFigures {
             func places(_ list: [Int]) -> String {
                 list.prefix(6).map(place).joined(separator: ", ") + (list.count > 6 ? " and \(grouped(list.count - 6)) more" : "")
             }
+            func set(_ v: String) -> String { setting(key, v) }
             var row = ""
             let numbers = all.compactMap { i in number(e[i].value!).map { (i, $0) } }
             if q.extreme != 0, all.count > 1, numbers.count == all.count {
                 let best = q.extreme > 0 ? numbers.map(\.1).max()! : numbers.map(\.1).min()!
                 let at = numbers.filter { $0.1 == best }.map(\.0)
-                row = "\(places(at)) \(at.count > 1 ? "have" : "has") the \(q.extreme > 0 ? "highest" : "lowest") \(key) of all \(grouped(all.count)): \(e[at[0]].value!)."
+                row = "\(places(at)) \(at.count > 1 ? "have" : "has") the \(q.extreme > 0 ? "highest" : "lowest") \(key) of all \(grouped(all.count)) (\(set(e[at[0]].value!)))."
             } else if all.count == 1 {
                 guard partial else { continue }
-                row = e[all[0]].parent >= 0 ? "\(place(all[0])) has \(key): \(e[all[0]].value!.prefix(200))." : "\(key): \(e[all[0]].value!.prefix(200)) (line \(e[all[0]].line))."
+                row = e[all[0]].parent >= 0 ? "\(place(all[0])) has \(set(e[all[0]].value!))." : "\(set(e[all[0]].value!)) (line \(e[all[0]].line))."
                 shown.insert(e[all[0]].line)
             } else {
                 let by = Dictionary(grouping: all) { e[$0].value! }.sorted { ($0.value.count, $0.value[0]) < ($1.value.count, $1.value[0]) }
                 guard by.count <= 12 else { continue }
                 // The rare values first: those are asked for.
                 row = by.map { v, at in
-                    at.count <= 12 ? "\(at.map(place).joined(separator: ", ")) \(at.count > 1 ? "have" : "has") \(key): \(v.prefix(60))."
-                        : "\(grouped(at.count)) have \(key): \(v.prefix(60))."
+                    at.count <= 12 ? "\(at.map(place).joined(separator: ", ")) \(at.count > 1 ? "have" : "has") \(set(v))."
+                        : "\(grouped(at.count)) have \(set(v))."
                 }.joined(separator: "\n")
             }
             guard out.utf16.count + row.utf16.count < maxText else { continue }
@@ -295,7 +323,7 @@ public enum StructureFigures {
         for i in e.indices where e[i].parent >= 0 {
             let p = e[i].parent
             e[p].children += 1
-            if e[p].item, e[p].name == nil || e[i].key == "name", ["name", "id", "title", "key"].contains(e[i].key), let v = e[i].value { e[p].name = v }
+            if e[p].item, e[p].name == nil || e[i].key == "name", ["name", "id", "title"].contains(e[i].key), let v = e[i].value { e[p].name = v }
         }
         return e
     }
