@@ -82,7 +82,10 @@ enum RevertCheck {
     }
 
     private static func steps(_ window: UIWindow, _ browser: UIViewController, _ out: URL) async {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // Its own new folder, never the app's Documents, which holds the user's files (astra-497).
+        let docs = FileManager.default.temporaryDirectory.appendingPathComponent("check-" + UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: docs) }
         let url = docs.appendingPathComponent("revertcheck.txt")
         try? FileManager.default.removeItem(at: url)
         let original = "line one\nline two\n"
