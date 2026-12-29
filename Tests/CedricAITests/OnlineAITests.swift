@@ -6,6 +6,22 @@ import CedricCore
 @Suite struct OnlineAITests {
     private let email = "pat.lee@example.org", phone = "(415) 555-0132"
 
+    /// Derek, 2026-12-29: off by default and not recommended, said wherever it can be turned on.
+    @Test func itIsOffByDefaultAndTheWordingSaysSo() throws {
+        let fresh = LocalAISettings.default, defaults = TestDefaults.make("cedric-tests-").defaults
+        #expect(!fresh.enabled && fresh.backend != .online && !OnlineAccess.isReady(fresh, defaults: defaults))
+        for service in OnlineService.allCases {
+            let url = try #require(service.address ?? URL(string: "https://llm.example.com/v1"))
+            #expect(!OnlineAccess.isConfirmed(url, in: defaults))
+            #expect(OnlineAccess.warningMessage(service, at: url).hasPrefix("Online AI is off by default and not recommended"))
+        }
+        var s = fresh
+        let chosen = s.selectOnline(.claude)
+        #expect(chosen)
+        #expect(!s.enabled, "choosing it doesn't turn it on")
+        #expect(s.privacyNoteOnline.hasPrefix("Online AI is off by default and not recommended."))
+    }
+
     /// What the review was asked, and what it answers.
     private final class Reviewer: @unchecked Sendable {
         private let lock = NSLock()
