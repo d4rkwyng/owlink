@@ -529,9 +529,11 @@ extension EditorWindowController {
             // line index and colouring update from the storage edit.
             let before = (ending: doc.lineEnding, mixed: doc.mixedLineEndings)
             let at = storage.length
+            let revision = doc.textRevision
             storage.beginEditing()
             storage.append(NSAttributedString(string: s, attributes: baseAttributes()))
             storage.endEditing()
+            doc.noteFollowedAppend(since: revision)
             // Its breaks of another kind than the text's most common one.
             if let odd = shown.lineBreaks { doc.appendFollowedBreaks(odd, at: at) }
             // The mixed-endings notice follows the breaks (0.5.4 QA review
@@ -566,6 +568,7 @@ extension EditorWindowController {
         doc.noteDisk(shown.stamp)
         setGuttersNeedDisplay()
         updateStatus()
+        recountFollowed()
         if atBottom {
             scrollToBottom()
             // Once more after TextKit 2 has re-estimated the heights.

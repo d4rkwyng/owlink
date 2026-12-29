@@ -309,6 +309,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     var findDebounce: DispatchWorkItem?
     /// The find bar's count, made again once typing in the text pauses.
     private var findRecount: DispatchWorkItem?
+    /// How long the last search took, its wait included.
+    private var lastFindTime: TimeInterval = 0
     /// Bookmark All Matches' search running off the main thread (EditingFeatures.swift).
     var bookmarkToken: FindCancelToken?
     /// Watches this tab's file for changes by other processes (FileWatch.swift).
@@ -2385,7 +2387,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// The selection and the text's revision now: where a search the user
     /// asks for starts from.
     private func findOrigin() -> FindOrigin {
-        FindOrigin(selection: textView.selectedRange(), revision: doc.textRevision)
+        FindOrigin(selection: textView.selectedRange(), revision: doc.findRevision)
     }
 
     /// Stops the search or Replace All running, and any waiting out a typing pause.
@@ -2429,6 +2431,21 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
+    /// Follow File added lines or started the file again: they are counted too. A wait already running goes on, or
+    /// lines that keep coming would put the count off for good.
+    func recountFollowed() {
+        guard findRecount == nil, hexFind == nil, isFindBarOpen, !findBar.findField.stringValue.isEmpty else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.findRecount = nil
+            guard self.isFindBarOpen, self.findDebounce == nil else { return }
+            // One is running: that result asks for the next count (`finishFind`).
+            if self.findToken == nil { self.startFind(.recount) }
+        }
+        findRecount = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindDelivery.followedPause(lastSearch: lastFindTime), execute: item)
+    }
+
     private func runFind(_ action: FindAction, after pause: TimeInterval = 0) {
         cancelFind()
         guard pause > 0 else { startFind(action); return }
@@ -2454,6 +2471,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // An immutable copy: the text may change while the search runs.
         let text = NSString(string: storage.string) as String
         let limit = FindEngine.timeLimit(forLength: storage.length)
+        let revision = doc.findRevision
+        let began = ProcessInfo.processInfo.systemUptime
         // Where this search starts: a user click or edit before it arrives drops the presses queued behind it.
         let started = origin ?? findOrigin()
         let token = FindCancelToken()
@@ -2469,15 +2488,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             MainActor.assumeIsolated {
                 guard let self, self.findToken === token else { return }
                 self.findToken = nil
-                self.finishFind(action, text: text, started: started, result: result)
+                self.lastFindTime = ProcessInfo.processInfo.systemUptime - began
+                self.finishFind(action, text: text, revision: revision, started: started, result: result)
             }
         })
     }
 
-    private func finishFind(_ action: FindAction, text: String, started: FindOrigin, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
+    private func finishFind(_ action: FindAction, text: String, revision: Int, started: FindOrigin, result: Result<(found: FindEngine.Found, target: NSRange?), Error>) {
         // Edited while it searched: the ranges may not fit. Search again
         // (an incremental search keeps its origin, so it only counts now).
-        guard let storage = textView.textStorage, NSString(string: storage.string).isEqual(to: text) else {
+        let fit = textView.textStorage.map {
+            FindDelivery.fit(startText: text, nowText: NSString(string: $0.string), searched: revision, now: doc.findRevision)
+        } ?? .changed
+        if fit == .grown { recountFollowed() }
+        guard fit != .changed else {
             findStepper.textChanged()
             // The user's change since the start still counts at delivery: no selection then.
             startFind(action, from: started)
