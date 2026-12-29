@@ -160,7 +160,7 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         let flat = drawn.filter { !$0.isWhitespace }
         XCTAssertTrue(flat.contains("CODEEND"), "the end of a long code line")
         XCTAssertTrue(flat.contains("END"), "the end of a long link")
-        XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "column24").count, 2, "the last column")
+        XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "column24").count, 2, "the last column, in: \(drawn)")
         // GUARD: what fits is not broken up.
         XCTAssertTrue(drawn.contains("Short"))
     }
