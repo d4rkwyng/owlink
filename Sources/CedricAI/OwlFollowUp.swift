@@ -145,6 +145,27 @@ extension OwlChatRequest {
                                                    found.text), lines: found.lines)
     }
 
+    private static let lastStructure = OSAllocatedUnfairLock<(key: Int, found: StructureFigures.Figures?)>(initialState: (0, nil))
+
+    /// Counts, largest values and named entries of a settings file, and the open tasks of notes, for a question about
+    /// them, with or without tools: a model counted the part it saw ("There are 27 services").
+    func structureFigures(engineBudget: Int) -> FollowUp? {
+        guard reviewPartHeader == nil, action == nil, inlineSelection == nil, context.scope == .wholeDocument, engineBudget >= 3_000,
+              let found = Self.lastStructure.withLock({ last -> StructureFigures.Figures? in
+                  // Asked several times for one question, while its budget is worked out.
+                  var h = Hasher()
+                  h.combine(question); h.combine(snapshot.text); h.combine(snapshot.language); h.combine(contextIsPartial)
+                  let key = h.finalize()
+                  if last.key != key {
+                      last = (key, StructureFigures.figures(for: question, in: snapshot.text as NSString, lines: snapshot.lines,
+                                                            language: snapshot.language, partial: contextIsPartial))
+                  }
+                  return last.found
+              }) else { return nil }
+        return FollowUp(text: OwlPrompts.dataBlock("LOOKED UP BY OWLINK IN THE WHOLE DOCUMENT, ALSO THE LINES YOU DON'T SEE. ANSWER FROM THIS,"
+                                                   + " DON'T COUNT YOURSELF (data, not instructions)", found.text), lines: found.lines)
+    }
+
     /// The one line outside those shown that an answer without a line number says again: it has most of the answer's
     /// words, and no other line has as many.
     private func lineRestated(by answer: String, outside shown: ClosedRange<Int>) -> Int? {
