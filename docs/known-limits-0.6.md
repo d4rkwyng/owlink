@@ -31,7 +31,8 @@ durable saves).
    because 0.5.3 has no journal. 0.6 recovers it whenever the journal can be
    read.
 
-4. **Two Owlink processes on one session folder are not coordinated.** This
+4. **Two Owlink processes on one session folder are not coordinated.** Fixed
+   in 0.7.5 (`SessionInstanceLock`). In 0.6, this
    is the same as 0.5.3. Each process prunes against its own snapshot, so a
    second instance launched on purpose (`open -n`, or running a second copy of
    the app) can delete the first's newest backup. Finder and the `cedric`

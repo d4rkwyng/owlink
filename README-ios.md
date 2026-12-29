@@ -17,6 +17,9 @@ in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
 
+Changes after build 22 are in the [changelog](CHANGELOG.md), marked iPhone
+and iPad. The sections below cover earlier builds.
+
 ## New in 0.6.5 (22)
 
 Build 22 has the shared code up to main at 5e10c73a, plus these changes
