@@ -725,7 +725,7 @@ public enum OwlChatRunner {
     /// edits and got no `propose_edit` (no tools, or the model pasted the
     /// text instead) gets its proposal from the answer's ``` block.
     public static func run(_ req: OwlChatRequest, engine: any OwlChatEngine, model: String = "",
-                           absenceBudget: TimeInterval = OwlTools.searchTimeLimit,
+                           absenceBudget: TimeInterval? = nil,
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
         if let undo = req.undoOfLastChange() {
             onEvent(.text(undo.answer))
@@ -839,7 +839,7 @@ public enum OwlChatRunner {
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
-        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget ?? OwlAbsence.searchBudget(length: req.snapshot.length), onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
                                               seen: req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                                                      checks: checks, named: false) ?? IndexSet()) {

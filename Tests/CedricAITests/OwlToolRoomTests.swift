@@ -78,4 +78,20 @@ import CedricCore
         let o = try await OwlChatRunner.run(try request(q), engine: tight) { _ in }
         #expect(o.answer.contains(said) && tight.sent.count == 1)
     }
+
+    /// cedric-absence-03: the check on "doesn't mention" gave up on a 10 MB file, and the wrong answer stood.
+    @Test func theCheckOnAVeryLargeFileHasTimeToFinish() async throws {
+        #expect(OwlAbsence.searchBudget(length: 1_000_000) == OwlTools.searchTimeLimit)
+        #expect(abs(OwlAbsence.searchBudget(length: 12_000_000) - 2.4) < 0.001)
+        #expect(OwlAbsence.searchBudget(length: 1 << 40) == 5)
+
+        let text = OwlGroundingLatencyTests.big + "The copper tape is in shed four.\n"
+        let s = OwlDocumentSnapshot(text: text, generation: 1, visible: NSRange(location: 0, length: 300), fileName: "big.txt", language: "plain")
+        let c = try #require(OwlChatContext.build(s, scope: .wholeDocument, budget: 1_000))
+        let e = Small(window: .max, answers: ["The document doesn't mention copper tape.", "It is in shed four."])
+        let r = OwlChatRequest(question: "Where is the copper tape?", context: c, snapshot: s, useTools: true, prose: true)
+        // More time than users get (2 s here, and the search takes about 0.5 s): a busy test machine can be ten times slower.
+        let o = try await OwlChatRunner.run(r, engine: e, absenceBudget: 60) { _ in }
+        #expect(e.sent.count == 2 && o.answer.contains("shed four"), "\(o.answer)")
+    }
 }

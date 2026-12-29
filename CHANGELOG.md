@@ -25,6 +25,7 @@ Merged since the last release; ships in the next update.
 - **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.
 - **Replace All:** Much faster with many matches: 100,000 in a 20 MB file now take about 0.1 seconds instead of 1.7.
 - **Deleted files:** A tab whose file was deleted no longer looks for it every 2 seconds for as long as it is open. After a minute it looks every 15 seconds, and it still checks when you come back to its window.
+- **Cedric in files of 10 MB and more:** When Cedric says something isn't in the document, Owlink checks that. In very large files the check stopped too early.
 - **Cedric on Macs and iPhones with less memory:** A question could end in "Too much text for this model" because of what Cedric had looked up himself. He now drops the oldest lookups and answers.
 - **Rewrite Selection:** With the built-in models, Cedric often described his rewrite without an Apply button. He now gives the new text for exactly the part you selected.
 - **Cedric's suggested edits:** While a suggestion is open, pausing after typing in a large file no longer makes the app hesitate.

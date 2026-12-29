@@ -18,6 +18,13 @@ public enum OwlAbsence {
         #"\bI\s+(?:could(?:n['’]t| not)|can(?:'|’)?t|cannot|did(?:n['’]t| not)|do(?:n['’]t| not))\s+(?:\w+\s+){0,2}?(?:find|see|locate|spot)"#,
     ].joined(separator: "|"), options: [.caseInsensitive])
 
+    /// The time a check on a finished "not mentioned" answer may take: a search takes about 55 ms per million characters
+    /// on an M4 Pro, so half a second gave up on 10 MB files and left the wrong answer unchecked (cedric-absence-03).
+    /// Its pattern is Owlink's own (escaped words), never one a model wrote.
+    public static func searchBudget(length: Int) -> TimeInterval {
+        min(5, max(OwlTools.searchTimeLimit, Double(length) * 0.2e-6))
+    }
+
     /// The answer says the thing asked about isn't in the document.
     public static func claimsAbsence(_ answer: String) -> Bool {
         let ns = answer as NSString
