@@ -86,4 +86,12 @@ import Testing
                     == "Nothing is sent until an engine is set up and you ask.")
         } }
     }
+
+    @Test func anOnlineServiceIsNamedAsOne() {
+        for checks in [false, true] {
+            let w = AIPrivacyWording(engine: .online(company: "Acme"), autoChecks: checks, autoGrammar: checks)
+            #expect(w.settingsSentence.contains("Acme, an online service, only when you ask"))
+            #expect(!w.settingsSentence.contains("private address") && w.introSentence.contains("online service"))
+        }
+    }
 }

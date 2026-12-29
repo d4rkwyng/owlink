@@ -84,11 +84,13 @@ public protocol ServerLoginStore: Sendable {
 
 public enum ServerLogins {
     /// The Keychain in the app; memory in tests and in the app's own checks, which never touch the user's Keychain.
-    public static let current: any ServerLoginStore = {
+    public static let current: any ServerLoginStore = usesKeychain ? KeychainServerLogins() : MemoryServerLogins()
+
+    static let usesKeychain: Bool = {
         let env = DevEnvironment.values
         let app = Bundle.main.bundleIdentifier.map(CedricVersion.appBundleIdentifiers.contains) ?? false
         let testing = NSClassFromString("XCTestCase") != nil || env["CEDRIC_CHECK"] != nil || env["CEDRIC_AI_DEFAULTS"] != nil
-        return app && !testing ? KeychainServerLogins() : MemoryServerLogins()
+        return app && !testing
     }()
 }
 

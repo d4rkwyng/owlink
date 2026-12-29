@@ -23,7 +23,7 @@ public enum OwlChatDestination {
         switch settings.backend {
         case .builtIn: return device("builtIn")
         case .apple: return device("apple")
-        case .lmStudio, .ollama, .custom: return server(settings.baseURL)
+        case .lmStudio, .ollama, .custom, .online: return server(settings.baseURL)
         }
     }
 

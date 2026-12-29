@@ -106,6 +106,9 @@ final class AISettingsSection: NSObject {
     let presetPopup = NSPopUpButton()
     let urlField = NSTextField()
     let testButton = NSButton(title: String(localized: "Test Connection"), target: nil, action: nil)
+    /// Online service only: its service, key and warning (`OnlineSetupSheet`).
+    let setUpButton = NSButton(title: String(localized: "Set Up…"), target: nil, action: nil)
+    private(set) var setUpSheet: OnlineSetupSheet?
     let statusLabel = NSTextField(wrappingLabelWithString: "")
     let modelsLabel = NSTextField(wrappingLabelWithString: "")
     let modelPopup = NSPopUpButton()
@@ -182,7 +185,7 @@ final class AISettingsSection: NSObject {
     }
 
     private func build() {
-        for (b, a) in [(enabledBox, #selector(changed(_:))), (automaticBox, #selector(changed(_:))), (launchBox, #selector(changed(_:))), (testButton, #selector(test))] {
+        for (b, a) in [(enabledBox, #selector(changed(_:))), (automaticBox, #selector(changed(_:))), (launchBox, #selector(changed(_:))), (testButton, #selector(test)), (setUpButton, #selector(setUpOnline))] {
             b.target = self; b.action = a
         }
         for p in [presetPopup, modelPopup, intervalPopup] { p.target = self; p.action = #selector(changed(_:)) }
@@ -234,7 +237,7 @@ final class AISettingsSection: NSObject {
         statusLabel.setAccessibilityLabel(String(localized: "Connection status"))
 
         engineInlineNote.isHidden = true
-        let testRow = NSStackView(views: [testButton, statusLabel, engineInlineNote])
+        let testRow = NSStackView(views: [testButton, setUpButton, statusLabel, engineInlineNote])
         testRow.alignment = .firstBaseline
         let grid = NSGridView(views: [
             [label(String(localized: "AI hints:"), for: enabledBox), enabledBox],
@@ -343,7 +346,9 @@ final class AISettingsSection: NSObject {
         let custom = settings.backend == .custom
         let needsAddress = engine.needsAddress
         grid?.cell(for: urlField)?.row?.isHidden = !needsAddress
-        privacyLabel.stringValue = needsAddress ? LocalAISettings.privacyNote : LocalAISettings.privacyNoteOnDevice
+        let online = settings.backend == .online
+        setUpButton.isHidden = !online
+        privacyLabel.stringValue = online ? settings.privacyNoteOnline : needsAddress ? LocalAISettings.privacyNote : LocalAISettings.privacyNoteOnDevice
         urlField.isEditable = custom
         urlField.isSelectable = true
         urlField.textColor = custom ? .labelColor : .secondaryLabelColor
@@ -358,7 +363,8 @@ final class AISettingsSection: NSObject {
         grid?.cell(for: launchNote)?.row?.isHidden = !builtIn
         // Apple Intelligence has one model and no server: no model menu,
         // no Test Connection, just whether it's ready.
-        enabledBox.title = apple ? String(localized: "Ask Apple Intelligence for hints") : String(localized: "Ask a local model for hints")
+        enabledBox.title = online ? String(localized: "Use the online service in Ask Cedric")
+            : apple ? String(localized: "Ask Apple Intelligence for hints") : String(localized: "Ask a local model for hints")
         testButton.isHidden = apple
         if apple {
             let st = AppleFoundationModelsProvider.status
@@ -376,7 +382,7 @@ final class AISettingsSection: NSObject {
         engineInlineNote.stringValue = builtIn && note != nil ? Self.builtInSlowNote : ""
         engineInlineNote.toolTip = builtIn ? note : nil
         showEngineInlineNote()
-        let serverDefault = settings.backend.usesServer
+        let serverDefault = settings.backend.usesLocalServer
         let fullAutomaticNote = serverDefault
             ? String(localized: "Automatic checks are off by default for LM Studio, Ollama and custom servers. Review the first-use notice before enabling them.")
             : Self.intelAutomaticNote
@@ -389,6 +395,7 @@ final class AISettingsSection: NSObject {
         if !builtIn { builtInTarget = nil }
         let auto: String
         if builtIn { auto = BuiltInModel.automaticTitle(suggested: suggested?.id) }
+        else if online { auto = String(localized: "Choose a model") }
         else if let s = suggested { auto = String(localized: "Automatic (\(s.id))") }
         else if report != nil { auto = String(localized: "Automatic (no loaded model or small Qwen found)") }
         else { auto = String(localized: "Automatic (loaded model or small Qwen)") }
@@ -400,11 +407,12 @@ final class AISettingsSection: NSObject {
             select(settings.model)
         }
         grid?.cell(for: modelCell)?.row?.isHidden = apple
-        let weak = !apple && (effectiveModel.map(ModelPicker.isWeak) ?? false)
+        let weak = !apple && !online && (effectiveModel.map(ModelPicker.isWeak) ?? false)
         weakLabel.isHidden = !weak
         grid?.cell(for: weakLabel)?.row?.isHidden = !weak
 
-        if let r = report {
+        // An online service's list is long; the Model menu has it.
+        if let r = report, !online {
             let list = r.models.filter { !$0.isEmbedding }.map { m -> String in
                 let tag = m.id == r.suggested?.id ? String(localized: "  ← suggested") : ""
                 return "• \(m.id)\(m.sizeLabel.isEmpty ? "" : "  \(m.sizeLabel)")\(tag)"
@@ -418,7 +426,9 @@ final class AISettingsSection: NSObject {
         grid?.cell(for: modelsLabel)?.row?.isHidden = modelsLabel.isHidden
         // The interval only matters for automatic checks; explain whichever default applies here.
         intervalPopup.isEnabled = settings.automaticChecks
-        grid?.cell(for: automaticNote)?.row?.isHidden = builtIn || !automaticNoteShown
+        grid?.cell(for: automaticNote)?.row?.isHidden = builtIn || online || !automaticNoteShown
+        // Nothing is ever checked automatically there.
+        for v in [automaticBox, intervalPopup] { grid?.cell(for: v.superview is NSStackView ? v.superview! : v)?.row?.isHidden = online }
         onResize?()
     }
 
@@ -575,6 +585,13 @@ final class AISettingsSection: NSObject {
             builtInTarget = picked.flatMap { downloads.state($0) == .installed ? nil : $0.id }
         }
         let controls = draft()
+        // An online service is turned on only in its setup, under the warning.
+        if controls.backend == .online, settings.backend != .online
+            || (controls.enabled && !settings.enabled && !OnlineAccess.isReady(settings, defaults: AIStore.defaults)) {
+            refresh()
+            setUpOnline()
+            return
+        }
         if !settings.automaticChecks, controls.backend == settings.backend,
            LocalAISettings.shouldShowAutomaticServerNotice(backend: controls.backend,
                                                            automaticChecks: controls.automaticChecks,
@@ -606,6 +623,23 @@ final class AISettingsSection: NSObject {
         OwlHub.shared.ai.commitSettings(settings, save: AIStore.save, runner: Self.applier)
     }
 
+    @objc func setUpOnline() {
+        guard setUpSheet == nil, let window = view.window else { return }
+        let sheet = OnlineSetupSheet(settings: settings)
+        setUpSheet = sheet
+        sheet.begin(on: window) { [weak self] next in
+            guard let self else { return }
+            self.setUpSheet = nil
+            guard let next else { self.refresh(); return }
+            self.report = nil
+            self.adopt(next)
+            self.status("")
+            self.apply()
+            self.refresh()
+            if next.enabled { self.test() }
+        }
+    }
+
     @objc func test() {
         guard !testing else { return }
         switch settings.readControls(draft()) {
@@ -631,7 +665,9 @@ final class AISettingsSection: NSObject {
             // The address (or engine) changed while it ran: its models belong to the old server (astra-783).
             guard let r = tested else { status(String(localized: "Your AI settings changed. Test Connection again.")); refresh(); return }
             report = r
-            if let e = r.error {
+            if let e = r.error, started.backend == .online {
+                if case .serverError(let why) = e { status(why, error: true) } else { status(Self.describe(e), error: true) }
+            } else if let e = r.error {
                 status(builtIn ? String(localized: "Couldn’t run the model (\(Self.describe(e))).")
                                : String(localized: "Couldn’t connect (\(Self.describe(e))). Is the server running?"), error: true)
             } else if builtIn {
