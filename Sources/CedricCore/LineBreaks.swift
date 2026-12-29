@@ -217,10 +217,7 @@ public struct LineBreaks: Sendable, Equatable {
 
     public static func replaceAllEdit(in ns: NSString, matches: [NSRange], replacements: [String], breaks: LineBreaks?) -> ReplaceAllEdit {
         let span = NSRange(location: matches.first!.location, length: NSMaxRange(matches.last!) - matches.first!.location)
-        let newSpan = NSMutableString(string: ns.substring(with: span))
-        for (m, rep) in zip(matches, replacements).reversed() {
-            newSpan.replaceCharacters(in: NSRange(location: m.location - span.location, length: m.length), with: rep)
-        }
+        let newSpan = spliced(ns, in: span, matches: matches, replacements: replacements)
         guard let breaks, breaks.isMixed else { return ReplaceAllEdit(span: span, text: newSpan as String, kinds: nil) }
         var kinds: [LineEnding] = []
         for (i, (m, rep)) in zip(matches, replacements).enumerated() {
@@ -233,6 +230,20 @@ public struct LineBreaks: Sendable, Equatable {
             }
         }
         return ReplaceAllEdit(span: span, text: newSpan as String, kinds: kinds)
+    }
+
+    /// The text of `span` with each match (in order, not overlapping) replaced. Built from the front, so the time
+    /// follows the length: replacing in place moves the rest of the text once per match.
+    static func spliced(_ ns: NSString, in span: NSRange, matches: [NSRange], replacements: [String]) -> NSMutableString {
+        let out = NSMutableString(capacity: span.length)
+        var at = span.location
+        for (m, rep) in zip(matches, replacements) {
+            if m.location > at { out.append(ns.substring(with: NSRange(location: at, length: m.location - at))) }
+            out.append(rep)
+            at = NSMaxRange(m)
+        }
+        if at < NSMaxRange(span) { out.append(ns.substring(with: NSRange(location: at, length: NSMaxRange(span) - at))) }
+        return out
     }
 
     static func newlineCount(_ s: NSString) -> Int {

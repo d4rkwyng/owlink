@@ -175,6 +175,19 @@ import Testing
         #expect(await until { w.isArmed && fired > afterDelete })
     }
 
+    /// Every 2 s for the first minute, then every 15: it was every 2 s for as long as the tab was open.
+    @Test func aFileGoneForGoodIsLookedAtLessAndLess() {
+        var delay = 0.1, at = 0.0, looks: [Double] = []
+        while at < 3_600 {
+            delay = FileChangeWatch.nextRearmDelay(after: delay, missingFor: at)
+            at += delay
+            looks.append(at)
+        }
+        #expect(zip(looks, looks.dropFirst()).allSatisfy { $1 - $0 <= ($0 < 60 ? 2 : 15) + 0.001 })
+        #expect(looks.filter { $0 <= 60 }.count >= 30)
+        #expect(looks.count < 300, "an hour took \(looks.count) looks")
+    }
+
     @Test func retargetWatchesTheNewPathOnly() async throws {
         let a = try tempFile(), b = try tempFile()
         var fired = 0

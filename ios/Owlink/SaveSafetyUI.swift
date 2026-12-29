@@ -491,12 +491,16 @@ extension EditorViewController {
     }
 
     /// The restored draft's document is open in an editor.
-    static func restoreOpened() { restoring = false }
+    static func restoreOpened() {
+        restoring = false
+        restoredScope = nil   // its document may save there for as long as it is open
+    }
 
     /// Restore was chosen but no editor opened. The draft is kept. `failure`: why, to say so and offer its
     /// text (nil: the person cancelled, or it is open in another window). Then the next draft.
     static func restoreDidNotOpen(_ r: RecoveryRecord, failure: String?, from browser: DocumentBrowserViewController) {
         restoring = false
+        if let url = restoredScope { restoredScope = nil; stopAccess(url) }
         guard let failure else { offerWaiting(from: browser); return }
         present(couldNotOpenAlert(for: r, failure: failure) { offerWaiting(from: browser) }, browser)
     }
@@ -529,11 +533,12 @@ extension EditorViewController {
         BoundedRead<Bool>(timeout: settleTimeout, work: { store.settleAtLaunch(r, at: url) }) { [weak browser] outcome in
             MainActor.assumeIsolated {
                 guard let browser else { return }
-                if case .value(false) = outcome { offer(records.dropFirst(), from: browser); return }
+                if case .value(false) = outcome { endAccess(); offer(records.dropFirst(), from: browser); return }
                 // A document was opened meanwhile: nothing goes up over it. Offered when the browser shows again.
                 guard !reopenInFlight, browser.opening == 0,
                       browser.presentedViewController == nil || browser.presentedViewController === shown else {
                     waiting = records
+                    endAccess()
                     return
                 }
                 ask(r, at: url, rest: records.dropFirst(), from: browser)
@@ -555,11 +560,14 @@ extension EditorViewController {
                 // The next ones once this is dealt with (after the editor, if one opens).
                 waiting = rest
                 restoring = true
+                restoredScope = scoped
+                scoped = nil
                 browser.presentDocument(at: url, recovered: r)
                 return
             } else {
                 // Only the draft this alert showed; a newer one (another window) stays.
                 SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt)
+                endAccess()
             }
             offer(rest, from: browser)
         }
@@ -616,16 +624,36 @@ extension EditorViewController {
 
     /// Where Restore may put the draft: the file the draft was made for. Another file at the same path
     /// is not a target (astra-647); with none, the offer is Copy Text.
+    /// The access the bookmark gives is held (`scoped`) until the offer is answered, or the next one starts.
     static func resolve(_ r: RecoveryRecord) -> URL? {
+        endAccess()
         if let b = r.bookmark {
             var stale = false
             if let u = try? URL(resolvingBookmarkData: b, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
-                _ = u.startAccessingSecurityScopedResource()
-                if FileManager.default.fileExists(atPath: u.path), r.canRestore(into: u) { return u }
+                let started = startAccess(u)
+                if FileManager.default.fileExists(atPath: u.path), r.canRestore(into: u) {
+                    if started { scoped = u }
+                    return u
+                }
+                if started { stopAccess(u) }
             }
         }
         let u = URL(fileURLWithPath: r.documentPath)
         return FileManager.default.fileExists(atPath: u.path) && r.canRestore(into: u) ? u : nil
+    }
+
+    /// For the tests: the system calls behind a bookmark's access.
+    static var startAccess: (URL) -> Bool = { $0.startAccessingSecurityScopedResource() }
+    static var stopAccess: (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }
+    /// The file of the offer being made, if its bookmark started access to it.
+    private(set) static var scoped: URL?
+    /// The same for a draft being restored, until its document has opened or failed to.
+    private static var restoredScope: URL?
+
+    static func endAccess() {
+        guard let url = scoped else { return }
+        scoped = nil
+        stopAccess(url)
     }
 
     /// The document's folder isn't there either, as when its drive is unplugged: the document may come back,
