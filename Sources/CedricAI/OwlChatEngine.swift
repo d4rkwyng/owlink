@@ -801,9 +801,11 @@ public enum OwlChatRunner {
             try Task.checkCancellation()
             let offer = correcting ? specs.filter { $0.name == .proposeEdit } : rounds < OwlTools.maxRounds ? specs : []
             if offer.isEmpty, rounds > 0 { messages.append(.user("Answer now, without tools.")) }
-            let turn = try await OwlAskTurnGate.guarded(req.askGate) {
-                try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
-                                      maxTokens: req.maxTokens, onText: onText)
+            let turn = try await fittingTurn(&messages) { sent in
+                try await OwlAskTurnGate.guarded(req.askGate) {
+                    try await engine.turn(sent, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
+                                          maxTokens: req.maxTokens, onText: onText)
+                }
             }
             switch turn {
             case .answer(let a):
@@ -1084,6 +1086,22 @@ public enum OwlChatRunner {
         return again
     }
 
+    /// fable-09: the question fitted the window, and what the tools returned made it outgrow it. The oldest results go,
+    /// one at a time, until it fits; without any left the error stands (the user can select less).
+    static func fittingTurn(_ messages: inout [OwlChatMessage], _ turn: ([OwlChatMessage]) async throws -> OwlTurn) async throws -> OwlTurn {
+        while true {
+            do { return try await turn(messages) } catch let error as BuiltInError {
+                guard case .promptTooLong = error, let i = messages.firstIndex(where: {
+                    if case .toolResult(_, _, let c) = $0 { return c != droppedResult }
+                    return false
+                }), case .toolResult(let id, let name, _) = messages[i] else { throw error }
+                try Task.checkCancellation()
+                messages[i] = .toolResult(callID: id, name: name, content: droppedResult)
+            }
+        }
+    }
+    static let droppedResult = "(Left out: no room.)"
+
     /// One more turn after a finished answer: its text, or nil when it says nothing or can't be had.
     private static func retryTurn(_ req: OwlChatRequest, engine: any OwlChatEngine, messages: [OwlChatMessage]) async throws -> String? {
         // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
@@ -1101,6 +1119,9 @@ public enum OwlChatRunner {
             case .cutAtLimit, .cutOff, .serverError, .badToolCall: return nil
             default: throw e
             }
+        } catch BuiltInError.promptTooLong {
+            // The first answer and the new request don't fit the window together: the answer stands too.
+            return nil
         }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
