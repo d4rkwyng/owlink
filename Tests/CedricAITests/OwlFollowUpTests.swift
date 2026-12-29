@@ -180,3 +180,22 @@ import CedricCore
         #expect(Self.request("What is this file about?").contextAdditions(engineBudget: 6_000).followUp == nil)
     }
 }
+
+/// A question about a log's errors goes with what the whole log holds.
+@Suite struct OwlLogFiguresRequestTests {
+    static func request(_ q: String, scope: OwlChatScope = .wholeDocument, tools: Bool) throws -> OwlChatRequest {
+        let log = (1...900).map { "2026-03-01 04:10:12 \($0 == 700 ? "ERROR disk full" : "INFO job \($0) done")" }.joined(separator: "\n") + "\n"
+        let snap = OwlDocumentSnapshot(text: log, generation: 1, selection: NSRange(location: 0, length: 90), fileName: "a.log", language: "log")
+        let ctx = try #require(OwlChatRequest.documentContext(snap, scope: scope, engineBudget: 6_000, history: [], question: q, action: nil, tools: tools, server: false, prose: false))
+        return OwlChatRequest(question: q, context: ctx, snapshot: snap, history: [], useTools: tools, prose: false)
+    }
+
+    @Test(arguments: [true, false]) func theErrorsGoWithTheQuestion(tools: Bool) throws {
+        let extra = try #require(Self.request("Did anything fail?", tools: tools).contextAdditions(engineBudget: 6_000).followUp)
+        #expect(extra.text.contains("ERROR: 1") && extra.text.contains("700| 2026-03-01 04:10:12 ERROR disk full") && extra.lines == IndexSet(integer: 700))
+        // A line the question names comes first.
+        let named = try #require(Self.request("What does the error on line 650 mean?", tools: tools).contextAdditions(engineBudget: 6_000).followUp)
+        #expect(named.text.contains("650| ") && !named.text.contains("COUNTED"))
+        #expect(try Self.request("Did anything fail?", scope: .selection, tools: tools).contextAdditions(engineBudget: 6_000).followUp == nil)
+    }
+}

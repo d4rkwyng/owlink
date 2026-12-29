@@ -106,6 +106,25 @@ extension OwlChatRequest {
                                                    + " DON'T COUNT OR ADD UP YOURSELF (data, not instructions)", figures), lines: IndexSet())
     }
 
+    private static let lastLog = OSAllocatedUnfairLock<(key: Int, found: LogFigures.Figures?)>(initialState: (0, nil))
+
+    /// The errors, warnings and failures of a log, for a question about them, with or without tools: a model took the part
+    /// it saw for all of it ("No warnings are present in the log").
+    func logFigures(engineBudget: Int) -> FollowUp? {
+        guard reviewPartHeader == nil, action == nil, inlineSelection == nil, context.scope == .wholeDocument, engineBudget >= 3_000,
+              LogFigures.asks(question),
+              let found = Self.lastLog.withLock({ last -> LogFigures.Figures? in
+                  // Asked several times for one question, while its budget is worked out.
+                  var h = Hasher()
+                  h.combine(question); h.combine(snapshot.text)
+                  let key = h.finalize()
+                  if last.key != key { last = (key, LogFigures.figures(for: question, in: snapshot.text as NSString, lines: snapshot.lines)) }
+                  return last.found
+              }) else { return nil }
+        return FollowUp(text: OwlPrompts.dataBlock("COUNTED BY OWLINK OVER THE WHOLE LOG, ALSO THE LINES YOU DON'T SEE. ANSWER FROM THESE"
+                                                   + " (data, not instructions)", found.text), lines: found.lines)
+    }
+
     /// The one line outside those shown that an answer without a line number says again: it has most of the answer's
     /// words, and no other line has as many.
     private func lineRestated(by answer: String, outside shown: ClosedRange<Int>) -> Int? {
