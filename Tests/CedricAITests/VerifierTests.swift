@@ -150,6 +150,10 @@ import CedricCore
         #expect(HintSource.displayName("notice") == nil)
         #expect(HintSource.displayName("apple") == "AI suggestion · Apple Intelligence")
         #expect(HintSource.displayName("local:qwen2.5-coder-1.5b-instruct-mlx") == "AI suggestion · Qwen2.5 Coder 1.5B")
+        // Claude's ids write the version with a hyphen; a date after it stays apart.
+        #expect(HintSource.shortModelName("claude-opus-4-8") == "Claude Opus 4.8")
+        #expect(HintSource.shortModelName("claude-3-5-sonnet-20241022") == "Claude 3.5 Sonnet 20241022")
+        #expect(HintSource.shortModelName("claude-sonnet-4-20250514") == "Claude Sonnet 4 20250514")
         #expect(HintSource.displayName("local:qwen/qwen3.6-35b-a3b") == "AI suggestion · Qwen3.6 35B A3b")
         #expect(HintSource.displayName("local:qwen2.5-coder-3b-instruct-q4_k_m", catalog: ModelCatalog.bundled())
                 == "AI suggestion · Qwen2.5 Coder 3B")

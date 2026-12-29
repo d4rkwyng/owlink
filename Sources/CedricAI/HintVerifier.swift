@@ -590,7 +590,11 @@ public enum HintSource {
 
     /// "qwen/qwen2.5-coder-1.5b-instruct-mlx" → "Qwen2.5 Coder 1.5B".
     public static func shortModelName(_ id: String) -> String {
-        let base = id.split(separator: "/").last.map(String.init) ?? id
+        var base = id.split(separator: "/").last.map(String.init) ?? id
+        if base.lowercased().hasPrefix("claude-") {
+            // Claude's ids write a version's point as a hyphen: "4-8" is 4.8. A date after it has more digits.
+            base = base.replacingOccurrences(of: "-(\\d{1,2})-(\\d{1,2})(?=-|$)", with: "-$1.$2", options: .regularExpression)
+        }
         let drop: Set<String> = ["instruct", "mlx", "gguf", "chat", "it", "hf", "latest", "k", "m", "s", "l"]
         let words = base.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == ":" }).map(String.init).filter { w in
             let l = w.lowercased()
