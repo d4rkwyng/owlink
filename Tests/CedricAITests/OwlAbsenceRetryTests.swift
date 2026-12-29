@@ -40,7 +40,7 @@ import CedricCore
 
     /// Answers the first turn with `first` (no tool call), and later turns with `second`.
     final class Scripted: OwlChatEngine, @unchecked Sendable {
-        var title: String { "scripted" }; var scoreKey: String { "scripted" }; var contextBudget: Int { 5_000 }
+        var title: String { "scripted" }; var scoreKey: String { "scripted" }; var contextBudget = 5_000
         let first: String, second: String
         private(set) var turns: [[OwlChatMessage]] = []
         private(set) var offered: [[String]] = []
@@ -74,6 +74,7 @@ import CedricCore
     /// FIX (astra-217): a line only the question named counted as shown, so the search that found it was thrown away.
     @Test func aLineOnlyTheQuestionNamesWasNotShown() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")
+        engine.contextBudget = 2_900   // too little room for the line to go with the question
         let q = "Is copper tape mentioned on line 33?"
         let r = try await OwlChatRunner.run(Self.request(q), engine: engine) { _ in }
         #expect(engine.turns.count == 2, "the line was found and sent")
