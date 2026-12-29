@@ -301,6 +301,7 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(beside.textView.text, "0:00\nTo be, or not to be.\n0:02\nThat is the question.\n")
         XCTAssertFalse(beside.isHidden)
         XCTAssertEqual(beside.frame.minY, details.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(details.frame.height, details.fittingHeight(width: details.frame.width), accuracy: 0.5, "every row shows when there is room")
         XCTAssertEqual(viewer.quickLook?.view.frame.minX ?? 0, beside.frame.maxX, accuracy: 0.5)
         XCTAssertTrue(viewer.navigationController?.topViewController === viewer)
         try await Task.sleep(for: .seconds(2))

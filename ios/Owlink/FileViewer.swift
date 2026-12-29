@@ -462,7 +462,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         let width = hasTranscript ? min(max(FileDetailsView.width, (bounds.width * 0.4).rounded()), 420) : FileDetailsView.width
         let left = shown || hasTranscript ? safe.left + width : 0
         let height = bounds.height - safe.top
-        let above = !shown ? 0 : hasTranscript ? min(fileDetails?.fittingHeight(width: width) ?? 0, (height / 2).rounded()) : height
+        let above = !shown ? 0 : hasTranscript ? min(fileDetails?.fittingHeight(width: width) ?? 0, max(height / 2, height - 280).rounded()) : height
         fileDetails?.frame = CGRect(x: safe.left, y: safe.top, width: width, height: above)
         transcriptView?.frame = CGRect(x: safe.left, y: safe.top + above, width: width, height: height - above)
         let rest = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
