@@ -75,6 +75,13 @@ final class EditorDocument {
     /// a copy of the text checks it is still current by this number, not
     /// by comparing the whole text again on the main thread.
     private(set) var textRevision = 0
+    /// How many of those were lines Follow File added at the end: a search running meanwhile still fits the text before
+    /// them (`FindDelivery.fit`).
+    private(set) var followedAppends = 0
+    /// The revision a search is about: Follow File's appends leave it as it is.
+    var findRevision: Int { textRevision &- followedAppends }
+    /// The storage edits since `revision` were Follow File's append.
+    func noteFollowedAppend(since revision: Int) { followedAppends &+= textRevision &- revision }
     /// The change count the session store last saved a buffer for: set
     /// only once that write has succeeded (hot close trusts it to skip
     /// its own write).
