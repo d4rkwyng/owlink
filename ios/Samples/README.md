@@ -7,7 +7,7 @@ A **simple text editor** for when you just want to look at a file.
 - Cedric's hints, offline
 
 > [!TIP]
-> Ask Cedric uses Apple Intelligence on this device. Nothing goes to the cloud.
+> Ask Cedric uses Apple Intelligence on this device, unless you choose another engine in Settings.
 
 | Shortcut | Action |
 |---|---|

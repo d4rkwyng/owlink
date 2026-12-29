@@ -83,7 +83,7 @@ import CedricCore
                         expected.automaticChecks = false
                     }
                     #expect(original.applyingServerAutomaticAcknowledgement(acknowledged) == expected)
-                    #expect(original.automaticChecks == automatic)
+                    #expect(original.automaticChecks == (automatic && backend != .online))   // never automatic online
                 }
             }
         }

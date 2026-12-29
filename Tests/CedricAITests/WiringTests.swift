@@ -30,7 +30,8 @@ import CedricCore
         s.selectBackend(.lmStudio)
         #expect(s.baseURL.absoluteString == "http://localhost:1234/v1")
         #expect(LocalAISettings.Backend.allCases.map(\.title) == ["Built-in (on this Mac)", "LM Studio on this Mac", "Ollama on this Mac",
-                                                                "Another Mac on your network (URL)", "Apple Intelligence (on this Mac, private)"])
+                                                                "Another Mac on your network (URL)", "Apple Intelligence (on this Mac, private)",
+                                                                "Online service (your own API key)"])
     }
 
     @Test func customURLParsing() {

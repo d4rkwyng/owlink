@@ -162,6 +162,7 @@ enum AskCedricEngine {
     }
 
     static var isAvailable: Bool { settings() != nil }
+    static var isOnline: Bool { fakeDelay == nil && settings()?.backend == .online }
 
     /// Where a question asked now goes (`OwlChatDestination`); nil when no engine is set up.
     static func currentDestination() -> String? {
@@ -173,7 +174,8 @@ enum AskCedricEngine {
     static func privacy(autoChecks: Bool = false, autoGrammar: Bool) -> AIPrivacyWording {
         let engine: AIPrivacyWording.Engine
         if let s = settings() {
-            engine = s.backend.usesServer && fakeDelay == nil ? .server(host: s.baseURL.host) : .local
+            engine = fakeDelay != nil || !s.backend.usesServer ? .local
+                : s.backend == .online ? .online(company: s.online.company(at: s.baseURL)) : .server(host: s.baseURL.host)
         } else {
             engine = .none
         }
@@ -600,6 +602,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         if tab.textView.selectedRange().length > 0 { actionButtons[.explainLine]?.title = String(localized: "Explain Selection") }
         if AskCedricEngine.fakeDelay != nil {
             footer.stringValue = String(localized: "On this Mac · test engine")
+        } else if let chat = AskCedricEngine.settings(), chat.backend == .online {
+            footer.stringValue = String(localized: "Online · \(OwlChatStore.shared.displayTitle(settings: chat))")
         } else if let chat = AskCedricEngine.settings() {
             let place = chat.backend.usesServer ? (chat.baseURL.host ?? "this Mac") : String(localized: "this Mac")
             footer.stringValue = String(localized: "On \(place) · \(OwlChatStore.shared.displayTitle(settings: chat))")
@@ -622,6 +626,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     private func showEngineTitle(_ engine: any OwlChatEngine) {
         if AskCedricEngine.fakeDelay != nil {
             footer.stringValue = String(localized: "On this Mac · test engine")
+        } else if engine is OnlineChatEngine {
+            footer.stringValue = String(localized: "Online · \(engine.title)")
         } else {
             let place = engine.usesServer ? (AskCedricEngine.settings()?.baseURL.host ?? String(localized: "this Mac")) : String(localized: "this Mac")
             footer.stringValue = String(localized: "On \(place) · \(engine.title)")
@@ -702,12 +708,19 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         return out
     }
 
+    private var whereItGoes: String {
+        guard AskCedricEngine.isOnline, let s = AskCedricEngine.settings() else {
+            return String(localized: "Nothing leaves this Mac or your network.")
+        }
+        return String(localized: "What you ask goes to \(s.online.company(at: s.baseURL)), an online service. Cedric looks for private info in it first.")
+    }
+
     private func render() {
         guard let id = docID, let storage = transcript.textStorage else { return }
         let all = NSMutableAttributedString()
         let h = OwlChatStore.shared.history(id)
         if h.isEmpty {
-            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric starts with what the chip above says. If the model can use tools, Cedric can also look up other lines, listed below as ‘Looked at lines…’. Nothing leaves this Mac or your network.") + "\n",
+            all.append(NSAttributedString(string: String(localized: "Ask a question, or pick a quick action. Cedric starts with what the chip above says. If the model can use tools, Cedric can also look up other lines, listed below as ‘Looked at lines…’.") + " " + whereItGoes + "\n",
                                           attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         for (index, entry) in h.enumerated() {
@@ -865,6 +878,32 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         }
     }
 
+    /// Private info in what is about to go to an online service: Hide and Send (Return), Cancel (Escape), or
+    /// Send Anyway, which takes a click. Stop, a new question or closing the panel ends the sheet as Cancel.
+    private func reviewPrivateInfo(_ r: OnlineReview) async -> OnlineReview.Choice {
+        guard panel.isVisible, panel.attachedSheet == nil, !Task.isCancelled else { return .cancel }
+        let alert = NSAlert()
+        alert.messageText = r.title
+        alert.informativeText = r.message()
+        if r.canHide { alert.addButton(withTitle: String(localized: "Hide and Send")) }
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let send = alert.addButton(withTitle: r.sendTitle)
+        cancel.keyEquivalent = "\u{1b}"
+        send.keyEquivalent = ""
+        let panel = self.panel, sheet = alert.window
+        let response = await withTaskCancellationHandler {
+            await alert.beginSheetModal(for: panel)
+        } onCancel: {
+            DispatchQueue.main.async { MainActor.assumeIsolated { if panel.attachedSheet === sheet { panel.endSheet(sheet, returnCode: .cancel) } } }
+        }
+        switch response {
+        case .alertFirstButtonReturn: return r.canHide ? .hide : .cancel
+        case .alertSecondButtonReturn: return r.canHide ? .cancel : .sendAnyway
+        case .alertThirdButtonReturn: return .sendAnyway
+        default: return .cancel
+        }
+    }
+
     /// Ask Cedric is off: say so in the transcript; nothing was sent.
     private func refuseAskOff() {
         guard let id = docID else { return }
@@ -983,12 +1022,17 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         tab.owl?.chatCue(.asked)
         // The user asked: this request may load the built-in model
         // (BuiltInLoadIntent). Everything it starts inherits that.
-        BuiltInLoad.$intent.withValue(.userAsked) { lifecycle.start { @MainActor [weak self, snap, history] ticket in
+        let online = OnlineAsk { @MainActor [weak self] in await self?.reviewPrivateInfo($0) ?? .cancel }
+        BuiltInLoad.$intent.withValue(.userAsked) { OnlineAsk.$current.withValue(online) { lifecycle.start { @MainActor [weak self, snap, history] ticket in
             guard let self, self.lifecycle.isCurrent(ticket) else { return }
             let made = await OwlAskTurnGate.makeEngine(settings: { AskCedricEngine.settings() },
                                                        make: { await OwlChatStore.shared.engine() })
             guard let engine = made.engine?.fitted(to: snap.text) else {
                 if let s = AskCedricEngine.settings(), await OwlChatEngines.needsModelChoice(settings: s) {
+                    if s.backend == .online {
+                        self.finish(ticket, nil, error: String(localized: "No model is chosen for the online service. Choose one in Cedric › Cedric AI Settings…"))
+                        return
+                    }
                     self.finish(ticket, nil, error: String(localized: "Your server has no model that Cedric picks on his own. Choose one in Cedric › Cedric AI Settings…"))
                     return
                 }
@@ -1139,7 +1183,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 // A cut-off, limit-stopped or server-error stream keeps what arrived, marked by the error (astra F1).
                 self.finish(ticket, nil, error: Self.describe(error), cutOff: AIResultCurrency.keepsPartial(for: error))
             }
-        } }
+        } } }
     }
 
     /// Asked before every POST of an Ask turn (astra-833): Ask Cedric still on, and the saved server still the one it began with.
@@ -1186,6 +1230,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         case LocalAIError.badToolCall: return String(localized: "The model sent a tool call Owlink could not read, so nothing was run.")
         case LocalAIError.endpointNotLocal: return String(localized: "The AI address isn’t on this Mac or the local network.")
         case let stopped as OwlAskStopped: return stopped.reason
+        case let online as OnlineAIError: return online.message
         case LocalAIError.http(404): return String(localized: "The AI server couldn’t find the model it was asked for (404). Check the address and the model in Cedric › Cedric AI Settings…")
         case LocalAIError.redirectRefused(true): return String(localized: "The AI server redirects from https to http, so Owlink didn’t send your text on. Check the server’s address.")
         case LocalAIError.redirectRefused(false): return String(localized: "The AI server redirects to another address, so Owlink didn’t send your text on. Check the server’s address.")
