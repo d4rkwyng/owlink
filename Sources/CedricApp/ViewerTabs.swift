@@ -181,6 +181,9 @@ extension AppDelegate {
             } else {
                 makeOfficeTab(OfficeTabController(fileURL: url, id: st.id)).ensureLoaded()
             }
+        } else if let words = st.media?.transcript {
+            // The recording is gone; what was said in it isn't.
+            openExtractedText(words.text, named: MediaTabController.transcriptName((url.lastPathComponent as NSString).deletingPathExtension), asFileNamed: "transcript.txt")
         } else {
             NSSound.beep()
         }
@@ -190,8 +193,19 @@ extension AppDelegate {
     /// A saved image or Office tab. The selected tab of a window (`place`
     /// nil) loads now; the others when first shown.
     func restoreViewerTab(_ st: SessionTab, into place: (host: NSWindow, index: Int)?) -> NSWindowController? {
-        guard let path = st.path, FileManager.default.fileExists(atPath: path) else { return nil }
+        guard let path = st.path else { return nil }
         let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else {
+            // The recording is gone, and its transcript is in no file: that, as an unsaved tab.
+            guard let words = st.media?.transcript, words.isUnsaved else { return nil }
+            let doc = EditorDocument(untitledName: MediaTabController.transcriptName((url.lastPathComponent as NSString).deletingPathExtension))
+            doc.languageChoice = .forFile(named: "transcript.txt", content: words.text)
+            let tab = makeTab(doc, text: words.text, in: place?.host, newWindow: place == nil, show: false, tabIndex: place?.index)
+            doc.markDirtyFromSession()
+            tab.updateTitle()
+            scheduleSessionSave()
+            return tab
+        }
         if st.image != nil {
             let tab = makeImageTab(ImageTabController(fileURL: url, id: st.id, state: st.image ?? ImageTabState()),
                                    in: place?.host, newWindow: place == nil, show: false, tabIndex: place?.index)

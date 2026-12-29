@@ -72,6 +72,9 @@ final class FileDetailsPanel: NSScrollView {
         apply(palette)
     }
 
+    /// The height that shows every row.
+    var fittingHeight: CGFloat { grid.fittingSize.height + 32 }
+
     func apply(_ palette: EditorPalette) {
         backgroundColor = NSColor(hex: palette.background)
         for i in 0..<grid.numberOfRows {
@@ -87,6 +90,9 @@ final class FileDetailsPanel: NSScrollView {
 final class DetailsBody: NSView {
     let content: NSView
     let panel = FileDetailsPanel()
+    /// A recording's transcript, under the details. Shown at any width, and
+    /// with the details hidden too: it may be the only copy.
+    let transcript = TranscriptPane()
     /// The narrowest tab with room for both: less for a sound, which has no picture.
     private var minimumWidth: CGFloat = 800
     private var observer: NSObjectProtocol?
@@ -99,6 +105,8 @@ final class DetailsBody: NSView {
         panel.isHidden = true
         addSubview(content)
         addSubview(panel)
+        transcript.isHidden = true
+        addSubview(transcript)
         observer = NotificationCenter.default.addObserver(forName: .cedricFileDetailsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.needsLayout = true }
         }
@@ -122,6 +130,11 @@ final class DetailsBody: NSView {
         place()
     }
 
+    func show(_ transcript: Transcript?, palette: EditorPalette) {
+        self.transcript.show(transcript, palette: palette)
+        place()
+    }
+
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         needsLayout = true
@@ -135,8 +148,16 @@ final class DetailsBody: NSView {
     private func place() {
         let shown = hasRows && Settings.shared.showFileDetails && bounds.width >= minimumWidth
         if panel.isHidden == shown { panel.isHidden = !shown }
-        let left = shown ? FileDetailsPanel.width : 0
-        let beside = NSRect(x: 0, y: 0, width: FileDetailsPanel.width, height: bounds.height)
+        let hasTranscript = transcript.transcript != nil
+        if transcript.isHidden == hasTranscript { transcript.isHidden = !hasTranscript }
+        // Text needs more room than the details: up to 420, but the player keeps most of a wide tab.
+        let width = hasTranscript ? min(max(FileDetailsPanel.width, (bounds.width * 0.4).rounded()), 420) : FileDetailsPanel.width
+        let left = shown || hasTranscript ? width : 0
+        // As tall as they are, up to half the tab; the transcript has the rest.
+        let above = !shown ? 0 : hasTranscript ? min(panel.fittingHeight, (bounds.height / 2).rounded()) : bounds.height
+        let beside = NSRect(x: 0, y: bounds.height - above, width: width, height: above)
+        let under = NSRect(x: 0, y: 0, width: width, height: bounds.height - above)
+        if hasTranscript, transcript.frame != under { transcript.frame = under }
         let rest = NSRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
         if panel.frame != beside { panel.frame = beside }
         if content.frame != rest { content.frame = rest }

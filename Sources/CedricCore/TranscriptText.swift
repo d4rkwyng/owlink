@@ -21,21 +21,52 @@ public enum TranscriptText {
 
     /// The segments in order, a blank line between paragraphs and one line
     /// break at the end; "" when nothing was said.
-    public static func join(_ segments: [Segment]) -> String {
-        var paragraphs: [String] = []
-        var current = ""
-        var end: Double?
+    public static func join(_ segments: [Segment]) -> String { Transcript(segments).text }
+}
+
+/// What was said in a recording, as paragraphs with when each one starts.
+public struct Transcript: Codable, Equatable, Sendable {
+    public struct Line: Codable, Equatable, Sendable {
+        /// Seconds from the start of the recording; nil when it isn't known.
+        public var start: Double?
+        public var text: String
+
+        public init(start: Double?, text: String) {
+            self.start = start.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            self.text = text
+        }
+    }
+
+    public var lines: [Line]
+    /// Not in a file yet, so this is the only copy.
+    public var isUnsaved: Bool
+
+    public init(lines: [Line], isUnsaved: Bool = true) {
+        self.lines = lines
+        self.isUnsaved = isUnsaved
+    }
+
+    public init(_ segments: [TranscriptText.Segment]) {
+        var lines: [Line] = []
+        var current = "", start: Double?, end: Double?
+        func finish() {
+            let text = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { lines.append(Line(start: start, text: text)) }
+            current = ""
+        }
         for s in segments where !s.text.isEmpty {
-            if let e = end, s.start - e >= paragraphGap {
-                paragraphs.append(current)
-                current = ""
-            }
+            if let e = end, s.start - e >= TranscriptText.paragraphGap { finish() }
+            if current.isEmpty { start = s.start }
             current += s.text
             // A time that isn't known never breaks a paragraph.
             end = s.end.isFinite ? s.end : nil
         }
-        paragraphs.append(current)
-        let text = paragraphs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        return text.isEmpty ? "" : text + "\n"
+        finish()
+        self.init(lines: lines)
     }
+
+    public var isEmpty: Bool { lines.isEmpty }
+
+    /// For a file: a blank line between paragraphs, no times.
+    public var text: String { lines.isEmpty ? "" : lines.map(\.text).joined(separator: "\n\n") + "\n" }
 }

@@ -127,15 +127,21 @@ public enum MediaFormat: String, CaseIterable, Sendable {
 public struct MediaTabState: Codable, Equatable, Sendable {
     /// Seconds from the start; nil at the start.
     public var time: Double?
+    /// What was transcribed from it, shown beside the player.
+    public var transcript: Transcript?
 
-    public init(time: Double? = nil) {
+    public init(time: Double? = nil, transcript: Transcript? = nil) {
         self.time = time.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.transcript = transcript
     }
 
-    private enum CodingKeys: String, CodingKey { case time }
+    private enum CodingKeys: String, CodingKey { case time, transcript }
 
     public init(from decoder: Decoder) throws {
-        self.init(time: try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Double.self, forKey: .time))
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Each on its own: a damaged time doesn't cost the transcript.
+        self.init(time: (try? c.decodeIfPresent(Double.self, forKey: .time)) ?? nil,
+                  transcript: (try? c.decodeIfPresent(Transcript.self, forKey: .transcript)) ?? nil)
     }
 }
 

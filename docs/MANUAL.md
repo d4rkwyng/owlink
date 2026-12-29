@@ -1342,8 +1342,11 @@ QuickTime Player stay the defaults) and never writes to the file. On
 iPhone and iPad they play in Quick Look.
 
 **Transcribe to Text** (the button under the player, or the File menu)
-turns the speech into text in a new untitled tab, with a blank line where
-the speaker paused. It uses macOS's own speech recognition on your Mac,
+turns the speech into text at the left of the player, under the file's
+details, in paragraphs where the speaker paused. Click a paragraph's time
+to go to that place. **Save…** (or ⌘S) writes it to a text file, and
+**File › Open Transcript in New Tab** opens it to edit. Quitting keeps an
+unsaved transcript, and closing the tab asks first. It uses macOS's own speech recognition on your Mac,
 in the first of your preferred languages it knows; the recording is never
 sent anywhere, and Cedric doesn't have to be on. If the language's speech
 model isn't on the Mac yet, Owlink asks before macOS downloads it from

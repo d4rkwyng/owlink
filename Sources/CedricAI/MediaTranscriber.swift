@@ -70,7 +70,7 @@ public enum MediaTranscriber {
     /// doesn't say. `progress` is from 0 to 1. Cancelling the task stops it
     /// and throws CancellationError. Only reads the file.
     public static func transcribe(_ url: URL, mimeType: String? = nil, locale: Locale,
-                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> String {
+                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Transcript {
         guard #available(macOS 26.0, iOS 26.0, *), let engine = await Engine.make(for: locale) else { throw TranscriptionError.unavailable }
         try await reserve(engine.locale)
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module]) else {
@@ -93,7 +93,7 @@ public enum MediaTranscriber {
                 try Task.checkCancellation()
                 throw error
             }
-            return TranscriptText.join(try await segments)
+            return Transcript(try await segments)
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }
         }
@@ -227,7 +227,7 @@ public enum MediaTranscriber {
     public static func availability(languages: [String] = Locale.preferredLanguages) async -> TranscriptionAvailability { .osTooOld }
     public static func download(_ locale: Locale) async throws { throw TranscriptionError.unavailable }
     public static func transcribe(_ url: URL, mimeType: String? = nil, locale: Locale,
-                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> String {
+                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Transcript {
         throw TranscriptionError.unavailable
     }
 }

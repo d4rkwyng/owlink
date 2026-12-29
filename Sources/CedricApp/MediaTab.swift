@@ -96,8 +96,9 @@ private final class KeyWatch: NSObject {
 /// first shown.
 ///
 /// Transcribe (the button under the player, or File › Transcribe to Text)
-/// turns the speech in it into text in a new untitled tab, on this Mac
-/// (MediaTranscriber). The player stays usable meanwhile.
+/// turns the speech in it into text on this Mac (MediaTranscriber), at the
+/// left of the player, which stays usable meanwhile. The transcript is in
+/// the session until it is saved, and closing the tab asks first.
 @MainActor
 final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, ViewerTab {
     let id: UUID
@@ -123,10 +124,15 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     let transcribeButton = NSButton(title: String(localized: "Transcribe"), target: nil, action: nil)
     let transcribeNote = NSTextField(labelWithString: "")
     private(set) var transcription: Task<Void, Never>?
+    /// What was said, once transcribed.
+    private(set) var transcript: Transcript?
+    /// Checks: the answer to "save the transcript?", and where to save it, without showing a panel.
+    static var answerForChecks: NSApplication.ModalResponse?
+    static var saveURLForChecks: URL?
     /// Why the last transcription gave no text (checks).
     private(set) var transcriptionProblem: String?
     /// Checks: instead of MediaTranscriber.
-    static var transcriberForChecks: (@Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> String)?
+    static var transcriberForChecks: (@Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> Transcript)?
 
     var onClose: ((MediaTabController) -> Void)?
 
@@ -134,6 +140,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         self.id = id
         self.fileURL = fileURL
         self.state = state
+        transcript = state.transcript
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         window.tabbingMode = .preferred
@@ -163,6 +170,11 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         stack.spacing = 0
         stack.alignment = .width
         details.setContentHuggingPriority(.init(1), for: .vertical)
+        details.transcript.onTime = { [weak self] seconds in
+            if let player = self?.player { AVKitRuntime.seek(player, to: seconds) }
+        }
+        details.transcript.saveButton.target = self
+        details.transcript.saveButton.action = #selector(saveDocumentAs(_:))
         window.contentView = stack
         window.title = fileURL.lastPathComponent
         window.representedURL = fileURL
@@ -184,6 +196,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         body.wantsLayer = true
         body.layer?.backgroundColor = NSColor(hex: palette.gutterBackground).cgColor
         details.panel.apply(palette)
+        details.transcript.apply(palette)
     }
 
     // MARK: Loading
@@ -191,6 +204,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     func ensureLoaded() {
         guard !isLoaded else { return }
         isLoaded = true
+        showTranscript()
         load(at: state.time)
     }
 
@@ -349,7 +363,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     }
 
     var sessionTab: SessionTab {
-        SessionTab(id: id, path: fileURL.path, untitledName: nil, media: player == nil ? state : MediaTabState(time: time))
+        SessionTab(id: id, path: fileURL.path, untitledName: nil, media: MediaTabState(time: player == nil ? state.time : time, transcript: transcript))
     }
 
     // MARK: Transcribing
@@ -357,12 +371,25 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     static var canTranscribe: Bool { MediaTranscriber.isSupportedOS || transcriberForChecks != nil }
 
     @objc private func transcribeButtonPressed(_ sender: Any?) {
-        if let transcription { transcription.cancel() } else { openAsText(sender) }
+        if let transcription { transcription.cancel(); return }
+        guard mayLoseTranscript(String(localized: "Transcribing again replaces it."), without: String(localized: "Replace")) else { return }
+        startTranscribing()
     }
 
-    /// File › Transcribe to Text (Open as Text's place in the menu): the
-    /// words in a new untitled tab, unsaved and kept with the session.
+    /// File › Transcribe to Text (Open as Text's place in the menu). Once
+    /// there is a transcript: that, in a new untitled tab, to edit.
     @objc func openAsText(_ sender: Any?) {
+        guard let transcript else { startTranscribing(); return }
+        let base = (fileURL.lastPathComponent as NSString).deletingPathExtension
+        (NSApp.delegate as? AppDelegate)?.openExtractedText(transcript.text, named: Self.transcriptName(base), asFileNamed: "transcript.txt")
+        // That tab holds the text now, and keeps it as any unsaved text.
+        self.transcript?.isUnsaved = false
+        transcriptChanged()
+    }
+
+    static func transcriptName(_ base: String) -> String { String(localized: "\(base) (transcript)") }
+
+    private func startTranscribing() {
         guard Self.canTranscribe, isReady, transcription == nil else { NSSound.beep(); return }
         transcriptionProblem = nil
         transcribeButton.title = String(localized: "Cancel")
@@ -371,13 +398,13 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         let named = MediaFormat.forExtension(url.lastPathComponent)
         let mimeType = format == named ? nil : format?.mimeType
         transcription = Task { [weak self] in
-            let result: Result<String, any Error>
+            let result: Result<Transcript, any Error>
             do { result = .success(try await Self.transcribe(url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
             self?.finishTranscription(result, url: url)
         }
     }
 
-    private static func transcribe(_ url: URL, mimeType: String?, tab: MediaTabController?) async throws -> String {
+    private static func transcribe(_ url: URL, mimeType: String?, tab: MediaTabController?) async throws -> Transcript {
         let progress: @Sendable (Double) -> Void = { [weak tab] done in
             DispatchQueue.main.async { MainActor.assumeIsolated { tab?.showProgress(done) } }
         }
@@ -417,16 +444,17 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         return await a.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
-    private func finishTranscription(_ result: Result<String, any Error>, url: URL) {
+    private func finishTranscription(_ result: Result<Transcript, any Error>, url: URL) {
         transcription = nil
-        transcribeButton.title = String(localized: "Transcribe")
+        showTranscribeTitle()
         transcribeNote.stringValue = ""
         let name = url.lastPathComponent
         let problem: String
         switch result {
-        case .success(let text) where !text.isEmpty:
-            let base = (name as NSString).deletingPathExtension
-            (NSApp.delegate as? AppDelegate)?.openExtractedText(text, named: String(localized: "\(base) (transcript)"), asFileNamed: "transcript.txt")
+        case .success(let words) where !words.isEmpty:
+            transcript = words
+            showTranscript()
+            transcriptChanged()
             return
         case .success: problem = String(localized: "No speech was found in “\(name)”.")
         case .failure(is CancellationError): return
@@ -439,6 +467,78 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         let a = NSAlert()
         a.messageText = problem
         if let window, window.isVisible { a.beginSheetModal(for: window) }
+    }
+
+    // MARK: The transcript
+
+    private func showTranscribeTitle() {
+        transcribeButton.title = transcript == nil ? String(localized: "Transcribe") : String(localized: "Transcribe Again")
+    }
+
+    private func showTranscript() {
+        details.show(transcript, palette: palette)
+        window?.isDocumentEdited = transcript?.isUnsaved == true
+        if transcription == nil { showTranscribeTitle() }
+    }
+
+    private func transcriptChanged() {
+        window?.isDocumentEdited = transcript?.isUnsaved == true
+        (NSApp.delegate as? AppDelegate)?.scheduleSessionSave()
+    }
+
+    /// The transcript as a text file, beside the recording unless another
+    /// place is picked. False when it wasn't saved.
+    @discardableResult
+    private func saveTranscript() -> Bool {
+        guard let transcript else { NSSound.beep(); return false }
+        let url: URL
+        if DevEnvironment.checksEnabled, let known = Self.saveURLForChecks {
+            url = known
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = Self.transcriptName((fileURL.lastPathComponent as NSString).deletingPathExtension) + ".txt"
+            panel.directoryURL = fileURL.deletingLastPathComponent()
+            panel.isExtensionHidden = false
+            guard panel.runModal() == .OK, let picked = panel.url else { return false }
+            url = picked
+        }
+        do {
+            // Never over the recording itself.
+            guard url.standardizedFileURL != fileURL.standardizedFileURL else { throw CocoaError(.fileWriteFileExists) }
+            try DocumentWrite.write(Data(transcript.text.utf8), to: url)
+        } catch {
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = String(localized: "The transcript couldn’t be saved.")
+            a.informativeText = error.localizedDescription
+            if !DevEnvironment.checksEnabled { a.runModal() }
+            return false
+        }
+        self.transcript?.isUnsaved = false
+        transcriptChanged()
+        return true
+    }
+
+    /// Asks before an unsaved transcript goes. True when it may.
+    private func mayLoseTranscript(_ why: String, without: String) -> Bool {
+        guard transcript?.isUnsaved == true else { return true }
+        let a = NSAlert()
+        a.messageText = String(localized: "Save the transcript of “\(fileURL.lastPathComponent)”?")
+        a.informativeText = why
+        a.addButton(withTitle: String(localized: "Save…"))
+        a.addButton(withTitle: String(localized: "Cancel"))
+        a.addButton(withTitle: without)
+        window?.makeKeyAndOrderFront(nil)
+        let known = DevEnvironment.checksEnabled ? Self.answerForChecks : nil
+        switch known ?? a.runModal() {
+        case .alertFirstButtonReturn: return saveTranscript()
+        case .alertThirdButtonReturn:
+            // Still on the closed list, but it no longer counts as unsaved.
+            transcript?.isUnsaved = false
+            transcriptChanged()
+            return true
+        default: return false
+        }
     }
 
     // MARK: Window
@@ -454,7 +554,9 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender) ?? true
+        // Quitting keeps the transcript in the session, so only a tab's own close asks.
+        (NSApp.delegate as? AppDelegate)?.shouldCloseDocumentWindow(sender)
+            ?? mayLoseTranscript(String(localized: "It isn’t in a file yet."), without: String(localized: "Don’t Save"))
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -494,8 +596,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     @objc func pickLineEndingMenu(_ sender: Any?) {}
     @objc func togglePreview(_ sender: Any?) {}
     @objc func showReplace(_ sender: Any?) {}
-    @objc func saveDocument(_ sender: Any?) {}
-    @objc func saveDocumentAs(_ sender: Any?) {}
+    @objc func saveDocument(_ sender: Any?) { saveTranscript() }
+    @objc func saveDocumentAs(_ sender: Any?) { saveTranscript() }
     @objc func findInFilesMenu(_ sender: Any?) {}
     @objc func zoomIn(_ sender: Any?) {}
     @objc func zoomOut(_ sender: Any?) {}
@@ -503,11 +605,14 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = item.action else { return false }
+        if action == #selector(saveDocument(_:)) { return transcript?.isUnsaved == true }
+        if action == #selector(saveDocumentAs(_:)) { return transcript != nil }
         if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
         switch action {
         case #selector(toggleFileDetails(_:)): return details.validate(item)
         case #selector(openAsText(_:)):
-            item.title = String(localized: "Transcribe to Text")
+            item.title = transcript == nil ? String(localized: "Transcribe to Text") : String(localized: "Open Transcript in New Tab")
+            if transcript != nil { return true }
             return Self.canTranscribe && isReady && transcription == nil
         case #selector(openInDefaultApp(_:)):
             item.title = AppDelegate.openInTitle(fileURL)

@@ -122,7 +122,7 @@ extension DevChecks {
                 MediaTabController.transcriberForChecks = { _, progress in
                     progress(0.5)
                     try await Task.sleep(for: .seconds(20))
-                    return "never"
+                    return Transcript(lines: [.init(start: 0, text: "never")])
                 }
                 let item = menuItem(action: #selector(MediaTabController.openAsText(_:)))
                 expect(item.map(enabled) == true && item?.title == "Transcribe to Text", "File › Transcribe to Text", item?.title ?? "-")
@@ -136,22 +136,61 @@ extension DevChecks {
             },
             until("Cancel stops it") { sound?.transcription == nil && sound?.transcribeButton.title == "Transcribe" },
             sync {
-                expect(!app.tabs.contains { $0.text == "never" } && sound?.transcriptionProblem == nil, "a cancelled run opens nothing and says nothing")
-                MediaTabController.transcriberForChecks = { _, _ in "To be, or not to be.\n" }
+                expect(sound?.transcript == nil && sound?.transcriptionProblem == nil, "a cancelled run shows nothing and says nothing")
+                MediaTabController.transcriberForChecks = { _, _ in
+                    Transcript(lines: [.init(start: 0, text: "To be, or not to be."), .init(start: 2, text: "That is the question.")])
+                }
                 pressTranscribe()
             },
-            until("the transcript opens in a new tab") { app.tabs.contains { $0.text == "To be, or not to be.\n" } },
+            until("the transcript is beside the player") { sound?.details.transcript.isHidden == false },
+            snapshot("media-transcript.png"),
             sync {
-                let t = app.tabs.first { $0.text == "To be, or not to be.\n" }
+                let d = sound!.details, pane = d.transcript
+                expect(pane.textView.string == "0:00\nTo be, or not to be.\n0:02\nThat is the question.\n", "each paragraph under its time", pane.textView.string)
+                expect(d.panel.frame.minY == pane.frame.maxY && d.content.frame.minX == pane.frame.maxX && pane.frame.height >= d.bounds.height / 2,
+                       "under the details, at the player's left", "\(d.panel.frame) \(pane.frame) \(d.content.frame)")
+                Settings.shared.showFileDetails = false
+                d.layoutSubtreeIfNeeded()
+                expect(!pane.isHidden && pane.frame.height == d.bounds.height, "it stays when the details are hidden")
+                Settings.shared.showFileDetails = true
+                _ = pane.textView(pane.textView, clickedOnLink: NSNumber(value: 2), at: 21)
+            },
+            until("a time goes to that place in the sound") { abs((sound?.time ?? 0) - 2) < 0.3 },
+            sync {
+                expect(app.store.load() != nil || app.saveSession() == nil, "the session is written")
+                app.saveSession()
+                let kept = app.store.load()?.allTabs.first { $0.id == sound?.id }?.media?.transcript
+                expect(kept?.isUnsaved == true && kept?.text == "To be, or not to be.\n\nThat is the question.\n", "the session holds the unsaved transcript")
+                MediaTabController.answerForChecks = .alertSecondButtonReturn
+                sound?.window?.performClose(nil)
+                expect(app.mediaTabs.contains { $0 === sound } && sound?.transcript?.isUnsaved == true, "Cancel keeps the tab open")
+                pressTranscribe()
+                expect(sound?.transcription == nil, "Transcribe Again asks too")
+                MediaTabController.answerForChecks = .alertFirstButtonReturn
+                MediaTabController.saveURLForChecks = wav
+                sound?.window?.performClose(nil)
+                expect(app.mediaTabs.contains { $0 === sound } && sound?.transcript?.isUnsaved == true, "a save that fails keeps the tab open and the recording as it was")
+                let out = wav.deletingLastPathComponent().appendingPathComponent("said.txt")
+                MediaTabController.saveURLForChecks = out
+                sound?.saveDocument(nil)
+                expect((try? String(contentsOf: out, encoding: .utf8)) == "To be, or not to be.\n\nThat is the question.\n" && sound?.transcript?.isUnsaved == false,
+                       "File › Save writes it")
+                MediaTabController.answerForChecks = nil
+                MediaTabController.saveURLForChecks = nil
+                let item = menuItem(action: #selector(MediaTabController.openAsText(_:)))
+                expect(item.map(enabled) == true && item?.title == "Open Transcript in New Tab", "File › Open Transcript in New Tab", item?.title ?? "-")
+                sound?.openAsText(nil)
+                let t = app.tabs.first { $0.text == "To be, or not to be.\n\nThat is the question.\n" }
                 expect(t?.doc.fileURL == nil && t?.doc.isDirty == true && t?.doc.displayName == "silence (transcript)", "untitled and unsaved, named after the file",
                        t?.doc.displayName ?? "-")
-                MediaTabController.transcriberForChecks = { _, _ in "" }
+                MediaTabController.transcriberForChecks = { _, _ in Transcript(lines: []) }
                 sound?.window?.makeKeyAndOrderFront(nil)
                 pressTranscribe()
             },
             until("no speech says so") { sound?.transcriptionProblem == "No speech was found in “silence.wav”." },
             sync {
                 if let s = sound?.window?.attachedSheet { sound?.window?.endSheet(s) }
+                expect(sound?.transcript?.lines.count == 2, "and the last transcript stays")
                 MediaTabController.transcriberForChecks = nil
             },
             sync { app.open(song) },
@@ -185,12 +224,11 @@ extension DevChecks {
         guard let first = files.first else { expect(false, "CEDRIC_CHECK_MEDIA names a file"); finish(); return }
         let originals = files.map { ($0, try? Data(contentsOf: $0)) }
         var tab: MediaTabController?
-        var before = Set<ObjectIdentifier>()
-        func transcripts() -> [EditorWindowController] { app.tabs.filter { !before.contains(ObjectIdentifier($0)) } }
+        func transcripts() -> [Transcript] { tab?.transcript.map { [$0] } ?? [] }
         func start(_ u: URL) -> [Step] {
             [sync { app.open(u); tab = app.mediaTabs.last },
              until("\(u.lastPathComponent) is ready") { tab?.isReady == true && tab?.fileURL.lastPathComponent == u.lastPathComponent },
-             sync { before = Set(app.tabs.map { ObjectIdentifier($0) }); press(tab!.transcribeButton) }]
+             sync { press(tab!.transcribeButton) }]
         }
         var steps: [Step] = [sync { expect(MediaTabController.transcriberForChecks == nil, "no stand-in transcriber") }]
         if DevHooks.env["CEDRIC_CHECK_ASK"] == "1" {
@@ -221,8 +259,8 @@ extension DevChecks {
                         }
                         let t = transcripts().first
                         print(String(format: "check: transcript of %@ in %.1f s: ", u.lastPathComponent, Date().timeIntervalSince(began)) + (t?.text ?? tab?.transcriptionProblem ?? "-").replacingOccurrences(of: "\n", with: " / "))
-                        expect(t?.text.lowercased().contains("text editor") == true, "\(u.lastPathComponent): the spoken words are in a new tab")
-                        expect(t?.doc.fileURL == nil && t?.doc.isDirty == true, "\(u.lastPathComponent): untitled and unsaved")
+                        expect(t?.text.lowercased().contains("text editor") == true, "\(u.lastPathComponent): the spoken words are beside the player")
+                        expect(t?.isUnsaved == true, "\(u.lastPathComponent): not saved yet")
                     },
                 ]
             }

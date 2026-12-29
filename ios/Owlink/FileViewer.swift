@@ -825,7 +825,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 guard let viewer, viewer.isExtracting, viewer.recognition.isRunning else { return }
                 viewer.showStrip(String(localized: "Transcribing on this device, \(Int(done * 100))%"))
             }
-        }
+        }.text
     }
 
     /// The model is the only thing that ever comes over the network; ask first.

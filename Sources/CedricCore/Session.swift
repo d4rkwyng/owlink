@@ -116,6 +116,10 @@ public struct SessionTab: Codable, Equatable, Sendable {
     /// A read-only viewer tab (PDF, image, Office, certificate, zip, audio or video, 3D model): no text, no buffer.
     public var isViewer: Bool { pdf != nil || image != nil || office != nil || certificate != nil || archive != nil || media != nil || model != nil }
 
+    /// It holds text that is nowhere else: unsaved edits in a buffer, or a
+    /// transcript not saved to a file.
+    public var holdsUnsavedText: Bool { hasBuffer || media?.transcript?.isUnsaved == true }
+
     /// A tab saved as text by a version that had no viewer for its file: the
     /// same tab as that viewer's; nil when it stays text. Only a clean tab
     /// whose file reads as binary (`looksBinary`): text that a viewer also
@@ -424,8 +428,8 @@ public enum SessionReopenPolicy {
         var park: [SessionTab] = []
         for w in windows {
             let selectedID = w.tabs.indices.contains(w.selectedTab) ? w.tabs[w.selectedTab].id : nil
-            let unsaved = w.tabs.filter(\.hasBuffer)
-            park += w.tabs.filter { !$0.hasBuffer }
+            let unsaved = w.tabs.filter(\.holdsUnsavedText)
+            park += w.tabs.filter { !$0.holdsUnsavedText }
             guard !unsaved.isEmpty else { continue }
             var nw = w
             nw.tabs = unsaved
@@ -461,7 +465,7 @@ public enum SessionBufferPolicy {
 public enum SessionRestoreList {
     public static func openTabs(_ tabs: [SessionTab], fileExists: (String) -> Bool) -> [SessionTab] {
         tabs.filter { tab in
-            guard let path = tab.path, !tab.hasBuffer else { return true }
+            guard let path = tab.path, !tab.holdsUnsavedText else { return true }
             return fileExists(path)
         }
     }
@@ -1502,7 +1506,7 @@ public enum ClosedTabs {
         var dropped: [SessionTab] = fresh.dropped
         // The tab being closed is never dropped (its text would go with
         // it, the moment it was kept).
-        while out.count > max(1, limit), let i = out.firstIndex(where: { !$0.hasBuffer && $0.id != tab.id }) {
+        while out.count > max(1, limit), let i = out.firstIndex(where: { !$0.holdsUnsavedText && $0.id != tab.id }) {
             dropped.append(out.remove(at: i))
         }
         // Unsaved text is kept, but not without end: past `unsavedLimit`
@@ -1510,9 +1514,9 @@ public enum ClosedTabs {
         // ordinary entries count: one in `keeping` is never dropped, so
         // counting it would only make room for fewer of the others (and,
         // with `unsavedLimit` of them, none: not even this one).
-        var unsaved = out.filter { $0.hasBuffer && !keeping.contains($0.id) }.count
+        var unsaved = out.filter { $0.holdsUnsavedText && !keeping.contains($0.id) }.count
         while unsaved > max(1, unsavedLimit),
-              let i = out.firstIndex(where: { $0.hasBuffer && !keeping.contains($0.id) && $0.id != tab.id }) {
+              let i = out.firstIndex(where: { $0.holdsUnsavedText && !keeping.contains($0.id) && $0.id != tab.id }) {
             dropped.append(out.remove(at: i))
             unsaved -= 1
         }
