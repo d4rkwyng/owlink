@@ -870,32 +870,48 @@ public enum OwlChatRunner {
         // was sent in full (a clipped selection gets no card).
         let inlineRange = req.inlineRewriteRange
         // Not a draft in the model's own notes ("<think>"), which the answer leaves out (astra-523).
-        if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
-           req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
-           // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
-           // no card (Apply would delete the rest).
-           // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
-           // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
-           // stands for part of the selection only, and the user asked about all of it.
-           inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
-           case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
-           // Only the line numbers the app showed go, never numbers that are the text (astra-524).
-           case let block = OwlTools.stripShownLineNumbers(
-               fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
-               original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
-           exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
-               ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = exact != nil
-               ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
-               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
-                                       reason: "", in: req.snapshot),
-           // A block over a token the server saw as [secret-1] would write the placeholder into the file.
-           !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {
+        func blockProposal(_ answer: String) -> OwlEditProposal? {
+            guard req.inlineSelection == nil || inlineRange != nil,
+                req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
+                // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
+                // no card (Apply would delete the rest).
+                // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
+                // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
+                // stands for part of the selection only, and the user asked about all of it.
+                inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
+                case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
+                // Only the line numbers the app showed go, never numbers that are the text (astra-524).
+                case let block = OwlTools.stripShownLineNumbers(
+                    fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
+                    original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
+                exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
+                    ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+                var p = exact != nil
+                    ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
+                    : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
+                                            reason: "", in: req.snapshot),
+                // A block over a token the server saw as [secret-1] would write the placeholder into the file.
+                !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) else { return nil }
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
-            proposals = [p]
-            onEvent(.proposal(p))
+            return p
         }
+        if proposals.isEmpty, let p = blockProposal(answer) { proposals = [p] }
+        // cedric-use-11: a small model rarely copies the selection exactly enough for propose_edit, and then says its
+        // rewrite in words. The app knows the selection: asked once more for the new text alone, that is the edit.
+        if proposals.isEmpty, inlineRange != nil, req.action == .rewrite {
+            let said = stripThinking(answer.isEmpty ? streamed.value : answer)
+            onEvent(.phase(.thinking))
+            let again = messages + (said.isEmpty ? [] : [.assistant(said)]) + [.user(OwlPrompts.rewriteTextOnly)]
+            var text: String?
+            do { text = try await retryTurn(req, engine: engine, messages: again) } catch {
+                // Stopped: so is this. Anything else (a selection that fills the window) leaves the answer as it is.
+                try Task.checkCancellation()
+                if case LocalAIError.cancelled = error { throw error }
+            }
+            if let text, let p = blockProposal(text) { proposals = [p] }
+        }
+        if toolbox.proposals.isEmpty, let p = proposals.first { onEvent(.proposal(p)) }
         // No final answer (the last round ended in a tool call, or only
         // "<think>" came): the text that streamed is the answer, and goes
         // through the same guard, so what is stored matches what was shown.

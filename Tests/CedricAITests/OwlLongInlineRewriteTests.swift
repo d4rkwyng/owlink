@@ -96,6 +96,60 @@ import CedricCore
         #expect(outcome.answer.hasSuffix(OwlChatOutcome.noEditNote))
     }
 
+    /// Says its rewrite in words, then answers the next request with `block` (nil: an error).
+    private final class Asked: OwlChatEngine, @unchecked Sendable {
+        var title: String { "asked" }; var scoreKey: String { "asked" }; var contextBudget: Int { 5_000 }
+        var usesServer: Bool { false }
+        let said: String, block: Result<String, Error>
+        private let lock = NSLock()
+        private var log: [(last: String, tools: Int)] = []
+        var turns: [(last: String, tools: Int)] { lock.withLock { log } }
+        init(_ said: String, _ block: Result<String, Error>) { self.said = said; self.block = block }
+        func turn(_ m: [OwlChatMessage], tools: [OwlToolSpec], toolbox: OwlToolbox?, maxTokens: Int,
+                  onText: @escaping @Sendable (String) -> Void) async throws -> OwlTurn {
+            var last = ""
+            if case .user(let t)? = m.last { last = t }
+            let n = lock.withLock { log.append((last, tools.count)); return log.count }
+            guard n > 1 else { onText(said); return .answer(said) }
+            return .answer(try block.get())
+        }
+    }
+
+    /// cedric-use-11: a rewrite said in words had no Apply. The model is asked once more for the new text alone, which
+    /// replaces exactly the selection, also when the same text is in the document twice.
+    @Test func aRewriteInWordsIsAskedForOnceMore() async throws {
+        let text = "Pay it soon.\n\nPay it soon.\nBye\n", second = NSRange(location: 14, length: 12)
+        let s = OwlDocumentSnapshot(text: text, generation: 1, selection: second)
+        let context = try #require(OwlChatContext.build(s, scope: .selection, budget: 5_000))
+        func run(_ e: Asked, _ action: OwlQuickAction = .rewrite, note: String? = nil) async throws -> OwlChatOutcome {
+            let r = OwlChatRequest(question: "Rewrite Selection", action: action, context: context, snapshot: s, useTools: true, prose: true,
+                                   inlineSelection: "Pay it soon.", inlineSelectionNote: note)
+            return try await OwlChatRunner.run(r, engine: e) { _ in }
+        }
+        let said = "I propose: Pay now."
+        let good = Asked(said, .success("```\nPay now.\n```"))
+        let o = try await run(good)
+        let p = try #require(o.proposal)
+        #expect(p.range == second && p.replacement == "Pay now." && o.proposals.count == 1)
+        #expect(p.state(text: text as NSString, generation: 1) == .ready(second))
+        #expect(o.answer.contains("Pay now.") && !o.answer.contains(OwlChatOutcome.noEditNote) && !o.answer.contains("```"), "the first answer stays: \(o.answer)")
+        #expect(good.turns.count == 2 && good.turns[1].tools == 0 && good.turns[1].last.contains("only the new text"))
+
+        // Nothing to change, the same text, or no second answer: it says there is no edit, as before.
+        for r in [Result<String, Error>.success("No change."), .success("```\nPay it soon.\n```"), .failure(LocalAIError.serverError("busy")), .failure(LocalAIError.badResponse)] {
+            let e = Asked(said, r), o = try await run(e)
+            #expect(o.proposal == nil && o.answer.hasSuffix(OwlChatOutcome.noEditNote) && e.turns.count == 2, "\(r)")
+        }
+        // Stopped meanwhile: the question stops.
+        await #expect(throws: (any Error).self) { try await run(Asked(said, .failure(LocalAIError.cancelled))) }
+        // Not for an explanation, a selection sent in part, or a block that came at once.
+        for (e, action, note) in [(Asked(said, .success("```\nx\n```")), OwlQuickAction.explain, nil), (Asked(said, .success("```\nx\n```")), .rewrite, "part"),
+                                  (Asked("```\nPay now.\n```", .success("```\nx\n```")), .rewrite, nil)] as [(Asked, OwlQuickAction, String?)] {
+            _ = try await run(e, action, note: note)
+            #expect(e.turns.count == 1, "\(action) \(note ?? "")")
+        }
+    }
+
     @Test func aRewriteWithoutAnEditSaysSo() async throws {
         for said in ["It already reads well.", "", "<think>hm</think>"] {
             let (outcome, _) = try await rewrite("the words that were selected", saying: said)

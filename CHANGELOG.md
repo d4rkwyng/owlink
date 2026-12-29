@@ -25,6 +25,7 @@ Merged since the last release; ships in the next update.
 - **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.
 - **Replace All:** Much faster with many matches: 100,000 in a 20 MB file now take about 0.1 seconds instead of 1.7.
 - **Deleted files:** A tab whose file was deleted no longer looks for it every 2 seconds for as long as it is open. After a minute it looks every 15 seconds, and it still checks when you come back to its window.
+- **Rewrite Selection:** With the built-in models, Cedric often described his rewrite without an Apply button. He now gives the new text for exactly the part you selected.
 - **Cedric's suggested edits:** While a suggestion is open, pausing after typing in a large file no longer makes the app hesitate.
 - **Very long lines (iPhone and iPad):** With Wrap Lines off, typing in a file with a line over 20,000 characters no longer freezes the app for seconds. Lines in such a file wrap, and Owlink says so; your setting stays as it is.
 - **Ask Cedric on iPhone and iPad:** While he reads a long file, he says which lines he is on, as on the Mac.

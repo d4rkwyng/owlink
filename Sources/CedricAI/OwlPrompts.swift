@@ -219,6 +219,10 @@ public enum OwlPrompts {
         }
     }
 
+    /// After a Rewrite Selection that proposed no edit: the new text, to put in the selection's place.
+    static let rewriteTextOnly = "Now give only the new text that replaces the whole SELECTED TEXT, in one ``` block, with the same language, "
+        + "indentation and line structure. No explanation. If you would change nothing, answer: No change."
+
     /// The script check's opening words (the test engine looks for them).
     public static let scriptCheckTask = "Check this script for risks"
 
