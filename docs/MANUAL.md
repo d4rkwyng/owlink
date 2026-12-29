@@ -1355,6 +1355,18 @@ is in the viewer's ••• menu: the text is beside the recording on iPad and
 on its own screen on iPhone, with Save…, and Done asks before an unsaved
 one goes.
 
+**Speaker Names** (above the transcript) labels each line with who says
+it: Speaker 1, Speaker 2 and so on. Click a name (tap it on iPhone and
+iPad) to change it everywhere in the transcript. The names are also in the
+saved text. The first time, Owlink asks before it downloads a 22 MB model
+from huggingface.co and checks it. Voices are then told apart on your
+device, the recording isn't sent anywhere, and later transcripts get
+their labels by themselves. Owlink doesn't know who anyone is and doesn't
+remember voices from one recording to the next. It can be wrong: similar
+voices may be taken for one person, or one person for two. Very short
+answers, and people talking over each other, are the hardest, so a line
+that is too short to be sure of has no name.
+
 ### File details
 
 **Audio, video, images and 3D models show their details at the left.**
@@ -2137,3 +2149,12 @@ clearly. The default, Qwen3 4B Instruct (2507, the Q4_K_M GGUF quantized
 by Unsloth), is Apache-2.0, as are Qwen2.5-Coder 1.5B and 7B and Qwen3
 4B. Qwen2.5-Coder 3B, the default before, stays an optional download
 labeled "Non-commercial license" (Qwen Research License).
+
+Speaker Names uses pyannote's speaker-diarization-community-1 models by
+pyannote and the [WeSpeaker](https://github.com/wenet-e2e/wespeaker)
+project, with speaker statistics (PLDA) from BUT Speech@FIT, converted to
+Core ML by [Fluid Inference](https://huggingface.co/FluidInference/speaker-diarization-coreml).
+They are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+are changed from the originals only by that conversion, and are downloaded
+the first time you ask for them. Details and citations are in
+[THIRD_PARTY.md](THIRD_PARTY.md#speaker-names-pyannote-community-1).

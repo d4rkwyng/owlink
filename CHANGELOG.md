@@ -16,6 +16,7 @@ Merged since the last release; ships in the next update.
 - **Python hint:** Cedric marks a pattern such as `\d+.csv`, which also matches `1Xcsv`, and can escape the dot.
 - **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
 - **Transcripts beside the player:** Transcribe to Text now shows the words at the left of the player on Mac and iPad. On the Mac, click a time to go there. Save… writes a text file, and Owlink asks before an unsaved transcript is closed.
+- **Speaker names:** Above a transcript, Speaker Names labels each line with who says it, on Mac, iPhone and iPad. Click a name to change it everywhere in the transcript. The first time, Owlink asks before it downloads the 22 MB model; the recording stays on your device. It can mix up similar voices, and leaves very short lines unlabeled.
 - **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed like other audio. On a Mac this needs macOS 15.4 or later.
 - **File details:** Beside an audio file you see its title, artist and album, codec, sample rate, channels and bit rate. Videos, images and 3D models have details too: codecs and frame rate, the camera and its settings, or the size and triangles. **View › Hide File Details** hides them. On iPad it is in the ••• menu.
 
