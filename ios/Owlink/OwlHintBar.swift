@@ -74,9 +74,12 @@ final class OwlHintBar: UIView {
         right.axis = .vertical
         right.alignment = .trailing
         right.spacing = 6
-        let row = UIStackView(arrangedSubviews: [text, right])
-        row.spacing = 10
-        row.alignment = .center
+        // Not a stack: with text of several lines in it, a horizontal stack gives both sides half the width.
+        let row = UIView()
+        for v in [text, right] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(v)
+        }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         rowTop = row.topAnchor.constraint(equalTo: topAnchor, constant: 8)
@@ -86,7 +89,24 @@ final class OwlHintBar: UIView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             rowTop, rowBottom,
         ])
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The text gets all the width the buttons don't need.
+        let narrow = right.widthAnchor.constraint(equalToConstant: 0), low = row.heightAnchor.constraint(equalToConstant: 0)
+        narrow.priority = .init(500)
+        low.priority = .init(1)
+        NSLayoutConstraint.activate([
+            narrow, low,
+            text.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            right.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 10),
+            right.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            text.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            right.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            text.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),
+            right.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),
+        ])
+        for label in [title, detail] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentHuggingPriority(.init(1), for: .horizontal)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -97,12 +117,31 @@ final class OwlHintBar: UIView {
         setNeedsLayout()
     }
 
-    /// Its size at most `width` wide (tail included).
-    func fit(width: CGFloat) -> CGSize {
+    private struct Fit: Equatable {
+        var title, detail, fix, ignore: String?
+        var next: Bool, width: CGFloat, maxHeight: CGFloat, fontSize: CGFloat, tailOnTop: Bool
+    }
+    private var lastFit: (key: Fit, size: CGSize)?
+
+    /// Its size at most `width` wide (tail included). The whole explanation shows where it fits in `maxHeight`;
+    /// past that it is cut, never to fewer than three lines.
+    func fit(width: CGFloat, maxHeight: CGFloat = .greatestFiniteMagnitude) -> CGSize {
         let w = min(width, Self.maxWidth)
-        let s = systemLayoutSizeFitting(CGSize(width: w, height: UIView.layoutFittingCompressedSize.height),
-                                        withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        return CGSize(width: w, height: ceil(s.height))
+        let key = Fit(title: title.text, detail: detail.text, fix: fix.isHidden ? nil : fix.configuration?.title,
+                      ignore: ignore.isHidden ? nil : ignore.configuration?.title, next: !nextButton.isHidden,
+                      width: w, maxHeight: maxHeight, fontSize: detail.font.pointSize, tailOnTop: tailOnTop)
+        // Asked on every layout: the line limit changes only when something here did.
+        if let lastFit, lastFit.key == key { return lastFit.size }
+        var size = CGSize.zero
+        for lines in [0, 12, 8, 6, 5, 4, 3] {
+            detail.numberOfLines = lines
+            let s = systemLayoutSizeFitting(CGSize(width: w, height: UIView.layoutFittingCompressedSize.height),
+                                            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            size = CGSize(width: w, height: ceil(s.height))
+            if size.height <= maxHeight { break }
+        }
+        lastFit = (key, size)
+        return size
     }
 
     override func layoutSubviews() {

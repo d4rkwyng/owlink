@@ -1362,8 +1362,13 @@ struct AskCedricView: View {
 
     /// The offline scan's row, as on the Mac: its label, then the summary
     /// (`ScriptSafety.summary`, with the truncation note when cut short).
-    static func scanRow(_ text: String) -> (label: String, body: String) {
-        (String(localized: "Offline scan (no AI)"), text)
+    static func scanRow(_ text: String) -> (label: String, body: AttributedString) {
+        let body = ScriptSafety.displayRuns(text).reduce(into: AttributedString()) { out, run in
+            var part = AttributedString(run.text)
+            if run.isCode { part.font = .callout.monospaced() }
+            out += part
+        }
+        return (String(localized: "Offline scan (no AI)"), body)
     }
 
     // MARK: Input

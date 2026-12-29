@@ -9,6 +9,10 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Fixed
+- **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
+- **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
+- **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.
+- **Status line (iPad):** It ends before the window's resize handle.
 - **VoiceOver (Mac):** Cedric AI Settings says the result of Test Connection, and when a model's download finishes or fails.
 - **Cedric AI Settings (Mac):** Changing the engine goes back to the automatic model. Before, the old engine's model could stay chosen, and the new one couldn't find it.
 - **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.

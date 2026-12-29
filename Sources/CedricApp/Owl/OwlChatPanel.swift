@@ -702,8 +702,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             out.append(NSAttributedString(string: e.text + "\n", attributes: quiet))
         case .scan:
             out.append(NSAttributedString(string: String(localized: "Offline scan (no AI)") + "\n", attributes: label))
-            let mono: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
-            out.append(NSAttributedString(string: e.text + "\n\n", attributes: mono))
+            let text: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
+            let code: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.labelColor]
+            for run in ScriptSafety.displayRuns(e.text) {
+                out.append(NSAttributedString(string: run.text, attributes: run.isCode ? code : text))
+            }
+            out.append(NSAttributedString(string: "\n\n", attributes: text))
         }
         return out
     }
