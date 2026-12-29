@@ -33,6 +33,7 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
         textView.setAccessibilityLabel(String(localized: "Transcript"))
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        scroll.autohidesScrollers = true
         edge.boxType = .separator
         let header = NSStackView(views: [title, saveButton])
         header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 4, right: 12)
