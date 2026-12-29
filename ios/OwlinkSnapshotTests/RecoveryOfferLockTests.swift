@@ -23,6 +23,7 @@ final class RecoveryOfferLockTests: XCTestCase {
         window?.rootViewController = nil
         window = nil
         editor = nil
+        offer = nil
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -31,15 +32,10 @@ final class RecoveryOfferLockTests: XCTestCase {
         while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 
-    private var top: UIViewController? {
-        var top = window?.rootViewController
-        while let next = top?.presentedViewController { top = next }
-        return top
-    }
-
-    private var offer: UIAlertController? {
-        (top as? UIAlertController).flatMap { a in a.actions.contains { $0.title == "Restore" } ? a : nil }
-    }
+    /// The offer on screen. Alerts here never finish going away (no window scene), so showing one is stood in for.
+    private var offer: UIAlertController?
+    /// Another alert is up: UIKit refuses the offer.
+    private var refused = false
 
     private var stored: String? {
         SaveSafetyStores.flush()
@@ -50,13 +46,12 @@ final class RecoveryOfferLockTests: XCTestCase {
     private func tap(_ title: String, in alert: UIAlertController) throws {
         let action = try XCTUnwrap(alert.actions.first { $0.title == title })
         let block = try XCTUnwrap(action.value(forKey: "handler") as AnyObject?, "handler")
-        alert.presentingViewController?.dismiss(animated: false)
-        spin { alert.presentingViewController == nil }
+        offer = nil
         unsafeBitCast(block, to: (@convention(block) (UIAlertAction) -> Void).self)(action)
     }
 
     /// The file and its draft, opened as the document browser opens them.
-    private func open(beforeShowing: ((EditorViewController) -> Void)? = nil) throws {
+    private func open() throws {
         let url = folder.appendingPathComponent("doc.txt")
         try Data(onDisk.utf8).write(to: url)
         let doc = TextDocument(fileURL: url)
@@ -72,7 +67,10 @@ final class RecoveryOfferLockTests: XCTestCase {
         editor = EditorViewController(document: doc, recovery: recovery, readModeOnOpen: false)
         let w = UIWindow(frame: UIScreen.main.bounds)
         w.rootViewController = UINavigationController(rootViewController: editor)
-        beforeShowing?(editor)
+        editor.showRecoveryOffer = { [weak self] _, alert in
+            guard let self, !self.refused else { return }
+            self.offer = alert
+        }
         w.makeKeyAndVisible()
         w.layoutIfNeeded()
         window = w
@@ -115,19 +113,11 @@ final class RecoveryOfferLockTests: XCTestCase {
     /// FIX: another alert is up as the editor appears. UIKit refused the offer and it was never made again, and the
     /// next key press wrote over the draft.
     func testAnOfferRefusedUnderAnotherAlertIsMadeOnceThatIsGone() throws {
-        let other = UIAlertController(title: "Other", message: nil, preferredStyle: .alert)
-        other.addAction(UIAlertAction(title: "OK", style: .default))
-        try open { editor in
-            editor.testBeforeRecoveryOffer = { [weak editor] in
-                editor?.testBeforeRecoveryOffer = nil
-                editor?.present(other, animated: false)
-            }
-        }
-        spin { other.presentingViewController != nil }
-        XCTAssertNotNil(other.presentingViewController)
+        refused = true
+        try open()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         XCTAssertFalse(editor.textView.isEditable)
-        other.presentingViewController?.dismiss(animated: false)
+        refused = false
         spin { self.offer != nil }
         try tap("Restore", in: try XCTUnwrap(offer, "the offer is made once the other alert is gone"))
         XCTAssertEqual(editor.textView.text, draft)

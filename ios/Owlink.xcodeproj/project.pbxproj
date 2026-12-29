@@ -189,6 +189,7 @@
 				"SecurityReviewTests.swift",
 				"ViewerFormatsTests.swift",
 				"ScriptTokenTests.swift",
+				"LauncherWaitTests.swift",
 				"UICoverageTests.swift",
 				"CheckIsolationLintTests.swift",
 				"Astra370LauncherLinkTests.swift",

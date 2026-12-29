@@ -269,14 +269,16 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private var pendingRecovery: Recovery?
     /// The Restore / Discard question, until it is answered.
     var recoveryOffer: UIAlertController?
+    /// Shows the question if it isn't up. (A var for tests: without a window scene an alert never finishes going away.)
+    var showRecoveryOffer: (EditorViewController, UIAlertController) -> Void = { editor, a in
+        if a.presentingViewController == nil { editor.presentWhenFree(a, triesLeft: 0) }
+    }
     /// Restore was chosen while the file could not be changed: offered again once it can.
     var recoveryWaiting: RecoveryRecord?
     var recoveryWriter: RecoveryWriter!
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
     #if DEBUG
-    /// Tests: runs just before unsaved text from a crash is offered.
-    var testBeforeRecoveryOffer: (() -> Void)?
     /// Tests: what presentWhenFree sees on top (the test bundle has no scene, so a second modal never shows).
     var testAlertTop: AlertPresentation.Top?
     /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
@@ -438,9 +440,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             switch r {
             case .restore(let rec): restoreRecovered(rec)
             case .offer(let rec):
-                #if DEBUG
-                testBeforeRecoveryOffer?()
-                #endif
                 offerRecovered(rec)
             case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec) {}, self)
             }

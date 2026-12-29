@@ -655,7 +655,7 @@ extension EditorViewController {
     /// way), until it is answered: nothing else unlocks the text.
     private func keepOffering(_ a: UIAlertController) {
         guard !closing, recoveryOffer === a else { return }
-        if a.presentingViewController == nil { presentWhenFree(a, triesLeft: 0) }
+        showRecoveryOffer(self, a)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak a] in
             if let a { self?.keepOffering(a) }
         }
