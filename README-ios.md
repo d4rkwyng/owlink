@@ -169,8 +169,8 @@ Features (Mac 0.6.0, iOS-style):
   needs the document's folder (granted, or Owlink's own); otherwise it
   asks for it.
 - **Help**, as the Mac's: Owlink Help (⌘?, the manual for this
-  version), Keyboard Shortcuts, Owlink on GitHub and Report an Issue…, in
-  the iPad menu bar's Help and, for touch, at the end of More ›.
+  version), Keyboard Shortcuts, Owlink on GitHub, Report an Issue… and
+  Privacy Policy, in the iPad menu bar's Help and, for touch, at the end of More ›.
   Keyboard Shortcuts is a sheet, in the window you asked from, listing
   every shortcut in the menu bar with its path ("⌘S  File › Save",
   "⌘X  Edit › Cut"): the system's Edit commands and Owlink's own, read

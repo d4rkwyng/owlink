@@ -8,6 +8,12 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Added
+- **Help:** Privacy Policy opens Owlink's privacy page, on the Mac, iPad and iPhone.
+
+### Changed
+- **About Owlink:** The line about Cedric is shorter.
+
 ## [0.7.9] - 2026-12-29
 
 ### Added

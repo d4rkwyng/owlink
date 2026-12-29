@@ -27,21 +27,22 @@ import CedricCore
 
 /// Help, as the Mac's (Sources/CedricApp/HelpMenu.swift): Owlink Help (the
 /// manual at this version's release tag, ⌘?), Keyboard Shortcuts (every
-/// menu shortcut), Owlink on GitHub and Report an Issue…. The URLs are the
-/// shared core's (AboutInfo), so the two apps can't point at different
+/// menu shortcut), Owlink on GitHub, Report an Issue… and Privacy Policy.
+/// The URLs are the shared core's (AboutInfo), so the two apps can't point at different
 /// places. In the iPad menu bar (MenuBar) and, for an iPhone, which has no
 /// menu bar, at the end of the ••• menu's More › (`touchMenu`).
 enum HelpMenu {
     /// A web page Help opens. Its raw value is the command's `propertyList`:
     /// a name, not a URL, so a command can only open one of these.
     enum Link: String, CaseIterable {
-        case help, repository, newIssue
+        case help, repository, newIssue, privacy
 
         var url: URL {
             switch self {
             case .help: AboutInfo.help
             case .repository: AboutInfo.repository
             case .newIssue: AboutInfo.newIssue
+            case .privacy: AboutInfo.privacyPolicy
             }
         }
 
@@ -50,6 +51,7 @@ enum HelpMenu {
             case .help: String(localized: "Owlink Help")
             case .repository: String(localized: "Owlink on GitHub")
             case .newIssue: String(localized: "Report an Issue…")
+            case .privacy: String(localized: "Privacy Policy")
             }
         }
     }
@@ -66,7 +68,7 @@ enum HelpMenu {
         UIApplication.shared.open(url)
     }
 
-    /// The ••• menu's Help ›, for touch: the menu bar's four, the same
+    /// The ••• menu's Help ›, for touch: the menu bar's five, the same
     /// titles and links, each a UIAction (the ••• menu doesn't route
     /// through the responder chain). `showShortcuts` presents the sheet
     /// from the editor (on top of whatever it shows).
@@ -81,7 +83,8 @@ enum HelpMenu {
         let menu = UIMenu(title: String(localized: "Help"), image: UIImage(systemName: "questionmark.circle"), children: [
             UIMenu(options: .displayInline, children: [action(.help, "book"), shortcuts]),
             UIMenu(options: .displayInline, children: [action(.repository, "chevron.left.forwardslash.chevron.right"),
-                                                       action(.newIssue, "exclamationmark.bubble")]),
+                                                       action(.newIssue, "exclamationmark.bubble"),
+                                                       action(.privacy, "hand.raised")]),
         ])
         return menu
     }
