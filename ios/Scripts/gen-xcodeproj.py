@@ -13,7 +13,7 @@ PROJ = os.path.join(HERE, '..', 'Owlink.xcodeproj')
 TEAM = 'V868MD2SHX'
 BUNDLE_ID = 'app.owlink.ios'
 VERSION = '0.7.9'
-BUILD = '34'
+BUILD = '35'
 IOS = '26.0'
 
 def oid(name):
