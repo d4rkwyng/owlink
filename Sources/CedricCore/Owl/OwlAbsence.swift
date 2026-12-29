@@ -54,6 +54,8 @@ public enum OwlAbsence {
         "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "from", "by", "about", "any", "anything",
         "is", "are", "was", "were", "be", "been", "do", "does", "did", "have", "has", "had", "it", "its", "this", "that",
         "these", "those", "there", "here", "what", "which", "who", "whom", "where", "when", "why", "how", "mention",
+        // "What did we decide about the catalog?": the note says "Decision: we stop printing the catalog".
+        "decide", "decided", "agree", "agreed", "discuss", "discussed",
         "mentions", "mentioned", "say", "says", "said", "tell", "list", "lists", "include", "includes", "contain", "contains",
         "document", "documents", "file", "files", "text", "notes", "note", "page", "letter", "code", "somewhere", "anywhere",
         "also", "else", "other", "some", "many", "much", "more", "most", "all", "every", "each", "can", "could", "would",
