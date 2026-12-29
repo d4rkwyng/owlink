@@ -498,7 +498,7 @@ Off by default, as on the Mac. The offline hints never use the network.
 **Use Cedric AI** turns the engines on; **Check automatically** is separate (while on, it also runs when a file opens). For a server on your network it is off by
 default, and turning it on first asks to confirm that the text around
 what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to
-that server. Owlink only sends to a private address (your local network or your Tailscale network), never a public one; a Tailscale address can be a computer outside your home. The approval is stored as a notice version
+that server. Such a server must be at a private address (your local network or your Tailscale network), not a public one; a Tailscale address can be a computer outside your home. The approval is stored as a notice version
 (`CedricServerAutomaticChecksConsentVersion`, the Mac's key; the old
 `CedricServerAutomaticChecksAcknowledged` Bool no longer counts); unconfirmed
 or confirmed under older wording, automatic checks stay off (`AIStore`).
@@ -526,6 +526,11 @@ hint is asked for an empty or near-empty document (`HintPrompt.hasEnoughText`).
   refuses with a message rather than being killed for using too much memory.
   The built-in model uses an 8K-token context window on iOS (Ask Cedric
   sends it up to 12,000 characters of document; 24,000 on the Mac).
+- **An online service** (Claude, OpenAI or another https server, with your
+  own API key): off by default and not recommended, because what you ask and
+  the text it is about leave the device. Only Ask Cedric uses it, after a
+  warning and **Allow**. See the manual's
+  [Online services](docs/MANUAL.md#online-services).
 - **A server on your network** (LM Studio, Ollama, another Mac): local
   addresses only. Ask Cedric sends it up to 32,000 characters of document,
   as the Mac does, so a whole file goes in one request when it fits.
