@@ -222,11 +222,14 @@ final class AskScopeTests: XCTestCase {
         XCTAssertEqual(selections, ["selected words"])
         let tools = await engine.recordedTools()
         XCTAssertTrue(try XCTUnwrap(tools.first).contains(.proposeEdit))
+        // The question, and one request for only the new text, since the answer had no edit (cedric-use-11).
+        let asked = await engine.recordedTurns().count
+        XCTAssertEqual(asked, 2)
         model.askAgain()
         XCTAssertFalse(model.running)
         XCTAssertEqual(model.entries.last?.text, String(localized: "Ask Cedric is not available for this selection."))
         let turns = await engine.recordedTurns()
-        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(turns.count, asked, "Ask Again on a read-only selection asks nothing")
     }
 
     /// astra-301: a word in the middle of a line sends only that word; the chip and the scope menu say Selection.

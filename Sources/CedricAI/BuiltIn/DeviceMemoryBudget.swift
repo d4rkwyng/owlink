@@ -83,22 +83,22 @@ public struct DeviceMemoryBudget: Equatable, Sendable {
         if current.isUnknown {
             return .refuse("This device did not report how much memory Owlink may use, so only the smallest model can load. \(model.name) needs about \(gbUp(need)) GB. Pick Qwen2.5 0.5B.")
         }
-        return .refuse("Not enough memory for \(model.name): it needs about \(gbUp(need)) GB and Owlink can use about \(gbDown(current.usableBytes)) GB right now. Close other apps or pick a smaller model.")
+        return .refuse(String(localized: "Not enough memory for \(model.name): it needs about \(gbUp(need)) GB and Owlink can use about \(gbDown(current.usableBytes)) GB right now. Close other apps or pick a smaller model."))
     }
 
     /// The greyed row's reason.
     public func reason(needBytes: Int64) -> String {
         if isUnknown {
-            return "Needs about \(Self.gbUp(needBytes)) GB; this device did not report its memory limit, so only the smallest model is offered."
+            return String(localized: "Needs about \(Self.gbUp(needBytes)) GB; this device did not report its memory limit, so only the smallest model is offered.")
         }
-        return "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink."
+        return String(localized: "Needs about \(Self.gbUp(needBytes)) GB; this device allows about \(Self.gbDown(usableBytes)) GB for Owlink.")
     }
 
     /// The Settings footer's sentence: the same usable figure the greyed rows
     /// quote ("this device allows about 1.5 GB"), not the raw reading.
     public var footerLine: String {
-        if isUnknown { return "Owlink can't tell how much memory this device allows, so only the smallest model is offered." }
-        return "Owlink can use about \(Self.gbDown(usableBytes)) GB for a model on this device."
+        if isUnknown { return String(localized: "Owlink can't tell how much memory this device allows, so only the smallest model is offered.") }
+        return String(localized: "Owlink can use about \(Self.gbDown(usableBytes)) GB for a model on this device.")
     }
 
     /// A conservative share of physical memory, for the Simulator only (it

@@ -51,7 +51,10 @@ enum SaveCheck {
     }
 
     private static func steps(_ window: UIWindow, _ browser: UIViewController, _ out: URL) async {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        // Its own new folder, never the app's Documents, which holds the user's files (astra-497). It stays: the next launch offers
+        // the recovery copy this check ends with.
+        let docs = FileManager.default.temporaryDirectory.appendingPathComponent("check-" + UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
         let url = docs.appendingPathComponent("savecheck.swift")
         try? FileManager.default.removeItem(at: url)
         if let src = Bundle.main.url(forResource: "sample", withExtension: "swift", subdirectory: "Samples") {

@@ -725,7 +725,7 @@ public enum OwlChatRunner {
     /// edits and got no `propose_edit` (no tools, or the model pasted the
     /// text instead) gets its proposal from the answer's ``` block.
     public static func run(_ req: OwlChatRequest, engine: any OwlChatEngine, model: String = "",
-                           absenceBudget: TimeInterval = OwlTools.searchTimeLimit,
+                           absenceBudget: TimeInterval? = nil,
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
         if let undo = req.undoOfLastChange() {
             onEvent(.text(undo.answer))
@@ -801,9 +801,11 @@ public enum OwlChatRunner {
             try Task.checkCancellation()
             let offer = correcting ? specs.filter { $0.name == .proposeEdit } : rounds < OwlTools.maxRounds ? specs : []
             if offer.isEmpty, rounds > 0 { messages.append(.user("Answer now, without tools.")) }
-            let turn = try await OwlAskTurnGate.guarded(req.askGate) {
-                try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
-                                      maxTokens: req.maxTokens, onText: onText)
+            let turn = try await fittingTurn(&messages) { sent in
+                try await OwlAskTurnGate.guarded(req.askGate) {
+                    try await engine.turn(sent, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
+                                          maxTokens: req.maxTokens, onText: onText)
+                }
             }
             switch turn {
             case .answer(let a):
@@ -837,7 +839,7 @@ public enum OwlChatRunner {
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
-        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget ?? OwlAbsence.searchBudget(length: req.snapshot.length), onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
                                               seen: req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                                                      checks: checks, named: false) ?? IndexSet()) {
@@ -870,32 +872,48 @@ public enum OwlChatRunner {
         // was sent in full (a clipped selection gets no card).
         let inlineRange = req.inlineRewriteRange
         // Not a draft in the model's own notes ("<think>"), which the answer leaves out (astra-523).
-        if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
-           req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
-           // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
-           // no card (Apply would delete the rest).
-           // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
-           // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
-           // stands for part of the selection only, and the user asked about all of it.
-           inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
-           case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
-           // Only the line numbers the app showed go, never numbers that are the text (astra-524).
-           case let block = OwlTools.stripShownLineNumbers(
-               fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
-               original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
-           exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
-               ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = exact != nil
-               ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
-               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
-                                       reason: "", in: req.snapshot),
-           // A block over a token the server saw as [secret-1] would write the placeholder into the file.
-           !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {
+        func blockProposal(_ answer: String) -> OwlEditProposal? {
+            guard req.inlineSelection == nil || inlineRange != nil,
+                req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
+                // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
+                // no card (Apply would delete the rest).
+                // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
+                // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
+                // stands for part of the selection only, and the user asked about all of it.
+                inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
+                case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
+                // Only the line numbers the app showed go, never numbers that are the text (astra-524).
+                case let block = OwlTools.stripShownLineNumbers(
+                    fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
+                    original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
+                exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
+                    ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+                var p = exact != nil
+                    ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
+                    : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
+                                            reason: "", in: req.snapshot),
+                // A block over a token the server saw as [secret-1] would write the placeholder into the file.
+                !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) else { return nil }
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
-            proposals = [p]
-            onEvent(.proposal(p))
+            return p
         }
+        if proposals.isEmpty, let p = blockProposal(answer) { proposals = [p] }
+        // cedric-use-11: a small model rarely copies the selection exactly enough for propose_edit, and then says its
+        // rewrite in words. The app knows the selection: asked once more for the new text alone, that is the edit.
+        if proposals.isEmpty, inlineRange != nil, req.action == .rewrite {
+            let said = stripThinking(answer.isEmpty ? streamed.value : answer)
+            onEvent(.phase(.thinking))
+            let again = messages + (said.isEmpty ? [] : [.assistant(said)]) + [.user(OwlPrompts.rewriteTextOnly)]
+            var text: String?
+            do { text = try await retryTurn(req, engine: engine, messages: again) } catch {
+                // Stopped: so is this. Anything else (a selection that fills the window) leaves the answer as it is.
+                try Task.checkCancellation()
+                if case LocalAIError.cancelled = error { throw error }
+            }
+            if let text, let p = blockProposal(text) { proposals = [p] }
+        }
+        if toolbox.proposals.isEmpty, let p = proposals.first { onEvent(.proposal(p)) }
         // No final answer (the last round ended in a tool call, or only
         // "<think>" came): the text that streamed is the answer, and goes
         // through the same guard, so what is stored matches what was shown.
@@ -1068,6 +1086,22 @@ public enum OwlChatRunner {
         return again
     }
 
+    /// fable-09: the question fitted the window, and what the tools returned made it outgrow it. The oldest results go,
+    /// one at a time, until it fits; without any left the error stands (the user can select less).
+    static func fittingTurn(_ messages: inout [OwlChatMessage], _ turn: ([OwlChatMessage]) async throws -> OwlTurn) async throws -> OwlTurn {
+        while true {
+            do { return try await turn(messages) } catch let error as BuiltInError {
+                guard case .promptTooLong = error, let i = messages.firstIndex(where: {
+                    if case .toolResult(_, _, let c) = $0 { return c != droppedResult }
+                    return false
+                }), case .toolResult(let id, let name, _) = messages[i] else { throw error }
+                try Task.checkCancellation()
+                messages[i] = .toolResult(callID: id, name: name, content: droppedResult)
+            }
+        }
+    }
+    static let droppedResult = "(Left out: no room.)"
+
     /// One more turn after a finished answer: its text, or nil when it says nothing or can't be had.
     private static func retryTurn(_ req: OwlChatRequest, engine: any OwlChatEngine, messages: [OwlChatMessage]) async throws -> String? {
         // Ask turned off (or the server moved) since the first answer: no retry, the answer stands.
@@ -1085,6 +1119,9 @@ public enum OwlChatRunner {
             case .cutAtLimit, .cutOff, .serverError, .badToolCall: return nil
             default: throw e
             }
+        } catch BuiltInError.promptTooLong {
+            // The first answer and the new request don't fit the window together: the answer stands too.
+            return nil
         }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
