@@ -217,6 +217,36 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(after.1, before.1)
     }
 
+    /// iPad has room beside Quick Look for the codec and sound format; iPhone doesn't.
+    func testASoundsDetailsAreBesideItOnIPad() async throws {
+        let viewer = show(try wav(), size: CGSize(width: 1180, height: 820))
+        viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+        for _ in 0..<100 where viewer.audioDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let details = try XCTUnwrap(viewer.audioDetails), quickLook = try XCTUnwrap(viewer.quickLook)
+        viewer.view.setNeedsLayout()
+        viewer.view.layoutIfNeeded()
+        XCTAssertEqual(details.rows.map(\.value), ["WAV", "Linear PCM", "8 kHz", "Mono", "16-bit", "128 kbps", "0:01", "16 KB"])
+        XCTAssertFalse(details.isHidden)
+        XCTAssertGreaterThanOrEqual(details.frame.minY, viewer.view.safeAreaInsets.top)
+        XCTAssertEqual(quickLook.view.frame.minX, details.frame.maxX, accuracy: 0.5)
+        XCTAssertEqual(quickLook.view.frame.maxX, viewer.view.bounds.maxX, accuracy: 0.5)
+        // Quick Look draws its player a moment after it appears.
+        try await Task.sleep(for: .seconds(2))
+        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { _ in
+            viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = "audio-details-ipad"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        let phone = show(try wav(), size: CGSize(width: 390, height: 844))
+        for _ in 0..<100 where phone.audioDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        phone.view.layoutIfNeeded()
+        XCTAssertEqual(phone.audioDetails?.isHidden, true)
+        XCTAssertEqual(phone.quickLook?.view.frame, phone.view.bounds)
+    }
+
     func testATranscriptOpensInTheReadOnlyTextView() async throws {
         FileViewerController.transcriberForTests = { _ in "To be, or not to be.\n" }
         defer { FileViewerController.transcriberForTests = nil }

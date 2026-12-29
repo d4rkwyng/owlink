@@ -369,6 +369,46 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         view.addSubview(ql.view)
         ql.didMove(toParent: self)
         quickLook = ql
+        if plan.kind == .media { readAudioDetails() }
+    }
+
+    /// The codec, sound format and tags of an audio file, at the left of
+    /// Quick Look where there is room (iPad).
+    private(set) var audioDetails: AudioDetailsView?
+
+    private func readAudioDetails() {
+        let url = url
+        Task { [weak self] in
+            let rows = await Task.detached(priority: .userInitiated) { () -> [AudioDetails.Row] in
+                let handle = try? FileHandle(forReadingFrom: url)
+                let prefix = (try? handle?.read(upToCount: DocumentKind.prefixLength)) ?? Data()
+                try? handle?.close()
+                guard let format = MediaFormat.detect(prefix) ?? MediaFormat.forExtension(url.lastPathComponent), format.isSoundOnly,
+                      let details = AudioDetails.read(url, format: format) else { return [] }
+                let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+                return details.rows(format: format, seconds: details.seconds, fileBytes: bytes)
+            }.value
+            guard let self, !rows.isEmpty else { return }
+            let details = AudioDetailsView(rows: rows)
+            self.view.addSubview(details)
+            self.audioDetails = details
+            self.placeAudioDetails()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        placeAudioDetails()
+    }
+
+    private func placeAudioDetails() {
+        guard let audioDetails, let quickLook else { return }
+        let safe = view.safeAreaInsets, bounds = view.bounds
+        let shown = traitCollection.horizontalSizeClass == .regular && bounds.width >= AudioDetailsView.minimumViewerWidth
+        audioDetails.isHidden = !shown
+        let left = shown ? safe.left + AudioDetailsView.width : 0
+        audioDetails.frame = CGRect(x: safe.left, y: safe.top, width: AudioDetailsView.width, height: bounds.height - safe.top)
+        quickLook.view.frame = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
     }
 
     /// The sheet's "Open in Quick Look": over the grid, with its own Done.

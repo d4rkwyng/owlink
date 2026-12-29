@@ -89,7 +89,8 @@ private final class KeyWatch: NSObject {
 
 /// One audio or video tab: macOS's own player (AVPlayerView: play, scrub,
 /// volume, speed, full screen, Picture in Picture), in a window tabbed with
-/// the editor's. It opens paused, keeps playing while another tab is in
+/// the editor's. An audio file's codec, sound format and tags are at its
+/// left. It opens paused, keeps playing while another tab is in
 /// front, and stops when it closes. Never writes to the file.
 ///
 /// Launch speed: AVKit is loaded, and the player made, only when the tab is
@@ -113,7 +114,10 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     private var statusWatch: KeyWatch?
     private var fileModified: Date?
     private var messageLabel: NSTextField?
-    private let body = NSView()
+    private let body = MediaBody()
+    /// The codec, sound format and tags beside an audio file's player.
+    var details: AudioDetailsPanel { body.details }
+    private var detailsRead: Task<Void, Never>?
     let statusBar = StatusBar()
     private var appearanceObserver: NSObjectProtocol?
     /// Transcribe, or Cancel while it runs. Hidden where macOS can't.
@@ -180,6 +184,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         statusBar.background = NSColor(hex: palette.statusBar)
         body.wantsLayer = true
         body.layer?.backgroundColor = NSColor(hex: palette.gutterBackground).cgColor
+        body.details.apply(palette)
     }
 
     // MARK: Loading
@@ -201,8 +206,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             return
         }
         made.view.frame = body.bounds
-        made.view.autoresizingMask = [.width, .height]
         body.addSubview(made.view)
+        body.playerView = made.view
         playerView = made.view
         player = made.player
         if let time { AVKitRuntime.seek(made.player, to: time) }
@@ -226,14 +231,30 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             var parts = [size.width > 0 ? String(localized: "Video") : String(localized: "Audio")]
             if let f = format { parts.append(f.displayName) }
             if size.width > 0 { parts.append("\(Int(size.width))×\(Int(size.height))") }
-            if let d = AVKitRuntime.seconds(item, "duration").flatMap(MediaInfoText.duration) { parts.append(d) }
-            if let n = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { parts.append(ImageInfoText.fileSize(Int64(n))) }
+            let seconds = AVKitRuntime.seconds(item, "duration")
+            let bytes = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+            if let d = seconds.flatMap(MediaInfoText.duration) { parts.append(d) }
+            if let bytes { parts.append(ImageInfoText.fileSize(bytes)) }
             statusBar.position.stringValue = parts.joined(separator: " · ")
+            if size.width <= 0 { showDetails(of: item, seconds: seconds, fileBytes: bytes) }
         case 2:
             let name = fileURL.lastPathComponent
             unload()
             showMessage(String(localized: "“\(name)” can’t be played. It may be damaged, protected, or in a format macOS doesn’t play."))
         default: break
+        }
+    }
+
+    /// An audio file has no picture: its details go at the left of the
+    /// player. Read off the main thread; what can't be read is left out.
+    private func showDetails(of item: NSObject, seconds: Double?, fileBytes: Int64?) {
+        let url = fileURL, format = format
+        detailsRead?.cancel()
+        detailsRead = Task { [weak self, weak item] in
+            let read = await Task.detached(priority: .userInitiated) { AudioDetails.read(url, format: format) }.value
+            guard let self, let item, !Task.isCancelled, item === self.player?.value(forKey: "currentItem") as? NSObject else { return }
+            self.body.details.show((read ?? AudioDetails()).rows(format: format, seconds: seconds, fileBytes: fileBytes), palette: self.palette)
+            self.body.hasDetails = true
         }
     }
 
@@ -274,6 +295,10 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         playerView?.setValue(nil, forKey: "player")
         playerView?.removeFromSuperview()
         playerView = nil
+        detailsRead?.cancel()
+        detailsRead = nil
+        body.playerView = nil
+        body.hasDetails = false
         player = nil
     }
 

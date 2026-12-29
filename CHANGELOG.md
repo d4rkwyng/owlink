@@ -14,6 +14,7 @@ Merged since the last release; ships in the next update.
 - **Cedric with Qwen4 on a server:** Qwen4 35B 8-bit from mlx-serve (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) can look things up in the document and propose edits.
 - **Python hint:** Cedric marks a pattern such as `\d+.csv`, which also matches `1Xcsv`, and can escape the dot.
 - **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
+- **Audio files:** The empty space at the left of the player shows the file's details: title, artist and album, codec, sample rate, channels, bit depth and bit rate. On Mac and iPad.
 
 ### Fixed
 - **Cedric with Qwen models on a server:** Qwen 3 and later are asked not to think first, which could use up the whole answer and leave it empty. Grammar fixes are read when the model sends them as a plain list.
