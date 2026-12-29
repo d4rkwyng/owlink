@@ -159,7 +159,7 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertTrue(editor.applyTextEdit(TextEdit(range: NSRange(location: 0, length: 0), replacement: "Z",
                                                     selection: NSRange(location: 1, length: 0)), actionName: "Test"))
         nextTurn()
-        editor.textView.selectedRange = NSRange(location: 3, length: 6)
+        editor.textView.selectedRange = NSRange(location: 3, length: 7)
         editor.textView.insertText("X")
         XCTAssertEqual(try saved(editor), "Za\r\nX\nf\ng\r\nh\n")
         nextTurn()
