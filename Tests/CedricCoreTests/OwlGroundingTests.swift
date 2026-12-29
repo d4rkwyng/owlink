@@ -54,6 +54,18 @@ import Testing
         #expect(!OwlGrounding.check(r.text, source: Self.source, facts: false).changed)
     }
 
+    /// What the text should become isn't in it, and says so.
+    @Test func aCorrectionIsNotAQuoteOfTheDocument() {
+        let source = OwlGrounding.Source(["The council's budget were cut in May."])
+        for a in [#"Line 1: "council's budget were cut" should be "council's budget was cut"."#,
+                  #"Change "council's budget were cut" to "council's budget was cut"."#,
+                  #""council's budget were cut" → "council's budget was cut""#] {
+            #expect(OwlGrounding.check(a, source: source, facts: false).missing.isEmpty, "\(a)")
+        }
+        #expect(!OwlGrounding.check(#"It refers to "the mayor's new office"."#, source: source, facts: false).missing.isEmpty)
+        #expect(!OwlGrounding.check(#""council's budget has been cut" should be "council's budget was cut"."#, source: source, facts: false).missing.isEmpty)
+    }
+
     @Test func shortSpansCodeBlocksAndTheQuestionAreNotClaims() {
         #expect(!OwlGrounding.check("Use `swift build` here.", source: Self.source, facts: false).changed)
         #expect(!OwlGrounding.check("```\nlet answer = \"something that is not in it\"\n```", source: Self.source, facts: false).changed)

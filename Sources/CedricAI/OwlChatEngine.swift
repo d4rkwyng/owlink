@@ -445,6 +445,12 @@ public struct OwlChatRequest: Sendable {
         guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
+        let list = OwlChecks.listing(problemReport(), bytes: min(900, budget - 80), onlyLines: bounded)
+        return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
+    }
+
+    /// The offline checks' findings, without those a selection's edge cuts through.
+    func problemReport() -> OwlChecks.Report {
         var report = OwlChecks.run(snapshot, forModel: true)
         if context.scope == .selection {
             // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
@@ -455,8 +461,7 @@ public struct OwlChatRequest: Sendable {
             let partLast = NSMaxRange(context.range) < NSMaxRange(last)
             report.findings.removeAll { (partFirst && $0.line == context.firstLine) || (partLast && $0.line == context.lastLine) }
         }
-        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded)
-        return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
+        return report
     }
 
     public struct ContextAdditions: Sendable {
@@ -893,6 +898,16 @@ public enum OwlChatRunner {
             shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,
                                        ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""],
                                        codeDocument: !req.prose).text
+        }
+        // "No problems" gets a second look (eval-02), after the checks above: a correction isn't in the document.
+        if OwlProblemsSecondLook.applies(req), toolbox.proposals.isEmpty, OwlProblemsSecondLook.claimsNone(shown) {
+            onEvent(.phase(.thinking))
+            let list = try await OwlProblemsSecondLook.findings(req, model: model, server: engine.usesServer) {
+                try await retryTurn(req, engine: engine, messages: $0)
+            }
+            if let list {
+                shown = (req.reviewPartHeader == nil ? String(localized: "At first I found nothing. A second look suggests:") + "\n\n" : "") + list
+            }
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)

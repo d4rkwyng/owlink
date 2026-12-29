@@ -105,7 +105,7 @@ public enum AIGrammar {
     }
 
     /// `{"issues": [ … ]}`, or the list alone (Qwen4 with thinking off), with anything around it (a code fence).
-    private static func issueList(_ s: String) -> [OwlJSON]? {
+    static func issueList(_ s: String) -> [OwlJSON]? {
         guard let start = s.firstIndex(where: { $0 == "{" || $0 == "[" }),
               let end = s.lastIndex(of: s[start] == "{" ? "}" : "]"), start < end,
               let json = OwlJSON.parse(String(s[start...end])) else { return nil }
