@@ -8,8 +8,8 @@ import CedricCore
     enum Local { @TaskLocal static var value = 0 }
 
     @MainActor @Test func theWorkLeavesTheMainThreadAndKeepsTaskLocals() async {
-        #expect(Thread.isMainThread)
-        let seen = await Local.$value.withValue(7) { await OwlAskPrep.offMain { (Thread.isMainThread, Local.value) } }
+        #expect(pthread_main_np() != 0)
+        let seen = await Local.$value.withValue(7) { await OwlAskPrep.offMain { (pthread_main_np() != 0, Local.value) } }
         #expect(!seen.0 && seen.1 == 7)
         // Cancelled or not, the caller gets its answer and decides.
         let late = Task { @MainActor in await OwlAskPrep.offMain { Task.isCancelled ? 1 : 2 } }
