@@ -4,7 +4,8 @@
 <dict>
 	<!-- Owlink collects nothing and doesn't track. The network is used only
 	     when the user asks: a model download from huggingface.co, or a
-	     server on the local network they set up for Cedric AI. -->
+	     server on the local network or an online AI service they set up
+	     for Cedric AI, with their own key. Owlink's makers get nothing. -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
