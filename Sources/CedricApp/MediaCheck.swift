@@ -157,9 +157,8 @@ extension DevChecks {
             },
             until("a time goes to that place in the sound") { abs((sound?.time ?? 0) - 2) < 0.3 },
             sync {
-                expect(app.store.load() != nil || app.saveSession() == nil, "the session is written")
-                app.saveSession()
-                let kept = app.store.load()?.allTabs.first { $0.id == sound?.id }?.media?.transcript
+                // As the session writes and reads it (checks run with session saving off).
+                let kept = sound.flatMap { try? JSONDecoder().decode(SessionTab.self, from: JSONEncoder().encode($0.sessionTab)) }?.media?.transcript
                 expect(kept?.isUnsaved == true && kept?.text == "To be, or not to be.\n\nThat is the question.\n", "the session holds the unsaved transcript")
                 MediaTabController.answerForChecks = .alertSecondButtonReturn
                 sound?.window?.performClose(nil)
