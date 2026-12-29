@@ -130,12 +130,14 @@ public struct OpenAIStreamAccumulator: Sendable {
 public struct EnvelopeStreamParser: Sendable {
     public private(set) var raw = ""
     private var emitted = 0
-    public init() {}
+    /// The reply follows `OwlToolGrammar`, where a bare quotation mark ends the answer only before "}".
+    private let bareQuotes: Bool
+    public init(bareQuotes: Bool = false) { self.bareQuotes = bareQuotes }
 
     /// Adds generated text; returns the newly decoded part of the answer.
     public mutating func add(_ piece: String) -> String {
         raw += piece
-        let answer = Self.partialAnswer(raw)
+        let answer = Self.partialAnswer(raw, bareQuotes: bareQuotes)
         // Counted in scalars: a piece may only add to the last character (a line feed after a carriage return,
         // the rest of a joined emoji), which leaves the number of characters as it was.
         let scalars = answer.unicodeScalars
@@ -147,7 +149,7 @@ public struct EnvelopeStreamParser: Sendable {
 
     /// The decoded content of the "answer" string so far (an escape cut
     /// in half waits), or "" when the reply isn't an answer.
-    public static func partialAnswer(_ raw: String) -> String {
+    public static func partialAnswer(_ raw: String, bareQuotes: Bool = false) -> String {
         guard let key = raw.range(of: "\"answer\"") else { return "" }
         var rest = raw[key.upperBound...].drop { $0 == " " || $0 == ":" || $0 == "\n" || $0 == "\t" }
         guard rest.first == "\"" else { return "" }
@@ -155,7 +157,15 @@ public struct EnvelopeStreamParser: Sendable {
         var out = ""
         var it = rest.makeIterator()
         while let c = it.next() {
-            if c == "\"" { break }
+            if c == "\"" {
+                guard bareQuotes else { break }
+                // The end, or not known yet: nothing but white space, then "}", follows.
+                var next = it, after = next.next()
+                while after == " " || after == "\t" || after == "\n" { after = next.next() }
+                if after == nil || after == "}" { break }
+                out.append(c)
+                continue
+            }
             if c == "\\" {
                 guard let e = it.next() else { break }
                 switch e {
@@ -208,8 +218,15 @@ public struct EnvelopeStreamParser: Sendable {
         return call
     }
 
-    /// The finished envelope: an answer or one tool call.
-    public static func parse(_ raw: String) -> OwlTurn? {
+    /// The finished envelope: an answer or one tool call. `bareQuotes`: an answer that isn't JSON because of a quotation
+    /// mark in it, or that stopped at the length limit, is its text.
+    public static func parse(_ raw: String, bareQuotes: Bool = false) -> OwlTurn? {
+        if let turn = parseJSON(raw) { return turn }
+        guard bareQuotes, raw.range(of: #"^\s*\{\s*"answer"\s*:\s*""#, options: .regularExpression) != nil else { return nil }
+        return .answer(partialAnswer(raw, bareQuotes: true))
+    }
+
+    private static func parseJSON(_ raw: String) -> OwlTurn? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end,
               let obj = OwlJSON.parse(String(trimmed[start...end])) else { return nil }

@@ -47,6 +47,14 @@ import Testing
         }
     }
 
+    /// Deleting the last member of an object leaves a comma JSON does not allow.
+    @Test func aRepeatedLastKeySaysTheCommaGoesToo() throws {
+        for (t, comma) in [("{\"a\": 1, \"b\": 2, \"a\": [1, {\"x\": \"},\"}]}\n", true), ("{\"a\": 1, \"a\": \"x,}\", \"b\": 2}\n", false), ("{\"a\": 1, \"a\": 2", false)] {
+            let h = try #require(find(ConfigRules.jsonDuplicateID, t, language: "json", fileName: "a.json"), "\(t)")
+            #expect(h.detail?.contains("comma before it") == comma, "\(t) \(h.detail ?? "")")
+        }
+    }
+
     @Test func duplicateJSONKeys() throws {
         let text = "{\n  \"name\": \"a\",\n  \"deps\": {\"x\": 1, \"y\": 2},\n  \"name\": \"b\"\n}\n"
         let h = try #require(find(ConfigRules.jsonDuplicateID, text, language: "json", fileName: "package.json"))

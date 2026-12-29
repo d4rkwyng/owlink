@@ -1579,6 +1579,8 @@ otherwise **Show Me** selects the place.
   - `x == None`: use `is None`. Fix it. (Not inside a call or a
     subscript, where SQLAlchemy and pandas mean it.)
   - `x is "a"`, `x is 0`: use `==`. Fix it.
+  - a file ending in a pattern with a plain dot (`re.compile(r"\d+.csv")`),
+    which also matches `1Xcsv`. Fix it escapes the dot.
   - Python 2 `print "hi"`. Fix it makes it `print("hi")`.
 - **JavaScript and TypeScript**:
   - a `debugger` statement left in. Fix it removes it.

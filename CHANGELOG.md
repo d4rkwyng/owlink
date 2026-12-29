@@ -12,6 +12,7 @@ Merged since the last release; ships in the next update.
 - **Emails:** The preview shows an `.eml` file as an email: subject, people and date, the message, and the names of its attachments. Images from the internet aren't loaded, and nothing in the email can run.
 - **Check for Private Info:** Cedric lists the email addresses, phone numbers, street addresses, card, bank account (IBAN) and Social Security numbers, passwords and keys he finds in a file, and hides the ones you choose. It works offline and without AI, on Mac, iPhone and iPad. He can miss things, and names are only marked as possible.
 - **Cedric with Qwen4 on a server:** Qwen4 35B 8-bit from mlx-serve (`ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`) can look things up in the document and propose edits.
+- **Python hint:** Cedric marks a pattern such as `\d+.csv`, which also matches `1Xcsv`, and can escape the dot.
 - **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
 
 ### Fixed
@@ -27,6 +28,9 @@ Merged since the last release; ships in the next update.
 - **Deleted files:** A tab whose file was deleted no longer looks for it every 2 seconds for as long as it is open. After a minute it looks every 15 seconds, and it still checks when you come back to its window.
 - **Cedric in files of 10 MB and more:** When Cedric says something isn't in the document, Owlink checks that. In very large files the check stopped too early.
 - **Cedric on Macs and iPhones with less memory:** A question could end in "Too much text for this model" because of what Cedric had looked up himself. He now drops the oldest lookups and answers.
+- **Cedric with the built-in models:** An answer with a quotation mark in it, such as a line of code, could stop there in the middle of a sentence. Now you get all of it.
+- **Ask Cedric:** Code he tells you to change a line to is labeled as his suggestion, not as "Not found in the document".
+- **JSON and Python hints:** For a key that appears twice, Cedric says when the comma before it has to go too. For a list used as a default argument, he says that calls can return the same list.
 - **Rewrite Selection:** With the built-in models, Cedric often described his rewrite without an Apply button. He now gives the new text for exactly the part you selected.
 - **Cedric's suggested edits:** While a suggestion is open, pausing after typing in a large file no longer makes the app hesitate.
 - **Very long lines (iPhone and iPad):** With Wrap Lines off, typing in a file with a line over 20,000 characters no longer freezes the app for seconds. Lines in such a file wrap, and Owlink says so; your setting stays as it is.

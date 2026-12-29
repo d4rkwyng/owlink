@@ -295,8 +295,26 @@ enum ConfigRules {
         guard input.string.contains("\":") || input.string.contains("\" :") else { return nil }
         guard let d = jsonDuplicate(input.text) else { return nil }
         let key = input.text.substring(with: d.again)
+        // Deleting the last member leaves the comma before it, which JSON does not allow.
+        var e = NSMaxRange(d.again), depth = 0, last = false
+        let t = input.text
+        scan: while e < t.length {
+            switch t.character(at: e) {
+            case 34:
+                e += 1
+                while e < t.length, t.character(at: e) != 34 { e += t.character(at: e) == 92 ? 2 : 1 }
+            case 123, 91: depth += 1
+            case 125, 93:
+                if depth == 0 { last = true; break scan }
+                depth -= 1
+            case 44 where depth == 0: break scan
+            default: break
+            }
+            e += 1
+        }
+        let comma = last ? String(localized: " To delete the second, which is the last in its object, also delete the comma before it.") : ""
         return LintFinding(kind: .warning, title: String(localized: "\(String(key.prefix(28))) appears twice in one object."),
-                           detail: String(localized: "Most readers keep only the last one, so the first (\(input.at(d.first.location))) is silently ignored.\(RulesHintProvider.andMore(d.count))"),
+                           detail: String(localized: "Most readers keep only the last one, so the first (\(input.at(d.first.location))) is silently ignored.\(comma)\(RulesHintProvider.andMore(d.count))"),
                            range: d.again)
     }
 

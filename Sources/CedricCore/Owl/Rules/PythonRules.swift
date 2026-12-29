@@ -11,6 +11,7 @@ enum PythonRules {
     static let printID = "rules.py.print-statement"
     static let bareExceptID = "rules.py.bare-except"
     static let boolCompareID = "rules.py.bool-compare"
+    static let regexDotID = "rules.py.regex-dot"
 
     static let python = LintRule.languages(["python"])
 
@@ -61,6 +62,40 @@ enum PythonRules {
                            range: fix.range, replacement: fix.replacement)
     }
 
+    // MARK: PY6 A dot meant as a dot
+
+    static let regexCall = try! NSRegularExpression(pattern: #"\bre\.(?:compile|match|fullmatch|search|findall|finditer|split|subn?)\([ \t\n]*[rRbBfFuU]{0,2}["']"#)
+    /// `.csv` at the end of a pattern (or of an alternative or group), its dot not escaped and not repeated (`.*csv`).
+    static let plainDotExtension = try! NSRegularExpression(pattern:
+        #"(?<=[\w\]\)}*+?])\.(?:csv|tsv|txt|json|jsonl|log|xml|ya?ml|html?|pdf|png|jpe?g|gif|zip|gz|tar|py|md|xlsx?|docx?|sql|ini|cfg|conf|toml|com|org|net)(?=\$|\)|\||\\Z|\\b|$)"#)
+
+    static let regexDot = LintRule(regexDotID, applies: python) { input in
+        guard input.string.contains("re."), let mask = input.mask else { return nil }
+        let s = input.text
+        var edits: [(NSRange, String)] = []
+        var example = ""
+        for m in RulesHintProvider.matches(regexCall, input.code) {
+            let quote = NSMaxRange(m.range) - 1
+            guard let sp = mask.spans.first(where: { $0.kind == .string && NSLocationInRange(quote, $0.range) }), sp.range.location == quote else { continue }
+            var open = 1
+            if sp.range.length >= 6, s.character(at: quote + 1) == s.character(at: quote), s.character(at: quote + 2) == s.character(at: quote) { open = 3 }
+            guard sp.range.length > open * 2 else { continue }
+            let inside = NSRange(location: quote + open, length: sp.range.length - open * 2)
+            let pattern = s.substring(with: inside)
+            for d in RulesHintProvider.matches(plainDotExtension, pattern) {
+                // In a class ("[a.txt]") a dot is a dot.
+                let before = (pattern as NSString).substring(to: d.range.location)
+                guard (before.range(of: "[", options: .backwards)?.lowerBound).map({ b in before[b...].contains("]") }) ?? true else { continue }
+                if example.isEmpty { example = String((pattern as NSString).substring(with: d.range).dropFirst()) }
+                edits.append((NSRange(location: inside.location + d.range.location, length: 0), sp.prefix.contains("r") ? "\\" : "\\\\"))
+            }
+        }
+        guard let fix = RulesHintProvider.spanEdit(s, edits) else { return nil }
+        return LintFinding(kind: .fix, title: String(localized: "“.\(example)” in this pattern also matches “X\(example)”. Escape the dot?"),
+                           detail: String(localized: "In a regular expression an unescaped dot matches any character, so a name with another character there passes too. “\\.\(example)” matches only a real dot.\(RulesHintProvider.andMore(edits.count))"),
+                           range: fix.range, replacement: fix.replacement)
+    }
+
     // MARK: PY2 Mutable default arguments
 
     static let defStart = try! NSRegularExpression(pattern: #"\bdef[ \t]+\w+[ \t]*\("#)
@@ -106,7 +141,7 @@ enum PythonRules {
             e += 1
         }
         return LintFinding(kind: .warning, title: String(localized: "A list or dict as a default is shared by every call."),
-                           detail: String(localized: "Python makes the default once, when the function is defined: whatever one call adds to it, the next call sees. Use None as the default and make a new one inside: “if x is None: x = []”.\(RulesHintProvider.andMore(hits.count))"),
+                           detail: String(localized: "Python makes the default once, when the function is defined: whatever one call adds to it, the next call sees, and calls that return it return the same list. Use None as the default and make a new one inside: “if x is None: x = []”.\(RulesHintProvider.andMore(hits.count))"),
                            range: NSRange(location: first.location, length: e - first.location))
     }
 

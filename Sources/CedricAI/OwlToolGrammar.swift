@@ -14,7 +14,11 @@ public enum OwlToolGrammar {
     public static func envelope(_ tools: [OwlToolSpec]) -> String {
         var rules: [String] = [
             "root ::= answer" + (tools.isEmpty ? "" : " | call"),
-            #"answer ::= "{" ws "\"answer\"" ws ":" ws string ws "}""#,
+            #"answer ::= "{" ws "\"answer\"" ws ":" ws "\"" said "\"" ws "}""#,
+            // A quotation mark the model forgot to escape is part of the answer unless "}" follows. It used to end the
+            // answer, whatever came next: "change line 3 to `r" and no more (astra-658).
+            #"said ::= char* ( "\"" ( after-quote char* )? )*"#,
+            #"after-quote ::= [^"\\},\x00-\x1F] | "," ( [^"\\\x00-\x1F] | escape ) | escape"#,
         ]
         if !tools.isEmpty {
             let names = tools.map { "tool-" + ruleName($0.name.rawValue) }
@@ -36,7 +40,8 @@ public enum OwlToolGrammar {
         #"number ::= integer ( "." [0-9] [0-9]? [0-9]? [0-9]? )?"#,
         #"boolean ::= "true" | "false""#,
         #"string ::= "\"" char* "\"""#,
-        #"char ::= [^"\\\x00-\x1F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] )"#,
+        #"char ::= [^"\\\x00-\x1F] | escape"#,
+        #"escape ::= "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] )"#,
         #"ws ::= [ \t\n]? [ \t\n]?"#,
     ]
 

@@ -136,6 +136,7 @@ extension RulesHintProvider {
         JSRules.typeofTypo,
         PythonRules.mutableDefault,
         PythonRules.isLiteral,
+        PythonRules.regexDot,
         PythonRules.invalidEscape,
         PythonRules.noneCompare,
         DataRules.raggedRows,

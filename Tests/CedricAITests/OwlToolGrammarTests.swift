@@ -47,6 +47,33 @@ import CedricCore
         ] { #expect(m.matches(ok), "\(ok)") }
     }
 
+    /// astra-658: "change line 3 to `r" and no more. The model had written r"…" without escaping the quotation mark,
+    /// which ended the answer.
+    @Test func aQuotationMarkInTheAnswerDoesNotEndIt() throws {
+        let m = try Self.matcher()
+        for (raw, said) in [
+            (#"{"answer":"Change line 3 to `r"daily-\\d{4}\\.csv"`."}"#, #"Change line 3 to `r"daily-\d{4}\.csv"`."#),
+            (#"{"answer":"The word "Recovery" is code."}"#, #"The word "Recovery" is code."#),
+            (#"{"answer": "It has "a", "b" and "c""}"#, #"It has "a", "b" and "c""#),
+            (#"{"answer":"""}"#, "\""), (#"{"answer":"Say \"hi\" or "ho" ." }"#, #"Say "hi" or "ho" ."#),
+            (#"{"answer":""}"#, ""), (#"{"answer":"a"\n b"}"#, "a\"\n b"),
+        ] {
+            #expect(m.matches(raw), "\(raw)")
+            #expect(EnvelopeStreamParser.parse(raw, bareQuotes: true) == .answer(said), "\(raw)")
+            // Streamed letter by letter: the same text, never a quotation mark that was the end.
+            var p = EnvelopeStreamParser(bareQuotes: true), shown = ""
+            for c in raw { shown += p.add(String(c)); #expect(said.hasPrefix(shown), "\(shown)") }
+            #expect(shown == said)
+        }
+        // Stopped at the length limit: its text, not the raw envelope.
+        #expect(EnvelopeStreamParser.parse(#"{"answer":"It says "no" and th"#, bareQuotes: true) == .answer(#"It says "no" and th"#))
+        #expect(EnvelopeStreamParser.parse(#"{"answer":"Fine."#, bareQuotes: true) == .answer("Fine."))
+        // A tool call and a server's reply are read as before.
+        #expect(EnvelopeStreamParser.parse(#"{"tool":"get_lines","args":{"start":1"#, bareQuotes: true) == nil)
+        #expect(EnvelopeStreamParser.parse(#"{"answer":"a "b" c"}"#) == nil)
+        #expect(!m.matches(#"{"answer":"x"} and more"#))
+    }
+
     @Test func rejectsWhatTheUntypedGrammarLetThrough() throws {
         let m = try Self.matcher()
         for bad in [
