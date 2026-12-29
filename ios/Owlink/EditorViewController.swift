@@ -267,6 +267,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
     #if DEBUG
+    /// Tests: runs just before unsaved text from a crash is offered.
+    var testBeforeRecoveryOffer: (() -> Void)?
     /// Tests: what presentWhenFree sees on top (the test bundle has no scene, so a second modal never shows).
     var testAlertTop: AlertPresentation.Top?
     /// Tests: tries the changed-elsewhere alert waits for (default 40, about ten seconds).
@@ -425,7 +427,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             pendingRecovery = nil
             switch r {
             case .restore(let rec): restoreRecovered(rec)
-            case .offer(let rec): offerRecovered(rec)
+            case .offer(let rec):
+                #if DEBUG
+                testBeforeRecoveryOffer?()
+                #endif
+                offerRecovered(rec)
             case .offerText(let rec): RecoveryOffer.present(RecoveryOffer.notFoundAlert(for: rec) {}, self)
             }
         }
