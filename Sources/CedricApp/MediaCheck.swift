@@ -55,20 +55,20 @@ extension DevChecks {
                 let s = sound?.statusBar.position.stringValue ?? "-"
                 expect(s == "Audio · WAV · 0:03 · 48 KB", "the status bar describes the sound", s)
             },
-            until("the sound's details are at its left") { sound?.details.isHidden == false },
+            until("the sound's details are at its left") { sound?.details.panel.isHidden == false },
             sync {
-                let shown = sound!.details.rows.map { "\($0.label): \($0.value)" }.joined(separator: ", ")
+                let shown = sound!.details.panel.rows.map { "\($0.label): \($0.value)" }.joined(separator: ", ")
                 expect(shown == "Format: WAV, Codec: Linear PCM, Sample rate: 8 kHz, Channels: Mono, Bit depth: 16-bit, Bit rate: 128 kbps, Length: 0:03, File size: 48 KB",
                        "they are the codec and sound format", shown)
-                let panel = sound!.details.frame, view = sound!.playerView!.frame
-                expect(panel.minX == 0 && view.minX == panel.maxX && view.maxX == sound!.playerView!.superview!.bounds.maxX, "beside the player, not over it", "\(panel) \(view)")
+                let panel = sound!.details.panel.frame, view = sound!.details.content.frame
+                expect(panel.minX == 0 && view.minX == panel.maxX && view.maxX == sound!.details.bounds.maxX, "beside the player, not over it", "\(panel) \(view)")
                 let window = sound!.window!, wide = window.frame
                 window.setContentSize(NSSize(width: 500, height: 400))
                 window.contentView?.layoutSubtreeIfNeeded()
-                expect(sound!.details.isHidden && sound!.playerView!.frame.minX == 0, "a narrow tab is all player", "\(sound!.playerView!.frame)")
+                expect(sound!.details.panel.isHidden && sound!.details.content.frame.minX == 0, "a narrow tab is all player", "\(sound!.details.content.frame)")
                 window.setFrame(wide, display: true)
                 window.contentView?.layoutSubtreeIfNeeded()
-                expect(!sound!.details.isHidden, "and a wide one has them again")
+                expect(!sound!.details.panel.isHidden, "and a wide one has them again")
                 sound?.play()
             },
             until("it plays") { (sound?.time ?? 0) > 0.2 },
@@ -85,7 +85,19 @@ extension DevChecks {
             until("the movie's first frame is on screen") { movie?.playerView?.value(forKey: "readyForDisplay") as? Bool == true },
             snapshot("media-movie.png"),
             sync {
-                expect(movie?.details.isHidden == true && movie?.playerView?.frame.minX == 0, "a movie fills the tab, without audio details")
+                let m = movie!.details
+                let shown = m.panel.rows.filter { $0.label != "Video bit rate" && $0.label != "File size" }.map { "\($0.label): \($0.value)" }.joined(separator: ", ")
+                expect(shown == "Format: MP4, Dimensions: 64 × 48, Video codec: H.264, Frame rate: 5 fps, Length: 0:02", "a movie's details", shown)
+                expect(!m.panel.isHidden && m.content.frame.minX == m.panel.frame.maxX, "at its left")
+                let item = menuItem(action: #selector(MediaTabController.toggleFileDetails(_:)))
+                expect(item.map(enabled) == true && item?.title == "Hide File Details", "View › Hide File Details", item?.title ?? "-")
+                movie?.toggleFileDetails(nil)
+                m.layoutSubtreeIfNeeded()
+                expect(m.panel.isHidden && m.content.frame == m.bounds, "hides them")
+                expect(item.map(enabled) == true && item?.title == "Show File Details", "and offers them again", item?.title ?? "-")
+                movie?.toggleFileDetails(nil)
+                m.layoutSubtreeIfNeeded()
+                expect(!m.panel.isHidden, "and shows them again")
                 let at = sound?.time ?? 0
                 let saved = sound?.sessionTab.media?.time ?? -1
                 expect(at > 0.2 && abs(saved - at) < 0.05, "the session keeps the place", "\(saved) at \(at)")
@@ -140,12 +152,12 @@ extension DevChecks {
             },
             sync { app.open(song) },
             until("a song's tags are listed first") {
-                app.mediaTabs.last?.details.rows.prefix(3).map(\.value) == ["Night Flight", "Samantha", "Owl Songs"]
+                app.mediaTabs.last?.details.panel.rows.prefix(3).map(\.value) == ["Night Flight", "Samantha", "Owl Songs"]
             },
             snapshot("media-song.png"),
             sync { app.open(bad) },
             until("a damaged movie says so") { app.mediaTabs.last?.message?.contains("can’t be played") == true },
-            sync { expect(app.mediaTabs.last?.details.isHidden == true, "and has no details") },
+            sync { expect(app.mediaTabs.last?.details.panel.isHidden == true, "and has no details") },
             sync {
                 for (u, data) in originals { expect((try? Data(contentsOf: u)) == data, "\(u.lastPathComponent) is unchanged on disk") }
             },

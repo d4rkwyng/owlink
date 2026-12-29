@@ -89,8 +89,7 @@ private final class KeyWatch: NSObject {
 
 /// One audio or video tab: macOS's own player (AVPlayerView: play, scrub,
 /// volume, speed, full screen, Picture in Picture), in a window tabbed with
-/// the editor's. An audio file's codec, sound format and tags are at its
-/// left. It opens paused, keeps playing while another tab is in
+/// the editor's. The file's codec, size and tags are at its left. It opens paused, keeps playing while another tab is in
 /// front, and stops when it closes. Never writes to the file.
 ///
 /// Launch speed: AVKit is loaded, and the player made, only when the tab is
@@ -114,9 +113,9 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     private var statusWatch: KeyWatch?
     private var fileModified: Date?
     private var messageLabel: NSTextField?
-    private let body = MediaBody()
-    /// The codec, sound format and tags beside an audio file's player.
-    var details: AudioDetailsPanel { body.details }
+    private let body = NSView()
+    /// The codec, size and tags beside the player.
+    private(set) lazy var details = DetailsBody(content: body)
     private var detailsRead: Task<Void, Never>?
     let statusBar = StatusBar()
     private var appearanceObserver: NSObjectProtocol?
@@ -159,11 +158,11 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
         bar.alignment = .centerY
         bar.isHidden = !Self.canTranscribe
-        let stack = NSStackView(views: [body, bar, statusBar])
+        let stack = NSStackView(views: [details, bar, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .width
-        body.setContentHuggingPriority(.init(1), for: .vertical)
+        details.setContentHuggingPriority(.init(1), for: .vertical)
         window.contentView = stack
         window.title = fileURL.lastPathComponent
         window.representedURL = fileURL
@@ -184,7 +183,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         statusBar.background = NSColor(hex: palette.statusBar)
         body.wantsLayer = true
         body.layer?.backgroundColor = NSColor(hex: palette.gutterBackground).cgColor
-        body.details.apply(palette)
+        details.panel.apply(palette)
     }
 
     // MARK: Loading
@@ -206,8 +205,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             return
         }
         made.view.frame = body.bounds
+        made.view.autoresizingMask = [.width, .height]
         body.addSubview(made.view)
-        body.playerView = made.view
         playerView = made.view
         player = made.player
         if let time { AVKitRuntime.seek(made.player, to: time) }
@@ -236,7 +235,11 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             if let d = seconds.flatMap(MediaInfoText.duration) { parts.append(d) }
             if let bytes { parts.append(ImageInfoText.fileSize(bytes)) }
             statusBar.position.stringValue = parts.joined(separator: " · ")
-            if size.width <= 0 { showDetails(of: item, seconds: seconds, fileBytes: bytes) }
+            if size.width > 0 {
+                details.show(videoDetails(item, size).rows(format: format, seconds: seconds, fileBytes: bytes), palette: palette)
+            } else {
+                showDetails(of: item, seconds: seconds, fileBytes: bytes)
+            }
         case 2:
             let name = fileURL.lastPathComponent
             unload()
@@ -253,9 +256,27 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         detailsRead = Task { [weak self, weak item] in
             let read = await Task.detached(priority: .userInitiated) { AudioDetails.read(url, format: format) }.value
             guard let self, let item, !Task.isCancelled, item === self.player?.value(forKey: "currentItem") as? NSObject else { return }
-            self.body.details.show((read ?? AudioDetails()).rows(format: format, seconds: seconds, fileBytes: fileBytes), palette: self.palette)
-            self.body.hasDetails = true
+            self.details.show((read ?? AudioDetails()).rows(format: format, seconds: seconds, fileBytes: fileBytes), palette: self.palette, minimumWidth: 640)
         }
+    }
+
+    /// The movie's codecs and frame rate, from the tracks the player has
+    /// already loaded.
+    private func videoDetails(_ item: NSObject, _ size: NSSize) -> VideoDetails {
+        var d = VideoDetails(width: Int(size.width), height: Int(size.height))
+        let tracks = (item.value(forKey: "tracks") as? [NSObject] ?? []).compactMap { $0.value(forKey: "assetTrack") as? NSObject }
+        func first(_ type: String) -> NSObject? { tracks.first { $0.value(forKey: "mediaType") as? String == type } }
+        func format(_ track: NSObject) -> CMFormatDescription? {
+            guard let all = track.value(forKey: "formatDescriptions") as? [AnyObject], let one = all.first,
+                  CFGetTypeID(one) == CMFormatDescriptionGetTypeID() else { return nil }
+            return unsafeDowncast(one, to: CMFormatDescription.self)
+        }
+        if let picture = first("vide") {
+            d.setPicture(format(picture), frameRate: (picture.value(forKey: "nominalFrameRate") as? NSNumber)?.doubleValue ?? 0,
+                         bitRate: (picture.value(forKey: "estimatedDataRate") as? NSNumber)?.doubleValue ?? 0)
+        }
+        if let sound = first("soun") { d.setSound(format(sound)) }
+        return d
     }
 
     private func detectFormat() -> MediaFormat? {
@@ -297,8 +318,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         playerView = nil
         detailsRead?.cancel()
         detailsRead = nil
-        body.playerView = nil
-        body.hasDetails = false
+        details.show([], palette: palette)
         player = nil
     }
 
@@ -439,6 +459,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         onClose?(self)
         transcription?.cancel()
         unload()
+        details.stop()
         window?.delegate = nil
         window?.contentView = NSView()
     }
@@ -462,6 +483,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     // MARK: Menus
 
+    @objc func toggleFileDetails(_ sender: Any?) { Settings.shared.showFileDetails.toggle() }
+
     @objc func pickLanguageMenu(_ sender: Any?) {}
     @objc func pickEncodingMenu(_ sender: Any?) {}
     @objc func pickLineEndingMenu(_ sender: Any?) {}
@@ -478,6 +501,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         guard let action = item.action else { return false }
         if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
         switch action {
+        case #selector(toggleFileDetails(_:)): return details.validate(item)
         case #selector(openAsText(_:)):
             item.title = String(localized: "Transcribe to Text")
             return Self.canTranscribe && isReady && transcription == nil

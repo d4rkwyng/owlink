@@ -171,6 +171,9 @@ extension DevChecks {
             sync {
                 let size = ImageInfoText.fileSize(Int64((try? png.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0))
                 expect(status() == "2400 × 1600 px · \(size) · PNG · sRGB", "status bar: pixel size, file size, format, colour space", status())
+                let shown = tab!.details.panel.rows.map { "\($0.label): \($0.value)" }.joined(separator: ", ")
+                expect(shown.hasPrefix("Format: PNG, Dimensions: 2400 × 1600, Color space: sRGB, Bit depth: 8-bit") && shown.hasSuffix("File size: \(size)"), "its details", shown)
+                expect(!tab!.details.panel.isHidden && tab!.details.content.frame.minX == tab!.details.panel.frame.maxX, "at its left")
                 let fit = ImageZoom.fitScale(imageWidth: 2400, imageHeight: 1600, viewWidth: Double(tab!.scrollView.contentSize.width),
                                              viewHeight: Double(tab!.scrollView.contentSize.height))
                 expect(abs(scale() - fit) < 0.002, "fit to the window by default", "\(scale()) vs \(fit)")

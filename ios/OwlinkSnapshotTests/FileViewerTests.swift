@@ -61,6 +61,9 @@ final class FileViewerTests: XCTestCase {
         return try write("photo.png", data)
     }
 
+    /// 2 seconds of a 64×48 H.264 test pattern.
+    private static let clipBase64 = "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANnbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAArZ0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAwAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAQAAABAAAAAAIubWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAUABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAAB2W1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAZlzdGJsAAAAwXN0c2QAAAAAAAAAAQAAALFhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAMABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAN2F2Y0MBZAAK/+EAGWdkAAqscgREewEQAAADABAAAAMAoPEiWEYBAAdo6EODksiw/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAABQwAAAAAAAAABhzdHRzAAAAAAAAAAEAAAAKAAAIAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAOGN0dHMAAAAAAAAABQAAAAEAABAAAAAAAQAAUAAAAAABAAAgAAAAAAMAAAAAAAAABAAACAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAoAAAABAAAAPHN0c3oAAAAAAAAAAAAAAAoAAAPwAAAAfAAAAEsAAAANAAAADAAAAAwAAAAMAAAADAAAAAwAAAAMAAAAFHN0Y28AAAAAAAAAAQAAA5cAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAAUUbWRhdAAAAq8GBf//q9xF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjUgcjMyMjIgYjM1NjA1YSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjUgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0xIHJlZj0xNiBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgzOjB4MTMzIG1lPXVtaCBzdWJtZT0xMCBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTI0IGNocm9tYV9tZT0xIHRyZWxsaXM9MiA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz04IGJfcHlyYW1pZD0yIGJfYWRhcHQ9MiBiX2JpYXM9MCBkaXJlY3Q9MyB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTEwMCBrZXlpbnRfbWluPTUgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD02MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTQwLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAE5ZYiBAH/RVinYOB5z8nYkxkDpuTY0lm46pVZ8uwTMnFYVePiBG0JhV3jijpJ9cQAFSjOPkAeX8ElHinAH2OkUmyu2V36csE+IZfjN2xlryJl/VDQcBJkEhNQfji9H5XMJlOpN4WFxpFj1cgWABQtqLeY+/eiQk8cA2rHiMmZV7a4WA1k5rzLBYQjN8aWC1/OiaxaEbggGACswR6cuTIRIjhfNX3Rsd43Za6KOlaUugpDnRVmlhKX5EhRLfLrh24l4UBU20tn+hO0Dt+6K4r4kH4aWwe4BO5beMnVSbr41obVjy//F+T1szRS8r7LmfSUsZQeip02Z9CUELn4xfd4YUk5jK/I33ezoMUR4IL/EPzmTA658iN1hQA+p+EmQ8VGvDLpiZUYNmF4aC+uD4Qf4NT+aFpoc/9PpsQAAAHhBmgktiM/L+pNX3v/U8gLGgwGNnI3NSjwQRfkxiIQ52l6EZ6H6MrY6vAVJMBbKDvRLG4s+HQi8W9qP7lwuelLzE2SRNTIgsgAoGcah4RN9ezjScwV69LSLAr+SVQ789UaCE6AdifSuPeDfUl/aVDOayi8MF4SfX0AAAABHQZ4QhxJ/31V/HPzePbnyAxov9lEPkvkmDT//8gOJ/0Jdjmy8TNYIX+iQ8oH9TuMFX4i/AET1OdtIf40gkala2nf/j4iLGy0AAAAJAZ4YJojP6HI4AAAACAGeGE6Iz66BAAAACAGeGG6Iz66BAAAACAGeGK1Iz66BAAAACAGeGM1Iz66BAAAACAGeGO1Iz66AAAAACAGeGQ1Iz66A"
+
     /// A second of silence: 8 kHz, 16-bit, mono.
     private func wav() throws -> URL {
         func le(_ n: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } }
@@ -221,8 +224,8 @@ final class FileViewerTests: XCTestCase {
     func testASoundsDetailsAreBesideItOnIPad() async throws {
         let viewer = show(try wav(), size: CGSize(width: 1180, height: 820))
         viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
-        for _ in 0..<100 where viewer.audioDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
-        let details = try XCTUnwrap(viewer.audioDetails), quickLook = try XCTUnwrap(viewer.quickLook)
+        for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let details = try XCTUnwrap(viewer.fileDetails), quickLook = try XCTUnwrap(viewer.quickLook)
         viewer.view.setNeedsLayout()
         viewer.view.layoutIfNeeded()
         XCTAssertEqual(details.rows.map(\.value), ["WAV", "Linear PCM", "8 kHz", "Mono", "16-bit", "128 kbps", "0:01", "16 KB"])
@@ -236,15 +239,48 @@ final class FileViewerTests: XCTestCase {
             viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
         }
         let shot = XCTAttachment(image: image)
-        shot.name = "audio-details-ipad"
+        shot.name = "file-details-ipad"
         shot.lifetime = .keepAlways
         add(shot)
 
         let phone = show(try wav(), size: CGSize(width: 390, height: 844))
-        for _ in 0..<100 where phone.audioDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<100 where phone.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
         phone.view.layoutIfNeeded()
-        XCTAssertEqual(phone.audioDetails?.isHidden, true)
+        XCTAssertEqual(phone.fileDetails?.isHidden, true)
         XCTAssertEqual(phone.quickLook?.view.frame, phone.view.bounds)
+    }
+
+    /// A movie, an image and a 3D model have theirs too, and the ••• menu hides them.
+    func testEveryPictureHasItsDetailsAndTheMenuHidesThem() async throws {
+        defer { UserDefaults.standard.removeObject(forKey: "showFileDetails") }
+        let movie = try write("clip.mp4", XCTUnwrap(Data(base64Encoded: Self.clipBase64)))
+        let stl = try write("one.stl", Data("solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 0\nendloop\nendfacet\nendsolid a\n".utf8))
+        for (url, first) in [(movie, ["MP4", "64 × 48", "H.264", "5 fps"]), (try png(), ["PNG"]), (stl, ["STL (text)", "10 × 20 × 0", "1"])] {
+            let name = url.lastPathComponent
+            let viewer = show(url, size: CGSize(width: 1180, height: 820))
+            viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+            for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+            let details = try XCTUnwrap(viewer.fileDetails, name)
+            let content = try XCTUnwrap(viewer.quickLook?.view ?? viewer.modelViewer?.view, name)
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+            XCTAssertEqual(Array(details.rows.prefix(first.count).map(\.value)), first, name)
+            XCTAssertFalse(details.isHidden, name)
+            XCTAssertEqual(content.frame.minX, details.frame.maxX, accuracy: 0.5, name)
+            viewer.toggleFileDetails()
+            XCTAssertTrue(details.isHidden, name)
+            XCTAssertEqual(content.frame, viewer.view.bounds, name)
+            viewer.toggleFileDetails()
+            XCTAssertFalse(details.isHidden, name)
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { _ in
+                viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = "file-details-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 
     func testATranscriptOpensInTheReadOnlyTextView() async throws {

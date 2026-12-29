@@ -1333,14 +1333,11 @@ that only has a sound's name stays in the editor. The tab opens paused;
 Space plays and pauses. It keeps playing while you type in another tab,
 stops when you close it, and comes back with the session at its place,
 paused. The status bar shows the format, picture size, length and file
-size. An audio file also shows its details at the left of the player:
-title, artist and album if it has them, then the codec, sample rate,
-channels, bit depth and bit rate. They hide when the window is narrow. A damaged or protected file says it can't be played. Matroska,
+size, and [the file's details](#file-details) are at the left. A damaged or protected file says it can't be played. Matroska,
 WebM, Ogg and AVI files aren't played and open in the hex view as before.
 File › Open in <default app>. Owlink is an alternate player (Music and
 QuickTime Player stay the defaults) and never writes to the file. On
-iPhone and iPad they play in Quick Look; on iPad an audio file's details
-are at its left too.
+iPhone and iPad they play in Quick Look.
 
 **Transcribe to Text** (the button under the player, or the File menu)
 turns the speech into text in a new untitled tab, with a blank line where
@@ -1350,6 +1347,18 @@ sent anywhere, and Cedric doesn't have to be on. If the language's speech
 model isn't on the Mac yet, Owlink asks before macOS downloads it from
 Apple. It needs macOS 26 or later on Apple silicon. On iPhone and iPad it
 is in the viewer's ••• menu, and the text opens read-only.
+
+### File details
+
+**Audio, video, images and 3D models show their details at the left.**
+Audio: title, artist, album, codec, sample rate, channels, bit depth and
+bit rate. Video: dimensions, codecs, frame rate and bit rate. Images:
+dimensions, color space, resolution and, for a photo, when it was taken,
+the camera, lens and settings (never the place). 3D models: size and
+triangles. What a file doesn't say is left out. **View › Hide File
+Details** hides them for every file until you show them again, and they
+make way when the window is narrow. On iPad they are beside the file too,
+and the ••• menu hides them.
 
 ### 3D models open in a 3D tab
 

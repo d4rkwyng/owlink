@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import QuickLook
 import PDFKit
@@ -249,6 +250,11 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 self?.presentQuickLook()
             })
         }
+        // In the menu wherever it can have an effect: an iPad's window can be narrow for now.
+        if fileDetails != nil, UIDevice.current.userInterfaceIdiom == .pad {
+            items.append(UIAction(title: Self.showsFileDetails ? String(localized: "Hide File Details") : String(localized: "Show File Details"),
+                                  image: UIImage(systemName: "info.circle")) { [weak self] _ in self?.toggleFileDetails() })
+        }
         items.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             self?.share()
         })
@@ -285,6 +291,7 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         view.addSubview(model.view)
         model.didMove(toParent: self)
         modelViewer = model
+        model.onDetails = { [weak self] rows in self?.showFileDetails(rows) }
     }
 
     // MARK: PDF
@@ -369,46 +376,87 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         view.addSubview(ql.view)
         ql.didMove(toParent: self)
         quickLook = ql
-        if plan.kind == .media { readAudioDetails() }
+        if plan.kind == .media || plan.kind == .image { readFileDetails() }
     }
 
-    /// The codec, sound format and tags of an audio file, at the left of
-    /// Quick Look where there is room (iPad).
-    private(set) var audioDetails: AudioDetailsView?
+    // MARK: File details
 
-    private func readAudioDetails() {
-        let url = url
+    /// Codec, size, tags, camera: at the left of a sound, movie, image or 3D
+    /// model where there is room (iPad).
+    private(set) var fileDetails: FileDetailsView?
+    /// Whether the details are wanted; the ••• menu changes it for every viewer.
+    static var showsFileDetails: Bool {
+        get { UserDefaults.standard.object(forKey: "showFileDetails") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showFileDetails") }
+    }
+
+    private func readFileDetails() {
+        let url = url, kind = plan.kind
         Task { [weak self] in
-            let rows = await Task.detached(priority: .userInitiated) { () -> [AudioDetails.Row] in
-                let handle = try? FileHandle(forReadingFrom: url)
-                let prefix = (try? handle?.read(upToCount: DocumentKind.prefixLength)) ?? Data()
-                try? handle?.close()
-                guard let format = MediaFormat.detect(prefix) ?? MediaFormat.forExtension(url.lastPathComponent), format.isSoundOnly,
-                      let details = AudioDetails.read(url, format: format) else { return [] }
-                let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
-                return details.rows(format: format, seconds: details.seconds, fileBytes: bytes)
-            }.value
-            guard let self, !rows.isEmpty else { return }
-            let details = AudioDetailsView(rows: rows)
-            self.view.addSubview(details)
-            self.audioDetails = details
-            self.placeAudioDetails()
+            let rows = await Self.fileDetailRows(url, kind)
+            self?.showFileDetails(rows)
         }
+    }
+
+    private func showFileDetails(_ rows: [FileDetailRow]) {
+        guard !rows.isEmpty, fileDetails == nil else { return }
+        let details = FileDetailsView(rows: rows)
+        view.addSubview(details)
+        fileDetails = details
+        placeFileDetails()
+        updateMenu()
+    }
+
+    nonisolated private static func fileDetailRows(_ url: URL, _ kind: DocumentKind) async -> [FileDetailRow] {
+        if kind == .image { return ImageDetails.read(url) ?? [] }
+        let handle = try? FileHandle(forReadingFrom: url)
+        let prefix = (try? handle?.read(upToCount: DocumentKind.prefixLength)) ?? Data()
+        try? handle?.close()
+        let named = MediaFormat.forExtension(url.lastPathComponent)
+        guard let format = MediaFormat.detect(prefix) ?? named else { return [] }
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+        if !format.isSoundOnly {
+            let asset = AVURLAsset(url: url, options: format == named ? nil : [AVURLAssetOverrideMIMETypeKey: format.mimeType])
+            let seconds = (try? await asset.load(.duration))?.seconds
+            if let picture = try? await asset.loadTracks(withMediaType: .video).first,
+               let (size, turn, rate, data, formats) = try? await picture.load(.naturalSize, .preferredTransform, .nominalFrameRate, .estimatedDataRate, .formatDescriptions) {
+                let shown = size.applying(turn)
+                var d = VideoDetails(width: Int(abs(shown.width)), height: Int(abs(shown.height)))
+                d.setPicture(formats.first, frameRate: Double(rate), bitRate: Double(data))
+                if let sound = try? await asset.loadTracks(withMediaType: .audio).first {
+                    d.setSound((try? await sound.load(.formatDescriptions))?.first)
+                }
+                return d.rows(format: format, seconds: seconds, fileBytes: bytes)
+            }
+        }
+        guard let details = AudioDetails.read(url, format: format) else { return [] }
+        return details.rows(format: format, seconds: details.seconds, fileBytes: bytes)
+    }
+
+    private var hasRoomForDetails: Bool {
+        traitCollection.horizontalSizeClass == .regular && view.bounds.width >= FileDetailsView.minimumViewerWidth
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        placeAudioDetails()
+        placeFileDetails()
     }
 
-    private func placeAudioDetails() {
-        guard let audioDetails, let quickLook else { return }
+    private func placeFileDetails() {
+        guard let fileDetails, let content = quickLook?.view ?? modelViewer?.view else { return }
         let safe = view.safeAreaInsets, bounds = view.bounds
-        let shown = traitCollection.horizontalSizeClass == .regular && bounds.width >= AudioDetailsView.minimumViewerWidth
-        audioDetails.isHidden = !shown
-        let left = shown ? safe.left + AudioDetailsView.width : 0
-        audioDetails.frame = CGRect(x: safe.left, y: safe.top, width: AudioDetailsView.width, height: bounds.height - safe.top)
-        quickLook.view.frame = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+        let shown = hasRoomForDetails && Self.showsFileDetails
+        fileDetails.isHidden = !shown
+        let left = shown ? safe.left + FileDetailsView.width : 0
+        fileDetails.frame = CGRect(x: safe.left, y: safe.top, width: FileDetailsView.width, height: bounds.height - safe.top)
+        let rest = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+        if content.frame != rest { content.frame = rest }
+    }
+
+    func toggleFileDetails() {
+        Self.showsFileDetails.toggle()
+        placeFileDetails()
+        updateMenu()
     }
 
     /// The sheet's "Open in Quick Look": over the grid, with its own Done.

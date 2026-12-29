@@ -94,6 +94,8 @@ final class ModelViewController: UIViewController {
     let messageLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .large)
     private(set) var problem: String?
+    /// Its size and triangles, once it is read.
+    var onDetails: (([FileDetailRow]) -> Void)?
     private var job: Task<Void, Never>?
 
     init(url: URL) {
@@ -148,21 +150,23 @@ final class ModelViewController: UIViewController {
     private func load() {
         let url = url
         job = Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Result { () -> (ModelRenderer, [String]) in
+            let result = Result { () -> (ModelRenderer, [String], [FileDetailRow]) in
                 guard let format = ModelFormat.forModel(url: url) else { throw ModelError.damaged }
                 let mesh = try ModelMesh.load(url: url, format: format, isCancelled: { Task.isCancelled })
                 return (try ModelRenderer(mesh: mesh),
-                        [ModelText.size(mesh), ModelText.triangles(mesh.triangleCount), ModelText.missing(mesh)].compactMap { $0 })
+                        [ModelText.size(mesh), ModelText.triangles(mesh.triangleCount), ModelText.missing(mesh)].compactMap { $0 },
+                        ModelText.rows(mesh, format: format, fileBytes: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)))
             }
             guard !Task.isCancelled else { return }
             await self?.finish(result)
         }
     }
 
-    private func finish(_ result: Result<(ModelRenderer, [String]), any Error>) {
+    private func finish(_ result: Result<(ModelRenderer, [String], [FileDetailRow]), any Error>) {
         spinner.stopAnimating()
         switch result {
-        case .success(let (renderer, words)):
+        case .success(let (renderer, words, rows)):
+            onDetails?(rows)
             modelView.renderer = renderer
             facts.text = words.joined(separator: " · ")
             modelView.accessibilityLabel = ([url.lastPathComponent, String(localized: "3D model")] + words).joined(separator: ", ")

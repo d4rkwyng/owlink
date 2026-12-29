@@ -1,22 +1,22 @@
 import CedricCore
 import UIKit
 
-/// The details at the left of an audio file on iPad: its tags, codec and
-/// sound format, as on the Mac.
-final class AudioDetailsView: UIScrollView {
+/// The details at the left of a sound, movie, image or 3D model on iPad:
+/// codec, size, tags, camera and so on, as on the Mac.
+final class FileDetailsView: UIScrollView {
     static let width: CGFloat = 290
-    /// The narrowest viewer with room for it beside Quick Look.
+    /// The narrowest viewer with room for it beside the file.
     static let minimumViewerWidth: CGFloat = 700
 
-    let rows: [AudioDetails.Row]
+    let rows: [FileDetailRow]
     private let edge = UIView()
 
-    init(rows: [AudioDetails.Row]) {
+    init(rows: [FileDetailRow]) {
         self.rows = rows
         super.init(frame: .zero)
         backgroundColor = .secondarySystemBackground
         alwaysBounceVertical = false
-        accessibilityIdentifier = "viewer.audioDetails"
+        accessibilityIdentifier = "viewer.fileDetails"
         let stack = UIStackView(arrangedSubviews: rows.map(Self.line))
         stack.axis = .vertical
         stack.spacing = 12
@@ -40,7 +40,7 @@ final class AudioDetailsView: UIScrollView {
     }
 
     /// The label over its value: long titles and large text sizes both fit.
-    private static func line(_ row: AudioDetails.Row) -> UIView {
+    private static func line(_ row: FileDetailRow) -> UIView {
         let label = UILabel(), value = UILabel()
         label.text = row.label
         label.font = .preferredFont(forTextStyle: .footnote)

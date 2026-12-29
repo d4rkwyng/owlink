@@ -1,15 +1,12 @@
 import AppKit
 import CedricCore
 
-/// The details at the left of an audio file's player: its tags, codec and
-/// sound format. Scrolls when the window is short.
+/// The details at the left of a sound, movie, image or 3D model: codec, size,
+/// tags, camera and so on. Scrolls when the window is short.
 @MainActor
-final class AudioDetailsPanel: NSScrollView {
+final class FileDetailsPanel: NSScrollView {
     static let width: CGFloat = 250
-    /// The narrowest player tab with room for it beside the player.
-    static let minimumTabWidth: CGFloat = 640
-
-    private(set) var rows: [AudioDetails.Row] = []
+    private(set) var rows: [FileDetailRow] = []
     private let grid = NSGridView()
     private let edge = NSBox()
 
@@ -23,8 +20,8 @@ final class AudioDetailsPanel: NSScrollView {
         autohidesScrollers = true
         borderType = .noBorder
         drawsBackground = true
-        identifier = NSUserInterfaceItemIdentifier("media.details")
-        setAccessibilityLabel(String(localized: "Audio details"))
+        identifier = NSUserInterfaceItemIdentifier("viewer.details")
+        setAccessibilityLabel(String(localized: "File details"))
         let content = Flipped()
         content.translatesAutoresizingMaskIntoConstraints = false
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -53,7 +50,7 @@ final class AudioDetailsPanel: NSScrollView {
         edge.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
     }
 
-    func show(_ rows: [AudioDetails.Row], palette: EditorPalette) {
+    func show(_ rows: [FileDetailRow], palette: EditorPalette) {
         self.rows = rows
         while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
         for view in grid.subviews { view.removeFromSuperview() }
@@ -84,22 +81,46 @@ final class AudioDetailsPanel: NSScrollView {
     }
 }
 
-/// The player's place: all of it, or beside the details when there are some
-/// and the tab is wide enough.
+/// A viewer's content, with the file's details at its left when there are
+/// some, View › Show File Details is on, and the tab is wide enough.
 @MainActor
-final class MediaBody: NSView {
-    var playerView: NSView? { didSet { needsLayout = true } }
-    let details = AudioDetailsPanel()
-    /// Whether the file is a sound whose details are known.
-    var hasDetails = false { didSet { needsLayout = true } }
+final class DetailsBody: NSView {
+    let content: NSView
+    let panel = FileDetailsPanel()
+    /// The narrowest tab with room for both: less for a sound, which has no picture.
+    private var minimumWidth: CGFloat = 800
+    private var observer: NSObjectProtocol?
 
-    init() {
-        super.init(frame: .zero)
-        details.isHidden = true
-        addSubview(details)
+    init(content: NSView) {
+        self.content = content
+        super.init(frame: content.frame)
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.autoresizingMask = []
+        panel.isHidden = true
+        addSubview(content)
+        addSubview(panel)
+        observer = NotificationCenter.default.addObserver(forName: .cedricFileDetailsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The tab is closing.
+    func stop() {
+        observer.map { NotificationCenter.default.removeObserver($0) }
+        observer = nil
+    }
+
+    var hasRows: Bool { !panel.rows.isEmpty }
+
+    /// No rows: no panel. Placed at once, so that what is then fitted to the
+    /// content has its final size.
+    func show(_ rows: [FileDetailRow], palette: EditorPalette, minimumWidth: CGFloat = 800) {
+        self.minimumWidth = minimumWidth
+        panel.show(rows, palette: palette)
+        place()
+    }
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
@@ -108,10 +129,23 @@ final class MediaBody: NSView {
 
     override func layout() {
         super.layout()
-        let shown = hasDetails && bounds.width >= AudioDetailsPanel.minimumTabWidth
-        details.isHidden = !shown
-        let left = shown ? AudioDetailsPanel.width : 0
-        details.frame = NSRect(x: 0, y: 0, width: AudioDetailsPanel.width, height: bounds.height)
-        playerView?.frame = NSRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+        place()
+    }
+
+    private func place() {
+        let shown = hasRows && Settings.shared.showFileDetails && bounds.width >= minimumWidth
+        if panel.isHidden == shown { panel.isHidden = !shown }
+        let left = shown ? FileDetailsPanel.width : 0
+        let beside = NSRect(x: 0, y: 0, width: FileDetailsPanel.width, height: bounds.height)
+        let rest = NSRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+        if panel.frame != beside { panel.frame = beside }
+        if content.frame != rest { content.frame = rest }
+    }
+
+    /// View › Show File Details, for the tabs that have them.
+    func validate(_ item: NSMenuItem) -> Bool {
+        setShowHide(item, shown: Settings.shared.showFileDetails,
+                    show: String(localized: "Show File Details"), hide: String(localized: "Hide File Details"))
+        return hasRows
     }
 }

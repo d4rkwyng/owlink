@@ -25,37 +25,23 @@ public struct AudioDetails: Equatable, Sendable {
 
     public init() {}
 
-    /// One line of the details: "Codec", "AAC".
-    public struct Row: Equatable, Sendable {
-        public var label: String
-        public var value: String
-
-        public init(_ label: String, _ value: String) {
-            self.label = label
-            self.value = value
-        }
-    }
-
     /// The tags, then the sound, then the file; what isn't known is left out.
-    public func rows(format: MediaFormat?, seconds: Double?, fileBytes: Int64?) -> [Row] {
-        var rows: [Row] = []
-        func add(_ label: String, _ value: String?) {
-            if let value, !value.isEmpty { rows.append(Row(label, value)) }
-        }
-        add(String(localized: "Title"), title)
-        add(String(localized: "Artist"), artist)
-        add(String(localized: "Album"), album)
-        add(String(localized: "Track"), track)
-        add(String(localized: "Year"), year)
-        add(String(localized: "Genre"), genre)
-        add(String(localized: "Format"), format?.displayName)
-        add(String(localized: "Codec"), codec)
-        add(String(localized: "Sample rate"), sampleRate.flatMap(Self.sampleRateText))
-        add(String(localized: "Channels"), channels.flatMap(Self.channelsText))
-        add(String(localized: "Bit depth"), bitsPerSample.map { isFloat ? String(localized: "\($0)-bit float") : String(localized: "\($0)-bit") })
-        add(String(localized: "Bit rate"), bitRate.flatMap(Self.bitRateText))
-        add(String(localized: "Length"), seconds.flatMap(MediaInfoText.duration))
-        add(String(localized: "File size"), fileBytes.map(ImageInfoText.fileSize))
+    public func rows(format: MediaFormat?, seconds: Double?, fileBytes: Int64?) -> [FileDetailRow] {
+        var rows: [FileDetailRow] = []
+        rows.add(String(localized: "Title"), title)
+        rows.add(String(localized: "Artist"), artist)
+        rows.add(String(localized: "Album"), album)
+        rows.add(String(localized: "Track"), track)
+        rows.add(String(localized: "Year"), year)
+        rows.add(String(localized: "Genre"), genre)
+        rows.add(String(localized: "Format"), format?.displayName)
+        rows.add(String(localized: "Codec"), codec)
+        rows.add(String(localized: "Sample rate"), sampleRate.flatMap(Self.sampleRateText))
+        rows.add(String(localized: "Channels"), channels.flatMap(Self.channelsText))
+        rows.add(String(localized: "Bit depth"), bitsPerSample.map { isFloat ? String(localized: "\($0)-bit float") : String(localized: "\($0)-bit") })
+        rows.add(String(localized: "Bit rate"), bitRate.flatMap(Self.bitRateText))
+        rows.add(String(localized: "Length"), seconds.flatMap(MediaInfoText.duration))
+        rows.add(String(localized: "File size"), fileBytes.map(ImageInfoText.fileSize))
         return rows
     }
 
