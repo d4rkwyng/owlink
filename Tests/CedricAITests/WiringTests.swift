@@ -15,6 +15,7 @@ import CedricCore
         #expect(s.isUsable == false)
         #expect(LocalAISettings.intervalChoices.contains(90))
         #expect(LocalAISettings.privacyNoteOnDevice.contains("can be the whole document"))
+        #expect(LocalAISettings.privacyNoteOnDevice.hasSuffix("All of it stays on this Mac."))
         #expect(LocalAISettings.privacyNote == "Hints and grammar checks send only the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name. Ask Cedric sends what you ask about, which can be the whole document. All of it goes to the address above, only if it is a private address (your local network or your Tailscale network), never a public one.")
         #expect(LocalAISettings.weakModelNote == "Small models give weaker hints.")
     }
@@ -31,7 +32,7 @@ import CedricCore
         #expect(s.baseURL.absoluteString == "http://localhost:1234/v1")
         #expect(LocalAISettings.Backend.allCases.map(\.title) == ["Built-in (on this Mac)", "LM Studio on this Mac", "Ollama on this Mac",
                                                                 "Another Mac on your network (URL)", "Apple Intelligence (on this Mac, private)",
-                                                                "Online service (your own API key)"])
+                                                                "Online service (not recommended)"])
     }
 
     @Test func customURLParsing() {
