@@ -32,7 +32,7 @@ public struct ChangeCoalescer: Sendable, Equatable {
 /// one callback on the main actor. A file replaced by a rename (the atomic
 /// save most editors do) or deleted ends the watch on the old inode; the
 /// path is looked at again after a short delay, backing off to 2 s while it
-/// is missing, and the callback runs again once it is back. One descriptor
+/// is missing and to 15 s once it has been gone for a minute, and the callback runs again once it is back. One descriptor
 /// per watch, closed by `stop()`. The open and `fstat` run off the main
 /// thread (see `openQueue`).
 @MainActor
@@ -50,6 +50,8 @@ public final class FileChangeWatch {
     private var fireItem: DispatchWorkItem?
     private var rearmItem: DispatchWorkItem?
     private var rearmDelay: TimeInterval = 0.1
+    /// Since when the file has been missing (nil: it isn't).
+    private var missingSince: Date?
     private var stopped = false
     /// How many times the callback ran (for the checks).
     public private(set) var fireCount = 0
@@ -90,6 +92,7 @@ public final class FileChangeWatch {
         openGeneration += 1   // an open in flight on the old path is closed when it returns
         rearmItem?.cancel(); rearmItem = nil
         rearmDelay = 0.1
+        missingSince = nil
         arm()
     }
 
@@ -157,7 +160,9 @@ public final class FileChangeWatch {
     /// Main thread: the open finished (`fd` < 0: nothing watchable there).
     private func armed(fd: Int32, fromRearm: Bool) {
         guard fd >= 0 else {
-            if fromRearm { rearmDelay = min(rearmDelay * 2, 2.0) }
+            let since = missingSince ?? Date()
+            missingSince = since
+            if fromRearm { rearmDelay = Self.nextRearmDelay(after: rearmDelay, missingFor: Date().timeIntervalSince(since)) }
             scheduleRearm()
             return
         }
@@ -187,6 +192,7 @@ public final class FileChangeWatch {
         source = s
         s.resume()
         rearmDelay = 0.1
+        missingSince = nil
         if fromRearm { schedule(); return }   // it is back: check it
         // First arm or after a retarget: was it written while the open was in
         // flight? The state is read from the descriptor AFTER the source is
@@ -201,6 +207,12 @@ public final class FileChangeWatch {
             if fstat(fd, &st) == 0, DiskStamp.changed(known: known, current: DiskStamp(st))
                 || known.changeTime.map({ $0 != DiskStamp.ChangeTime(st) }) == true { schedule() }
         }
+    }
+
+    /// A save in progress is over in moments. A file deleted for good is not worth a look every 2 s for as long
+    /// as its tab is open; the window checks its file too when it comes to the front.
+    nonisolated static func nextRearmDelay(after delay: TimeInterval, missingFor gone: TimeInterval) -> TimeInterval {
+        min(delay * 2, gone < 60 ? 2 : 15)
     }
 
     /// Looks at the path again soon (the new file is usually there within ms).

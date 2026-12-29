@@ -390,10 +390,8 @@ public enum FindEngine {
         let ns = text as NSString
         let found = matches(re, in: ns)
         guard !found.isEmpty else { return (text, 0) }
-        let out = NSMutableString(string: text)
-        for m in found.reversed() {
-            out.replaceCharacters(in: m.range, with: replacement(for: m, in: ns, template: template, regex: re, options: options))
-        }
+        let out = LineBreaks.spliced(ns, in: NSRange(location: 0, length: ns.length), matches: found.map(\.range),
+                                     replacements: found.map { replacement(for: $0, in: ns, template: template, regex: re, options: options) })
         return (out as String, found.count)
     }
 }
