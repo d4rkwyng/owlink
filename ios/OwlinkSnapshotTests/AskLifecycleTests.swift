@@ -279,6 +279,28 @@ final class AskLifecycleTests: XCTestCase {
         XCTAssertEqual(m.entries.filter { $0.text == OwlBufferReplacement.cardsDroppedNote }.count, 1, "once")
     }
 
+    /// The next question goes with what the earlier answer proposed: "Undo that change" offers the old text again.
+    func testUndoThatChangeOffersTheOldText() async throws {
+        let gate = OwlToolGate.bundled()
+        let engine = ProposingEngine(scoreKey: try XCTUnwrap(gate.scores.keys.first(where: { gate.allowsTools($0) })))
+        var text = "Some notes.\nA secnod line.\n"
+        let m = AskCedricModel(fileName: "notes.md", language: .markdown)
+        m.makeSnapshot = { OwlDocumentSnapshot(text: text, generation: 1, fileName: "notes.md", language: "markdown") }
+        m.documentNow = {
+            AskCedricModel.DocumentNow(text: text as NSString, generation: 1, readOnly: false, large: false, lines: LineIndex(text as NSString))
+        }
+        m.settingsProvider = { LocalAISettings(enabled: true, backend: .ollama, model: "test") }
+        m.makeEngine = { _ in engine }
+        m.ask("Please correct the second line.")
+        await waitFor { !m.running && m.entries.contains { !$0.cards.isEmpty } }
+        text = "Some notes.\nA second line.\n"   // applied
+        m.ask("Undo that change.")
+        await waitFor { !m.running && m.entries.filter { !$0.cards.isEmpty }.count == 2 }
+        let card = try XCTUnwrap(m.entries.last { !$0.cards.isEmpty }?.cards.first)
+        XCTAssertEqual(card.proposal.original, "A second line.")
+        XCTAssertEqual(card.proposal.replacement, "A secnod line.")
+    }
+
     /// An Ask in flight while the buffer is replaced (a reload) must not put its proposals up afterwards:
     /// they were made for the old text. The answer shows a note instead (astra-796).
     func testAskInFlightDropsItsProposalsWhenTheBufferIsReplaced() async throws {

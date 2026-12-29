@@ -280,7 +280,9 @@ final class AskCedricModel: ObservableObject {
     }
 
     private var history: [OwlChatEntry] {
-        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination, subject: $0.subject) }
+        entries.filter { $0.role == .user || $0.role == .owl }.map {
+            OwlChatEntry(role: $0.role, text: $0.text, proposals: $0.cards.map(\.proposal), destination: $0.destination, subject: $0.subject)
+        }
     }
 
     func refreshScope() {

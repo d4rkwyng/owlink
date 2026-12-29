@@ -50,7 +50,7 @@ public enum OwlInlineAssist {
         let omitted = source.length - length
         let truncated = omitted > 0
         let note = truncated
-            ? String(localized: "The selection was truncated because it was too long for this model’s context: only the first \(length) characters were sent; \(omitted) were left out.")
+            ? String(localized: "The selection was truncated because it was too long for this model’s context: only its first \(length) characters were sent; \(omitted) were left out.")
             : nil
         return SelectionClip(text: text, truncated: truncated, omittedUTF16: omitted, note: note)
     }

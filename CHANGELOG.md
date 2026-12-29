@@ -21,6 +21,12 @@ Merged since the last release; ships in the next update.
 - **Cedric with a server:** A server on this device that listens only on the IPv6 address (`::1`) is found under `localhost`.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
+- **Ask Cedric with Apple Intelligence:** Asked about a line far down a long document ("What does line 1561 say?", "the last 5 lines"), Cedric reads it. Before, he said he couldn't see it.
+- **Ask Cedric:** The summary of a long file is checked against the file, as a short one's is: a number, name or quote that isn't in it is listed after the answer.
+- **Cedric on the Mac:** VoiceOver reads whether the owl is quiet, asleep or has a hint, and says when Quiet for 1 Hour begins and ends.
+- **Ask Cedric:** "Put a row after…", "New row:…", "One more item" and the same in German, French, Spanish and Italian count as adding: he can't replace a line that should stay.
+- **Ask Cedric:** Counts and totals over a table (CSV, TSV or Markdown) are right: Owlink counts all the rows and gives him the numbers. He used to count only the rows he could see.
+- **Ask Cedric:** After a rewrite, he knows what he proposed: "What did you change?" and "What did it say before?" get an answer, and "Undo that change" gives you a card that puts the old text back.
 - **Ask Cedric:** A clause number in an answer, such as 10.7, is no longer cut in two and marked as a line he hasn't read.
 - **Outline, Open Quickly and links to headings:** A long Markdown document with no blank lines no longer takes seconds.
 - **Backlinks and Tags (Mac):** Saving a note no longer reads every other note in its folder again.

@@ -401,6 +401,11 @@ final class OwlView: NSView, NSViewToolTipOwner {
 
     // MARK: Keyboard and VoiceOver (astra-717, astra-863)
 
+    /// What he is doing, which is otherwise only drawn: quiet, a hint waiting, asleep (astra-724). nil: nothing special.
+    var spokenState: (() -> String?)?
+
+    override func accessibilityValue() -> Any? { spokenState?() }
+
     /// VoiceOver's press (VO-Space) does what a click does: opens his popover.
     override func accessibilityPerformPress() -> Bool {
         guard let onClick else { return false }

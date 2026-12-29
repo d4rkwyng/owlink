@@ -65,6 +65,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
         super.init()
         overlay.controller = self
         overlay.addSubview(owl)
+        owl.spokenState = { [weak self] in self?.spokenState }
         owl.onClick = { [weak self] in
             // Asleep: a click wakes him.
             if let self, self.owl.pose == .sleepy {
@@ -1064,9 +1065,27 @@ final class OwlController: NSObject, NSPopoverDelegate {
         owl.onClick?()
     }
 
+    /// Nothing on screen says that Quiet began or ended, so VoiceOver does (astra-724).
+    private func startQuietAloud() {
+        OwlHub.shared.startQuiet(for: 3600)
+        announce(String(localized: "Cedric is quiet for 1 hour."))
+    }
+
+    private func endQuietAloud() {
+        OwlHub.shared.endQuiet()
+        announce(String(localized: "Cedric gives hints again."))
+    }
+
+    /// The owl's state as VoiceOver reads it.
+    private var spokenState: String? {
+        if OwlHub.shared.coordinator.isQuiet { return String(localized: "Quiet") }
+        if let bubble { return String(localized: "Hint: \(bubble.hint.title)") }
+        return owl.pose == .sleepy ? String(localized: "Asleep") : nil
+    }
+
     /// Cedric › Quiet for 1 Hour / Resume Hints.
     func toggleQuietFromMenu() {
-        if OwlHub.shared.coordinator.isQuiet { OwlHub.shared.endQuiet() } else { OwlHub.shared.startQuiet(for: 3600) }
+        if OwlHub.shared.coordinator.isQuiet { endQuietAloud() } else { startQuietAloud() }
         popover?.close()
     }
 
@@ -1299,13 +1318,13 @@ final class OwlController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func quietHour() {
-        OwlHub.shared.startQuiet(for: 3600)
+        startQuietAloud()
         popover?.close()
         hideBubble()
     }
 
     @objc private func resume() {
-        OwlHub.shared.endQuiet()
+        endQuietAloud()
         popover?.close()
     }
 
