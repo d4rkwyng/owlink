@@ -54,7 +54,7 @@ import Testing
                         if api == "placeholderString",
                            value.range(of: #"^\d+(?::\d+)?$"#, options: .regularExpression) != nil { continue }
                         if api == "placeholderString", value == #"\(min(2, doc.pageCount))"# { continue }
-                        if api == "placeholderString", value == "http://studio.local:1234/v1" { continue }
+                        if api == "placeholderString", ["http://studio.local:1234/v1", "https://llm.example.com/v1"].contains(value) { continue }
                         if api == "toolTip",
                            value.hasPrefix("/")
                             || value.range(of: #"^\\\([A-Za-z_][A-Za-z0-9_.]*\.path\)$"#, options: .regularExpression) != nil { continue }

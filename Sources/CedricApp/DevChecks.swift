@@ -277,6 +277,7 @@ enum DevChecks {
         case "layouthang": layoutHangCheck(app)
         case "homeend": homeEndCheck(app)
         case "privateinfo": privateInfoCheck(app)
+        case "onlineai": onlineAICheck(app)
         case "terminalhere": terminalHereCheck(app)
         case "writing": writingCheck(app)
         case "readable": readableWidthCheck(app)
@@ -760,6 +761,30 @@ enum DevChecks {
                 expect(tab.isScrolledToBottom, "still at the bottom after the append")
             },
             snapshot("follow-appended.png"),
+            { next in
+                tab.showFindBar(replace: false)
+                tab.findBar.regexBox.state = .off
+                tab.findBar.findField.stringValue = "appended"
+                tab.findChanged()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    expect(tab.findBar.status.stringValue == "2 matches", "Find counts in a followed file", tab.findBar.status.stringValue)
+                    tab.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    tab.find(backwards: false)
+                    // A line arrives while that searches.
+                    tab.tailEvent(.appended("one more appended\n"), shown: FileTail.Shown(bytes: nil, stamp: tab.doc.diskStamp))
+                    expect(tab.findToken != nil, "the search is still running as the line arrives")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        let sel = tab.textView.selectedRange()
+                        expect((tab.text as NSString).substring(with: sel) == "appended", "Find Next goes to its match", "\(sel)")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            expect(tab.findBar.status.stringValue == "3 matches", "the new line is counted", tab.findBar.status.stringValue)
+                            tab.hideFindBar()
+                            tab.scrollToBottom()
+                            next()
+                        }
+                    }
+                }
+            },
             { next in
                 // Scrolled up: an append must not move the view.
                 tab.scrollToLine(10)

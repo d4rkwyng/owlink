@@ -32,7 +32,7 @@ public enum ServerAddressDraft {
     /// Done: the text still in the field counts, if the server field is
     /// shown and the text is not already the saved address.
     public static func commitOnDone(_ typed: String, into settings: inout LocalAISettings) -> Outcome {
-        guard settings.backend.usesServer else { return .unchanged }
+        guard settings.backend.usesLocalServer else { return .unchanged }
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text != settings.shownAddress else { return .unchanged }
         return commit(text, into: &settings)

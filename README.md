@@ -107,13 +107,15 @@ lookup code through a release build with the check switches, not the shipped bin
 
 ## Privacy
 
-Owlink has no accounts or analytics, and Cedric runs on your Mac. On
+Owlink has no accounts or analytics, and Cedric runs on your Mac unless
+you set up an online AI service for him with your own key. On
 first launch it asks whether to check for updates automatically; if you say
 yes, it checks about once a day (from `owlink.app`; only signed updates are
 accepted, and it asks before installing one). Change that any time in
 Settings › General › Automatically check for updates. Otherwise it uses the
 network only when you ask it to: downloading a model, letting a preview
-load remote content, using a model server on your network, or opening a
+load remote content, using a model server on your network or an online AI
+service you set up, or opening a
 link such as Open on GitHub.
 
 ## How Owlink is built
