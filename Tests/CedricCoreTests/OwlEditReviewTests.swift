@@ -36,6 +36,53 @@ import Testing
         #expect(p.state(text: Self.doc as NSString, generation: 4, readOnly: true) == .readOnly)
     }
 
+    /// Tells which threads it was asked on.
+    private final class ThreadSpy: OwlScriptSyntaxChecker, @unchecked Sendable {
+        private let lock = NSLock()
+        private var main: [Bool] = []
+        func syntaxError(in text: String) -> OwlSyntaxError? {
+            lock.withLock { main.append(Thread.isMainThread) }
+            return text.contains("BROKEN") ? OwlSyntaxError(message: "Unexpected identifier", line: 1) : nil
+        }
+        var calls: [Bool] { lock.withLock { main } }
+    }
+
+    /// After typing in a long file the cards are checked off the main thread, with the verdicts the check on it gives;
+    /// asked again meanwhile, once more, on the text of that moment.
+    @MainActor @Test func aLongFilesCardsAreCheckedOffTheMainThread() async throws {
+        func text(_ n: Int, _ end: String) -> String { String(repeating: "let a = 1;\n", count: n) + "let limit = 10;\n" + end }
+        func recheck(_ t: String, _ generation: Int) throws -> OwlCardRecheck {
+            let s = OwlDocumentSnapshot(text: text(8_000, ""), generation: 1, fileName: "a.js", language: "javascript")
+            let good = try OwlEditProposal.anchored(find: "limit = 10", replace: "limit = 20", in: s).get()
+            let bad = try OwlEditProposal.anchored(find: "limit = 10", replace: "limit = BROKEN", in: s).get()
+            return OwlCardRecheck(proposals: [good, bad], text: t, generation: generation, language: "javascript", fileName: "a.js")
+        }
+        let checker = OwlCardChecker()
+        var got: [(Int, [OwlEditProposal.ApplyState])] = []
+
+        // Short: at once.
+        let short = ThreadSpy(), small = try recheck(text(10, ""), 2)
+        checker.check(script: short) { small } deliver: { got.append(($0.generation, $1)) }
+        #expect(got.count == 1 && !short.calls.isEmpty && short.calls.allSatisfy { $0 })
+
+        let long = ThreadSpy(), first = try recheck(text(8_000, ""), 3), last = try recheck(text(8_000, "limit = 10;\n"), 5)
+        #expect((first.text as NSString).length > OwlCardChecker.inlineLimit)
+        checker.check(script: long) { first } deliver: { got.append(($0.generation, $1)) }
+        #expect(got.count == 1, "the main thread goes on")
+        var skipped = 0
+        checker.check(script: long) { skipped += 1; return first } deliver: { got.append(($0.generation, $1)) }
+        checker.check(script: long) { last } deliver: { got.append(($0.generation, $1)) }
+        let end = Date().addingTimeInterval(20)
+        while got.count < 3, Date() < end { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(got.count == 3)
+        #expect(got.map(\.0) == [2, 3, 5] && skipped == 0, "only the latest of those asked for meanwhile")
+        #expect(!long.calls.isEmpty && long.calls.allSatisfy { !$0 })
+        #expect(got[1].1 == first.states(script: long))
+        if case .ready = got[1].1[0] {} else { Issue.record("\(got[1].1[0])") }
+        if case .ready = got[1].1[1] { Issue.record("a broken edit is not ready") }
+        #expect(got[2].1 == [.stale, .stale], "its text is there twice now")
+    }
+
     @Test func cardsAreSearchedOncePerFindAndOnlyWhileThePanelIsVisible() throws {
         #expect(OwlCardRefresh.debounce == 0.15)
         #expect(!OwlCardRefresh.shouldRefresh(panelVisible: false, largeDocument: false, extrasPaused: false, hasCards: true))

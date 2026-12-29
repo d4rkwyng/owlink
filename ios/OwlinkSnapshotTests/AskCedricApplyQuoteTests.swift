@@ -60,6 +60,34 @@ final class AskCedricApplyQuoteTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, text, "one Undo restores it", file: file, line: line)
     }
 
+    /// Typing in a long file: its cards are checked again a moment later, off the main thread, and show the new verdict.
+    func testALongFilesCardFollowsTheTyping() async throws {
+        let editor = editor(String(repeating: "one line of text\n", count: 4_000) + "the limit is 10\n")
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        model.askIsVisible = { true }
+        let s = OwlDocumentSnapshot(text: editor.textView.text, generation: editor.generation, fileName: "a.txt", language: "plain")
+        XCTAssertGreaterThan(s.length, OwlCardChecker.inlineLimit)
+        let p = try OwlEditProposal.anchored(find: "limit is 10", replace: "limit is 20", in: s).get()
+        model.entries = [.init(role: .owl, text: "", cards: [.init(id: 0, proposal: p, needsShowAll: false, firstLine: 4_001, lastLine: 4_001)])]
+        model.refreshCards()
+        func card() -> AskCedricModel.Card? { model.entries.first?.cards.first }
+        func ready() -> Bool { if case .ready = card()?.state { true } else { false } }
+        func until(_ what: String, _ done: () -> Bool) async {
+            let end = Date().addingTimeInterval(10)
+            while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(done(), "\(what): \(String(describing: card()?.state)) line \(card()?.firstLine ?? 0)")
+        }
+        XCTAssertTrue(ready())
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        editor.textView.insertText("new\n")
+        await until("the line moved") { ready() && card()?.firstLine == 4_002 }
+        editor.textView.insertText("the limit is 10\n")
+        await until("its text is there twice") { !ready() }
+        editor.textView.undoManager?.undo()
+        await until("and once again") { ready() }
+    }
+
     /// astra-479: a card checked when it was made is checked again against
     /// the text and the language as they are now, as on the Mac.
     func testApplyChecksTheEditAgainstTheTextAsItIsNow() throws {
