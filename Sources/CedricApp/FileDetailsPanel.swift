@@ -76,16 +76,14 @@ final class FileDetailsPanel: NSScrollView {
         apply(palette)
     }
 
-<<<<<<< HEAD
     /// The height that shows every row.
     var fittingHeight: CGFloat { grid.fittingSize.height + 32 }
-=======
+
     /// Where the values start (checks).
     var valuesMinX: CGFloat {
         guard grid.numberOfRows > 0, let value = grid.cell(atColumnIndex: 1, rowIndex: 0).contentView else { return 0 }
         return value.convert(value.bounds, to: self).minX
     }
->>>>>>> feat/ogg-audio
 
     func apply(_ palette: EditorPalette) {
         backgroundColor = NSColor(hex: palette.background)
