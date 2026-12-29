@@ -12,6 +12,8 @@ public struct AIPrivacyWording: Sendable, Equatable {
         case local
         /// A server the user set up; `host` as shown (nil if unknown).
         case server(host: String?)
+        /// A service on the internet, asked only in Ask Cedric.
+        case online(company: String)
     }
 
     public var engine: Engine
@@ -36,6 +38,7 @@ public struct AIPrivacyWording: Sendable, Equatable {
         switch engine {
         case .none, .local: return String(localized: "It stays on this Mac.")
         case .server: return String(localized: "What you ask goes to \(serverName), nowhere else.")
+        case .online(let company): return String(localized: "What you ask goes to \(company), an online service.")
         }
     }
 
@@ -47,9 +50,12 @@ public struct AIPrivacyWording: Sendable, Equatable {
 
     /// The last sentences of the Ask Cedric setting's tooltip.
     public var settingsSentence: String {
+        if case .online(let company) = engine {
+            return String(localized: "Text is sent to \(company), an online service, only when you ask: what you ask about, which can be the whole document. Cedric looks for private info first and asks you about what he finds.")
+        }
         if autoChecks {
             switch engine {
-            case .none:
+            case .none, .online:
                 break
             case .local:
                 return String(localized: "The engine runs on this Mac and nothing leaves it. While automatic checks are on, the text around what you're looking at (up to 8 KB; a short document is used whole) and the file's name are also checked by it \(automaticScope), without asking.")
@@ -58,7 +64,7 @@ public struct AIPrivacyWording: Sendable, Equatable {
             }
         }
         switch (engine, autoGrammar) {
-        case (.none, _):
+        case (.none, _), (.online, _):
             return String(localized: "Nothing is sent until an engine is set up and you ask.")
         case (.local, false):
             return String(localized: "The engine runs on this Mac: nothing leaves it, and nothing is read until you ask.")

@@ -1661,6 +1661,8 @@ public enum OwlChatEngines {
         case .lmStudio, .ollama, .custom:
             guard let model = settings.model, !model.isEmpty else { return nil }
             return "\(settings.backend.rawValue):\(model)"
+        case .online:
+            return settings.model.flatMap { $0.isEmpty ? nil : OnlineChatEngine.scoreKey(settings.online, $0) }
         }
     }
 
@@ -1676,6 +1678,9 @@ public enum OwlChatEngines {
                 return "Built-in · \(model.name)"
             }
             return LocalAIOwlBridge.shortTitle(settings.backend)
+        case .online:
+            let who = settings.online.company(at: settings.baseURL)
+            return settings.model.flatMap { $0.isEmpty ? nil : "\(who) · \(HintSource.shortModelName($0))" } ?? who
         case .lmStudio, .ollama, .custom:
             guard let model = settings.model, !model.isEmpty else {
                 return LocalAIOwlBridge.shortTitle(settings.backend)
@@ -1687,7 +1692,9 @@ public enum OwlChatEngines {
     /// Why `make` gave nothing: the server answers and has models, but none that Cedric picks on his own
     /// (`ModelPicker`), and none was chosen. "No AI engine is ready" would be wrong (astra-62).
     public static func needsModelChoice(settings: LocalAISettings, session: URLSession? = nil) async -> Bool {
-        guard settings.enabled, settings.backend.usesServer, settings.model?.isEmpty ?? true,
+        guard settings.enabled, settings.backend.usesServer, settings.model?.isEmpty ?? true else { return false }
+        if settings.backend == .online { return true }
+        guard
               LocalEndpointPolicy.isAllowed(settings.baseURL) else { return false }
         let client = LocalModelClient(baseURL: settings.baseURL, timeout: settings.timeout, session: session)
         guard let models = try? await client.listModels() else { return false }
@@ -1699,7 +1706,7 @@ public enum OwlChatEngines {
     /// (`timeout`: a test on a slow machine gives its stub longer.)
     public static func isCurrent(_ engine: any OwlChatEngine, settings: LocalAISettings, session: URLSession? = nil,
                                  timeout: TimeInterval = 3) async -> Bool {
-        guard settings.backend.usesServer, settings.model?.isEmpty ?? true, let server = engine as? ServerChatEngine else { return true }
+        guard settings.backend.usesLocalServer, settings.model?.isEmpty ?? true, let server = engine as? ServerChatEngine else { return true }
         let client = LocalModelClient(baseURL: settings.baseURL, timeout: timeout, session: session)
         guard let models = try? await client.listModels() else { return true }
         return ModelPicker.pick(models)?.id == server.model
@@ -1715,6 +1722,10 @@ public enum OwlChatEngines {
             return BuiltInChatEngine(model: chosen, path: engine.store.fileURL(for: chosen), host: engine.host)
         case .apple:
             return AppleChatEngine.isAvailable ? AppleChatEngine() : nil
+        case .online:
+            guard let model = settings.model, !model.isEmpty,
+                  let client = OnlineClient(settings: settings, defaults: OnlineAccess.defaults, session: session) else { return nil }
+            return OnlineChatEngine(client: client, model: model)
         case .lmStudio, .ollama, .custom:
             guard LocalEndpointPolicy.isAllowed(settings.baseURL) else { return nil }
             // A slow model may read a long prompt before its first token:
@@ -1756,6 +1767,9 @@ public enum OwlChatSetup {
         switch saved.backend {
         case .lmStudio, .ollama, .custom:
             if saved.enabled, LocalEndpointPolicy.isAllowed(saved.baseURL) { return s }
+        case .online:
+            // On, but without a key or a model: the question says so. It never goes to another engine instead.
+            if saved.enabled { return OnlinePolicy.isAllowed(saved.baseURL) ? s : nil }
         case .apple:
             if appleAvailable { return s }
         case .builtIn:
@@ -1784,7 +1798,10 @@ public struct OwlToolGate: Sendable {
         self.threshold = threshold; self.scores = scores
     }
 
-    public func allowsTools(_ key: String) -> Bool { (scores[key] ?? 0) >= threshold }
+    /// Claude's and OpenAI's models are made for tools; they are not in the measured set.
+    public func allowsTools(_ key: String) -> Bool {
+        (scores[key] ?? 0) >= threshold || key.hasPrefix("online:claude:") || key.hasPrefix("online:openAI:")
+    }
 
     public static func decode(_ data: Data) -> OwlToolGate? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }

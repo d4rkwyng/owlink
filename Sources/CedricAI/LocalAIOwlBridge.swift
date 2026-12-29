@@ -160,6 +160,8 @@ public final class LocalAIOwlBridge {
         teardown()
         lastProblem = nil
         guard new.enabled else { onStateChange?(); return }
+        // An online service answers only questions asked in Ask Cedric: no hints from it, and none waiting for it.
+        guard new.backend != .online else { onStateChange?(); return }
         let engine = resolveEngine(new)
         guard engine.isAvailable else {
             lastProblem = engine.unavailableReason ?? "That engine isn’t available on this Mac."
@@ -348,6 +350,7 @@ public final class LocalAIOwlBridge {
         case .ollama: return "Ollama"
         case .custom: return "another Mac"
         case .apple: return "Apple Intelligence"
+        case .online: return "Online"
         }
     }
 

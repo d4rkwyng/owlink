@@ -306,7 +306,8 @@ final class EditorGrammar {
     /// may be prose (not already found not to be).
     var mayCheckWithAI: Bool {
         guard mayCheck, Settings.shared.owlChat, lastSawProse != false, !aiRunning else { return false }
-        return AskCedricEngine.isAvailable
+        // An online service answers only what is asked in Ask Cedric.
+        return AskCedricEngine.isAvailable && !AskCedricEngine.isOnline
     }
 
     /// Asks the AI engine about the prose in the owl's window (masked like
