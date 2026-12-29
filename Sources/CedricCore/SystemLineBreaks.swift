@@ -49,7 +49,7 @@ public struct SystemLineBreaks: Sendable {
         if let asked, asked.range.location >= old.location, NSMaxRange(asked.range) <= NSMaxRange(old),
            asked.newLength - asked.range.length == newLength - old.length {
             cut(from: asked.range.location - old.location, to: NSMaxRange(old) - NSMaxRange(asked.range))
-        } else {
+        } else if !putsBackNewest(old, newLength: newLength, origin: origin) {
             // The breaks at the same place from either end were not touched.
             let now = Self.newlines(in: NSRange(location: old.location, length: newLength), of: text)
             var first = 0
@@ -78,6 +78,15 @@ public struct SystemLineBreaks: Sendable {
         guard kept == nil, !oldNewlines.isEmpty else { return }
         let taken = Taken(range: old, newlines: oldNewlines, breaks: removed)
         if origin == .undo { forRedo.append(taken) } else { forUndo.append(taken) }
+    }
+
+    /// An Undo or Redo that puts back the newest listed edit's text at one end of what changed: the report is then of
+    /// just that, and a break at the same place before and after can still be another one (Return typed over a break).
+    private func putsBackNewest(_ old: NSRange, newLength: Int, origin: Origin) -> Bool {
+        guard origin != .edit, let t = (origin == .undo ? forUndo : forRedo).last else { return false }
+        let end = old.location + newLength
+        return t.range.location >= old.location && NSMaxRange(t.range) <= end
+            && (t.range.location == old.location || NSMaxRange(t.range) == end)
     }
 
     /// The edits whose text is in `inserted` again, newest first, each "\n" of it given to one of them.

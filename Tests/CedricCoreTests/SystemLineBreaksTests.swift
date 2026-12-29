@@ -94,6 +94,19 @@ import Testing
         #expect(breaks.endings(in: "ac\n") == [.crlf])
     }
 
+    /// Return typed over a CRLF, then a letter, taken back by one Undo: the break is the CRLF again.
+    @Test func undoOfReturnTypedOverABreak() {
+        var breaks = LineBreaks(dominant: .lf, others: [LineBreaks.entry(1, .crlf)])
+        var s = SystemLineBreaks()
+        s.note(NSRange(location: 1, length: 1), newLength: 1, oldNewlines: [0], asked: (NSRange(location: 1, length: 1), 1),
+               in: "a\nb\n", origin: .edit, breaks: &breaks)
+        #expect(breaks.endings(in: "a\nb\n") == [.lf, .lf])
+        s.note(NSRange(location: 2, length: 0), newLength: 1, oldNewlines: [], asked: (NSRange(location: 2, length: 0), 1),
+               in: "a\nxb\n", origin: .edit, breaks: &breaks)
+        s.note(NSRange(location: 1, length: 2), newLength: 1, oldNewlines: [0], asked: nil, in: "a\nb\n", origin: .undo, breaks: &breaks)
+        #expect(breaks.endings(in: "a\nb\n") == [.crlf, .lf])
+    }
+
     /// The system's Replace All reports one range from the first match to the last: the breaks between them stay.
     @Test func aReportOfSeveralReplacementsKeepsTheBreaksBetweenThem() {
         // "x\r\nx\nx\r\n" with each x made "yy".
