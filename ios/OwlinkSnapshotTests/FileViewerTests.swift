@@ -272,9 +272,7 @@ final class FileViewerTests: XCTestCase {
             viewer.toggleFileDetails()
             XCTAssertFalse(details.isHidden, name)
             try await Task.sleep(for: .seconds(1))
-            let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { _ in
-                viewer.view.drawHierarchy(in: viewer.view.bounds, afterScreenUpdates: true)
-            }
+            let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { viewer.view.layer.render(in: $0.cgContext) }
             let shot = XCTAttachment(image: image)
             shot.name = "file-details-\(name)"
             shot.lifetime = .keepAlways

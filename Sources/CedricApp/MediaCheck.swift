@@ -156,7 +156,7 @@ extension DevChecks {
             },
             snapshot("media-song.png"),
             sync {
-                let x = app.mediaTabs.last?.details.valuesMinX ?? 0
+                let x = app.mediaTabs.last?.details.panel.valuesMinX ?? 0
                 expect(x > 60 && x < 130, "the values are next to their labels", "x \(x)")
             },
             sync { app.open(bad) },
