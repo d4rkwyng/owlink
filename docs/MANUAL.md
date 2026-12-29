@@ -1704,7 +1704,9 @@ work offline.
 
 ### Online services
 
-Off unless you set one up. Ask Cedric can use Claude, OpenAI, or a server
+Off by default and not recommended: Cedric works offline by default, and an
+online service means your text leaves this device. If you still want one,
+Ask Cedric can use Claude, OpenAI, or a server
 of your own at an https address that speaks OpenAI's API (llama.cpp's
 does), with your own API key. In Settings › Cedric, choose **Online
 service** under Where the AI runs (on iPhone and iPad: Settings › Cedric
@@ -1953,8 +1955,9 @@ using an unfinished message.
 
 ## Privacy and what stays on this Mac
 
-The AI engines run on this Mac or a server on your own network. Nothing
-goes to an online AI service unless you set one up with your own key and
+The AI engines run on this Mac or a server on your own network. Cedric
+works offline by default. Online AI is optional, off by default and not
+recommended: nothing goes to an online AI service unless you set one up with your own key and
 then ask Cedric something ([Online services](#online-services)). Owlink
 has no accounts or analytics. If you said yes to
 automatic update checks (it asks on first launch), about once a day it asks

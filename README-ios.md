@@ -526,6 +526,11 @@ hint is asked for an empty or near-empty document (`HintPrompt.hasEnoughText`).
   refuses with a message rather than being killed for using too much memory.
   The built-in model uses an 8K-token context window on iOS (Ask Cedric
   sends it up to 12,000 characters of document; 24,000 on the Mac).
+- **An online service** (Claude, OpenAI or another https server, with your
+  own API key): off by default and not recommended, because what you ask and
+  the text it is about leave the device. Only Ask Cedric uses it, after a
+  warning and **Allow**. See the manual's
+  [Online services](docs/MANUAL.md#online-services).
 - **A server on your network** (LM Studio, Ollama, another Mac): local
   addresses only. Ask Cedric sends it up to 32,000 characters of document,
   as the Mac does, so a whole file goes in one request when it fits.
