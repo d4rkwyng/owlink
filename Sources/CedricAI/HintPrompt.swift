@@ -265,16 +265,19 @@ public enum HintPrompt {
 
     public static let minRespellingSimilarity = 0.6
 
-    /// 1 − Levenshtein distance / the longer length (characters).
+    /// 1 − the edits between them / the longer length (characters). An edit is a letter added, left out or
+    /// changed, or two neighbors swapped: "teh" is one from "the" (astra-850).
     static func similarity(_ a: String, _ b: String) -> Double {
         let x = Array(a), y = Array(b)
         guard !x.isEmpty || !y.isEmpty else { return 1 }
-        var prev = Array(0...y.count), cur = prev
+        var before = Array(0...y.count), prev = before, cur = before
         for i in 1...max(1, x.count) where !x.isEmpty {
             cur[0] = i
             for j in stride(from: 1, through: y.count, by: 1) {
                 cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+                if i > 1, j > 1, x[i - 1] == y[j - 2], x[i - 2] == y[j - 1] { cur[j] = min(cur[j], before[j - 2] + 1) }
             }
+            before = prev
             prev = cur
         }
         let d = x.isEmpty ? y.count : prev[y.count]
