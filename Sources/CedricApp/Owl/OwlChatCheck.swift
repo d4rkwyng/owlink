@@ -469,6 +469,35 @@ enum OwlChatCheck {
         }
     }
 
+    /// The same in a long text, whose cards are checked off the main thread after typing (OwlCardChecker).
+    static func longText(_ tab: EditorWindowController, _ chat: OwlChatPanel, then: @escaping () -> Void) {
+        let tv = tab.textView, before = tab.text
+        let filler = String(repeating: "// one more line of text\n", count: 4_000)
+        tv.insertText(filler + "let limit = 10\n", replacementRange: NSRange(location: (before as NSString).length, length: 0))
+        guard let w = tab.window, tab.text.utf16.count > OwlCardChecker.inlineLimit, !tab.isLargeDocument,
+              let p = try? OwlEditProposal.anchored(find: "limit = 10", replace: "limit = 20", in: chat.snapshot()).get() else {
+            check(false, "a proposal in a long text"); then(); return
+        }
+        chat.showProposals([p])
+        let title = chat.cards.first?.titleLabel.stringValue
+        w.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        tv.insertText("\n", replacementRange: tv.selectedRange())
+        after(1) {
+            check(chat.cards.first?.applyButton.isEnabled == true && chat.cards.first?.titleLabel.stringValue != title,
+                  "long text: the card still applies, a line further down (\(title ?? "") -> \(chat.cards.first?.titleLabel.stringValue ?? ""))")
+            let at = (tab.text as NSString).range(of: "limit = 10")
+            tv.insertText("x", replacementRange: NSRange(location: at.location + 1, length: 0))
+            after(1) {
+                check(chat.cards.first?.applyButton.isEnabled == false, "long text: Apply is off once its text changed")
+                chat.discardProposal(nil)
+                tv.insertText(before, replacementRange: NSRange(location: 0, length: (tab.text as NSString).length))
+                check(tab.text == before, "the text is as it was")
+                then()
+            }
+        }
+    }
+
     /// Three proposals at once (as a model's three propose_edit calls make
     /// them): a card each; Skip one, Apply another (the third, elsewhere,
     /// still applies); read-only, none applies; one ⌘Z undoes the edit.
@@ -521,7 +550,7 @@ enum OwlChatCheck {
                 OwlCheck.snapshot(chat.panel, "\(out)/chat-5-readonly.png") {
                     tab.textView.isEditable = true
                     chat.discardProposal(nil)
-                    stale(tab, chat, out: out)
+                    longText(tab, chat) { stale(tab, chat, out: out) }
                 }
             }
         }

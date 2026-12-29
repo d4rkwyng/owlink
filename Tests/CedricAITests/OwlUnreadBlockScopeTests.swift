@@ -70,6 +70,21 @@ import CedricCore
         }
     }
 
+    /// "What does parseLedger return?" got "there is no such function": its definition doesn't say "return", so no line
+    /// held both words. A name spelled as in code is searched for by itself.
+    @Test func aCodeNameIsFoundWithoutTheQuestionsOtherWords() async throws {
+        let doc = (1...40).map { "def step_\($0)(row):\n    return row[\($0)]\n" }.joined(separator: "\n")
+            + "\ndef parseLedger(path):\n    with open(path) as f:\n        return list(csv.reader(f))\n"
+        let req = try Self.request("What does parseLedger return?", doc: doc, scope: .wholeDocument)
+        let engine = Scripted(first: "The document does not define parseLedger.", second: "It returns a list of rows.")
+        let o = try await OwlChatRunner.run(req, engine: engine) { _ in }
+        #expect(engine.turns.count == 2)
+        guard case .user(let prompt)? = engine.turns.last?.last else { Issue.record("no second look"); return }
+        #expect(prompt.contains("def parseLedger(path):") && prompt.contains("return list(csv.reader(f))"))
+        #expect(!prompt.contains("def step_40"))
+        #expect(o.answer.contains("list of rows"))
+    }
+
     /// g1 (teeth): a long body is cut at what one get_lines call returns (1500 bytes), not at 24 lines of 200 characters.
     @Test func longBodyStopsWhereGetLinesStops_FIX() async throws {
         let req = try Self.request("Is there a bug in big()?", doc: Self.bigDoc(), scope: .wholeDocument)

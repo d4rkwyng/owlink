@@ -98,6 +98,44 @@ import CedricCore
         #expect(last.contains("Clause 1 is reviewed") && !last.contains(Self.cited))
     }
 
+    /// cedric-use-14: a model without tools can't look up a line the question names, and said it couldn't see it. A
+    /// small one with tools took the last line it saw for the document's last.
+    @Test(arguments: [true, false]) func theLinesAQuestionNamesAreSent(tools: Bool) async throws {
+        func named(_ q: String, scope: OwlChatScope = .wholeDocument) -> OwlChatRequest.FollowUp? {
+            Self.request(q, answer: nil, scope: scope, tools: tools).namedLines(engineBudget: 6_000)
+        }
+        #expect(named("What does line 201 say?")?.lines == IndexSet(integersIn: 199...203))
+        #expect(named("Compare lines 200 to 201.")?.lines == IndexSet(integersIn: 200...201))
+        #expect(named("What is on the last line?")?.lines == IndexSet(integer: 300))
+        #expect(named("Show the last 3 lines.")?.lines == IndexSet(integersIn: 298...300))
+        #expect(named("What does line 2 say?") == nil, "sent anyway")
+        #expect(named("What is this about?") == nil)
+        #expect(named("What does line 201 say?", scope: .visible) == nil, "outside the visible text")
+
+        let none = try #require(named("What does line 9999 say?"))
+        #expect(none.lines.isEmpty && none.text.contains("the document has 300 lines"))
+        // A range far longer than the room, or than any document.
+        for q in ["Summarize lines 100 to 299.", "Summarize lines 100 to 9223372036854775807."] {
+            let long = try #require(named(q))
+            #expect(long.lines.contains(100) && (long.text as NSString).length < 1_800, "\(q)")
+        }
+
+        let engine = Recorder("Managers must give 60 days' notice (line 201).")
+        let o = try await OwlChatRunner.run(Self.request("What does line 201 say?", answer: Self.cited, tools: tools), engine: engine) { _ in }
+        #expect(Self.sent(engine).contains("201| Managers must give") && !o.answer.contains(OwlCitations.flag))
+    }
+
+    @Test func theLastHeadingsGoWithAQuestionAboutTheLastSection() throws {
+        var lines = (1...300).map { "Clause \($0) is reviewed every year." }
+        for (n, h) in [(1, "# Handbook"), (150, "## Leave"), (240, "## Records"), (280, "## Amendments"), (290, "### Dates")] { lines[n - 1] = h }
+        let doc = lines.joined(separator: "\n")
+        for q in ["What is the last section called?", "Summarize the final chapter.", "What is the last heading?"] {
+            let f = try #require(Self.request(q, answer: nil, doc: doc).namedLines(engineBudget: 6_000), "\(q)")
+            #expect(f.lines == [240, 280, 290] && f.text.contains("280| ## Amendments"), "\(q)")
+        }
+        #expect(Self.request("What is the last section called?", answer: nil).namedLines(engineBudget: 6_000) == nil, "no headings")
+    }
+
     private final class Recorder: OwlChatEngine, @unchecked Sendable {
         let answer: String
         private let lock = NSLock()
@@ -118,5 +156,46 @@ import CedricCore
     private static func sent(_ engine: Recorder) -> String {
         guard case .user(let t)? = engine.requests.first?.last else { return "" }
         return t
+    }
+}
+
+/// cedric-use-06: a question that asks for a count goes with the count.
+@Suite struct OwlTableFiguresRequestTests {
+    static let csv = "region,units\n" + (0..<400).map { "\($0 % 4 == 0 ? "North" : "West"),\($0)" }.joined(separator: "\n") + "\n"
+
+    static func request(_ q: String, scope: OwlChatScope = .wholeDocument, tools: Bool = false) -> OwlChatRequest {
+        let snap = OwlDocumentSnapshot(text: csv, generation: 1, selection: NSRange(location: 0, length: 60), fileName: "s.csv", language: "csv")
+        let ctx = OwlChatRequest.documentContext(snap, scope: scope, engineBudget: 6_000, history: [], question: q, action: nil, tools: tools, server: false, prose: false)!
+        return OwlChatRequest(question: q, context: ctx, snapshot: snap, history: [], useTools: tools, prose: false)
+    }
+
+    @Test(arguments: [true, false]) func theCountGoesWithTheQuestion(tools: Bool) throws {
+        let text = try #require(Self.request("How many rows are for North?", tools: tools).contextAdditions(engineBudget: 6_000).followUp?.text)
+        #expect(text.contains("Rows where region is North: 100 rows") && text.contains("COUNTED BY OWLINK"))
+    }
+
+    /// The table is more than was selected, and other questions need none.
+    @Test func onlyForTheWholeDocument() {
+        #expect(Self.request("How many rows are for North?", scope: .selection).contextAdditions(engineBudget: 6_000).followUp == nil)
+        #expect(Self.request("What is this file about?").contextAdditions(engineBudget: 6_000).followUp == nil)
+    }
+}
+
+/// A question about a log's errors goes with what the whole log holds.
+@Suite struct OwlLogFiguresRequestTests {
+    static func request(_ q: String, scope: OwlChatScope = .wholeDocument, tools: Bool) throws -> OwlChatRequest {
+        let log = (1...900).map { "2026-03-01 04:10:12 \($0 == 700 ? "ERROR disk full" : "INFO job \($0) done")" }.joined(separator: "\n") + "\n"
+        let snap = OwlDocumentSnapshot(text: log, generation: 1, selection: NSRange(location: 0, length: 90), fileName: "a.log", language: "log")
+        let ctx = try #require(OwlChatRequest.documentContext(snap, scope: scope, engineBudget: 6_000, history: [], question: q, action: nil, tools: tools, server: false, prose: false))
+        return OwlChatRequest(question: q, context: ctx, snapshot: snap, history: [], useTools: tools, prose: false)
+    }
+
+    @Test(arguments: [true, false]) func theErrorsGoWithTheQuestion(tools: Bool) throws {
+        let extra = try #require(Self.request("Did anything fail?", tools: tools).contextAdditions(engineBudget: 6_000).followUp)
+        #expect(extra.text.contains("ERROR: 1") && extra.text.contains("700| 2026-03-01 04:10:12 ERROR disk full") && extra.lines == IndexSet(integer: 700))
+        // A line the question names comes first.
+        let named = try #require(Self.request("What does the error on line 650 mean?", tools: tools).contextAdditions(engineBudget: 6_000).followUp)
+        #expect(named.text.contains("650| ") && !named.text.contains("COUNTED"))
+        #expect(try Self.request("Did anything fail?", scope: .selection, tools: tools).contextAdditions(engineBudget: 6_000).followUp == nil)
     }
 }

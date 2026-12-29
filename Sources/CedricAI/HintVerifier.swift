@@ -34,6 +34,7 @@ public enum HintVerifier {
         // Pack 2: Python.
         "rules.py.invalid-escape": .escape, "rules.py.mutable-default": .mutableDefault, "rules.py.none-compare": .nullCompare,
         "rules.py.is-literal": .logic, "rules.py.print-statement": .logic, "rules.py.bare-except": .style, "rules.py.bool-compare": .style,
+        "rules.py.regex-dot": .logic,
         // Pack 3: JavaScript / TypeScript.
         "rules.js.debugger": .leftover, "rules.js.nan-compare": .logic, "rules.js.typeof-typo": .logic,
         // Pack 4: config.

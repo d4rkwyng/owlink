@@ -190,7 +190,9 @@ public enum OwlGrounding {
             if code, !codeDocument { continue }
             if source.contains(span) || source.contains(Source.straight(span)) || source.containsLoosely(span) { continue }
             if bare != span, source.contains(bare) || source.contains(Source.straight(bare)) || source.containsLoosely(bare) { continue }
-            if code, !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
+            if !code, isCorrection(ns, m.range) { continue }
+            // "change line 3 to `…`" names a line, but the code is what it should become.
+            if code, isCorrection(ns, m.range) || !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
         }
         if facts {
             let cited = OwlCitations.find(answer).map(\.range)
@@ -272,6 +274,17 @@ public enum OwlGrounding {
         let sentence = ns.substring(with: NSRange(location: a, length: b - a))
         return !OwlCitations.find(sentence).isEmpty
             || attribution.firstMatch(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length)) != nil
+    }
+
+    private static let correction = try! NSRegularExpression(
+        pattern: #"(?:\bshould\s+(?:\w+\s+)?(?:be|read|say)|\b(?:change|correct|fix|rewrite|rephrase)(?:d|ed)?\b[^.\n]{0,120}\b(?:to|as)|\breplaced?\b[^.\n]{0,120}\b(?:with|by)|→|->|⇒)\s*(?:\*\*)?$"#,
+        options: [.caseInsensitive])
+
+    /// The words right before the quote say it is what the text should become ("X" should be "Y"), so it isn't in it.
+    private static func isCorrection(_ ns: NSString, _ r: NSRange) -> Bool {
+        let from = max(0, r.location - 200)
+        let before = ns.substring(with: NSRange(location: from, length: r.location - from)) as NSString
+        return correction.firstMatch(in: before as String, range: NSRange(location: 0, length: before.length)) != nil
     }
 
     private static let approximators = ["about", "around", "roughly", "approximately", "approx", "nearly", "almost", "over", "under",

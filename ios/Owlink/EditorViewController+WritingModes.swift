@@ -65,6 +65,7 @@ extension EditorViewController {
     /// Re-checks the large-document pause after the whole text was replaced
     /// (the Mac leaves large mode only then, not while typing a long line shorter).
     func reevaluateWritingLarge() {
+        updateLongLineWrap()
         let reason = LargeDocument.reason(for: lineIndex)
         guard reason != writingLargeReason else { return }
         writingLargeReason = reason

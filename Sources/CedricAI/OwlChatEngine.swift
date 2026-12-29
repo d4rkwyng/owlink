@@ -437,15 +437,48 @@ public struct OwlChatRequest: Sendable {
         return parts.isEmpty ? nil : Digest(text: parts.joined(separator: "\n\n"), lines: lines, hasOutline: hasOutline)
     }
 
-    /// For a model without tools (Apple Intelligence, small built-ins): a
-    /// typed question about problems, errors or the checks gets the
-    /// offline checks' list (what check_document returns) in the prompt,
-    /// within `budget` UTF-16 units; nil otherwise (or no room).
+    /// A typed question about problems, about code, or about how Markdown renders gets the offline checks' list (what
+    /// check_document returns) in the prompt, within `budget` UTF-16 units; nil otherwise (or no room). Also for a model
+    /// with tools, which rarely asks for it and then contradicts it (astra-652: "every row has four fields").
+    /// A list that says "no problems found" only goes to a model without tools that was asked for problems.
     public func checks(budget: Int) -> String? {
-        guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
+        guard reviewPartHeader == nil, action == nil, inlineSelection == nil, budget >= 200, !reworksLastAnswer else { return nil }
+        let problems = OwlChecks.asksAboutProblems(question)
+        guard problems || !prose || (snapshot.language == Language.markdown.rawValue && Self.asksHowItRenders(question)) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
-        var report = OwlChecks.run(snapshot, forModel: true)
+        let report = problemReport()
+        if !problems || useTools, !report.findings.contains(where: { bounded?.contains($0.line) ?? true }) { return nil }
+        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded, details: true)
+        return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
+    }
+
+    private static let renderWords: Set<String> = ["render", "renders", "rendered", "rendering", "preview", "link", "links", "anchor", "heading",
+                                                   "headings", "footnote", "footnotes", "fence", "outline"]
+    static func asksHowItRenders(_ question: String) -> Bool {
+        !renderWords.isDisjoint(with: question.lowercased().components(separatedBy: CharacterSet.letters.inverted))
+    }
+
+    /// The last report: one question builds its context several times, on the main thread, and the rules take
+    /// milliseconds on a long file. Not for Markdown (its file lookups answer late), nor a huge text (it would stay in memory), nor for long.
+    private struct LastReport { let snapshot: OwlDocumentSnapshot, report: OwlChecks.Report, at: ContinuousClock.Instant }
+    private static let lastReportLock = NSLock()
+    nonisolated(unsafe) private static var lastReport: LastReport?
+
+    private static func modelReport(_ s: OwlDocumentSnapshot) -> OwlChecks.Report {
+        guard s.language != Language.markdown.rawValue, s.length <= 1_000_000 else { return OwlChecks.run(s, forModel: true) }
+        let now = ContinuousClock.now
+        if let l = lastReportLock.withLock({ lastReport }), now - l.at < .seconds(2), l.snapshot.generation == s.generation,
+           l.snapshot.visible == s.visible, l.snapshot.language == s.language, l.snapshot.fileName == s.fileName,
+           l.snapshot.facts == s.facts, l.snapshot.grammar == s.grammar, l.snapshot.text == s.text { return l.report }
+        let report = OwlChecks.run(s, forModel: true)
+        lastReportLock.withLock { lastReport = LastReport(snapshot: s, report: report, at: now) }
+        return report
+    }
+
+    /// The offline checks' findings, without those a selection's edge cuts through.
+    func problemReport() -> OwlChecks.Report {
+        var report = Self.modelReport(snapshot)
         if context.scope == .selection {
             // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
             // unselected part (and quote it), so such a line's findings are dropped. A fully selected line keeps them.
@@ -455,8 +488,7 @@ public struct OwlChatRequest: Sendable {
             let partLast = NSMaxRange(context.range) < NSMaxRange(last)
             report.findings.removeAll { (partFirst && $0.line == context.firstLine) || (partLast && $0.line == context.lastLine) }
         }
-        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded)
-        return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
+        return report
     }
 
     public struct ContextAdditions: Sendable {
@@ -475,7 +507,9 @@ public struct OwlChatRequest: Sendable {
         let reservation = min(2_000, max(0, room))
         let digest = digest(budget: reservation)
         return ContextAdditions(checks: checks, digest: digest, digestReservation: digest == nil ? 0 : reservation,
-                                followUp: followUp(engineBudget: engineBudget))
+                                followUp: tableFigures(engineBudget: engineBudget) ?? namedLines(engineBudget: engineBudget)
+                                    ?? logFigures(engineBudget: engineBudget)
+                                    ?? codeUses(engineBudget: engineBudget) ?? followUp(engineBudget: engineBudget))
     }
 
     /// Room for numbered document text, using the same additions as the runner.
@@ -506,7 +540,7 @@ public struct OwlChatRequest: Sendable {
         if preview {
             guard var context = OwlChatContext.build(snapshot, scope: scope, budget: budget) else { return nil }
             let partial = context.truncated || context.firstLine > 1 || context.lastLine < snapshot.countedLines
-            if partial, !tools, action == nil {
+            if partial, !tools, action == nil, scope == .wholeDocument {   // only that gets a digest
                 // Same cap as OwlChatRequest.contextAdditions, taken from the
                 // room before the window is filled, so the chip is close to a
                 // typed question that will attach a digest.
@@ -692,8 +726,13 @@ public enum OwlChatRunner {
     /// edits and got no `propose_edit` (no tools, or the model pasted the
     /// text instead) gets its proposal from the answer's ``` block.
     public static func run(_ req: OwlChatRequest, engine: any OwlChatEngine, model: String = "",
-                           absenceBudget: TimeInterval = OwlTools.searchTimeLimit,
+                           absenceBudget: TimeInterval? = nil,
                            onEvent: @escaping @Sendable (OwlChatEvent) -> Void) async throws -> OwlChatOutcome {
+        if let undo = req.undoOfLastChange() {
+            onEvent(.text(undo.answer))
+            for p in undo.proposals { onEvent(.proposal(p)) }
+            return OwlChatOutcome(answer: undo.answer, proposals: undo.proposals, toolCalls: 0, rounds: 0, coverageNote: nil, absenceRetried: false)
+        }
         let specs = OwlTools.specs(req.tools)
         let toolbox = OwlToolbox(snapshot: req.snapshot, allowed: Set(req.tools), imageSource: req.imageSource,
                                  inlineSelection: req.inlineSelection,
@@ -763,9 +802,11 @@ public enum OwlChatRunner {
             try Task.checkCancellation()
             let offer = correcting ? specs.filter { $0.name == .proposeEdit } : rounds < OwlTools.maxRounds ? specs : []
             if offer.isEmpty, rounds > 0 { messages.append(.user("Answer now, without tools.")) }
-            let turn = try await OwlAskTurnGate.guarded(req.askGate) {
-                try await engine.turn(messages, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
-                                      maxTokens: req.maxTokens, onText: onText)
+            let turn = try await fittingTurn(&messages) { sent in
+                try await OwlAskTurnGate.guarded(req.askGate) {
+                    try await engine.turn(sent, tools: offer, toolbox: offer.isEmpty ? nil : toolbox,
+                                          maxTokens: req.maxTokens, onText: onText)
+                }
             }
             switch turn {
             case .answer(let a):
@@ -799,7 +840,7 @@ public enum OwlChatRunner {
         // An answer that says the document doesn't mention something gets one
         // read-only search, and one retry if it finds a line the model wasn't shown.
         var retried = false
-        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget, onEvent: onEvent,
+        if let again = try await absenceRetry(req, engine: engine, toolbox: toolbox, messages: messages, budget: absenceBudget ?? OwlAbsence.searchBudget(length: req.snapshot.length), onEvent: onEvent,
                                               said: stripThinking(answer.isEmpty ? streamed.value : answer),
                                               seen: req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                                                      checks: checks, named: false) ?? IndexSet()) {
@@ -832,32 +873,48 @@ public enum OwlChatRunner {
         // was sent in full (a clipped selection gets no card).
         let inlineRange = req.inlineRewriteRange
         // Not a draft in the model's own notes ("<think>"), which the answer leaves out (astra-523).
-        if proposals.isEmpty, req.inlineSelection == nil || inlineRange != nil,
-           req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
-           // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
-           // no card (Apply would delete the rest).
-           // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
-           // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
-           // stands for part of the selection only, and the user asked about all of it.
-           inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
-           case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
-           // Only the line numbers the app showed go, never numbers that are the text (astra-524).
-           case let block = OwlTools.stripShownLineNumbers(
-               fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
-               original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
-           exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
-               ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
-           var p = exact != nil
-               ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
-               : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
-                                       reason: "", in: req.snapshot),
-           // A block over a token the server saw as [secret-1] would write the placeholder into the file.
-           !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) {
+        func blockProposal(_ answer: String) -> OwlEditProposal? {
+            guard req.inlineSelection == nil || inlineRange != nil,
+                req.action?.proposesEdit == true, let fence = fencedBlockInfo(stripThinking(answer)),
+                // A snippet of another kind, or one that leaves out the context's other functions, is not its rewrite:
+                // no card (Apply would delete the rest).
+                // A selection Ask saw only the selected characters, so its block replaces exactly those (astra-301), never
+                // the rest of a line the selection starts or ends inside. A selection trimmed to fit gets no card: its block
+                // stands for part of the selection only, and the user asked about all of it.
+                inlineRange != nil || !(req.context.scope == .selection && req.context.truncated),
+                case let exact = inlineRange ?? (req.context.scope == .selection ? req.context.range : nil),
+                // Only the line numbers the app showed go, never numbers that are the text (astra-524).
+                case let block = OwlTools.stripShownLineNumbers(
+                    fence.body, firstLine: inlineRange.map { req.snapshot.lineSpan($0).first } ?? req.context.firstLine,
+                    original: req.snapshot.substring(NSIntersectionRange(exact ?? req.context.range, NSRange(location: 0, length: req.snapshot.length)))),
+                exact.map({ OwlEditProposal.fenceCanReplace(block, tag: fence.tag, range: $0, in: req.snapshot) })
+                    ?? OwlEditProposal.fenceCanReplace(block, tag: fence.tag, lines: req.context.firstLine, req.context.lastLine, in: req.snapshot),
+                var p = exact != nil
+                    ? OwlEditProposal.replacing(exact!, with: block, reason: "", in: req.snapshot)
+                    : OwlEditProposal.lines(req.context.firstLine, req.context.lastLine, with: block,
+                                            reason: "", in: req.snapshot),
+                // A block over a token the server saw as [secret-1] would write the placeholder into the file.
+                !OwlEditProposal.addsSecret(p.replacement, over: p.original, in: req.snapshot) else { return nil }
             // No tool loop to retry in: validated and marked directly.
             p.validate(in: req.snapshot, script: JSCSyntaxChecker())
-            proposals = [p]
-            onEvent(.proposal(p))
+            return p
         }
+        if proposals.isEmpty, let p = blockProposal(answer) { proposals = [p] }
+        // cedric-use-11: a small model rarely copies the selection exactly enough for propose_edit, and then says its
+        // rewrite in words. The app knows the selection: asked once more for the new text alone, that is the edit.
+        if proposals.isEmpty, inlineRange != nil, req.action == .rewrite {
+            let said = stripThinking(answer.isEmpty ? streamed.value : answer)
+            onEvent(.phase(.thinking))
+            let again = messages + (said.isEmpty ? [] : [.assistant(said)]) + [.user(OwlPrompts.rewriteTextOnly)]
+            var text: String?
+            do { text = try await retryTurn(req, engine: engine, messages: again) } catch {
+                // Stopped: so is this. Anything else (a selection that fills the window) leaves the answer as it is.
+                try Task.checkCancellation()
+                if case LocalAIError.cancelled = error { throw error }
+            }
+            if let text, let p = blockProposal(text) { proposals = [p] }
+        }
+        if toolbox.proposals.isEmpty, let p = proposals.first { onEvent(.proposal(p)) }
         // No final answer (the last round ended in a tool call, or only
         // "<think>" came): the text that streamed is the answer, and goes
         // through the same guard, so what is stored matches what was shown.
@@ -874,7 +931,8 @@ public enum OwlChatRunner {
         if req.reviewPartHeader == nil { try Task.checkCancellation() }
         if let allowed = req.citableLines(linesRead: toolbox.linesRead.union(seededLines), linesShown: toolbox.linesShown, digest: digest,
                                           checks: checks) {
-            shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines).text
+            shown = OwlCitations.filter(shown, allowed: allowed, documentLines: req.snapshot.countedLines,
+                                        keepsLists: req.reviewPartHeader == nil).text
             // Specific spots only: not the whole chunk it read, and at most three.
             // The answer keeps the marker for unread lines (it is stored and sent back as history, and a follow-up's
             // checks read it); views and copy paths show `OwlCitations.displayText`.
@@ -887,6 +945,16 @@ public enum OwlChatRunner {
             shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,
                                        ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""],
                                        codeDocument: !req.prose).text
+        }
+        // "No problems" gets a second look (eval-02), after the checks above: a correction isn't in the document.
+        if OwlProblemsSecondLook.applies(req), toolbox.proposals.isEmpty, OwlProblemsSecondLook.claimsNone(shown) {
+            onEvent(.phase(.thinking))
+            let list = try await OwlProblemsSecondLook.findings(req, model: model, server: engine.usesServer) {
+                try await retryTurn(req, engine: engine, messages: $0)
+            }
+            if let list {
+                shown = (req.reviewPartHeader == nil ? String(localized: "At first I found nothing. A second look suggests:") + "\n\n" : "") + list
+            }
         }
         // Text the secret rule flags: a placeholder, whatever the model wrote. A server was sent placeholders in its place.
         shown = shownSecrets.mask(shown)
@@ -944,7 +1012,7 @@ public enum OwlChatRunner {
         guard req.action == nil, req.inlineSelection == nil, req.reviewPartHeader == nil, req.tools.contains(.searchDocument),
               !req.reworksLastAnswer, toolbox.proposals.isEmpty, !said.isEmpty,
               OwlAbsence.claimsAbsence(said, question: req.question) || OwlAbsence.claimsUnread(said) else { return nil }
-        let terms = OwlAbsence.searchTerms(question: req.question)
+        let terms = OwlAbsence.searchTerms(question: req.question, code: !req.prose)
         guard let pattern = OwlAbsence.pattern(for: terms) else { return nil }
         try Task.checkCancellation()
         let exactResult = toolbox.lookAgain(pattern: pattern, budget: budget)
@@ -965,10 +1033,10 @@ public enum OwlChatRunner {
             // get_lines nor search_document, so it never reaches this point (the guard at the top returns nil).
             let grown = blockUnderHits(exactResult, in: req.snapshot, seen: seen, tools: Set(req.tools))
             if grown.lines.isEmpty {
-                user = OwlAbsence.retryPrompt(terms: terms, result: exactResult.text)
+                user = OwlAbsence.retryPrompt(terms: terms, result: exactResult.text, question: req.question)
             } else {
                 linesToNote = grown.lines
-                user = OwlAbsence.expandedRetryPrompt(terms: terms, result: grown.text)
+                user = OwlAbsence.expandedRetryPrompt(terms: terms, result: grown.text, question: req.question)
             }
         } else if !exactResult.rows.isEmpty, terms.count == 1, OwlAbsence.claimsUnread(said),
                   OwlAbsence.asksWhereUsed(req.question) {
@@ -1002,8 +1070,8 @@ public enum OwlChatRunner {
                 }
             }
             if let f = found {
-                user = blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: f.text) }
-                    ?? OwlAbsence.retryPrompt(terms: usedTerms, result: f.text, all: all)
+                user = blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: f.text, question: req.question) }
+                    ?? OwlAbsence.retryPrompt(terms: usedTerms, result: f.text, all: all, question: req.question)
             } else {
                 return nil
             }
@@ -1019,6 +1087,22 @@ public enum OwlChatRunner {
         if !linesToNote.isEmpty { toolbox.noteShown(linesToNote) }
         return again
     }
+
+    /// fable-09: the question fitted the window, and what the tools returned made it outgrow it. The oldest results go,
+    /// one at a time, until it fits; without any left the error stands (the user can select less).
+    static func fittingTurn(_ messages: inout [OwlChatMessage], _ turn: ([OwlChatMessage]) async throws -> OwlTurn) async throws -> OwlTurn {
+        while true {
+            do { return try await turn(messages) } catch let error as BuiltInError {
+                guard case .promptTooLong = error, let i = messages.firstIndex(where: {
+                    if case .toolResult(_, _, let c) = $0 { return c != droppedResult }
+                    return false
+                }), case .toolResult(let id, let name, _) = messages[i] else { throw error }
+                try Task.checkCancellation()
+                messages[i] = .toolResult(callID: id, name: name, content: droppedResult)
+            }
+        }
+    }
+    static let droppedResult = "(Left out: no room.)"
 
     /// One more turn after a finished answer: its text, or nil when it says nothing or can't be had.
     private static func retryTurn(_ req: OwlChatRequest, engine: any OwlChatEngine, messages: [OwlChatMessage]) async throws -> String? {
@@ -1037,6 +1121,9 @@ public enum OwlChatRunner {
             case .cutAtLimit, .cutOff, .serverError, .badToolCall: return nil
             default: throw e
             }
+        } catch BuiltInError.promptTooLong {
+            // The first answer and the new request don't fit the window together: the answer stands too.
+            return nil
         }
         guard case .answer(let a) = turn, !stripThinking(a).isEmpty else { return nil }
         return a
@@ -1516,12 +1603,12 @@ public struct BuiltInChatEngine: OwlChatEngine {
             return .answer(r.text)
         }
         let grammar = OwlToolGrammar.envelope(tools)
-        let parser = Locked(EnvelopeStreamParser())
+        let parser = Locked(EnvelopeStreamParser(bareQuotes: true))
         let r = try await host.generate(modelAt: path, GenerationRequest(messages: chat, maxTokens: maxTokens, grammar: grammar)) { piece in
             let new = parser.mutate { $0.add(piece) }
             if !new.isEmpty { onText(new) }
         }
-        return EnvelopeStreamParser.parse(r.text) ?? .answer(r.text)
+        return EnvelopeStreamParser.parse(r.text, bareQuotes: true) ?? .answer(r.text)
     }
 
     /// The envelope protocol in plain chat messages.

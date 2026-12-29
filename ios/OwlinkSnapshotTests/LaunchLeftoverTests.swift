@@ -78,6 +78,34 @@ final class LaunchLeftoverTests: XCTestCase {
         try assertNoRestoreTarget(.atomicRename)
     }
 
+    /// The bookmark's access to the file ends with the offer: at once when there is nothing to restore into, else
+    /// when it is answered or the next draft is looked at.
+    func testAnOffersAccessToItsFileEnds() throws {
+        let old = (RecoveryOffer.startAccess, RecoveryOffer.stopAccess)
+        defer { RecoveryOffer.endAccess(); (RecoveryOffer.startAccess, RecoveryOffer.stopAccess) = old }
+        RecoveryOffer.endAccess()
+        var started = 0, stopped = 0
+        RecoveryOffer.startAccess = { _ in started += 1; return true }
+        RecoveryOffer.stopAccess = { _ in stopped += 1 }
+
+        let (replaced, _, _) = try leftover(replacedBy: .atomicRename)
+        XCTAssertNil(RecoveryOffer.resolve(replaced))
+        XCTAssertEqual(stopped, started, "no target: nothing stays open")
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("access-\(UUID().uuidString).txt")
+        try Data("saved".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let r = RecoveryRecord(documentPath: url.path, displayName: "a.txt", bookmark: try url.bookmarkData(), savedAt: Date(), text: "unsaved",
+                               encoding: .utf8, lineEnding: .lf, fileIdentity: RecoveryRecord.identity(of: url))
+        guard RecoveryOffer.resolve(r) != nil else { return XCTFail("its own file is a target") }
+        XCTAssertEqual(started - stopped, 1, "held while it is offered")
+        XCTAssertNotNil(RecoveryOffer.resolve(r))
+        XCTAssertEqual(started - stopped, 1, "the next look ends the one before")
+        RecoveryOffer.endAccess()
+        RecoveryOffer.endAccess()
+        XCTAssertEqual(started, stopped)
+    }
+
     // BEGIN-PKG-ONLY (the alert builder does not exist at the base)
     /// astra-650b: what the person sees at launch for such a draft: the "different file" wording, Discard / Copy Text.
     func testLaunchLeftoverOfAReplacedFileShowsTheDifferentFileWording() throws {

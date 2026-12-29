@@ -7,6 +7,17 @@ import Testing
 /// ("- 31: setup") names a line of the document, so a number past the
 /// document's last line cannot be one.
 @Suite struct OwlCitationBulletTests {
+    /// "It is called in:" and no more: every item cited a line the model had not been shown, and all were dropped.
+    @Test func aListIsNotLeftWithOnlyItsFirstWords() {
+        let text = "`retry` is called in:\n\n- `run` (line 728)\n- `absence` (line 1008)"
+        let f = OwlCitations.filter(text, allowed: IndexSet(1...60), keepsLists: true)
+        #expect(OwlCitations.displayText(f.text) == text)
+        #expect(f.flagged == [728...728, 1008...1008] && f.dropped.isEmpty)
+        // One item about lines it saw is enough of an answer; and a part of a long review drops them all, as before.
+        #expect(OwlCitations.filter(text + "\n- `go` (line 12)", allowed: IndexSet(1...60), keepsLists: true).text == "`retry` is called in:\n\n- `go` (line 12)")
+        #expect(OwlCitations.filter(text, allowed: IndexSet(1...60)).dropped.count == 2)
+    }
+
     /// A 282-line document of which the model was shown lines 1-18.
     let allowed = IndexSet(integersIn: 1...18)
     let total = 282

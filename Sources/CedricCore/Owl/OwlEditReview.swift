@@ -57,6 +57,68 @@ public enum OwlCardRefresh {
     }
 }
 
+/// The open cards after typing, checked against the text as it is then. In a long file that parses the whole text
+/// twice per card, so it can run off the main thread: Apply checks its card again anyway.
+public struct OwlCardRecheck: Sendable {
+    public let proposals: [OwlEditProposal]
+    /// An immutable copy: the editor goes on changing its own.
+    public let text: String
+    public let generation: Int
+    /// nil: the proposals keep the verdict they came with.
+    public let language: String?
+    public let fileName: String?
+
+    public init(proposals: [OwlEditProposal], text: String, generation: Int, language: String?, fileName: String?) {
+        self.proposals = proposals
+        self.text = text
+        self.generation = generation
+        self.language = language
+        self.fileName = fileName
+    }
+
+    public func states(script: (any OwlScriptSyntaxChecker)?) -> [OwlEditProposal.ApplyState] {
+        let ns = text as NSString
+        let live = language.map { l in
+            proposals.map { $0.revalidated(text: ns, generation: generation, language: l, fileName: fileName, script: script) }
+        } ?? proposals
+        return OwlEditProposal.refresh(live, text: ns, generation: generation, readOnly: false).states
+    }
+}
+
+/// Runs the rechecks of one panel's cards: a short text at once, a long one off the main thread, one at a time.
+/// Asked again meanwhile, it runs once more afterwards, on the text of that moment.
+@MainActor
+public final class OwlCardChecker {
+    /// UTF-16 units up to which a check is quick enough for the main thread.
+    public nonisolated static let inlineLimit = 50_000
+    private let queue = DispatchQueue(label: "owlink.cards", qos: .userInitiated)
+    private var running = false
+    private var again: (@MainActor () -> Void)?
+
+    public init() {}
+
+    /// `make` is called when the check starts (nil: nothing to check any more). `deliver` gets the states with what
+    /// they were worked out for: the document may have changed since.
+    public func check(script: (any OwlScriptSyntaxChecker)?, _ make: @escaping @MainActor () -> OwlCardRecheck?,
+                      deliver: @escaping @MainActor (OwlCardRecheck, [OwlEditProposal.ApplyState]) -> Void) {
+        if running { again = { [weak self] in self?.check(script: script, make, deliver: deliver) }; return }
+        guard let job = make() else { return }
+        if (job.text as NSString).length <= Self.inlineLimit { deliver(job, job.states(script: script)); return }
+        running = true
+        queue.async { [weak self] in
+            let states = job.states(script: script)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.running = false
+                    deliver(job, states)
+                    if let next = self.again { self.again = nil; next() }
+                }
+            }
+        }
+    }
+}
+
 /// One refresh of the open cards: each distinct find string is searched
 /// at most once, and each search stops after two hits (enough to know
 /// the text is not unique). A read-only document is not searched.

@@ -40,6 +40,14 @@ public enum OwlChunkedReviewRunner {
         case reviewing(part: Int, of: Int, first: Int, last: Int)
         /// A combine call: `step` counts them from 1.
         case combining(step: Int)
+
+        /// What the user reads meanwhile, on the Mac and iOS: how far it is, in lines (never "part 3 of 40": it is one answer).
+        public func progress(totalLines: Int) -> String {
+            switch self {
+            case .reviewing(_, _, let first, let last): return String(localized: "Reading lines \(first)–\(last) of \(totalLines)…")
+            case .combining: return String(localized: "Writing one answer from the notes…")
+            }
+        }
     }
 
     /// The final combine's data block (the test engines look for it).
@@ -278,7 +286,7 @@ public enum OwlChunkedReviewRunner {
                                               stage: stage, counter: counter, platform: platform)
                 // Specific spots only: not a whole part or the whole document, and at most three.
                 body = findings.map { keepFindings(answer, $0) }
-                    ?? OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)])
+                    ?? grounded(OwlCitations.limit(answer, whole: plan.parts.map { $0.first...$0.last } + [1...max(1, plan.totalLines)]), request)
             } catch {
                 // Never a half-written combined answer: the notes stay, below.
                 body = notCombined
@@ -336,6 +344,19 @@ public enum OwlChunkedReviewRunner {
         return result
     }
 
+    private static let summaryAsked = try! NSRegularExpression(pattern: #"\b(?:summar(?:y|ies|i[sz]e|i[sz]ing)|overview|tl;?dr)\b"#, options: [.caseInsensitive])
+
+    /// The combined answer, checked against the document like any other (cedric-use-13): a year or a quote the model made
+    /// up while it combined the notes is listed after it. The notes are no source: they are the model's own words.
+    static func grounded(_ answer: String, _ request: OwlChatRequest) -> String {
+        let s = request.snapshot, q = request.question
+        let summary = request.action == .summarise
+            || (request.action == nil && summaryAsked.firstMatch(in: q, range: NSRange(location: 0, length: (q as NSString).length)) != nil)
+        let source = OwlGrounding.Source([s.text, q, "\(s.countedLines)"] + request.history.map(\.text))
+        return OwlGrounding.check(answer, source: source, facts: summary,
+                                  ignoring: [s.fileName ?? "", Language(rawValue: s.language)?.displayName ?? ""], codeDocument: !request.prose).text
+    }
+
     // MARK: Findings
 
     struct Findings: Sendable {
@@ -348,7 +369,9 @@ public enum OwlChunkedReviewRunner {
 
     static func mergedFindings(_ answers: [String], script: Bool) -> Findings {
         guard script else {
-            let items = OwlChunkedReview.mergeFindings(answers)
+            // "No problems in lines 63–79" is no finding: listed after the others, it contradicts them.
+            let found = answers.filter { !OwlProblemsSecondLook.claimsNone($0) }
+            let items = OwlChunkedReview.mergeFindings(found.isEmpty ? answers : found)
             return Findings(text: items, items: items, verdict: nil)
         }
         var verdicts: [String] = []

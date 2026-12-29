@@ -309,7 +309,9 @@ final class AskCedricModel: ObservableObject {
     }
 
     private var history: [OwlChatEntry] {
-        entries.filter { $0.role == .user || $0.role == .owl }.map { OwlChatEntry(role: $0.role, text: $0.text, destination: $0.destination, subject: $0.subject) }
+        entries.filter { $0.role == .user || $0.role == .owl }.map {
+            OwlChatEntry(role: $0.role, text: $0.text, proposals: $0.cards.map(\.proposal), destination: $0.destination, subject: $0.subject)
+        }
     }
 
     func refreshScope() {
@@ -758,14 +760,15 @@ final class AskCedricModel: ObservableObject {
         let reviewed = await OwlChunkedReviewRunner.runConfirmed(request, plan: plan, engine: engine, model: engine.scoreKey,
                                                                  maxParts: maxParts,
                                                                  describeError: { @Sendable error in AIStatus.describe(error) },
-                                                                 confirm: { @MainActor [weak self] check in
-            await self?.confirmPasses(check, request: id) ?? false
-        }) { [weak self] _, _ in
+                                                                 stage: { [weak self] stage in
+            let progress = stage.progress(totalLines: plan.totalLines)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self, self.requestID == id, self.running, self.reviewScopeLabel != nil else { return }
-                self.reviewProgress = String(localized: "Reviewing…")
+                self.reviewProgress = progress
             } }
-        }
+        }, confirm: { @MainActor [weak self] check in
+            await self?.confirmPasses(check, request: id) ?? false
+        }) { _, _ in }
         guard requestID == id else { return true }
         guard var result = reviewed else {
             finish(error: String(localized: "Canceled; nothing was sent."))
@@ -827,6 +830,8 @@ final class AskCedricModel: ObservableObject {
         }
     }
 
+    private let cardChecker = OwlCardChecker()
+
     /// The document changed. One recheck per burst, and only while Ask
     /// Cedric is on screen. A large document is not searched.
     func documentEdited() {
@@ -841,7 +846,27 @@ final class AskCedricModel: ObservableObject {
         recheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(OwlCardRefresh.debounce * 1000)))
             guard !Task.isCancelled else { return }
-            self?.refreshCards()
+            self?.recheckCards()
+        }
+    }
+
+    /// `refreshCards` after typing: a long file is checked off the main thread.
+    private func recheckCards() {
+        cardChecker.check(script: JSCSyntaxChecker()) { [weak self] in
+            guard let self else { return nil }
+            let now = self.documentNow()
+            if now.readOnly || now.large { self.refreshCards(); return nil }
+            let open = self.entries.flatMap { $0.cards.map(\.proposal) }
+            guard !open.isEmpty else { return nil }
+            return OwlCardRecheck(proposals: open, text: (now.text.copy() as! NSString) as String, generation: now.generation,
+                                  language: now.language, fileName: now.fileName)
+        } deliver: { [weak self] job, states in
+            // Typed again, a card gone, another language: each of those checks the cards itself.
+            guard let self else { return }
+            let now = self.documentNow()
+            guard now.generation == job.generation, now.language == job.language, !now.readOnly, !now.large,
+                  self.entries.flatMap({ $0.cards.map(\.proposal) }) == job.proposals else { return }
+            self.show(states, now)
         }
     }
 
@@ -867,15 +892,19 @@ final class AskCedricModel: ObservableObject {
 
     func refreshCards() {
         let now = documentNow()
+        let proposals = entries.flatMap { $0.cards.map { now.checked($0.proposal) } }
+        guard !proposals.isEmpty else { return }
+        show(OwlEditProposal.refresh(proposals, text: now.text, generation: now.generation, readOnly: now.readOnly || now.large).states, now)
+    }
+
+    /// `states`: one per open card, the answers' in order.
+    private func show(_ states: [OwlEditProposal.ApplyState], _ now: DocumentNow) {
         var list = entries
         var changed = false
+        var next = states.makeIterator()
         for i in list.indices {
-            guard !list[i].cards.isEmpty else { continue }
-            let proposals = list[i].cards.map { now.checked($0.proposal) }
-            let states = OwlEditProposal.refresh(proposals, text: now.text, generation: now.generation,
-                                                 readOnly: now.readOnly || now.large).states
             for j in list[i].cards.indices {
-                let state = j < states.count ? states[j] : OwlEditProposal.ApplyState.stale
+                let state = next.next() ?? .stale
                 if list[i].cards[j].state != state {
                     list[i].cards[j].state = state
                     changed = true

@@ -295,8 +295,26 @@ enum ConfigRules {
         guard input.string.contains("\":") || input.string.contains("\" :") else { return nil }
         guard let d = jsonDuplicate(input.text) else { return nil }
         let key = input.text.substring(with: d.again)
+        // Deleting the last member leaves the comma before it, which JSON does not allow.
+        var e = NSMaxRange(d.again), depth = 0, last = false
+        let t = input.text
+        scan: while e < t.length {
+            switch t.character(at: e) {
+            case 34:
+                e += 1
+                while e < t.length, t.character(at: e) != 34 { e += t.character(at: e) == 92 ? 2 : 1 }
+            case 123, 91: depth += 1
+            case 125, 93:
+                if depth == 0 { last = true; break scan }
+                depth -= 1
+            case 44 where depth == 0: break scan
+            default: break
+            }
+            e += 1
+        }
+        let comma = last ? String(localized: " To delete the second, which is the last in its object, also delete the comma before it.") : ""
         return LintFinding(kind: .warning, title: String(localized: "\(String(key.prefix(28))) appears twice in one object."),
-                           detail: String(localized: "Most readers keep only the last one, so the first (\(input.at(d.first.location))) is silently ignored.\(RulesHintProvider.andMore(d.count))"),
+                           detail: String(localized: "Most readers keep only the last one, so the first (\(input.at(d.first.location))) is silently ignored.\(comma)\(RulesHintProvider.andMore(d.count))"),
                            range: d.again)
     }
 
@@ -342,12 +360,13 @@ enum ConfigRules {
     private static let openTag = try! NSRegularExpression(pattern: #"<([A-Za-z][A-Za-z0-9_.:-]*)"#)
 
     /// The first element in `text` that a property list does not have (outside comments and CDATA), or nil.
-    static func unknownPlistTag(in text: String) -> String? {
+    static func unknownPlistTag(in text: String) -> (name: String, range: NSRange)? {
         let ns = text as NSString
-        let bare = commentsAndCDATA.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "") as NSString
-        for m in openTag.matches(in: bare as String, range: NSRange(location: 0, length: bare.length)) {
-            let name = bare.substring(with: m.range(at: 1))
-            if !plistTags.contains(name) { return name }
+        let all = NSRange(location: 0, length: ns.length)
+        let skipped = commentsAndCDATA.matches(in: text, range: all).map(\.range)
+        for m in openTag.matches(in: text, range: all) {
+            let name = ns.substring(with: m.range(at: 1))
+            if !plistTags.contains(name), !skipped.contains(where: { NSLocationInRange(m.range.location, $0) }) { return (name, m.range(at: 1)) }
         }
         return nil
     }
@@ -370,9 +389,10 @@ enum ConfigRules {
         if plist, let data = t.data(using: .utf8) {
             do { _ = try PropertyListSerialization.propertyList(from: data, format: nil) } catch {
                 // Name the tag when one is not a plist tag (`<number>` for `<integer>`), else the general causes.
-                let detail = unknownPlistTag(in: t).map { String(localized: "macOS can’t read it as a property list: <\($0)> is not a tag a plist allows.") }
+                let tag = unknownPlistTag(in: t)
+                let detail = tag.map { String(localized: "macOS can’t read it as a property list: <\($0.name)> is not a tag a plist allows.") }
                     ?? String(localized: "macOS can’t read it as a property list: a <key> without a value, or a tag a plist doesn’t allow.")
-                return LintFinding(kind: .warning, title: String(localized: "This plist is valid XML but not a valid plist."), detail: detail)
+                return LintFinding(kind: .warning, title: String(localized: "This plist is valid XML but not a valid plist."), detail: detail, range: tag?.range)
             }
         }
         return nil

@@ -122,7 +122,9 @@ what is opening and how far it has got ("Read 120 MB of 212 MB", then
 colors, spell check and the owl are paused so typing stays fast (a file
 with a line over 20,000 characters does the same, whatever its size; Owlink
 shows that on the bar above the text once it is open, and **Turn On
-Anyway** turns the extras back on).
+Anyway** turns the extras back on). On iPhone and iPad the lines of a file
+with one that long always wrap, even with Wrap Lines off: unwrapped, each
+key would take seconds.
 
 **Cancel** (or Esc) stops the read at once while the bytes are
 coming in (within a few megabytes) and a moment later while they are
@@ -1578,6 +1580,8 @@ otherwise **Show Me** selects the place.
   - `x == None`: use `is None`. Fix it. (Not inside a call or a
     subscript, where SQLAlchemy and pandas mean it.)
   - `x is "a"`, `x is 0`: use `==`. Fix it.
+  - a file ending in a pattern with a plain dot (`re.compile(r"\d+.csv")`),
+    which also matches `1Xcsv`. Fix it escapes the dot.
   - Python 2 `print "hi"`. Fix it makes it `print("hi")`.
 - **JavaScript and TypeScript**:
   - a `debugger` statement left in. Fix it removes it.

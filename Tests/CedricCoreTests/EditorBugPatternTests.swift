@@ -516,11 +516,9 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
         }
     }
 
-    /// Replace All with many matches: the count scales 8x, the time should too. Measured 72-76x on main
-    /// (each replacement is spliced into the whole span; 100,000 matches in 20 MB still take 1.7 s). The Mac's
-    /// own replaceAll (EditorWindowController.swift:1939) does the same splice, on the main thread.
-    @Test(.disabled(if: !Findings.run, "finding: replaceall-superlinear (Low): Replace All time grows about 75x for 8x the matches"))
-    func replaceAllWithManyMatchesScalesLinearly() {
+    /// Replace All with many matches: the count scales 8x, the time should too (72-76x while each replacement was
+    /// spliced into the whole span).
+    @Test func replaceAllWithManyMatchesScalesLinearly() {
         func replace(_ n: Int) -> () -> Void {
             let t = String(repeating: "{\"id\":1,\"ok\":true},", count: n)
             return {
@@ -530,6 +528,28 @@ private func scratch<T>(_ body: (URL) throws -> T) throws -> T {
         }
         let r = Self.ratio(small: replace(5_000), large: replace(5_000 * Self.scale))
         #expect(r <= Self.bound, "Replace All of 8x the matches took \(r)x (quadratic?)")
+    }
+
+    /// The edit the find bar applies, and `replaceAll`, against the old way: each match replaced in place, last first.
+    @Test func replaceAllGivesTheTextThatReplacingInPlaceGives() throws {
+        let bits = ["ok", "a", "\n", "\u{1F469}\u{200D}\u{1F680}", "e\u{301}", "\u{5E9}", "okok", " ", "\u{1F1FA}\u{1F1F8}"]
+        var seed: UInt64 = 7
+        func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+        for round in 0..<300 {
+            let text = (0..<(1 + next(40))).map { _ in bits[next(bits.count)] }.joined()
+            let ns = text as NSString
+            let pattern = ["ok", "(o)(k)", "^", "$", "k?", "\u{1F680}", "o|\\n"][round % 7], template = ["", "done", "$0$0", "\u{1F989}\n", "x"][round % 5]
+            let options = FindOptions(regex: true)
+            let re = try FindEngine.regex(pattern, options)
+            let found = FindEngine.matches(re, in: ns)
+            let reps = found.map { FindEngine.replacement(for: $0, in: ns, template: template, regex: re, options: options) }
+            let old = NSMutableString(string: text)
+            for (m, r) in zip(found, reps).reversed() { old.replaceCharacters(in: m.range, with: r) }
+            #expect(try FindEngine.replaceAll(in: text, pattern: pattern, with: template, options: options).0.utf16.elementsEqual((old as String).utf16), "\(pattern) \(template) \(text)")
+            guard !found.isEmpty else { continue }
+            let edit = LineBreaks.replaceAllEdit(in: ns, matches: found.map(\.range), replacements: reps, breaks: nil)
+            #expect(ns.replacingCharacters(in: edit.span, with: edit.text).utf16.elementsEqual((old as String).utf16), "\(pattern) \(template) \(text)")
+        }
     }
 
     @Test func replaceAllOfOneHundredThousandMatchesInALargeFileFinishesInAWideGuard() {

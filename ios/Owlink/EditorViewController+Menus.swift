@@ -46,7 +46,7 @@ extension EditorViewController {
             self?.toggleReadableWidth()
         }
         readable.state = readableWidthOn ? .on : .off
-        readable.attributes = AppSettings.wrap ? [] : .disabled
+        readable.attributes = wrapsLines ? [] : .disabled
         readable.accessibilityIdentifier = "editor.menu.readableWidth"
         let check = UIAction(title: String(localized: "Check with Cedric"), image: UIImage(systemName: "sparkles")) { [weak self] _ in
             self?.checkWithCedric()

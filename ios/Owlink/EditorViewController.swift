@@ -142,6 +142,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private(set) var unwrappedLayoutPasses = 0
     /// The font unwrapped text was last laid out in; nil while it wraps.
     private var unwrappedLayoutFont: UIFont?
+    /// A line over `LargeDocument.lineThreshold` wraps even with Wrap Lines off: unwrapped, TextKit measures all of it
+    /// with every key (2.7 s at 500,000 characters, 0.15 s wrapped). Like large mode, only a new text ends it.
+    private(set) var longLineWraps = false
+    /// Whether this document's lines wrap: the setting, or a very long line.
+    var wrapsLines: Bool { AppSettings.wrap || longLineWraps }
+    private var saidLongLineWraps = false
     var dailyIdleInterval: TimeInterval = 1
     var dailyWordCountLimit = TextStats.maxCounted
     private var wordCountGeneration: Int?
@@ -414,6 +420,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateEdited()
         colorizer.colorViewport()
         scheduleEditorHighlights(selectionChanged: false)
+        if !saidLongLineWraps { sayLongLineWraps() }
         if let r = pendingRecovery {
             pendingRecovery = nil
             switch r {
@@ -906,7 +913,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         lineIndex = LineIndex(textView.textStorage.string as NSString)
         writingLargeReason = LargeDocument.reason(for: lineIndex)
         // Before anything lays the new text out at the old width.
-        updateUnwrappedContentSize()
+        if !updateLongLineWrap() { updateUnwrappedContentSize() }
         clearFocusRendering()
         updateWritingInset()
         applyProseChecking()
@@ -983,6 +990,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             if !writing.isOff { showWritingPaused(reason) }
             // Large mode turns folding off, as on the Mac (after the edit).
             DispatchQueue.main.async { [weak self] in self?.foldingContextChanged() }
+        }
+        if !longLineWraps, LargeDocument.needsChunks(afterEditOf: lineIndex.lines(from: first, throughEditIn: edited), in: lineIndex) {
+            // After the edit: TextKit can't take another width in the middle of it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.updateLongLineWrap(), self.writing.isOff else { return }
+                self.sayLongLineWraps()
+            }
         }
         markdownFenceIndex.invalidate(fromLine: first)
         colorizer?.textDidChange(firstLine: first, lastLine: lineIndex.line(containing: NSMaxRange(edited)),
@@ -1484,7 +1498,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         layoutGutter()
         // Find's field has focus during Next/Previous. Skip this while the
         // person is dragging a selection or typing in the document.
-        if !AppSettings.wrap, !textView.isFirstResponder { revealRange(textView.selectedRange) }
+        if !wrapsLines, !textView.isFirstResponder { revealRange(textView.selectedRange) }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -2124,7 +2138,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     private func applyWrapWithoutMovingTextViewport() {
         let c = textView.textContainer
-        if AppSettings.wrap {
+        if wrapsLines {
             if !c.widthTracksTextView {
                 c.size = CGSize(width: max(0, textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right),
                                 height: CGFloat.greatestFiniteMagnitude)
@@ -2154,6 +2168,25 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         updateUnwrappedContentSize()
     }
 
+    /// Looks at the whole text again; true if the lines of this document now wrap, or stop wrapping, because of it.
+    @discardableResult
+    func updateLongLineWrap() -> Bool {
+        let wraps = LargeDocument.needsChunks(lineIndex)
+        guard wraps != longLineWraps else { return false }
+        longLineWraps = wraps
+        saidLongLineWraps = false
+        guard !AppSettings.wrap else { return false }
+        applyWrap()
+        return true
+    }
+
+    /// Why the lines wrap although Wrap Lines is off.
+    private func sayLongLineWraps() {
+        guard longLineWraps, !AppSettings.wrap else { return }
+        saidLongLineWraps = true
+        toast(String(localized: "A line here is over 20,000 characters, so lines wrap to keep typing fast."))
+    }
+
     private func layoutUnwrappedViewport() {
         unwrappedLayoutPasses += 1
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -2165,7 +2198,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private func updateUnwrappedContentSize() {
         // Before the view has a size there is nothing to fit, and UITextView
         // sets the container's width again when it gets one.
-        guard !AppSettings.wrap, textView.bounds.width > 0 else { return }
+        guard !wrapsLines, textView.bounds.width > 0 else { return }
         preserveTextViewportDuringLayout {
             updateUnwrappedContentSizeWithoutViewportChange()
         }
@@ -2188,9 +2221,9 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         )), 1)
         // longestLine includes the newline; a little slack covers tabs.
         width = max(width, ceil(CGFloat(max(0, lineIndex.longestLine)) * charWidth + insets.left + insets.right + 8))
-        // A new width measures the whole line again, seconds on a very long
-        // one, so there it grows and shrinks in steps, not with each key.
-        if lineIndex.longestLine > LargeDocument.lineThreshold {
+        // A new width measures the whole line again, which a long one makes
+        // slow, so there it grows and shrinks in steps, not with each key.
+        if lineIndex.longestLine > 5_000 {
             let step = ceil(1_000 * charWidth)
             let current = textView.textContainer.size.width + insets.left + insets.right
             width = current >= width && current <= width + 2 * step ? current : ceil(width / step) * step
@@ -3328,12 +3361,15 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     @objc func biggerFont() { if focusOn { preview?.bigger() } else { AppSettings.fontSize += 1 } }
     @objc func smallerFont() { if focusOn { preview?.smaller() } else { AppSettings.fontSize -= 1 } }
     @objc func actualSizeFont() { if focusOn { preview?.actualSize() } else { AppSettings.resetFontSize() } }
-    @objc func toggleWrap() { AppSettings.wrap.toggle() }
+    @objc func toggleWrap() {
+        AppSettings.wrap.toggle()
+        sayLongLineWraps()
+    }
     @objc func toggleInvisibles() { AppSettings.showInvisibles.toggle() }
 
     /// The document menu's switch for this file. Lines must wrap.
     @objc func toggleReadableWidth() {
-        guard AppSettings.wrap else { return }
+        guard wrapsLines else { return }
         readableWidthChoice = !readableWidthOn
         view.setNeedsLayout()
     }
@@ -3487,7 +3523,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         textView.scrollRangeToVisible(range)
         var rect = textView.caretRect(for: position)
         if rect.isNull || rect.isInfinite { return }
-        let gutter: CGFloat = (!AppSettings.wrap && showLineNumbers) ? lineNumberGutter.bounds.width : 0
+        let gutter: CGFloat = (!wrapsLines && showLineNumbers) ? lineNumberGutter.bounds.width : 0
         if gutter > 0 {
             rect.size.width += gutter
             rect.origin.x -= gutter
@@ -3504,7 +3540,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let minX = -inset.left, minY = -inset.top
         let maxX = max(minX, textView.contentSize.width + inset.right - textView.bounds.width)
         let maxY = max(minY, textView.contentSize.height + inset.bottom - textView.bounds.height)
-        let x = AppSettings.wrap ? min(max(textView.contentOffset.x, minX), maxX) : min(max(rect.minX - gutter - 8, minX), maxX)
+        let x = wrapsLines ? min(max(textView.contentOffset.x, minX), maxX) : min(max(rect.minX - gutter - 8, minX), maxX)
         let y = min(max(rect.midY - textView.bounds.height / 3, minY), maxY)
         textView.setContentOffset(CGPoint(x: x, y: y), animated: false)
     }
@@ -3515,7 +3551,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// width and the column centres in what remains.
     private func textInsets(gutterWidth: CGFloat) -> (left: CGFloat, right: CGFloat, gutterX: CGFloat) {
         let plain = (left: editorTextInsetLeft + gutterWidth, right: CGFloat(8), gutterX: CGFloat(0))
-        guard readableWidthOn, AppSettings.wrap, textView.bounds.width > 1 else { return plain }
+        guard readableWidthOn, wrapsLines, textView.bounds.width > 1 else { return plain }
         let font = textView.font ?? AppSettings.font(for: document.language.language, traits: traitCollection)
         let zeroWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
         let alphabetWidth = ("abcdefghijklmnopqrstuvwxyz" as NSString).size(withAttributes: [.font: font]).width

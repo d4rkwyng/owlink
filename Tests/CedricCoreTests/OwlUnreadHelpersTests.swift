@@ -5,6 +5,16 @@ import Testing
 /// Pure helpers for an Ask that says it never read the body (cedric-use-21).
 /// FIX tests fail until `claimsUnread` and `blockAfter` do the real check.
 @Suite struct OwlUnreadHelpersTests {
+    @Test func namesSpelledAsInCodeAreSearchedForAlone() {
+        func terms(_ q: String, code: Bool = false) -> [String] { OwlAbsence.searchTerms(question: q, code: code) }
+        #expect(terms("What does parseLedger return?") == ["parseLedger"])
+        #expect(terms("Why is max_retries ignored on failure?") == ["max_retries"])
+        #expect(terms("Does LedgerParser close the file?", code: true) == ["LedgerParser"])
+        // In prose a brand is not a name to look for alone: the line has to be about the outage too.
+        for brand in ["GitHub", "iPhone", "McDonald", "YouTube"] { #expect(terms("Is a \(brand) outage planned?").contains("outage"), "\(brand)") }
+        #expect(terms("Does it say \"net income\" or netIncome?") == ["net income"])
+    }
+
     private func snap(_ text: String) -> OwlDocumentSnapshot {
         OwlDocumentSnapshot(text: text, generation: 1)
     }
@@ -131,8 +141,8 @@ import Testing
         #expect(contentWords(http) == ["caching", "HTTP"])
         #expect(OwlAbsence.searchTerms(question: http) == ["caching", "HTTP"])
         let maxItems = "What value does MAX_ITEMS have?"
-        #expect(contentWords(maxItems) == ["ITEMS"])
-        #expect(OwlAbsence.searchTerms(question: maxItems) == contentWords(maxItems))
+        // Whole: "ITEMS" by itself is on no line, because the underscore belongs to the word.
+        #expect(OwlAbsence.searchTerms(question: maxItems) == ["MAX_ITEMS"])
     }
 
     /// GUARD: the where-used question still searches the ALL-CAPS name, not the words around it.

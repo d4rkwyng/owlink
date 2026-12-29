@@ -18,6 +18,13 @@ public enum OwlAbsence {
         #"\bI\s+(?:could(?:n['’]t| not)|can(?:'|’)?t|cannot|did(?:n['’]t| not)|do(?:n['’]t| not))\s+(?:\w+\s+){0,2}?(?:find|see|locate|spot)"#,
     ].joined(separator: "|"), options: [.caseInsensitive])
 
+    /// The time a check on a finished "not mentioned" answer may take: a search takes about 55 ms per million characters
+    /// on an M4 Pro, so half a second gave up on 10 MB files and left the wrong answer unchecked (cedric-absence-03).
+    /// Its pattern is Owlink's own (escaped words), never one a model wrote.
+    public static func searchBudget(length: Int) -> TimeInterval {
+        min(5, max(OwlTools.searchTimeLimit, Double(length) * 0.2e-6))
+    }
+
     /// The answer says the thing asked about isn't in the document.
     public static func claimsAbsence(_ answer: String) -> Bool {
         let ns = answer as NSString
@@ -67,8 +74,9 @@ public enum OwlAbsence {
     /// What to search for: a quoted phrase in the question (kept as written), else a
     /// name written with call syntax (`name(`, at most three, in the order asked),
     /// else, when the question asks where a name is used, an ALL-CAPS name of three
-    /// or more (`TAX`) that is not a stop word, else its longest content words (at most three).
-    public static func searchTerms(question: String) -> [String] {
+    /// or more (`TAX`) that is not a stop word, else a name spelled as in code (`parseLedger`, `max_items`), else its
+    /// longest content words (at most three). `code`: the document is code.
+    public static func searchTerms(question: String, code: Bool = false) -> [String] {
         let quotes = try! NSRegularExpression(pattern: #"["“`]([^"”`\n]{3,60})["”`]"#)
         let ns = question as NSString
         var phrases: [String] = []
@@ -85,6 +93,10 @@ public enum OwlAbsence {
             let caps = allCapsNames(question)
             if !caps.isEmpty { return caps }
         }
+        // "What does parseLedger return?": its definition doesn't say "return", so with that word no line held them all,
+        // and "there is no such function" stood.
+        let names = codeNames(question, code: code)
+        if !names.isEmpty { return names }
         var words: [String] = []
         for w in question.components(separatedBy: CharacterSet.alphanumerics.inverted) {
             let lower = w.lowercased()
@@ -139,6 +151,25 @@ public enum OwlAbsence {
     private static func isWordChar(_ c: unichar) -> Bool {
         guard let u = Unicode.Scalar(c) else { return false }
         return CharacterSet.alphanumerics.contains(u) || u == "_"
+    }
+
+    /// Names spelled as in code, at most three, in the order asked: with an underscore inside, or a capital after a small
+    /// letter. In prose that capital needs two small letters before it and none at the start: `parseLedger`, but not
+    /// GitHub, iPhone or McDonald, which a line about something else can hold too.
+    private static func codeNames(_ question: String, code: Bool) -> [String] {
+        let ns = question as NSString
+        var names: [String] = []
+        for m in ident.matches(in: question, range: NSRange(location: 0, length: ns.length)) {
+            if m.range.location > 0, isWordChar(ns.character(at: m.range.location - 1)) { continue }
+            if NSMaxRange(m.range) < ns.length, isWordChar(ns.character(at: NSMaxRange(m.range))) { continue }
+            let name = ns.substring(with: m.range)
+            guard name.count >= 4,
+                  name.range(of: code ? "[A-Za-z0-9]_[A-Za-z0-9]|[a-z][A-Z]" : "[A-Za-z0-9]_[A-Za-z0-9]|^[a-z]{2,}[A-Z]", options: .regularExpression) != nil,
+                  !names.contains(name) else { continue }
+            names.append(name)
+            if names.count == 3 { break }
+        }
+        return names
     }
 
     /// ALL-CAPS tokens of 3 or more (`TAX`, `MAX_ITEMS`), not part of a longer identifier,
@@ -257,9 +288,10 @@ public enum OwlAbsence {
     }
 
     /// The retry message for `blockSearch` lines.
-    public static func blockRetryPrompt(anchors: [String], result: String) -> String {
+    public static func blockRetryPrompt(anchors: [String], result: String, question: String? = nil) -> String {
         "A search of the whole document for \(anchors.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and the lines under them, "
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }
@@ -348,13 +380,17 @@ public enum OwlAbsence {
     /// The user message of the retry: the whole-document search result
     /// shown to the model, then the question again. It does not say the first
     /// answer was wrong; the model decides whether the lines answer the question.
-    public static func retryPrompt(terms: [String], result: String, all: Bool = true) -> String {
+    public static func retryPrompt(terms: [String], result: String, all: Bool = true, question: String? = nil) -> String {
         "A search of the whole document for lines containing \(all ? "all" : "several") of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines, "
             + (all ? "" : "best matches first, ")
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }
+
+    /// The question once more, next to the lines: a small model otherwise often kept its first answer.
+    private static func again(_ question: String?) -> String { question.map { "The question was: \($0)\n" } ?? "" }
 
     /// `answer` without the retry prompt's own words, which a small model sometimes repeats (cedric-use-18): the
     /// prompt's opening line, and each sentence after the lines it quotes.
@@ -363,7 +399,7 @@ public enum OwlAbsence {
         guard lines.count > 1, let opening = lines.first, let closing = lines.last else { return answer }
         let sentences = closing.replacingOccurrences(of: ". ", with: ".\n").components(separatedBy: "\n")
         var out = answer
-        for words in [opening] + sentences where words.count > 12 {
+        for words in [opening] + lines.filter { $0.hasPrefix("The question was: ") } + sentences where words.count > 12 {
             for spelling in [words, words.replacingOccurrences(of: "'", with: "’")] {
                 out = out.replacingOccurrences(of: spelling, with: "", options: [.caseInsensitive])
             }
@@ -372,9 +408,10 @@ public enum OwlAbsence {
     }
 
     /// Same as `retryPrompt`, and it says the lines under a hit are included when the hit opens a block.
-    public static func expandedRetryPrompt(terms: [String], result: String) -> String {
+    public static func expandedRetryPrompt(terms: [String], result: String, question: String? = nil) -> String {
         "A search of the whole document for lines containing all of \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) found these lines and, where a hit opens a block, the lines under it, "
             + "which you may not have been shown:\n\(result)\n"
+            + again(question)
             + "If they answer the question, answer it again using them and cite the line numbers. "
             + "If they don't, keep your answer. Don't mention this search."
     }

@@ -315,6 +315,26 @@ import CedricCore
         #expect(OwlChunkedReviewRunner.previewLabel(preview, question: "What does this say?") == "Whole document (282 lines)")
     }
 
+    /// astra-854: a selection gets no digest, so its chip must not make room for one and say "trimmed".
+    @Test func theChipOfASelectionThatFitsIsNotTrimmed() throws {
+        let text = (1...200).map { "Line \($0): some words in this document." }.joined(separator: "\n")
+        let s = OwlDocumentSnapshot(text: text, generation: 0, selection: (text as NSString).lineRange(for: NSRange(location: 0, length: 2_600)))
+        func context(preview: Bool) throws -> OwlChatContext {
+            try #require(OwlChatRequest.documentContext(s, scope: .selection, engineBudget: 6_500, history: [], question: "What is this?",
+                                                        action: nil, tools: false, server: false, prose: true, preview: preview))
+        }
+        #expect(try !context(preview: false).truncated)
+        #expect(try context(preview: true).label == context(preview: false).label)
+    }
+
+    /// A part without problems says nothing next to the problems other parts have.
+    @Test func noProblemsInOnePartIsNotAFinding() {
+        let none = "No real problems found in the text (lines 63–79)."
+        let merged = OwlChunkedReviewRunner.mergedFindings(["- Line 9: \"were\" should be \"was\".", none], script: false).text
+        #expect(merged.contains("Line 9") && !merged.contains("No real problems"), "\(merged)")
+        #expect(OwlChunkedReviewRunner.mergedFindings([none, none], script: false).text.contains("No real problems"))
+    }
+
     @Test func longEarlierAnswersDoNotShrinkThePartsToNothing() throws {
         let s = Self.doc282()
         let long = String(repeating: "An earlier long answer about lines 1–236. ", count: 40)

@@ -1122,13 +1122,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 let total = plan.totalLines
                 let result = await OwlChunkedReviewRunner.runConfirmed(req, plan: plan, engine: engine, model: engine.scoreKey,
                                                                        describeError: Self.describe, stage: { [weak self] stage in
-                    let progress: String
-                    switch stage {
-                    case .reviewing(_, _, let first, let last):
-                        progress = String(localized: "Reading lines \(first)–\(last) of \(total)…")
-                    case .combining:
-                        progress = String(localized: "Writing one answer from the notes…")
-                    }
+                    let progress = stage.progress(totalLines: total)
                     DispatchQueue.main.async { MainActor.assumeIsolated {
                         guard let self, self.lifecycle.isCurrent(ticket), self.chunkedReviewRunning else { return }
                         self.reviewProgress = progress
@@ -1557,7 +1551,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let result = OwlEditProposal.refresh(cards.map { readOnly ? $0.proposal : live($0.proposal) },
                                              text: tab.textView.string as NSString,
                                              generation: tab.doc.changeCount, readOnly: readOnly)
-        for (c, s) in zip(cards, result.states) {
+        show(result.states, in: tab)
+    }
+
+    private func show(_ states: [OwlEditProposal.ApplyState], in tab: EditorWindowController) {
+        for (c, s) in zip(cards, states) {
             // The title names where the unique match is now, not where it was proposed.
             if case .ready(let range) = s {
                 let span = OwlEditProposal.lineSpan(range, in: tab.lineIndex)
@@ -1689,9 +1687,26 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.recheckQueued = false
-                guard self.shouldRefreshCards() else { return }
-                self.refreshCards()
+                self.recheckCards()
             }
+        }
+    }
+
+    private let cardChecker = OwlCardChecker()
+
+    /// `refreshCards` after typing: a long file is checked off the main thread.
+    private func recheckCards() {
+        cardChecker.check(script: JSCSyntaxChecker()) { [weak self] in
+            guard let self, self.shouldRefreshCards(), let tab = self.tab else { return nil }
+            if self.documentIsReadOnly { self.refreshCards(); return nil }
+            return OwlCardRecheck(proposals: self.cards.map(\.proposal), text: NSString(string: tab.textView.string) as String,
+                                  generation: tab.doc.changeCount, language: tab.doc.language.rawValue,
+                                  fileName: tab.doc.fileURL?.lastPathComponent)
+        } deliver: { [weak self] job, states in
+            // Typed again, a card gone, another language: each of those checks the cards itself.
+            guard let self, let tab = self.tab, tab.doc.changeCount == job.generation, tab.doc.language.rawValue == job.language,
+                  self.cards.map(\.proposal) == job.proposals, !self.documentIsReadOnly else { return }
+            self.show(states, in: tab)
         }
     }
 
