@@ -24,6 +24,7 @@ Merged since the last release; ships in the next update.
 - **Automatic checks:** If the model Cedric was using is deleted from your server, automatic checks start again once the server has another one to use.
 - **Ask Cedric:** Follow-up questions about a long document, such as "And for managers?" or "Which line is that on?", are answered from the part the last answer was about. "Translate your last answer into French" works from that answer.
 - **Ask Cedric:** Questions about code and settings files start from what Owlink's own checks found, with the reason. He no longer says a CSV row is complete, or a YAML version is right, when the checks know better. Questions about links and headings in Markdown do the same.
+- **Follow File:** The find bar counts matches in new lines as they arrive. Find Next no longer stops with "The selection moved" when a line arrives during the search.
 - **Property lists:** Show Me goes to the tag a plist can't have, such as `<number>`.
 - **Replace All:** Much faster with many matches: 100,000 in a 20 MB file now take about 0.1 seconds instead of 1.7.
 - **Deleted files:** A tab whose file was deleted no longer looks for it every 2 seconds for as long as it is open. After a minute it looks every 15 seconds, and it still checks when you come back to its window.
