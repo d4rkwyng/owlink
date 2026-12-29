@@ -135,6 +135,8 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     static var transcriberForChecks: (@Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> Transcript)?
     /// Checks: instead of SpeakerFinder and its model.
     static var speakersForChecks: (@Sendable (URL) async throws -> [SpeakerTurn])?
+    /// Checks: one in a folder of their own.
+    static var speakerModel = SpeakerModel()
 
     var onClose: ((MediaTabController) -> Void)?
 
@@ -483,7 +485,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     // MARK: Who speaks
 
-    private static var hasSpeakerModel: Bool { speakersForChecks != nil || SpeakerModel().isInstalled }
+    private static var hasSpeakerModel: Bool { speakersForChecks != nil || speakerModel.isInstalled }
 
     /// Speaker Names: labels the transcript's lines. The first time, it asks
     /// before it gets the model. The transcript stays as it is meanwhile, and
@@ -513,11 +515,11 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         }
         say(0)
         if let fake = speakersForChecks { return words.labeled(try await fake(url)) }
-        return words.labeled(try await SpeakerFinder.turns(in: url, mimeType: mimeType, progress: say))
+        return words.labeled(try await SpeakerFinder.turns(in: url, mimeType: mimeType, model: speakerModel, progress: say))
     }
 
     private static func getSpeakerModel(for tab: MediaTabController?) async throws {
-        let model = SpeakerModel()
+        let model = speakerModel
         guard let window = tab?.window, window.isVisible else { throw CancellationError() }
         let a = NSAlert()
         a.messageText = String(localized: "Download the speaker model?")

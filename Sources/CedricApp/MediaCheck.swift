@@ -38,6 +38,8 @@ extension DevChecks {
         let song = file("song.m4a", tagged)
         let ogg = file("song.ogg", taggedOgg)
         let originals = [wav, noExt, song, ogg, bad].map { ($0, try? Data(contentsOf: $0)) }
+        // Never the user's own models.
+        MediaTabController.speakerModel = SpeakerModel(directory: dir.appendingPathComponent("Speakers"))
         var sound: MediaTabController?
         var movie: MediaTabController?
         // Before macOS 26 the bar with the button is hidden.
@@ -192,7 +194,7 @@ extension DevChecks {
             sync { if let w = sound?.window, let s = w.attachedSheet { w.endSheet(s, returnCode: .alertSecondButtonReturn) } },
             until("Cancel leaves the transcript as it was") { sound?.transcription == nil && sound?.transcript?.speakers == nil && sound?.details.transcript.speakersButton.isHidden == false },
             sync {
-                expect(sound?.transcriptionProblem == nil && !SpeakerModel().isInstalled, "and gets nothing")
+                expect(sound?.transcriptionProblem == nil && !MediaTabController.speakerModel.isInstalled, "and gets nothing")
                 MediaTabController.speakersForChecks = { _ in [SpeakerTurn(speaker: 7, start: 0, end: 1.9), SpeakerTurn(speaker: 2, start: 1.9, end: 4)] }
                 sound?.details.transcript.speakersButton.performClick(nil)
             },
@@ -266,6 +268,7 @@ extension DevChecks {
              until("\(u.lastPathComponent) is ready") { tab?.isReady == true && tab?.fileURL.lastPathComponent == u.lastPathComponent },
              sync { press(tab!.transcribeButton) }]
         }
+        MediaTabController.speakerModel = SpeakerModel(directory: dir.appendingPathComponent("Speakers"))
         var steps: [Step] = [sync { expect(MediaTabController.transcriberForChecks == nil, "no stand-in transcriber") }]
         if DevHooks.env["CEDRIC_CHECK_ASK"] == "1" {
             steps += start(first) + [
