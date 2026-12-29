@@ -1526,8 +1526,8 @@ size; pick one that isn't downloaded yet and the button beside the menu
 downloads it, while the model in use stays as it was. The (i) button
 shows the model's details and license. Automatic checks (and automatic AI grammar) are **off** by
 default for LM Studio, Ollama and custom servers. The first time you
-enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Owlink only sends to a private address (your local network or your Tailscale
-network), never a public one; a Tailscale address can be a computer outside your home. If they were already on for a
+enable them, Cedric explains that the text around what you're looking at (up to 8 KB; a short document is sent whole) and the file's name go to the named server. Such a server must be at a private address (your local network or your Tailscale
+network), not a public one; a Tailscale address can be a computer outside your home. If they were already on for a
 server, they stay off until that notice is confirmed again (the notice
 was reworded, so earlier confirmations no longer count). The first time
 such a check would send after you update, Cedric shows the new notice once
@@ -1772,8 +1772,9 @@ Do?** for scripts), **Explain Line** (the selection or the caret's
 line), **Find Problems**, **Summarize** / **Rewrite** (prose),
 **Simplify** and **Add Comments** (code), or type a question. Answers
 stream in (built-in, Apple Intelligence, or LM Studio / Ollama on this
-Mac or a private address (never a public one); a slow model gets 2 minutes
-for its first word, then 30 s between words, up to 15 minutes in all);
+Mac or a private address (never a public one), or an online service if you
+set one up; a slow model gets 2 minutes for its first word, then 30 s
+between words, up to 15 minutes in all);
 **Stop** cancels. An edit is never
 made by the model: each change it proposes (up to five per answer)
 comes back as a card with its reason, the before and after, and
