@@ -135,6 +135,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     /// a scroll then defers the gutter to the next turn (TextKit 2 can spin
     /// finding the visible range mid-edit). User scrolling stays inline.
     var isApplyingTextEdits = false
+    /// replaceDocumentVersion is changing the storage: it sets the line breaks itself.
+    var replacingVersion = false
+    /// The edit shouldChangeTextIn last let the system make, until the storage reports it.
+    private var askedEdit: (range: NSRange, newLength: Int)?
     /// Gutter layouts run by scheduleGutterLayout (for tests).
     private(set) var scheduledGutterLayoutCount = 0
     /// Layouts forced for the width of unwrapped lines (for tests): each one
@@ -263,6 +267,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         case offerText(RecoveryRecord)
     }
     private var pendingRecovery: Recovery?
+    /// The Restore / Discard question, until it is answered.
+    var recoveryOffer: UIAlertController?
+    /// Restore was chosen while the file could not be changed: offered again once it can.
+    var recoveryWaiting: RecoveryRecord?
     var recoveryWriter: RecoveryWriter!
     /// The Keep Mine / Use Theirs chooser is up (or queued to be).
     var externalChoiceUp = false
@@ -370,6 +378,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         lastLineNumbersSetting = AppSettings.lineNumbers
         applySettings()
         loadText()
+        // Until the offer is up and answered (viewDidAppear), nothing is typed.
+        if case .offer? = pendingRecovery { editGate.set(.recoveryOffer, true) }
         applyEditGate()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: AppSettings.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(highlightContrastChanged),
@@ -973,6 +983,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         if edited.length == 2, delta == 2, textView.undoManager?.isRedoing == true { redidQuotePair(at: edited.location) }
         folding?.textEdited(oldRange: oldRange, newLength: edited.length, storage: textStorage)
         spellStep?.textEdited(oldRange, newLength: edited.length)
+        if !isApplyingTextEdits, !replacingVersion { noteSystemEdit(oldRange, newLength: edited.length) }
+        askedEdit = nil
         let oldLines = lineIndex.lineCount
         // Bookmarks follow their lines, measured against the old text
         // (applyTextEdits then puts structured edits' own set in place).
@@ -1007,6 +1019,19 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         markdownFenceIndex.invalidate(fromLine: first)
         colorizer?.textDidChange(firstLine: first, lastLine: lineIndex.line(containing: NSMaxRange(edited)),
                                  lineDelta: lineIndex.lineCount - oldLines)
+    }
+
+    /// The text view changed its text itself: a mixed file's line breaks follow, from what the storage reports.
+    /// Input methods and the system's Undo and Redo don't all come through shouldChangeTextIn. Before `lineIndex`
+    /// is changed: it still says where the old text's breaks were.
+    private func noteSystemEdit(_ old: NSRange, newLength: Int) {
+        guard document.followsLineBreaks else { return }
+        let first = lineIndex.line(containing: old.location), last = lineIndex.line(containing: NSMaxRange(old))
+        let newlines = first < last ? (first + 1...last).map { lineIndex.starts[$0] - 1 - old.location } : []
+        let undo = textView.undoManager
+        document.noteSystemEdit(old, newLength: newLength, oldNewlines: newlines, asked: askedEdit,
+                                in: textView.textStorage.string as NSString,
+                                origin: undo?.isUndoing == true ? .undo : undo?.isRedoing == true ? .redo : .edit)
     }
 
     func textViewDidChange(_ textView: UITextView) {
@@ -1061,16 +1086,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         }
     }
 
-    /// Every edit the system is let make is noted for the mixed line
-    /// endings here, exactly once (IME composition too: marked text
-    /// changes the UTF-16 offsets after it). An edit applied through
-    /// applyTextEdit is noted there and returns false; one it declines is
-    /// left to the system and noted here.
+    /// An edit applied through applyTextEdit is noted for the mixed line endings there and returns false. One the
+    /// system is let make is noted when the storage reports it (noteSystemEdit), with its exact range from here.
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
         let allowed = systemAppliesTextChange(textView, range: range, replacement: replacement)
         if allowed, textView === self.textView, range.location != NSNotFound,
            NSMaxRange(range) <= textView.textStorage.length {
-            document.noteTextReplacement(range, newLength: (replacement as NSString).length)
+            askedEdit = (range, (replacement as NSString).length)
         }
         return allowed
     }
