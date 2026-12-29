@@ -40,7 +40,7 @@ import CedricCore
 
     /// Answers the first turn with `first` (no tool call), and later turns with `second`.
     final class Scripted: OwlChatEngine, @unchecked Sendable {
-        var title: String { "scripted" }; var scoreKey: String { "scripted" }; var contextBudget: Int { 5_000 }
+        var title: String { "scripted" }; var scoreKey: String { "scripted" }; var contextBudget = 5_000
         let first: String, second: String
         private(set) var turns: [[OwlChatMessage]] = []
         private(set) var offered: [[String]] = []
@@ -74,6 +74,7 @@ import CedricCore
     /// FIX (astra-217): a line only the question named counted as shown, so the search that found it was thrown away.
     @Test func aLineOnlyTheQuestionNamesWasNotShown() async throws {
         let engine = Scripted(first: "The document doesn't mention copper tape.")
+        engine.contextBudget = 2_900   // too little room for the line to go with the question
         let q = "Is copper tape mentioned on line 33?"
         let r = try await OwlChatRunner.run(Self.request(q), engine: engine) { _ in }
         #expect(engine.turns.count == 2, "the line was found and sent")
@@ -277,6 +278,7 @@ import CedricCore
         #expect(engine.offered[1].isEmpty)
         guard case .user(let retryPrompt)? = engine.turns[1].last else { Issue.record("no retry prompt"); return }
         #expect(retryPrompt.contains("33| Copper tape helped."))
+        #expect(retryPrompt.contains("The question was: "), "a small model kept its first answer without the question next to the lines")
         #expect(out.modelAnswer == "Yes: line 33 says copper tape helped.")
         // The search is shown to the user, and is not one of the model's calls.
         #expect(events.mutate { $0 }.contains { if case .tool(.searchDocument, _) = $0 { return true } else { return false } })
@@ -313,6 +315,8 @@ import CedricCore
     @Test func anAnswerWithoutAnEchoIsUntouched() {
         let prompt = OwlAbsence.retryPrompt(terms: ["tape"], result: "33| Copper tape helped.")
         for a in ["  Yes: line 33.\n", "They keep your answer sheets.", ""] { #expect(OwlAbsence.withoutEcho(a, of: prompt) == a) }
+        let asked = OwlAbsence.retryPrompt(terms: ["tape"], result: "33| Copper tape helped.", question: "Did the tape help?")
+        #expect(OwlAbsence.withoutEcho("The question was: Did the tape help?\nYes (line 33).", of: asked) == "Yes (line 33).")
     }
 
     /// The first answer already streamed; the owl must not look idle for the whole second turn (review95-04).

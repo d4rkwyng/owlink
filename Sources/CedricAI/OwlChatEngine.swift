@@ -971,10 +971,10 @@ public enum OwlChatRunner {
             // get_lines nor search_document, so it never reaches this point (the guard at the top returns nil).
             let grown = blockUnderHits(exactResult, in: req.snapshot, seen: seen, tools: Set(req.tools))
             if grown.lines.isEmpty {
-                user = OwlAbsence.retryPrompt(terms: terms, result: exactResult.text)
+                user = OwlAbsence.retryPrompt(terms: terms, result: exactResult.text, question: req.question)
             } else {
                 linesToNote = grown.lines
-                user = OwlAbsence.expandedRetryPrompt(terms: terms, result: grown.text)
+                user = OwlAbsence.expandedRetryPrompt(terms: terms, result: grown.text, question: req.question)
             }
         } else if !exactResult.rows.isEmpty, terms.count == 1, OwlAbsence.claimsUnread(said),
                   OwlAbsence.asksWhereUsed(req.question) {
@@ -1008,8 +1008,8 @@ public enum OwlChatRunner {
                 }
             }
             if let f = found {
-                user = blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: f.text) }
-                    ?? OwlAbsence.retryPrompt(terms: usedTerms, result: f.text, all: all)
+                user = blockAnchors.map { OwlAbsence.blockRetryPrompt(anchors: $0, result: f.text, question: req.question) }
+                    ?? OwlAbsence.retryPrompt(terms: usedTerms, result: f.text, all: all, question: req.question)
             } else {
                 return nil
             }

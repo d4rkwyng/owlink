@@ -98,9 +98,10 @@ import CedricCore
         #expect(last.contains("Clause 1 is reviewed") && !last.contains(Self.cited))
     }
 
-    /// cedric-use-14: a model without tools can't look up a line the question names, and said it couldn't see it.
-    @Test func theLinesAQuestionNamesAreSentToAModelWithoutTools() async throws {
-        func named(_ q: String, tools: Bool = false, scope: OwlChatScope = .wholeDocument) -> OwlChatRequest.FollowUp? {
+    /// cedric-use-14: a model without tools can't look up a line the question names, and said it couldn't see it. A
+    /// small one with tools took the last line it saw for the document's last.
+    @Test(arguments: [true, false]) func theLinesAQuestionNamesAreSent(tools: Bool) async throws {
+        func named(_ q: String, scope: OwlChatScope = .wholeDocument) -> OwlChatRequest.FollowUp? {
             Self.request(q, answer: nil, scope: scope, tools: tools).namedLines(engineBudget: 6_000)
         }
         #expect(named("What does line 201 say?")?.lines == IndexSet(integersIn: 199...203))
@@ -109,7 +110,6 @@ import CedricCore
         #expect(named("Show the last 3 lines.")?.lines == IndexSet(integersIn: 298...300))
         #expect(named("What does line 2 say?") == nil, "sent anyway")
         #expect(named("What is this about?") == nil)
-        #expect(named("What does line 201 say?", tools: true) == nil, "it has get_lines")
         #expect(named("What does line 201 say?", scope: .visible) == nil, "outside the visible text")
 
         let none = try #require(named("What does line 9999 say?"))
@@ -121,8 +121,19 @@ import CedricCore
         }
 
         let engine = Recorder("Managers must give 60 days' notice (line 201).")
-        let o = try await OwlChatRunner.run(Self.request("What does line 201 say?", answer: Self.cited, tools: false), engine: engine) { _ in }
+        let o = try await OwlChatRunner.run(Self.request("What does line 201 say?", answer: Self.cited, tools: tools), engine: engine) { _ in }
         #expect(Self.sent(engine).contains("201| Managers must give") && !o.answer.contains(OwlCitations.flag))
+    }
+
+    @Test func theLastHeadingsGoWithAQuestionAboutTheLastSection() throws {
+        var lines = (1...300).map { "Clause \($0) is reviewed every year." }
+        for (n, h) in [(1, "# Handbook"), (150, "## Leave"), (240, "## Records"), (280, "## Amendments"), (290, "### Dates")] { lines[n - 1] = h }
+        let doc = lines.joined(separator: "\n")
+        for q in ["What is the last section called?", "Summarize the final chapter.", "What is the last heading?"] {
+            let f = try #require(Self.request(q, answer: nil, doc: doc).namedLines(engineBudget: 6_000), "\(q)")
+            #expect(f.lines == [240, 280, 290] && f.text.contains("280| ## Amendments"), "\(q)")
+        }
+        #expect(Self.request("What is the last section called?", answer: nil).namedLines(engineBudget: 6_000) == nil, "no headings")
     }
 
     private final class Recorder: OwlChatEngine, @unchecked Sendable {

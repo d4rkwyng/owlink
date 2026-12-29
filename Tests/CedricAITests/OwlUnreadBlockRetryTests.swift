@@ -156,7 +156,7 @@ private enum ShopDoc {
         #expect(prompt.contains(Self.row(def)))
         #expect(prompt.contains(Self.row(body)))
         #expect(prompt.contains("apply_discount"))
-        #expect(!prompt.localizedCaseInsensitiveContains("proposing"))
+        #expect(prompt.components(separatedBy: "\n")[0].localizedCaseInsensitiveContains("proposing") == false)
         #expect(out.modelAnswer == second)
     }
 
@@ -174,7 +174,7 @@ private enum ShopDoc {
         #expect(prompt.contains(Self.row(cmp)))
         #expect(prompt.contains("p > prices[best]"))
         #expect(prompt.contains("cheapest"))
-        #expect(!prompt.localizedCaseInsensitiveContains("proposing"))
+        #expect(prompt.components(separatedBy: "\n")[0].localizedCaseInsensitiveContains("proposing") == false)
         #expect(out.absenceRetried)
         #expect(out.modelAnswer == second)
     }

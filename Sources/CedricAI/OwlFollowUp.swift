@@ -54,10 +54,13 @@ extension OwlChatRequest {
     static let namedBudget = 1_500
     private static let atEnd = try! NSRegularExpression(pattern: #"\b(?:last|final)\s+(?:(\d{1,3})\s+)?(lines?)\b"#, options: [.caseInsensitive])
 
-    /// For a model without tools, which can't look them up: the lines the question names ("What does line 1561 say?",
-    /// "the last 5 lines") that it wouldn't see, or that there are none (cedric-use-14).
+    private static let lastSection = try! NSRegularExpression(pattern: #"\b(?:last|final)\s+(?:section|chapter|heading|headline)\b"#, options: [.caseInsensitive])
+
+    /// The lines the question names ("What does line 1561 say?", "the last 5 lines", "the last section") that the model
+    /// wouldn't see, or that there are none (cedric-use-14). Also with tools: a small model often doesn't look them up,
+    /// and takes the last line it sees for the document's last.
     public func namedLines(engineBudget: Int) -> FollowUp? {
-        guard reviewPartHeader == nil, !useTools, action == nil, context.scope == .wholeDocument, contextIsPartial,
+        guard reviewPartHeader == nil, action == nil, context.scope == .wholeDocument, contextIsPartial,
               engineBudget >= 3_000 else { return nil }
         let total = snapshot.countedLines, ns = question as NSString
         let named = OwlCitations.lines(in: question)
@@ -68,6 +71,10 @@ extension OwlChatRequest {
             let count = m.range(at: 1).location != NSNotFound ? Int(ns.substring(with: m.range(at: 1))) ?? 1
                 : m.range(at: 2).length > 4 ? 5 : 1
             wanted.insert(integersIn: max(1, total - max(1, count) + 1)...total)
+        }
+        if Self.lastSection.firstMatch(in: question, range: NSRange(location: 0, length: ns.length)) != nil, snapshot.language == "markdown",
+           (snapshot.text as NSString).length <= 1_500_000 {
+            for h in MarkdownOutline.headings(in: snapshot.text, limit: .max).suffix(3) { wanted.insert(h.line + 1) }
         }
         wanted.remove(integersIn: context.firstLine...max(context.firstLine, context.lastLine))
         let found = block(wanted, budget: Self.namedBudget, as: "LINES THE QUESTION NAMES, AND THOSE NEXT TO THEM; THE DOCUMENT'S LAST LINE IS \(total)")
