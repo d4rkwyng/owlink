@@ -28,6 +28,8 @@ public enum OwlChecks {
         public var replacement: String? = nil
         /// The hint id ("rules.trailing-whitespace"), or "grammar".
         public var id: String = ""
+        /// Why it matters, in the rule's own words ("macOS can't read it as a property list: …"), for a model.
+        public var detail: String? = nil
         /// The UTF-8 BOM hint: Fix it switches the encoding, it doesn't edit text.
         public var removesBOM: Bool = false
 
@@ -107,6 +109,9 @@ public enum OwlChecks {
             let range = h.range.map { NSRange(location: $0.location + window.offset, length: $0.length) }
             out.append(Finding(line: line, rule: rule, message: message, range: range, expected: expectedText(range, in: ns),
                                replacement: h.replacement, id: h.id, removesBOM: h.id == RulesHintProvider.utf8BOMID))
+            if forModel, let d = h.detail?.replacingOccurrences(of: #"\s*\(and \d+ more\)"#, with: "", options: .regularExpression), !d.isEmpty {
+                out[out.count - 1].detail = d
+            }
             for o in others {
                 let r = NSRange(location: o.range.location + window.offset, length: o.range.length)
                 out.append(Finding(line: s.lineNumber(at: o.offset + window.offset), rule: rule, message: o.title,
@@ -161,7 +166,14 @@ public enum OwlChecks {
     /// "12| md.broken-anchor: The link …" per finding, capped at `bytes`
     /// (and `maxFindings`), with a header saying what was checked.
     /// `onlyLines`: keep the findings on those lines (a selection's or the visible text's), as the header says.
-    public static func listing(_ r: Report, bytes: Int = OwlTools.maxOutputBytes, onlyLines: ClosedRange<Int>? = nil) -> String {
+    /// `details`: with why each matters, if all of it fits; a finding is never left out for another's explanation.
+    public static func listing(_ r: Report, bytes: Int = OwlTools.maxOutputBytes, onlyLines: ClosedRange<Int>? = nil, details: Bool = false) -> String {
+        if details, r.findings.contains(where: { $0.detail != nil }) {
+            var full = r
+            for i in full.findings.indices { if let d = full.findings[i].detail { full.findings[i].message += " " + d } }
+            let list = listing(full, bytes: .max, onlyLines: onlyLines)
+            if list.utf8.count <= bytes { return list }
+        }
         var r = r
         if let onlyLines {
             r.findings = r.findings.filter { onlyLines.contains($0.line) }

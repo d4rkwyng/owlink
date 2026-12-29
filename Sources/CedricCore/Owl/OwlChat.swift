@@ -1414,7 +1414,7 @@ public enum OwlTools {
             }
         case .checkDocument:
             let r = OwlChecks.run(s, forModel: true)
-            return OwlToolResult(text: OwlChecks.listing(r, bytes: maxOutputBytes), proposal: nil,
+            return OwlToolResult(text: OwlChecks.listing(r, bytes: maxOutputBytes, details: true), proposal: nil,
                                  summary: String(localized: "Ran the document checks"), ok: true)
         case .readSection:
             guard let q = a["heading"]?.string, !q.trimmingCharacters(in: .whitespaces).isEmpty else { return fail("read_section needs a heading") }

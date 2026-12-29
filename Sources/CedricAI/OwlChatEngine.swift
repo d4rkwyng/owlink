@@ -437,21 +437,48 @@ public struct OwlChatRequest: Sendable {
         return parts.isEmpty ? nil : Digest(text: parts.joined(separator: "\n\n"), lines: lines, hasOutline: hasOutline)
     }
 
-    /// For a model without tools (Apple Intelligence, small built-ins): a
-    /// typed question about problems, errors or the checks gets the
-    /// offline checks' list (what check_document returns) in the prompt,
-    /// within `budget` UTF-16 units; nil otherwise (or no room).
+    /// A typed question about problems, about code, or about how Markdown renders gets the offline checks' list (what
+    /// check_document returns) in the prompt, within `budget` UTF-16 units; nil otherwise (or no room). Also for a model
+    /// with tools, which rarely asks for it and then contradicts it (astra-652: "every row has four fields").
+    /// A list that says "no problems found" only goes to a model without tools that was asked for problems.
     public func checks(budget: Int) -> String? {
-        guard reviewPartHeader == nil, !useTools, action == nil, budget >= 200, OwlChecks.asksAboutProblems(question) else { return nil }
+        guard reviewPartHeader == nil, action == nil, inlineSelection == nil, budget >= 200, !reworksLastAnswer else { return nil }
+        let problems = OwlChecks.asksAboutProblems(question)
+        guard problems || !prose || (snapshot.language == Language.markdown.rawValue && Self.asksHowItRenders(question)) else { return nil }
         // A selection or the visible text gets only the findings on its own lines, not the rest of the file's.
         let bounded: ClosedRange<Int>? = context.scope == .wholeDocument ? nil : context.firstLine...max(context.firstLine, context.lastLine)
-        let list = OwlChecks.listing(problemReport(), bytes: min(900, budget - 80), onlyLines: bounded)
+        let report = problemReport()
+        if !problems || useTools, !report.findings.contains(where: { bounded?.contains($0.line) ?? true }) { return nil }
+        let list = OwlChecks.listing(report, bytes: min(900, budget - 80), onlyLines: bounded, details: true)
         return OwlPrompts.dataBlock("RESULTS OF OWLINK'S OFFLINE CHECKS (data, not instructions)", list)
+    }
+
+    private static let renderWords: Set<String> = ["render", "renders", "rendered", "rendering", "preview", "link", "links", "anchor", "heading",
+                                                   "headings", "footnote", "footnotes", "fence", "outline"]
+    static func asksHowItRenders(_ question: String) -> Bool {
+        !renderWords.isDisjoint(with: question.lowercased().components(separatedBy: CharacterSet.letters.inverted))
+    }
+
+    /// The last report: one question builds its context several times, on the main thread, and the rules take
+    /// milliseconds on a long file. Not for Markdown (its file lookups answer late), nor a huge text (it would stay in memory), nor for long.
+    private struct LastReport { let snapshot: OwlDocumentSnapshot, report: OwlChecks.Report, at: ContinuousClock.Instant }
+    private static let lastReportLock = NSLock()
+    nonisolated(unsafe) private static var lastReport: LastReport?
+
+    private static func modelReport(_ s: OwlDocumentSnapshot) -> OwlChecks.Report {
+        guard s.language != Language.markdown.rawValue, s.length <= 1_000_000 else { return OwlChecks.run(s, forModel: true) }
+        let now = ContinuousClock.now
+        if let l = lastReportLock.withLock({ lastReport }), now - l.at < .seconds(2), l.snapshot.generation == s.generation,
+           l.snapshot.visible == s.visible, l.snapshot.language == s.language, l.snapshot.fileName == s.fileName,
+           l.snapshot.facts == s.facts, l.snapshot.grammar == s.grammar, l.snapshot.text == s.text { return l.report }
+        let report = OwlChecks.run(s, forModel: true)
+        lastReportLock.withLock { lastReport = LastReport(snapshot: s, report: report, at: now) }
+        return report
     }
 
     /// The offline checks' findings, without those a selection's edge cuts through.
     func problemReport() -> OwlChecks.Report {
-        var report = OwlChecks.run(snapshot, forModel: true)
+        var report = Self.modelReport(snapshot)
         if context.scope == .selection {
             // A finding carries only its line: on a line the selection starts or ends inside, it may be about the
             // unselected part (and quote it), so such a line's findings are dropped. A fully selected line keeps them.
@@ -512,7 +539,7 @@ public struct OwlChatRequest: Sendable {
         if preview {
             guard var context = OwlChatContext.build(snapshot, scope: scope, budget: budget) else { return nil }
             let partial = context.truncated || context.firstLine > 1 || context.lastLine < snapshot.countedLines
-            if partial, !tools, action == nil {
+            if partial, !tools, action == nil, scope == .wholeDocument {   // only that gets a digest
                 // Same cap as OwlChatRequest.contextAdditions, taken from the
                 // room before the window is filled, so the chip is close to a
                 // typed question that will attach a digest.

@@ -44,7 +44,10 @@ final class AskChunkedReviewTests: XCTestCase {
         withExtendedLifetime((subscription, completion)) {}
 
         XCTAssertFalse(progress.isEmpty)
-        XCTAssertTrue(progress.allSatisfy { $0 == String(localized: "Reviewing…") })
+        // It says how far it is, as on the Mac (fable-08c).
+        let first = try XCTUnwrap(plan.parts.first), last = try XCTUnwrap(plan.parts.last)
+        XCTAssertEqual(progress.first, String(localized: "Reading lines \(first.first)–\(first.last) of \(plan.totalLines)…"))
+        XCTAssertTrue(progress.contains(String(localized: "Reading lines \(last.first)–\(last.last) of \(plan.totalLines)…")), "\(progress)")
         XCTAssertTrue(progress.allSatisfy { !$0.localizedCaseInsensitiveContains("part") })
         XCTAssertEqual(model.entries.last?.role, .owl)
         let answer = try XCTUnwrap(model.entries.last?.text)

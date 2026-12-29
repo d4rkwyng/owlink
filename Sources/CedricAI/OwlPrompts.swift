@@ -156,8 +156,9 @@ public enum OwlPrompts {
                                   canEdit: Bool = false, partial: Bool = true, selectionScope: Bool = false,
                                   cite: Bool = true, platform: Platform = .current) -> String {
         var s = persona(server: server, platform: platform) + "\n\n" + chatTaskText(cite: cite) + "\n\n" + untrustedDocument + " " + chatInjection
-        if checks, !toolsOn {
+        if checks {
             s += "\n\nBefore the question come the results of Owlink's offline checks of the document (line, rule, message). "
+                + "They are right about their line: never say the opposite. When one bears on the question, your answer starts from it. "
                 + "When asked about problems or errors, report those first, each with its line number, in plain words; "
                 + "then add any other real problem you can see in the shown text. If the checks found nothing, say so."
         }

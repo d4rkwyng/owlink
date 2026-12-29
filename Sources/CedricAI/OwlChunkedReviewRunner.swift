@@ -40,6 +40,14 @@ public enum OwlChunkedReviewRunner {
         case reviewing(part: Int, of: Int, first: Int, last: Int)
         /// A combine call: `step` counts them from 1.
         case combining(step: Int)
+
+        /// What the user reads meanwhile, on the Mac and iOS: how far it is, in lines (never "part 3 of 40": it is one answer).
+        public func progress(totalLines: Int) -> String {
+            switch self {
+            case .reviewing(_, _, let first, let last): return String(localized: "Reading lines \(first)–\(last) of \(totalLines)…")
+            case .combining: return String(localized: "Writing one answer from the notes…")
+            }
+        }
     }
 
     /// The final combine's data block (the test engines look for it).
@@ -361,7 +369,9 @@ public enum OwlChunkedReviewRunner {
 
     static func mergedFindings(_ answers: [String], script: Bool) -> Findings {
         guard script else {
-            let items = OwlChunkedReview.mergeFindings(answers)
+            // "No problems in lines 63–79" is no finding: listed after the others, it contradicts them.
+            let found = answers.filter { !OwlProblemsSecondLook.claimsNone($0) }
+            let items = OwlChunkedReview.mergeFindings(found.isEmpty ? answers : found)
             return Findings(text: items, items: items, verdict: nil)
         }
         var verdicts: [String] = []

@@ -1078,13 +1078,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 let total = plan.totalLines
                 let result = await OwlChunkedReviewRunner.runConfirmed(req, plan: plan, engine: engine, model: engine.scoreKey,
                                                                        describeError: Self.describe, stage: { [weak self] stage in
-                    let progress: String
-                    switch stage {
-                    case .reviewing(_, _, let first, let last):
-                        progress = String(localized: "Reading lines \(first)–\(last) of \(total)…")
-                    case .combining:
-                        progress = String(localized: "Writing one answer from the notes…")
-                    }
+                    let progress = stage.progress(totalLines: total)
                     DispatchQueue.main.async { MainActor.assumeIsolated {
                         guard let self, self.lifecycle.isCurrent(ticket), self.chunkedReviewRunning else { return }
                         self.reviewProgress = progress
