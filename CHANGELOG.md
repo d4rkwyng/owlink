@@ -17,6 +17,7 @@ Merged since the last release; ships in the next update.
 - **Zip files (Mac):** Drag files and folders from a zip's list to Finder to extract them there. Double-click a file to open it in Owlink: text opens as a new, unsaved tab, and pictures, PDFs and other files Owlink can show open in their usual viewer.
 
 ### Fixed
+- **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.
 - **Copy as Rich Text:** HTML inside a text field stays text, a template inside another stays hidden, and a missing picture's words keep a written-out `&lt;`.
 - **Cedric's status line:** A file too large for automatic checks no longer says they are waiting for you to allow the server.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).

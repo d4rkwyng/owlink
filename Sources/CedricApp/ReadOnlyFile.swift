@@ -7,8 +7,8 @@ import CedricCore
 /// why, with Allow Editing. Allow Editing lets the buffer take typing, but
 /// the file stays read-only: Save offers Save As and never writes over
 /// it, and Cedric's Apply stays off ("A read-only document never
-/// applies"). Checked at open, when the window becomes key, on save and
-/// before Apply, so a chmod while the file is open takes effect: a file
+/// applies"). Checked at open, when the window becomes key, on save,
+/// before Apply and when a key is typed while it is locked, so a chmod while the file is open takes effect: a file
 /// that becomes writable is a normal tab again.
 extension EditorWindowController {
     /// Typing is off: the file is read-only and Allow Editing wasn't chosen.
