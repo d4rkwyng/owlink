@@ -732,9 +732,9 @@ extension LocalAISettings {
         if draft.backend == .custom, !untouched, let url = next.typedAddress(draft.addressText), url != next.baseURL {
             next.baseURL = url
         }
-        // The model still shown was picked on the server before this one: back to automatic.
-        let otherServer = next.backend == .custom && next.baseURL != baseURL
-        next.model = otherServer && draft.model == model ? nil : draft.model
+        // The model still shown was picked for the engine or server before this one: back to automatic.
+        let otherPlace = next.backend != backend || (next.backend == .custom && next.baseURL != baseURL)
+        next.model = otherPlace && draft.model == model ? nil : draft.model
         next.minInterval = draft.minInterval
         next.automaticChecks = switchedToServer || next.backend == .online ? false : draft.automaticChecks
         if let v = draft.loadModelAtLaunch { next.loadModelAtLaunch = v }
