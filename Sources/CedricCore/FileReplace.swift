@@ -1022,6 +1022,11 @@ enum TreeWrite {
             unlinkat(dirfd, tmp, 0)
             throw ReadOnly()
         }
+        // Its permissions as they are now: they may have changed since `mode` was read (astra-687).
+        var latest = stat()
+        if ok, fstatat(dirfd, name, &latest, AT_SYMLINK_NOFOLLOW) == 0, latest.st_mode & S_IFMT == S_IFREG, latest.st_mode & 0o7777 != mode {
+            ok = fchmod(fd, latest.st_mode & 0o7777) == 0
+        }
         if ok { fremovexattr(fd, FileReplace.ownerAttribute, 0) }
         // The last look, through the folder the rename uses: the path may lead elsewhere by now.
         if ok, let expecting, DiskContent.holds(expecting, name: name, in: dirfd, trusted: DiskContent.trustsChangeTime(dirfd)) != true {

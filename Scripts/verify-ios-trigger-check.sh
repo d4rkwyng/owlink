@@ -222,6 +222,17 @@ sigpipe_case() { # name want-rc head-lines(iOS|none) size-lines
 sigpipe_case "tools-sigpipe-01 large (>=200 KB) Sources file, iOS code first -> needed" 0 iOS 3500
 sigpipe_case "tools-sigpipe-01 guard: large Sources file, no iOS code -> not-needed" 1 none 3500
 sigpipe_case "tools-sigpipe-01 guard: small Sources file with iOS code -> needed" 0 iOS 5
+# astra-705: a change that removes a file's last iOS-conditional code, or deletes the file, changes what iOS compiles too.
+git checkout -q -B with-ios origin/main
+printf '#if os(iOS)\nlet x = 1\n#endif\n' > Sources/CedricCore/Cond.swift; git add -A; git commit -q -m cond
+real_main="$(git rev-parse origin/main)"; git update-ref refs/remotes/origin/main HEAD
+git checkout -q -B work origin/main; echo 'let x = 1' > Sources/CedricCore/Cond.swift; git add -A; git commit -q -m cond-out
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "astra-705 the last #if os(iOS) removed -> needed"
+git checkout -q -B work origin/main; git rm -q Sources/CedricCore/Cond.swift; git commit -q -m cond-gone
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 0 "astra-705 a file with #if os(iOS) deleted -> needed"
+git checkout -q -B work origin/main; git rm -q Sources/CedricCore/A.swift; git commit -q -m plain-gone
+out="$(ios_coreai_needed)"; rc=$?; echo "     -> $out"; check $rc 1 "astra-705 guard: a file without iOS code deleted -> not-needed"
+git update-ref refs/remotes/origin/main "$real_main"
 # AJ-05: a pure rename out of ios/ (default detection lists only the destination).
 git checkout -q -B work origin/main
 git mv ios/Owlink/A.swift docs/moved-A.swift; git commit -q -m rename-out

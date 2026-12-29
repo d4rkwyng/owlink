@@ -173,6 +173,8 @@ public enum DocumentWrite {
         public var failWriteAfter: Int?
         /// Fail putting the file back with EIO.
         public var failRestore = false
+        /// Where a kept recovery copy goes, in place of `failedSavesRoot` (a test's own folder; nil: it stays where it was made).
+        public var keptCopies: URL?
         /// Skip the file-size limit check (and the preallocation, which
         /// can also fail with EFBIG), so the kernel's limit is hit part
         /// way through the write itself.
@@ -458,8 +460,8 @@ public enum DocumentWrite {
     ///   the new length and flushed; then the recovery copy is deleted.
     /// - If any of that fails, the file is put back from the recovery copy
     ///   (bytes and length) and the error is thrown. If putting it back
-    ///   fails too, the recovery copy is kept and the error's recovery
-    ///   suggestion says where it is.
+    ///   fails too, the recovery copy is kept (moved to `failedSavesRoot`)
+    ///   and the error's recovery suggestion says where it is.
     ///
     /// Not covered (0.6): another program writing the file during the
     /// save; its changes can be lost, as with any in-place write.
@@ -537,7 +539,8 @@ public enum DocumentWrite {
                 if faults?.failRestore == true { throw writeError(EIO, url) }
                 try restore(fd, from: recovery, count: oldCount, url: url)
             } catch {
-                throw leftFile(fd, keptRecoveryCopy(recovery, after: error, url: url))
+                let kept = moveOutOfTemporary(recovery, to: faults == nil ? failedSavesRoot : faults?.keptCopies)
+                throw leftFile(fd, keptRecoveryCopy(kept, after: error, url: url))
             }
             removeRecoveryCopy(recovery)
             throw leftFile(fd, error)
@@ -578,6 +581,8 @@ public enum DocumentWrite {
         return UInt64(count) <= UInt64(lim.rlim_cur)
     }
 
+    static let recoveryPrefix = "owlink-recovery-"
+
     /// Copies the first `count` bytes of `fd` to a new file named `name`
     /// in a new private (0700) folder in this user's temporary folder,
     /// and flushes it to disk. Throws, leaving nothing behind, if the copy
@@ -585,7 +590,7 @@ public enum DocumentWrite {
     /// `parent` is the temporary folder (a test's own, to see that nothing is left in it).
     static func makeRecoveryCopy(of fd: Int32, count: Int, name: String, url: URL,
                                  parent: String = NSTemporaryDirectory()) throws -> URL {
-        var template = Array((parent as NSString).appendingPathComponent("owlink-recovery-XXXXXX").utf8CString)
+        var template = Array((parent as NSString).appendingPathComponent(recoveryPrefix + "XXXXXX").utf8CString)
         guard mkdtemp(&template) != nil else { throw writeError(errno, url) }
         let folder = URL(fileURLWithPath: String(cString: template), isDirectory: true)
         let copy = folder.appendingPathComponent(name)
@@ -615,6 +620,30 @@ public enum DocumentWrite {
     private static func removeRecoveryCopy(_ copy: URL) {
         _ = unlink(copy.path)
         _ = rmdir(copy.deletingLastPathComponent().path)
+    }
+
+    /// ~/Library/Application Support/Cedric/FailedSaves: the copies of files a save could neither write nor put back.
+    static var failedSavesRoot: URL { PrivateDirectory.supportRoot.appendingPathComponent("FailedSaves", isDirectory: true) }
+    static let failedSaveDays = 30.0
+
+    /// Moves a kept recovery copy, in its private folder, to `root`: the system empties the temporary
+    /// folder after a few days, and this may be the only whole copy of the file (g84-03). Copies there for
+    /// more than 30 days go. Where it is now; the old place if it couldn't be moved.
+    private static func moveOutOfTemporary(_ copy: URL, to root: URL?) -> URL {
+        let folder = copy.deletingLastPathComponent()
+        guard let root, (try? PrivateDirectory.make(root, root: root)) != nil else { return copy }
+        PrivateDirectory.excludeFromBackup(root)
+        let files = FileManager.default
+        for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(recoveryPrefix) {
+            let old = root.appendingPathComponent(name, isDirectory: true)
+            var st = stat()
+            guard lstat(old.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR,
+                  Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > failedSaveDays * 86400 else { continue }
+            try? files.removeItem(at: old)
+        }
+        let kept = root.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+        guard renamex_np(folder.path, kept.path, UInt32(RENAME_EXCL)) == 0 else { return copy }
+        return kept.appendingPathComponent(copy.lastPathComponent)
     }
 
     /// The key under which a failed save's error carries the stamp of

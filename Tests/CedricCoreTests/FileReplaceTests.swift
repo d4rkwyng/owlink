@@ -168,6 +168,22 @@ import Testing
         #expect(left.isEmpty, "no temp file left behind: \(left)")
     }
 
+    /// astra-687: permissions changed while the files were written (a file made private) came back as they were before.
+    @Test func permissionsChangedMeanwhileStay() throws {
+        let root = try dir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplaceUndoStore(root: root.appendingPathComponent(".undo"))
+        let f = try put(root, "a.txt", Data("owl\n".utf8))
+        chmod(f.path, 0o644)
+        let q = ReplaceQuery(query: "owl", template: "cat")
+        let plan = try FileReplace.plan(q, root: root, candidates: candidates(root, [f]))
+        let report = FileReplace.apply(plan.files, query: q, root: root, store: store, betweenWriteAndRename: { chmod($0.path, 0o600) })
+        var st = stat()
+        stat(f.path, &st)
+        #expect(st.st_mode & 0o7777 == 0o600)
+        #expect(try report.written == [f] && Data(contentsOf: f) == Data("cat\n".utf8))
+    }
+
     @Test func permissionsAndXattrsKept() throws {
         let root = try dir()
         defer { try? FileManager.default.removeItem(at: root) }
