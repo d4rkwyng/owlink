@@ -98,8 +98,8 @@ ios_tests_needed() {
 # ios_coreai_needed: whether the iOS OwlinkCoreTests and OwlinkAITests must run
 # in a day-to-day verify (HK-47 2026-12-05). Prints "needed: <why>" or
 # "not-needed: <why>"; returns 0 when needed. Needed when the diff against the
-# base touches ios/ or Tests/, or a changed Sources/ file has platform-conditional
-# code (`#if os(iOS)`, `canImport(UIKit)`), or lists an IOS_GATE_FILES path.
+# base touches ios/ or Tests/, or a changed Sources/ file has, or had at the
+# merge-base, platform-conditional code (`#if os(iOS)`, `canImport(UIKit)`), or lists an IOS_GATE_FILES path.
 # Fail safe like ios_tests_needed.
 # Tag-time verify never asks: it always runs all three targets.
 IOS_COREAI_PREFIXES=("ios/" "Tests/")
@@ -138,14 +138,17 @@ ios_coreai_needed() {
         done
         case "$f" in
             Sources/*.swift)
-                # The file as it is at HEAD (a deleted file has nothing to grep).
+                # The file at HEAD, and as it was at the merge-base: a change that removes the last
+                # iOS-conditional code, or the file, changes what iOS compiles too (astra-705).
                 # No `grep -q` here (tools-sigpipe-01): grep -q exits on the first match, git show
                 # then dies of SIGPIPE (141) on a file bigger than the pipe buffer, and verify.sh's
                 # pipefail turns that into "no match" (iOS Core/AI skipped). Plain grep reads it all.
-                if git cat-file -e "HEAD:$f" 2>/dev/null \
-                    && git show "HEAD:$f" | grep -E "$IOS_COREAI_PLATFORM_RE" >/dev/null; then
-                    rm -f "$tmp"; echo "needed: $f changed and has iOS-conditional code"; return 0
-                fi;;
+                for p in "$head" "$mb"; do
+                    if git cat-file -e "$p:$f" 2>/dev/null \
+                        && git show "$p:$f" | grep -E "$IOS_COREAI_PLATFORM_RE" >/dev/null; then
+                        rm -f "$tmp"; echo "needed: $f changed and has, or had, iOS-conditional code"; return 0
+                    fi
+                done;;
         esac
     done < "$tmp"
     if [ "$n" = 0 ] && [ -s "$tmp" ]; then
