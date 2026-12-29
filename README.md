@@ -10,8 +10,10 @@
 </p>
 
 Owlink is for quick work on files, in the spirit of Notepad++: open, edit,
-close, and everything is still there next time. It is built with AppKit and
-TextKit 2, with no dependencies outside Apple's frameworks.
+close, and everything is still there next time. The editor is built with
+AppKit and TextKit 2. The few parts that aren't Apple's or Owlink's own
+(updates, the optional AI engine, diagrams and math in the preview) are
+listed under [License](#license).
 
 ## Install
 
@@ -123,6 +125,6 @@ under d4rkwyng's direction, with review and tests before release.
 
 ## License
 
-BSD-2-Clause. See [LICENSE](LICENSE). Third-party credits (llama.cpp, the
-Dracula theme, the downloadable models) are in the
+BSD-2-Clause. See [LICENSE](LICENSE). Third-party credits (llama.cpp,
+Sparkle, Mermaid, KaTeX, the Dracula theme, the downloadable models) are in the
 [manual](docs/MANUAL.md#licenses).

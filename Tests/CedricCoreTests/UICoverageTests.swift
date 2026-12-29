@@ -124,4 +124,17 @@ import Testing
         #expect(chat.contains("Looked at lines…"))
         #expect(chat.contains("Nothing leaves this Mac or your network."))
     }
+
+    /// Online AI can be set up now, so no text in the apps may rule it out for everyone (Derek, 2026-12-29).
+    @Test func noWordingPromisesNeverTheCloud() throws {
+        let files = ["Sources/CedricAI/LocalAISettings.swift", "Sources/CedricCore/Owl/AIPrivacyWording.swift",
+                     "ios/Owlink-Info.plist", "ios/Owlink/SettingsView.swift", "ios/Samples/README.md"]
+        for file in files {
+            let text = try Self.source(file)
+            for claim in ["never the cloud", "Nothing goes to the cloud", "Nothing goes to the internet.", "Owlink only sends to a private address"] {
+                #expect(!text.contains(claim), "\(file): \(claim)")
+            }
+        }
+        #expect(try Self.source("ios/Owlink/SettingsView.swift").contains("unless you set up an online service, which is off by default and not recommended."))
+    }
 }

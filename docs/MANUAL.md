@@ -1,9 +1,10 @@
 # Owlink manual
 
 A fast, simple, native text editor for macOS, in the spirit of Notepad++: for
-quick work on files, not for projects or compiling. AppKit and TextKit 2, no
-dependencies outside Apple's frameworks. Its assistant is Cedric, a small
-owl with a monocle (off by default).
+quick work on files, not for projects or compiling. The editor is built with
+AppKit and TextKit 2; the third-party parts are listed under
+[Licenses](#licenses). Its assistant is Cedric, a small owl with a monocle
+(off by default).
 
 Requires macOS 14 or later. Builds as a universal app (Apple silicon and Intel).
 
@@ -899,7 +900,8 @@ is no Save or Cancel. A text field applies when you press Return or
 leave it. Settings opens on the tab you last used.
 
 - **General**: theme, font and size, whether closing the last window
-  quits, and Default editor for… (below).
+  quits, Reopen files from last session, Automatically check for updates,
+  and Default editor for… (below).
 - **Editor**: the default indentation for new files (Text ›
   Indentation changes one tab), Wrap lines, Show invisibles, Show line
   numbers, Highlight occurrences, Auto-close brackets and quotes, and git

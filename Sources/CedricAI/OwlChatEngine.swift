@@ -510,7 +510,7 @@ public struct OwlChatRequest: Sendable {
                                 followUp: tableFigures(engineBudget: engineBudget) ?? namedLines(engineBudget: engineBudget)
                                     ?? logFigures(engineBudget: engineBudget)
                                     ?? codeUses(engineBudget: engineBudget) ?? structureFigures(engineBudget: engineBudget)
-                                    ?? followUp(engineBudget: engineBudget))
+                                    ?? followUp(engineBudget: engineBudget) ?? otherSettings(engineBudget: engineBudget))
     }
 
     /// Room for numbered document text, using the same additions as the runner.

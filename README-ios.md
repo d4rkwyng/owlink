@@ -7,7 +7,7 @@ The iOS app lives in `ios/` and builds on the same `CedricCore` and
 |---|---|
 | Project | `ios/Owlink.xcodeproj`, scheme **Owlink** |
 | Bundle ID | `app.owlink.ios` |
-| Version | 0.7.8 (33), set in `ios/Scripts/gen-xcodeproj.py` (`VERSION`, `BUILD`) |
+| Version | 0.7.9 (34), set in `ios/Scripts/gen-xcodeproj.py` (`VERSION`, `BUILD`) |
 | Devices | iPhone and iPad (universal), iOS 26 or later |
 | Signing | Automatic, team `V868MD2SHX` |
 
@@ -16,6 +16,9 @@ The project file is generated: edit `ios/Scripts/gen-xcodeproj.py` and run
 in Xcode (a change made in Xcode is lost the next time the script runs).
 Source files can be added in Xcode or Finder: `ios/Owlink`,
 `ios/OwlinkUITests` and `Tests/*` are synchronized folders.
+
+Changes after build 22 are in the [changelog](CHANGELOG.md), marked iPhone
+and iPad. The sections below cover earlier builds.
 
 ## New in 0.6.5 (22)
 
