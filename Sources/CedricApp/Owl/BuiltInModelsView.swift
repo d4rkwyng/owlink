@@ -109,6 +109,8 @@ final class BuiltInModelsView: NSStackView {
     private var token: UUID?
     private(set) var licenseConfirmationAlert: NSAlert?
     private(set) var infoPopover: NSPopover?
+    /// What was shown last, so VoiceOver hears that a download ended (astra-724).
+    private var shown: (model: String, state: ModelDownloadState)?
     /// After any download state change (the section refreshes its Model menu).
     var onChange: (() -> Void)?
 
@@ -250,6 +252,8 @@ final class BuiltInModelsView: NSStackView {
         if automatic { line = String(localized: "Uses \(modelName). ") + line }
         status.stringValue = line
         status.toolTip = line
+        if let shown, shown.model == model.id, state.ends(shown.state) { status.announce("\(modelName). \(line)") }
+        shown = (model.id, state)
     }
 
     @objc func primary(_ sender: NSButton) {

@@ -369,7 +369,7 @@ final class AISettingsSection: NSObject {
         if apple {
             let st = AppleFoundationModelsProvider.status
             status(st.message.map { String(localized: "Apple Intelligence: \($0)") } ?? String(localized: "Apple Intelligence: ready"),
-                   error: st != .available)
+                   error: st != .available, speak: false)
         } else if testButton.isHidden == false, statusLabel.stringValue.hasPrefix("Apple Intelligence:") {
             status("")
         }
@@ -562,8 +562,13 @@ final class AISettingsSection: NSObject {
         status(String(localized: "Not an address on this Mac or the local network."), error: true)
     }
 
-    private func status(_ s: String, error: Bool = false) {
+    /// The last status VoiceOver was told (checks).
+    private(set) var lastAnnouncement: String?
+
+    /// `speak`: it answers something the user just did, so VoiceOver says it (astra-724).
+    private func status(_ s: String, error: Bool = false, speak: Bool = true) {
         statusLabel.stringValue = s
+        if speak, !s.isEmpty { lastAnnouncement = s; statusLabel.announce(s) }
         statusLabel.textColor = error ? .systemRed : .secondaryLabelColor
         showEngineInlineNote()
     }
