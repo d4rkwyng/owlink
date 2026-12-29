@@ -312,7 +312,7 @@ struct SettingsView: View {
                 } header: {
                     Text(String(localized: "Cedric AI"))
                 } footer: {
-                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to the internet unless you set up an online service."))
+                    Text(String(localized: "Off by default. Cedric’s offline hints never need it. Ask Cedric uses Apple Intelligence or the built-in model on this device, or a server on your network if you set one up. Nothing goes to the internet unless you set up an online service, which is off by default and not recommended."))
                     if ai.backend.usesLocalServer {
                         Text(String(localized: "Automatic checks are off by default for servers on your network. Review the notice before turning them on."))
                     }
