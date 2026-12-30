@@ -109,6 +109,20 @@ extension DevChecks {
             ended,
             sync {
                 expect(last?.text.contains("couldn’t reach 127.0.0.1") == true, "Hide and Send sends", last?.text ?? "-")
+                // The section notes under an answer, by keyboard, and still in view after a long set of notes opens.
+                let notes = OwlChatSection(first: 1, last: 40, text: (1...80).map { "Note \($0)." }.joined(separator: "\n"))
+                OwlChatStore.shared.append(OwlChatEntry(role: .owl, text: "In short.", sections: [notes]), to: chat.docID!)
+                chat.refresh()
+                expect(chat.panel.makeFirstResponder(chat.transcript), "the conversation takes the keyboard")
+                OwlCheck.key(chat.panel, "\r", code: 36, [])
+                expect(chat.transcriptText.contains("▾ Section notes (1)") && chat.transcriptText.contains("Note 80."), "Return opens the section notes")
+                let line = (chat.transcriptText as NSString).range(of: "▾ Section notes (1)")
+                if line.location != NSNotFound, let lm = chat.transcript.layoutManager, let box = chat.transcript.textContainer {
+                    let r = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: line, actualCharacterRange: nil), in: box)
+                    expect(chat.transcript.visibleRect.intersects(r), "and their heading stays in view")
+                }
+                OwlCheck.key(chat.panel, " ", code: 49, [])
+                expect(chat.transcriptText.contains("▸ Section notes (1)") && !chat.transcriptText.contains("Note 80."), "Space closes them")
                 chat.panel.close()
                 // Quiet ends by itself as Resume Hints ends it, so open files are looked at again.
                 OwlHub.shared.startQuiet(for: 1)

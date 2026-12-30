@@ -36,6 +36,7 @@ Merged since the last release; ships in the next update.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
 - **Automatic checks with your own server:** Changing another Cedric AI setting while the notice about them waits no longer turns them off for good.
 - **Quiet for 1 Hour (Mac):** When the hour is up, Cedric looks at open documents again by himself. Before, he waited for an edit or a scroll.
+- **Ask Cedric's section notes (Mac):** Return or Space in the conversation shows and hides them, and their heading stays in view. Before, only a click did, and the conversation jumped to its end.
 
 ## [0.7.9] - 2026-12-29
 
