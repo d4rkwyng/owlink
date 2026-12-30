@@ -18,11 +18,12 @@ final class CSVPreviewTests: XCTestCase {
         return show(doc, readOnly: readOnly)
     }
 
-    private func show(_ doc: TextDocument, readOnly: Bool = false) -> EditorViewController {
+    private func show(_ doc: TextDocument, readOnly: Bool = false, phone: Bool = false, pad: Bool = false) -> EditorViewController {
         let editor = EditorViewController(document: doc, readModeOnOpen: readOnly)
+        if pad { editor.traitOverrides.userInterfaceIdiom = .pad }
         let nav = UINavigationController(rootViewController: editor)
-        nav.traitOverrides.horizontalSizeClass = .regular
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        nav.traitOverrides.horizontalSizeClass = phone ? .compact : .regular
+        let window = UIWindow(frame: phone ? CGRect(x: 0, y: 0, width: 402, height: 874) : CGRect(x: 0, y: 0, width: 1024, height: 768))
         window.rootViewController = nav
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
@@ -31,7 +32,8 @@ final class CSVPreviewTests: XCTestCase {
     }
 
     private func waitForRender(_ grid: CSVPreviewController, after count: Int = 0) async throws {
-        for _ in 0..<100 {
+        let end = ContinuousClock.now + .seconds(60) // a slow GitHub Mac may need long
+        while ContinuousClock.now < end {
             if grid.renders > count { return }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -243,6 +245,64 @@ final class CSVPreviewTests: XCTestCase {
         XCTAssertEqual(grid.data.rows, [["name", "value"], ["c", "3"], ["a", "1"], ["b", "2"]])
         XCTAssertEqual(grid.order, [2, 3, 1])
         XCTAssertEqual(grid.sourceForTesting as String, snapshot as String)
+    }
+
+    private func headerButton(_ grid: CSVPreviewController, _ column: Int) throws -> UIButton {
+        try XCTUnwrap(grid.headerForTesting.subviews.compactMap { $0 as? UIButton }
+            .first { $0.accessibilityIdentifier == "preview.csv.header.\(column)" })
+    }
+
+    /// Sorting a narrow column cut its heading and lost the arrow.
+    func testASortedColumnShowsItsWholeHeadingAndArrow() async throws {
+        let editor = editor("Name,Miles,\(String(repeating: "W", count: 60))\nHeron Loop,3.2,1\nFox Hollow,2.1,2\n")
+        editor.togglePreview()
+        let grid = try XCTUnwrap(editor.preview?.csv)
+        try await waitForRender(grid)
+        grid.sort(column: 1)
+        try await waitForRender(grid, after: 1)
+        let miles = try headerButton(grid, 1)
+        XCTAssertEqual(miles.configuration?.attributedTitle.map { String($0.characters) }, "Miles ↑")
+        XCTAssertLessThanOrEqual(miles.intrinsicContentSize.width, miles.bounds.width)
+        grid.sort(column: 2)
+        try await waitForRender(grid, after: 2)
+        let long = try headerButton(grid, 2)
+        XCTAssertGreaterThan(long.intrinsicContentSize.width, long.bounds.width, "too long for any column")
+        XCTAssertEqual(long.configuration?.titleLineBreakMode, .byTruncatingMiddle, "the arrow at its end stays")
+    }
+
+    /// Cedric sat on the last rows of a long file, and they could not be scrolled out from under him.
+    func testTheLastRowsScrollClearOfCedric() async throws {
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv"))
+        doc.language.choose(.csv)
+        doc.text = "Name,Miles,Climb,Level\n" + (1...60).map { "Trail \($0),\($0),\($0)0,Easy" }.joined(separator: "\n") + "\n"
+        let editor = show(doc, phone: true)
+        editor.togglePreview()
+        let grid = try XCTUnwrap(editor.preview?.csv)
+        try await waitForRender(grid)
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        let owl = editor.owlSprite.convert(editor.owlSprite.bounds, to: editor.view)
+        XCTAssertTrue(owl.intersects(grid.table.convert(grid.table.bounds, to: editor.view)), "he is over the grid")
+        grid.scrollFraction = 1
+        grid.table.layoutIfNeeded()
+        let last = grid.table.convert(grid.table.rectForRow(at: IndexPath(row: 59, section: 0)), to: editor.view)
+        XCTAssertLessThanOrEqual(last.maxY, owl.minY + 0.5)
+        editor.togglePreview()
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        XCTAssertEqual(grid.bottomClearance, 0)
+    }
+
+    /// iPadOS 26 draws the window's resize handle over the bottom trailing corner.
+    func testTheStatusLineEndsBeforeTheWindowHandleOnIPad() throws {
+        guard #available(iOS 26.0, *) else { return }
+        for pad in [true, false] {
+            let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+            doc.text = "one\n"
+            let editor = show(doc, pad: pad)
+            let end = editor.statusLabel.convert(editor.statusLabel.bounds, to: editor.view).maxX
+            if pad { XCTAssertLessThanOrEqual(end, editor.view.bounds.maxX - 40) } else { XCTAssertGreaterThan(end, editor.view.bounds.maxX - 40) }
+        }
     }
 
     func testSmallGridAndZoomApplyOnlyOnce() async throws {

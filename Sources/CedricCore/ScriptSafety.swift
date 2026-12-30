@@ -353,6 +353,28 @@ public enum ScriptSafety {
 
     public static func summary(_ report: Report) -> String { summary(report.findings, truncated: report.truncated) }
 
+    /// `summary`'s text for the screen, in runs: a bullet for each finding's dash, and the quoted code without its
+    /// backticks. The code is the script's own text, so it is never read as Markdown.
+    public static func displayRuns(_ summary: String) -> [(text: String, isCode: Bool)] {
+        var runs: [(text: String, isCode: Bool)] = []
+        func add(_ s: some StringProtocol, code: Bool = false) {
+            guard !s.isEmpty else { return }
+            if let last = runs.last, last.isCode == code { runs[runs.count - 1].text.append(contentsOf: s) } else { runs.append((String(s), code)) }
+        }
+        for (n, line) in summary.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if n > 0 { add("\n") }
+            guard line.hasPrefix("- ") else { add(line); continue }
+            add("• ")
+            let rest = line.dropFirst(2)
+            guard let open = rest.range(of: ": `"), let close = rest.range(of: "` — ", options: .backwards),
+                  open.upperBound <= close.lowerBound else { add(rest); continue }
+            add(rest[..<open.lowerBound] + ": ")
+            add(rest[open.upperBound..<close.lowerBound], code: true)
+            add(" — " + rest[close.upperBound...])
+        }
+        return runs
+    }
+
     /// Shown when a script is longer than `maxLines`.
     public static var truncationNote: String {
         String(localized: "Only the first 20,000 lines were scanned; the rest was not checked.")

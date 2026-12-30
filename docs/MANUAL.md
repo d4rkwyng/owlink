@@ -1329,27 +1329,58 @@ its bytes with Show as Hex.
 ### Audio and video open in a player tab
 
 **Audio and video open in a player tab** (read-only): MP3, M4A, AAC, WAV,
-AIFF, CAF, FLAC, MP4, M4V, MOV, 3GP and MPEG, in macOS's own player, with
+AIFF, CAF, FLAC, Ogg (Vorbis and Opus), MP4, M4V, MOV, 3GP and MPEG, in macOS's own player, with
 its volume, speed, full screen and Picture in Picture controls. Recognized
 by their first bytes, so one without its extension opens too; a text file
 that only has a sound's name stays in the editor. The tab opens paused;
 Space plays and pauses. It keeps playing while you type in another tab,
 stops when you close it, and comes back with the session at its place,
 paused. The status bar shows the format, picture size, length and file
-size. A damaged or protected file says it can't be played. Matroska,
-WebM, Ogg and AVI files aren't played and open in the hex view as before.
+size, and [the file's details](#file-details) are at the left. A damaged or protected file says
+it can't be played, and so does an Ogg file on macOS before 15.4. Matroska,
+WebM and AVI files, and Ogg files with other codecs, aren't played and
+open in the hex view.
 File › Open in <default app>. Owlink is an alternate player (Music and
 QuickTime Player stay the defaults) and never writes to the file. On
 iPhone and iPad they play in Quick Look.
 
 **Transcribe to Text** (the button under the player, or the File menu)
-turns the speech into text in a new untitled tab, with a blank line where
-the speaker paused. It uses macOS's own speech recognition on your Mac,
+turns the speech into text at the left of the player, under the file's
+details, in paragraphs where the speaker paused. Click a paragraph's time
+to go to that place. **Save…** (or ⌘S) writes it to a text file, and
+**File › Open Transcript in New Tab** opens it to edit. Quitting keeps an
+unsaved transcript, and closing the tab asks first. It uses macOS's own speech recognition on your Mac,
 in the first of your preferred languages it knows; the recording is never
 sent anywhere, and Cedric doesn't have to be on. If the language's speech
 model isn't on the Mac yet, Owlink asks before macOS downloads it from
 Apple. It needs macOS 26 or later on Apple silicon. On iPhone and iPad it
-is in the viewer's ••• menu, and the text opens read-only.
+is in the viewer's ••• menu: the text is beside the recording on iPad and
+on its own screen on iPhone, with Save…, and Done asks before an unsaved
+one goes.
+
+**Speaker Names** (above the transcript) labels each line with who says
+it: Speaker 1, Speaker 2 and so on. Click a name (tap it on iPhone and
+iPad) to change it everywhere in the transcript. The names are also in the
+saved text. The first time, Owlink asks before it downloads a 22 MB model
+from huggingface.co and checks it. Voices are then told apart on your
+device, the recording isn't sent anywhere, and later transcripts get
+their labels by themselves. Owlink doesn't know who anyone is and doesn't
+remember voices from one recording to the next. It can be wrong: similar
+voices may be taken for one person, or one person for two. Very short
+answers, and people talking over each other, are the hardest, so a line
+that is too short to be sure of has no name.
+
+### File details
+
+**Audio, video, images and 3D models show their details at the left.**
+Audio: title, artist, album, codec, sample rate, channels, bit depth and
+bit rate. Video: dimensions, codecs, frame rate and bit rate. Images:
+dimensions, color space, resolution and, for a photo, when it was taken,
+the camera, lens and settings (never the place). 3D models: size and
+triangles. What a file doesn't say is left out. **View › Hide File
+Details** hides them for every file until you show them again, and they
+make way when the window is narrow. On iPad they are beside the file too,
+and the ••• menu hides them.
 
 ### 3D models open in a 3D tab
 
@@ -2127,3 +2158,12 @@ clearly. The default, Qwen3 4B Instruct (2507, the Q4_K_M GGUF quantized
 by Unsloth), is Apache-2.0, as are Qwen2.5-Coder 1.5B and 7B and Qwen3
 4B. Qwen2.5-Coder 3B, the default before, stays an optional download
 labeled "Non-commercial license" (Qwen Research License).
+
+Speaker Names uses pyannote's speaker-diarization-community-1 models by
+pyannote and the [WeSpeaker](https://github.com/wenet-e2e/wespeaker)
+project, with speaker statistics (PLDA) from BUT Speech@FIT, converted to
+Core ML by [Fluid Inference](https://huggingface.co/FluidInference/speaker-diarization-coreml).
+They are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+are changed from the originals only by that conversion, and are downloaded
+the first time you ask for them. Details and citations are in
+[THIRD_PARTY.md](THIRD_PARTY.md#speaker-names-pyannote-community-1).

@@ -122,6 +122,8 @@ struct ImageFileInfo: @unchecked Sendable {
     var animated: Bool
     var display: CGImage?
     var decodeSeconds: Double
+    /// The lines beside the image: size, color, camera.
+    var details: [FileDetailRow] = []
 
     /// Reads the header and decodes for display (downsampled when big:
     /// ImageZoom.displayMaxPixelSize), turned by its EXIF orientation.
@@ -162,7 +164,9 @@ struct ImageFileInfo: @unchecked Sendable {
         }
         if w == 0 || h == 0, let d = display { w = d.width; h = d.height }
         return ImageFileInfo(width: w, height: h, fileBytes: bytes, format: format, colorSpace: space, frames: count,
-                             animated: animated, display: display, decodeSeconds: Date().timeIntervalSince(t0))
+                             animated: animated, display: display, decodeSeconds: Date().timeIntervalSince(t0),
+                             details: ImageDetails.rows(width: w, height: h, format: format, colorSpace: space, frames: animated ? count : 1,
+                                                        fileBytes: bytes, properties: props))
     }
 }
 
@@ -188,6 +192,8 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     let scrollView = ImageScrollView()
     private let clip = CenteringClipView()
     let canvas = ImageCanvas()
+    private let imageBody = NSView()
+    private(set) lazy var details = DetailsBody(content: imageBody)
     let statusBar = StatusBar()
     let playButton = NSButton(title: "", target: nil, action: nil)
     private var messageLabel: NSTextField?
@@ -262,7 +268,7 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         playButton.action = #selector(togglePlaying(_:))
         playButton.isHidden = true
         playButton.translatesAutoresizingMaskIntoConstraints = false
-        let body = NSView()
+        let body = imageBody
         scrollView.frame = body.bounds
         scrollView.autoresizingMask = [.width, .height]
         body.addSubview(scrollView)
@@ -271,12 +277,12 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
             playButton.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 10),
             playButton.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -10),
         ])
-        let stack = NSStackView(views: [body, statusBar])
+        let stack = NSStackView(views: [details, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .width
         stack.detachesHiddenViews = true
-        body.setContentHuggingPriority(.init(1), for: .vertical)
+        details.setContentHuggingPriority(.init(1), for: .vertical)
         window.contentView = stack
         let nc = NotificationCenter.default
         clip.postsBoundsChangedNotifications = true
@@ -300,6 +306,7 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         window?.appearance = Settings.shared.windowAppearance
         let p = palette
         statusBar.background = NSColor(hex: p.statusBar)
+        details.panel.apply(p)
         let bg = NSColor(hex: p.gutterBackground)
         clip.backgroundColor = bg
         scrollView.backgroundColor = bg
@@ -342,11 +349,14 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         }
         guard let info, info.width > 0, info.height > 0, info.display != nil else {
             self.info = nil
+            details.show([], palette: palette)
             showMessage(Self.damagedMessage(fileURL))
             return
         }
         clearMessage()
         self.info = info
+        details.show(info.details, palette: palette)
+        details.layoutSubtreeIfNeeded()
         canvas.rotation = 0
         canvas.frame = NSRect(x: 0, y: 0, width: info.width, height: info.height)
         canvas.image = info.display
@@ -678,6 +688,7 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         canvas.onSpace = nil
         canvas.image = nil
         playButton.target = nil
+        details.stop()
         window?.delegate = nil
         window?.contentView = NSView()
     }
@@ -702,6 +713,8 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     // MARK: Menus
 
+    @objc func toggleFileDetails(_ sender: Any?) { Settings.shared.showFileDetails.toggle() }
+
     /// Editor-only commands AppDelegate would otherwise leave enabled: here, nothing.
     @objc func pickLanguageMenu(_ sender: Any?) {}
     @objc func pickEncodingMenu(_ sender: Any?) {}
@@ -717,6 +730,7 @@ final class ImageTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
         let ready = info != nil
         switch action {
+        case #selector(toggleFileDetails(_:)): return details.validate(item)
         case #selector(zoomToFit(_:)):
             item.state = fitted && ready ? .on : .off
             return ready

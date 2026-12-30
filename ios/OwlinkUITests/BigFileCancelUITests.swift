@@ -25,7 +25,7 @@ final class BigFileCancelUITests: XCTestCase {
         let app = XCUIApplication()
         var args = ["-OwlinkOpen", name, "-OwlinkResetSettings"]
         if make { args += ["-OwlinkMakeBigFile", "\(megabytes)"] }
-        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "600" : "250"] }
+        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "2000" : "250"] }
         app.launchArguments = args
         app.launch()
         return app
@@ -179,6 +179,16 @@ final class BigFileCancelUITests: XCTestCase {
         try assertUnchanged(url, before, tag: "flow2", when: "after opening it to the end")
         app.terminate()
         try assertUnchanged(url, before, tag: "flow2", when: "after the app quit")
+    }
+
+    /// GUARD: a file read before the browser is ready still gets its editor. (On an iPad it often did not: the test below
+    /// caught it every time, this one only when the read was fast enough.)
+    func testFlow2ABigFileOpenedAtLaunchReachesTheEditor() {
+        let name = "bigcancel-2b-\(UUID().uuidString.prefix(8)).txt"
+        launch(name, paced: false, make: true, megabytes: 24).terminate()
+        let app = launch(name, paced: false, make: false)
+        XCTAssertTrue(app.textViews["editor.text"].waitForExistence(timeout: 60), "the file didn't open")
+        XCTAssertFalse(app.buttons["openProgress.cancel"].exists, "the notice is still up")
     }
 
     func testFlow3CancelThenBackgroundAndBackLeavesTheFileUntouched() throws {

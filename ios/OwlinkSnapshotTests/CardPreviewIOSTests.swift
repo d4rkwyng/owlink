@@ -30,8 +30,10 @@ final class CardPreviewIOSTests: XCTestCase {
         return editor
     }
 
+    /// Up to a minute, as a slow GitHub Mac may need: it only has to stop a hang.
     private func waitForPage(_ p: PreviewController, contains needle: String) async throws {
-        for _ in 0..<200 {
+        let end = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < end {
             if !p.web.isLoading, p.expectedPageURL == nil, p.servedPageHTML?.contains(needle) == true { return }
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -119,7 +121,8 @@ final class CardPreviewIOSTests: XCTestCase {
         XCTAssertGreaterThan(size.height, 2_000)
         XCTAssertEqual(p.anchorScrolls, 0, "still waiting for the page")
         s.contentSize = size
-        for _ in 0..<200 where p.anchorScrolls == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        let end = ContinuousClock.now + .seconds(60)
+        while p.anchorScrolls == 0, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
         let top = try await number(p, "document.getElementById('cal-upcoming').getBoundingClientRect().top")
         XCTAssertLessThan(abs(top), 80, "opens at this month")
     }
@@ -137,7 +140,8 @@ final class CardPreviewIOSTests: XCTestCase {
             XCTAssertTrue(page.contains("script-src 'none'") && page.contains("connect-src 'none'"))
             // Scrolled past the old months to the one with something to come.
             var top = -1.0
-            for _ in 0..<240 {
+            let end = ContinuousClock.now + .seconds(60)
+            while ContinuousClock.now < end {
                 top = try await number(p, "document.getElementById('cal-upcoming').getBoundingClientRect().top")
                 if abs(top) < 80 { break }
                 try await Task.sleep(for: .milliseconds(50))

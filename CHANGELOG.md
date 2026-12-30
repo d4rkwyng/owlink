@@ -9,6 +9,10 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Added
+- **Transcripts beside the player:** Transcribe to Text now shows the words at the left of the player on Mac and iPad. On the Mac, click a time to go there. Save… writes a text file, and Owlink asks before an unsaved transcript is closed.
+- **Speaker names:** Above a transcript, Speaker Names labels each line with who says it, on Mac, iPhone and iPad. Click a name to change it everywhere in the transcript. The first time, Owlink asks before it downloads the 22 MB model; the recording stays on your device. It can mix up similar voices, and leaves very short lines unlabeled.
+- **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed like other audio. On a Mac this needs macOS 15.4 or later.
+- **File details:** Beside an audio file you see its title, artist and album, codec, sample rate, channels and bit rate. Videos, images and 3D models have details too: codecs and frame rate, the camera and its settings, or the size and triangles. **View › Hide File Details** hides them. On iPad it is in the ••• menu.
 - **Help:** Privacy Policy opens Owlink's privacy page, on the Mac, iPad and iPhone.
 
 ### Changed
@@ -17,6 +21,13 @@ Merged since the last release; ships in the next update.
 ### Fixed
 - **Recovery after a crash (iPhone and iPad):** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose. The question comes back if another message was in its way.
 - **Mixed line endings (iPhone and iPad):** In a file that mixes Windows and Unix line endings, Undo, Redo and typing in Japanese, Chinese or another language with an input method no longer change the line endings of other lines.
+- **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
+- **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
+- **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
+- **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
+- **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.
+- **Cedric AI Settings (Mac):** Apple Intelligence can be chosen as soon as it is ready, without reopening Settings.
+- **Status line (iPad):** It ends before the window's resize handle.
 - **VoiceOver (Mac):** Cedric AI Settings says the result of Test Connection, and when a model's download finishes or fails.
 - **Cedric AI Settings (Mac):** Changing the engine goes back to the automatic model. Before, the old engine's model could stay chosen, and the new one couldn't find it.
 - **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.

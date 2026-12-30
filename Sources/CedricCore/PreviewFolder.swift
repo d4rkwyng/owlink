@@ -112,7 +112,12 @@ public enum PDFFit {
       }
       for (const t of document.querySelectorAll('table')) {
         if (past(t)) { t.style.overflowWrap = 'anywhere'; }
-        if (past(t)) { const r = t.getBoundingClientRect(); t.style.zoom = Math.max(0.1, (edge - 1 - r.left) / r.width); }
+        // Borders and small letters don't shrink in step (on an iPad least of all): again until it fits.
+        for (let i = 0, zoom = 1; i < 12 && past(t); i++) {
+          const r = t.getBoundingClientRect();
+          zoom = Math.max(0.1, zoom * Math.min(0.98, (edge - 1 - r.left) / r.width));
+          t.style.zoom = zoom;
+        }
       }
       for (const e of document.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, dt, dd')) {
         if (wide(e)) { e.style.overflowWrap = 'anywhere'; }

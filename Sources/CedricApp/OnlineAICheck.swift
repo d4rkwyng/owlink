@@ -68,6 +68,12 @@ extension DevChecks {
                 expect(!OwlHub.shared.ai.isActive, "no hints from it")
                 expect(ai.statusLabel.stringValue.contains("127.0.0.1"), "the status says it wasn't reached", ai.statusLabel.stringValue)
                 expect(ai.lastAnnouncement == ai.statusLabel.stringValue, "VoiceOver hears it", ai.lastAnnouncement ?? "nil")
+                // Apple Intelligence may become ready while Settings is open: opening the menu asks again.
+                let apple = ai.presetPopup.item(at: LocalAISettings.Backend.allCases.firstIndex(of: .apple)!)!
+                let now = apple.isEnabled
+                apple.isEnabled = !now
+                NotificationCenter.default.post(name: NSPopUpButton.willPopUpNotification, object: ai.presetPopup)
+                expect(apple.isEnabled == now, "opening the engine menu shows what can be chosen now")
             },
             { next in snapshot("onlineai-settings.png", window: window)(next) },
             sync {

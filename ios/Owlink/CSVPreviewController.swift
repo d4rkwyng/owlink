@@ -55,6 +55,11 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         }
     }
 
+    /// Extra room to scroll under the last row (Cedric sits there).
+    var bottomClearance: CGFloat = 0 {
+        didSet { if oldValue != bottomClearance { table.contentInset.bottom = bottomClearance } }
+    }
+
     private static func finiteFraction(_ value: Double) -> Double {
         value.isFinite ? min(1, max(0, value)) : 0
     }
@@ -266,8 +271,14 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         return CSV.sortedOrder(rows, column: column, ascending: ascending)
     }
 
+    private func headerTitle(_ column: Int) -> String {
+        guard let cells = data.rows.first, column < cells.count, !cells[column].isEmpty else {
+            return String(localized: "Column \(column + 1)")
+        }
+        return cells[column]
+    }
+
     private func apply() {
-        let headerCells = data.rows.first ?? []
         let visibleColumns = min(data.columnCount, Self.maxColumns)
         if columnButtons.count != visibleColumns {
             columnButtons.forEach { $0.removeFromSuperview() }
@@ -287,7 +298,9 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
             let longest = data.rows.prefix(200).reduce(4) { current, row in
                 max(current, column < row.count ? min(row[column].count, 48) : 0)
             }
-            return min(360, max(64, CGFloat(longest) * fontWidth + 18))
+            // The sorted column's heading and its arrow fit too.
+            let sorted = column == sortColumn ? min(headerTitle(column).count + 2, 48) : 0
+            return min(360, max(64, CGFloat(max(longest, sorted)) * fontWidth + 18))
         }
         columnWidth = columnWidths.max() ?? 150
         let starts = columnWidths.reduce(into: [rowWidth]) { $0.append($0.last! + $1) }
@@ -305,10 +318,11 @@ final class CSVPreviewController: UIViewController, UITableViewDataSource {
         fileOrderButton.frame = CGRect(x: 0, y: 0, width: rowWidth, height: headerHeight)
         fileOrderButton.accessibilityTraits = sortColumn == nil ? [.button, .notEnabled] : .button
         for (column, button) in columnButtons.enumerated() {
-            let title = column < headerCells.count && !headerCells[column].isEmpty
-                ? headerCells[column] : String(localized: "Column \(column + 1)")
+            let title = headerTitle(column)
             var config = UIButton.Configuration.plain()
             config.setGridTitle(title + (sortColumn == column ? (ascending ? " ↑" : " ↓") : ""), font: titleFont)
+            // A heading too long for its column loses its middle, not the arrow.
+            if sortColumn == column { config.titleLineBreakMode = .byTruncatingMiddle }
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
             button.configuration = config
             button.tintColor = UIColor(hex: palette.foreground)

@@ -102,6 +102,8 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// What couldn't be shown, and why.
     private(set) var message: String?
     let modelView = ModelView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    /// Its size and triangles beside it.
+    private(set) lazy var details = DetailsBody(content: modelView)
     let statusBar = StatusBar()
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private var fileModified: Date?
@@ -123,11 +125,11 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         super.init(window: window)
         window.delegate = self
         for b in [statusBar.languageButton, statusBar.encodingButton, statusBar.lineEndingButton] { b.isHidden = true }
-        let stack = NSStackView(views: [modelView, statusBar])
+        let stack = NSStackView(views: [details, statusBar])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .width
-        modelView.setContentHuggingPriority(.init(1), for: .vertical)
+        details.setContentHuggingPriority(.init(1), for: .vertical)
         window.contentView = stack
         window.title = fileURL.lastPathComponent
         window.representedURL = fileURL
@@ -161,6 +163,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         window?.appearance = Settings.shared.windowAppearance
         let palette = Settings.shared.palette(for: window?.effectiveAppearance)
         statusBar.background = NSColor(hex: palette.statusBar)
+        details.panel.apply(palette)
         let c = NSColor(hex: palette.gutterBackground).usingColorSpace(.sRGB) ?? .windowBackgroundColor
         modelView.layer?.backgroundColor = c.cgColor
         modelView.background = SIMD3(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
@@ -191,22 +194,24 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         self.format = format
         loading = true
         if modelView.renderer == nil { statusBar.counts.stringValue = String(localized: "Reading the model…") }
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
         job = Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Result { () -> (ModelRenderer, [String], String?) in
+            let result = Result { () -> (ModelRenderer, [String], String?, [FileDetailRow]) in
                 let mesh = try ModelMesh.load(url: url, format: format, isCancelled: { Task.isCancelled })
-                return (try ModelRenderer(mesh: mesh), [ModelText.size(mesh), ModelText.triangles(mesh.triangleCount)], ModelText.missing(mesh))
+                return (try ModelRenderer(mesh: mesh), [ModelText.size(mesh), ModelText.triangles(mesh.triangleCount)], ModelText.missing(mesh), ModelText.rows(mesh, format: format, fileBytes: bytes))
             }
             guard !Task.isCancelled else { return }
             await self?.finish(result)
         }
     }
 
-    private func finish(_ result: Result<(ModelRenderer, [String], String?), any Error>) {
+    private func finish(_ result: Result<(ModelRenderer, [String], String?, [FileDetailRow]), any Error>) {
         guard !Task.isCancelled, window?.delegate != nil else { return }
         loading = false
         switch result {
         case .failure(let e): show(problem: ModelText.failure(e, fileName: displayName))
-        case .success(let (renderer, facts, missing)):
+        case .success(let (renderer, facts, missing, rows)):
+            details.show(rows, palette: Settings.shared.palette(for: window?.effectiveAppearance))
             message = nil
             messageLabel.isHidden = true
             modelView.renderer = renderer
@@ -222,6 +227,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     private func show(problem: String) {
         loading = false
         message = problem
+        details.show([], palette: Settings.shared.palette(for: window?.effectiveAppearance))
         modelView.renderer = nil
         messageLabel.stringValue = problem
         messageLabel.isHidden = false
@@ -264,6 +270,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         appearanceObserver = nil
         onClose?(self)
         // AppKit may keep the window a while: the model's memory goes now.
+        details.stop()
         modelView.onCamera = nil
         modelView.renderer = nil
         window?.delegate = nil
@@ -289,6 +296,8 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
 
     // MARK: Menus
 
+    @objc func toggleFileDetails(_ sender: Any?) { Settings.shared.showFileDetails.toggle() }
+
     @objc func pickLanguageMenu(_ sender: Any?) {}
     @objc func pickEncodingMenu(_ sender: Any?) {}
     @objc func pickLineEndingMenu(_ sender: Any?) {}
@@ -307,6 +316,7 @@ final class ModelTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         guard let action = item.action else { return false }
         if PDFTabController.disabledHere.contains(action) { item.state = .off; return false }
         switch action {
+        case #selector(toggleFileDetails(_:)): return details.validate(item)
         case #selector(openAsText(_:)):
             item.title = String(localized: "Open as Text")
             return format == .stlText
