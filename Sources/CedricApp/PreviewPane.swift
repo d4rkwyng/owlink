@@ -38,7 +38,10 @@ extension PreviewController: PreviewRenderer {
 
     var zoom: Double {
         get { Double(webView.pageZoom) }
-        set { webView.pageZoom = CGFloat(newValue) }
+        set {
+            webView.pageZoom = CGFloat(newValue)
+            webView.evaluateJavaScript(PreviewHTML.pictureZoomScript(newValue), in: nil, in: .defaultClient)
+        }
     }
 
     func refresh() { forceReload() }

@@ -28,6 +28,41 @@ public enum PreviewHTML {
     /// Device width, no WebKit pinch zoom (the app's pinch sets the text size).
     public static let viewportMeta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">"
 
+    // MARK: SVG
+
+    /// Whether the text is an SVG document: `<svg` is its first tag, after
+    /// an XML declaration, comments and a doctype. Looks at the start only.
+    public static func isSVG(_ text: String) -> Bool {
+        var s = text.prefix(20_000)
+        while true {
+            s = s.drop { $0.isWhitespace || $0 == "\u{FEFF}" }
+            let end: String
+            if s.hasPrefix("<?") { end = "?>" } else if s.hasPrefix("<!--") { end = "-->" }
+            else if s.hasPrefix("<!") {
+                // A doctype can hold declarations of its own: `<!DOCTYPE svg [ … ]>`.
+                guard let close = s.firstIndex(of: ">") else { return false }
+                end = s[..<close].contains("[") ? "]>" : ">"
+            } else { break }
+            guard let r = s.range(of: end) else { return false }
+            s = s[r.upperBound...]
+        }
+        guard s.prefix(4).lowercased() == "<svg", let next = s.dropFirst(4).first else { return false }
+        return next.isWhitespace || next == ">" || next == "/"
+    }
+
+    /// An SVG wider than the preview is scaled down to fit it. The page's
+    /// own zoom makes its CSS width smaller, so the limit grows with it
+    /// (`pictureZoomScript`): zoomed in, the picture gets bigger. Without a
+    /// `viewBox` an SVG can't be scaled this way, and is left as it is.
+    public static func pictureStyle(zoom: Double) -> String {
+        "<style>:root { --picture-zoom: \(zoom) } body > svg[viewBox] { max-width: calc(100% * var(--picture-zoom)); height: auto; }</style>"
+    }
+
+    /// Run in the app's own content world when the zoom changes.
+    public static func pictureZoomScript(_ zoom: Double) -> String {
+        "document.documentElement.style.setProperty('--picture-zoom', '\(zoom)')"
+    }
+
     public static func styles(_ p: EditorPalette) -> String {
         """
         :root { color-scheme: \(p.isDark ? "dark" : "light"); }

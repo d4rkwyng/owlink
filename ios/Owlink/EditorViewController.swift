@@ -1838,7 +1838,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     func setLanguage(_ l: Language) {
         let oldHasPreview = hasEditorPreview
-        let newHasPreview = l == .markdown || l == .csv || l.hasCardPreview
+        let newHasPreview = l.hasPreview
         if l != document.language.language, previewOn, !(oldHasPreview && newHasPreview) {
             if focusOn { exitFocusPreview() }
             if previewOn { togglePreview() }
