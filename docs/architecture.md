@@ -2599,6 +2599,9 @@ and `notary-log.json` are kept as the workflow artifact `notary-<tag>` (90 days)
 `if: always()`, so a failed notarization leaves Apple's issues list behind. Actions are
 pinned by commit SHA. `.github/workflows/tests.yml` runs `Scripts/test.sh` on pushes to
 `main`, `release-*` and `release/**` and on pull requests, and logs `swift --version`.
+On GitHub's small Macs at most 6 test cases run at once (`Scripts/test.sh` and
+`Scripts/ci/ios-test-run.sh`; Swift 6.1 ignores the setting), because timing tests gave up when
+all of them started together. Every test still runs, with the same time limits.
 
 GitHub runs at most 5 Mac jobs at once for the account, so on a pull request into `main` two
 of its Mac jobs, `release-config` and `appcast-notes-selftest`, run only when the change can
