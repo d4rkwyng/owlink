@@ -175,8 +175,8 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         let flat = drawn.filter { !$0.isWhitespace }
         XCTAssertTrue(flat.contains("CODEEND"), "the end of a long code line")
         XCTAssertTrue(flat.contains("END"), "the end of a long link")
-        // Narrow columns break their words by the letter, and PDFKit reads those back in another order on an iPad:
-        // what is cut off would cross the page's right margin, so that is empty.
+        // Narrow columns break their words by the letter, so the text alone doesn't show what was cut off: that would
+        // cross the page's right margin (FIX: on an iPad the last column did).
         for i in 0..<pdf.pageCount { XCTAssertTrue(try rightMarginIsEmpty(pdf.page(at: i)!), "page \(i): something runs past the right margin") }
         XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "24").count, 3, "the last column in both rows, in: \(drawn)")
         // GUARD: what fits is not broken up.
