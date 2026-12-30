@@ -134,6 +134,7 @@ extension EditorViewController {
         // The line-ending entries each edit takes out, kept with the inverse.
         var removedBreaks = [[Int]](repeating: [], count: edits.count)
         if changesText {
+            if grouping { document.noteCommandEdit() }
             if edits.count > 1 { storage.beginEditing() }
             for (i, edit) in edits.enumerated().reversed() {
                 let newLength = (edit.replacement as NSString).length

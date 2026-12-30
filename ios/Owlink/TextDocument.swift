@@ -46,6 +46,8 @@ final class TextDocument: UIDocument {
     var mixedLineEndings = false
     /// The line endings as read, while the file mixes them (0.6.0 LineBreaks).
     private var lineBreaks: LineBreaks?
+    /// The breaks the text view's own edits took out, for its Undo and Redo.
+    private var systemLineBreaks = SystemLineBreaks()
     /// What is on disk: as read, then as last written.
     private(set) var onDisk: DiskState? {
         didSet { onDiskUTF16Length = onDisk?.text.utf16.count }
@@ -294,6 +296,21 @@ final class TextDocument: UIDocument {
         lineBreaks?.replace(old, newLength: newLength) ?? []
     }
 
+    /// The breaks of a mixed file are followed: `noteSystemEdit` has something to do.
+    var followsLineBreaks: Bool { mixedLineEndings && lineBreaks != nil }
+
+    /// The text view changed its text itself (typing, an input method, its own Undo and Redo): see `SystemLineBreaks`.
+    func noteSystemEdit(_ old: NSRange, newLength: Int, oldNewlines: [Int], asked: (range: NSRange, newLength: Int)?,
+                        in text: NSString, origin: SystemLineBreaks.Origin) {
+        guard var breaks = lineBreaks else { return }
+        lineBreaks = nil   // changed in place, not copied
+        systemLineBreaks.note(old, newLength: newLength, oldNewlines: oldNewlines, asked: asked, in: text, origin: origin, breaks: &breaks)
+        lineBreaks = breaks
+    }
+
+    /// A command changed the text, not the text view itself.
+    func noteCommandEdit() { systemLineBreaks.commandApplied() }
+
     /// Undo or Redo put text back at `location` (now `within`, in `text`):
     /// the breaks an edit took from it come back (`LineBreaks.restore`).
     func restoreLineBreaks(_ removed: [Int], at location: Int, within: NSRange, in text: NSString) {
@@ -405,6 +422,7 @@ final class TextDocument: UIDocument {
         lineEnding = decoded.lineEnding
         mixedLineEndings = decoded.mixedLineEndings
         lineBreaks = decoded.lineBreaks
+        systemLineBreaks.removeAll()
         onDisk = DiskState(text: decoded.text, format: .init(encoding: decoded.encoding, lineEnding: decoded.lineEnding,
                                                              mixedLineEndings: decoded.mixedLineEndings),
                            hasBOM: !decoded.encoding.bom.isEmpty,
