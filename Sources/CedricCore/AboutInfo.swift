@@ -36,7 +36,7 @@ public enum AboutInfo {
     public static let llamaCredit = String(localized: "Built-in AI runs on llama.cpp (MIT license).")
     public static let modelsCredit = String(localized: "AI models are downloaded on request, each under its own license.")
     /// The license of the Speaker Names models (CC BY 4.0) asks for their makers' names; docs/THIRD_PARTY.md has the rest.
-    public static let speakersCredit = ""
+    public static let speakersCredit = String(localized: "Speaker Names uses models by pyannote, WeSpeaker and BUT Speech@FIT, converted to Core ML by Fluid Inference (CC BY 4.0).")
     /// Who Cedric is, briefly.
     public static let resident = String(localized: "Cedric is Owlink’s resident owl, and a small nod to KQ5.")
     /// In the owner's name, as Tankard's; LICENSE keeps "Cedric contributors".

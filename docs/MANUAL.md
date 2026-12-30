@@ -1947,8 +1947,9 @@ Shortcuts** (every menu shortcut in one window), **Owlink on GitHub**,
 system's menu search. On iPad these are in the menu bar's Help, and on
 iPhone and iPad at the end of ••• › More. Owlink › About
 Owlink shows the version, the author, the license (BSD-2-Clause) and
-the credits: llama.cpp (MIT) for the built-in AI, and each AI model,
-downloaded only on request, under its own license.
+the credits: llama.cpp (MIT) for the built-in AI, each AI model,
+downloaded only on request, under its own license, and the makers of the
+Speaker Names models (CC BY 4.0).
 
 ## The cedric command
 

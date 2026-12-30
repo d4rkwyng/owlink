@@ -158,7 +158,13 @@ enum AboutPanel {
             llama.addAttribute(.link, value: AboutInfo.llamaCpp, range: NSRange(r, in: AboutInfo.llamaCredit))
         }
         s.append(llama)
-        s.append(NSAttributedString(string: AboutInfo.modelsCredit + "\n" + AboutInfo.resident, attributes: small))
+        s.append(NSAttributedString(string: AboutInfo.modelsCredit + "\n", attributes: small))
+        let speakers = NSMutableAttributedString(string: AboutInfo.speakersCredit + "\n", attributes: small)
+        if let r = AboutInfo.speakersCredit.range(of: "CC BY 4.0") {
+            speakers.addAttribute(.link, value: AboutInfo.speakersLicense, range: NSRange(r, in: AboutInfo.speakersCredit))
+        }
+        s.append(speakers)
+        s.append(NSAttributedString(string: AboutInfo.resident, attributes: small))
         return s
     }
 }
