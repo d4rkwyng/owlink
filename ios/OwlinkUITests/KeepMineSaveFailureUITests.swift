@@ -160,13 +160,14 @@ final class KeepMineSaveFailureUITests: XCTestCase {
         print("SF2 close prompt: \(asked) \(asked ? ask.label : "-") \(asked ? ask.buttons.allElementsBoundByIndex.map { $0.label } : [])")
         XCTAssertTrue(asked, "a close whose save fails stops and asks")
         if asked {
-            XCTAssertTrue(ask.label.contains("isn’t saved"), "the prompt says the file isn’t saved: \(ask.label)")
+            // A file that can't be read can't be compared either: it counts as changed, and Keep Mine / Use Theirs asks.
+            XCTAssertTrue(ask.label.contains("isn’t saved") || ask.label.contains("changed somewhere else"), "the prompt says why: \(ask.label)")
             XCTAssertTrue(app.textViews["editor.text"].exists, "the tab is still open behind the prompt")
         }
         chmod(file.path, 0o644)
         XCTAssertEqual(diskText(file), before, "the file on disk is untouched")
         XCTAssertFalse(draftsWithMarker(file, since: started).isEmpty, "a recovery draft holds the typed text")
-        if asked { ask.buttons["Close"].tap() }
+        if asked { ask.buttons[ask.buttons["Close"].exists ? "Close" : "Keep Mine"].tap() }
     }
 
     /// GUARD: a normal close after a successful save shows no prompt, and the text reaches the file.
