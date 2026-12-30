@@ -19,6 +19,7 @@ extension DevChecks {
         let start = app.tabs.first
         var frame = NSRect.zero
         var windows: [(String, NSWindow)] = []
+        var previews: [String: CGFloat] = [:]
 
         /// What a person sees after picking the tab.
         func look(_ name: String, _ when: String) {
@@ -33,6 +34,9 @@ extension DevChecks {
                    "\(side), width \(s.width)")
             let right = (split?.arrangedSubviews ?? []).map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
             expect(abs(right - w.frame.width) < 1.5, "\(name), \(when): the panes fill the window and end at its edge", "\(right) of \(w.frame.width)")
+            guard when != "before its preview", let panes = split?.arrangedSubviews, panes.count == 3 else { return }
+            if let was = previews[name] { expect(abs(panes[2].frame.width - was) < 1.5, "\(name), \(when): the preview keeps its width", "\(panes[2].frame.width), was \(was)") }
+            previews[name] = panes[2].frame.width
         }
         /// By its tab, or by a click on its row in the sidebar.
         func pick(_ name: String, row: Bool = false) -> Step {

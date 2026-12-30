@@ -721,10 +721,12 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
             // text tab's split (frames) that left the sidebar at 0 × 0, a
             // blank column. Frames again before docking anywhere.
             translatesAutoresizingMaskIntoConstraints = true
+            let before = (split as? PaneSplitView)?.widthsWithSidebar()
             split.insertArrangedSubview(self, at: 0)
             split.adjustSubviews()
             split.setHoldingPriority(.init(260), forSubviewAt: 0)
             if split.bounds.width > 0 { split.setPosition(min(width, split.bounds.width * 0.5), ofDividerAt: 0) }
+            if let before { (split as? PaneSplitView)?.restorePanes(before) }
             split.layoutSubtreeIfNeeded()
             splitObserver = NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split, queue: nil) {
                 [weak self] _ in MainActor.assumeIsolated { self?.splitResized() }
@@ -778,16 +780,18 @@ final class FolderSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegat
         tracksWidth = false
         if let o = splitObserver { NotificationCenter.default.removeObserver(o) }
         splitObserver = nil
-        removeFromSuperview()
+        guard let split else { removeFromSuperview(); return }
         // Redistribute now, and lay out remaining panes (the editor's
         // gutter and scroll view, or a viewer) so they fill at once.
-        if let split {
+        func leave() {
+            removeFromSuperview()
             split.adjustSubviews()
             if split.arrangedSubviews.count == 1 {
                 split.arrangedSubviews[0].frame = split.bounds
             }
             split.layoutSubtreeIfNeeded()
         }
+        if let panes = split as? PaneSplitView { panes.sidebarLeaves(leave) } else { leave() }
     }
 
     private func startWatching() {

@@ -3017,6 +3017,37 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 final class PaneSplitView: NSSplitView {
     private(set) var isDraggingDivider = false
 
+    /// The panes' widths with the folder sidebar, noted as it leaves for
+    /// another tab, and the others' right after. NSSplitView shares the
+    /// sidebar's room by proportion each time, so without this the preview
+    /// grew on every return to the tab.
+    private var withSidebar: (docked: [CGFloat], left: [CGFloat])?
+
+    /// `leave` takes the sidebar out of the split.
+    func sidebarLeaves(_ leave: () -> Void) {
+        let docked = arrangedSubviews.map(\.frame.width)
+        leave()
+        withSidebar = (docked, arrangedSubviews.map(\.frame.width))
+    }
+
+    /// Before the sidebar docks again: how the panes right of the editor
+    /// were with it. Nil when the panes or the split changed meanwhile.
+    func widthsWithSidebar() -> [CGFloat]? {
+        guard let w = withSidebar, w.docked.count > 2, w.left.count == arrangedSubviews.count,
+              zip(w.left, arrangedSubviews).allSatisfy({ abs($0 - $1.frame.width) < 1.5 }) else { return nil }
+        return w.docked
+    }
+
+    /// The panes right of the editor at these widths; the editor takes the difference.
+    func restorePanes(_ widths: [CGFloat]) {
+        guard widths.count == arrangedSubviews.count else { return }
+        var right = bounds.width
+        for i in stride(from: widths.count - 1, through: 2, by: -1) {
+            right -= widths[i] + dividerThickness
+            setPosition(right, ofDividerAt: i - 1)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         isDraggingDivider = true
         super.mouseDown(with: event)

@@ -17,8 +17,8 @@ protocol ViewerTab: NSWindowController {
 extension PDFTabController: ViewerTab {}
 
 @MainActor
-final class ViewerSidebarHost: NSStackView {
-    let split = NSSplitView()
+final class ViewerSidebarHost: NSStackView, NSSplitViewDelegate {
+    let split = PaneSplitView()
     private let missing = NoticeBar(symbol: "exclamationmark.arrow.circlepath")
 
     init(content: NSView) {
@@ -29,6 +29,10 @@ final class ViewerSidebarHost: NSStackView {
         detachesHiddenViews = true
         split.isVertical = true
         split.dividerStyle = .thin
+        // The limits below also keep the split laying its panes out by frames, as in a text tab.
+        // By constraints, it stayed as narrow as the viewer had been beside the sidebar, and
+        // the sidebar came back one width further right each time.
+        split.delegate = self
         split.addArrangedSubview(content)
         split.setContentHuggingPriority(.init(1), for: .vertical)
         addArrangedSubview(missing)
@@ -37,6 +41,9 @@ final class ViewerSidebarHost: NSStackView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { max(proposed, 120) }
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { min(proposed, splitView.bounds.width - 200) }
 
     func showMissing(_ url: URL) {
         missing.show(String(localized: "“\(url.lastPathComponent)” was deleted or moved."), buttons: [
