@@ -10,6 +10,8 @@ public enum AboutInfo {
     /// guideline 5.1.1(i) wants the policy reachable inside the app, not
     /// only in the App Store listing.
     public static let privacyPolicy = URL(string: "https://owlink.app/privacy")!
+    /// CC BY 4.0, the license of the Speaker Names models.
+    public static let speakersLicense = URL(string: "https://creativecommons.org/licenses/by/4.0/")!
     public static let llamaCpp = URL(string: "https://github.com/ggml-org/llama.cpp")!
 
     /// Help › Owlink Help: the manual of this version, so it describes the
@@ -33,6 +35,8 @@ public enum AboutInfo {
     public static let licence = keepTogether(String(localized: "BSD-2-Clause license"))
     public static let llamaCredit = String(localized: "Built-in AI runs on llama.cpp (MIT license).")
     public static let modelsCredit = String(localized: "AI models are downloaded on request, each under its own license.")
+    /// The license of the Speaker Names models (CC BY 4.0) asks for their makers' names; docs/THIRD_PARTY.md has the rest.
+    public static let speakersCredit = ""
     /// Who Cedric is, briefly.
     public static let resident = String(localized: "Cedric is Owlink’s resident owl, and a small nod to KQ5.")
     /// In the owner's name, as Tankard's; LICENSE keeps "Cedric contributors".
