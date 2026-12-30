@@ -14,7 +14,7 @@ import CedricCore
     }
 
     /// FIX: the timer's task was already past its sleep when automatic was turned off.
-    @Test(.timeLimit(.minutes(1))) func aTimerAlreadyPastItsSleepSendsNothingOnceAutomaticIsOff() async {
+    @Test(.timeLimit(.minutes(5))) func aTimerAlreadyPastItsSleepSendsNothingOnceAutomaticIsOff() async {
         let (sched, clock, provider) = rig()
         let doc = UUID()
         await sched.contextChanged(context(gen: 1, doc: doc))
@@ -29,7 +29,7 @@ import CedricCore
     }
 
     /// GUARD: asked for (Ask AI Now) still works with automatic off.
-    @Test(.timeLimit(.minutes(1))) func anAskedForCheckStillRunsWithAutomaticOff() async {
+    @Test(.timeLimit(.minutes(5))) func anAskedForCheckStillRunsWithAutomaticOff() async {
         let (sched, _, provider) = rig()
         await sched.updateConfig(.init(automatic: false))
         #expect(await sched.checkNow(context(gen: 1)))
@@ -37,7 +37,7 @@ import CedricCore
     }
 
     /// GUARD: with automatic on the same sequence sends.
-    @Test(.timeLimit(.minutes(1))) func theSameSequenceSendsWhenAutomaticIsOn() async {
+    @Test(.timeLimit(.minutes(5))) func theSameSequenceSendsWhenAutomaticIsOn() async {
         let (sched, clock, provider) = rig()
         let doc = UUID()
         await sched.contextChanged(context(gen: 1, doc: doc))

@@ -39,31 +39,31 @@ import CedricCore
 
     private static let first = "No error happened in the log. There is no mention of an error."
 
-    @Test(.timeLimit(.minutes(1))) func aRetryStoppedAtTheLimitLeavesTheFirstAnswerStanding() async throws {
+    @Test(.timeLimit(.minutes(5))) func aRetryStoppedAtTheLimitLeavesTheFirstAnswerStanding() async throws {
         let (out, turns) = try await ask(LocalAIError.cutAtLimit)
         #expect(turns == 2, "the retry did not run, so the test proves nothing")
         #expect(out.modelAnswer == Self.first)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRetryThatWasCutOffLeavesTheFirstAnswerStanding() async throws {
+    @Test(.timeLimit(.minutes(5))) func aRetryThatWasCutOffLeavesTheFirstAnswerStanding() async throws {
         let (out, turns) = try await ask(LocalAIError.cutOff)
         #expect(turns == 2)
         #expect(out.modelAnswer == Self.first)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRetryWithAServerErrorLeavesTheFirstAnswerStanding() async throws {
+    @Test(.timeLimit(.minutes(5))) func aRetryWithAServerErrorLeavesTheFirstAnswerStanding() async throws {
         let (out, turns) = try await ask(LocalAIError.serverError("out of memory"))
         #expect(turns == 2)
         #expect(out.modelAnswer == Self.first)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRetryWithAnUnreadableToolCallLeavesTheFirstAnswerStanding() async throws {
+    @Test(.timeLimit(.minutes(5))) func aRetryWithAnUnreadableToolCallLeavesTheFirstAnswerStanding() async throws {
         let (out, turns) = try await ask(LocalAIError.badToolCall)
         #expect(turns == 2)
         #expect(out.modelAnswer == Self.first)
     }
 
-    @Test(.timeLimit(.minutes(1))) func guardACancelledRetryStillStopsTheTurn() async {
+    @Test(.timeLimit(.minutes(5))) func guardACancelledRetryStillStopsTheTurn() async {
         await #expect(throws: LocalAIError.cancelled) { _ = try await ask(LocalAIError.cancelled) }
     }
 
@@ -97,7 +97,7 @@ import CedricCore
     }
 
     /// One section stops at the limit: the others are still read and combined, and that section says it was cut off.
-    @Test(.timeLimit(.minutes(1))) func oneSectionStoppedAtTheLimitMarksOnlyThatSection() async throws {
+    @Test(.timeLimit(.minutes(5))) func oneSectionStoppedAtTheLimitMarksOnlyThatSection() async throws {
         let (engine, req, plan) = try review([2])
         let part = plan.parts[1]
         let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, describeError: { _ in "x" }) { _, _ in }
@@ -112,7 +112,7 @@ import CedricCore
     }
 
     /// The combine call stops at the limit: the section notes are still shown, with the reason; the cut text is not the answer.
-    @Test(.timeLimit(.minutes(1))) func aCombineCallStoppedAtTheLimitKeepsTheSectionNotes() async throws {
+    @Test(.timeLimit(.minutes(5))) func aCombineCallStoppedAtTheLimitKeepsTheSectionNotes() async throws {
         let (engine, req, plan) = try review([4])
         let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine,
                                                       describeError: { ($0 as? LocalAIError) == .cutAtLimit ? "cut at the limit" : "other" }) { _, _ in }

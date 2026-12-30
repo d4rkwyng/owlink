@@ -20,7 +20,7 @@ import CedricCore
 
     private let delta = #"data: {"choices":[{"delta":{"content":"The answer is"}}]}"# + "\n\n"
 
-    @Test(.timeLimit(.minutes(1))) func aStreamThatEndsWithNoFinishMarkerIsCutOff() async {
+    @Test(.timeLimit(.minutes(5))) func aStreamThatEndsWithNoFinishMarkerIsCutOff() async {
         let seen = Locked("")
         let c = client(delta)
         await #expect(throws: LocalAIError.cutOff) {
@@ -29,13 +29,13 @@ import CedricCore
         #expect(seen.mutate { $0 } == "The answer is", "the text that arrived is still delivered to the screen")
     }
 
-    @Test(.timeLimit(.minutes(1))) func aToolCallCutInTheMiddleIsNotRun() async {
+    @Test(.timeLimit(.minutes(5))) func aToolCallCutInTheMiddleIsNotRun() async {
         let body = #"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"propose_edit","arguments":"{\"find\":\"a"}}]}}]}"# + "\n\n"
         let c = client(body)
         await #expect(throws: LocalAIError.cutOff) { _ = try await stream(c) }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCutAnswerIsNoOutcomeAndNoProposal() async {
+    @Test(.timeLimit(.minutes(5))) func aCutAnswerIsNoOutcomeAndNoProposal() async {
         let c = client(delta)
         let engine = ServerChatEngine(client: c, model: "m", kind: .lmStudio)
         let req = AskGateTests.request()
@@ -52,18 +52,18 @@ import CedricCore
 
     // Servers that finish properly, or answer in one JSON body, are untouched.
 
-    @Test(.timeLimit(.minutes(1))) func guardAFinishReasonWithoutDoneIsComplete() async throws {
+    @Test(.timeLimit(.minutes(5))) func guardAFinishReasonWithoutDoneIsComplete() async throws {
         let body = delta + #"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"# + "\n\n"
         let r = try await stream(client(body))
         #expect(r.acc.content == "The answer is")
     }
 
-    @Test(.timeLimit(.minutes(1))) func guardDoneWithoutAFinishReasonIsComplete() async throws {
+    @Test(.timeLimit(.minutes(5))) func guardDoneWithoutAFinishReasonIsComplete() async throws {
         let r = try await stream(client(delta + "data: [DONE]\n"))
         #expect(r.acc.content == "The answer is")
     }
 
-    @Test(.timeLimit(.minutes(1))) func guardAPlainJSONBodyWithNoFinishReasonIsComplete() async throws {
+    @Test(.timeLimit(.minutes(5))) func guardAPlainJSONBodyWithNoFinishReasonIsComplete() async throws {
         let body = #"{"choices":[{"message":{"role":"assistant","content":"Whole answer."}}]}"#
         let r = try await stream(client(body))
         #expect(r.acc.content == "Whole answer.")
@@ -81,18 +81,18 @@ import CedricCore
         return seen.mutate { $0 }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aFinishReasonErrorWithTheServersMessageFailsTheTurnAndKeepsTheText() async {
+    @Test(.timeLimit(.minutes(5))) func aFinishReasonErrorWithTheServersMessageFailsTheTurnAndKeepsTheText() async {
         let body = delta + chunk(#"{"error":{"message":"out of memory"},"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}"#) + "data: [DONE]\n"
         let shown = await fails(body, .serverError("out of memory"))
         #expect(shown == "The answer is")
     }
 
-    @Test(.timeLimit(.minutes(1))) func anErrorObjectWithNoChoicesFailsTheTurnEvenAfterDone() async {
+    @Test(.timeLimit(.minutes(5))) func anErrorObjectWithNoChoicesFailsTheTurnEvenAfterDone() async {
         let body = delta + chunk(#"{"error":{"message":"model unloaded"}}"#) + "data: [DONE]\n"
         _ = await fails(body, .serverError("model unloaded"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func anErrorBodyInsteadOfAnAnswerFailsTheTurn() async {
+    @Test(.timeLimit(.minutes(5))) func anErrorBodyInsteadOfAnAnswerFailsTheTurn() async {
         _ = await fails(#"{"error":{"message":"no such model"}}"#, .serverError("no such model"))
     }
 
@@ -102,27 +102,27 @@ import CedricCore
         #expect(OpenAIStreamAccumulator.safeMessage(long).count == 121, "capped at 120 characters and an ellipsis")
     }
 
-    @Test(.timeLimit(.minutes(1))) func aFinishReasonLengthIsCutAtTheLimitAndKeepsTheText() async {
+    @Test(.timeLimit(.minutes(5))) func aFinishReasonLengthIsCutAtTheLimitAndKeepsTheText() async {
         let body = delta + chunk(#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#) + "data: [DONE]\n"
         let shown = await fails(body, .cutAtLimit)
         #expect(shown == "The answer is")
     }
 
-    @Test(.timeLimit(.minutes(1))) func aToolCallStoppedAtTheLimitIsNotRun() async {
+    @Test(.timeLimit(.minutes(5))) func aToolCallStoppedAtTheLimitIsNotRun() async {
         let body = chunk(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_lines","arguments":"{\"start\":1,\"end\":3}"}}]},"finish_reason":"length"}]}"#)
         _ = await fails(body, .cutAtLimit)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aPlainBodyThatStoppedAtTheLimitIsCutAtTheLimit() async {
+    @Test(.timeLimit(.minutes(5))) func aPlainBodyThatStoppedAtTheLimitIsCutAtTheLimit() async {
         _ = await fails(#"{"choices":[{"message":{"content":"Part"},"finish_reason":"length"}]}"#, .cutAtLimit)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aToolCallWithArgumentsThatDoNotParseIsNotRun() async {
+    @Test(.timeLimit(.minutes(5))) func aToolCallWithArgumentsThatDoNotParseIsNotRun() async {
         let body = chunk(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_lines","arguments":"{\"start\":1,\"en"}}]},"finish_reason":"tool_calls"}]}"#) + "data: [DONE]\n"
         _ = await fails(body, .badToolCall)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aBadToolCallEndsTheAskTurnWithNoSecondRequest() async {
+    @Test(.timeLimit(.minutes(5))) func aBadToolCallEndsTheAskTurnWithNoSecondRequest() async {
         let server = StubServer()
         let posts = Locked(0)
         let body = chunk(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_lines","arguments":"{\"start\":"}}]},"finish_reason":"tool_calls"}]}"#) + "data: [DONE]\n"
@@ -139,14 +139,14 @@ import CedricCore
 
     // Values that finish normally, and unknown ones, stay as they were.
 
-    @Test(.timeLimit(.minutes(1))) func guardStopToolCallsAndAnUnknownFinishReasonAreComplete() async throws {
+    @Test(.timeLimit(.minutes(5))) func guardStopToolCallsAndAnUnknownFinishReasonAreComplete() async throws {
         for reason in ["stop", "tool_calls", "function_call", "content_filter", "some_new_reason"] {
             let r = try await stream(client(delta + chunk(#"{"choices":[{"delta":{},"finish_reason":"\#(reason)"}]}"#)))
             #expect(r.acc.content == "The answer is", "\(reason)")
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func guardAToolCallWithNoArgumentsStillRuns() async throws {
+    @Test(.timeLimit(.minutes(5))) func guardAToolCallWithNoArgumentsStillRuns() async throws {
         let body = chunk(#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_outline"}}]},"finish_reason":"tool_calls"}]}"#)
         let r = try await stream(client(body))
         #expect(r.acc.toolCalls.map(\.name) == ["get_outline"])

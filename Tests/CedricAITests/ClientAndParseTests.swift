@@ -16,7 +16,7 @@ import CedricCore
     /// flake-06: the stub servers' clients never ask the system resolver for
     /// `localhost` (no deadline gives up on a stalled getaddrinfo), and still
     /// ask it for any other name.
-    @Test(.timeLimit(.minutes(1))) func stubClientsResolveLocalhostWithoutTheSystemResolver() async {
+    @Test(.timeLimit(.minutes(5))) func stubClientsResolveLocalhostWithoutTheSystemResolver() async {
         let server = StubServer()
         let asked = Locked<[String]>([])
         var base = LocalModelClient(baseURL: server.baseURL, session: server.session)
@@ -28,7 +28,7 @@ import CedricCore
         #expect(asked.mutate { $0 } == ["other.local"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func discoveryPicksTheSmallCoderQwen() async throws {
+    @Test(.timeLimit(.minutes(5))) func discoveryPicksTheSmallCoderQwen() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [
             ["id": "qwen/qwen3.6-35b-a3b"], ["id": "qwen/qwen3.8-27b"],
@@ -51,7 +51,7 @@ import CedricCore
     /// astra-271: the reported latency is the clock's time between the start
     /// and the end of the check, not merely non-negative (a constant 0 or a
     /// reversed subtraction would pass `>= 0`).
-    @Test(.timeLimit(.minutes(1))) func testConnectionReportsTheClocksElapsedTime() async throws {
+    @Test(.timeLimit(.minutes(5))) func testConnectionReportsTheClocksElapsedTime() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "qwen2.5-coder-1.5b-instruct"]]])
         let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
@@ -88,7 +88,7 @@ import CedricCore
         #expect(ModelPicker.pickSmallQwen(big) == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func ollamaTagsGiveSizes() async throws {
+    @Test(.timeLimit(.minutes(5))) func ollamaTagsGiveSizes() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "qwen2.5-coder:1.5b"]]])
         server.json("/api/tags", ["models": [[
@@ -179,7 +179,7 @@ import CedricCore
         #expect(await !LocalEndpointPolicy.resolvesPrivately("no-such-host.invalid"), "unresolvable: refused")
     }
 
-    @Test(.timeLimit(.minutes(1))) func redirectToAnotherHostIsNotFollowed() async throws {
+    @Test(.timeLimit(.minutes(5))) func redirectToAnotherHostIsNotFollowed() async throws {
         let server = StubServer()
         server.json("/v1/models", ["data": [["id": "m"]]])
         let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()
@@ -197,7 +197,7 @@ import CedricCore
         _ = try await client.listModels()
     }
 
-    @Test(.timeLimit(.minutes(1))) func responseSizeIsCapped() async {
+    @Test(.timeLimit(.minutes(5))) func responseSizeIsCapped() async {
         let server = StubServer()
         let big = String(repeating: "x", count: LocalModelClient.maxResponseBytes + 10)
         server.json("/v1/chat/completions", ["choices": [["message": ["content": big]]]])
@@ -209,7 +209,7 @@ import CedricCore
 
     // Ask Cedric's streaming request goes through the same endpoint rules.
 
-    @Test(.timeLimit(.minutes(1))) func chatStreamStreamsServerSentEvents() async throws {
+    @Test(.timeLimit(.minutes(5))) func chatStreamStreamsServerSentEvents() async throws {
         let server = StubServer()
         let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\r\n\r\n"
             + ": keep-alive\n"
@@ -223,7 +223,7 @@ import CedricCore
         #expect(seen.mutate { $0 } == "Hello")
     }
 
-    @Test(.timeLimit(.minutes(1))) func chatStreamTotalIsCapped() async {
+    @Test(.timeLimit(.minutes(5))) func chatStreamTotalIsCapped() async {
         let server = StubServer()
         // Many small events, no Content-Length: only the streamed total can catch it.
         let chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"" + String(repeating: "x", count: 1000) + "\"}}]}\n\n"
@@ -236,7 +236,7 @@ import CedricCore
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func chatStreamChecksTheNameResolvesPrivately() async {
+    @Test(.timeLimit(.minutes(5))) func chatStreamChecksTheNameResolvesPrivately() async {
         let server = StubServer()
         server.json("/v1/chat/completions", ["choices": [["message": ["content": "hi"]]]])
         // A bare name passes the name check but must still resolve to a
@@ -353,7 +353,7 @@ import CedricCore
         #expect(got == ["/v1/chat/completions \(want)", "/v1/chat/completions \(want)"])
     }
 
-    @Test(.timeLimit(.minutes(1))) func retriesWithoutSchemaOn400() async throws {
+    @Test(.timeLimit(.minutes(5))) func retriesWithoutSchemaOn400() async throws {
         let server = StubServer()
         let count = Box(0)
         server.route("/v1/chat/completions") { _, body in

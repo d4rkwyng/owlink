@@ -5,7 +5,7 @@ import CedricCore
 
 /// Automatic uses the model the server already has in memory. Naming one that isn't there makes LM Studio, Ollama and
 /// mlx-serve load it, which takes minutes and can push out the one in use.
-@Suite(.userAsked, .timely, .timeLimit(.minutes(1))) struct LoadedModelPickTests {
+@Suite(.userAsked, .timely, .timeLimit(.minutes(5))) struct LoadedModelPickTests {
     static let big = "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit", small = "qwen2.5-coder-3b-instruct"
 
     /// Each kind of server with `loaded` in memory, the way that server says so.

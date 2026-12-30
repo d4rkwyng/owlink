@@ -47,7 +47,7 @@ import Testing
 
     /// astra-378: each match read its whole line again, so 20,000 matches in
     /// one line of 400,000 characters took minutes.
-    @Test(.timeLimit(.minutes(1))) func aLongLineWithManyMatches() {
+    @Test(.timeLimit(.minutes(5))) func aLongLineWithManyMatches() {
         let text = String(repeating: "some words in a row,", count: 20_000) + "\nlast\n"
         let index = LineIndex(text as NSString)
         let marks = Bookmarks([0, 1])

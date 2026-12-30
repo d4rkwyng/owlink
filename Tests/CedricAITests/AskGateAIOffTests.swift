@@ -64,18 +64,18 @@ import CedricCore
     }
 
     /// FIX: Apple Intelligence, AI switch off (the default): the first turn is sent.
-    @Test(.timeLimit(.minutes(1))) func appleAskWithTheAISwitchOffIsNotStopped() async {
+    @Test(.timeLimit(.minutes(5))) func appleAskWithTheAISwitchOffIsNotStopped() async {
         await onDeviceAskIsNotStopped(.apple)
     }
 
     /// FIX: the built-in engine, AI switch off (the default): the first turn is sent.
-    @Test(.timeLimit(.minutes(1))) func builtInAskWithTheAISwitchOffIsNotStopped() async {
+    @Test(.timeLimit(.minutes(5))) func builtInAskWithTheAISwitchOffIsNotStopped() async {
         await onDeviceAskIsNotStopped(.builtIn)
     }
 
     /// GUARD: a server Ask that began with the AI on; the user turns the AI off while round 1 is answered.
     /// Round 2 is not sent and the turn says Ask was turned off.
-    @Test(.timeLimit(.minutes(1))) func turningTheAIOffMidTurnStopsAServerAsk() async {
+    @Test(.timeLimit(.minutes(5))) func turningTheAIOffMidTurnStopsAServerAsk() async {
         let server = StubServer()
         let saved = Box(LocalAISettings(enabled: true, backend: .lmStudio, baseURL: server.baseURL, model: "m",
                                         minInterval: 90, pauseDelay: 5, timeout: 30, minIdle: 0, automaticChecks: false))

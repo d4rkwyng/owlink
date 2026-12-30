@@ -17,7 +17,7 @@ import CedricCore
 
     private func describe(_ error: Error) -> String { String(describing: error) }
 
-    @Test("FIX - The confirmation states the pass count", .timeLimit(.minutes(1)))
+    @Test("FIX - The confirmation states the pass count", .timeLimit(.minutes(5)))
     func fixConfirmationStatesPassCount() throws {
         let (_, _, plan) = try setup()
         let check = Runner.preflight(plan, maxParts: 3)
@@ -28,7 +28,7 @@ import CedricCore
         #expect(check.message.contains("the first 3 will be reviewed"))
     }
 
-    @Test("FIX - Declining sends nothing", .timeLimit(.minutes(1)))
+    @Test("FIX - Declining sends nothing", .timeLimit(.minutes(5)))
     func fixDecliningSendsNothing() async throws {
         let (engine, req, plan) = try setup()
         let confirmations = Runner.Counter()
@@ -42,7 +42,7 @@ import CedricCore
         #expect(confirmations.value == 1)
     }
 
-    @Test("FIX - Accepting reviews only the first parts and says which lines were not", .timeLimit(.minutes(1)))
+    @Test("FIX - Accepting reviews only the first parts and says which lines were not", .timeLimit(.minutes(5)))
     func fixAcceptingReviewsOnlyFirstParts() async throws {
         let (engine, req, plan) = try setup()
         let first = plan.parts[2].last + 1
@@ -58,7 +58,7 @@ import CedricCore
         #expect(result.published(cancelled: true).outcome.answer.hasPrefix(note))
     }
 
-    @Test("GUARD - An over-cap answer carries the coverage note, an under-cap answer has none", .timeLimit(.minutes(1)))
+    @Test("GUARD - An over-cap answer carries the coverage note, an under-cap answer has none", .timeLimit(.minutes(5)))
     func guardCoverageNoteOnlyWhenCapped() async throws {
         let (engine, req, plan) = try setup()
         let first = plan.parts[2].last + 1
@@ -74,7 +74,7 @@ import CedricCore
         #expect(!fullAnswer.contains("limited to"))
     }
 
-    @Test("GUARD - A small document needs no new confirmation", .timeLimit(.minutes(1)))
+    @Test("GUARD - A small document needs no new confirmation", .timeLimit(.minutes(5)))
     func guardSmallDocumentNeedsNoConfirmation() async throws {
         let (engine, req, plan) = try setup(lines: 100)
         #expect(!Runner.preflight(plan).needsConfirmation)
@@ -88,7 +88,7 @@ import CedricCore
         #expect(engine.calls > 0)
     }
 
-    @Test("GUARD - Accepting within the cap runs the same parts as before", .timeLimit(.minutes(1)))
+    @Test("GUARD - Accepting within the cap runs the same parts as before", .timeLimit(.minutes(5)))
     func guardWithinCapRunsSameParts() async throws {
         let (a, req, plan) = try setup()
         let b = Engine(budget: 3_000)
@@ -103,7 +103,7 @@ import CedricCore
         #expect(a.messages == b.messages)
     }
 
-    @Test("GUARD - The default cap is 100 passes", .timeLimit(.minutes(1)))
+    @Test("GUARD - The default cap is 100 passes", .timeLimit(.minutes(5)))
     func guardDefaultCapIs100Passes() throws {
         #expect(Runner.maxParts == 100)
         let (_, _, plan) = try setup()

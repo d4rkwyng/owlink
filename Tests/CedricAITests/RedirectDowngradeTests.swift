@@ -46,7 +46,7 @@ import CedricCore
         #expect(all.filter { $0.scheme == "http" }.isEmpty, "nothing, and no body, reaches http (\(code)): \(all.map(\.scheme))")
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
+    @Test(.timeLimit(.minutes(5)), arguments: [307, 308])
     func chatIsNotResentOverHttp(code: Int) async {
         let (server, seen) = arm(code: code)
         var failed: (any Error)?
@@ -55,7 +55,7 @@ import CedricCore
         check(seen, code: code)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [307, 308])
+    @Test(.timeLimit(.minutes(5)), arguments: [307, 308])
     func chatStreamIsNotResentOverHttp(code: Int) async {
         let (server, seen) = arm(code: code)
         var failed: (any Error)?

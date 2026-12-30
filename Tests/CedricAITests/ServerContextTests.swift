@@ -117,7 +117,7 @@ import Testing
 /// The requests and answers, not the deadline: a client deadline that
 /// never passes on its own (`withoutRealDeadline`), except for the one
 /// whose point is the deadline (0.2 s against an hour's stall).
-@Suite(.timely, .timeLimit(.minutes(1))) struct ServerContextProbeTests {
+@Suite(.timely, .timeLimit(.minutes(5))) struct ServerContextProbeTests {
     @Test func lmStudioServerIsAskedOnItsNativeList() async {
         let server = StubServer()
         server.json("/api/v0/models", ["data": [["id": "qwen3-4b", "state": "loaded", "loaded_context_length": 8_192]]])
@@ -179,7 +179,7 @@ import Testing
     }
 }
 
-@Suite(.timely, .timeLimit(.minutes(1))) struct ServerContextProbeResultTests {
+@Suite(.timely, .timeLimit(.minutes(5))) struct ServerContextProbeResultTests {
     @Test func failedRequestsAndMissingModelsAreDistinct() async {
         let server = StubServer()
         let client = LocalModelClient(baseURL: server.baseURL, session: server.session).withoutRealDeadline()

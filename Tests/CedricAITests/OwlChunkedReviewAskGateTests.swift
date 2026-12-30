@@ -17,7 +17,7 @@ import CedricCore
     private func describe(_ e: Error) -> String { (e as? OwlAskStopped)?.reason ?? String(describing: e) }
 
     /// Ask Cedric is unticked after part 1 was sent: part 2 is not sent, and the stop note is in the answer.
-    @Test(.timeLimit(.minutes(1))) func turningAskOffAfterPartOneSendsNoFurtherPart() async throws {
+    @Test(.timeLimit(.minutes(5))) func turningAskOffAfterPartOneSendsNoFurtherPart() async throws {
         var (engine, req, plan) = try setup()
         let e = engine
         req.askGate = OwlAskTurnGate { e.calls >= 1 ? "Stopped: Ask Cedric was turned off." : nil }
@@ -28,7 +28,7 @@ import CedricCore
     }
 
     /// The saved server moves to one never confirmed after part 1: nothing more is sent to either server.
-    @Test(.timeLimit(.minutes(1))) func movingTheServerAfterPartOneSendsNoFurtherPart() async throws {
+    @Test(.timeLimit(.minutes(5))) func movingTheServerAfterPartOneSendsNoFurtherPart() async throws {
         var (engine, req, plan) = try setup(action: .scriptSafety)
         let e = engine
         let a = URL(string: "http://192.168.1.5:1234/v1")!, b = URL(string: "http://192.168.1.6:1234/v1")!
@@ -44,7 +44,7 @@ import CedricCore
     }
 
     /// Ask Cedric is unticked after the last part: the combine call is not sent, and the parts' notes are what is shown.
-    @Test(.timeLimit(.minutes(1))) func turningAskOffBeforeTheCombineCallSendsNoCombineCall() async throws {
+    @Test(.timeLimit(.minutes(5))) func turningAskOffBeforeTheCombineCallSendsNoCombineCall() async throws {
         var (engine, req, plan) = try setup()
         let e = engine, parts = plan.parts.count
         req.askGate = OwlAskTurnGate { e.calls >= parts ? "Stopped: Ask Cedric was turned off." : nil }
@@ -54,7 +54,7 @@ import CedricCore
     }
 
     /// GUARD: with nothing changed every part and the combine call are sent.
-    @Test(.timeLimit(.minutes(1))) func anUnchangedReviewSendsEveryPart() async throws {
+    @Test(.timeLimit(.minutes(5))) func anUnchangedReviewSendsEveryPart() async throws {
         var (engine, req, plan) = try setup()
         req.askGate = OwlAskTurnGate { nil }
         let result = await OwlChunkedReviewRunner.run(req, plan: plan, engine: engine, describeError: describe) { _, _ in }

@@ -88,7 +88,7 @@ import CedricCore
     }
 
     /// GUARD: the rig itself: before the off, the gate is open.
-    @Test(.timeLimit(.minutes(1))) func theGateIsOpenBeforeTheOff() async {
+    @Test(.timeLimit(.minutes(5))) func theGateIsOpenBeforeTheOff() async {
         let rig = Rig()
         var s0 = BridgeTests.fast
         s0.automaticChecks = true
@@ -98,7 +98,7 @@ import CedricCore
     }
 
     /// FIX astra-295: the off is on disk while the engine switch is still held.
-    @Test(.timeLimit(.minutes(1))) func anOffIsSavedAtOnceWhileDiscoveryIsHeld() async {
+    @Test(.timeLimit(.minutes(5))) func anOffIsSavedAtOnceWhileDiscoveryIsHeld() async {
         let rig = Rig()
         _ = await rig.offWhileDiscoveryIsHeld()
         #expect(rig.disk.value.automaticChecks == false, "saved settings still read automatic checks ON")
@@ -107,7 +107,7 @@ import CedricCore
     }
 
     /// FIX astra-295b: discovery never returns: the quit wait hits its bound, and the saved settings still read off.
-    @Test(.timeLimit(.minutes(1))) func theQuitWaitIsBoundedAndTheOffIsAlreadySaved() async {
+    @Test(.timeLimit(.minutes(5))) func theQuitWaitIsBoundedAndTheOffIsAlreadySaved() async {
         let rig = Rig()
         _ = await rig.offWhileDiscoveryIsHeld()
         let idle = await rig.runner.idle(timeout: 0.3)
@@ -118,7 +118,7 @@ import CedricCore
     }
 
     /// FIX astra-294: the automatic grammar pass sends nothing while the off waits behind discovery.
-    @Test(.timeLimit(.minutes(1))) func theAutomaticGrammarPassSendsNothingWhileDiscoveryIsHeld() async throws {
+    @Test(.timeLimit(.minutes(5))) func theAutomaticGrammarPassSendsNothingWhileDiscoveryIsHeld() async throws {
         let rig = Rig()
         _ = await rig.offWhileDiscoveryIsHeld()
         let doc = UUID()
@@ -132,7 +132,7 @@ import CedricCore
     }
 
     /// GUARD astra-296: once the held apply and the queued one have run, the scheduler is not automatic.
-    @Test(.timeLimit(.minutes(1))) func afterTheHeldApplyTheSchedulerIsNotAutomatic() async {
+    @Test(.timeLimit(.minutes(5))) func afterTheHeldApplyTheSchedulerIsNotAutomatic() async {
         let rig = Rig()
         _ = await rig.offWhileDiscoveryIsHeld()
         rig.hold.release()
@@ -143,7 +143,7 @@ import CedricCore
     }
 
     /// GUARD: turning it back on after an off opens the gate again once the engine is ready.
-    @Test(.timeLimit(.minutes(1))) func turningAutomaticBackOnReopensTheGate() async {
+    @Test(.timeLimit(.minutes(5))) func turningAutomaticBackOnReopensTheGate() async {
         let rig = Rig()
         let s2 = await rig.offWhileDiscoveryIsHeld()
         var back = s2

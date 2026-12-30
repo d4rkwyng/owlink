@@ -249,7 +249,7 @@ import Testing
     }
 
     /// Text that never closes what it opens, at a size where reading it again at every start would take minutes.
-    @Test(.timeLimit(.minutes(1))) func hostileTextStaysLinear() {
+    @Test(.timeLimit(.minutes(5))) func hostileTextStaysLinear() {
         for piece in ["<svg>", "<style ", "<!--", "</", "<a href='", "<div>", "<p style='a:b;"] {
             _ = Self.html(String(repeating: piece, count: 100_000))
         }

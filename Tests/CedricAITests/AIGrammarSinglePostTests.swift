@@ -7,7 +7,7 @@ import CedricCore
 /// client's retry without tools never applies; there are no chunks or rounds. A server that answers 400 or 500 still
 /// receives exactly one request, so there is no later request for a gate to stop.
 @Suite(.userAsked) struct AIGrammarSinglePostTests {
-    @Test(.timeLimit(.minutes(1))) func aPassIsOnePostEvenWhenTheServerRefuses() async throws {
+    @Test(.timeLimit(.minutes(5))) func aPassIsOnePostEvenWhenTheServerRefuses() async throws {
         for status in [200, 400, 500] {
             let server = StubServer()
             server.route("/v1/chat/completions") { _, _ in

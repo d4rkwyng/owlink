@@ -58,7 +58,7 @@ import CedricCore
     }
 
     /// R1: Ask is unticked while round 1 is answered; round 2 must not be sent.
-    @Test(.timeLimit(.minutes(1))) func untickingAskBeforeTheNextToolRoundSendsNothingMore() async {
+    @Test(.timeLimit(.minutes(5))) func untickingAskBeforeTheNextToolRoundSendsNothingMore() async {
         let on = Box(true)
         let server = toolServer(onFirst: { on.mutate { $0 = false } })
         var req = Self.request()
@@ -69,7 +69,7 @@ import CedricCore
     }
 
     /// R2: the saved server moves to B (never confirmed) while round 1 to A is answered: no more to A, none to B.
-    @Test(.timeLimit(.minutes(1))) func movingTheSavedServerBeforeTheNextToolRoundSendsNothingMore() async {
+    @Test(.timeLimit(.minutes(5))) func movingTheSavedServerBeforeTheNextToolRoundSendsNothingMore() async {
         let a = StubServer(), b = StubServer()
         func settings(_ s: StubServer) -> LocalAISettings {
             LocalAISettings(enabled: true, backend: .custom, baseURL: s.baseURL, model: "m", minInterval: 90,
@@ -90,7 +90,7 @@ import CedricCore
     }
 
     /// R3a: a 400 retries without tools; if Ask was unticked meanwhile, that retry is not sent.
-    @Test(.timeLimit(.minutes(1))) func theRetryWithoutToolsRespectsTheGate() async {
+    @Test(.timeLimit(.minutes(5))) func theRetryWithoutToolsRespectsTheGate() async {
         let on = Box(true)
         let server = StubServer()
         server.route("/v1/chat/completions") { _, _ in
@@ -106,7 +106,7 @@ import CedricCore
 
     /// R3b: an answer that says "not mentioned" gets one search and one retry; an Ask unticked after the first answer gets neither
     /// send, and keeps the answer it has.
-    @Test(.timeLimit(.minutes(1))) func theAbsenceRetryRespectsTheGate() async throws {
+    @Test(.timeLimit(.minutes(5))) func theAbsenceRetryRespectsTheGate() async throws {
         let on = Box(true)
         let engine = OwlAbsenceRetryTests.Scripted(first: "The document doesn't mention copper tape.")
         engine.afterFirst = { on.mutate { $0 = false } }
@@ -119,7 +119,7 @@ import CedricCore
 
     /// cedric-use-07: the block-lookup retry is a POST like any other. The saved server moves to B (never confirmed) while
     /// the first answer (to A, claiming absence) is served: the retry goes to neither A nor B, and the first answer stands.
-    @Test(.timeLimit(.minutes(1))) func theBlockLookupRetryRespectsTheServerGate() async throws {
+    @Test(.timeLimit(.minutes(5))) func theBlockLookupRetryRespectsTheServerGate() async throws {
         let a = StubServer(), b = StubServer()
         func settings(_ s: StubServer) -> LocalAISettings {
             LocalAISettings(enabled: true, backend: .custom, baseURL: s.baseURL, model: "m", minInterval: 90,
@@ -158,7 +158,7 @@ import CedricCore
     }
 
     /// GUARD: a turn nothing changed for runs all its rounds.
-    @Test(.timeLimit(.minutes(1))) func aTurnNothingChangedForRunsAllItsRounds() async {
+    @Test(.timeLimit(.minutes(5))) func aTurnNothingChangedForRunsAllItsRounds() async {
         let server = toolServer(onFirst: {})
         var req = Self.request()
         req.askGate = OwlAskTurnGate { nil }

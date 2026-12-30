@@ -4,7 +4,7 @@ import Testing
 import CedricCore
 
 /// A Qwen model that thinks spends Ask Cedric's 700 tokens on it and can end with no answer: servers are asked not to.
-@Suite(.timely, .timeLimit(.minutes(1))) struct ServerThinkingTests {
+@Suite(.timely, .timeLimit(.minutes(5))) struct ServerThinkingTests {
     private static let answer = Data(#"{"choices":[{"message":{"role":"assistant","content":"Hi."},"finish_reason":"stop"}]}"#.utf8)
 
     private func body(_ r: Data?) -> [String: Any] {

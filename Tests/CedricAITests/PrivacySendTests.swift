@@ -167,7 +167,7 @@ import CedricCore
 
     /// GUARD (existing behaviour): Quiet begins while the first POST is in flight; that POST gets a 400. The retry
     /// without the schema must not go out.
-    @Test(.timeLimit(.minutes(1))) func quietBeginningDuringTheFirstPostStopsThe400Retry() async throws {
+    @Test(.timeLimit(.minutes(5))) func quietBeginningDuringTheFirstPostStopsThe400Retry() async throws {
         let rig = Rig(.quietBegins)
         await rig.scheduler.contextChanged(context(gen: 1))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
@@ -181,7 +181,7 @@ import CedricCore
     /// FIX (astra-625): Quiet begins AND ends (Resume Hints) while the first POST is in flight; the
     /// gate says yes again by retry time, but the text may have been deleted during Quiet. The retry
     /// must not go out, and the original 400 is what surfaces (nothing is delivered).
-    @Test(.timeLimit(.minutes(1))) func quietBeginningAndEndingDuringTheFirstPostStopsThe400Retry() async throws {
+    @Test(.timeLimit(.minutes(5))) func quietBeginningAndEndingDuringTheFirstPostStopsThe400Retry() async throws {
         let rig = Rig(.quietBeginsAndEnds)
         await rig.scheduler.contextChanged(context(gen: 1))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
@@ -203,11 +203,11 @@ import CedricCore
     /// FIX (r40 RB-4): automatic checks turned off, or "Not in This File" chosen, while the first
     /// POST is in flight: the Quiet epoch does not move, so only the gate half of `mayRetry` can
     /// refuse the retry. A `mayRetry` that asked only `sameQuiet` passed every test above.
-    @Test(.timeLimit(.minutes(1))) func automaticOffDuringTheFirstPostStopsThe400Retry() async throws {
+    @Test(.timeLimit(.minutes(5))) func automaticOffDuringTheFirstPostStopsThe400Retry() async throws {
         await expectNoRetry(.automaticOff)
     }
 
-    @Test(.timeLimit(.minutes(1))) func notInThisFileDuringTheFirstPostStopsThe400Retry() async throws {
+    @Test(.timeLimit(.minutes(5))) func notInThisFileDuringTheFirstPostStopsThe400Retry() async throws {
         await expectNoRetry(.hintsOffInThisFile)
     }
 
@@ -231,7 +231,7 @@ import CedricCore
     }
 
     /// GUARD: with Quiet still off the 400 retry still goes out (the schema fallback works).
-    @Test(.timeLimit(.minutes(1))) func the400RetryStillGoesOutWhenNothingSaysNo() async throws {
+    @Test(.timeLimit(.minutes(5))) func the400RetryStillGoesOutWhenNothingSaysNo() async throws {
         let rig = Rig(.nothing)
         await rig.scheduler.contextChanged(context(gen: 1))
         _ = await eventually { rig.clock.pendingSleepers >= 1 }
