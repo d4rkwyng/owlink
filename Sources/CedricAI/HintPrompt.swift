@@ -115,12 +115,19 @@ public enum HintPrompt {
             let detail = (item["detail"] as? String)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
-            let find = stripLineNumber((item["find"] as? String) ?? "")
+            var find = stripLineNumber((item["find"] as? String) ?? "")
             var replacement = (item["replacement"] as? String).map(stripLineNumber).flatMap { $0.isEmpty ? nil : $0 }
             let line = (item["line"] as? NSNumber)?.intValue ?? (item["line"] as? String).flatMap { Int($0) }
             var range: NSRange?
             if !find.isEmpty {
-                let all = occurrences(of: find, in: ns)
+                var all = occurrences(of: find, in: ns)
+                // Lines it quoted as one ("if v < best { best = v }"): the code is there, only laid out differently. The
+                // warning stays; its fix would undo the layout (astra-659).
+                if all.isEmpty, let found = reflowed(find, in: ns) {
+                    all = [found]
+                    find = ns.substring(with: found)
+                    replacement = nil
+                }
                 if let line, line > 0 {
                     // The model must cite the snippet on (or right next to) the
                     // line it names; anything else is a hallucinated location.
@@ -139,7 +146,8 @@ public enum HintPrompt {
             }
             // Contradicted by the code ("`<html>` is not closed" when it is)?
             let categories = HintVerifier.categories(model: item["category"] as? String, title: title, detail: detail)
-            guard HintVerifier.holds(categories, title: title, detail: detail, find: find, text: text, language: language) else { continue }
+            guard HintVerifier.holds(categories, title: title, detail: detail, find: find, replacement: replacement,
+                                     text: text, language: language) else { continue }
             // What an offline rule already says here: the rule's hint wins (it has a real Fix it).
             if HintVerifier.duplicatesRule(categories, text: text, language: language, wholeDocument: wholeDocument) { continue }
             // "This JSON doesn't parse" about a window of a longer file: a
@@ -180,6 +188,16 @@ public enum HintPrompt {
     /// "12| code" → "code": small models sometimes copy the line numbers.
     static func stripLineNumber(_ s: String) -> String {
         s.replacingOccurrences(of: "(?m)^\\s*\\d+\\| ?", with: "", options: .regularExpression)
+    }
+
+    /// The one place that holds the words of `find` with other white space between them; nil when there is none or more than one.
+    static func reflowed(_ find: String, in ns: NSString) -> NSRange? {
+        let words = find.split(whereSeparator: \.isWhitespace)
+        guard words.count > 1, words.count <= 60,
+              let re = try? NSRegularExpression(pattern: words.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "\\s+"))
+        else { return nil }
+        let all = re.matches(in: ns as String, range: NSRange(location: 0, length: ns.length))
+        return all.count == 1 ? all[0].range : nil
     }
 
     static func occurrences(of find: String, in ns: NSString) -> [NSRange] {

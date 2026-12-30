@@ -78,18 +78,27 @@ public enum HintVerifier {
     /// The categories a hint claims: the model's own field plus keywords.
     public static func categories(model: String?, title: String, detail: String?) -> Set<Category> {
         var out: Set<Category> = []
-        if let m = model.flatMap({ Category(rawValue: $0.lowercased()) }) { out.insert(m) }
         let t = (title + " " + (detail ?? "")).lowercased()
         func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        // C's "undefined behavior" names no undefined symbol, whatever its label says (astra-659).
+        let names = t.replacingOccurrences(of: "undefined behavio", with: "")
+        if let m = model.flatMap({ Category(rawValue: $0.lowercased()) }) {
+            out.insert(m == .undefined && names != t && !names.contains("undefined") ? .logic : m)
+        }
         if has(["closing tag", "not closed", "unclosed tag", "unclosed `<", "mismatched tag", "end tag", "missing </", "tag is never closed", "tag is not closed"]) {
             out.insert(.unclosedTag)
         }
-        if has(["unbalanced", "parenthes", "missing bracket", "missing brace", "closing bracket", "closing brace", "unmatched",
-                "unterminated string", "missing quote", "unclosed string", "unclosed quote", "missing closing quote"]) {
+        // "Missing parentheses in OR condition" is about what the code means, not about a bracket left open (astra-659).
+        let meaning = model?.lowercased() == Category.logic.rawValue && t.contains("parentheses")
+            && !has(["clos", "unmatched", "unbalanced", "mismatched", "syntax"])
+        if !meaning && t.contains("parenthes")
+            || has(["unbalanced", "missing bracket", "missing brace", "closing bracket", "closing brace", "unmatched",
+                    "unterminated string", "missing quote", "unclosed string", "unclosed quote", "missing closing quote"]) {
             out.insert(.brackets)
         }
         if has(["unused", "never used", "not used", "is assigned but"]) { out.insert(.unused) }
-        if has(["undefined", "not defined", "undeclared", "is not declared", "unknown variable", "never declared"]) { out.insert(.undefined) }
+        if has(["not defined", "undeclared", "is not declared", "unknown variable", "never declared"])
+            || names.contains("undefined") { out.insert(.undefined) }
         if has(["invalid json", "json syntax", "trailing comma", "malformed json", "not valid json"]) { out.insert(.json) }
         // 0.3.0: the offline rules' topics.
         if has(["api key", "secret", "access token", "hardcoded password", "hard-coded password", "credential", "password in"]) { out.insert(.secret) }
@@ -114,8 +123,8 @@ public enum HintVerifier {
     /// construct the document does not have, or when it quotes text that
     /// is not in the document.
     public static func holds(_ categories: Set<Category>, title: String, detail: String?, find: String,
-                             text: String, language: String) -> Bool {
-        if !citationsAreInDocument(title: title, detail: detail, find: find, text: text) { return false }
+                             replacement: String? = nil, text: String, language: String) -> Bool {
+        if !citationsAreInDocument(title: title, detail: detail, find: find, replacement: replacement, text: text) { return false }
         if namesAbsentConstruct(title: title, detail: detail, text: text, language: language) { return false }
         let claim = title + " " + (detail ?? "") + " " + find
         for c in categories {
@@ -202,14 +211,16 @@ public enum HintVerifier {
     /// title and detail, must occur in `text`. An empty citation is not a
     /// claim about the text. A quote of a fix that was never in the
     /// document is still a claim the text doesn't support, so it is dropped.
-    static func citationsAreInDocument(title: String, detail: String?, find: String, text: String) -> Bool {
+    static func citationsAreInDocument(title: String, detail: String?, find: String, replacement: String? = nil,
+                                       text: String) -> Bool {
         let cited = find.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cited.isEmpty, !text.contains(cited) { return false }
         let claim = title + "\n" + (detail ?? "")
         for span in quotedSpans(in: claim) {
             let q = span.trimmingCharacters(in: .whitespacesAndNewlines)
             if q.isEmpty { continue }
-            if !text.contains(q) { return false }
+            // "Use `==`": what its own fix writes is not claimed to be there already (astra-659).
+            if !text.contains(q), replacement?.contains(q) != true { return false }
         }
         return true
     }
