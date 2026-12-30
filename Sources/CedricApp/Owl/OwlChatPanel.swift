@@ -1855,17 +1855,6 @@ private final class CardsDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// The conversation. Return and Space open and close the section notes.
-private final class TranscriptView: NSTextView {
-    var onReturn: (() -> Bool)?
-
-    override func keyDown(with event: NSEvent) {
-        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
-        if plain, [36, 49, 76].contains(event.keyCode), onReturn?() == true { return }
-        super.keyDown(with: event)
-    }
-}
-
 /// The panel's window. After Apply the keyboard stays here, and the
 /// transcript says "⌘Z undoes it": Undo and Redo then go to the document's
 /// window, as if pressed there (`OwlPanelUndo`).
@@ -1909,5 +1898,16 @@ private final class AskPanel: NSPanel {
             return document.validateMenuItem(item)
         }
         return super.validateMenuItem(item)
+    }
+}
+
+/// The conversation. Return and Space open and close the section notes.
+private final class TranscriptView: NSTextView {
+    var onReturn: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        if plain, [36, 49, 76].contains(event.keyCode), onReturn?() == true { return }
+        super.keyDown(with: event)
     }
 }

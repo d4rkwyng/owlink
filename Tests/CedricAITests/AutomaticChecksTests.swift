@@ -215,6 +215,22 @@ import CedricCore
         #expect(!LocalAISettings.load(from: d).automaticChecks)
     }
 
+    /// GUARD: checks shown as on for a server not confirmed yet (its address was just changed) can be turned off.
+    @Test func checksTurnedOffByTheUserStayOff() {
+        for mac in [true, false] {
+            let (d, suite) = upgradedDefaults()
+            defer { TestDefaults.remove(suite) }
+            var s = LocalAISettings.load(from: d)
+            if mac {
+                s.automaticChecks = false
+                s.saveKeepingHeldChecks(to: d, turnedOff: true)
+            } else {
+                LocalAISettings.change(&s, in: d, load: { LocalAISettings.load(from: $0) }) { $0.automaticChecks = false }
+            }
+            #expect(!LocalAISettings.load(from: d).automaticChecks)
+        }
+    }
+
     /// GUARD: Not now stays, and another server doesn't take the setting over.
     @Test func heldChecksStayWithTheirServerAndEndWithNotNow() {
         let (d, suite) = upgradedDefaults()

@@ -44,8 +44,9 @@ enum AIStore {
         return s
     }
 
-    static func save(_ s: LocalAISettings) {
-        s.saveKeepingHeldChecks(to: defaults)
+    /// `checksTurnedOff`: the user turned automatic checks off now (`saveKeepingHeldChecks`).
+    static func save(_ s: LocalAISettings, checksTurnedOff: Bool = false) {
+        s.saveKeepingHeldChecks(to: defaults, turnedOff: checksTurnedOff)
         MainActor.assumeIsolated { AskCedricEngine.invalidate() }
     }
 
@@ -560,6 +561,9 @@ final class AISettingsSection: NSObject {
               loadModelAtLaunch: launchBox.state == .on)
     }
 
+    /// Automatic checks were turned off here since the last save.
+    private var checksTurnedOff = false
+
     private func adopt(_ next: LocalAISettings) {
         if next.backend != settings.backend || next.baseURL != settings.baseURL { report = nil }
         // Custom's own address is back: `refresh` leaves the field alone while it can be edited.
@@ -567,6 +571,7 @@ final class AISettingsSection: NSObject {
         if next.backend != settings.backend || ServerLogin(LocalAISettings.parseEndpoint(urlField.stringValue))?.hasSecret == true {
             urlField.stringValue = next.shownAddress
         }
+        if settings.automaticChecks, !next.automaticChecks { checksTurnedOff = true }
         settings = next
     }
 
@@ -637,7 +642,8 @@ final class AISettingsSection: NSObject {
     private func apply() {
         applyCount += 1
         // Saved and told to the automatic-send gate now; only the engine switch waits its turn.
-        OwlHub.shared.ai.commitSettings(settings, save: AIStore.save, runner: Self.applier)
+        OwlHub.shared.ai.commitSettings(settings, save: { [off = checksTurnedOff] in AIStore.save($0, checksTurnedOff: off) }, runner: Self.applier)
+        checksTurnedOff = false
     }
 
     @objc func setUpOnline() {
