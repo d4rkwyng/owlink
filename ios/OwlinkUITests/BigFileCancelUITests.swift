@@ -181,7 +181,8 @@ final class BigFileCancelUITests: XCTestCase {
         try assertUnchanged(url, before, tag: "flow2", when: "after the app quit")
     }
 
-    /// FIX: on an iPad the file was read before the browser was ready, and the notice stayed up for good with no editor.
+    /// GUARD: a file read before the browser is ready still gets its editor. (On an iPad it often did not: the test below
+    /// caught it every time, this one only when the read was fast enough.)
     func testFlow2ABigFileOpenedAtLaunchReachesTheEditor() {
         let name = "bigcancel-2b-\(UUID().uuidString.prefix(8)).txt"
         launch(name, paced: false, make: true, megabytes: 24).terminate()
