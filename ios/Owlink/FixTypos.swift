@@ -212,6 +212,12 @@ final class SpellStepController {
                 scheduleScan()
                 return
             }
+            // Changes wait while an input method is composing: they would end the composition.
+            if isComposing {
+                updateUI(searching: true)
+                scheduleScan()
+                return
+            }
             budget -= 1
             if let c = stepper.nextChunk() { applyAuto(scan(c)) }
         }
@@ -221,9 +227,16 @@ final class SpellStepController {
         if !onDemandOnly, !stepper.scanComplete { scheduleScan() }
     }
 
+    /// Text an input method has not confirmed yet.
+    private var isComposing: Bool { editor?.textView.markedTextRange != nil }
+
     private func scheduleScan() {
         guard !scanScheduled else { return }
         scanScheduled = true
+        if isComposing {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.scanTurn() }
+            return
+        }
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             MainActor.assumeIsolated { self?.scanTurn() }
         }
@@ -236,6 +249,7 @@ final class SpellStepController {
             showNext()
             return
         }
+        if isComposing { scheduleScan(); return }
         if let c = stepper.nextChunk() { applyAuto(scan(c)) }
         updateUI(searching: false)
         if !onDemandOnly, !stepper.scanComplete { scheduleScan() }
@@ -405,9 +419,28 @@ final class SpellStepController {
         onClose?()
     }
 
-    /// Change All's later finds, changed as they are found.
+    /// Change All's later finds, changed as they are found. The person may be
+    /// typing in the document: the caret stays at its place in the text, and
+    /// nothing scrolls (hunt30-11).
     private func applyAuto(_ edits: [SpellStepEdit]) {
-        if !edits.isEmpty { apply(edits, name: String(localized: "Change All Spelling")) }
+        guard let editor, !edits.isEmpty else { return }
+        let ascending = edits.sorted { $0.range.location < $1.range.location }
+        func moved(_ p: Int) -> Int {
+            var shift = 0
+            for e in ascending where e.range.location < p {
+                let length = (e.replacement as NSString).length
+                if p < NSMaxRange(e.range) { return e.range.location + shift + length }
+                shift += length - e.range.length
+            }
+            return p + shift
+        }
+        let old = editor.textView.selectedRange
+        let start = moved(old.location)
+        applying = true
+        defer { applying = false }
+        editor.applyTextEdits(ascending.map { ($0.range, $0.replacement) },
+                              selection: NSRange(location: start, length: max(0, moved(NSMaxRange(old)) - start)),
+                              actionName: String(localized: "Change All Spelling"), reveals: false)
     }
 
     /// Makes `edits` (last first, from the stepper) as one undo step,

@@ -1593,6 +1593,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         // the file now says (one undo step), and says so.
         if doc.isBinaryPlist, let saved = doc.plistOriginal?.data,
            let r = PlistFile.regenerated(fromSaved: saved, shown: textView.string) {
+            // A composition under way was saved as it stood. It is confirmed: over it, the text can't change (hunt30-14).
+            if textView.hasMarkedText() {
+                textView.unmarkText()
+                textView.inputContext?.discardMarkedText()
+            }
             let caret = textView.selectedRange()
             if replaceAsOneStep(r.range, with: r.replacement, actionName: String(localized: "Save as Binary Property List")) {
                 let loc = min(r.caret(caret.location), (textView.string as NSString).length)

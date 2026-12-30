@@ -394,6 +394,27 @@ extension DevChecks {
             },
             snapshot("folding-light.png"),
             sync {
+                // A delete key beside a closed fold opens it and takes nothing (hunt30-15).
+                func beside(_ name: String, _ selector: Selector, _ offset: Int) {
+                    tab.unfoldAll()
+                    clickFold(3)
+                    caretAt(offset)
+                    tv.doCommand(by: selector)
+                    expect(tv.string == src && folds.isEmpty, "\(name) beside a fold opens it and deletes nothing", "\(folds) \(tv.string == src)")
+                }
+                beside("Backspace", #selector(NSResponder.deleteBackward(_:)), start(6))
+                beside("⌥Backspace", #selector(NSResponder.deleteWordBackward(_:)), start(6))
+                beside("Forward Delete", #selector(NSResponder.deleteForward(_:)), end(3))
+                tv.doCommand(by: #selector(NSResponder.deleteForward(_:)))
+                expect(tv.string != src, "the next one deletes")
+                tv.undoManager?.undo()
+                clickFold(3)
+                caretAt(start(3) + 1)
+                tv.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+                expect(folds.count == 1 && tv.string != src, "Backspace elsewhere leaves the fold", "\(folds)")
+                tv.undoManager?.undo()
+            },
+            sync {
                 tab.unfoldAll()
                 expect(tv.string == src, "after everything, the text is the original")
                 savedPasteboard?.restore(to: .general)

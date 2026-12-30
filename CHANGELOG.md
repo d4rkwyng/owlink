@@ -21,6 +21,12 @@ Merged since the last release; ships in the next update.
 - **Reflow Paragraph:** A line whose only text is a backslash stays, and so do no-break spaces.
 - **Conflicts (iPhone, iPad):** The copy of your unsaved text made before a conflict is settled keeps each line's own ending.
 - **Tags (Mac):** A note that starts with two byte-order marks keeps the tag on its first line.
+- **Fix Typos (iPhone, iPad):** After Change All in a long document, later corrections leave the insertion point where you are typing.
+- **Keep Mine (iPhone, iPad):** If the file changes once more just before your version is written, Owlink keeps that version and asks again.
+- **Unsaved text (Mac):** A draft damaged on disk is kept as it is, and Owlink says where. A crash just after Save As no longer puts an older draft on the new file.
+- **Folding:** Backspace just after a folded block opens it, and deletes nothing you can't see.
+- **Property lists (Mac):** Saving a binary property list while you are composing text shows what the file now holds.
+- **Delete Lines Matching (Mac):** It stops if an accented letter changed form while it was looking.
 
 ## [0.8.0] - 2026-12-30
 

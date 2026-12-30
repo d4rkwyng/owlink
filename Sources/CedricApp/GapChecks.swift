@@ -512,6 +512,14 @@ extension DevChecks {
                 expect(tab.text == "WARN disk\nDEBUG y=2\n", "Keep Lines Matching (regex) keeps only matching lines", tab.text)
                 expect(tab.filterLines(pattern: "nothing", regex: false, caseSensitive: true, keepMatching: false) == nil,
                        "no match: nothing changes (beep)")
+                // The text changes only in how an é is stored while the filter runs (hunt30-16).
+                tab.setText("caf\u{E9}\nDEBUG z\nend\n")
+                tab.startFilterLines(pattern: "DEBUG", regex: false, caseSensitive: true, keepMatching: false)
+                tab.setText("cafe\u{301}\nDEBUG z\nend\n")
+            },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next() } },
+            sync {
+                expect(tab.text.utf16.elementsEqual("cafe\u{301}\nDEBUG z\nend\n".utf16), "text that changed meanwhile is left alone", tab.text.debugDescription)
                 savedClipboard.restore(to: pb)
                 restore()
             },

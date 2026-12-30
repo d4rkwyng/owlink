@@ -70,6 +70,20 @@ final class EditorFoldingTests: XCTestCase {
         XCTAssertEqual(enumeratedParagraphs(tv), allParagraphs)
     }
 
+    /// hunt30-15: Backspace at the start of the line after a closed fold took the hidden line break before it.
+    func testBackspaceAfterAFoldOpensItAndDeletesNothing() {
+        let e = editor(swift)
+        caret(e, line: 2)
+        e.foldAtCaret()
+        XCTAssertEqual(e.folding?.state.folds.count, 1)
+        caret(e, line: 4)
+        e.textView.deleteBackward()
+        XCTAssertEqual(e.textView.text, swift)
+        XCTAssertEqual(e.folding?.isEmpty ?? true, true, "the fold is open")
+        e.textView.deleteBackward()
+        XCTAssertEqual(e.textView.text, swift.replacingOccurrences(of: "two()\n    }", with: "two()    }"), "the next one deletes")
+    }
+
     func testNestedFoldsAndUnfoldAll() {
         let tv = textView(swift)
         let index = LineIndex(swift as NSString)

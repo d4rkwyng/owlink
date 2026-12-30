@@ -62,7 +62,7 @@ extension EditorViewController {
     /// back once the text is (so a CRLF among LFs is still one on save).
     func applyTextEdits(_ edits: [(range: NSRange, replacement: String)], selection: NSRange, actionName: String,
                         indentation: IndentationChange? = nil, bookmarks explicitMarks: Bookmarks? = nil,
-                        restoringBreaks: [[Int]]? = nil, keepsBreaks: Bool = false) -> Bool {
+                        restoringBreaks: [[Int]]? = nil, keepsBreaks: Bool = false, reveals: Bool = true) -> Bool {
         let storage = textView.textStorage
         let length = storage.length
         var floor = 0
@@ -175,7 +175,7 @@ extension EditorViewController {
             undo.setActionName(actionName)
             undo.endUndoGrouping()
         }
-        revealRange(selection)
+        if reveals { revealRange(selection) }
         contextBar?.refreshStates()
         // storage.replaceCharacters does not call the text-view delegate;
         // textViewDidChange also redraws the gutter with the bookmarks, on

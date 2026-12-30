@@ -457,6 +457,32 @@ final class FixTyposTests: XCTestCase {
         s.done()
     }
 
+    /// hunt30-11: Change All's later finds, changed in idle turns, moved the caret from where the person was typing.
+    func testChangeAllsLaterFindsLeaveTheCaretAndACompositionAlone() throws {
+        let far = String(repeating: "word word\n", count: 7_000)
+        let e = editor("recieve wrod\nhere\n" + far + "recieve end\n" + far + "recieve\n", fileName: "notes.txt")
+        XCTAssertNil(e.writingLargeReason)
+        let tv = e.textView
+        let s = try XCTUnwrap(e.startFixTypos(checker: FakeChecker(["recieve": ["received"], "wrod": ["word"]])))
+        s.changeAll()
+        XCTAssertEqual(s.current?.word, "wrod")
+        XCTAssertFalse(s.stepper.scanComplete)
+        XCTAssertTrue(tv.becomeFirstResponder())
+        tv.selectedRange = NSRange(location: ("received wrod\nhere" as NSString).length, length: 0)
+        tv.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        settle(0.5)
+        XCTAssertNotNil(tv.markedTextRange, "still composing")
+        XCTAssertTrue(tv.text.contains("recieve end"), "later finds wait for the composition")
+        tv.unmarkText()
+        tv.insertText("x")
+        let limit = Date().addingTimeInterval(10)
+        while !s.stepper.scanComplete, Date() < limit { settle() }
+        XCTAssertTrue(s.stepper.scanComplete)
+        tv.insertText("y")
+        XCTAssertEqual(tv.text, "received wrod\nhereかxy\n" + far + "received end\n" + far + "received\n")
+        s.done()
+    }
+
     // MARK: Keys and the system checker
 
     func testKeyCommands() throws {
