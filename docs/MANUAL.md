@@ -2133,7 +2133,7 @@ Macros; folding HTML and XML tags; per-pane folds in split view. See
 
 ## How Owlink is built
 
-Owlink is built with a combination of models (mostly Claude),
+Owlink is built with a combination of AI models,
 under d4rkwyng's direction, with review and tests before release.
 
 ## Licenses
