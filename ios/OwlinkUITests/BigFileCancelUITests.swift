@@ -25,7 +25,7 @@ final class BigFileCancelUITests: XCTestCase {
         let app = XCUIApplication()
         var args = ["-OwlinkOpen", name, "-OwlinkResetSettings"]
         if make { args += ["-OwlinkMakeBigFile", "\(megabytes)"] }
-        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "600" : "250"] }
+        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "2000" : "250"] }
         app.launchArguments = args
         app.launch()
         return app
