@@ -43,6 +43,7 @@ enum SVGSnapshotter {
 
     static func snapshot(text: String, side: Double) async throws -> (image: CGImage, width: Int, height: Int) {
         let preview = PreviewController()
+        preview.fitsPictures = false // measured at its own size below
         let web = preview.webView
         web.frame = NSRect(origin: .zero, size: page)
         defer { preview.onLoaded = nil; web.stopLoading() }

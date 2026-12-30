@@ -1001,8 +1001,11 @@ where before they opened in nothing.
 
 ### Live preview
 
-**Live preview** for Markdown and HTML, side by side (View › Preview ›
-Show Preview, ⌥⌘P). JavaScript and network access in the preview are **off** by default
+**Live preview** for Markdown, HTML and SVG, side by side (View › Preview ›
+Show Preview, ⌥⌘P, or the eye button: in the Context Bar for Markdown, in the
+status bar for HTML, SVG and the other files with a preview). An HTML page or
+SVG that sets no background shows on white in every theme, and a wide SVG is
+scaled to fit. JavaScript and network access in the preview are **off** by default
 and can be turned on per tab (View menu, or the preview bar). Turn them on
 only for pages you trust: with both on, the page's script can send what it
 shows anywhere. With JavaScript on, the page can load only images, fonts
@@ -1266,7 +1269,7 @@ AVIF, WebP, TIFF, BMP, ICO, ICNS, JPEG 2000, PSD, TGA (whatever ImageIO
 decodes), from every route a PDF takes (Open, drops, the Dock,
 `cedric photo.jpg`, Open Recent, Reopen Closed Tab, the session).
 Recognized by their first bytes, so one without its extension opens
-too; SVG stays a text file with its preview. Fitted to the window (never
+too; SVG stays a text file, and the eye in the status bar shows its picture. Fitted to the window (never
 enlarged); ⌘+ / ⌘− zoom, ⌘0 actual size, ⌘9 fit, pinch to zoom, scroll
 to pan; a checkerboard behind transparency; animated GIFs play (Pause /
 Play button, or Space). The status bar shows pixel size, file size,

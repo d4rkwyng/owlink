@@ -50,6 +50,7 @@ perf-compare-check.sh
 release-candidate-check.sh
 verify-owl-bin-info-check.sh
 verify-mac-jobs-check.sh
+verify-test-width-check.sh
 ci-collect-crash-reports-check.sh
 "
 # Sourced libraries that guard mktemp themselves ("|| { ...; return 0; }"), mac-jobs-needed.sh (a failed

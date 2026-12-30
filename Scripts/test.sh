@@ -20,6 +20,17 @@ sweep_test_prefs() {
     find "${TMPDIR:-/tmp}/cedric-test-prefs" -maxdepth 1 -type f -mmin +1 -name 'cedric-*.plist' -delete 2>/dev/null || true
 }
 
+# GitHub's Macs have 3 cores, so 6 here. Without a limit Swift Testing starts all ~5,400 test cases
+# together, single tests wait over 60 s for a turn, and a different timing test gives up on
+# each run. The limit changes only how many run at once: every test still runs, with the same
+# time limits (a test's clock starts when it gets its turn). Swift 6.3 and later know this
+# setting; 6.1 ignores it. Our own Macs keep running everything at once, which finds races.
+# Scripts/ci/ios-test-run.sh sets the same number for the iPhone suite.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-6}"
+    echo "test.sh: at most $SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH test cases at once"
+fi
+
 rc=0
 if xcode-select -p 2>/dev/null | grep -q "CommandLineTools"; then
     FWK=/Library/Developer/CommandLineTools/Library/Developer/Frameworks

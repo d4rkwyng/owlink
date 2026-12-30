@@ -14,6 +14,9 @@ only=()
 for b in "$@"; do only+=("-only-testing:$b"); done
 rm -rf "$result"
 here="$(cd "$(dirname "$0")" && pwd)"
+# At most this many test cases at once, as in Scripts/test.sh (the reason is there).
+# xcodebuild hands TEST_RUNNER_ variables to the test process without the prefix.
+export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=6
 set -o pipefail
 "$here/silence-watchdog.sh" \
     --first-test-limit 1200 \

@@ -1201,13 +1201,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         statusMenuBuilds &+= 1
     }
 
-    /// The status bar's Preview eye (CSV / TSV, calendars, contacts and emails): shown for this
+    /// The status bar's Preview eye (every language with a preview but Markdown,
+    /// whose Context Bar has one: HTML and SVG, CSV / TSV, calendars, contacts and emails): shown for this
     /// language, on while the preview is docked or detached. Run by
     /// `updateStatus()` and wherever the preview opens, closes, detaches
     /// or attaches (`refreshPreviewToggles()`).
     func updatePreviewStatusItem() {
         let eye = statusBar.previewButton
-        let shown = doc.language == .csv || doc.language.hasCardPreview
+        let shown = doc.language.hasPreview && doc.language != .markdown
         if eye.isHidden == shown { eye.isHidden = !shown }
         guard shown else { return }
         if eye.toolTip == nil || eye.toolTip?.isEmpty == true {
@@ -1225,7 +1226,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     }
 
     /// The preview's on/off changed: the Context Bar's eye (Markdown) and
-    /// the status bar's (CSV / TSV) follow.
+    /// the status bar's (HTML, CSV / TSV…) follow.
     func refreshPreviewToggles() {
         contextBar?.refreshStates()
         updatePreviewStatusItem()

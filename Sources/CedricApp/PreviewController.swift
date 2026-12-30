@@ -370,6 +370,9 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// An SVG wider than the preview is scaled down to fit it (not when it is measured: SVGSnapshotter).
+    var fitsPictures = true
+
     /// Renders the document. `baseURL` is the file's folder, for relative
     /// images (the page may read files in that folder only).
     func show(text: String, language: Language, palette: EditorPalette, baseURL folder: URL?, rootOverride: URL? = nil,
@@ -401,10 +404,14 @@ final class PreviewController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let key = "\(language.rawValue)|\(palette.name)|\(palette.isDark)|\(csp)|\(baseURL?.absoluteString ?? "-")|\(allowJavaScript)|\(allowNetwork)"
         // Diagrams and math only with JavaScript on (PreviewRich).
         let js = allowJavaScript, net = allowNetwork, pageScripts = !bundledScriptsOnly
+        // An HTML page or SVG that sets no background is drawn on white, as
+        // in a browser: its black text or lines can't be seen on a dark theme's color.
+        webView.setValue(language == .html, forKey: "drawsBackground")
         guard language == .markdown || language.hasCardPreview else {
             shellKey = nil
             lastNeeds = []
-            load(Self.injectCSP(csp, into: text), key: nil, baseURL: baseURL, pageKey: pageKey)
+            let fit = fitsPictures && PreviewHTML.isSVG(text) ? PreviewHTML.pictureStyle(zoom: Double(webView.pageZoom)) + "\n" : ""
+            load(Self.injectCSP(csp, into: fit + text), key: nil, baseURL: baseURL, pageKey: pageKey)
             return
         }
         let ticket = latest
