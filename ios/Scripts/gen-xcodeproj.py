@@ -13,7 +13,7 @@ PROJ = os.path.join(HERE, '..', 'Owlink.xcodeproj')
 TEAM = 'V868MD2SHX'
 BUNDLE_ID = 'app.owlink.ios'
 VERSION = '0.7.9'
-BUILD = '34'
+BUILD = '35'
 IOS = '26.0'
 
 def oid(name):
@@ -64,7 +64,7 @@ objs[core_t2] = ('XCSwiftPackageProductDependency', {'package': pkg, 'productNam
 # targets. They still run on the Mac (Scripts/test.sh).
 MAC_ONLY_TESTS = {
     'CedricCoreTests': ['CertificateTests.swift', 'GitSafetyTests.swift', 'SecurityReviewTests.swift',
-                        'ViewerFormatsTests.swift', 'ScriptTokenTests.swift', 'UICoverageTests.swift',
+                        'ViewerFormatsTests.swift', 'ScriptTokenTests.swift', 'LauncherWaitTests.swift', 'UICoverageTests.swift',
                         'CheckIsolationLintTests.swift', 'Astra370LauncherLinkTests.swift',
                         'ScriptRelativeSymlinkTests.swift'],
     'CedricAITests': ['LiveBuiltInTests.swift', 'DescribeImageTests.swift',

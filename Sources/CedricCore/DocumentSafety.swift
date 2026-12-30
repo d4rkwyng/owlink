@@ -322,6 +322,9 @@ public struct EditGate: Equatable, Sendable {
         /// The document is closing: the text as it is now is what gets
         /// saved, or kept as a recovery copy.
         case closing
+        /// Unsaved text from a crash is offered: its copy is the only one until Restore or Discard is chosen,
+        /// and the first edit here would replace it.
+        case recoveryOffer
     }
 
     public private(set) var reasons: Set<Reason> = []
@@ -372,12 +375,15 @@ public struct EditGate: Equatable, Sendable {
     /// allowed if only read mode stands in the way (it leaves read mode),
     /// not while the file is binary, locked or in a conflict.
     public mutating func allowExplicitChange() -> Bool {
-        if reasons.subtracting([.readMode]).isEmpty {
+        if allowsExplicitChange {
             reasons.remove(.readMode)
             return true
         }
         return false
     }
+
+    /// `allowExplicitChange` would allow one now.
+    public var allowsExplicitChange: Bool { reasons.subtracting([.readMode]).isEmpty }
 
     public mutating func set(_ reason: Reason, _ on: Bool) {
         if on { reasons.insert(reason) } else { reasons.remove(reason) }

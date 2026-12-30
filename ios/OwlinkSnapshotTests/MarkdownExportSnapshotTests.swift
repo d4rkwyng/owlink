@@ -138,6 +138,21 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         }
     }
 
+    /// The last 6 points of the page, drawn: each row is one color (a short page's end isn't painted).
+    private func rightMarginIsEmpty(_ page: PDFPage) throws -> Bool {
+        let box = page.bounds(for: .mediaBox), width = 6, height = Int(box.height)
+        var pixels = [UInt32](repeating: 0, count: width * height)
+        try pixels.withUnsafeMutableBytes { raw in
+            let context = try XCTUnwrap(CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.translateBy(x: CGFloat(width) - box.width, y: 0)
+            page.draw(with: .mediaBox, to: context)
+        }
+        return (0..<height).allSatisfy { row in Set(pixels[row * width..<(row + 1) * width]).count == 1 }
+    }
+
     /// astra-358: what ran past the right edge of the page was not in the PDF.
     func testNothingIsLostAtTheRightEdgeOfAPDF() async throws {
         let code = (1...40).map { "word\($0)" }.joined(separator: " ")
@@ -160,7 +175,10 @@ final class MarkdownExportSnapshotTests: XCTestCase {
         let flat = drawn.filter { !$0.isWhitespace }
         XCTAssertTrue(flat.contains("CODEEND"), "the end of a long code line")
         XCTAssertTrue(flat.contains("END"), "the end of a long link")
-        XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "column24").count, 2, "the last column")
+        // Narrow columns break their words by the letter, and PDFKit reads those back in another order on an iPad:
+        // what is cut off would cross the page's right margin, so that is empty.
+        for i in 0..<pdf.pageCount { XCTAssertTrue(try rightMarginIsEmpty(pdf.page(at: i)!), "page \(i): something runs past the right margin") }
+        XCTAssertGreaterThanOrEqual(flat.components(separatedBy: "24").count, 3, "the last column in both rows, in: \(drawn)")
         // GUARD: what fits is not broken up.
         XCTAssertTrue(drawn.contains("Short"))
     }

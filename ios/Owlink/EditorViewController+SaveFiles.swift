@@ -323,6 +323,11 @@ extension EditorViewController {
     }
 
     func applyEditGate() {
+        if let r = recoveryWaiting, editGate.allowsExplicitChange, !closing {
+            recoveryWaiting = nil
+            offerRecovered(r)   // locks the text, and comes back here
+            return
+        }
         let editable = editGate.isEditable
         if textView.isEditable != editable {
             if !editable { textView.resignFirstResponder() }
@@ -556,7 +561,11 @@ extension EditorViewController {
         if grouping { undo?.beginUndoGrouping() }
         undo?.disableUndoRegistration()
         let full = NSRange(location: 0, length: textView.textStorage.length)
+        // The breaks come with the version (adoptLineBreaks).
+        replacingVersion = true
         textView.textStorage.replaceCharacters(in: full, with: NSAttributedString(string: text, attributes: textView.typingAttributes))
+        replacingVersion = false
+        if grouping { document.noteCommandEdit() }
         document.encoding = format.to.encoding
         document.lineEnding = format.to.lineEnding
         document.mixedLineEndings = format.to.mixedLineEndings
@@ -628,17 +637,38 @@ extension EditorViewController {
         toast(String(localized: "Reverted to the opened version."))
     }
 
+    /// Restore / Discard. The text is locked until one is chosen: the draft is the only copy, and the first edit
+    /// here would replace it on disk (astra-651).
     func offerRecovered(_ r: RecoveryRecord) {
+        setEditLock(.recoveryOffer, true)
         let a = RecoveryOffer.alert(for: r) { [weak self] restore in
-            if restore { self?.restoreRecovered(r) } else { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
+            self?.recoveryOffer = nil
+            if !restore { SaveSafetyStores.recovery.clear(documentPath: r.documentPath, onlyIfSavedAt: r.savedAt) }
+            self?.setEditLock(.recoveryOffer, false)
+            if restore { self?.restoreRecovered(r) }
         }
-        present(a, animated: true)
+        recoveryOffer = a
+        keepOffering(a)
+    }
+
+    /// Shows the offer, and again whenever it isn't up (UIKit refuses an alert while another is up or on its
+    /// way), until it is answered: nothing else unlocks the text.
+    private func keepOffering(_ a: UIAlertController) {
+        guard !closing, recoveryOffer === a else { return }
+        showRecoveryOffer(self, a)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak a] in
+            if let a { self?.keepOffering(a) }
+        }
     }
 
     /// The unsaved text comes back as an edit (Undo shows the file's text).
     func restoreRecovered(_ r: RecoveryRecord) {
-        // Kept for later if the file can't be changed now (it stays offered).
-        guard explicitChangeAllowed() else { return }
+        // The file can't be changed now (a conflict, a reload): offered again as soon as it can, before anything
+        // is typed over the draft.
+        guard explicitChangeAllowed() else {
+            recoveryWaiting = r
+            return
+        }
         // A draft from an older version doesn't say whether the file mixed its endings: as the file is now.
         let breaks = r.mixedLineEndings == nil ? (document.mixedLineEndings ? document.currentLineBreaks : nil) : r.lineBreaks
         let change = FormatChange(from: currentFormat, to: .init(encoding: r.encoding, lineEnding: r.lineEnding,

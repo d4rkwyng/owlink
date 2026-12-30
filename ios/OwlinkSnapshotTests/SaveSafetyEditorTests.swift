@@ -106,10 +106,8 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertEqual(try saved(editor), original)
     }
 
-    /// With another edit still in the text, Undo doesn't know the break was a CRLF.
+    /// With another edit still in the text, Undo still puts the break back as the CRLF it was.
     func testSystemUndoOfABackspaceOverAMinorityCRLFAfterAnotherEdit() throws {
-        // A tracked known failure: strict, so it turns red once it passes.
-        XCTExpectFailure("Bug 2 (minority CRLF through system undo / marked text) is reverted pending the spec-first redesign in ~/Orchestrator/scratch/ios-060/bug2-spec.md", strict: true)
         let editor = try editor(bytes: "a\nb\r\nc\nd\ne\n", language: .plain)
         nextTurn()
         XCTAssertTrue(editor.applyTextEdit(TextEdit(range: NSRange(location: 10, length: 0), replacement: "Z",
@@ -123,14 +121,61 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertEqual(try saved(editor), "a\nb\r\nc\nd\ne\nZ")
     }
 
+    /// Two breaks deleted at the same place, one LF and one CRLF: each Undo and Redo is given its own.
+    func testUndoAndRedoOfTwoBreaksDeletedAtOnePlaceKeepEachKind() throws {
+        for original in ["a\n\r\nb\nc\nd\n", "a\r\n\nb\nc\nd\n"] {
+            let editor = try editor(bytes: original + "Z", language: .plain)
+            let undo = try XCTUnwrap(editor.textView.undoManager)
+            nextTurn()
+            // Something else changed too, so the text is never the file's again.
+            XCTAssertTrue(editor.applyTextEdit(TextEdit(range: NSRange(location: 9, length: 1), replacement: "Y",
+                                                        selection: NSRange(location: 1, length: 0)), actionName: "Test"))
+            nextTurn()
+            // Forward delete, twice at offset 1, each its own undo step.
+            for _ in 0..<2 {
+                let at = NSRange(location: 1, length: 1)
+                XCTAssertTrue(editor.textView(editor.textView, shouldChangeTextIn: at, replacementText: ""))
+                undo.beginUndoGrouping()
+                let range = try XCTUnwrap(editor.textView.textRange(from: editor.textView.position(from: editor.textView.beginningOfDocument, offset: 1)!,
+                                                                    to: editor.textView.position(from: editor.textView.beginningOfDocument, offset: 2)!))
+                editor.textView.replace(range, withText: "")
+                undo.endUndoGrouping()
+                nextTurn()
+            }
+            XCTAssertEqual(try saved(editor), "ab\nc\nd\nY")
+            for _ in 0..<2 {
+                while editor.textView.textStorage.length < 10, undo.canUndo { undo.undo(); nextTurn() }
+                XCTAssertEqual(try saved(editor), original + "Y")
+                while editor.textView.textStorage.length > 8, undo.canRedo { undo.redo(); nextTurn() }
+                XCTAssertEqual(try saved(editor), "ab\nc\nd\nY")
+            }
+        }
+    }
+
+    /// Undo of a selection typed over: every break of it comes back as it was, and those around it stay.
+    func testUndoOfASelectionTypedOverKeepsEveryBreak() throws {
+        let editor = try editor(bytes: "a\r\nb\nc\r\nd\ne\nf\ng\r\nh\n", language: .plain)
+        nextTurn()
+        XCTAssertTrue(editor.applyTextEdit(TextEdit(range: NSRange(location: 0, length: 0), replacement: "Z",
+                                                    selection: NSRange(location: 1, length: 0)), actionName: "Test"))
+        nextTurn()
+        editor.textView.selectedRange = NSRange(location: 3, length: 7)
+        editor.textView.insertText("X")
+        XCTAssertEqual(try saved(editor), "Za\r\nX\nf\ng\r\nh\n")
+        nextTurn()
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(try saved(editor), "Za\r\nb\nc\r\nd\ne\nf\ng\r\nh\n")
+        nextTurn()
+        editor.textView.undoManager?.redo()
+        XCTAssertEqual(try saved(editor), "Za\r\nX\nf\ng\r\nh\n")
+    }
+
     /// Each accepted edit is noted once: a system edit (plain typing), one
     /// applied by a command (auto-indent Return, a bracket pair), and an
     /// IME composition before the CRLF (consecutive marked-text updates
     /// that change the UTF-16 length, then committed), which stays the one
     /// after "y".
     func testEveryAcceptedEditBeforeAMinorityBreakIsNotedOnce() throws {
-        // A tracked known failure: strict, so it turns red once it passes.
-        XCTExpectFailure("Bug 2 (minority CRLF through system undo / marked text) is reverted pending the spec-first redesign in ~/Orchestrator/scratch/ios-060/bug2-spec.md", strict: true)
         let editor = try editor(bytes: "  x\ny\r\nz\nw\nv\n")
         func expected() -> String { editor.textView.textStorage.string.replacingOccurrences(of: "y\n", with: "y\r\n") }
 
