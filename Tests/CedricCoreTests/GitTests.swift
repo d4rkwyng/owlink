@@ -132,6 +132,14 @@ import Testing
     }
     #endif
 
+    #if os(macOS)
+    /// The git tests return early without a git, so a search that finds none would pass them all (astra-248). A Mac
+    /// that runs these tests has the developer tools, and so a git.
+    @Test(.offPool) func gitIsFoundOnAMacWithTheDeveloperTools() {
+        #expect(GitRunner.locate() != nil)
+    }
+    #endif
+
     /// Git stores LF and checks the file out with CRLF (`eol=crlf`, `core.autocrlf`): nothing changed, as `git status`
     /// says too (astra-122: the changed dot was always on).
     @Test(.offPool, arguments: ["*.bat text eol=crlf\n", "* text=auto\n", nil]) func windowsLineEndingsGitConvertsAreNoChange(attributes: String?) throws {
