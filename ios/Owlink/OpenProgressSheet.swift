@@ -20,6 +20,9 @@ import CedricCore
     private var shower: DispatchWorkItem?
     private weak var host: UIViewController?
     private(set) var isPresented = false
+    /// UIKit has put the sheet on screen (`present` can wait seconds for a browser that is still coming up).
+    private var isUp = false
+    private var closeWhenUp: (() -> Void)?
     /// How long `close` waits for a sheet UIKit hasn't put up yet, before it goes on without it.
     var patience: TimeInterval = 15
 
@@ -90,7 +93,15 @@ import CedricCore
                 guard let self, let host = self.host, host.presentedViewController == nil else { return }
                 self.isPresented = true
                 // Not animated: the open may finish mid-transition, and dismissing then is racy.
-                host.present(self, animated: false)
+                host.present(self, animated: false) { [weak self] in
+                    guard let self else { return }
+                    self.isUp = true
+                    if let close = self.takeCloseWhenUp() {
+                        close()
+                    } else if !self.isPresented, self.presentingViewController != nil {
+                        self.dismiss(animated: false) // Up after all, once `close` had stopped waiting.
+                    }
+                }
                 let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
                 RunLoop.main.add(t, forMode: .common)
                 self.timer = t
@@ -122,11 +133,27 @@ import CedricCore
         shower = nil
         timer?.invalidate()
         timer = nil
-        if isPresented, presentingViewController != nil {
-            isPresented = false
+        // Asked for and not up yet, as when the file was read before the browser was ready at launch: going on now,
+        // the editor was refused under a sheet that then came up and never left.
+        if isPresented, !isUp, presentingViewController == nil {
+            closeWhenUp = { [weak self] in if let self { self.takeDown(then) } else { then() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [self] in takeCloseWhenUp()?() }
+            return
+        }
+        takeDown(then)
+    }
+
+    private func takeCloseWhenUp() -> (() -> Void)? {
+        defer { closeWhenUp = nil }
+        return closeWhenUp
+    }
+
+    private func takeDown(_ then: @escaping () -> Void) {
+        let shown = isPresented
+        isPresented = false
+        if shown, presentingViewController != nil {
             dismiss(animated: false, completion: then)
         } else {
-            isPresented = false
             then()
         }
     }
