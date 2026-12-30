@@ -79,6 +79,20 @@ extension DevChecks {
                 expect(bytes(file) == original + "x" && mode(file) == 0o444, "…and doesn't write (the last save's bytes)", bytes(file))
             },
             sync {
+                // chmod 644 while the window stays in front: the next key typed sees it, and lands (ro-recheck-01).
+                chmod(file.path, 0o644)
+                tab.window?.makeFirstResponder(tab.textView)
+                tab.textView.setSelectedRange(NSRange(location: (tab.text as NSString).length, length: 0))
+                key("w")
+                expect(tab.fileReadOnly == nil && tab.textView.isEditable && tab.readOnlyBar?.isHidden == true, "chmod 644: typing unlocks the tab")
+                expect(tab.text == original + "xyw", "…and the key typed lands", String(tab.text.suffix(5)))
+                tab.textView.deleteBackward(nil)
+                chmod(file.path, 0o444)
+                key("s", [.command])
+                expect(tab.fileReadOnly == .permissions && !tab.textView.isEditable, "…chmod 444: read-only again")
+                dismissSheet()
+            },
+            sync {
                 // Allow Editing: typing works; Save still asks, Apply stays off.
                 if let b = tab.readOnlyBar?.button("Allow Editing") { click(b, at: NSPoint(x: b.bounds.midX, y: b.bounds.midY)) }
                 expect(tab.textView.isEditable, "Allow Editing: the buffer takes typing")

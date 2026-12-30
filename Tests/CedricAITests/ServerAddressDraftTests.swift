@@ -66,6 +66,21 @@ import Testing
         #expect(typed.baseURL.absoluteString == "http://192.168.1.30:1234/v1", "a typed one counts")
     }
 
+    /// astra-576: another engine kept the old one's model, which it doesn't have. The Model menu still shows it.
+    @Test func anotherEngineForgetsTheOldOnesModel() {
+        var s = LocalAISettings(backend: .lmStudio)
+        s.model = "qwen"
+        func read(_ backend: LocalAISettings.Backend, model: String?) -> LocalAISettings? {
+            guard case .apply(let next) = s.readControls(.init(enabled: true, backend: backend, addressText: "", model: model,
+                                                               minInterval: s.minInterval, automaticChecks: false)) else { return nil }
+            return next
+        }
+        for b in LocalAISettings.Backend.allCases where b != .lmStudio && b != .custom { #expect(read(b, model: "qwen")?.model == nil, "\(b)") }
+        // GUARD: the same engine keeps it, and a model picked now counts.
+        #expect(read(.lmStudio, model: "qwen")?.model == "qwen")
+        #expect(read(.ollama, model: "llama")?.model == "llama")
+    }
+
     /// astra-47: the Mac's settings kept the old server's model for a new address.
     @Test func aNewAddressForgetsTheOldServersModel() {
         var s = custom("http://192.168.1.20:1234/v1")

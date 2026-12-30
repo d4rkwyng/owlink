@@ -1285,12 +1285,18 @@ extension DevChecks {
                 let rtf = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
                 expect(rtf?.string.contains("let answer = 42") == true, "Copy as Rich Text puts RTF on the pasteboard", rtf?.string ?? "-")
                 // scrub-callers-01: the rich-text HTML is RichCopyHTML's allowlist rebuild, so no class, style or
-                // other attribute (code colours go with them); a code block stays a <pre><code>.
+                // other attribute but the code's own colors; a code block stays a <pre><code>.
                 let richHTML = pb.string(forType: .html) ?? ""
-                expect(richHTML.contains("<pre><code>") && richHTML.contains("let answer") && !richHTML.contains("tk-keyword")
+                expect(richHTML.contains("<pre><code>") && richHTML.contains(" answer = ") && !richHTML.contains("tk-keyword")
                        && !richHTML.contains("class=") && !richHTML.contains("style") && !richHTML.contains("data-line")
                        && pb.string(forType: .string)?.contains("let answer") == true,
                        "and a bare-tag HTML and plain text too", String(richHTML.prefix(200)))
+                let word = rtf.map { ($0.string as NSString).range(of: "let answer") } ?? NSRange(location: NSNotFound, length: 0)
+                let ink = word.location == NSNotFound ? nil : (rtf?.attribute(.foregroundColor, at: word.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB)
+                let want = NSColor(hex: EditorPalettes.light.color(for: .keyword)).usingColorSpace(.sRGB)
+                expect(ink.flatMap { i in want.map { abs(i.redComponent - $0.redComponent) + abs(i.greenComponent - $0.greenComponent)
+                    + abs(i.blueComponent - $0.blueComponent) < 0.1 } } == true,
+                       "the copied code has its colors", "\(ink.map(String.init(describing:)) ?? "none"); \(richHTML.prefix(200))")
                 // Export as HTML: a standalone light page; script forbidden by CSP, none in it.
                 let page = EditorWindowController.exportPage(markdown: tab.text, title: tab.exportBaseName)
                 expect(page.contains("<title>report</title>") && page.contains("color-scheme: light") && page.contains("script-src 'none'")

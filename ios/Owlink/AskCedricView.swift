@@ -630,17 +630,28 @@ final class AskCedricModel: ObservableObject {
                 self.finish(error: String(localized: "This model is not enabled for proposed edits."))
                 return
             }
-            guard let ctx = OwlChatRequest.documentContext(snap, scope: scope, engineBudget: engine.contextBudget,
-                                                           history: history, question: q, action: action, tools: tools,
-                                                           server: engine.usesServer, prose: prose,
-                                                           scan: scan?.summary, inline: inlineSelection != nil) else {
+            // Read now: a new check could finish while the document is read.
+            let scanFindings = action == .scriptSafety ? self.lastScan : nil
+            // Each pass reads the whole document, so not on the main thread (fable-08).
+            let inline = inlineSelection != nil, scanSummary = scan?.summary
+            let built = await OwlAskPrep.offMain {
+                OwlChatRequest.documentContext(snap, scope: scope, engineBudget: engine.contextBudget,
+                                               history: history, question: q, action: action, tools: tools,
+                                               server: engine.usesServer, prose: prose, scan: scanSummary, inline: inline)
+            }
+            guard self.requestID == id else { return }
+            guard let ctx = built else {
                 self.finish(error: String(localized: "Too much text for this model: select less and ask again."))
                 return
             }
             var req: OwlChatRequest
             if inlineSelection != nil, let action {
-                guard let request = Self.inlineRequest(question: q, action: action, snapshot: snap, context: ctx,
-                                                       history: history, engine: engine, tools: tools, prose: prose) else {
+                let clipped = await OwlAskPrep.offMain {
+                    Self.inlineRequest(question: q, action: action, snapshot: snap, context: ctx,
+                                       history: history, engine: engine, tools: tools, prose: prose)
+                }
+                guard self.requestID == id else { return }
+                guard let request = clipped else {
                     self.finish(error: String(localized: "There isn’t enough room in this model’s context for the selected text."))
                     return
                 }
@@ -652,12 +663,16 @@ final class AskCedricModel: ObservableObject {
                 req = OwlChatRequest(question: q, action: action, context: ctx, snapshot: snap, history: history,
                                      useTools: tools, prose: prose, scan: scan?.summary,
                                      scanHasHigh: scan?.hasHigh ?? false, scanTruncated: scan?.truncated ?? false)
-                if action == .scriptSafety { req.scanFindings = self.lastScan }
+                req.scanFindings = scanFindings
             }
             req.askGate = self.askGate(startedWith: startedWith)
             if await self.runChunkedReview(req, engine: engine, request: id) { return }
             guard self.requestID == id else { return }
-            if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
+            if OwlChunkedReviewRunner.eligible(req) {
+                let asked = req
+                req = await OwlAskPrep.offMain { OwlChunkedReviewRunner.wholeRequest(asked) }
+                guard self.requestID == id else { return }
+            }
             // About a script: clamped before it shows (ScriptVerdictStream), as on the Mac.
             if let mode = req.safeClaimGuard { self.verdictStream = ScriptVerdictStream(forced: req.forcedVerdict, guard: mode) }
             do {
@@ -715,7 +730,7 @@ final class AskCedricModel: ObservableObject {
         refreshCards()
     }
 
-    static func inlineRequest(question: String, action: OwlQuickAction, snapshot: OwlDocumentSnapshot,
+    nonisolated static func inlineRequest(question: String, action: OwlQuickAction, snapshot: OwlDocumentSnapshot,
                               context: OwlChatContext, history: [OwlChatEntry], engine: any OwlChatEngine,
                               tools: Bool, prose: Bool) -> OwlChatRequest? {
         let budgetRequest = OwlChatRequest(question: question, action: action, context: context, snapshot: snapshot,
@@ -741,7 +756,8 @@ final class AskCedricModel: ObservableObject {
     }
 
     private func runChunkedReview(_ request: OwlChatRequest, engine: any OwlChatEngine, request id: Int) async -> Bool {
-        guard let plan = OwlChunkedReviewRunner.plan(request, engine: engine) else { return false }
+        let planned = await OwlAskPrep.offMain { OwlChunkedReviewRunner.plan(request, engine: engine) }
+        guard let plan = planned else { return false }
         guard requestID == id else { return true }
         guard running, !Task.isCancelled else {
             finish(error: String(localized: "Stopped."))

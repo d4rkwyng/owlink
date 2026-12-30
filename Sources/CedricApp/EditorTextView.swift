@@ -46,6 +46,13 @@ final class EditorTextView: NSTextView {
     /// NSTextView's one-range form calls the other.
     var beforeChange: (([NSValue], [String]?) -> Void)?
     private var toldOfChange = false
+    /// A key is pressed (not held) while the view takes no typing: the tab looks at its file again (ReadOnlyFile.swift).
+    var keyWhileLocked: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if !isEditable, !event.isARepeat { keyWhileLocked?() }
+        super.keyDown(with: event)
+    }
 
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         if !toldOfChange { beforeChange?(affectedRanges, replacementStrings) }
