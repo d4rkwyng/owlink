@@ -23,6 +23,10 @@ import Testing
         #expect(AboutInfo.licence.replacingOccurrences(of: "\u{2060}", with: "") == "BSD-2-Clause license")
         #expect(AboutInfo.copyright == "© 2026 d4rkwyng" && AboutInfo.author == "Made by d4rkwyng")
         #expect(AboutInfo.llamaCredit.contains("llama.cpp") && AboutInfo.llamaCredit.contains("MIT"))
+        for name in ["pyannote", "WeSpeaker", "BUT Speech@FIT", "Core ML", "Fluid Inference", "CC BY 4.0"] {
+            #expect(AboutInfo.speakersCredit.contains(name), "\(name)")
+        }
+        #expect(AboutInfo.speakersLicense.absoluteString == "https://creativecommons.org/licenses/by/4.0/")
         #expect(AboutInfo.resident == "Cedric is Owlink’s resident owl, and a small nod to KQ5.")
         #expect(AboutInfo.repository.absoluteString == "https://github.com/d4rkwyng/owlink")
         #expect(AboutInfo.newIssue.absoluteString == "https://github.com/d4rkwyng/owlink/issues/new")

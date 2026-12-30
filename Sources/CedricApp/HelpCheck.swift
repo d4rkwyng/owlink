@@ -26,7 +26,7 @@ extension DevChecks {
                 let credits = (about[.credits] as? NSAttributedString)?.string ?? ""
                 expect(about[.version] as? String == "" && about[.applicationVersion] as? String == CedricVersion.string
                        && credits.contains("Made by d4rkwyng") && credits.contains("github.com/d4rkwyng/owlink")
-                       && credits.contains("BSD-\u{2060}2-\u{2060}Clause") && credits.contains("llama.cpp")
+                       && credits.contains("BSD-\u{2060}2-\u{2060}Clause") && credits.contains("llama.cpp") && credits.contains("pyannote")
                        && credits.contains("resident owl"), "About: version without build, author, link, licence, credits", credits)
                 expect(NSApp.mainMenu?.items.first?.submenu?.items.first?.action == #selector(AppDelegate.showAbout(_:)), "About Owlink opens Owlink's panel")
                 if let i = help?.submenu?.items.firstIndex(where: { $0.title == "Keyboard Shortcuts" }) {
