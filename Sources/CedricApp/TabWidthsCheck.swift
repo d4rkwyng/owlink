@@ -5,6 +5,7 @@ import CedricCore
 /// keeps the window's frame, the folder sidebar at the left edge at its
 /// width, and every pane inside the window. A table and a calendar with
 /// their previews, a 3D model and a Markdown note, with the folder open.
+/// Then a PDF beside the sidebar keeps its page.
 @MainActor
 extension DevChecks {
     static func tabWidthsCheck(_ app: AppDelegate) {
@@ -74,6 +75,33 @@ extension DevChecks {
             for n in ["note", "table", "model", "calendar", "model", "table"] { steps += [pick(n, row: round == 1), sync { look(n, round == 1 ? "from the sidebar" : "by its tab") }] }
         }
         steps += [pick("model"), snapshot("tabwidths-model.png"), pick("calendar"), snapshot("tabwidths-calendar.png")]
+        // A PDF read beside the sidebar: its page stays through all of it.
+        let manual = hikes.appendingPathComponent("manual.pdf")
+        var pdf: PDFTabController?
+        func onPage3(_ when: String) -> Step {
+            sync {
+                pdf?.window?.contentView?.layoutSubtreeIfNeeded()
+                expect(pdf?.currentPageIndex == 2, "a PDF stays on page 3 \(when)", "\(pdf?.currentPageIndex ?? -1)")
+            }
+        }
+        func beat(_ work: @escaping () -> Void) -> Step {
+            { next in work(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { MainActor.assumeIsolated { next() } } }
+        }
+        steps += [
+            beat {
+                expect(makePDF(manual, pages: 5), "made a PDF")
+                app.openFromFolder(FolderNode(url: manual, entry: FolderEntry(name: "manual.pdf", isDirectory: false)))
+                pdf = app.pdfTab(for: manual)
+                expect(FolderSidebar.shared?.window === pdf?.window && pdf != nil, "the sidebar is beside the PDF")
+            },
+            beat { pdf?.goToPage(2) }, onPage3("when asked for it"),
+            pick("note"), beat { pdf?.window?.makeKeyAndOrderFront(nil) }, onPage3("after another tab"),
+            pick("model"), beat { pdf?.window?.makeKeyAndOrderFront(nil) }, onPage3("after a 3D model"),
+            beat { FolderSidebar.shared?.hide() }, onPage3("when the sidebar hides"),
+            beat { pdf.map { FolderSidebar.shared?.show(in: $0) } }, onPage3("when the sidebar shows"),
+            beat { windows.forEach { $0.1.close() } }, onPage3("when the tab bar goes"),
+            beat { _ = app.open(note) }, beat { pdf?.window?.makeKeyAndOrderFront(nil) }, onPage3("when the tab bar comes back"),
+        ]
         run(steps)
     }
 }
