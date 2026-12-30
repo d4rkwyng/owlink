@@ -19,7 +19,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         MenuBar.log.notice("scene connecting at \(MenuBar.stamp())")
         guard let ws = scene as? UIWindowScene else { return }
-        let browser = DocumentBrowserViewController()
+        let browser = DocumentBrowserViewController(sessionID: session.persistentIdentifier)
         let w = UIWindow(windowScene: ws)
         Self.configure(w)
         // For the UI tests: which window a sheet went up in (a document
@@ -634,7 +634,11 @@ enum TestLaunch {
 }
 
 final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDocumentBrowserViewControllerDelegate {
-    init() {
+    /// The window it was made for.
+    private let sessionID: String?
+
+    init(sessionID: String? = nil) {
+        self.sessionID = sessionID
         super.init(forOpening: TextDocument.browsableTypes)
     }
 
@@ -743,7 +747,8 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
 
     /// `recovered`: unsaved text to put back (Restore at launch chosen).
     /// This window's scene session, the key `OpenDocuments` uses.
-    private var windowID: String { view.window?.windowScene?.session.persistentIdentifier ?? "main" }
+    /// From the start: as the app launches the view may not be in its window yet (iOS 26.0).
+    private var windowID: String { sessionID ?? view.window?.windowScene?.session.persistentIdentifier ?? "main" }
 
     /// Already open in another window (iPad): bring that one forward rather
     /// than open a second copy that would overwrite the first's saves.
