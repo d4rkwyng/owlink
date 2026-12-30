@@ -237,6 +237,9 @@ enum OwlA11yCheck {
                         let w = walk(back: back)
                         let missed = wanted.filter { b in !w.reached.contains { $0 === b } }
                         check(missed.isEmpty, "\(back ? "Shift-Tab" : "Tab") reaches every card button\(when) (missed: \(missed.map(\.title)))")
+                        // On the window itself nothing shows the focus and Space does nothing (astra-876).
+                        check(!w.reached.contains { $0 === p }, "\(back ? "Shift-Tab" : "Tab") never stops on the panel itself\(when)")
+                        check(w.reached.contains { $0 === chat.input.currentEditor() || $0 === chat.input }, "\(back ? "Shift-Tab" : "Tab") comes back to the question\(when)")
                         print("owlcheck: walk\(when), \(back ? "back" : "forward"): \(w.seen)"); fflush(stdout)
                     }
                 }
