@@ -529,7 +529,7 @@ enum MenuBar {
         }
 
         // Help, as the Mac's: Owlink Help (⌘?), Keyboard Shortcuts | Owlink
-        // on GitHub, Report an Issue…. AppDelegate opens the links (last in
+        // on GitHub, Report an Issue…, Privacy Policy. AppDelegate opens the links (last in
         // every chain: they work with no document open too); Keyboard
         // Shortcuts is answered in the window the command came from (see
         // HelpCommands). Each link command names its page by
@@ -546,7 +546,7 @@ enum MenuBar {
         let shortcuts = UICommand(title: HelpMenu.shortcutsTitle, action: #selector(HelpCommands.showKeyboardShortcuts(_:)))
         let help: [UIMenuElement] = [
             UIMenu(options: .displayInline, children: [manual, shortcuts]),
-            UIMenu(options: .displayInline, children: [link(.repository), link(.newIssue)]),
+            UIMenu(options: .displayInline, children: [link(.repository), link(.newIssue), link(.privacy)]),
         ]
         if hasHelp {
             out.append(Insertion(menu: UIMenu(options: .displayInline, children: help), place: .startOf(.help)))

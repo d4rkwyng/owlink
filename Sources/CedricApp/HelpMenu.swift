@@ -54,8 +54,8 @@ enum MenuShortcuts {
 
 /// Help › Owlink Help (the manual, docs/MANUAL.md on GitHub, at this
 /// version's release tag), Keyboard Shortcuts (a window listing every menu
-/// shortcut), Owlink on GitHub and Report an Issue…. NSApp.helpMenu is
-/// set, so macOS adds its menu search field to Help.
+/// shortcut), Owlink on GitHub, Report an Issue… and Privacy Policy.
+/// NSApp.helpMenu is set, so macOS adds its menu search field to Help.
 extension AppDelegate {
     static var helpURL: URL { AboutInfo.help }
 
@@ -69,6 +69,10 @@ extension AppDelegate {
 
     @objc func reportIssue(_ sender: Any?) {
         NSWorkspace.shared.open(AboutInfo.newIssue)
+    }
+
+    @objc func showPrivacyPolicy(_ sender: Any?) {
+        NSWorkspace.shared.open(AboutInfo.privacyPolicy)
     }
 
     @objc func showAbout(_ sender: Any?) {
@@ -154,7 +158,7 @@ enum AboutPanel {
             llama.addAttribute(.link, value: AboutInfo.llamaCpp, range: NSRange(r, in: AboutInfo.llamaCredit))
         }
         s.append(llama)
-        s.append(NSAttributedString(string: AboutInfo.modelsCredit + "\n" + AboutInfo.tribute, attributes: small))
+        s.append(NSAttributedString(string: AboutInfo.modelsCredit + "\n" + AboutInfo.resident, attributes: small))
         return s
     }
 }
