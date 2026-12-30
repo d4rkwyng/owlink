@@ -1034,8 +1034,8 @@ final class OwlinkUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "settings.model.needsMore.")).firstMatch
         if !greyed.exists {
             // The Engine picker: choose the built-in model, which shows its list.
-            let engine = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", "settings.engine", "Engine")).firstMatch
+            // By its identifier: iOS 26.0 also lists the picker's title as a text of its own, which can't be tapped.
+            let engine = app.descendants(matching: .any)["settings.engine"].firstMatch
             for _ in 0..<12 where !(engine.exists && engine.isHittable) { app.swipeUp() }
             XCTAssertTrue(engine.exists, "no Engine picker in Settings: \(app.debugDescription.prefix(3000))")
             engine.tap()
