@@ -26,6 +26,13 @@ Merged since the last release; ships in the next update.
 - **Unsaved text (Mac):** A draft damaged on disk is kept as it is, and Owlink says where. A crash just after Save As no longer puts an older draft on the new file.
 - **Folding:** Backspace just after a folded block opens it, and deletes nothing you can't see.
 - **Property lists (Mac):** Saving a binary property list while you are composing text shows what the file now holds.
+- **Email:** A message whose text has a file name shows its text, and an attached email opens in place when it was sent encoded.
+- **Calendar:** An event over several days that ends at midnight shows the right end day, and a repeating event stops at the time its rule says.
+- **Check Script for Risks:** A command after a comment line that ends in a backslash is checked.
+- **Zip:** An archive whose comment holds another archive's data lists the right files.
+- **Ask Cedric:** An edit card shows an added blank line, and a letter stored in another form. Apply works while you are composing text (Mac).
+- **Check with Cedric:** Asking again before the first check ends no longer loses the second one's hints in Quiet.
+- **Workbooks (iPhone, iPad):** A workbook that changes while it opens never shows its old cells as the new version.
 - **Delete Lines Matching (Mac):** It stops if an accented letter changed form while it was looking.
 
 ## [0.8.0] - 2026-12-30

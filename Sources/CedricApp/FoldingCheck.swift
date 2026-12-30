@@ -395,7 +395,7 @@ extension DevChecks {
             snapshot("folding-light.png"),
             sync {
                 // A delete key beside a closed fold opens it and takes nothing (hunt30-15).
-                func beside(_ name: String, _ selector: Selector, _ offset: Int) {
+                @MainActor func beside(_ name: String, _ selector: Selector, _ offset: Int) {
                     tab.unfoldAll()
                     clickFold(3)
                     caretAt(offset)

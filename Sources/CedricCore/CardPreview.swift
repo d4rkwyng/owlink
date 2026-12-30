@@ -329,8 +329,10 @@ struct CalendarPage {
         let sameDay = o.lastDay == o.day
         if days.count == 1, !sameDay {
             // Over a new year, both ends say their year.
-            let f = CivilDay.date(o.day).year == CivilDay.date(o.lastDay).year ? dayFull : dayYear
-            let a = string(f, day: o.day), b = string(f, day: o.lastDay)
+            // An end at midnight is on the day it begins, not the last one covered (hunt30-18).
+            let endDay = o.allDay ? o.lastDay : Int((Double(o.end) / 86_400).rounded(.down))
+            let f = CivilDay.date(o.day).year == CivilDay.date(endDay).year ? dayFull : dayYear
+            let a = string(f, day: o.day), b = string(f, day: endDay)
             if o.allDay { return "\(a) – \(b)" }
             return "\(a), \(string(time, wall: o.start)) – \(b), \(string(time, wall: o.end))"
         }

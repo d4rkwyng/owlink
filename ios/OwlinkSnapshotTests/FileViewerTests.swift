@@ -521,6 +521,22 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(viewer.sharesForTests, 2, "the version on screen is sent")
     }
 
+    /// hunt30-27: the file changed while its first sheet was being read, and the old cells came up as the new version.
+    func testAnOlderReadNeverShowsUnderTheNewVersion() async throws {
+        let viewer = show(try xlsx())
+        // The first read is done and waits for the main thread, which this test holds; the next one can't start yet.
+        FileViewerController.sheetQueue.sync {}
+        FileViewerController.sheetQueue.suspend()
+        viewer.showChangedWorkbook()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(viewer.grid?.data.rows ?? [], [], "the old version's cells")
+        XCTAssertNil(viewer.workbook, "the old version's sheets")
+        FileViewerController.sheetQueue.resume()
+        for _ in 0..<100 where viewer.grid?.data.rows.isEmpty ?? true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.grid?.data.rows, [["Name", "Price"], ["Owl", "3.5"]])
+        XCTAssertNotNil(viewer.workbook)
+    }
+
     func testViewingNeverChangesTheOriginals() async throws {
         for url in [try xlsx(), try docx(), try pdf(), try png()] {
             let before = try stamp(url)

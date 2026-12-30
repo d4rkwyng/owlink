@@ -38,6 +38,27 @@ import CedricCore
         #expect(ended == [doc])
     }
 
+    /// hunt30-26: the first check's end took the mark of the second, whose hints Quiet then dropped.
+    @MainActor @Test func aSecondAskedCheckStaysAskedWhenTheFirstEnds() async {
+        let provider = FakeProvider(hang: true)
+        let bridge = LocalAIOwlBridge(registry: OwlProviderRegistry(), automaticSend: AutomaticSend(),
+                                      engine: { _ in AppleIntelligenceEngine(status: .available) }, makeProvider: { _ in provider })
+        await bridge.apply(LocalAISettings(enabled: true, backend: .apple, automaticChecks: false))
+        let doc = UUID()
+        #expect(bridge.checkNow(context(gen: 1, doc: doc)))
+        #expect(await eventually { provider.calls == [1] })
+        #expect(bridge.checkNow(context(gen: 2, doc: doc)))
+        // The same text again starts nothing, and must not leave a mark behind.
+        #expect(bridge.checkNow(context(gen: 2, doc: doc)))
+        #expect(await eventually { provider.calls == [1, 2] && provider.cancellations == 1 })
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        #expect(bridge.isAsked(doc))
+        // An edit ends it: nothing is asked any more.
+        bridge.contextChanged(context(gen: 3, doc: doc))
+        for _ in 0..<200 where bridge.isAsked(doc) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(!bridge.isAsked(doc))
+    }
+
     @Test func everyEndingWithoutAHintIsExplained() {
         #expect(LocalAIOwlBridge.askedCheckNote(.delivered(count: 0)) == "Cedric found nothing to point out.")
         #expect(LocalAIOwlBridge.askedCheckNote(.timedOut)?.contains("took too long") == true)

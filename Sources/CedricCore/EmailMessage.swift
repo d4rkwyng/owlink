@@ -226,14 +226,27 @@ struct EmailReader {
                 return
             }
         }
-        if p.type == "message/rfc822" || p.type == "message/global", p.transfer != "base64", p.transfer != "quoted-printable" {
-            m.nested.append(message(p.body, depth: p.depth + 1))
+        if p.type == "message/rfc822" || p.type == "message/global" {
+            guard p.transfer == "base64" || p.transfer == "quoted-printable" else {
+                m.nested.append(message(p.body, depth: p.depth + 1))
+                return
+            }
+            // Encoded, which the standard doesn't allow but some programs do (hunt30-21). Under the same limits.
+            let decoded = content(p, truncated: &m.truncated)
+            var inner = EmailReader(bytes: decoded, fileEncoding: .utf8)
+            inner.parts = parts
+            inner.pictureRoom = pictureRoom
+            let nested = inner.message(0..<decoded.count, depth: p.depth + 1)
+            parts = inner.parts
+            pictureRoom = inner.pictureRoom
+            if nested.headers.isEmpty { attach(p, into: &m) } else { m.nested.append(nested) }
             return
         }
         // Encrypted, or signed so that the text is inside the signature.
         if p.type == "application/pkcs7-mime" || p.type == "application/x-pkcs7-mime" { m.encrypted = true }
         let shown = p.type == "text/plain" || p.type == "text/html" || p.type.hasPrefix("multipart/")
-        guard shown, p.disposition != "attachment", p.filename.isEmpty || p.disposition == "inline" else { attach(p, into: &m); return }
+        // A name alone doesn't make a text an attachment: some programs name the message's own text (hunt30-17).
+        guard shown, p.disposition != "attachment", p.filename.isEmpty || p.disposition == "inline" || p.disposition.isEmpty else { attach(p, into: &m); return }
         let html = p.type == "text/html"
         let text = decodedText(p, html: html, into: &m)
         if html { m.blocks.append(.init(html: [text])) }

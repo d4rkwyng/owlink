@@ -1667,7 +1667,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return false
         }
         let p = c.proposal
-        guard tab.applyFixes([(range, p.insertion)], actionName: Self.editActionName) else { return false }
+        // Text an input method hasn't confirmed would refuse the edit: it is confirmed as it stands (hunt30-25).
+        if tab.textView.hasMarkedText() {
+            tab.textView.unmarkText()
+            tab.textView.inputContext?.discardMarkedText()
+        }
+        guard tab.applyFixes([(range, p.insertion)], actionName: Self.editActionName) else { NSSound.beep(); return false }
         let r = NSRange(location: range.location, length: (p.insertion as NSString).length)
         latestChange = .document
         tab.textView.setSelectedRange(r)

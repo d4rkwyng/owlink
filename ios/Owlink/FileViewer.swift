@@ -81,12 +81,17 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     private(set) var presentedQuickLook: QLPreviewController?
     private(set) var grid: CSVPreviewController?
     /// The workbook in the grid, once it is open, and which sheet is shown.
-    private var workbook: XLSXWorkbook?
+    private(set) var workbook: XLSXWorkbook?
     /// The file as it was when its sheets were read.
     private var workbookStamp: DiskStamp?
     private(set) var sheetIndex = 0
     private var sheetRead: DispatchWorkItem?
-    private static let sheetQueue = DispatchQueue(label: "owlink.sheet-read", qos: .userInitiated)
+    /// Counts the reads: what an earlier one brings back is dropped, or the old workbook's cells came up under the new
+    /// one (hunt30-27).
+    private var sheetReads = 0
+    /// The first read of the workbook shown: one before it read an older version.
+    private var workbookReadsFrom = 0
+    static let sheetQueue = DispatchQueue(label: "owlink.sheet-read", qos: .userInitiated)
     /// The sheets' tabs, for a workbook with more than one.
     private(set) var sheetTabs: SheetTabBar?
     private var gridBottom: NSLayoutConstraint?
@@ -344,7 +349,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         }
     }
 
-    private func showChangedWorkbook() {
+    func showChangedWorkbook() {
+        workbookReadsFrom = sheetReads + 1
         workbook = nil
         workbookStamp = nil
         sheetTabs?.removeFromSuperview()
@@ -556,6 +562,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
     /// for a sheet no longer selected is skipped, or its result dropped.
     private func readSheet() {
         sheetRead?.cancel()
+        sheetReads += 1
+        let read = sheetReads
         banner.text = String(localized: "Reading the sheet…")
         let url = url, index = sheetIndex, open = workbook
         let item = DispatchWorkItem { [weak self] in
@@ -565,14 +573,15 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
                 // The tabs don't wait for the first sheet, which may be slow or too large.
                 if open == nil {
                     DispatchQueue.main.async {
-                        self?.workbookStamp = stamp
-                        self?.showTabs(workbook)
+                        guard let self, self.workbook == nil, self.workbookReadsFrom <= read else { return }
+                        self.workbookStamp = stamp
+                        self.showTabs(workbook)
                     }
                 }
                 return try workbook.csv(workbook.sheets[index])
             }
             DispatchQueue.main.async {
-                guard let self, self.sheetIndex == index else { return }
+                guard let self, self.sheetReads == read else { return }
                 self.finishSheet(result)
             }
         }

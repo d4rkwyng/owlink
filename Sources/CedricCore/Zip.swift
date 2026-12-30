@@ -100,8 +100,17 @@ public struct ZipArchive: Sendable {
         // The end-of-central-directory record: in the last 64 KB + 22 bytes.
         let tailStart = max(0, n - 22 - 65_535)
         let tail = try source.read(at: tailStart, count: n - tailStart)
-        var i = tail.count - 22
-        while i >= 0, !(tail[i] == 0x50 && tail.u32(i) == 0x0605_4B50) { i -= 1 }
+        // The one whose comment ends with the file: a comment can hold another
+        // archive's record. With none, bytes were added after the zip: the last one (hunt30-22).
+        var i = tail.count - 22, last = -1
+        while i >= 0 {
+            if tail[i] == 0x50, tail.u32(i) == 0x0605_4B50 {
+                if i + 22 + tail.u16(i + 20) == tail.count { break }
+                last = max(last, i)
+            }
+            i -= 1
+        }
+        if i < 0 { i = last }
         guard i >= 0 else { throw ZipError.notAZip }
         let end = tailStart + i
         var count = tail.u16(i + 10), size = tail.u32(i + 12), offset = tail.u32(i + 16)

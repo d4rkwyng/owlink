@@ -488,7 +488,10 @@ extension ICalendar {
             if let rule = e.rule, e.replaces == nil {
                 let untilDay: Int? = rule.until.map { u in
                     // UNTIL is a moment (UTC): the last day on the event's own clock.
-                    guard case .zone = u.zone, case .zone(let tz) = start.zone else { return u.day }
+                    guard case .zone = u.zone, case .zone(let tz) = start.zone else {
+                        // Without a zone it is on the event's own clock already (hunt30-20).
+                        return u.zone == .floating && !start.isAllDay && u.seconds < start.seconds ? u.day - 1 : u.day
+                    }
                     let w = u.wall(in: tz)
                     let d = Int((Double(w) / 86_400).rounded(.down))
                     return w - d * 86_400 < start.seconds ? d - 1 : d

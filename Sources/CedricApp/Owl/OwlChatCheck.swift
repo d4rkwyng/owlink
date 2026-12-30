@@ -576,10 +576,26 @@ enum OwlChatCheck {
                 OwlCheck.snapshot(chat.panel, "\(out)/chat-5-readonly.png") {
                     tab.textView.isEditable = true
                     chat.discardProposal(nil)
+                    whileComposing(tab, chat)
                     applyAnyway(tab, chat, out: out) { longText(tab, chat) { stale(tab, chat, out: out) } }
                 }
             }
         }
+    }
+
+    /// Apply while an input method is composing in the document (hunt30-25).
+    static func whileComposing(_ tab: EditorWindowController, _ chat: OwlChatPanel) {
+        let before = tab.text, tv = tab.textView
+        tv.setSelectedRange(NSRange(location: (before as NSString).length, length: 0))
+        tv.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard tv.hasMarkedText(), let p = try? OwlEditProposal.anchored(find: "return t", replace: "return u", in: chat.snapshot()).get() else {
+            check(false, "a composition and a card"); return
+        }
+        chat.showProposals([p])
+        check(chat.applyProposal(nil) && tab.text == before.replacingOccurrences(of: "return t", with: "return u") + "か",
+              "Apply works while text is being composed, and keeps that text: \(tab.text.suffix(40).debugDescription)")
+        chat.discardProposal(nil)
+        tab.setText(before)
     }
 
     /// An edit Owlink's check refuses (cedric-use-09): Apply is off, Apply Anyway… asks once, Cancel changes nothing,
