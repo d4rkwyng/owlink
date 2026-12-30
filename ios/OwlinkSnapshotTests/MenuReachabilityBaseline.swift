@@ -34,7 +34,7 @@ extension MenuReachabilityTests {
     /// #117), by touch in More › Help ›, with a keyboard in the menu bar's
     /// Help. And Check for Private Info….
     static let addedSinceBaseline: (expanded: [String], collapsed: [String], keys: [String]) = (
-        expanded: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
-        collapsed: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"],
-        keys: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"])
+        expanded: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…", "Privacy Policy"],
+        collapsed: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…", "Privacy Policy"],
+        keys: ["Check for Private Info…", "Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…", "Privacy Policy"])
 }
