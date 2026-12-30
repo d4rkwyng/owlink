@@ -973,7 +973,7 @@ enum TreeWrite {
     /// since the earlier checks throws `ReadOnly` and is left alone
     /// (release review 0.2.1 M2).
     static func replace(_ data: Data, name: String, in dirfd: Int32, mode: mode_t, expecting: DiskStamp? = nil,
-                        beforeRename: (() throws -> Void)? = nil) throws {
+                        beforeRename: (() throws -> Void)? = nil, afterLastLook: (() -> Void)? = nil) throws {
         // One name, by the bytes openat and renameat get: a NUL would cut it
         // short and a slash before a combining mark would make it a path
         // (Astra batch 6 must-fix 1).
@@ -1036,10 +1036,17 @@ enum TreeWrite {
             throw ChangedBeforeRename()
         }
         close(fd)
-        guard ok, renameat(dirfd, tmp, dirfd, name) == 0 else {
+        guard ok, latest.st_ino != 0 else {
             unlinkat(dirfd, tmp, 0)
             throw CocoaError(.fileWriteUnknown)
         }
+        afterLastLook?()
+        var tempIsTheirs = false
+        let placed = Result { try DocumentWrite.putInPlace(tmp, over: name, in: dirfd, checked: latest, url: URL(fileURLWithPath: name), tempIsTheirs: &tempIsTheirs) }
+        if case .success(true) = placed { return }
+        if !tempIsTheirs { unlinkat(dirfd, tmp, 0) }
+        if case .success(false) = placed { throw ChangedBeforeRename() }
+        throw CocoaError(.fileWriteUnknown)
     }
 }
 

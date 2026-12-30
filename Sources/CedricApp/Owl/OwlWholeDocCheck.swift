@@ -13,7 +13,7 @@ enum OwlWholeDocCheck {
     static func check(_ ok: Bool, _ what: String) { OwlCheck.check(ok, what) }
 
     static func run(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let total = (tab.text as NSString).components(separatedBy: "\n").filter { !$0.isEmpty }.count
         OwlCheck.key(window, "/", code: 44, [.command, .option])
         OwlCheck.after(0.3) {
@@ -57,7 +57,7 @@ enum OwlWholeDocCheck {
     /// CEDRIC_OWL_CHECK_CHAT=wholedoc-cap (fable-08b): Summarize on a file over the pass limit asks first, in a sheet on
     /// the panel, after the large-file question. Escape sends nothing; Continue reads the first parts, and the answer says which lines were left out.
     static func runCap(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         OwlCheck.key(window, "/", code: 44, [.command, .option])
         OwlCheck.after(0.3) {
             guard let chat = tab.owlChat, chat.isShown else { check(false, "⌥⌘/ opens Ask Cedric"); OwlCheck.finish(out); return }

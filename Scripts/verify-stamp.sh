@@ -28,6 +28,9 @@ fi
 stamp_dir="$(git rev-parse --git-common-dir)/verify-stamps"
 mkdir -p "$stamp_dir"
 stamp="$stamp_dir/$sha"
+# Whole or not at all: pre-push reads only the first lines, so a write cut short would pass (astra-444).
+part="$(mktemp "$stamp_dir/.part.XXXXXX")" || { echo "verify-stamp.sh: no stamp written (mktemp in $stamp_dir failed)" >&2; exit 1; }
+trap 'rm -f "$part"' EXIT
 {
     echo "sha=$sha"
     echo "clean=1"
@@ -36,5 +39,5 @@ stamp="$stamp_dir/$sha"
     echo "host=$(hostname)"
     echo "worktree=$(pwd)"
     for line in "$@"; do echo "$line"; done
-} > "$stamp"
+} > "$part" && chmod 644 "$part" && mv -f "$part" "$stamp" || { echo "verify-stamp.sh: no stamp written (writing to $stamp_dir failed)" >&2; exit 1; }
 echo "verify.sh: stamped $sha -> $stamp"

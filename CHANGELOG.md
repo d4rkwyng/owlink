@@ -8,6 +8,9 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Fixed
+- **Saving while another program writes (Mac):** If another program writes a file at the very moment Owlink saves it, that text is no longer lost. The save stops, and Owlink says the file changed. Replace in Files does the same.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

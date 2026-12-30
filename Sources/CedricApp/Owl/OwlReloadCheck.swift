@@ -48,7 +48,7 @@ enum OwlReloadCheck {
     }
 
     static func cardThenReload(_ tab: EditorWindowController, _ chat: OwlChatPanel, out: String) {
-        guard let url = tab.doc.fileURL, let window = tab.window else { OwlCheck.finish(out); return }
+        guard let url = tab.doc.fileURL, let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let original = tab.text
         askAboutLine2(tab, chat)
         OwlChatCheck.waitDone(chat) { _ in

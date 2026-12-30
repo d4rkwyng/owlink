@@ -380,7 +380,7 @@ final class EditorDocument {
                                                   confirmedReplace: confirmedReplace, editingAllowed: binaryEditingAllowed,
                                                   tabIsBinaryPlist: asPlist)
         } catch {
-            FileHandle.standardError.write(Data("save: refused to write the text of a binary file over \(url.lastPathComponent)\n".utf8))
+            FileHandle.standardError.write(Data("save: refused to write a tab's text over a binary file\n".utf8))
             throw error
         }
         try PlistFile.guardSave(to: url, tabIsBinaryPlist: asPlist)

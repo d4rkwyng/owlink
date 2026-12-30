@@ -57,13 +57,13 @@ enum OwlRulesCheck {
     }
 
     static func run(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         check(tab.text == "Todo\n", "opened the to-do file (\(tab.text.debugDescription))")
         typeAtEnd(tab, "- milk\n- eggs\n- call Mum\n")
         let typed = "Todo\n- milk\n- eggs\n- call Mum\n"
         check(tab.text == typed, "typed three items")
         waitFor(RulesHintProvider.todoListID, in: tab) { bubble in
-            guard let bubble, let fix = button(bubble, String(localized: "Fix it")) else { OwlCheck.finish(out); return }
+            guard let bubble, let fix = button(bubble, String(localized: "Fix it")) else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             OwlCheck.snapshot(window, "\(out)/rules-1-todo.png") {
                 click(fix)
                 check(tab.text == "Todo\n- [ ] milk\n- [ ] eggs\n- [ ] call Mum\n", "Fix it made Markdown checkboxes")
@@ -84,7 +84,7 @@ enum OwlRulesCheck {
         guard let window = tab.window else { return }
         typeAtEnd(tab, "Fix the the bug\n")
         waitFor(RulesHintProvider.duplicateWordID, in: tab) { bubble in
-            guard let bubble, let show = button(bubble, String(localized: "Show Me")) else { OwlCheck.finish(out); return }
+            guard let bubble, let show = button(bubble, String(localized: "Show Me")) else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             check(bubble.buttons.map(\.title) == ["Fix it", "Show Me", "Not now", "Don’t show again"].map { String(localized: String.LocalizationValue($0)) },
                   "Fix it, Show Me, Not now, Don’t show again (\(bubble.buttons.map(\.title)))")
             OwlCheck.snapshot(window, "\(out)/rules-2-twice.png") {
@@ -148,7 +148,7 @@ enum OwlRulesCheck {
         guard let window = tab.window else { return }
         typeAtEnd(tab, "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n")
         waitFor(RulesHintProvider.conflictID, in: tab) { bubble in
-            guard let bubble, let show = button(bubble, String(localized: "Show Me")) else { OwlCheck.finish(out); return }
+            guard let bubble, let show = button(bubble, String(localized: "Show Me")) else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             check(button(bubble, String(localized: "Fix it")) == nil, "a warning offers Show Me, no fix")
             // A small window, with just enough room: the bubble stays off the line it is about.
             let size = window.frame.size
@@ -187,7 +187,7 @@ enum OwlRulesCheck {
     static let markdownFixed = "# Notes\n\nSee [the guide](docs/guide.md#setup) first.\n"
 
     static func runMarkdown(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         check(tab.text == markdownBroken, "opened the Markdown file (\(tab.text.debugDescription))")
         check(tab.doc.language == .markdown, "as Markdown (\(tab.doc.language))")
         // The first query only starts the file checks and the folder's
@@ -203,7 +203,7 @@ enum OwlRulesCheck {
         OwlCheck.after(1.5) { nudge() }
         waitFor("rules.md.broken-link", in: tab, timeout: 30) { bubble in
             offered = true
-            guard let bubble else { OwlCheck.finish(out); return }
+            guard let bubble else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             let title = tab.owl?.presentedHint?.hint.title ?? ""
             check(title == "No file “gide.md”. Link to “docs/guide.md”?", "the hint names the nearest file (\(title))")
             guard let fix = button(bubble, String(localized: "Fix it")) else {
@@ -232,7 +232,7 @@ enum OwlRulesCheck {
     static let styleText = "# Notes\n\nThe past history is long.\n\n```\nlet very = 1\n```\n"
 
     static func runStyle(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let saved = Settings.shared.styleCheckExceptions
         Settings.shared.styleCheckExceptions = []
         func done() { Settings.shared.styleCheckExceptions = saved; OwlCheck.finish(out) }
@@ -271,7 +271,7 @@ enum OwlRulesCheck {
     // MARK: AI only when asked
 
     static func runAI(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let hub = OwlHub.shared
         hub.appActiveChanged()
         AICheck.wait("the AI provider", timeout: 10, { hub.ai.isActive }) { ok in

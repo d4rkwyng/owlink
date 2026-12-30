@@ -20,7 +20,7 @@ enum PanelTabsCheck {
     }
 
     static func run(_ tab: EditorWindowController, out: String) {
-        guard let docWindow = tab.window, let app = NSApp.delegate as? AppDelegate else { OwlCheck.finish(out); return }
+        guard let docWindow = tab.window, let app = NSApp.delegate as? AppDelegate else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let dir = URL(fileURLWithPath: out).appendingPathComponent("panel-tabs-files")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let txt = dir.appendingPathComponent("notes.txt")

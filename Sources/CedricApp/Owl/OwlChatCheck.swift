@@ -47,7 +47,7 @@ enum OwlChatCheck {
     /// Ask Cedric and Check Grammar with Cedric are disabled, ⌥⌘/ opens
     /// nothing, and the owl offers Set Up Ask Cedric… first.
     static func runDefaultOff(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let app = NSApp.delegate as? AppDelegate else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let app = NSApp.delegate as? AppDelegate else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         check(DevEnvironment.values["CEDRIC_OWL_CHAT"] == nil, "no CEDRIC_OWL_CHAT override")
         check(UserDefaults.standard.object(forKey: "owlChat") == nil, "fresh defaults: owlChat was never set")
         check(!AskCedricEngine.isAvailable, "no engine ready (CEDRIC_ASK_ENGINE=0)")
@@ -62,13 +62,13 @@ enum OwlChatCheck {
         OwlCheck.key(window, "/", code: 44, [.command, .option])
         after(0.4) {
             check(tab.owlChat == nil, "⌥⌘/ opens no chat panel")
-            guard let owl = tab.owl else { OwlCheck.finish(out); return }
+            guard let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             OwlCheck.click(owl.owl)
             after(0.3) {
                 check(owl.popoverButton(String(localized: "Set Up Ask Cedric…")) != nil, "the owl offers Set Up Ask Cedric…")
                 check(owl.popoverButtonsFit, "every button in the owl's popover fits inside it")
                 check(owl.popoverButton(String(localized: "Ask about this file…")) == nil, "and no Ask about this file…")
-                guard let pw = owl.popoverButton(String(localized: "Set Up Ask Cedric…"))?.window else { owl.closePopover(); OwlCheck.finish(out); return }
+                guard let pw = owl.popoverButton(String(localized: "Set Up Ask Cedric…"))?.window else { check(false, "the owl offers Set Up Ask Cedric…"); owl.closePopover(); OwlCheck.finish(out); return }
                 OwlCheck.snapshot(pw, "\(out)/owl-menu-setup.png") {
                     owl.closePopover()
                     OwlCheck.finish(out)
@@ -93,7 +93,7 @@ enum OwlChatCheck {
     /// first item is Ask about this file…, which opens the panel; and the
     /// one-time hint (CEDRIC_ASK_HINT=1) shows once and is remembered.
     static func runDefaultOn(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         check(UserDefaults.standard.object(forKey: "owlChat") == nil, "fresh defaults: owlChat was never set")
         check(AskCedricEngine.isAvailable, "an engine is ready (the fake)")
         check(Settings.shared.owlChat, "Ask Cedric is on by default when an engine is ready")
@@ -180,7 +180,7 @@ enum OwlChatCheck {
     /// (fake) model's review with a verdict. CEDRIC_OWL_CHAT=0 too: the
     /// scan alone, with a note that no AI was asked.
     static func runScript(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let aiOn = Settings.shared.owlChat
         OwlCheck.click(owl.owl)
         after(0.3) {
@@ -724,7 +724,7 @@ enum OwlChatCheck {
 
     /// Hide Cedric: the panel opens at the default place and the chat works.
     static func hideOwl(_ tab: EditorWindowController, out: String) {
-        guard let w = tab.window else { OwlCheck.finish(out); return }
+        guard let w = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         setOwlShown(false)
         check(tab.owl == nil, "Hide Cedric: no owl")
         reopen(tab) { chat in
@@ -837,7 +837,7 @@ enum OwlChatCheck {
 
     /// The owl's animations, then the same under Reduce Motion.
     static func animations(_ tab: EditorWindowController, out: String) {
-        guard let owl = tab.owl, let window = tab.window else { OwlCheck.finish(out); return }
+        guard let owl = tab.owl, let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let v = owl.owl
         OwlView.reduceMotion = false
         owl.reduceMotionChanged()
