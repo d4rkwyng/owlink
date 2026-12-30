@@ -397,6 +397,7 @@ func buildMainMenu() -> NSMenu {
         .separator(),
         item(String(localized: "Owlink on GitHub"), #selector(AppDelegate.showGitHub(_:))),
         item(String(localized: "Report an Issue…"), #selector(AppDelegate.reportIssue(_:))),
+        item(String(localized: "Privacy Policy"), #selector(AppDelegate.showPrivacyPolicy(_:))),
     ])
     main.addItem(help)
     NSApp.helpMenu = help.submenu

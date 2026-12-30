@@ -6,6 +6,10 @@ import Foundation
 public enum AboutInfo {
     public static let repository = URL(string: "https://github.com/d4rkwyng/owlink")!
     public static let newIssue = URL(string: "https://github.com/d4rkwyng/owlink/issues/new")!
+    /// Help › Privacy Policy, on the Mac, iPad and iPhone. App Review
+    /// guideline 5.1.1(i) wants the policy reachable inside the app, not
+    /// only in the App Store listing.
+    public static let privacyPolicy = URL(string: "https://owlink.app/privacy")!
     public static let llamaCpp = URL(string: "https://github.com/ggml-org/llama.cpp")!
 
     /// Help › Owlink Help: the manual of this version, so it describes the
@@ -29,8 +33,8 @@ public enum AboutInfo {
     public static let licence = keepTogether(String(localized: "BSD-2-Clause license"))
     public static let llamaCredit = String(localized: "Built-in AI runs on llama.cpp (MIT license).")
     public static let modelsCredit = String(localized: "AI models are downloaded on request, each under its own license.")
-    /// Cedric the owl, honestly and briefly: a fan's nod, nothing official.
-    public static let tribute = String(localized: "Cedric the owl is a fan’s tribute. Owlink is not affiliated with or endorsed by Sierra or its successors.")
+    /// Who Cedric is, briefly.
+    public static let resident = String(localized: "Cedric is Owlink’s resident owl, and a small nod to KQ5.")
     /// In the owner's name, as Tankard's; LICENSE keeps "Cedric contributors".
     public static let copyright = "© 2026 d4rkwyng"
 

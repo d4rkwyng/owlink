@@ -20,12 +20,14 @@ extension DevChecks {
                        && AppDelegate.helpURL.absoluteString.hasSuffix("/blob/v\(CedricVersion.string)/docs/MANUAL.md"),
                        "Help opens the manual at this release's tag", AppDelegate.helpURL.absoluteString)
                 expect(titles.contains("Owlink on GitHub") && titles.contains("Report an Issue…"), "with Owlink on GitHub and Report an Issue…")
+                let privacy = help?.submenu?.items.first { $0.title == "Privacy Policy" }
+                expect(privacy?.action == #selector(AppDelegate.showPrivacyPolicy(_:)), "and Privacy Policy", "\(titles)")
                 let about = AboutPanel.options(AboutInfo.panelVersions(bundle: Bundle.main.infoDictionary))
                 let credits = (about[.credits] as? NSAttributedString)?.string ?? ""
                 expect(about[.version] as? String == "" && about[.applicationVersion] as? String == CedricVersion.string
                        && credits.contains("Made by d4rkwyng") && credits.contains("github.com/d4rkwyng/owlink")
                        && credits.contains("BSD-\u{2060}2-\u{2060}Clause") && credits.contains("llama.cpp")
-                       && credits.contains("Sierra"), "About: version without build, author, link, licence, credits", credits)
+                       && credits.contains("resident owl"), "About: version without build, author, link, licence, credits", credits)
                 expect(NSApp.mainMenu?.items.first?.submenu?.items.first?.action == #selector(AppDelegate.showAbout(_:)), "About Owlink opens Owlink's panel")
                 if let i = help?.submenu?.items.firstIndex(where: { $0.title == "Keyboard Shortcuts" }) {
                     help?.submenu?.performActionForItem(at: i)

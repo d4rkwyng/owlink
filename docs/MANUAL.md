@@ -1943,7 +1943,9 @@ the offline scan was complete, it does not claim the review was partial.
 **Owlink Help** (⌘?, this manual, as of the version you have: a
 release opens the manual at its own tag on GitHub), **Keyboard
 Shortcuts** (every menu shortcut in one window), **Owlink on GitHub**,
-**Report an Issue…** and the system's menu search. Owlink › About
+**Report an Issue…**, **Privacy Policy** (owlink.app/privacy) and the
+system's menu search. On iPad these are in the menu bar's Help, and on
+iPhone and iPad at the end of ••• › More. Owlink › About
 Owlink shows the version, the author, the license (BSD-2-Clause) and
 the credits: llama.cpp (MIT) for the built-in AI, and each AI model,
 downloaded only on request, under its own license.

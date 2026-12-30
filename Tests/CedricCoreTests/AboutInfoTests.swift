@@ -23,8 +23,9 @@ import Testing
         #expect(AboutInfo.licence.replacingOccurrences(of: "\u{2060}", with: "") == "BSD-2-Clause license")
         #expect(AboutInfo.copyright == "© 2026 d4rkwyng" && AboutInfo.author == "Made by d4rkwyng")
         #expect(AboutInfo.llamaCredit.contains("llama.cpp") && AboutInfo.llamaCredit.contains("MIT"))
-        #expect(AboutInfo.tribute.contains("not affiliated with or endorsed by Sierra"))
+        #expect(AboutInfo.resident == "Cedric is Owlink’s resident owl, and a small nod to KQ5.")
         #expect(AboutInfo.repository.absoluteString == "https://github.com/d4rkwyng/owlink")
         #expect(AboutInfo.newIssue.absoluteString == "https://github.com/d4rkwyng/owlink/issues/new")
+        #expect(AboutInfo.privacyPolicy.absoluteString == "https://owlink.app/privacy")
     }
 }

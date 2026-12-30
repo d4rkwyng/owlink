@@ -13,6 +13,10 @@ Merged since the last release; ships in the next update.
 - **Speaker names:** Above a transcript, Speaker Names labels each line with who says it, on Mac, iPhone and iPad. Click a name to change it everywhere in the transcript. The first time, Owlink asks before it downloads the 22 MB model; the recording stays on your device. It can mix up similar voices, and leaves very short lines unlabeled.
 - **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed like other audio. On a Mac this needs macOS 15.4 or later.
 - **File details:** Beside an audio file you see its title, artist and album, codec, sample rate, channels and bit rate. Videos, images and 3D models have details too: codecs and frame rate, the camera and its settings, or the size and triangles. **View › Hide File Details** hides them. On iPad it is in the ••• menu.
+- **Help:** Privacy Policy opens Owlink's privacy page, on the Mac, iPad and iPhone.
+
+### Changed
+- **About Owlink:** The line about Cedric is shorter.
 
 ### Fixed
 - **Recovery after a crash (iPhone and iPad):** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose. The question comes back if another message was in its way.
