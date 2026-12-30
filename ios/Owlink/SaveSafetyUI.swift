@@ -153,11 +153,21 @@ enum DocumentCopies {
 
     static func isOpen(_ path: String) -> Bool { registry.contains(path: path) }
 
+    /// The session of a window that is still there.
+    static func session(_ window: String) -> UISceneSession? {
+        live(window, listed: Array(UIApplication.shared.openSessions), connected: UIApplication.shared.connectedScenes.map(\.session),
+             id: \.persistentIdentifier)
+    }
+
+    static func live<S>(_ window: String, listed: [S], connected: [S], id: (S) -> String) -> S? {
+        listed.first { id($0) == window }
+    }
+
     /// The live window that has `url` open, if another one does. A window
     /// that is gone is forgotten.
     static func otherWindow(having url: URL, than window: String) -> UISceneSession? {
         guard let owner = registry.owner(ofPath: url.path), owner != window else { return nil }
-        if let s = UIApplication.shared.openSessions.first(where: { $0.persistentIdentifier == owner }) { return s }
+        if let s = session(owner) { return s }
         registry.removeAll(window: owner)
         return nil
     }

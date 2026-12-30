@@ -67,8 +67,8 @@ final class WindowDocumentsTests: XCTestCase {
         XCTAssertNil(session.userInfo[LastOpenDocument.bookmarkKey])
     }
 
-    /// FIX (iOS 26.0): a file opened as the app starts, before the browser's view is in its window, was kept for no
-    /// window: it didn't come back, and another window could open the same file a second time.
+    /// FIX: a file opened before the browser's view is in its window was kept for no window: it wouldn't come back,
+    /// and another window could open the same file a second time.
     func testAFileOpenedBeforeTheBrowserIsInItsWindowIsKeptForThatWindow() throws {
         let session = Session(), window = "starting window", last = LastOpenDocument.shared, lastBefore = last.storedPath
         WindowDocuments.useForTests(session, window: window)
@@ -87,6 +87,17 @@ final class WindowDocumentsTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(OpenDocuments.registry.owner(ofPath: url.standardizedFileURL.path), window, "another window wouldn't know it is open here")
         XCTAssertNotNil(session.userInfo[LastOpenDocument.pathKey], "the window would come back without it")
+    }
+
+    /// FIX: at some launches iOS 26.0 says the window on screen is discarded and lists no open windows. Its files were
+    /// forgotten then, and another window could open one of them a second time.
+    func testAConnectedWindowIsStillThereWhenTheSystemListsNone() {
+        func live(_ listed: [String], _ connected: [String]) -> String? {
+            OpenDocuments.live("w", listed: listed, connected: connected, id: { $0 })
+        }
+        XCTAssertEqual(live([], ["w"]), "w")
+        XCTAssertEqual(live(["w"], []), "w", "put away by iPadOS")
+        XCTAssertNil(live(["a"], ["b"]), "closed for good")
     }
 
     /// A draft from a crash is offered once every window is done, by the browser that shows.

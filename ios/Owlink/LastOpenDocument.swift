@@ -173,7 +173,7 @@ private struct SessionRecord: DocumentRecordStorage {
 
     static func record(_ window: String) -> LastOpenDocument? {
         if let known = records[window] { return known }
-        guard let session = UIApplication.shared.openSessions.first(where: { $0.persistentIdentifier == window }) else { return nil }
+        guard let session = OpenDocuments.session(window) else { return nil }
         return record(session)
     }
 
