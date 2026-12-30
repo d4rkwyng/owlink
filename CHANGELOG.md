@@ -22,6 +22,7 @@ Merged since the last release; ships in the next update.
 - **Recovery after a crash (iPhone and iPad):** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose. The question comes back if another message was in its way.
 - **Mixed line endings (iPhone and iPad):** In a file that mixes Windows and Unix line endings, Undo, Redo and typing in Japanese, Chinese or another language with an input method no longer change the line endings of other lines.
 - **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
+- **Windows (iPad):** A file that opens as Owlink starts is kept with its own window every time. Before, the window could come back without it, or a second window could open the same file (seen on iOS 26.0).
 - **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
 - **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
 - **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
