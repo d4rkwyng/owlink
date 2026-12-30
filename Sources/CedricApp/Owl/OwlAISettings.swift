@@ -194,11 +194,12 @@ final class AISettingsSection: NSObject {
         for kind in LocalAISettings.Backend.allCases {
             var probe = settings
             probe.backend = kind
-            let engine = AIEngines.engine(for: probe)
-            presetPopup.addItem(withTitle: engine.title)
-            presetPopup.lastItem?.isEnabled = engine.isAvailable
-            presetPopup.lastItem?.toolTip = engine.unavailableReason
+            presetPopup.addItem(withTitle: AIEngines.engine(for: probe).title)
         }
+        updateEngineItems()
+        // Apple Intelligence may be turned on, or finish getting ready, while Settings is open.
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEngineItems),
+                                               name: NSPopUpButton.willPopUpNotification, object: presetPopup)
         for v in intervals {
             intervalPopup.addItem(withTitle: v == 1 ? String(localized: "1 second")
                                   : v < 120 ? String(localized: "\(Int(v)) seconds") : String(localized: "\(Int(v) / 60) minutes"))
@@ -293,6 +294,17 @@ final class AISettingsSection: NSObject {
         automaticBox.state = settings.automaticChecks ? .on : .off
         launchBox.state = settings.loadModelAtLaunch ? .on : .off
         refresh()
+    }
+
+    /// Which engines can be chosen now, and why the others can't.
+    @objc private func updateEngineItems() {
+        for (kind, item) in zip(LocalAISettings.Backend.allCases, presetPopup.itemArray) {
+            var probe = settings
+            probe.backend = kind
+            let engine = AIEngines.engine(for: probe)
+            item.isEnabled = engine.isAvailable
+            item.toolTip = engine.unavailableReason
+        }
     }
 
     /// The saved settings may have changed elsewhere (Ask Cedric's setup):

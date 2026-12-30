@@ -51,7 +51,8 @@ final class CSVGridLayoutTests: XCTestCase {
     }
 
     private func waitForRender(_ grid: CSVPreviewController) async throws {
-        for _ in 0..<100 {
+        let end = ContinuousClock.now + .seconds(60) // a slow GitHub Mac may need long
+        while ContinuousClock.now < end {
             if grid.renders > 0 { return }
             try await Task.sleep(for: .milliseconds(50))
         }

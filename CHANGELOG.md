@@ -23,6 +23,11 @@ Merged since the last release; ships in the next update.
 - **Mixed line endings (iPhone and iPad):** In a file that mixes Windows and Unix line endings, Undo, Redo and typing in Japanese, Chinese or another language with an input method no longer change the line endings of other lines.
 - **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
 - **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
+- **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
+- **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
+- **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.
+- **Cedric AI Settings (Mac):** Apple Intelligence can be chosen as soon as it is ready, without reopening Settings.
+- **Status line (iPad):** It ends before the window's resize handle.
 - **VoiceOver (Mac):** Cedric AI Settings says the result of Test Connection, and when a model's download finishes or fails.
 - **Cedric AI Settings (Mac):** Changing the engine goes back to the automatic model. Before, the old engine's model could stay chosen, and the new one couldn't find it.
 - **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.

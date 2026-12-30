@@ -106,8 +106,10 @@ final class AskScriptSafetyTests: XCTestCase {
 
         let row = AskCedricView.scanRow(summary)
         XCTAssertEqual(row.label, String(localized: "Offline scan (no AI)"))
-        XCTAssertTrue(row.body.contains(ScriptSafety.truncationNote))
-        XCTAssertEqual(row.body, summary)
+        let body = String(row.body.characters)
+        XCTAssertTrue(body.contains(ScriptSafety.truncationNote))
+        XCTAssertEqual(body, ScriptSafety.displayRuns(summary).map(\.text).joined())
+        XCTAssertFalse(body.contains("`"))
 
         // A truncated scan with no engine: the note says only part was read.
         let note = ScriptVerdict.forcedReason(scanHasHigh: false, truncated: true)!.note
