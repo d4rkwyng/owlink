@@ -20,6 +20,8 @@ import CedricCore
     private var shower: DispatchWorkItem?
     private weak var host: UIViewController?
     private(set) var isPresented = false
+    /// How long `close` waits for a sheet UIKit hasn't put up yet, before it goes on without it.
+    var patience: TimeInterval = 15
 
     /// A sheet for `url` if it is big enough to need one, else nil.
     static func make(for url: URL) -> OpenProgressSheet? {

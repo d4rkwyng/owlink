@@ -181,6 +181,15 @@ final class BigFileCancelUITests: XCTestCase {
         try assertUnchanged(url, before, tag: "flow2", when: "after the app quit")
     }
 
+    /// FIX: on an iPad the file was read before the browser was ready, and the notice stayed up for good with no editor.
+    func testFlow2ABigFileOpenedAtLaunchReachesTheEditor() {
+        let name = "bigcancel-2b-\(UUID().uuidString.prefix(8)).txt"
+        launch(name, paced: false, make: true, megabytes: 24).terminate()
+        let app = launch(name, paced: false, make: false)
+        XCTAssertTrue(app.textViews["editor.text"].waitForExistence(timeout: 60), "the file didn't open")
+        XCTAssertFalse(app.buttons["openProgress.cancel"].exists, "the notice is still up")
+    }
+
     func testFlow3CancelThenBackgroundAndBackLeavesTheFileUntouched() throws {
         let name = "bigcancel-3-\(UUID().uuidString.prefix(8)).txt"
         let (app, url, before) = try openToTheNotice(name, make: true)
