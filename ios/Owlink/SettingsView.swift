@@ -586,7 +586,7 @@ struct SettingsView: View {
         let run = testRuns.begin()
         Task {
             // The address (or engine) changed while it ran: its answer is the old server's (astra-783).
-            let tested = await AIResultCurrency.connectionReport(started: started, now: { ai }, test: { await engine.test() })
+            let tested = await AIResultCurrency.connectionReport(started: started, now: { ai }, test: { await engine.test(model: started.model) })
             guard testRuns.isLatest(run) else { return }   // a newer test owns the result line (astra F5)
             guard let r = tested else {
                 testResult = String(localized: "Your AI settings changed. Test Connection again.")
