@@ -13,6 +13,9 @@ Merged since the last release; ships in the next update.
 - **Preview button for SVG and HTML files:** The eye in the status bar shows an SVG's picture or an HTML page beside its text, as **View › Preview › Show Preview** does. It shows on white in every theme, and a wide SVG is scaled to fit.
 - **HTML and SVG preview on iPhone and iPad:** The eye that Markdown files have is there for HTML and SVG files too. Page scripts and network access stay off.
 
+### Changed
+- **The eye on iPhone:** Every file with a preview (Markdown, HTML, SVG, CSV, calendars, contacts and emails) shows the eye at the top, beside Edit. Find is in the ••• menu for these files.
+
 ### Fixed
 - **Saving while another program writes (Mac):** If another program writes a file at the very moment Owlink saves it, that text is no longer lost. The save stops, and Owlink says the file changed. Replace in Files does the same.
 - **Lists and tables:** Return and Tab in a Markdown list or table put the text in the right place when the list holds a soft line break pasted from another program.

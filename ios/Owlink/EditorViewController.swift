@@ -829,7 +829,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             return
         }
         // Which stay when the bar runs out of room (an iPhone's, a vertical
-        // iPhone Duo's): Edit / Done, Find and Save. Undo and Redo give way
+        // iPhone Duo's): Edit / Done, Save, the eye and Find. Undo and Redo give way
         // first (to the ••• menu): with them equal, a 402-pt iPhone kept
         // the two (disabled in read mode) and hid Edit, so a file opened
         // read-only showed no way to edit it. Collapsed, the two are one
@@ -844,9 +844,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             undoItem.visibilityPriority = .standard
             redoItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.standard.rawValue + 1)
             for i in [find, saveItem] { i.visibilityPriority = .high }
-            // HTML and SVG: the eye before Find, or an iPhone's bar has only
-            // Find and Edit and the picture is hard to find. Find is in the ••• menu too. Save (when shown) stays before it.
-            if document.language.language == .html, let eye = items.first(where: { $0.accessibilityIdentifier == "editor.preview" }) {
+            // A file with a preview: the eye before Find, or an iPhone's bar has
+            // only Find and Edit and the preview is hard to find. Find is in the
+            // ••• menu too. Save (when shown) stays before it.
+            if let eye = items.first(where: { $0.accessibilityIdentifier == "editor.preview" }) {
                 eye.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 1)
                 saveItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 2)
             }
