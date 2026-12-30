@@ -282,11 +282,11 @@ public final class LocalAIOwlBridge {
     public func statusLine(now: Date? = nil, autoReviewCapped: Bool = false) -> String? {
         guard let engine = engineTitle, scheduler != nil else { return nil }
         if paused { return "\(engine) · paused" }
-        if settings.enabled, settings.automaticChecks, settings.backend.usesServer, !consentOK {
+        if settings.enabled, settings.automaticChecks, settings.backend.usesServer, !consentOK, !autoReviewCapped {
             return "Automatic checks are waiting for you to allow \(settings.baseURL.host ?? settings.baseURL.absoluteString)"
         }
         if engineUnhealthy { return "\(engine) · didn’t finish loading · automatic AI is off" }
-        if settings.backend.usesServer, isAutomatic, !automaticAllowedNow {
+        if settings.backend.usesServer, isAutomatic, !autoReviewCapped, !automaticAllowedNow {
             return "\(engine) · the server doesn’t have this model any more · automatic hints are paused"
         }
         if lastCheck == nil, isAutomatic, !autoReviewCapped, !automaticAllowedNow {
