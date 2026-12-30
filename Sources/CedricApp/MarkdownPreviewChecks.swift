@@ -1332,6 +1332,21 @@ extension DevChecks {
             },
             // A file another program puts there while the pages are made is not replaced; the next export replaces it.
             { next in
+                // ios-pdf-heading-01: a heading goes to the next page with its text.
+                let u = dir.appendingPathComponent("headings.pdf")
+                let words = "Enough words to wrap across the page once or twice in the preview style, more in one section than in another. "
+                let md = (1...240).map { "## Section \($0)\n\nBody \($0). " + String(repeating: words, count: 1 + ($0 * $0 + $0 / 3) % 5) }.joined(separator: "\n\n")
+                MarkdownPDFExport.run(markdown: md, folder: dir, title: "headings", to: u) { error in
+                    let pdf = PDFDocument(url: u)
+                    let ends = (0..<(pdf?.pageCount ?? 0)).map { pdf?.page(at: $0)?.string?.split(whereSeparator: \.isNewline).last.map(String.init) ?? "" }
+                    let starts = (0..<(pdf?.pageCount ?? 0)).map { pdf?.page(at: $0)?.string?.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" }
+                    print("check: note: pages start \(starts.prefix(12).map { String($0.prefix(14)) }) end \(ends.prefix(12).map { String($0.suffix(24)) }) of \(ends.count)")
+                    expect(error == nil && ends.count > 4 && !ends.contains { $0.hasPrefix("Section") }, "no page of an exported PDF ends with a heading",
+                           "\(ends.map { String($0.prefix(14)) })")
+                    next()
+                }
+            },
+            { next in
                 let u = dir.appendingPathComponent("raced.pdf"), newer = Data("newer".utf8)
                 MarkdownPDFExport.run(markdown: "# Raced\n", folder: dir, title: "raced", to: u) { error in
                     expect(error != nil && (try? Data(contentsOf: u)) == newer, "a PDF written during the export is kept", "\(error.map { "\($0)" } ?? "no error")")

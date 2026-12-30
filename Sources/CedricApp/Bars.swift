@@ -282,8 +282,12 @@ final class StatusBar: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         // Under the editor column: past a folder sidebar on the left (when
-        // there is room) and never under a docked preview on the right.
-        leadingInset.priority = .defaultHigh
+        // there is room) and not under a docked preview on the right.
+        // Both below the window's own size (500): with a narrow column the
+        // items reach under the sidebar, then the preview. Stronger, they
+        // made the window wider when the tab was shown.
+        leadingInset.priority = .init(490)
+        trailingInset.priority = .init(495)
         NSLayoutConstraint.activate([
             leadingInset,
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),

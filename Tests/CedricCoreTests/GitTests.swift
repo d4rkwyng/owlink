@@ -20,6 +20,11 @@ import Testing
     @Test func enterpriseHostsAndOthers() {
         #expect(GitHubRemote.parse("git@github.example.com:team/tool.git") == GitHubRemote(host: "github.example.com", owner: "team", repo: "tool"))
         #expect(GitHubRemote.parse("https://github.corp.local/team/tool") == GitHubRemote(host: "github.corp.local", owner: "team", repo: "tool"))
+        #expect(GitHubRemote.parse("https://acme.ghe.com/team/tool")?.host == "acme.ghe.com")
+        // opus-27: a name with the word in it is another site.
+        for host in ["notgithub.com", "github.com.example.net", "my-github.example.com", "githubs.example.com", "github"] {
+            #expect(GitHubRemote.parse("https://\(host)/team/tool") == nil, "\(host)")
+        }
         // Not GitHub, or not a repository URL.
         #expect(GitHubRemote.parse("git@gitlab.com:team/tool.git") == nil)
         #expect(GitHubRemote.parse("/Users/me/repos/tool.git") == nil)

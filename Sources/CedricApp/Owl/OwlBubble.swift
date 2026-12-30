@@ -233,4 +233,9 @@ final class OwlButton: NSButton {
         if ok { onFocusChange?() }
         return ok
     }
+    /// Return presses the focused button too; AppKit's own takes only Space (astra-875).
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        if plain, isEnabled, ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers) { performClick(nil) } else { super.keyDown(with: event) }
+    }
 }

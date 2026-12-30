@@ -27,6 +27,11 @@ private func plainAndBOMNotes(plain: String, bom: String) throws -> URL {
         #expect(tagNames(utf8BOM("#solo\n")) == ["solo"])
     }
 
+    // GUARD (r17c-01): the BOM doesn't hide a code fence on line 1 either.
+    @Test func aCodeFenceAfterTheBOMIsStillAFence() {
+        #expect(tagNames(utf8BOM("```\n#x\n```\n#after\n")) == ["after"])
+    }
+
     // FIX: `update` keeps that first-line tag when it reads the folder.
     @Test func grok1501UpdateKeepsTheFirstLineTagOfABOMNote() throws {
         let root = try plainAndBOMNotes(plain: "#one\n", bom: "#alpha\n")

@@ -20,6 +20,9 @@ public protocol AIEngine: Sendable {
     func models() async throws -> [LocalModelInfo]
     /// "Test Connection": the models, latency and the suggested model.
     func test() async -> ConnectionReport
+    /// The same for the model chosen in Settings (nil: the automatic one).
+    /// It only matters to an engine that has to load it.
+    func test(model: String?) async -> ConnectionReport
     /// The automatic choice from `models` (a big one only if a server already has it in memory), or nil.
     func suggestedModel(in models: [LocalModelInfo]) -> LocalModelInfo?
     /// A provider for `model` (nil: the suggested one), or nil if none.
@@ -29,6 +32,7 @@ public protocol AIEngine: Sendable {
 extension AIEngine {
     public var title: String { kind.title }
     public var note: String? { nil }
+    public func test(model: String?) async -> ConnectionReport { await test() }
 }
 
 public enum AIEngines {

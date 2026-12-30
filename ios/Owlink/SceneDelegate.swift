@@ -747,7 +747,7 @@ final class DocumentBrowserViewController: UIDocumentBrowserViewController, UIDo
 
     /// `recovered`: unsaved text to put back (Restore at launch chosen).
     /// This window's scene session, the key `OpenDocuments` uses.
-    /// From the start: as the app launches the view may not be in its window yet (iOS 26.0).
+    /// From the start: the view may not be in its window yet.
     private var windowID: String { sessionID ?? view.window?.windowScene?.session.persistentIdentifier ?? "main" }
 
     /// Already open in another window (iPad): bring that one forward rather

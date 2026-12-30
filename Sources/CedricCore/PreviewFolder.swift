@@ -137,6 +137,29 @@ public enum PageBreaks {
       return r.getBoundingClientRect().bottom + window.scrollY; })()
     """
 
+    /// The script part that measures where each block ends: `out`, and
+    /// `heads`, the headings' own (each is in `out` too).
+    public static let blocksScript = """
+    const out = [], heads = [], y = window.scrollY;
+      for (const e of document.querySelectorAll('body > *, li, tr, pre')) {
+        const b = e.getBoundingClientRect().bottom + y; out.push(b);
+        if (/^H[1-6]$/.test(e.tagName)) { heads.push(b); }
+      }
+    """
+
+    /// The boundaries without those under a heading, so a page ends above
+    /// the heading and not between it and its text. One stays where the
+    /// heading and what follows would not fit on a page together.
+    public static func keepingHeadings(_ boundaries: [CGFloat], headings: [CGFloat], pageHeight h: CGFloat) -> [CGFloat] {
+        let heads = Set(headings), sorted = Array(Set(boundaries)).sorted()
+        var kept: [CGFloat] = []
+        for (i, b) in sorted.enumerated() {
+            if heads.contains(b), i + 1 < sorted.count, sorted[i + 1] - (kept.last ?? 0) <= h { continue }
+            kept.append(b)
+        }
+        return kept
+    }
+
     /// `contentEnd`: below it is only the page's own bottom padding, which
     /// gets no page of its own when the content fills the last one.
     public static func cuts(total: CGFloat, pageHeight h: CGFloat, boundaries: [CGFloat], contentEnd: CGFloat? = nil) -> [CGFloat] {

@@ -157,9 +157,8 @@ public struct GitHubRemote: Equatable, Sendable {
 
     /// Parses `remote.origin.url`: `https://host/owner/repo(.git)`,
     /// `git@host:owner/repo(.git)`, `ssh://git@host(:port)/owner/repo(.git)`,
-    /// `git://host/owner/repo`. Any host whose name contains "github"
-    /// counts (github.com and GitHub Enterprise hosts such as
-    /// github.example.com); other hosts give nil.
+    /// `git://host/owner/repo`. Only GitHub's hosts count (`isGitHub`);
+    /// others give nil.
     public static func parse(_ raw: String) -> GitHubRemote? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
@@ -185,13 +184,22 @@ public struct GitHubRemote: Equatable, Sendable {
             return nil
         }
         host = host.lowercased()
-        guard host.contains("github") else { return nil }
+        guard isGitHub(host) else { return nil }
         while path.hasSuffix("/") { path.removeLast() }
         if path.hasSuffix(".git") { path.removeLast(4) }
         while path.hasPrefix("/") { path.removeFirst() }
         let parts = path.split(separator: "/").map(String.init)
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
         return GitHubRemote(host: host, owner: parts[0], repo: parts[1])
+    }
+
+    /// github.com, ghe.com and their subdomains, or a GitHub Enterprise
+    /// server named github (github.example.com). A name that only contains
+    /// the word (notgithub.com) or goes on after github.com
+    /// (github.com.example.net) is another site: the link opens without a question.
+    static func isGitHub(_ host: String) -> Bool {
+        if ["github.com", "ghe.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
+        return host.hasPrefix("github.") && !host.hasPrefix("github.com.")
     }
 
     /// The file's page at `ref` (a branch or a commit), with `#L10` or

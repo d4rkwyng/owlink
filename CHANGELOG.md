@@ -22,8 +22,13 @@ Merged since the last release; ships in the next update.
 - **Recovery after a crash (iPhone and iPad):** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose. The question comes back if another message was in its way.
 - **Mixed line endings (iPhone and iPad):** In a file that mixes Windows and Unix line endings, Undo, Redo and typing in Japanese, Chinese or another language with an input method no longer change the line endings of other lines.
 - **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
-- **Windows (iPad):** A file that opens as Owlink starts is kept with its own window every time. Before, the window could come back without it, or a second window could open the same file (seen on iOS 26.0).
+- **Windows (iPad):** A second window can't open a file that another one already has open, even when iPadOS 26.0 wrongly reports that window as closed.
 - **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
+- **Tabs (Mac):** With the folder sidebar open, switching tabs no longer makes the window wider or a preview wider each time, and the sidebar stays at the left edge beside a picture, PDF or 3D model. A PDF also keeps its page.
+- **Test Connection:** With the built-in engine, it tries the model you chose. Before, it always tried the automatic one.
+- **Open on GitHub (Mac):** Only offered for GitHub's own addresses and servers named github, not for any address with the word in it.
+- **Saving (Mac):** A saved file keeps its creation date, and a hidden file stays hidden. Before, each save and Replace in Files made “Date Created” the time of the save.
+- **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.
 - **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
 - **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
 - **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.
@@ -37,6 +42,7 @@ Merged since the last release; ships in the next update.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
 - **Automatic checks with your own server:** Changing another Cedric AI setting while the notice about them waits no longer turns them off for good.
 - **Quiet for 1 Hour (Mac):** When the hour is up, Cedric looks at open documents again by himself. Before, he waited for an edit or a scroll.
+- **Ask Cedric by keyboard (Mac):** Tab no longer stops on the scroll bars beside a proposed change. Return presses the focused button in Cedric's bubble, as Space does.
 - **Ask Cedric's section notes (Mac):** Return or Space in the conversation shows and hides them, and their heading stays in view. Before, only a click did, and the conversation jumped to its end.
 
 ## [0.7.9] - 2026-12-29

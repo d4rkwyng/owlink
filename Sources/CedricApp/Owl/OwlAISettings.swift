@@ -682,7 +682,7 @@ final class AISettingsSection: NSObject {
         let engine = builtIn ? self.engine : AIEngines.engine(for: quick)
         let started = settings
         Task { @MainActor in
-            let tested = await AIResultCurrency.connectionReport(started: started, now: { self.settings }, test: { await engine.test() })
+            let tested = await AIResultCurrency.connectionReport(started: started, now: { self.settings }, test: { await engine.test(model: started.model) })
             testing = false
             testButton.isEnabled = true
             // The address (or engine) changed while it ran: its models belong to the old server (astra-783).

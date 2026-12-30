@@ -51,12 +51,16 @@ public struct BuiltInEngine: AIEngine {
 
     /// Loads the model (if needed) and runs a one-word prompt: proves the
     /// file, the runtime and Metal work, and how long a first answer takes.
-    public func test() async -> ConnectionReport {
+    public func test() async -> ConnectionReport { await test(model: nil) }
+
+    public func test(model: String?) async -> ConnectionReport {
         let infos = installedModels.map(\.info)
         let suggested = suggestedModel(in: infos)
-        guard let pick = suggested.flatMap({ catalog?.model(id: $0.id) }) else {
+        // The chosen model, as `makeProvider` runs it: the default one answering says nothing about it (astra-154).
+        let chosen = model.flatMap { $0.isEmpty ? nil : $0 }
+        guard let pick = chosen.map({ id in installedModels.first { $0.id == id } }) ?? suggested.flatMap({ catalog?.model(id: $0.id) }) else {
             return ConnectionReport(models: infos, latency: 0, suggested: nil,
-                                    error: .transport("no model downloaded yet"))
+                                    error: .transport(infos.isEmpty ? "no model downloaded yet" : "the chosen model isn’t downloaded"))
         }
         let start = Date()
         do {

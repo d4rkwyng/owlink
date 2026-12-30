@@ -341,7 +341,7 @@ final class OwlController: NSObject, NSPopoverDelegate {
 
     static let askIntroID = "askCedric.intro"
     static let askIntroKey = "askCedricIntroShown"
-    private static var introduced = false
+    static var introduced = false
     private static var firstOwlAt: Date?
 
     /// Once per user (ever): when Ask Cedric is on, a while after launch

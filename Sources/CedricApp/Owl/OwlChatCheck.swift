@@ -104,8 +104,34 @@ enum OwlChatCheck {
             let b = owl.bubble
             check(b?.hint.id == OwlController.askIntroID, "the owl introduces Ask Cedric once (\(b?.hint.title ?? "no bubble"))")
             check(UserDefaults.standard.bool(forKey: OwlController.askIntroKey), "and remembers that it did")
+            check(b?.isAccessibilityElement() == true && b?.accessibilityLabel() == b?.hint.title && owl.lastAnnouncement == b?.announcement,
+                  "VoiceOver hears it and finds it as a named group")
+            check(owl.canDismissHint, "Cedric › Dismiss Hint is on for it")
             OwlCheck.snapshot(window, "\(out)/ask-intro.png") {
-                if let got = b?.buttons.first(where: { $0.title == String(localized: "Got it") }) { OwlCheck.click(got) }
+                // By key (astra-875): Return with Got it focused closes it, and opens no Ask Cedric.
+                if let got = b?.buttons.first(where: { $0.title == String(localized: "Got it") }) {
+                    check(window.makeFirstResponder(got), "Got it takes the keyboard")
+                    after(0.2) {
+                        OwlCheck.key(window, "\r", code: 36, [])
+                        after(0.2) {
+                            check(owl.bubble == nil && tab.owlChat?.isShown != true, "Return on Got it closes it and opens nothing")
+                            OwlController.introduced = false
+                            owl.introduceAskCedric()
+                            check(owl.bubble != nil, "the introduction is up again")
+                            window.makeFirstResponder(tab.textView)
+                            OwlCheck.key(window, "\u{1b}", code: 53, [])
+                            after(0.2) {
+                                check(owl.bubble == nil, "Escape in the text closes it")
+                                OwlController.introduced = false
+                                owl.introduceAskCedric()
+                                after(0.3) { gotItByClick() }   // laid out: the click needs its place
+                            }
+                        }
+                    }
+                } else { check(false, "the introduction has Got it"); gotItByClick() }
+            }
+            @MainActor func gotItByClick() {
+                if let got = owl.bubble?.buttons.first(where: { $0.title == String(localized: "Got it") }) { OwlCheck.click(got) }
                 check(owl.bubble == nil, "Got it closes it")
                 check(!owl.introduceAskCedric() && owl.bubble == nil, "it doesn't come back")
                 OwlCheck.click(owl.owl)

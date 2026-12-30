@@ -671,6 +671,38 @@ final class FakeRuntime: BuiltInRuntime, @unchecked Sendable {
         #expect(!BuiltInEngine(catalog: nil).isAvailable)
     }
 
+    /// astra-154: Test Connection loaded the default model, whatever was chosen, and said it worked.
+    @Test func testRunsTheChosenModel() async throws {
+        let store = ModelStore(directory: tempDir())
+        let sha = String(repeating: "b", count: 64)
+        let models = [testModel(body: Data(), sha: sha, size: 4096), testModel(body: Data(), sha: sha, size: 4096, isDefault: false),
+                      testModel(body: Data(), sha: sha, size: 4096, isDefault: false)]
+        try store.prepare()
+        for m in models.prefix(2) {
+            FileManager.default.createFile(atPath: store.fileURL(for: m).path, contents: Data(count: 4096))
+            try sha.write(to: store.markerURL(for: m), atomically: true, encoding: .utf8)
+        }
+        func loaded(_ model: String?) async -> ([String], ConnectionReport) {
+            let rt = FakeRuntime()
+            let engine: any AIEngine = BuiltInEngine(catalog: ModelCatalog(models: models), store: store,
+                                                     host: BuiltInModelHost(runtime: rt, clock: FakeClock()))
+            let report = await engine.test(model: model)
+            return (rt.loads.value.map { ($0 as NSString).lastPathComponent }, report)
+        }
+        let other = await loaded(models[1].id)
+        #expect(other.0 == [models[1].fileName] && other.1.error == nil)
+        // The suggestion is still the automatic choice.
+        #expect(other.1.suggested?.id == models[0].id)
+        // GUARD: Automatic runs the default.
+        for none in [nil, ""] as [String?] {
+            let r = await loaded(none)
+            #expect(r.0 == [models[0].fileName] && r.1.error == nil)
+        }
+        // Chosen but not downloaded: says so, and nothing else is loaded in its place.
+        let missing = await loaded(models[2].id)
+        #expect(missing.0.isEmpty && missing.1.error != nil)
+    }
+
     @Test func providerUsesOwlPromptsGrammarAndParser() async throws {
         let rt = FakeRuntime()
         let (engine, model) = try installedEngine(rt)

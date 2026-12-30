@@ -17,19 +17,22 @@ protocol ViewerTab: NSWindowController {
 extension PDFTabController: ViewerTab {}
 
 @MainActor
-final class ViewerSidebarHost: NSStackView {
-    let split = NSSplitView()
+final class ViewerSidebarHost: NSStackView, NSSplitViewDelegate {
+    let split = PaneSplitView()
     private let missing = NoticeBar(symbol: "exclamationmark.arrow.circlepath")
 
-    init(content: NSView) {
-        super.init(frame: content.frame)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         orientation = .vertical
         alignment = .width
         spacing = 0
         detachesHiddenViews = true
         split.isVertical = true
         split.dividerStyle = .thin
-        split.addArrangedSubview(content)
+        // The limits below also keep the split laying its panes out by frames, as in a text tab.
+        // By constraints, it stayed as narrow as the viewer had been beside the sidebar, and
+        // the sidebar came back one width further right each time.
+        split.delegate = self
         split.setContentHuggingPriority(.init(1), for: .vertical)
         addArrangedSubview(missing)
         addArrangedSubview(split)
@@ -37,6 +40,20 @@ final class ViewerSidebarHost: NSStackView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The viewer, once this is the window's content and laid out: the split
+    /// sets its frame. A window hands its old content back with its own
+    /// constraints off (a stack view's), and the viewer was then laid out at
+    /// its smallest size first: a PDF squeezed to nothing loses its page.
+    func hold(_ content: NSView) {
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.frame = split.bounds
+        split.addArrangedSubview(content)
+        split.adjustSubviews()
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { max(proposed, 120) }
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt i: Int) -> CGFloat { min(proposed, splitView.bounds.width - 200) }
 
     func showMissing(_ url: URL) {
         missing.show(String(localized: "“\(url.lastPathComponent)” was deleted or moved."), buttons: [
@@ -63,8 +80,10 @@ extension ViewerTab {
         var focused = window.firstResponder as? NSView
         // A field being typed in: the field, not its shared editor.
         if let editor = focused as? NSTextView, editor.isFieldEditor { focused = editor.delegate as? NSView }
-        let host = ViewerSidebarHost(content: content)
+        let host = ViewerSidebarHost(frame: content.frame)
         window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        host.hold(content)
         if let focused, focused.isDescendant(of: content) { window.makeFirstResponder(focused) }
         return host
     }

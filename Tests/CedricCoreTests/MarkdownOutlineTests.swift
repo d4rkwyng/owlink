@@ -68,6 +68,27 @@ import Testing
         #expect(PageBreaks.cuts(total: 1500, pageHeight: 1000, boundaries: [300]) == [0, 1000, 1500])
     }
 
+    private func cuts(_ total: CGFloat, _ boundaries: [CGFloat], heads: [CGFloat]) -> [CGFloat] {
+        PageBreaks.cuts(total: total, pageHeight: 1000, boundaries: PageBreaks.keepingHeadings(boundaries, headings: heads, pageHeight: 1000))
+    }
+
+    /// ios-pdf-heading-01: a heading goes to the next page with its text.
+    @Test func aHeadingDoesNotEndAPage() {
+        #expect(cuts(1500, [400, 850, 950, 1200, 1500], heads: [950]) == [0, 850, 1500])
+        // Two headings in a row go together, and one in the page's upper half moves too.
+        #expect(cuts(1500, [400, 800, 880, 960, 1200, 1500], heads: [880, 960]) == [0, 800, 1500])
+        #expect(cuts(1700, [300, 400, 1250, 1600], heads: [400]) == [0, 300, 1250, 1700])
+        // A page that ends well under the heading is as before.
+        #expect(cuts(1500, [100, 500, 900, 1200, 1500], heads: [100]) == [0, 900, 1500])
+        // GUARD: what follows is taller than a page with its heading: the heading ends its page, as before.
+        #expect(cuts(2100, [900, 1000, 1950], heads: [1000]) == [0, 1000, 1950, 2100])
+        // GUARD: a list of headings only still ends its pages between them.
+        let only = (1...30).map { CGFloat($0) * 90 }
+        #expect(cuts(2700, only, heads: only) == [0, 990, 1980, 2700])
+        // GUARD: the last heading, with nothing under it, keeps its end.
+        #expect(PageBreaks.keepingHeadings([500, 900], headings: [900], pageHeight: 1000) == [500, 900])
+    }
+
     /// astra-360: a page only for the padding under the last block.
     @Test func paddingAloneGetsNoPage() {
         #expect(PageBreaks.cuts(total: 1040, pageHeight: 1000, boundaries: [980], contentEnd: 980) == [0, 1000])
