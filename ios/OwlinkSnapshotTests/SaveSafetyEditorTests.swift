@@ -396,6 +396,10 @@ final class SaveSafetyEditorTests: XCTestCase {
         while OpenDocuments.registry.owner(ofPath: newURL.path) != winID, Date() < moveDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
+        // The old copy goes in a later turn, once the new one is known to be on disk (hunt30-02).
+        while SaveSafetyStores.recovery.read(documentPath: oldURL.standardizedFileURL.path) != nil, Date() < moveDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
         SaveSafetyStores.flush()
 
         XCTAssertNil(OpenDocuments.registry.owner(ofPath: oldURL.path), "old path must be released after move")
