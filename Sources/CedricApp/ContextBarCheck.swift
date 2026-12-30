@@ -71,6 +71,7 @@ extension DevChecks {
                 tab.window?.layoutIfNeeded()
                 expect(abs((bar?.frame.height ?? 0) - ContextBarView.height) < 0.5, "one thin row", "\(bar?.frame.height ?? 0)")
                 let ids = ContextBarSet.items(for: .markdown).map(\.id)
+                expect(button("preview") == nil && tab.previewEye?.isHidden == false, "no preview toggle on the bar: the eye is in the title bar")
                 expect(ids.allSatisfy { button($0) != nil }, "every Markdown item has a button", "\(bar?.buttons.keys.sorted() ?? [])")
                 let item2 = menuItem(#selector(AppDelegate.toggleContextBarMenu(_:)))
                 _ = item2.map { CommandPalette.validate($0, in: tab.window) }
@@ -156,14 +157,14 @@ extension DevChecks {
                 expect(tab.text == start, "Body from the pull-down", tab.text.debugDescription)
             },
             sync {
-                expect(button("preview")?.state == .off && !tab.previewVisible, "the preview toggle starts off")
-                clickButton("preview")
+                expect(tab.previewEye?.eye.state == .off && !tab.previewVisible, "the title bar's eye starts off")
+                tab.previewEye?.eye.performClick(nil)
             },
             { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { next() } },
             sync {
-                expect(tab.previewVisible, "the preview button shows the preview")
-                expect(button("preview")?.state == .on, "and shows as on")
-                expect(button("preview")?.accessibilityValue() as? String == "on", "VoiceOver hears it is on")
+                expect(tab.previewVisible, "the eye shows the preview")
+                expect(tab.previewEye?.eye.state == .on, "and shows as on")
+                expect(tab.previewEye?.eye.accessibilityValue() as? String == "on", "VoiceOver hears it is on")
             },
             // A click at Bold's real window point while the docked preview
             // has the keyboard. The web view must not take the hit.
@@ -191,12 +192,12 @@ extension DevChecks {
             sync {
                 key("p", [.command, .option])
                 wait { !tab.previewVisible }
-                expect(!tab.previewVisible && button("preview")?.state == .off, "⌥⌘P hides it, and the button follows")
+                expect(!tab.previewVisible && tab.previewEye?.eye.state == .off, "⌥⌘P hides it, and the button follows")
             },
             sync {
                 // VoiceOver: a toolbar, every button labelled with its menu command.
                 expect(bar?.accessibilityRole() == .toolbar, "the bar is a toolbar for VoiceOver")
-                let labels = ContextBarSet.items(for: .markdown).map { button($0.id)?.accessibilityLabel() ?? "" }
+                let labels = (bar?.items ?? []).map { button($0.id)?.accessibilityLabel() ?? "" }
                 print("check: contextbar labels: \(labels)")
                 expect(labels.allSatisfy { !$0.isEmpty }, "every button has a VoiceOver label")
                 expect(button("bold")?.accessibilityLabel() == "Bold" && button("bold")?.toolTip == "Bold (⌘B)", "Bold: label and tooltip with the key",
@@ -267,16 +268,16 @@ extension DevChecks {
             sync {
                 TypingCheck.apply(TypingCheck.ThemeCase(name: "dark", theme: .dark, system: nil))
                 expect(bar?.appearance?.name == .darkAqua, "dark symbols in the dark theme")
-                // Right-to-left: the formatting buttons start at the right, the preview toggle is at the left.
+                // Right-to-left: the formatting buttons start at the right, Rewrite is at the left.
                 bar?.userInterfaceLayoutDirection = .rightToLeft
                 bar?.layoutSubtreeIfNeeded()
                 let bx = button("bold").map { $0.convert($0.bounds, to: bar).midX } ?? 0
-                let px = button("preview").map { $0.convert($0.bounds, to: bar).midX } ?? 0
-                expect(bx > px, "right-to-left mirrors the bar", "bold \(bx), preview \(px)")
+                let px = button("rewrite").map { $0.convert($0.bounds, to: bar).midX } ?? 0
+                expect(bx > px, "right-to-left mirrors the bar", "bold \(bx), rewrite \(px)")
                 bar?.userInterfaceLayoutDirection = .leftToRight
                 bar?.layoutSubtreeIfNeeded()
                 let bx2 = button("bold").map { $0.convert($0.bounds, to: bar).midX } ?? 0
-                let px2 = button("preview").map { $0.convert($0.bounds, to: bar).midX } ?? 0
+                let px2 = button("rewrite").map { $0.convert($0.bounds, to: bar).midX } ?? 0
                 expect(bx2 < px2, "left-to-right: formatting on the left")
             },
             sync {
@@ -285,7 +286,7 @@ extension DevChecks {
                 expect(code.contextBar != nil, "a tab switched to Markdown gets the bar")
                 code.setLanguage(.swift)
                 expect(code.contextBar == nil, "and loses it back in Swift")
-                // CSV / TSV: no Context Bar (its Preview eye is on the status bar: statuszoom).
+                // CSV / TSV: no Context Bar (its Preview eye is in the title bar: statuszoom).
                 code.setLanguage(.csv)
                 expect(code.contextBar == nil && !code.stack.arrangedSubviews.contains { $0 is ContextBarView },
                        "a tab switched to CSV / TSV gets no Context Bar")

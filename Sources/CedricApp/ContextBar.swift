@@ -121,7 +121,7 @@ final class ContextBarView: NSView {
     /// A toggle is named for what it shows ("Preview"), its on/off is the
     /// value: the menu item's Show/Hide title changes with the state. The
     /// tooltip carries the menu's shortcut: "Preview (⌥⌘P)". Also the
-    /// status bar's CSV / TSV Preview eye (Bars.swift).
+    /// Preview eyes (PreviewEye.swift).
     static func toggleLabel(_ menu: NSMenuItem?, fallback: String) -> (label: String, tooltip: String) {
         let label = toggleName(menu?.title ?? fallback)
         return (label, tooltip(menu).replacingOccurrences(of: menu?.title ?? "", with: label))

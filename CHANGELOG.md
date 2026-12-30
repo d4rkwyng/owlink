@@ -10,10 +10,11 @@ Merged since the last release; ships in the next update.
 
 ### Added
 - **Apply Anyway… (Ask Cedric):** When Owlink's own check blocks an edit you asked Cedric for, the card now lets you apply it anyway. It asks first, and one Undo takes it back.
-- **Preview button for SVG and HTML files:** The eye in the status bar shows an SVG's picture or an HTML page beside its text, as **View › Preview › Show Preview** does. It shows on white in every theme, and a wide SVG is scaled to fit.
+- **Preview button for SVG and HTML files:** The eye button shows an SVG's picture or an HTML page beside its text, as **View › Preview › Show Preview** does. It shows on white in every theme, and a wide SVG is scaled to fit.
 - **HTML and SVG preview on iPhone and iPad:** The eye that Markdown files have is there for HTML and SVG files too. Page scripts and network access stay off.
 
 ### Changed
+- **The preview button on the Mac:** The eye is at the right end of the window's title bar for every file with a preview, instead of at the bottom or in the Context Bar. In full screen it is in the status bar.
 - **The eye on iPhone:** Every file with a preview (Markdown, HTML, SVG, CSV, calendars, contacts and emails) shows the eye at the top, beside Edit. Find is in the ••• menu for these files.
 
 ### Fixed

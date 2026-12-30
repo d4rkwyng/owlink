@@ -191,16 +191,16 @@ import Testing
         let all = ContextBarSet.items(for: .markdown)
         let md = all
         #expect(md.map(\.id) == ["heading", "bold", "italic", "strikethrough", "code", "link", "bulletList", "numberedList", "checkbox",
-                                 "quote", "codeBlock", "table", "image", "preview", "explain", "rewrite"])
+                                 "quote", "codeBlock", "table", "image", "explain", "rewrite"])
         #expect(md.first?.choices.map(\.command) == ["markdownBodyMenu:", "markdownHeading1Menu:", "markdownHeading2Menu:", "markdownHeading3Menu:"])
-        #expect(md.filter(\.trailing).map(\.id) == ["preview", "explain", "rewrite"])
+        #expect(md.filter(\.trailing).map(\.id) == ["explain", "rewrite"])
         // The Image button picks files (Insert Image…), not the Image Link text command.
         #expect(md.first { $0.id == "image" }?.command == "markdownInsertImageFileMenu:")
-        #expect(md.prefix { $0.id != "preview" }.allSatisfy { !$0.trailing })
+        #expect(md.prefix { $0.id != "explain" }.allSatisfy { !$0.trailing })
         #expect(Set(md.map(\.symbol)).count == md.count, "every item has its own symbol")
         // No bar for code or plain text.
         for l in [Language.plain, .swift, .python, .json, .html, .csv] { #expect(ContextBarSet.items(for: l).isEmpty) }
-        // Only Markdown has a set (CSV / TSV's Preview eye is on the status bar).
+        // Only Markdown has a set. The Preview eye is no item of it: one place for every file type.
         #expect(Language.allCases.filter(ContextBarSet.hasBar) == [.markdown])
         #expect(ContextBarSet.hasBar(.markdown) && !ContextBarSet.hasBar(.swift))
         #expect(all.suffix(2).map(\.id) == ["explain", "rewrite"])
@@ -209,14 +209,12 @@ import Testing
         #expect(Set(all.map(\.symbol)).count == all.count)
     }
 
-    /// CSV / TSV: no Context Bar (its Preview eye is on the status bar,
-    /// beside the format picker, Bars.swift); Markdown's bar keeps its
-    /// eye. .tsv, .tab and .psv are CSV / TSV too, with a preview.
+    /// CSV / TSV: no Context Bar, and Markdown's has no Preview eye: the
+    /// title bar has it for every file with a preview (PreviewEye.swift). .tsv, .tab and .psv are CSV / TSV too, with a preview.
     @Test func contextBarCSVPreviewToggle() {
         #expect(ContextBarSet.items(for: .csv).isEmpty)
         #expect(!ContextBarSet.hasBar(.csv))
-        let mdPreview = ContextBarSet.items(for: .markdown).first { $0.id == "preview" }
-        #expect(mdPreview?.command == "togglePreview:" && mdPreview?.symbol == "eye" && mdPreview?.toggle == true && mdPreview?.trailing == true)
+        #expect(!ContextBarSet.items(for: .markdown).contains { $0.id == "preview" || $0.command == "togglePreview:" })
         #expect(Language.csv.hasPreview)
         for name in ["people.csv", "cols.tsv", "data.tab", "pipes.psv"] {
             let l = LanguageDetector.detect(fileName: name, content: "a,b\n1,2\n")
@@ -226,13 +224,11 @@ import Testing
     }
 
     /// UX review #21: Strikethrough on the bar (Format › Markdown's ⇧⌘X
-    /// command), and a preview symbol that doesn't read as a sidebar.
-    @Test func contextBarStrikethroughAndPreviewSymbol() {
+    /// command), and no symbol that reads as a sidebar.
+    @Test func contextBarStrikethroughAndNoSidebarSymbol() {
         let md = ContextBarSet.items(for: .markdown)
         let strike = md.first { $0.id == "strikethrough" }
         #expect(strike?.command == "markdownStrikethroughMenu:" && strike?.symbol == "strikethrough")
-        let preview = md.first { $0.id == "preview" }
-        #expect(preview?.symbol == "eye" && preview?.toggle == true)
         #expect(!md.contains { $0.symbol.hasPrefix("sidebar") })
     }
 }

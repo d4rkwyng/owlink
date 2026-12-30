@@ -327,6 +327,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
     /// View › Context Bar (ContextBar.swift): nil while it is off or the
     /// file type has no set.
     var contextBar: ContextBarView?
+    /// The title bar's Preview eye; nil until the file has a preview.
+    var previewEye: PreviewEyeAccessory?
     /// Highlight-all, marks, bookmarks and the other editing extras
     /// (EditingFeatures.swift).
     let editing = EditingState()
@@ -1168,7 +1170,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         scheduleCounts()
         editing.statsPopover?.scheduleRefresh()
         statusBar.position.stringValue = pos
-        updatePreviewStatusItem()
+        updatePreviewEyes()
         let key = statusMenusKey
         let menus = [statusBar.languageButton.menu, statusBar.encodingButton.menu, statusBar.lineEndingButton.menu]
         // The same inputs, and the pull-downs still hold the menus made from them.
@@ -1201,22 +1203,41 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         statusMenuBuilds &+= 1
     }
 
-    /// The status bar's Preview eye (every language with a preview but Markdown,
-    /// whose Context Bar has one: HTML and SVG, CSV / TSV, calendars, contacts and emails): shown for this
-    /// language, on while the preview is docked or detached. Run by
-    /// `updateStatus()` and wherever the preview opens, closes, detaches
-    /// or attaches (`refreshPreviewToggles()`).
-    func updatePreviewStatusItem() {
-        let eye = statusBar.previewButton
-        let shown = doc.language.hasPreview && doc.language != .markdown
-        if eye.isHidden == shown { eye.isHidden = !shown }
-        guard shown else { return }
-        if eye.toolTip == nil || eye.toolTip?.isEmpty == true {
-            let tip = ContextBarView.toggleLabel(ContextBarView.menuItem("togglePreview:"), fallback: String(localized: "Preview")).tooltip
-            if !tip.isEmpty { eye.toolTip = tip }
+    /// The Preview eye, for every language with a preview: in the title
+    /// bar, or in the status bar in full screen, which hides the title bar.
+    /// On while the preview is docked or detached. Run by `updateStatus()`
+    /// and wherever the preview opens, closes, detaches or attaches
+    /// (`refreshPreviewToggles()`).
+    func updatePreviewEyes() {
+        let shown = doc.language.hasPreview, full = window?.styleMask.contains(.fullScreen) == true
+        if shown, previewEye == nil, let window {
+            let a = PreviewEyeAccessory()
+            a.eye.target = self
+            a.eye.action = #selector(previewStatusItemPressed(_:))
+            window.addTitlebarAccessoryViewController(a)
+            previewEye = a
         }
-        statusBar.setPreviewState(previewVisible)
+        if let a = previewEye, a.isHidden == shown { a.isHidden = !shown }
+        if shown, let window { previewEye?.fit(title: window.title, width: window.frame.width) }
+        let low = statusBar.previewButton
+        if low.isHidden == (shown && full) { low.isHidden = !(shown && full) }
+        guard shown else { return }
+        for eye in [previewEye?.eye, low] {
+            guard let eye else { continue }
+            if eye.toolTip == nil || eye.toolTip?.isEmpty == true {
+                let tip = ContextBarView.toggleLabel(ContextBarView.menuItem("togglePreview:"), fallback: String(localized: "Preview")).tooltip
+                if !tip.isEmpty { eye.toolTip = tip }
+            }
+            eye.setOn(previewVisible)
+        }
     }
+
+    func windowDidResize(_ notification: Notification) {
+        if let window, let a = previewEye, !a.isHidden { a.fit(title: window.title, width: window.frame.width) }
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { updatePreviewEyes() }
+    func windowDidExitFullScreen(_ notification: Notification) { updatePreviewEyes() }
 
     /// The eye's click (and VoiceOver's press): View › Show Preview, the
     /// same command as the menu and ⌥⌘P.
@@ -1225,11 +1246,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
         refreshPreviewToggles()
     }
 
-    /// The preview's on/off changed: the Context Bar's eye (Markdown) and
-    /// the status bar's (HTML, CSV / TSV…) follow.
+    /// The preview's on/off changed: the eyes follow.
     func refreshPreviewToggles() {
         contextBar?.refreshStates()
-        updatePreviewStatusItem()
+        updatePreviewEyes()
     }
 
     @objc func pickLanguage(_ sender: NSMenuItem) {
@@ -2201,6 +2221,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
 
     func windowDidBecomeKey(_ notification: Notification) {
         applyStaleAppearance()
+        updatePreviewEyes()
         // Changed on disk while another tab or app was in front (owl or
         // not). Not before the first frame: nothing new on the launch path.
         if AfterFirstFrame.passed {

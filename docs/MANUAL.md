@@ -402,7 +402,8 @@ Markdown's set, left to right: a heading pull-down (Body, Heading 1,
 Heading 2, Heading 3), Bold, Italic, Strikethrough, Inline Code, Link,
 Bulleted List, Numbered List, Checkbox, Quote, Code Block, Insert Table
 and Insert Image… (see [Markdown editing](#markdown-editing)), and at the far
-end a preview toggle (an eye) that lights up while the preview shows. The
+end Explain and Rewrite for selected text. The preview's eye is in the
+window's title bar (see [Live preview](#live-preview)). The
 icons take their color from the theme and stand out from the bar at
 least 3:1 in every theme.
 
@@ -410,9 +411,8 @@ Every button runs the Format › Markdown or View command with the same
 name: the same thing happens from the bar, the menu, the shortcut and the
 [command palette](#command-palette), a button is dimmed when the menu item
 is, and each is one undo step. Hold the pointer over a button for its name
-and shortcut. VoiceOver reads each button by its command's name (and the
-preview toggle as on or off), and with Full Keyboard Access on the
-buttons are in the window's keyboard focus order like any other. The bar
+and shortcut. VoiceOver reads each button by its command's name, and with
+Full Keyboard Access on the buttons are in the window's keyboard focus order like any other. The bar
 follows the editor's theme, and in right-to-left languages it mirrors.
 
 ### Find and replace
@@ -1002,8 +1002,8 @@ where before they opened in nothing.
 ### Live preview
 
 **Live preview** for Markdown, HTML and SVG, side by side (View › Preview ›
-Show Preview, ⌥⌘P, or the eye button: in the Context Bar for Markdown, in the
-status bar for HTML, SVG and the other files with a preview). An HTML page or
+Show Preview, ⌥⌘P, or the eye button at the right end of the window's title bar,
+which every file with a preview has; in full screen it is in the status bar). An HTML page or
 SVG that sets no background shows on white in every theme, and a wide SVG is
 scaled to fit. JavaScript and network access in the preview are **off** by default
 and can be turned on per tab (View menu, or the preview bar). Turn them on
@@ -1269,7 +1269,7 @@ AVIF, WebP, TIFF, BMP, ICO, ICNS, JPEG 2000, PSD, TGA (whatever ImageIO
 decodes), from every route a PDF takes (Open, drops, the Dock,
 `cedric photo.jpg`, Open Recent, Reopen Closed Tab, the session).
 Recognized by their first bytes, so one without its extension opens
-too; SVG stays a text file, and the eye in the status bar shows its picture. Fitted to the window (never
+too; SVG stays a text file, and the eye in the title bar shows its picture. Fitted to the window (never
 enlarged); ⌘+ / ⌘− zoom, ⌘0 actual size, ⌘9 fit, pinch to zoom, scroll
 to pan; a checkerboard behind transparency; animated GIFs play (Pause /
 Play button, or Space). The status bar shows pixel size, file size,

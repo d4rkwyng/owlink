@@ -47,7 +47,7 @@ final class MarkdownContextBarTests: XCTestCase {
             if let button = view as? UIButton, let id = button.accessibilityIdentifier, id.hasPrefix("contextbar.") { return [id] }
             return view.subviews.flatMap(buttonIDs)
         }
-        XCTAssertEqual(buttonIDs(bar), ContextBarSet.items(for: .markdown).map(\.id).filter { $0 != "preview" }.map { "contextbar.\($0)" })
+        XCTAssertEqual(buttonIDs(bar), ContextBarSet.items(for: .markdown).map(\.id).map { "contextbar.\($0)" })
         let swift = editor(.swift)
         XCTAssertNil(swift.textView.inputAccessoryView)
         swift.setLanguage(.markdown)

@@ -3,11 +3,9 @@ import SwiftUI
 import CedricCore
 
 final class MarkdownContextBar: UIView {
-    /// The shared set minus Preview: the editor's nav-bar eye is the one
-    /// preview toggle on iOS (and the ••• menu's Preview submenu when the
-    /// nav bar collapses). The Mac bar has no other eye, so it keeps its own.
-    static let itemIDsLeftToNavBar: Set<String> = ["preview"]
-    let items = ContextBarSet.items(for: .markdown).filter { !MarkdownContextBar.itemIDsLeftToNavBar.contains($0.id) }
+    /// The shared set, which has no Preview: the editor's nav-bar eye is the
+    /// one preview toggle (and the ••• menu's Preview submenu).
+    let items = ContextBarSet.items(for: .markdown)
     private(set) var buttons: [String: UIButton] = [:]
     private weak var editor: EditorViewController?
     private var palette = EditorPalettes.light
@@ -192,7 +190,6 @@ final class MarkdownContextBar: UIView {
         case "codeBlock": return String(localized: "Code Block")
         case "table": return String(localized: "Insert Table")
         case "image": return String(localized: "Insert Image")
-        case "preview": return String(localized: "Preview")
         case "explain": return String(localized: "Explain Selection")
         case "rewrite": return String(localized: "Rewrite Selection")
         default: return id

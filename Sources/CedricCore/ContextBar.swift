@@ -38,7 +38,9 @@ public struct ContextBarItem: Equatable, Sendable {
 }
 
 public enum ContextBarSet {
-    /// Markdown: heading pull-down, inline styles, lists, blocks, then the preview.
+    /// Markdown: heading pull-down, inline styles, lists, blocks, then Explain
+    /// and Rewrite. The preview's eye is in the title bar (Mac) or the
+    /// navigation bar (iOS), for every file with a preview.
     static let markdown: [ContextBarItem] = [
         ContextBarItem("heading", "textformat.size", nil, choices: [
             .init(command: "markdownBodyMenu:", title: "Body"),
@@ -60,8 +62,6 @@ public enum ContextBarSet {
         // Picks image files and copies them in as paste and drop do
         // (Format › Markdown › Insert Image…); Image Link stays in the menu.
         ContextBarItem("image", "photo", "markdownInsertImageFileMenu:"),
-        // An eye, not "sidebar.right" (read as a sidebar toggle, UX review #21).
-        ContextBarItem("preview", "eye", "togglePreview:", trailing: true, toggle: true),
         ContextBarItem("explain", "text.magnifyingglass", "explainSelectionMenu:", trailing: true),
         ContextBarItem("rewrite", "pencil.line", "rewriteSelectionMenu:", trailing: true),
     ]

@@ -5,9 +5,10 @@ import CedricCore
 /// bar's zoom is a pull-down (Zoom In, Zoom Out, Actual Size, 75–200 %)
 /// that zooms the editor, and with the preview docked the editor's status
 /// items stay under the editor column, a split editor's two panes too
-/// (0.3.0). CSV / TSV: the Preview eye just before the language pull-down
-/// ("CSV / TSV"), also for HTML and SVG, hidden for a language without a
-/// preview and for Markdown; off at first; a click,
+/// (0.3.0). The Preview eye at the right end of the title bar, for every
+/// language with a preview, in one place with the preview open or closed;
+/// in full screen, which hides the title bar, in the status bar before the
+/// language pull-down. Off at first; a click,
 /// VoiceOver's press, ⌥⌘P, Detach, Attach and closing the detached window
 /// all keep it in step; label, value and tooltip; both themes.
 @MainActor
@@ -23,7 +24,7 @@ extension DevChecks {
             guard let i = item(title), let a = i.action else { expect(false, "zoom item \(title)", "missing"); return }
             NSApp.sendAction(a, to: i.target, from: i)
         }
-        var steps: [Step] = []
+        var steps: [Step] = [], eyePlace: NSRect?
         let steps1: [Step] = [
             sync {
                 focus(tab)
@@ -54,6 +55,7 @@ extension DevChecks {
                        "\(bar.itemsFrame) in \(bar.bounds)")
                 tab.togglePreview()
             },
+            snapshot("titleeye-markdown-on.png"),
             snapshot("statuszoom-docked.png"),
             sync {
                 tab.window?.layoutIfNeeded()
@@ -91,20 +93,24 @@ extension DevChecks {
                 tab.window?.layoutIfNeeded()
                 expect(abs(bar.itemsFrame.maxX - bar.bounds.maxX) < 1, "preview closed: back to the full width", "\(bar.itemsFrame)")
                 Settings.shared.fontSize = start
-                expect(bar.previewButton.isHidden, "Markdown: no status-bar eye (its Context Bar has one)")
-                // Hidden for a language without a preview (and Markdown); shown for CSV / TSV and HTML.
+                expect(tab.previewEye?.isHidden == false && bar.previewButton.isHidden, "Markdown: the eye is in the title bar, not the status bar")
+                // Hidden for a language without a preview.
                 let other = app.open(write("other.txt", "plain\n"))!
                 sized(other)
-                for l in [Language.plain, .swift, .json, .markdown] {
+                for l in [Language.plain, .swift, .json] {
                     other.setLanguage(l)
-                    expect(other.statusBar.previewButton.isHidden, "\(l.rawValue): no status-bar eye")
+                    expect(other.previewEye?.isHidden != false && other.statusBar.previewButton.isHidden, "\(l.rawValue): no eye")
+                }
+                for l in Language.allCases where l.hasPreview {
+                    other.setLanguage(l)
+                    expect(other.previewEye?.isHidden == false && other.statusBar.previewButton.isHidden, "\(l.rawValue): the eye in the title bar")
                 }
                 other.setLanguage(.html)
-                expect(!other.statusBar.previewButton.isHidden, "a tab switched to HTML shows the eye")
+                expect(other.previewEye?.isHidden == false, "a tab switched to HTML shows the eye")
                 other.setLanguage(.csv)
-                expect(!other.statusBar.previewButton.isHidden, "a tab switched to CSV / TSV shows the eye")
+                expect(other.previewEye?.isHidden == false, "a tab switched to CSV / TSV shows the eye")
                 other.setLanguage(.swift)
-                expect(other.statusBar.previewButton.isHidden, "and back in Swift it goes")
+                expect(other.previewEye?.isHidden == true, "and back in Swift it goes")
                 other.doc.markSaved()
                 other.window?.performClose(nil)
                 TypingCheck.apply(TypingCheck.ThemeCase(name: "dark", theme: .dark, system: nil))
@@ -113,23 +119,16 @@ extension DevChecks {
                 focus(csv)
                 csv.window?.layoutIfNeeded()
                 expectCSVEye(csv, on: false, "CSV, dark")
-                let sb = csv.statusBar, eye = sb.previewButton, lang = sb.languageButton
-                expect(csv.doc.language == .csv && lang.title == csv.doc.languageChoice.displayTitle, "a .csv file: the picker shows its format", lang.title)
-                let ef = eye.convert(eye.bounds, to: sb), lf = lang.convert(lang.bounds, to: sb)
-                expect(ef.maxX <= lf.minX && lf.minX - ef.maxX < 10, "the eye sits right before the format picker", "eye \(ef) picker \(lf)")
-                let between = [sb.gitButton, sb.zoom, sb.encodingButton, sb.lineEndingButton].filter { !$0.isHidden }
-                    .map { $0.convert($0.bounds, to: sb) }.filter { $0.midX > ef.maxX && $0.midX < lf.minX }
-                expect(between.isEmpty, "nothing between the eye and the picker", "\(between)")
-                expect(abs(ef.midY - lf.midY) < 2 && ef.height <= 24 && sb.frame.height == 24, "on the 24 pt status row, centred with the picker",
-                       "eye \(ef) picker \(lf) bar \(sb.frame.height)")
-                expect(!eye.isBordered && eye.controlSize == .small, "a status-bar control: unbordered, small")
+                guard let eye = csv.previewEye?.eye else { return }
+                expectEyePlace(csv, "CSV")
+                eyePlace = eye.convert(eye.bounds, to: nil)
                 expect(eye.toolTip == "Preview (⌥⌘P)", "tooltip with the menu's shortcut", eye.toolTip ?? "-")
-                expect(sb.window?.appearance?.name == .darkAqua || csv.palette.isDark, "dark theme")
+                expect(csv.window?.appearance?.name == .darkAqua || csv.palette.isDark, "dark theme")
             },
             snapshot("statusbar-csv-dark-off.png"),
             sync {
                 guard let csv = namedTab(app, "status.csv") else { return }
-                let eye = csv.statusBar.previewButton
+                guard let eye = csv.previewEye?.eye else { return }
                 click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY))
             },
             { next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { next() } },
@@ -138,10 +137,9 @@ extension DevChecks {
                 expect(csv.previewVisible && !csv.previewDetached && csv.previewPane?.renderer is CSVPreview, "CSV: a click on the eye docks the grid")
                 expectCSVEye(csv, on: true, "CSV, dark, after a click")
                 csv.window?.layoutIfNeeded()
-                let sb = csv.statusBar, column = csv.editorArea.frame
-                let ef = sb.previewButton.convert(sb.previewButton.bounds, to: sb)
-                expect(abs(sb.itemsFrame.maxX - column.maxX) < 1 && ef.maxX <= column.maxX,
-                       "CSV docked: the eye and the status items stay under the editor column", "items \(sb.itemsFrame) eye \(ef) column \(column)")
+                expectEyePlace(csv, "CSV docked")
+                let now = csv.previewEye.map { $0.eye.convert($0.eye.bounds, to: nil) }
+                expect(now == eyePlace, "the eye stays in one place when the preview opens", "\(String(describing: now)) \(String(describing: eyePlace))")
             },
             snapshot("statusbar-csv-dark-on.png"),
             sync {
@@ -157,7 +155,7 @@ extension DevChecks {
             snapshot("statusbar-csv-light-on.png"),
             sync {
                 guard let csv = namedTab(app, "status.csv") else { return }
-                let eye = csv.statusBar.previewButton
+                guard let eye = csv.previewEye?.eye else { return }
                 click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY))
                 expect(!csv.previewVisible, "CSV: a second click hides the grid")
                 expectCSVEye(csv, on: false, "CSV, light, second click")
@@ -173,7 +171,7 @@ extension DevChecks {
                 tsv.window?.layoutIfNeeded()
                 expect(tsv.doc.language == .csv, "a .tsv file is CSV / TSV", tsv.doc.language.rawValue)
                 expectCSVEye(tsv, on: false, "TSV")
-                _ = tsv.statusBar.previewButton.accessibilityPerformPress()
+                _ = tsv.previewEye?.eye.accessibilityPerformPress()
                 expect(tsv.previewVisible, "TSV: VoiceOver's press shows the grid")
                 expectCSVEye(tsv, on: true, "TSV, VoiceOver press")
             },
@@ -225,6 +223,8 @@ extension DevChecks {
             })
             steps.append(snapshot("statuszoom-counts-\(Int(column)).png"))
         }
+        steps += narrowEyeSteps(app)
+        steps += fullScreenEyeSteps(app)
         run(steps)
     }
 
@@ -246,7 +246,7 @@ extension DevChecks {
                     t.window?.layoutIfNeeded()
                     expect(!t.previewVisible, "\(name): the text opens first")
                     expectCSVEye(t, on: false, name)
-                    let eye = t.statusBar.previewButton
+                    guard let eye = t.previewEye?.eye else { return }
                     if eye.isHidden { key("p", [.command, .option]) } else { click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY)) }
                     expectCSVEye(t, on: true, "\(name), after a click")
                 },
@@ -261,10 +261,10 @@ extension DevChecks {
                         next()
                     }
                 },
-                snapshot("statusbar-\(name.replacingOccurrences(of: ".", with: "-")).png"),
+                snapshot("titleeye-\(name.replacingOccurrences(of: ".", with: "-")).png"),
                 sync {
                     guard let t = namedTab(app, name) else { return }
-                    let eye = t.statusBar.previewButton
+                    guard let eye = t.previewEye?.eye else { return }
                     if !eye.isHidden { click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY)) }
                     expectCSVEye(t, on: false, "\(name), second click")
                     expect(t.text == text && !t.doc.isDirty, "\(name): the text is untouched")
@@ -282,17 +282,90 @@ extension DevChecks {
         return t
     }
 
-    /// The CSV / TSV status-bar eye: shown, on or off with the preview,
+    /// The title bar's eye: shown, on or off with the preview,
     /// labelled Preview for VoiceOver with on/off as its value, tinted
     /// secondary (off) or label (on).
     private static func expectCSVEye(_ t: EditorWindowController, on: Bool, _ what: String) {
-        let eye = t.statusBar.previewButton
+        guard let eye = t.previewEye?.eye else { expect(false, "\(what): the eye"); return }
         let value = eye.accessibilityValue() as? String
-        expect(!eye.isHidden && eye.isEnabled, "\(what): the status-bar eye is shown")
+        expect(t.previewEye?.isHidden == false && !eye.isHiddenOrHasHiddenAncestor && eye.isEnabled, "\(what): the eye is shown")
         expect(t.previewVisible == on && (eye.state == .on) == on, "\(what): the eye is \(on ? "on" : "off")",
                "state \(eye.state.rawValue) preview \(t.previewVisible)")
         expect(eye.accessibilityLabel() == "Preview" && value == (on ? "on" : "off"), "\(what): VoiceOver hears Preview, \(on ? "on" : "off")",
                "\(eye.accessibilityLabel() ?? "-") \(value ?? "-")")
         expect(eye.contentTintColor == (on ? NSColor.labelColor : .secondaryLabelColor), "\(what): the eye's tint", "\(String(describing: eye.contentTintColor))")
+    }
+
+    /// The eye at the right end of the title bar: over no text, and nothing of the title's.
+    private static func expectEyePlace(_ t: EditorWindowController, _ what: String) {
+        guard let eye = t.previewEye?.eye, let w = t.window else { expect(false, "\(what): the eye"); return }
+        expect(t.previewEye?.showsWord == true && eye.title == "Preview", "\(what): the word Preview beside the eye")
+        if let c = eye.cell as? NSButtonCell {
+            let image = c.imageRect(forBounds: eye.bounds), word = c.titleRect(forBounds: eye.bounds)
+            expect(!image.isEmpty && image.maxX <= word.minX + 1, "\(what): the eye isn't drawn over the word", "\(image) \(word)")
+        }
+        let f = eye.convert(eye.bounds, to: nil), title = w.frame.height - 28
+        expect(f.minY >= title - 1 && f.maxY <= w.frame.height && f.width >= 28 && f.height >= 20, "\(what): the eye is in the title bar", "\(f) in \(w.frame.size)")
+        expect(w.frame.width - f.maxX < 14 && w.frame.width - f.maxX >= 4, "\(what): at its right end", "\(f) in \(w.frame.size)")
+        expect(!f.intersects(w.contentLayoutRect), "\(what): it covers nothing of the text", "\(f) \(w.contentLayoutRect)")
+    }
+
+    /// A window too narrow for the file's name and the word: only the eye.
+    private static func narrowEyeSteps(_ app: AppDelegate) -> [Step] {
+        let name = "a rather long name for a small page.html"
+        return [
+            sync {
+                let t = app.open(write(name, "<h1>Narrow</h1>\n"))!
+                focus(t)
+                t.window?.setContentSize(NSSize(width: 440, height: 400))
+                t.window?.layoutIfNeeded()
+                guard let a = t.previewEye, let w = t.window else { expect(false, "narrow: the eye"); return }
+                let f = a.eye.convert(a.eye.bounds, to: nil)
+                expect(!a.showsWord && a.eye.imagePosition == .imageOnly, "narrow: only the eye")
+                expect(f.width < 50 && w.frame.width - f.maxX < 14, "narrow: still at the right end", "\(f) in \(w.frame.size)")
+            },
+            snapshot("titleeye-narrow.png"),
+            sync {
+                guard let t = namedTab(app, name) else { return }
+                t.window?.setContentSize(NSSize(width: 900, height: 600))
+                t.window?.layoutIfNeeded()
+                expect(t.previewEye?.showsWord == true, "wide again: the word is back")
+                t.doc.markSaved()
+                t.window?.performClose(nil)
+            },
+        ]
+    }
+
+    /// Full screen hides the title bar: the status bar has the eye there.
+    private static func fullScreenEyeSteps(_ app: AppDelegate) -> [Step] {
+        [
+            sync {
+                let t = app.open(write("full.html", "<h1>Full</h1>\n"))!
+                focus(t)
+                t.window?.toggleFullScreen(nil)
+            },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 4) { next() } },
+            sync {
+                guard let t = namedTab(app, "full.html") else { return }
+                expect(t.window?.styleMask.contains(.fullScreen) == true, "full screen")
+                let low = t.statusBar.previewButton
+                expect(!low.isHidden && low.state == .off, "full screen: the status bar shows the eye")
+                click(low, at: NSPoint(x: low.bounds.midX, y: low.bounds.midY))
+                expect(t.previewVisible && low.state == .on, "full screen: a click opens the preview")
+            },
+            snapshot("titleeye-fullscreen.png"),
+            sync {
+                guard let t = namedTab(app, "full.html") else { return }
+                t.window?.toggleFullScreen(nil)
+            },
+            { next in DispatchQueue.main.asyncAfter(deadline: .now() + 4) { next() } },
+            sync {
+                guard let t = namedTab(app, "full.html") else { return }
+                expect(t.statusBar.previewButton.isHidden && t.previewEye?.isHidden == false, "out of full screen: only the title bar's eye")
+                expect(t.previewEye?.eye.state == .on, "and it is on")
+                t.doc.markSaved()
+                t.window?.performClose(nil)
+            },
+        ]
     }
 }
