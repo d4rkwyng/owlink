@@ -27,6 +27,8 @@ Merged since the last release; ships in the next update.
 - **Tabs (Mac):** With the folder sidebar open, switching tabs no longer makes the window wider or a preview wider each time, and the sidebar stays at the left edge beside a picture, PDF or 3D model. A PDF also keeps its page.
 - **Test Connection:** With the built-in engine, it tries the model you chose. Before, it always tried the automatic one.
 - **Cedric's checks of code:** Some real problems the AI found, such as `=` where `==` was meant, were thrown away because of how it described them. They show now.
+- **Ask Cedric (iPhone and iPad):** While it reads a long file with one very long line, it no longer says the rest was not reviewed. It names only the line that is too long, as on the Mac.
+- **Cedric's proposals:** They read better, such as “Proposed fix by the patch.” instead of “Proposed fix: by the patch.”
 - **Open on GitHub (Mac):** Only offered for GitHub's own addresses and servers named github, not for any address with the word in it.
 - **Saving (Mac):** A saved file keeps its creation date, and a hidden file stays hidden. Before, each save and Replace in Files made “Date Created” the time of the save.
 - **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.

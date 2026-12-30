@@ -46,6 +46,12 @@ public enum OwlProposalWording {
     private static let glueWords = "the|a|an|this|that|these|those|it|its|my|your|our|their|his|her|all|some|any|each|every|both|as|please|now|also|just|i|we|you|they|he|she|them|us|me"
     private static let compound = #"(?![\x{002D}\x{2011}](?!(?:\#(glueWords))\b)[\p{L}\p{Nd}])"#
 
+    /// The hyphen of such a claim ("Fixed-as requested."), taken with the verb: a space is written in its place.
+    private static let glued = #"(?:[\x{002D}\x{2011}](?=(?:\#(glueWords))\b))?"#
+    /// Words that go on from the noun: "Proposed fix by the patch.", not "Proposed fix: by the patch."
+    private static let goesOn = try! NSRegularExpression(
+        pattern: #"^(?:by|per|as|with|without|via|using|in|on|at|to|from|for|after|before|according)\b"#, options: [.caseInsensitive])
+
     /// A verb, then "-" (U+002D) or U+2011, then a letter or digit is a
     /// compound word and stays as written, unless the word after the hyphen
     /// is a function word (`glueWords`). That shape is a claim and is
@@ -59,15 +65,15 @@ public enum OwlProposalWording {
     /// adjective or field name is not an edit claim. False positive: a
     /// compound whose second part is a glue word is reworded ("Replaced-all").
     private static let bare = try! NSRegularExpression(
-        pattern: lead + #"(\#(pastAlternation))\#(compound)\b:?[ \t]*"#, options: [.caseInsensitive])
+        pattern: lead + #"(\#(pastAlternation))\#(compound)\b(?:\#(glued):?[ \t]*)"#, options: [.caseInsensitive])
     /// "I fixed", "I've changed", "I have updated", "I just corrected".
     private static let firstPerson = try! NSRegularExpression(
-        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))\#(compound)\b"#,
+        pattern: #"\bI(?:\s+have|'ve|’ve)?(?:\s+(?:just|also|now|already))?\s+(\#(pastAlternation))\#(compound)\b\#(glued)"#,
         options: [.caseInsensitive])
     /// "has been fixed", "is now corrected" (not "was changed": that may be
     /// the file's history, not this answer's edit).
     private static let passive = try! NSRegularExpression(
-        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))\#(compound)\b"#,
+        pattern: #"\b(?:(?:has|have)\s+(?:now\s+|already\s+)?been|(?:is|are)\s+now)\s+(\#(pastAlternation))\#(compound)\b\#(glued)"#,
         options: [.caseInsensitive])
 
     /// `answer` with claims of a finished edit reworded as proposals.
@@ -77,16 +83,18 @@ public enum OwlProposalWording {
         var s = answer
         s = replace(firstPerson, in: s) { m, ns in
             let gerund = entry(ns.substring(with: m.range(at: 1)))?.gerund ?? "changing"
-            return "I propose " + gerund
+            return "I propose " + gerund + space(m, ns)
         }
         s = replace(passive, in: s) { m, ns in
             let noun = entry(ns.substring(with: m.range(at: 1)))?.past ?? "changed"
-            return "would be " + noun + " (once you press Apply)"
+            return "would be " + noun + " (once you press Apply)" + space(m, ns)
         }
         s = replace(bare, in: s) { m, ns in
             let leadText = ns.substring(with: m.range(at: 1))
             let noun = entry(ns.substring(with: m.range(at: 2)))?.noun ?? "change"
-            return leadText + "Proposed " + noun + ": "
+            let rest = ns.substring(from: NSMaxRange(m.range)), colon = ns.substring(with: m.range).contains(":")
+            let on = !colon && goesOn.firstMatch(in: rest, range: NSRange(location: 0, length: (rest as NSString).length)) != nil
+            return leadText + "Proposed " + noun + (on ? " " : ": ")
         }
         return s
     }
@@ -95,6 +103,11 @@ public enum OwlProposalWording {
     /// is itself the one thing to apply.
     public static func guardReason(_ reason: String) -> String {
         guardClaims(reason, proposals: 1)
+    }
+
+    /// A space where the match took a hyphen, else nothing.
+    private static func space(_ m: NSTextCheckingResult, _ ns: NSString) -> String {
+        ["-", "\u{2011}"].contains(ns.substring(with: m.range).last) ? " " : ""
     }
 
     private static func entry(_ past: String) -> (past: String, noun: String, gerund: String)? {

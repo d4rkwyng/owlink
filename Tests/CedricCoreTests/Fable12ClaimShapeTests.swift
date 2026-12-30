@@ -7,31 +7,31 @@ import Testing
     /// "Fixed-the" is a claim: "the" is a function word, so the hyphen is not a compound.
     @Test func fable12cBareThe_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed-the typo", proposals: 1)
-                == "Proposed fix: -the typo")
+                == "Proposed fix: the typo")
     }
 
     /// "Fixed-a" is a claim: "a" is a function word, and the noun is still "fix".
     @Test func fable12cBareA_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed-a typo", proposals: 1)
-                == "Proposed fix: -a typo")
+                == "Proposed fix: a typo")
     }
 
     /// "Updated-please" is a claim: "please" is a function word, and the noun is "update".
     @Test func fable12cBarePlease_FIX() {
         #expect(OwlProposalWording.guardClaims("Updated-please review", proposals: 1)
-                == "Proposed update: -please review")
+                == "Proposed update: please review")
     }
 
     /// The first-person match stops at the verb, so the hyphenated function word stays after the gerund.
     @Test func fable12cFirstPersonThe_FIX() {
         #expect(OwlProposalWording.guardClaims("I fixed-the typo.", proposals: 1)
-                == "I propose fixing-the typo.")
+                == "I propose fixing the typo.")
     }
 
     /// The passive match stops at the verb, so the hyphenated function word stays after the Apply wording.
     @Test func fable12cPassivePlease_FIX() {
         #expect(OwlProposalWording.guardClaims("The typo has been fixed-please review.", proposals: 1)
-                == "The typo would be fixed (once you press Apply)-please review.")
+                == "The typo would be fixed (once you press Apply) please review.")
     }
 
     /// Two function-word claims are reworded; "Fixed-width" and "Updated-at" are compounds and stay.
@@ -39,7 +39,7 @@ import Testing
         #expect(OwlProposalWording.guardClaims(
             "Fixed-width text. Fixed-the typo. Updated-at is a column. I fixed-it too.",
             proposals: 1
-        ) == "Fixed-width text. Proposed fix: -the typo. Updated-at is a column. I propose fixing-it too.")
+        ) == "Fixed-width text. Proposed fix: the typo. Updated-at is a column. I propose fixing it too.")
     }
 
     /// A bullet at the start of the text is not a lead, and "width" is not a function word, so neither item changes.
@@ -55,25 +55,25 @@ import Testing
         #expect(OwlProposalWording.guardClaims(
             "Notes:\n- Fixed-the bound\n- Fixed-width fonts",
             proposals: 1
-        ) == "Notes:\n- Proposed fix: -the bound\n- Fixed-width fonts")
+        ) == "Notes:\n- Proposed fix: the bound\n- Fixed-width fonts")
     }
 
     /// The opening compound stays; the function-word claim on the last line, with no trailing newline, is reworded.
     @Test func fable12cEndOfText_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed-width.\nFixed-the", proposals: 1)
-                == "Fixed-width.\nProposed fix: -the")
+                == "Fixed-width.\nProposed fix: the")
     }
 
     /// Matching is case-insensitive, and the replacement noun is the lowercased verb's table entry.
     @Test func fable12cUpperThe_FIX() {
         #expect(OwlProposalWording.guardClaims("FIXED-THE typo", proposals: 1)
-                == "Proposed fix: -THE typo")
+                == "Proposed fix: THE typo")
     }
 
     /// U+2011 before a function word is a claim, and the non-breaking hyphen is left in place.
     @Test func fable12cNonBreakingThe_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed\u{2011}the typo", proposals: 1)
-                == "Proposed fix: \u{2011}the typo")
+                == "Proposed fix: the typo")
     }
 
     /// "at" is not a function word, so the first-person pattern does not match "updated-at".
@@ -121,7 +121,7 @@ import Testing
     /// False positive: "all" is a function word, so this compound is reworded and the hyphen stays.
     @Test func fable12cFunctionWordCompound_PIN() {
         #expect(OwlProposalWording.guardClaims("Replaced-all is a counter name.", proposals: 1)
-                == "Proposed replacement: -all is a counter name.")
+                == "Proposed replacement: all is a counter name.")
     }
 
     /// U+2010 is not one of the two compound hyphens, so \b matches and the dash stays after the new wording.
@@ -157,7 +157,7 @@ import Testing
     /// "as" is a function word: a hyphen before it is a claim, so "Fixed-as requested." is reworded like "Fixed-the typo".
     @Test func fable12cAsRequested_FIX() {
         #expect(OwlProposalWording.guardClaims("Fixed-as requested.", proposals: 1)
-                == "Proposed fix: -as requested.")
+                == "Proposed fix as requested.")
     }
 
     /// "as" is a whole-word match: "ask" and "assets" after the hyphen stay compounds.
@@ -222,8 +222,8 @@ import Testing
 
     /// Control: the same words without a hyphen are real claims, and are reworded as they were on main before fable-12 (6e9667f1).
     @Test func fable12dUnhyphenatedControls_PIN() {
-        #expect(OwlProposalWording.guardClaims("Fixed by the patch.", proposals: 1) == "Proposed fix: by the patch.")
-        #expect(OwlProposalWording.guardClaims("Updated per the spec.", proposals: 1) == "Proposed update: per the spec.")
+        #expect(OwlProposalWording.guardClaims("Fixed by the patch.", proposals: 1) == "Proposed fix by the patch.")
+        #expect(OwlProposalWording.guardClaims("Updated per the spec.", proposals: 1) == "Proposed update per the spec.")
     }
 
     /// The prepositions are whole-word matches: longer words after the hyphen stay compounds.
