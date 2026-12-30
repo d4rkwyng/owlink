@@ -24,6 +24,7 @@ Merged since the last release; ships in the next update.
 - **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
 - **Windows (iPad):** A second window can't open a file that another one already has open, even when iPadOS 26.0 wrongly reports that window as closed.
 - **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
+- **Tabs (Mac):** Switching to a tab with a preview no longer makes the window wider when the folder sidebar is open.
 - **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.
 - **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
 - **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
@@ -38,7 +39,7 @@ Merged since the last release; ships in the next update.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
 - **Automatic checks with your own server:** Changing another Cedric AI setting while the notice about them waits no longer turns them off for good.
 - **Quiet for 1 Hour (Mac):** When the hour is up, Cedric looks at open documents again by himself. Before, he waited for an edit or a scroll.
-- **Ask Cedric by keyboard (Mac):** Tab no longer stops on the scroll bars beside a proposed change.
+- **Ask Cedric by keyboard (Mac):** Tab no longer stops on the scroll bars beside a proposed change. Return presses the focused button in Cedric's bubble, as Space does.
 - **Ask Cedric's section notes (Mac):** Return or Space in the conversation shows and hides them, and their heading stays in view. Before, only a click did, and the conversation jumped to its end.
 
 ## [0.7.9] - 2026-12-29

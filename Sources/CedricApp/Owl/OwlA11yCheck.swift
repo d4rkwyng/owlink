@@ -107,7 +107,7 @@ enum OwlA11yCheck {
             // astra-864 (s9 F4): Return with a non-default button focused
             // presses that button, not the default Fix it.
             let before = tab.text
-            guard let other = b.buttons.first(where: { $0 !== b.defaultActionButton }) else {
+            guard let other = b.notNowButton, other !== b.defaultActionButton else {
                 check(false, "the bubble has a non-default button"); OwlCheck.finish(out); return
             }
             check(window.makeFirstResponder(other), "a non-default bubble button (\(other.title)) takes focus")
@@ -116,11 +116,22 @@ enum OwlA11yCheck {
                 OwlCheck.key(window, "\r", code: 36, [])
                 after(0.4) {
                     check(tab.text == before, "Return with \(other.title) focused does not apply the default Fix it")
+                    check(owl.bubble == nil, "and presses \(other.title): the bubble closes")
                     window.makeFirstResponder(tab.textView)
-                    after(0.1) {
-                        check(owl.bubble?.defaultActionButton?.keyEquivalent == "\r" || owl.bubble == nil,
-                              "the default's Return comes back once no other bubble button has focus")
-                        escape(tab, owl, window, out: out)
+                    NSApp.sendAction(#selector(AppDelegate.showOwlHintMenu(_:)), to: nil, from: nil)
+                    waitBubble(owl, timeout: 10) {
+                        guard let again = owl.bubble, let notNow = again.notNowButton else {
+                            check(false, "Show Hint shows the hint again after Return on \(other.title)"); OwlCheck.finish(out); return
+                        }
+                        window.makeFirstResponder(notNow)
+                        after(0.1) {
+                            window.makeFirstResponder(tab.textView)
+                            after(0.1) {
+                                check(owl.bubble?.defaultActionButton?.keyEquivalent == "\r",
+                                      "the default's Return comes back once no other bubble button has focus")
+                                escape(tab, owl, window, out: out)
+                            }
+                        }
                     }
                 }
             }

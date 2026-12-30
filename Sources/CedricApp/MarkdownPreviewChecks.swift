@@ -1335,7 +1335,7 @@ extension DevChecks {
                 // ios-pdf-heading-01: a heading goes to the next page with its text.
                 let u = dir.appendingPathComponent("headings.pdf")
                 let words = "Enough words to wrap across the page once or twice in the preview style, more in one section than in another. "
-                let md = (1...60).map { "## Section \($0)\n\nBody \($0). " + String(repeating: words, count: 1 + $0 % 4) }.joined(separator: "\n\n")
+                let md = (1...240).map { "## Section \($0)\n\nBody \($0). " + String(repeating: words, count: 1 + $0 % 4) }.joined(separator: "\n\n")
                 MarkdownPDFExport.run(markdown: md, folder: dir, title: "headings", to: u) { error in
                     let pdf = PDFDocument(url: u)
                     let ends = (0..<(pdf?.pageCount ?? 0)).map { pdf?.page(at: $0)?.string?.split(whereSeparator: \.isNewline).last.map(String.init) ?? "" }

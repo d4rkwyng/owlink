@@ -124,7 +124,7 @@ enum OwlChatCheck {
                                 check(owl.bubble == nil, "Escape in the text closes it")
                                 OwlController.introduced = false
                                 owl.introduceAskCedric()
-                                gotItByClick()
+                                after(0.3) { gotItByClick() }   // laid out: the click needs its place
                             }
                         }
                     }
