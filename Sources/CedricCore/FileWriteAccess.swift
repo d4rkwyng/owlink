@@ -313,6 +313,7 @@ public enum DocumentWrite {
                     _ = fcopyfile(old, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
                     close(old)
                 }
+                keepDateAndFlags(of: st, on: fd)
             }
             if let n = faults?.pauseAfter, n < data.count {
                 try writeAll(data.prefix(n), to: fd, at: 0, url: url)
@@ -359,6 +360,22 @@ public enum DocumentWrite {
         // after, it could be that of another program's edit made since. The
         // next check compares the bytes once, then knows the new one.
         return stamp(written, of: data)
+    }
+
+    /// The replaced file's creation date, and that it is hidden or left out
+    /// of dumps: without this, "Date Created" in the Finder became the time of
+    /// each save (sonnet-20). A volume without them refuses, and the save goes on.
+    static func keepDateAndFlags(of st: stat, on fd: Int32) {
+        var born = st.st_birthtimespec
+        if born.tv_sec > 0 {
+            var list = attrlist()
+            list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+            list.commonattr = attrgroup_t(ATTR_CMN_CRTIME)
+            _ = fsetattrlist(fd, &list, &born, MemoryLayout<timespec>.size, 0)
+        }
+        // Only these: a locked file isn't saved over, and the system's own flags (compressed) aren't true of the new bytes.
+        let flags = st.st_flags & UInt32(UF_HIDDEN | UF_NODUMP)
+        if flags != 0 { _ = fchflags(fd, flags) }
     }
 
     /// The stamp of a file a save wrote `data` to.

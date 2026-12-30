@@ -27,6 +27,7 @@ Merged since the last release; ships in the next update.
 - **Tabs (Mac):** With the folder sidebar open, switching tabs no longer makes the window wider or a preview wider each time, and the sidebar stays at the left edge beside a picture, PDF or 3D model. A PDF also keeps its page.
 - **Test Connection:** With the built-in engine, it tries the model you chose. Before, it always tried the automatic one.
 - **Open on GitHub (Mac):** Only offered for GitHub's own addresses and servers named github, not for any address with the word in it.
+- **Saving (Mac):** A saved file keeps its creation date, and a hidden file stays hidden. Before, each save and Replace in Files made “Date Created” the time of the save.
 - **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.
 - **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
 - **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.

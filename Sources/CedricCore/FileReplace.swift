@@ -1010,6 +1010,7 @@ enum TreeWrite {
             // ACL and xattrs from the file being replaced (not COPYFILE_STAT:
             // that copies the old dates too); then the mode exactly.
             _ = fcopyfile(src, fd, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
+            DocumentWrite.keepDateAndFlags(of: st, on: fd)
             markOwned()
             ok = fchmod(fd, mode) == 0
         }

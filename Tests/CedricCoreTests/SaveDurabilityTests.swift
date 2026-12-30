@@ -87,4 +87,33 @@ import Testing
         try PrivateDirectory.$flushed.withValue(probe) { try DocumentWrite.write(Data("newer\n".utf8), to: doc) }
         #expect(seen.lines == ["file 6 while doc is old\n", "folder while doc is newer\n"])
     }
+
+    /// sonnet-20: a save made "Date Created" the time of the save, and showed a hidden file again.
+    @Test func aSaveKeepsTheCreationDateAndHiddenFlag() throws {
+        let dir = try folder()
+        defer { try? fm.removeItem(at: dir) }
+        let doc = dir.appendingPathComponent("doc.txt")
+        let text = Data([0xEF, 0xBB, 0xBF]) + Data("new\r\nline\n".utf8)
+        try Data("old\n".utf8).write(to: doc)
+        try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_500_000_000)], ofItemAtPath: doc.path)
+        #expect(chflags(doc.path, UInt32(UF_HIDDEN | UF_NODUMP)) == 0)
+        for round in 1...2 {
+            let start = Date().addingTimeInterval(-2)
+            let stamp = try DocumentWrite.write(text, to: doc)
+            var st = stat()
+            #expect(stat(doc.path, &st) == 0)
+            #expect(st.st_birthtimespec.tv_sec == 1_500_000_000, "save \(round)")
+            #expect(st.st_flags & UInt32(UF_HIDDEN | UF_NODUMP) == UInt32(UF_HIDDEN | UF_NODUMP), "save \(round)")
+            // GUARD: the bytes, the modification date and the stamp are the new file's.
+            #expect(try Data(contentsOf: doc) == text)
+            #expect(Double(st.st_mtimespec.tv_sec) >= start.timeIntervalSince1970.rounded(.down))
+            let now = DiskStamp.of(doc)
+            #expect(now?.identity == stamp.identity && now?.modified == stamp.modified && now?.size == stamp.size)
+        }
+        // GUARD: a new file has its own date.
+        let new = dir.appendingPathComponent("new.txt")
+        try DocumentWrite.write(text, to: new)
+        var st = stat()
+        #expect(stat(new.path, &st) == 0 && st.st_birthtimespec.tv_sec > 1_600_000_000 && st.st_flags & UInt32(UF_HIDDEN) == 0)
+    }
 }
